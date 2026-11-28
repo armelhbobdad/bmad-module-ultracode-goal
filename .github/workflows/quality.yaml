@@ -7,6 +7,8 @@ name: Quality & Validation
 #   from the change fragments)
 # - LintLang (agent instructions under skills/)
 # - No em dashes (published docs, and the lines and commit messages a PR adds)
+# - No planning ids (the commit messages and lines a PR adds, and on a PR its
+#   title, body and head branch name)
 # - Change fragments (changes/*.yaml), the fragments a PR needs (pull
 #   requests only), and the release-notes tools
 # - Installation component tests (module.yaml, SKILL.md, scripts)
@@ -25,6 +27,13 @@ name: Quality & Validation
 "on":
   pull_request:
     branches: ["**"]
+    # The three default types, and edited: the merge commit GitHub writes
+    # carries the pull request's title, which the em-dash job checks with its
+    # body, so an edit of the title or the body runs every job again, as does
+    # a change of the base branch. Skipping the other jobs on an edit is no saving: a job
+    # skipped by its `if:` reports success, and on the same commit that would
+    # hide a check an earlier run failed.
+    types: [opened, synchronize, reopened, edited]
   # Also on push to main. Two independently green PRs merged close together are
   # never validated as a PAIR by the pull_request trigger alone, because each ran
   # against its own base. This repo has already been bitten by that (a stacked
@@ -144,13 +153,28 @@ jobs:
   # rather than skip the check. Linux only: it reads text, so a Windows run
   # would only repeat it.
   #
+  # The same npm scripts then run tools/validate-no-planning-ids.js and its
+  # tests: no id of the private planning documents in the commit messages,
+  # merge commits included, nor in the lines the branch adds (a narrower
+  # rule there), and on a pull request none in its head branch's name and
+  # its title, which GitHub writes into the merge commit after every check
+  # has run, nor in its body, the pull request's own public text (a body
+  # generated on this repository's release/bot/* or dependabot/* branch is
+  # not read). The tool reads them from the event payload, so an edit, which
+  # runs this workflow again (the edited type above), is checked with the new
+  # text; a re-run of an old run reads the old text. An edit of the release
+  # bot's pull request, a ticked box of its checklist included, runs every
+  # check again on the release commit too.
+  #
   # The change-fragment steps run here too, for the same reason: they read
   # history. tools/changes.js and tools/covered-surfaces.js compare the tree
   # with the last stable release tag, and their tests backtest the surface
   # diff against real tags, which only a full clone has. Those two tools
-  # need the yaml and semver devDependencies, hence npm ci; the em dash tool
-  # itself uses only Node built-ins. The last step checks the change
-  # fragments the pull request itself needs, against its base branch.
+  # need the yaml and semver devDependencies, hence npm ci; the em dash and
+  # planning id tools use only Node built-ins and run before it, so
+  # validate:em-dash must call node alone (its tests pin that). The last
+  # step checks the change fragments the pull request itself needs, against
+  # its base branch.
   em-dash:
     runs-on: ubuntu-latest
     steps:
@@ -174,6 +198,9 @@ jobs:
       # the push, so a commit pushed straight to main is checked too (against
       # origin/main it would diff with itself). A push that creates the
       # branch has no such commit and falls back to origin/main.
+      # validate:em-dash runs the planning id check after the em dash check,
+      # against the same base, through tools/run-checks.js, so both report
+      # even when the first fails.
       - name: No em dashes
         env:
           EM_DASH_BASE: ${{ github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || '' }}
