@@ -2,12 +2,13 @@
 
 Rules for an agent working in this repository. [CONTRIBUTING.md](CONTRIBUTING.md) covers setup, the quality checks and the change workflow in detail.
 
-- Branch off `main` and open a pull request against `main`. Never commit or push on `main`: the maintainer merges.
+- Branch off `main` and open a pull request against `main`. Work for release 9.0.0 is the exception: it branches off `next` and its pull request targets `next`, and nothing of 9.0.0 merges into `main` before the release. Never commit or push on `main` or on `next`: the maintainer merges.
 - Commit messages use conventional-commit prefixes, scoped to a subsystem where one fits (`fix(health-check): ...`, `docs(readme): ...`; `chore: ...` needs no scope); match `git log --oneline -20`.
+- Commit messages cite no id of a planning document (an Epic or story number, a requirement, criterion or decision id) and do not describe work by its place in a plan: say what changed in the module's own terms. The same holds for pull request titles and bodies, branch names, change fragments, code comments and the names of tests and files. The commit-msg hook, `npm test` and the required `em-dash` check refuse such ids in commit messages, and on a pull request in its title, body and branch name too.
 - Write no em dashes (U+2014) in anything you add, commit messages included: use a colon, a comma, parentheses or a new sentence.
 - Public text written from this repository (files, commit messages, pull requests, issues, comments, release notes) names no project that uses the module, and its examples use invented keys.
 - `npm run quality` must pass before you push, and the pre-push hook runs it. Fix the cause; never bypass a hook.
-- A change a user or a pipeline can notice takes a change fragment in `changes/`. A change to the shipped code that nobody can notice takes a `Changelog: none (<reason>)` line in a commit message instead. Run `npm run changes:pr` after committing, before you push.
+- A change a user or a pipeline can notice takes a change fragment in `changes/`. A change to the shipped code that nobody can notice takes a `Changelog: none (<reason>)` line in a commit message instead. Run `npm run changes:pr` after committing, before you push; it compares with `origin/main`, so for a branch that targets `next` run `npm run changes:pr -- --base origin/next`.
 - Changes to the memory store (`memory/`, `MEMORY.md`, `.iwe/`) go in their own `chore(memory):` commits, never with code or docs.
 - Load the matching reference skill listed below before changing code that drives or reads one of those tools.
 - Keep personal notes in `CLAUDE.local.md`, which is gitignored.
