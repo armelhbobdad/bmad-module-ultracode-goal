@@ -34,13 +34,14 @@ name: Quality & Validation
     # skipped by its `if:` reports success, and on the same commit that would
     # hide a check an earlier run failed.
     types: [opened, synchronize, reopened, edited]
-  # Also on push to main. Two independently green PRs merged close together are
-  # never validated as a PAIR by the pull_request trigger alone, because each ran
-  # against its own base. This repo has already been bitten by that (a stacked
-  # merge-order trap), and the only check on the merged result was a manual local
-  # run someone had to remember to do.
+  # Also on push to main and to next, the branch release 9.0.0 is built on.
+  # Two independently green PRs merged close together are never validated as
+  # a PAIR by the pull_request trigger alone, because each ran against its own
+  # base. This repo has already been bitten by that (a stacked merge-order
+  # trap), and the only check on the merged result was a manual local run
+  # someone had to remember to do.
   push:
-    branches: [main]
+    branches: [main, next]
   workflow_dispatch:
 
 jobs:
@@ -194,13 +195,13 @@ jobs:
         run: npm run test:em-dash-tool
 
       # A pull request diffs against its base branch and a dispatch against
-      # origin/main. A push to main diffs against the commit main held before
-      # the push, so a commit pushed straight to main is checked too (against
-      # origin/main it would diff with itself). A push that creates the
-      # branch has no such commit and falls back to origin/main.
-      # validate:em-dash runs the planning id check after the em dash check,
-      # against the same base, through tools/run-checks.js, so both report
-      # even when the first fails.
+      # origin/main. A push to main or next diffs against the commit the
+      # branch held before the push, so a commit pushed straight to it is
+      # checked too (against origin/main it would diff with itself). A push
+      # that creates the branch has no such commit and falls back to
+      # origin/main. validate:em-dash runs the planning id check after the em
+      # dash check, against the same base, through tools/run-checks.js, so
+      # both report even when the first fails.
       - name: No em dashes
         env:
           EM_DASH_BASE: ${{ github.event_name == 'push' && github.event.before != '0000000000000000000000000000000000000000' && github.event.before || '' }}
