@@ -1,0 +1,8 @@
+#!/usr/bin/env sh
+
+# Refuse a commit whose message carries an id of the private planning
+# documents (an Epic or story number, a story key, a requirement, criterion
+# or decision id). It reads the message git hands this hook and nothing else,
+# never the branch's name, and it runs offline. The same rule runs on every
+# commit of a branch in npm test and in the required em-dash check.
+node tools/validate-no-planning-ids.js --strict --message-file "$1"

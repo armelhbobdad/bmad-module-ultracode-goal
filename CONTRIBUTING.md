@@ -44,6 +44,10 @@ Write no em dashes (U+2014) in anything you add, including commit messages: use 
 
 Public text written from this repository (files, commit messages, pull requests, issues, comments, release notes) names no project that uses the module, and its examples use invented keys.
 
+The planning documents of this repository are private, so public text cites no id from them: no Epic or story number, no story key, no requirement, criterion or decision id, and no description of work by its place in a plan. Say what changed in the module's own terms. That holds for commit messages, pull request titles and bodies, branch names, change fragments, code comments and the names of tests and files. The module's own words stay: UCG runs a user's Epics and stories and reads their acceptance criteria, so a subject such as "give a moved AC a form" is about behaviour, and so are issue and pull request numbers (`#281`) and release tags.
+
+`validate:em-dash` also runs `tools/validate-no-planning-ids.js` (through `tools/run-checks.js`, so each check reports even when the other fails), which refuses such ids in every commit message your branch adds, merge commits included: "Epic" and a number (`Epic 61`, `epic-61`), "story" and a two-part number (`story 61-1`, `Story 61.1`), a story key, lettered or not (`61-1-sample-story`, `61-1a-sample-story`), any id of one to six capital letters, a hyphen and a number, except a short list of public names (`UTF-8`, `PEP-723`, `SHA-256`, `ISO-8601`, RFC, CVE, GHSA and CWE numbers, the `TEST-NET` ranges), and an id of the families below glued to its number in capitals, or joined to it by a hyphen or an underscore in any case, as a branch or a test name writes it. A typographic dash joins an id as a hyphen does. A two-part version, or a range with a unit, written with hyphens before a word reads as a story key, so write `bmad-6.11-notes`, not `bmad-6-11-notes`. On the lines your branch adds it refuses less, because the tree holds many fine tokens of the capital shape (test ids, licence names, the module's own criterion numbers): only an id of the families the private plans use, in capitals, a hyphen and a number (`FR`, `NFR`, `AD`, `OQ`, `RR`, `SM`, `KC`, `IC`, `INV`, `OT`, `RG`, `NG`, `SL`, `RV`, `SW`, `CM`, `CG`, `LIM`, `MN`, `FG` and `BC`). It skips files under a tests fixtures folder, whose content is invented, its own tests and `CHANGELOG.md`, and it never reads lines already in the tree. On a pull request the required `em-dash` check also reads the head branch's name and the title, because GitHub writes them into the merge commit after every check has run, and the body, the pull request's own public text; the body of a pull request from this repository's own `release/bot/*` or `dependabot/*` branch is generated and not read. Editing the title or the body runs the check again with the new text (a re-run of an old run reads the old text); a branch name cannot be edited, so push the commits under a name without an id and open a new pull request. The commit-msg hook (`.husky/commit-msg`) runs the same rule, offline, on the message a commit is about to carry, and refuses the commit there. It reads that message only, never the name of the branch you commit on, but git's default merge message on a branch other than `main` names that branch (`Merge branch 'next' into <branch>`): on a branch whose name carries an id, give the merge a message of your own with `git merge -m`.
+
 ### Reference skills
 
 `skf-skills/` tracks version-pinned reference skills for the tools UCG conducts: BMAD Method 6.12.0 (`bmad-method-bmm`, `bmad-method-installer`), TEA 1.27.2 (`tea-testarch`), Claude Code 2.1.327 (`cc-primitives`), BMad Builder 2.2.2 (`bmad-builder`) and graphify 0.9.92 (`graphify-kg`), whose CLI the optional knowledge-graph refresh runs. It also tracks IWE 0.28.0 (`iwe-kg`), the CLI that keeps this repository's contributor memory in `memory/`, and a stack skill that ties all seven together (`bmad-module-ultracode-goal-stack`). Load the relevant one before changing code that drives or reads one of these tools.
@@ -72,7 +76,7 @@ done
 
 ## Workflow for Changes
 
-1. **Branch from `main`.** Name it like the commit scope: `fix/gate-eval-...`, `feat/health-check-...`, `docs/readme-...`, `ci/quality-...`.
+1. **Branch from `main`**, and open the pull request against `main`. Work for release 9.0.0 is the exception: it branches from `next`, the long-lived branch 9.0.0 is built on, and its pull request targets `next`; nothing of 9.0.0 merges into `main` before the release. Never commit or push on `main` or on `next`. Name the branch like the commit scope: `fix/gate-eval-...`, `feat/health-check-...`, `docs/readme-...`, `ci/quality-...`, with no planning id in it.
 2. **Match the commit-message convention from the git log.** UCG uses conventional-commit prefixes with a scoped subsystem:
    - `feat(skills): ...`
    - `fix(cli): ...`
@@ -87,7 +91,7 @@ done
 4. **Pre-commit hooks run automatically** via husky + lint-staged on staged files only. The pre-push hook runs `npm test`; before it, `tools/check-private-tokens.js` refuses a push whose branch or tag names, tag messages or new commits (messages, added lines and file paths) carry a string from a gitignored `.private-tokens` list at the repository root, one token per line. A maintainer keeps such a list for projects whose details must never land in this public repository; without the file the check passes silently.
 5. **PR description:** explain _why_. What was broken, what does this change, and how did you verify it? Keep it honest and short.
 6. **If you used Claude (or any AI assistant)** to write a non-trivial chunk of the change, add a `Co-Authored-By:` trailer to the commit. Not mandatory, but we prefer accurate attribution over silent ghostwriting.
-7. **Add a change fragment** in the same pull request for each change a user or a pipeline can notice, and run `npm run changes:pr` before you push: see [Change fragments](#change-fragments).
+7. **Add a change fragment** in the same pull request for each change a user or a pipeline can notice, and run `npm run changes:pr` before you push (`npm run changes:pr -- --base origin/next` for a branch that targets `next`): see [Change fragments](#change-fragments).
 
 ## Change fragments
 
@@ -142,7 +146,7 @@ git fetch origin
 npm run changes:pr
 ```
 
-It compares with `origin/main` by default (on a pull request, with `origin/<base branch>`); pass `-- --base <ref>` for another base. In a fork, `origin` is your fork, so compare with the upstream repository instead:
+It compares with `origin/main` by default (on a pull request, with `origin/<base branch>`); pass `-- --base <ref>` for another base. Locally that default holds for every branch, so a branch of release 9.0.0, which targets `next`, runs `npm run changes:pr -- --base origin/next`. In a fork, `origin` is your fork, so compare with the upstream repository instead:
 
 ```bash
 git fetch upstream

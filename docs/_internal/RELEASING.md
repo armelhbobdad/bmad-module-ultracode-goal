@@ -163,6 +163,66 @@ fi
 
 The GitHub ruleset API uses `PUT` (not `PATCH`) for updates, and the `rules` array is replaced wholesale: it is not merged server-side. To change a rule (such as adding a check to the required checks), apply the same filter to the live ruleset instead of the baseline, edit that copy and `PUT` the complete list. When the lookup finds no ruleset named `main-protection` because the ruleset was deleted, recreate it from the baseline with `POST` ([§ Baseline snapshots](#baseline-snapshots)).
 
+## The `next` branch
+
+`next` is the long-lived branch release 9.0.0 is built on, cut from the tip of `main`. Every pull request of the 9.0.0 build branches off `next` and targets `next`, and nothing of 9.0.0 merges into `main` before the release. `main` stays on 8.x and keeps shipping fix releases, cut from `main` as [§ Cutting a Release](#cutting-a-release) describes; no stable release is cut from `next`, since the release gate refuses a stable bump from any ref but `main`. `quality.yaml` runs on every push to `next` as on a push to `main`, so two pull requests merged into `next` close together are also checked together, on the merged result.
+
+`next` ends with release 9.0.0: one pull request brings `next` into `main`, and the release is cut from `main` ([§ The pull request from `next` into `main`](#the-pull-request-from-next-into-main)). Once 9.0.0 is published, nothing targets `next` any more. Deleting the branch then takes removing `next-protection` first, since its `deletion` rule refuses it.
+
+### Merging `main` into `next` after an 8.x release
+
+After each 8.x release, `main` is merged into `next` through a pull request the maintainer merges, so that `next` carries every fix `main` has shipped. Do the merge on a branch cut from `next`, so that a conflict is resolved there and not on `main`: a fix that touches code the 9.0.0 build has rewritten is ported by hand in that merge.
+
+```bash
+git fetch origin
+git switch -c merge/main-into-next-vX.Y.Z origin/next
+git merge --no-ff origin/main
+git push -u origin merge/main-into-next-vX.Y.Z
+gh pr create --base next --head merge/main-into-next-vX.Y.Z --title "chore: merge main into next after vX.Y.Z"
+```
+
+The branch is named after the release it merges, because the step comes back after every 8.x release and the repository does not delete a head branch on merge.
+
+Merge that pull request with a merge commit, never a squash or a rebase, so that `next` keeps `main`'s commits in its history and the final pull request into `main` finds them there. Neither the branch name nor the title carries a planning id: the required `em-dash` check reads both, and GitHub copies them into the merge commit.
+
+The same pull request moves the baseline of the 9.0.0 checks. Those checks compare `next` with one release, the last 8.x release `next` took from `main` (`v8.1.2` at the time of writing), and the build adds the script that moves that baseline at its start, so the step exists for every merge of `main` into `next`. Run it in the merge pull request, so the baseline moves to the release that pull request merges: a baseline left at the older release turns `next` red once `main`'s fixes reach it.
+
+### The pull request from `next` into `main`
+
+When 9.0.0 is ready, one pull request brings `next` into `main`. Merge it with a merge commit, as the merges of `main` into `next`, so the history of the build stays whole, then cut 9.0.0 from `main` with `release.yaml` ([§ Cutting a Release](#cutting-a-release)).
+
+The build adds Python legs to `quality.yaml`, and each one reports a check of its own. The pull request that adds a leg also adds its check to the list in [§ Required-check contexts must exist](#required-check-contexts-must-exist), because `tools/check-required-checks.js --releasing` compares that list with the jobs on every pull request. Making those checks required is the maintainer's step, at the release: once the final pull request has merged and before `release.yaml` is dispatched, add each new check to the required checks of `main-protection` (fetch the ruleset, change its `rules`, `PUT` it back, as in [§ Restore from a saved baseline](#restore-from-a-saved-baseline)), then capture its baseline again ([§ Baseline snapshots](#baseline-snapshots)). Until then `node tools/check-required-checks.js --ruleset` fails, and so does a release dispatched from `main`.
+
+### Branch protection on `next`
+
+`main-protection` applies to the default branch only, so `next` is gated by a second repository ruleset, **`next-protection`**, which the maintainer creates once `next` exists. It targets `refs/heads/next`, enforcement `active`. No tool reads it: `release.yaml` and the tools read `main-protection` alone, and no baseline of `next-protection` is committed. On `next`, the list in [§ Required-check contexts must exist](#required-check-contexts-must-exist) also names the checks of the Python legs the build adds. `next-protection` does not require them, and `main-protection` requires them only after the maintainer's step at the release ([§ The pull request from `next` into `main`](#the-pull-request-from-next-into-main)).
+
+**Active rules (4):**
+
+| Rule                     | Effect                                                                                                                                                                    |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deletion`               | Branch cannot be deleted.                                                                                                                                                 |
+| `non_fast_forward`       | Force-push blocked.                                                                                                                                                       |
+| `pull_request`           | Changes reach `next` through pull requests only; no approval count (`required_approving_review_count: 0`); merge commits stay allowed, since the merges above use them.   |
+| `required_status_checks` | Merge blocked until the ten checks `main-protection` requires pass, the ones [§ Required-check contexts must exist](#required-check-contexts-must-exist) lists on `main`. |
+
+### Inspect the `next-protection` ruleset
+
+```bash
+REPO=armelhbobdad/bmad-module-ultracode-goal
+NEXT_RULESET=$(gh api "repos/$REPO/rulesets" 2>/dev/null \
+  | jq -r --arg name next-protection 'if type=="array" then (map(select(.name==$name)) | .[0].id // empty) else empty end')
+if [ -z "$NEXT_RULESET" ]; then
+  echo "No ruleset named next-protection, or the lookup failed" >&2
+else
+  gh api "repos/$REPO/rulesets/$NEXT_RULESET"
+fi
+# The rules in force on next, whichever ruleset holds them: expect the four above.
+gh api "repos/$REPO/rules/branches/next"
+```
+
+The lookup is the one [§ Inspect current state](#inspect-current-state) uses, with the ruleset's name handed to `jq` by `--arg`: it runs only when the lookup found a ruleset, and an error body gives an empty id.
+
 ## Release Environment
 
 The publish job is gated by a **GitHub [deployment environment](https://docs.github.com/en/actions/deployment/targeting-different-environments/using-environments-for-deployment) with a required-reviewer rule** (not by workflow logic). A job declaring `environment: release` pauses until a listed reviewer clicks "Approve and deploy" in the Actions UI. `github-actions[bot]` cannot self-approve.
@@ -368,6 +428,8 @@ gh run watch "$RUN_ID"
 
 1. The `release` environment deployment gate, at job start: "Review deployments", then "Approve and deploy" on the run page.
 2. The bot PR, after the required status checks pass: EITHER approve it in the review UI, OR admin-bypass-merge it with the PR merge button. The `Wait for PR approval or admin-bypass merge` step accepts both, and waits 30 minutes. Read its **Review before approving** section and the `CHANGELOG.md` diff first.
+
+   Leave the bot PR's title and body as they are, its checklist boxes included: since `quality.yaml` runs on an edit of a pull request, an edit starts every check again on the release commit, and an approval given while they run waits for them, longer than the five minutes of the `Wait for merge completion` step.
 
    The 30 minutes start when `Wait for required status checks` completes, about 10 minutes after the bot PR opens (9 to 12 at recent cuts). `gh pr checks` on the bot PR prints `no checks reported`, because the run dispatches `quality.yaml` on the temp branch instead of running the checks for the pull request, so a script or an agent that waits on it never sees them pass. Watch the run's steps instead (`gh run view "$RUN_ID" --json jobs`), and clear this gate once `Wait for PR approval or admin-bypass merge` is in progress. A gate left past the 30 minutes fails the run, which closes the bot PR and deletes its branch with nothing tagged or published: re-run its failed job (`gh run rerun "$RUN_ID" --failed`), or dispatch again from `main` when `main` has moved since, and clear both gates again.
 

@@ -231,4 +231,6 @@ if (require.main === module) {
   process.exitCode = main();
 }
 
-module.exports = { hasEmDash, inCleanSet, findAddedEmDashes, main };
+// makeGit and resolveBase are shared with tools/validate-no-planning-ids.js,
+// which the same npm script runs, so both checks diff against the same base.
+module.exports = { hasEmDash, inCleanSet, findAddedEmDashes, makeGit, resolveBase, main };
