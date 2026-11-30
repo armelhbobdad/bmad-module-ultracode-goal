@@ -71,7 +71,9 @@ and `reason` is `missing`, `exists`, `parent-missing`, `link`, `outside`,
 `not-a-folder` or `test-result-cache`. Exit 0 when every folder was carried,
 deleted or skipped, 1 when any failed, and 2 when the call is wrong: the
 worktree is missing or not a folder, the stash is not a folder (for `out` and
-`back`, a stash that is a link included), the stash and the worktree overlap,
+`back`, a stash that is a link included), `out` or `back` was given a stash
+not named `gate-build`, one that does not exist yet included (refused before
+any folder moves), the stash and the worktree overlap,
 a `--dir` is absolute or leaves the worktree, or `drop` was given a folder
 that is not a stash.
 """
@@ -86,7 +88,8 @@ import stat
 import sys
 from pathlib import Path
 
-# The folder name the gate gives its stash; `drop` refuses any other.
+# The folder name the gate gives its stash; `drop` refuses any other, and so
+# do `out` and `back`, before any folder moves.
 STASH_NAME = "gate-build"
 # Cargo writes both into every build folder it makes.
 CARGO_MARKERS = ("CACHEDIR.TAG", ".rustc_info.json")
@@ -344,11 +347,21 @@ def _overlap(a: Path, b: Path) -> bool:
     return common is not None and common in (real_a, real_b)
 
 
+def _misnamed(stash: Path) -> str | None:
+    """Why the stash is not named as the gate names it, or None. `out` and
+    `back` call it before any folder moves and `drop` through `_is_a_stash`,
+    so the refusal reads the same in each."""
+    if stash.name != STASH_NAME:
+        return f"the stash must be a folder named {STASH_NAME}: {stash}"
+    return None
+
+
 def _is_a_stash(stash: Path) -> str | None:
     """Why the folder `drop` was given is not a stash `out` made, or None:
     `drop` deletes every folder it holds, so a wrong path must never reach it."""
-    if stash.name != STASH_NAME:
-        return f"the stash must be a folder named {STASH_NAME}: {stash}"
+    misnamed = _misnamed(stash)
+    if misnamed is not None:
+        return misnamed
     try:
         ignore = (stash / ".gitignore").read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -412,6 +425,9 @@ def main(argv: list[str] | None = None) -> int:
         return _error(f"the stash is a link: {stash}")
     if os.path.lexists(stash) and not os.path.isdir(stash):
         return _error(f"the stash is not a folder: {stash}")
+    reason = _misnamed(stash)
+    if reason is not None:
+        return _error(reason)
     worktree = Path(os.path.abspath(args.worktree))
     if not os.path.isdir(worktree):
         return _error(f"the worktree is not a folder: {worktree}")

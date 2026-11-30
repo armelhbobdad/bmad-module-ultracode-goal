@@ -179,7 +179,7 @@ def test_a_linked_build_folder_never_moves(tmp_path):
         os.symlink(real, worktree / "target", target_is_directory=True)
     except OSError:
         pytest.skip("symlinks are not available here")
-    stash = tmp_path / "stash"
+    stash = tmp_path / "gate-build"
     code, out, _ = _run("out", "--worktree", str(worktree), "--stash", str(stash), "--dir", "target")
     assert code == 0
     assert out["carried"] == [] and out["skipped"] == [{"path": "target", "reason": "link"}]
@@ -190,7 +190,7 @@ def test_a_linked_build_folder_never_moves(tmp_path):
 def test_a_named_test_result_cache_is_never_carried(tmp_path, cache):
     worktree = _worktree(tmp_path / "wt")
     (worktree / cache).mkdir(parents=True)
-    stash = tmp_path / "stash"
+    stash = tmp_path / "gate-build"
     code, out, _ = _run("out", "--worktree", str(worktree), "--stash", str(stash), "--dir", cache)
     assert code == 0
     assert out["skipped"] == [{"path": cache, "reason": "test-result-cache"}]
@@ -202,7 +202,7 @@ def test_a_named_folder_of_another_toolchain_is_carried_instead(tmp_path):
     _cargo_target(worktree / "target")
     (worktree / "build" / "classes").mkdir(parents=True)
     (worktree / "build" / "classes" / "App.class").write_text("cafebabe\n", encoding="utf-8")
-    stash = tmp_path / "stash"
+    stash = tmp_path / "gate-build"
     code, out, _ = _run("out", "--worktree", str(worktree), "--stash", str(stash), "--dir", "build")
     assert code == 0
     # Given a `--dir`, nothing is discovered.
@@ -244,14 +244,14 @@ def test_back_skips_a_taken_path_and_a_missing_parent_and_leaves_them_stashed(ga
 
 def test_back_with_no_stash_carries_nothing(tmp_path):
     worktree = _worktree(tmp_path / "wt")
-    code, back, err = _run("back", "--worktree", str(worktree), "--stash", str(tmp_path / "none"))
+    code, back, err = _run("back", "--worktree", str(worktree), "--stash", str(tmp_path / "gate-build"))
     assert code == 0, err
     assert back == {"mode": "back", "carried": [], "cleared": [], "skipped": [], "failed": []}
 
 
 def test_a_worktree_with_no_build_folder_makes_no_stash(tmp_path):
     worktree = _worktree(tmp_path / "wt")
-    stash = tmp_path / "stash"
+    stash = tmp_path / "gate-build"
     code, out, _ = _run("out", "--worktree", str(worktree), "--stash", str(stash))
     assert code == 0 and out["carried"] == []
     assert not stash.exists()
@@ -270,7 +270,7 @@ def test_the_walk_skips_nested_trees_and_other_caches(tmp_path):
     # A folder named `target` that is no build folder is not carried.
     (worktree / "packages" / "target").mkdir(parents=True)
     _cargo_target(worktree / "crates" / "a" / "target")
-    stash = tmp_path / "stash"
+    stash = tmp_path / "gate-build"
     code, out, _ = _run("out", "--worktree", str(worktree), "--stash", str(stash))
     assert code == 0
     assert out["carried"] == ["crates/a/target"]
@@ -292,20 +292,20 @@ def test_a_failed_move_leaves_the_folder_in_the_worktree(gate):
 @pytest.mark.parametrize("bad", ["../outside", ".", "/abs/target"])
 def test_a_dir_outside_the_worktree_is_refused(tmp_path, bad):
     worktree = _worktree(tmp_path / "wt")
-    code, out, err = _run("out", "--worktree", str(worktree), "--stash", str(tmp_path / "stash"), "--dir", bad)
+    code, out, err = _run("out", "--worktree", str(worktree), "--stash", str(tmp_path / "gate-build"), "--dir", bad)
     assert code == 2 and out is None
     assert "inside the worktree" in err
 
 
 def test_a_stash_inside_the_worktree_is_refused(tmp_path):
     worktree = _worktree(tmp_path / "wt")
-    code, out, err = _run("out", "--worktree", str(worktree), "--stash", str(worktree / "stash"))
+    code, out, err = _run("out", "--worktree", str(worktree), "--stash", str(worktree / "gate-build"))
     assert code == 2 and out is None
     assert "must not hold each other" in err
 
 
 def test_a_missing_worktree_is_refused(tmp_path):
-    code, out, err = _run("out", "--worktree", str(tmp_path / "gone"), "--stash", str(tmp_path / "stash"))
+    code, out, err = _run("out", "--worktree", str(tmp_path / "gone"), "--stash", str(tmp_path / "gate-build"))
     assert code == 2 and out is None
     assert "not a folder" in err
 
@@ -355,7 +355,7 @@ def test_a_run_result_that_cannot_be_deleted_keeps_the_folder_out_of_the_stash(t
     (folder / ("demo-1.profraw" if locked == "llvm-cov-target" else "estimates.json")).write_text(
         "x\n", encoding="utf-8"
     )
-    stash = tmp_path / "stash"
+    stash = tmp_path / "gate-build"
     os.chmod(folder, mode)
     try:
         code, out, _ = _run("out", "--worktree", str(worktree), "--stash", str(stash))
@@ -369,13 +369,13 @@ def test_a_run_result_that_cannot_be_deleted_keeps_the_folder_out_of_the_stash(t
     assert out["carried"] == []
     assert (worktree / "target" / "debug" / "deps" / "libdemo.rlib").is_file()
     assert not stash.exists() or not any(stash.iterdir())
-    assert not list(tmp_path.glob("stash/**/*.profraw"))
+    assert not list(tmp_path.glob("gate-build/**/*.profraw"))
 
 
 def test_back_through_a_link_in_the_new_worktree_moves_nothing(tmp_path):
     worktree = _worktree(tmp_path / "wt")
     _cargo_target(worktree / "src-tauri" / "target")
-    stash = tmp_path / "stash"
+    stash = tmp_path / "gate-build"
     code, out, _ = _run("out", "--worktree", str(worktree), "--stash", str(stash))
     assert code == 0 and out["carried"] == ["src-tauri/target"]
     _rebuild(worktree)
