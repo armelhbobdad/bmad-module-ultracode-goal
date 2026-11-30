@@ -1,0 +1,7 @@
+type: breaking
+scope: ultracode-goal
+summary: |
+  `carry_build_cache.py` now refuses a stash folder not named `gate-build` in its `out` and `back` modes too, before any build folder moves and whether or not the stash exists yet. It exits 2, the code it gives every wrong call, with the message `drop` gives when it refuses a stash of another name. Before, `out` and `back` took a stash of any name, so a wrong `--stash` path went through a whole gate cycle (`out` moved the worktree's build folders into it and wrote its `.gitignore` holding `*` there). `drop` runs only when a story escalates with a build folder left in the stash, so the wrong path came to light only then, when `drop` refused it after the folders had moved; a story that advanced or deferred never ran `drop`, and its wrong path went unnoticed. A call that passes `out` or `back` a stash of another name, which used to succeed, now exits 2, which the gate reads as a wrong call: it fixes the call or carries nothing, and the build is cold. The gate's own call, with the stash path `references/gate.md` gives, is unchanged.
+migration: |
+  Wherever you call `carry_build_cache.py` `out` or `back` yourself, name the stash folder `gate-build`, as `references/gate.md` gives its path (`{workflow.implementation_artifacts}/.scratch-<story_id>/gate-build`), and pass the same path to `drop`. A gate that follows `references/gate.md` needs no change.
+issues: [309]
