@@ -79,6 +79,26 @@ them or keys its table only by a bare `ID`, `Criterion` or `Criteria` with no
 test column (a table `criterion_rows` skips), leaves them to the trace report,
 so it adds none either.
 
+A decomposed child's section keeps only the rows of the criteria it claims, as
+the split record `.split-<parent key>.json` beside sprint-status.yaml gives
+them (`story_sizing.py --record` writes it, the machine record of the row
+`references/execute.md` makes the authority on which criteria a story owes),
+since its checklist lists the parent's whole AC list. A row is kept when its
+criterion cell, from either source, opens with a claimed id, compared whole:
+`AC-<n>`, `AC<n>`, `AC <n>`, `AC #<n>` and a bare `<n>` are one id, `REQ-<n>`
+another, and each number compares as an integer, so leading zeros change no
+id. A cell id that extends a claimed id by dotted components (`AC-<n>.<m>`
+under `AC-<n>`) is a criterion of that claim, unless the record claims the
+cell id itself, or a longer id it extends, for some child. A `- Claimed
+criteria:` line names the ids, the record and how many other listed criteria
+were left out, each counted once however many rows trace it (a row with no id
+counts as one). When no row ties to a claimed id (claims spelled `REQ-<n>`
+against `AC-<n>` cells, or a table whose criterion column holds text), no row
+is shown: the section renders its one `n/a` row and the line says that none of
+the listed criteria matched the claimed ids, so no criterion the story may not
+own reads as gated by its verdict. A story no well-formed record names, or
+more than one, renders as before.
+
 That covers the SOURCES, not the invocation. The story list is an argument, not
 an artifact to be read: with no ids this script would write a well-formed
 document carrying no sections at all, an evidence trail that traces nothing and
@@ -173,6 +193,19 @@ _AMBIGUOUS_AC_HEADERS = frozenset({"id", "criterion", "criteria"})
 # cross-reference in a file inventory (`| # | File | Tests | Level | ACs |`):
 # either would render test ids or file numbers as criteria.
 _OVERRIDE_AC_HEADERS = frozenset(_AC_HEADERS - {"id", "acs"})
+# The id a criterion cell opens with, after any Markdown emphasis or code mark:
+# an acceptance criterion's number, bare or after `AC` (`AC-<n>`, `AC<n>`,
+# `AC <n>`, `AC #<n>`), or another `<word>-<n>` id as `story_sizing.py` accepts
+# one (`REQ-<n>`). It ends where its token ends: `AC-<n>0` and `AC-<n>.2` are
+# other ids, and `AC-<n>-2`, `AC-<n>a` and `AC-<n>.2a` are none. Every repeat
+# is possessive or atomic, since no character one takes can begin what follows
+# it: backtracking ones split a cell of `AC`, a long run of blanks and no number
+# among the three blank repeats every way there is, in time cubic in the run.
+_CELL_ID = re.compile(
+    r"[*_`\s]*+(?:ac[ \t]*+-?[ \t]*+#?[ \t]*+|(?P<word>[a-z][a-z0-9_]*+)-)?"
+    r"(?P<number>\d++(?:\.\d++)*+)(?![a-z0-9]|[._-]\d)",
+    re.IGNORECASE,
+)
 
 # A heading whose first word is `Story`, with the id after it and the rest of the
 # line. Which of these name a story is `_story_heading_id`'s call: most are prose
@@ -409,6 +442,69 @@ def _criterion_table(
             first = extracted
             first_tested = test_at is not None
     return first, first_tested
+
+
+def _criterion_id(cell: str) -> tuple[str, tuple[str, ...]] | None:
+    """The id a criterion cell opens with, as its prefix and numeric parts, or None.
+
+    An `AC` id and a bare number name the same acceptance criterion, so both
+    read with no prefix; any other prefix is kept, in lower case, so `REQ-<n>`
+    and `<n>` stay two ids. Each numeric part compares as an integer, so
+    leading zeros change no id: they are dropped rather than the part
+    converted, since a cell has no length bound and Python refuses to convert
+    a long enough run of digits. Callers compare the result for equality,
+    never with `in`: the `<n>` inside `REQ-<n>` is the confusion
+    `story_sizing.py` retires.
+    """
+    match = _CELL_ID.match(cell or "")
+    if match is None:
+        return None
+    word = (match.group("word") or "").lower()
+    return word, tuple(part.lstrip("0") or "0" for part in match.group("number").split("."))
+
+
+def _claim_of(
+    ident: tuple[str, tuple[str, ...]] | None, claimed: set[tuple[str, tuple[str, ...]]], longest: int
+) -> tuple[str, tuple[str, ...]] | None:
+    """The claimed id a criterion id belongs to, or None.
+
+    That is the id itself when the record claims it, else the longest claimed
+    id it extends by dotted components: `AC-<n>.<m>` is a criterion of
+    `AC-<n>`, unless the record claims `AC-<n>.<m>` for some child. `longest` is the most
+    parts a claimed id has, so a cell with many parts costs no more than a
+    short one.
+    """
+    if ident is None:
+        return None
+    word, parts = ident
+    for end in range(min(len(parts), longest), 0, -1):
+        if (word, parts[:end]) in claimed:
+            return word, parts[:end]
+    return None
+
+
+def _claimed_rows(
+    rows: list[tuple[str, str, str]], claimed_ids: list[str], record_ids: list[str]
+) -> tuple[list[tuple[str, str, str]], int | None]:
+    """A decomposed child's rows: those of the criteria it claims, and how many
+    other listed criteria they leave out.
+
+    `claimed_ids` are the child's ids and `record_ids` every id its split
+    record claims for any child. A criterion is counted once however many rows
+    trace it, and a row with no id counts as one. When no row ties to a
+    claimed id, no row is returned and the count is None, so the line can say
+    that none matched: a row the story may not own never stands beside its
+    verdict.
+    """
+    owned = {ident for ident in map(_criterion_id, claimed_ids) if ident is not None}
+    claimed = owned | {ident for ident in map(_criterion_id, record_ids) if ident is not None}
+    longest = max((len(parts) for _, parts in claimed), default=0)
+    ties = [_claim_of(_criterion_id(row[0]), claimed, longest) in owned for row in rows]
+    kept = [row for row, tie in zip(rows, ties) if tie]
+    if rows and not kept:
+        return [], None
+    left = [_criterion_id(row[0]) for row, tie in zip(rows, ties) if not tie]
+    return kept, len(set(left) - {None}) + left.count(None)
 
 
 # --------------------------------------------------------------------------
@@ -879,6 +975,58 @@ def open_escalations(impl_artifacts: Path | None, stories: list[str], repo: Path
     return out
 
 
+def split_claims(
+    impl_artifacts: Path | None, stories: list[str], repo: Path
+) -> dict[str, tuple[str, list[str], list[str]]]:
+    """Each story one split record names as a child, mapped to the record's
+    file name, the ids its claim map gives the story, and every id that map
+    gives any child (`_claimed_rows` reads the last to tell whose a
+    sub-numbered criterion is).
+
+    The records are read beside the sprint-status.yaml a resume reads
+    (`preflight_check._locate_sprint_status`), each as the split of the key
+    its file name gives, and one counts only when it is well-formed by
+    `gate_eval._split_record`'s rule. A child a record names twice is named
+    once. Fail-soft: no impl-artifacts dir, no sprint-status.yaml, a record
+    that rule refuses, a claim that is not a list of ids as `story_sizing.py`
+    writes them, or a story two records name reads as no claims, and the
+    story renders as before.
+    """
+    if impl_artifacts is None:
+        return {}
+    import preflight_check  # noqa: PLC0415  (sibling script, path set above)
+    import story_sizing  # noqa: PLC0415  (sibling script, path set above)
+
+    def ids_of(value: object) -> list[str] | None:
+        if isinstance(value, list) and value and all(
+            isinstance(ident, str) and story_sizing._ID.fullmatch(ident) for ident in value
+        ):
+            return value
+        return None
+
+    sprint_status = preflight_check._locate_sprint_status(repo, impl_artifacts)
+    if sprint_status is None:
+        return {}
+    named: dict[str, list[tuple[str, list[str] | None, list[str]]]] = {}
+    for path in sorted(sprint_status.parent.glob(".split-*.json")):
+        children, _ = gate_eval._split_record(sprint_status, path.name[len(".split-") : -len(".json")])
+        record = read_json(path) if children else None
+        claims = record.get("claims") if record is not None else None
+        claims = claims if isinstance(claims, dict) else {}
+        record_ids = [ident for value in claims.values() for ident in ids_of(value) or []]
+        for child in dict.fromkeys(children or []):
+            if child in stories:
+                named.setdefault(child, []).append((path.name, ids_of(claims.get(child)), record_ids))
+    out: dict[str, tuple[str, list[str], list[str]]] = {}
+    for story, found in named.items():
+        if len(found) != 1:
+            continue
+        name, ids, record_ids = found[0]
+        if ids is not None:
+            out[story] = (name, ids, record_ids)
+    return out
+
+
 def _marker_sha(impl_artifacts: Path | None, name: str) -> str | None:
     """The first SHA-looking token in a marker file, or None when there is none."""
     if impl_artifacts is None:
@@ -981,6 +1129,7 @@ def story_section(
     recorded: dict[str, str],
     range_end: str | None,
     escalated: dict[str, str] | None = None,
+    claims: dict[str, tuple[str, list[str], list[str]]] | None = None,
 ) -> str:
     checklist = checklist_path(test_artifacts, story) if profile == "production" else None
     checklist_text = read_text(checklist)
@@ -997,6 +1146,15 @@ def story_section(
     if not rows:
         rows = criterion_rows(trace_text, prefer_tested=True)
         criteria_source = trace.name if (rows and trace is not None) else criteria_source
+    # A decomposed child keeps the rows of the criteria its split record gives
+    # it, from either source, and leaves out the rest (module docstring): a
+    # sibling's criterion beside this story's verdict reads as gated by it.
+    # With no row tied to a claimed id it shows none (`left_out` None).
+    claimed = (claims or {}).get(story)
+    left_out: int | None = 0
+    if claimed is not None:
+        split_file, claimed_ids, record_ids = claimed
+        rows, left_out = _claimed_rows(rows, claimed_ids, record_ids)
 
     gate_status, gate_source = gate_status_for(trace_output, story)
     # A recorded verdict is honoured only when this story's own gate artifact
@@ -1035,6 +1193,14 @@ def story_section(
 
     lines = [f"## Story {story}", ""]
     lines.append(f"- Criteria and planned tests: {criteria_source or NA}")
+    if claimed is not None:
+        if left_out is None:
+            tail = "none of the listed criteria matched the claimed ids, so none is shown"
+        else:
+            tail = f"{left_out} other listed {'criterion is' if left_out == 1 else 'criteria are'} left out"
+        lines.append(
+            f"- Claimed criteria: {', '.join(claimed_ids)}, from the split record `{split_file}`; {tail}"
+        )
     if unread_test_column:
         lines.append(
             f"- Planned tests: {NA} in every row, because the first table keyed by acceptance "
@@ -1085,6 +1251,7 @@ def render(
     recorded = resolve_recorded_verdicts(recorded_verdicts(decision_log, keys), stories)
     baselines = {story: baseline_sha(impl_artifacts, story) for story in stories}
     escalated = open_escalations(impl_artifacts, stories, repo)
+    claims = split_claims(impl_artifacts, stories, repo)
 
     header = [
         f"# Gate trail: Epic {epic}",
@@ -1144,6 +1311,7 @@ def render(
                 recorded=recorded,
                 range_end=range_end,
                 escalated=escalated,
+                claims=claims,
             )
         )
     return "\n".join(header + sections).rstrip() + "\n"
