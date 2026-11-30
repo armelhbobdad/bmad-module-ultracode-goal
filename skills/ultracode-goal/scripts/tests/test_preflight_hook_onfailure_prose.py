@@ -399,6 +399,15 @@ def test_troubleshooting_names_the_message_and_the_recovery():
     assert "**A path with a space, left unquoted in the command.**" in section
     assert "`/bin/sh: 1: Projects/app/_bmad-output/implementation-artifacts: not found`" in section
     assert "put each injected value and the script path in single quotes" in section
+    # The cause native Windows gives without a Git Bash Claude Code finds, the
+    # version its refusal is listed under and the fix Claude Code's hooks page gives.
+    assert "**Native Windows without Git for Windows, or with a Git Bash that Claude Code does not find.**" in section
+    assert "Claude Code's changelog lists this refusal under 2.1.299" in section
+    assert (
+        "or set `CLAUDE_CODE_GIT_BASH_PATH` to Git Bash's `bash.exe` when Git Bash is installed where Claude Code "
+        "does not find it, then start a new session." in section
+    )
+    assert "see the paragraph that ends this section" in section
     assert 'REF["See: Every tool call is refused"]' in text
 
 
