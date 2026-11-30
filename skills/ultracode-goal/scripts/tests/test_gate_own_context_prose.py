@@ -864,14 +864,26 @@ _CODE_REVIEW_RIDER = (
     "Tell `bmad-code-review` that each Operator notes entry and the class ledger that step 1 hands the review can "
     "add a finding and never waive one or lower its severity."
 )
+# The sentence between the 8.1.0 pointer and this one (#308): one repair for a
+# score under the gate's threshold, and one more review before the commit when
+# the repair changed a file, which test_execute_test_review_repair_prose.py
+# checks clause by clause.
+_TEST_REVIEW_REPAIR = (
+    "So when this review scores under the 80 `gate_eval.py` holds it to, repair the findings that hold it down, "
+    "other than any an AC prescribes (`references/gate.md`), and when that changes a file, run step 2's tests over "
+    "what it changed until they pass and the review once more before `bmad-code-review`, delegated and briefed as "
+    "the first was, with the first moved aside: whatever the second scores, its findings, not the first's, take the "
+    "routes above and its score sends the story to no third review before the commit, and a test review the gate "
+    "runs of its own gets no such repair."
+)
 
 
 def _step3_points_at_the_rule(step: str) -> bool:
-    """Step 3 is its 8.1.0 text, the 8.1.0 pointer, this one and the code-review
-    rider after it, and nothing else, so no sentence before or after the pointer
-    can take it back."""
+    """Step 3 is its 8.1.0 text, the 8.1.0 pointer, the repair sentence, this
+    one and the code-review rider after it, and nothing else, so no sentence
+    before or after the pointer can take it back."""
     return _flat(step).strip() == (
-        _STEP3_OPENING + " " + _POINTER_8_1_0 + " " + _POINTER + " " + _CODE_REVIEW_RIDER
+        _STEP3_OPENING + " " + _POINTER_8_1_0 + " " + _TEST_REVIEW_REPAIR + " " + _POINTER + " " + _CODE_REVIEW_RIDER
     )
 
 
@@ -926,7 +938,8 @@ def test_step_3_predicate_rejects_the_step_without_the_pointer():
         pytest.param("Run the test review in an agent", "Run the code review in an agent", id="names-the-code-review"),
         pytest.param(", never a fork, as", ", as", id="fork-allowed"),
         pytest.param(", never a fork, as", ", a fork if fork mode is on, as", id="fork-when-on"),
-        pytest.param(_POINTER_8_1_0 + " " + _POINTER, _POINTER + " " + _POINTER_8_1_0, id="before-the-8-1-0-pointer"),
+        pytest.param(_POINTER_8_1_0 + " " + _TEST_REVIEW_REPAIR + " " + _POINTER,
+                     _POINTER + " " + _POINTER_8_1_0 + " " + _TEST_REVIEW_REPAIR, id="before-the-8-1-0-pointer"),
     ],
 )
 def test_step_3_predicate_rejects_a_one_clause_mutant(old, new):
