@@ -5,3 +5,4 @@ summary: |
 migration: |
   Wherever you call `carry_build_cache.py` `out` or `back` yourself, name the stash folder `gate-build`, as `references/gate.md` gives its path (`{workflow.implementation_artifacts}/.scratch-<story_id>/gate-build`), and pass the same path to `drop`. A gate that follows `references/gate.md` needs no change.
 issues: [309]
+prs: [313]
