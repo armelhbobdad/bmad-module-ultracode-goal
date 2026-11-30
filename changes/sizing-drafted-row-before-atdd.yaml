@@ -5,3 +5,4 @@ summary: |
 migration: |
   When a run stops on a decomposed child's `escalation-<story_id>.json` whose `decision_needed` names parent acceptance criteria to sharpen (the child's ATDD run halted on vague criteria), sharpen each criterion it names in the parent's story file yourself, keeping its number, since the run never edits that file and the child rows cite those criteria by number. Then run `/ucg-resolve` and close that escalation: an edit to the story file alone leaves it open, and a resume drives nothing while it is. Resume the run as `/ucg-resolve` hands it back; the resume re-enters Execute at that child, whose ATDD run, which the halt left undone, runs again before its step 1.
 issues: [298]
+prs: [310]
