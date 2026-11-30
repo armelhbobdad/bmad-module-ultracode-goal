@@ -637,6 +637,12 @@ def _troubleshooting_covers_the_probe(text: str) -> bool:
         and _TS_EACH_CAUSE_ITS_FIX in section
         and _TS_ONE_FIX_FOR_BOTH not in section
         and _TS_ANOTHER_HOOK in section
+        and "**Native Windows without Git for Windows, or with a Git Bash that Claude Code does not find.** The "
+        "session then has no Bash tool" in section
+        and "since it reads a command only from a Bash call" in section
+        and "Neither the resume that preflight asks for nor a new invocation helps." in section
+        and "install Git for Windows, or set `CLAUDE_CODE_GIT_BASH_PATH`, then start a new session and invoke the "
+        "run again." in section
         and "**This session does not run the hooks.**" in flat
         and "See [Hooks not firing](#hooks-not-firing)." in flat
     )
