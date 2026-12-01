@@ -77,6 +77,8 @@ skills/ultracode-goal/
 │   ├── merge_customization.py     #   install-time UCG-awareness fragment merge
 │   ├── merge_help_csv.py          #   install-time help-CSV merge
 │   ├── lib/mem_common.py          #   shared Cross-Session Recall primitives and the run store
+│   ├── lib/record_io.py           #   atomic record writes, locked log appends, canonical hashes, schema-aware reads
+│   ├── lib/ucg_records.py         #   the one record resolver: the state root, the common dir's copies, every record's path
 │   └── hooks/
 │       ├── guard_pretooluse.py    #   commit invariants (PreToolUse)
 │       └── budget_stop.py         #   turn budget (Stop)

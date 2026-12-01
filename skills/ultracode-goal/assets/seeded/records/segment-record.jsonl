@@ -1,0 +1,7 @@
+{"entry":"segment-open","schema":1,"segment":"seg-20260101T000000Z"}
+{"entry":"interpreter","real_path":"/opt/sample-python/lib/python3.11/bin/python3.11","schema":1,"segment":"seg-20260101T000000Z","start_path":"/opt/sample-python/bin/python3.11","version":"3.11.9"}
+{"entry":"tool-paths","gh":"/opt/sample-tools/bin/gh","git":"/opt/sample-tools/bin/git","schema":1,"segment":"seg-20260101T000000Z"}
+{"bmad_release":"6.12.0","entry":"workflow-values","max_failed_rounds":3,"remote":"https://example.invalid/sample-owner/sample-repository.git","schema":1,"segment":"seg-20260101T000000Z"}
+{"entry":"plan-row","row":"ready-for-dev","schema":1,"segment":"seg-20260101T000000Z","story":"61-1-sample-story"}
+{"entry":"verdict","schema":1,"segment":"seg-20260101T000000Z","story":"61-1-sample-story","verdict":"PASS"}
+{"entry":"rearm","schema":1,"segment":"seg-20260101T000000Z"}
