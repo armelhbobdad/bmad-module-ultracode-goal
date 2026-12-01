@@ -151,6 +151,8 @@ def _scan(scripts: Path) -> list[str]:
 _RELEASE = "v" + ".".join(["8", "1", "2"])
 _EARLIER = "v" + ".".join(["8", "0", "0"])
 _THROWAWAY = "v" + ".".join(["4", "5", "6"])
+_CANDIDATE = "v" + ".".join(["9", "0", "0"]) + "-rc.1"
+_ALPHA = _EARLIER + "-alpha.0"
 
 _GIT_HELPER = (
     "import subprocess\n\n\n"
@@ -183,6 +185,30 @@ _SEEDED = {
         + f'    _git(tmp_path, "tag", "{_EARLIER}")\n    _git(tmp_path, "log", "{_EARLIER}..HEAD")\n',
     ),
     "record-script": ("tests/baseline_record.py", f'TAG = "{_RELEASE}"\n'),
+    "test-in-a-subfolder": (
+        "tests/nested/test_sample.py",
+        _GIT_HELPER + f'def test_sample(tmp_path):\n    _git(tmp_path, "diff", "{_RELEASE}", "--", "a.txt")\n',
+    ),
+    "range-ending-at-a-tag": ("lib/sample_lib.py", f'RANGE = ["git", "log", "HEAD..{_RELEASE}"]\n'),
+    "symmetric-range-ending-at-a-tag": ("lib/sample_lib.py", f'RANGE = ["git", "diff", "main...{_RELEASE}"]\n'),
+    "parent-of-a-tag": ("sample_tool.py", f'import subprocess\n\nsubprocess.run(["git", "diff", "{_RELEASE}^"], check=False)\n'),
+    "ancestor-of-a-tag": ("sample_tool.py", f'import subprocess\n\nsubprocess.run(["git", "diff", "{_RELEASE}~2"], check=False)\n'),
+    "reflog-of-a-tag": ("sample_tool.py", f'import subprocess\n\nsubprocess.run(["git", "show", "{_RELEASE}@{{1}}"], check=False)\n'),
+    "latest-tagged-commit-listed": (
+        "tests/test_sample.py",
+        _GIT_HELPER + 'def test_sample(tmp_path):\n    _git(tmp_path, "rev-list", "--' + 'tags", "--max-count=1")\n',
+    ),
+    "release-candidate-tag": (
+        "tests/test_sample.py",
+        _GIT_HELPER + f'def test_sample(tmp_path):\n    _git(tmp_path, "diff", "{_CANDIDATE}", "--", "a.txt")\n',
+    ),
+    "range-from-an-alpha-tag": ("lib/sample_lib.py", f'RANGE = ["git", "log", "{_ALPHA}..HEAD"]\n'),
+    "release-tag-beside-a-throwaway-tag": (
+        "tests/test_sample.py",
+        _GIT_HELPER
+        + f'_TAG = "{_THROWAWAY}"\n\n\ndef test_sample(tmp_path):\n    _git(tmp_path, "tag", _TAG)\n'
+        + f'    _git(tmp_path, "diff", "{_RELEASE}", "--", "a.txt")\n',
+    ),
 }
 
 
@@ -193,6 +219,7 @@ def _layout(tmp_path: Path, seeded: str) -> Path:
     (scripts / "kernel_sample.py").write_text('"""A kernel script that names no tag."""\n', encoding="utf-8")
     (scripts / "tests" / "fixtures" / "sample_fixture.py").write_text(f'TAG = "{_RELEASE}"\n', encoding="utf-8")
     relative, text = _SEEDED[seeded]
+    (scripts / relative).parent.mkdir(parents=True, exist_ok=True)
     (scripts / relative).write_text(text, encoding="utf-8")
     return scripts
 
@@ -210,6 +237,20 @@ def _layout(tmp_path: Path, seeded: str) -> Path:
         pytest.param("tag-ref-in-a-hook", "hooks/sample_hook.py", id="seeded-hook-builds-a-tag-ref"),
         pytest.param("latest-tag-looked-up", "tests/test_sample.py", id="seeded-test-looks-up-the-latest-tag"),
         pytest.param("helper-beside-the-record-script", "tests/other_record.py", id="seeded-another-helper-beside-the-record-script"),
+        pytest.param("test-in-a-subfolder", "tests/nested/test_sample.py", id="seeded-test-in-a-subfolder-diffs-against-a-release-tag"),
+        pytest.param("range-ending-at-a-tag", "lib/sample_lib.py", id="seeded-library-logs-a-range-ending-at-a-release-tag"),
+        pytest.param("symmetric-range-ending-at-a-tag", "lib/sample_lib.py", id="seeded-library-diffs-a-symmetric-range-ending-at-a-release-tag"),
+        pytest.param("parent-of-a-tag", "sample_tool.py", id="seeded-kernel-script-diffs-against-the-parent-of-a-release-tag"),
+        pytest.param("ancestor-of-a-tag", "sample_tool.py", id="seeded-kernel-script-diffs-against-an-ancestor-of-a-release-tag"),
+        pytest.param("reflog-of-a-tag", "sample_tool.py", id="seeded-kernel-script-shows-a-reflog-entry-of-a-release-tag"),
+        pytest.param("latest-tagged-commit-listed", "tests/test_sample.py", id="seeded-test-lists-the-latest-tagged-commit-without-describe"),
+        pytest.param("release-candidate-tag", "tests/test_sample.py", id="seeded-test-diffs-against-a-release-candidate-tag"),
+        pytest.param("range-from-an-alpha-tag", "lib/sample_lib.py", id="seeded-library-logs-a-range-from-an-alpha-tag"),
+        pytest.param(
+            "release-tag-beside-a-throwaway-tag",
+            "tests/test_sample.py",
+            id="seeded-test-diffs-against-a-release-tag-beside-its-throwaway-tag",
+        ),
     ],
 )
 def test_no_other_file_names_a_tag(tmp_path, seeded, expect):

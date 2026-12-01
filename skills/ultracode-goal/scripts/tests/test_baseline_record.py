@@ -370,6 +370,86 @@ def _unknown_key_ignored(repo: Path, out: Path) -> None:
     assert sorted(module.read_record(extended)) == ["files", "fragments", "surfaces", "tag"]
 
 
+# A second release of the throwaway repository: the sample tree with a few files written over it.
+_VARIANT_TAG = "v0.0.2"
+
+
+def _variant_record(repo: Path, files: dict[str, str | bytes]) -> dict:
+    """The record written at the second tag, whose tree is the first tag's with `files` written over it."""
+    _git(repo, "checkout", "-q", "-f", _TAG)
+    _git(repo, "clean", "-q", "-f", "-d")
+    for relative, text in files.items():
+        _write(repo, relative, text)
+    _commit(repo, "a variant of the sample tree")
+    _git(repo, "tag", _VARIANT_TAG)
+    out = repo.parent / "variant-record.json"
+    done = _run(repo, "--tag", _VARIANT_TAG, "--out", str(out))
+    assert done.returncode == 0, done.stderr
+    return _module().read_record(out)
+
+
+def _commands_registered_only(repo: Path, out: Path) -> None:
+    # The CLI requires a third command module and never registers it.
+    cli = _CLI.replace("const sampleStatus", "const sampleHidden = require('./commands/hidden');\nconst sampleStatus")
+    record = _variant_record(repo, {"tools/cli/ucg-cli.js": cli})
+    assert record["surfaces"]["installer_commands"] == ["install", "status"]
+
+
+def _command_by_literal_call(repo: Path, out: Path) -> None:
+    cli = _CLI + "program.command('sample-direct <path>').action(() => {});\n"
+    record = _variant_record(repo, {"tools/cli/ucg-cli.js": cli})
+    assert record["surfaces"]["installer_commands"] == ["install", "sample-direct", "status"]
+
+
+def _command_name_not_usage(repo: Path, out: Path) -> None:
+    status = "module.exports = {\n  command: 'status [directory]',\n};\n"
+    record = _variant_record(repo, {"tools/cli/commands/status.js": status})
+    assert record["surfaces"]["installer_commands"] == ["install", "status"]
+
+
+def _test_functions_of_python_files_only(repo: Path, out: Path) -> None:
+    # A fixture whose text is a Python test function, in a file that is not a Python file.
+    fixture = f"{_TESTS}/fixtures/sample-module.txt"
+    record = _variant_record(repo, {fixture: _NODE_PY_TEST})
+    assert record["files"][fixture] == {"sha256": _sha(_NODE_PY_TEST)}
+
+
+def _tests_folder_table_no_kind(repo: Path, out: Path) -> None:
+    table = 'HANDOFF_KINDS = frozenset({"sample-test-only"})\n'
+    record = _variant_record(repo, {f"{_TESTS}/helper_kinds.py": table})
+    assert record["surfaces"]["escalation_kinds"] == _EXPECTED_SURFACES["escalation_kinds"]
+
+
+def _status_given_by_keyword(repo: Path, out: Path) -> None:
+    envelope = _ENVELOPE + '\n\ndef failed():\n    return dict(status="failed", skill="sample")\n'
+    record = _variant_record(repo, {"skills/ultracode-goal/scripts/headless_envelope.py": envelope})
+    assert record["surfaces"]["headless_envelope_status_values"] == ["blocked", "complete", "failed"]
+
+
+def _lone_cr_read_as_lf(repo: Path, out: Path) -> None:
+    path = f"{_TESTS}/test_cr.py"
+    data = _sample_module().replace("\n", "\r").encode("utf-8")
+    record = _variant_record(repo, {path: data})
+    assert record["files"][path] == {
+        "sha256": _sha(data),
+        "test_functions": {"test_one": _sha(_TEST_ONE), "test_two": _sha(_TEST_TWO)},
+        "outside": _sha(_SAMPLE_OUTSIDE),
+    }
+
+
+def _flags_not_positionals(repo: Path, out: Path) -> None:
+    positional = '    parser.add_argument("sample_story")\n    return 0\n'
+    record = _variant_record(
+        repo,
+        {
+            "skills/ultracode-goal/scripts/gate_eval.py": _GATE_EVAL.replace("    return 0\n", positional),
+            "skills/ultracode-goal/scripts/preflight_check.py": _PREFLIGHT.replace("    return 0\n", positional),
+        },
+    )
+    assert record["surfaces"]["gate_eval_flags"] == _EXPECTED_SURFACES["gate_eval_flags"]
+    assert record["surfaces"]["preflight_check_flags"] == _EXPECTED_SURFACES["preflight_check_flags"]
+
+
 @pytest.mark.parametrize(
     "check",
     [
@@ -378,6 +458,14 @@ def _unknown_key_ignored(repo: Path, out: Path) -> None:
         pytest.param(_record_folder_left_out, id="record-folder-left-out"),
         pytest.param(_non_tag_refused, id="non-tag-refused"),
         pytest.param(_unknown_key_ignored, id="reader-reads-an-unknown-key-as-the-same-record"),
+        pytest.param(_commands_registered_only, id="installer-commands-only-those-the-cli-registers"),
+        pytest.param(_command_by_literal_call, id="installer-command-registered-by-a-literal-call"),
+        pytest.param(_command_name_not_usage, id="installer-command-name-not-its-usage-string"),
+        pytest.param(_test_functions_of_python_files_only, id="test-functions-read-in-a-python-file-only"),
+        pytest.param(_tests_folder_table_no_kind, id="handoff-table-under-a-tests-folder-gives-no-kind"),
+        pytest.param(_status_given_by_keyword, id="status-value-given-as-a-keyword"),
+        pytest.param(_lone_cr_read_as_lf, id="lone-cr-read-as-lf"),
+        pytest.param(_flags_not_positionals, id="flags-hold-no-positional-argument"),
     ],
 )
 def test_record_written_from_tag(tmp_path, check):
@@ -611,6 +699,16 @@ def _case_test_file_no_longer_parses(repo: Path) -> list[dict]:
     return []
 
 
+def _case_entry_says_nothing_done(repo: Path) -> list[dict]:
+    _write(repo, _sample_path("test_sample.py"), _sample_module(two=_TWO_AGAIN))
+    return [_entry(_sample_path("test_sample.py"), [], test_functions={"test_two": _sha(_TWO_AGAIN)})]
+
+
+def _case_entry_done_value_outside_the_list(repo: Path) -> list[dict]:
+    _write(repo, _sample_path("test_sample.py"), _sample_module(two=_TWO_AGAIN))
+    return [_entry(_sample_path("test_sample.py"), ["changed", "rewritten"], test_functions={"test_two": _sha(_TWO_AGAIN)})]
+
+
 @pytest.mark.parametrize(
     ("case", "expect"),
     [
@@ -655,10 +753,17 @@ def _case_test_file_no_longer_parses(repo: Path) -> list[dict]:
             id="seeded-module-table-at-an-earlier-helpers-entry-not-the-latest",
         ),
         pytest.param(_case_test_file_no_longer_parses, "test_one", id="seeded-test-file-that-no-longer-parses"),
+        pytest.param(_case_entry_says_nothing_done, "says what was done", id="seeded-entry-says-nothing-was-done"),
+        pytest.param(
+            _case_entry_done_value_outside_the_list,
+            "says what was done",
+            id="seeded-entry-says-a-done-value-outside-the-list",
+        ),
     ],
 )
 def test_baseline_tests_unchanged_or_listed(tmp_path, case, expect):
     module = _module()
+    refusal = None
     if case is None:
         root = _REPO_ROOT
         record = module.read_record(root / _BASELINE / "record.json")
@@ -674,8 +779,12 @@ def test_baseline_tests_unchanged_or_listed(tmp_path, case, expect):
         listing = root / _BASELINE / "changed-tests.json"
         listing.write_text(json.dumps({"entries": case(root)}, indent=2) + "\n", encoding="utf-8")
         record = module.read_record(out)
-        entries = module.read_changed_tests(listing)
-    problems = module.compare_with_record(record, entries, root)
+        try:
+            entries = module.read_changed_tests(listing)
+        except module.RecordError as error:
+            # A list whose entry the reader refuses fails the comparison: the refusal is its problem.
+            entries, refusal = [], str(error)
+    problems = [refusal] if refusal is not None else module.compare_with_record(record, entries, root)
     if expect is None:
         assert problems == []
     else:
