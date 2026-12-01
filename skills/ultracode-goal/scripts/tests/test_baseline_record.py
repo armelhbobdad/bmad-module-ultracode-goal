@@ -491,6 +491,126 @@ def _case_words_hold_a_story_key(repo: Path) -> list[dict]:
     ]
 
 
+_FIXTURE_ONCE = "A sample fixture, changed.\n"
+_FIXTURE_TWICE = "A sample fixture, changed twice.\n"
+_TABLE_AGAIN = '_TABLE = (\n    "alpha",  # a comment inside a statement\n    "delta",\n)\n'
+
+
+def _outside_with(table: str) -> str:
+    return _HEADER + _IMPORTS + table + _FIXTURE + _HELPER + _TRAILER
+
+
+def _helpers_entry(table: str) -> dict:
+    return _entry(
+        _sample_path("test_sample.py"),
+        ["helpers changed"],
+        test_functions={"test_one": _sha(_TEST_ONE)},
+        outside=_sha(_outside_with(table)),
+    )
+
+
+def _fixture_entry(done: list[str], text: str | None = None) -> dict:
+    values = {} if text is None else {"sha256": _sha(text)}
+    return _entry(_sample_path("fixtures/sample.md"), done, **values)
+
+
+def _remove(repo: Path, relative: str) -> None:
+    (repo / relative).unlink()
+
+
+def _record_also_holds(repo: Path, relative: str, text: str) -> None:
+    """The throwaway record holds one more file, as the tag would have held it."""
+    record_path = repo / _BASELINE / "record.json"
+    record = json.loads(record_path.read_text(encoding="utf-8"))
+    record["files"][relative] = {"sha256": _sha(text)}
+    record_path.write_text(json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+
+def _case_fixture_removed_with_entry(repo: Path) -> list[dict]:
+    _remove(repo, _sample_path("fixtures/sample.md"))
+    return [_fixture_entry(["removed"])]
+
+
+def _case_test_file_removed_with_entry(repo: Path) -> list[dict]:
+    _remove(repo, _sample_path("test_sample.py"))
+    return [_entry(_sample_path("test_sample.py"), ["removed"], test_functions={"test_one": None, "test_two": None})]
+
+
+def _case_back_at_the_record_after_entries(repo: Path) -> list[dict]:
+    # Each value below was changed by an entry and stands again as the record holds it.
+    return [
+        _entry(
+            _sample_path("test_sample.py"),
+            ["changed", "helpers changed"],
+            test_functions={"test_two": _sha(_TWO_AGAIN)},
+            outside=_sha(_outside_with(_TABLE_CHANGED)),
+        ),
+        _fixture_entry(["regenerated"], _FIXTURE_ONCE),
+    ]
+
+
+def _case_entry_path_holds_a_key_shape(repo: Path) -> list[dict]:
+    # The words are read for the shape of a story key, never the path the entry names.
+    key = "-".join(["41", "3"])
+    relative = _sample_path(f"fixtures/impl-artifacts/{key}-sample-story.md")
+    _record_also_holds(repo, relative, "A sample story file.\n")
+    _write(repo, relative, _FIXTURE_ONCE)
+    return [_entry(relative, ["regenerated"], sha256=_sha(_FIXTURE_ONCE))]
+
+
+def _case_fixture_gone_no_entry(repo: Path) -> list[dict]:
+    _remove(repo, _sample_path("fixtures/sample.md"))
+    return []
+
+
+def _case_fixture_changed_again(repo: Path) -> list[dict]:
+    _write(repo, _sample_path("fixtures/sample.md"), _FIXTURE_TWICE)
+    return [_fixture_entry(["regenerated"], _FIXTURE_ONCE)]
+
+
+def _case_fixture_at_an_earlier_entry(repo: Path) -> list[dict]:
+    _write(repo, _sample_path("fixtures/sample.md"), _FIXTURE_ONCE)
+    return [_fixture_entry(["regenerated"], _FIXTURE_ONCE), _fixture_entry(["regenerated"], _FIXTURE_TWICE)]
+
+
+def _case_fixture_gone_after_an_entry_restored_it(repo: Path) -> list[dict]:
+    _remove(repo, _sample_path("fixtures/sample.md"))
+    return [_fixture_entry(["removed"]), _fixture_entry(["regenerated"], _FIXTURE_ONCE)]
+
+
+def _case_fixture_present_after_an_entry_removed_it(repo: Path) -> list[dict]:
+    _write(repo, _sample_path("fixtures/sample.md"), _FIXTURE_ONCE)
+    return [_fixture_entry(["regenerated"], _FIXTURE_ONCE), _fixture_entry(["removed"])]
+
+
+def _case_helper_script_changed_no_entry(repo: Path) -> list[dict]:
+    _write(repo, _sample_path("helper_sample.py"), "def build():\n    return 2\n")
+    return []
+
+
+def _case_function_at_an_earlier_entry(repo: Path) -> list[dict]:
+    _write(repo, _sample_path("test_sample.py"), _sample_module(two=_TWO_AGAIN))
+    return [
+        _entry(_sample_path("test_sample.py"), ["changed"], test_functions={"test_two": _sha(_TWO_AGAIN)}),
+        _entry(_sample_path("test_sample.py"), ["changed"], test_functions={"test_two": _sha(_TWO_THIRD)}),
+    ]
+
+
+def _case_table_changed_again(repo: Path) -> list[dict]:
+    _write(repo, _sample_path("test_sample.py"), _sample_module(table=_TABLE_AGAIN))
+    return [_helpers_entry(_TABLE_CHANGED)]
+
+
+def _case_table_at_an_earlier_helpers_entry(repo: Path) -> list[dict]:
+    _write(repo, _sample_path("test_sample.py"), _sample_module(table=_TABLE_CHANGED))
+    return [_helpers_entry(_TABLE_CHANGED), _helpers_entry(_TABLE_AGAIN)]
+
+
+def _case_test_file_no_longer_parses(repo: Path) -> list[dict]:
+    _write(repo, _sample_path("test_sample.py"), _sample_module() + "\ndef test_broken(:\n")
+    return []
+
+
 @pytest.mark.parametrize(
     ("case", "expect"),
     [
@@ -500,6 +620,10 @@ def _case_words_hold_a_story_key(repo: Path) -> list[dict]:
         pytest.param(_case_table_changed_with_helpers_entry, None, id="module-table-changed-with-a-helpers-entry"),
         pytest.param(_case_fixture_changed_with_entry, None, id="fixture-changed-with-its-entry"),
         pytest.param(_case_function_removed_with_entry, None, id="function-removed-with-its-entry"),
+        pytest.param(_case_fixture_removed_with_entry, None, id="fixture-removed-with-its-entry"),
+        pytest.param(_case_test_file_removed_with_entry, None, id="test-file-removed-with-its-entry"),
+        pytest.param(_case_back_at_the_record_after_entries, None, id="values-back-at-the-record-after-their-entries"),
+        pytest.param(_case_entry_path_holds_a_key_shape, None, id="entry-path-holds-a-story-key-shape"),
         pytest.param(_case_function_changed_no_entry, "test_two", id="seeded-function-changed-with-no-entry"),
         pytest.param(_case_function_changed_again, "test_two", id="seeded-listed-function-changed-again"),
         pytest.param(_case_table_changed_no_helpers_entry, "outside its test functions", id="seeded-module-table-changed-with-no-helpers-entry"),
@@ -509,6 +633,28 @@ def _case_words_hold_a_story_key(repo: Path) -> list[dict]:
         pytest.param(_case_function_gone_no_entry, "test_two", id="seeded-function-gone-with-no-entry"),
         pytest.param(_case_node_test_changed_no_entry, "test-sample.js", id="seeded-node-test-changed-with-no-entry"),
         pytest.param(_case_words_hold_a_story_key, "story key", id="seeded-entry-words-hold-a-story-key"),
+        pytest.param(_case_fixture_gone_no_entry, "fixtures/sample.md is gone", id="seeded-fixture-gone-with-no-entry"),
+        pytest.param(_case_fixture_changed_again, "fixtures/sample.md", id="seeded-fixture-changed-again-after-its-entry"),
+        pytest.param(_case_fixture_at_an_earlier_entry, "fixtures/sample.md", id="seeded-fixture-at-an-earlier-entry-not-the-latest"),
+        pytest.param(
+            _case_fixture_gone_after_an_entry_restored_it,
+            "fixtures/sample.md is gone",
+            id="seeded-fixture-gone-after-its-latest-entry-restored-it",
+        ),
+        pytest.param(
+            _case_fixture_present_after_an_entry_removed_it,
+            "fixtures/sample.md",
+            id="seeded-fixture-present-after-its-latest-entry-removed-it",
+        ),
+        pytest.param(_case_helper_script_changed_no_entry, "helper_sample.py", id="seeded-helper-script-changed-with-no-entry"),
+        pytest.param(_case_function_at_an_earlier_entry, "test_two", id="seeded-listed-function-at-an-earlier-entry-not-the-latest"),
+        pytest.param(_case_table_changed_again, "outside its test functions", id="seeded-module-table-changed-again-after-its-helpers-entry"),
+        pytest.param(
+            _case_table_at_an_earlier_helpers_entry,
+            "outside its test functions",
+            id="seeded-module-table-at-an-earlier-helpers-entry-not-the-latest",
+        ),
+        pytest.param(_case_test_file_no_longer_parses, "test_one", id="seeded-test-file-that-no-longer-parses"),
     ],
 )
 def test_baseline_tests_unchanged_or_listed(tmp_path, case, expect):

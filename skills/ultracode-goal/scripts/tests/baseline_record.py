@@ -567,14 +567,16 @@ def compare_with_record(record: dict, entries: list[dict], root: Path | str) -> 
         if "test_functions" not in recorded:
             if data is None:
                 continue
-            latest = [entry["sha256"] for entry in listed if "sha256" in entry]
+            # The latest entry for the file, never an earlier one: a latest entry that says removed records none.
+            latest = listed[-1].get("sha256") if listed else None
             now = sha256(data)
-            if now != recorded["sha256"] and (not latest or now != latest[-1]):
-                problems.append(
-                    f"{path} differs from the record and from the sha256 its latest entry records"
-                    if latest
-                    else f"{path} differs from the record, and no entry records its sha256"
-                )
+            if now != recorded["sha256"] and now != latest:
+                if latest is not None:
+                    problems.append(f"{path} differs from the record and from the sha256 its latest entry records")
+                elif listed:
+                    problems.append(f"{path} differs from the record, and its latest entry records no sha256")
+                else:
+                    problems.append(f"{path} differs from the record, and no entry records its sha256")
             continue
         parts = python_parts(data) if data is not None else None
         now_functions, now_outside = parts if parts is not None else ({}, None)
