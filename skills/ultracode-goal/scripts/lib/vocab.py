@@ -1,0 +1,108 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+"""The kernel's one vocabulary: every kind, class and reason UCG writes, in one place.
+
+A shared kernel module, not a command: scripts import it as
+``from lib import vocab``. Hooks import nothing of UCG's, so the guard keeps a
+copy of every table below between two fence lines, and a test keeps that copy
+equal to this module, value for value. A change here is made there too.
+
+- ``RULE_CLASSES``: the classes of the guard's rules.
+- ``RULE_IDS``: every guard rule id, of the form ``G-<class>-<nn>``, with its one
+  class. A rule is entered here, with its class, by the change that adds it.
+- ``DENY_KINDS``: each kind of refusal and the rule class it belongs to; a
+  refusal a kernel script makes itself (a missing handoff, the start-time
+  self-check) is no guard rule, and has no class.
+- ``RED_KINDS``: RED kinds with their overridable flag. The integrity REDs (a
+  pin mismatch, a hook silencer, an unexplained tip move) cannot be overridden:
+  their exits are restoring the input, a re-pin, a tip ruling or a readable code
+  host.
+- ``ESCALATION_KINDS``: the kinds of an escalation or a hand-off the kernel and
+  the stage text write.
+- ``PIN_HISTORY_CLASSES``: the classes of a pin-history entry, each with the
+  reasons an entry of that class gives.
+- ``KERNEL_SCRIPTS``: the top-level kernel scripts, every script directly under
+  ``scripts/`` but the three install-time ones (``merge_config.py``,
+  ``merge_customization.py`` and ``merge_help_csv.py``), which run through uv.
+
+Every class, kind and reason is lowercase kebab-case. Each table here is plain
+data: tuples and dicts of strings, so the guard's copy reads as the same values.
+
+Stdlib only.
+"""
+
+from __future__ import annotations
+
+RULE_CLASSES = (
+    "ref-move",
+    "push",
+    "cross-checkout",
+    "protected-record",
+    "judge-input",
+    "settings",
+    "attended-step",
+    "session",
+    "commit-gate",
+    "recall",
+    "kernel-form",
+)
+
+RULE_IDS: dict[str, str] = {}
+
+DENY_KINDS: dict[str, str | None] = {
+    "settings-file-write": "settings",
+    "kernel-start-form": "kernel-form",
+    "hook-script-call": "kernel-form",
+    "kernel-form-expansion": "kernel-form",
+    "unconsumed-handoff-slot": "kernel-form",
+    "health-check-file-call": "attended-step",
+    "missing-handoff": None,
+    "start-self-check": None,
+}
+
+RED_KINDS: dict[str, dict[str, bool]] = {
+    "pin-mismatch": {"overridable": False},
+    "hook-silencer": {"overridable": False},
+    "unexplained-tip-move": {"overridable": False},
+}
+
+ESCALATION_KINDS = (
+    "ac-amendment-needed",
+    "budget-overrun",
+    "coupled-stories",
+    "defined-not-driven",
+    "evidence-commit-rejected",
+    "operator-evidence-owed",
+    "story-decomposed",
+)
+
+PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
+    "launch": ("first-launch", "boundary-re-pin"),
+    "opt-in": ("broken-state-ruling",),
+    "ruling": ("pin-break", "interpreter-gone", "hooks-rearmed"),
+}
+
+KERNEL_SCRIPTS = (
+    "carry_build_cache.py",
+    "claim_check.py",
+    "drive_epic.py",
+    "formalize_check.py",
+    "gate_eval.py",
+    "gate_trail.py",
+    "headless_envelope.py",
+    "health_check_fp.py",
+    "link_worktree_deps.py",
+    "mem_observation.py",
+    "mem_recall.py",
+    "moved_ac_check.py",
+    "mutate_check.py",
+    "operator_owed.py",
+    "preflight_check.py",
+    "probe_servers.py",
+    "red_ids.py",
+    "status_render.py",
+    "story_sizing.py",
+)

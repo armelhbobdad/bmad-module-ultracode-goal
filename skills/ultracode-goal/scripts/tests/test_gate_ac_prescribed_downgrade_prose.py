@@ -725,11 +725,16 @@ def _stops_on_it(preflight_check, drive_epic, impl: Path, project_root: Path, st
 
 
 def test_no_script_names_the_kind_and_a_resume_stops_on_it(tmp_path: Path, monkeypatch):
-    """`kind` is open vocabulary, so no script changes for it. These pin that it stays a decision:
+    """`kind` is open vocabulary, so no script changes for it: no script but the kernel's vocabulary,
+    `lib/vocab.py`, and the guard's fenced copy of it names the kind. These pin that it stays a decision:
     decision-pending until /ucg-resolve closes it, and an escalation, not a handoff, to the driver."""
     scripts = sorted([*_SCRIPTS.glob("*.py"), *(_SCRIPTS / "hooks").glob("*.py"), *(_SCRIPTS / "lib").glob("*.py")])
     assert scripts
-    assert [p.name for p in scripts if _KIND in _read(p)] == []
+    vocabulary, guard = _SCRIPTS / "lib" / "vocab.py", _SCRIPTS / "hooks" / "guard_pretooluse.py"
+    texts = {p: _read(p) for p in scripts if p != vocabulary}
+    # The guard's copy of the vocabulary, between its two fence lines, is the vocabulary: it is not read.
+    texts[guard] = re.sub(r"(?ms)^# --- vocabulary copy begin.*?^# --- vocabulary copy end[^\n]*$", "", texts[guard])
+    assert [p.name for p, text in texts.items() if _KIND in text] == []
     preflight_check, drive_epic, red_ids = _load("preflight_check"), _load("drive_epic"), _load("red_ids")
     assert _KIND not in preflight_check._HANDOFF_KINDS | drive_epic.HANDOFF_KINDS
     impl = tmp_path / "impl"

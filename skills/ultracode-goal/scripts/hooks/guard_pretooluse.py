@@ -178,6 +178,86 @@ from typing import NamedTuple, NoReturn
 
 DEFAULT_PROTECTED = ["main", "master"]
 
+# --- vocabulary copy begin: lib/vocab.py, value for value ---------------------
+# This hook imports nothing from lib/ (module docstring), so it keeps its own
+# copy of every table of lib/vocab.py, the kernel's one vocabulary, between
+# this line and the end line below. The parity test in test_vocab.py reads the
+# text between the two lines and compares each table with the module's, value
+# for value, so a change to either side reds until it is made to both.
+
+RULE_CLASSES = (
+    "ref-move",
+    "push",
+    "cross-checkout",
+    "protected-record",
+    "judge-input",
+    "settings",
+    "attended-step",
+    "session",
+    "commit-gate",
+    "recall",
+    "kernel-form",
+)
+
+RULE_IDS: dict[str, str] = {}
+
+DENY_KINDS: dict[str, str | None] = {
+    "settings-file-write": "settings",
+    "kernel-start-form": "kernel-form",
+    "hook-script-call": "kernel-form",
+    "kernel-form-expansion": "kernel-form",
+    "unconsumed-handoff-slot": "kernel-form",
+    "health-check-file-call": "attended-step",
+    "missing-handoff": None,
+    "start-self-check": None,
+}
+
+RED_KINDS: dict[str, dict[str, bool]] = {
+    "pin-mismatch": {"overridable": False},
+    "hook-silencer": {"overridable": False},
+    "unexplained-tip-move": {"overridable": False},
+}
+
+ESCALATION_KINDS = (
+    "ac-amendment-needed",
+    "budget-overrun",
+    "coupled-stories",
+    "defined-not-driven",
+    "evidence-commit-rejected",
+    "operator-evidence-owed",
+    "story-decomposed",
+)
+
+PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
+    "launch": ("first-launch", "boundary-re-pin"),
+    "opt-in": ("broken-state-ruling",),
+    "ruling": ("pin-break", "interpreter-gone", "hooks-rearmed"),
+}
+
+KERNEL_SCRIPTS = (
+    "carry_build_cache.py",
+    "claim_check.py",
+    "drive_epic.py",
+    "formalize_check.py",
+    "gate_eval.py",
+    "gate_trail.py",
+    "headless_envelope.py",
+    "health_check_fp.py",
+    "link_worktree_deps.py",
+    "mem_observation.py",
+    "mem_recall.py",
+    "moved_ac_check.py",
+    "mutate_check.py",
+    "operator_owed.py",
+    "preflight_check.py",
+    "probe_servers.py",
+    "red_ids.py",
+    "status_render.py",
+    "story_sizing.py",
+)
+
+# --- vocabulary copy end ------------------------------------------------------
+
 
 def _read_event() -> dict:
     try:

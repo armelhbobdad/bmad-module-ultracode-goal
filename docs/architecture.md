@@ -79,6 +79,7 @@ skills/ultracode-goal/
 │   ├── lib/mem_common.py          #   shared Cross-Session Recall primitives and the run store
 │   ├── lib/record_io.py           #   atomic record writes, locked log appends, canonical hashes, schema-aware reads
 │   ├── lib/ucg_records.py         #   the one record resolver: the state root, the common dir's copies, every record's path
+│   ├── lib/vocab.py               #   the one vocabulary: kinds, classes, reasons, rule ids, the kernel script list
 │   └── hooks/
 │       ├── guard_pretooluse.py    #   commit invariants (PreToolUse)
 │       └── budget_stop.py         #   turn budget (Stop)

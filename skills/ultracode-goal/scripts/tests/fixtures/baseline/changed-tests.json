@@ -1,0 +1,130 @@
+{
+  "entries": [
+    {
+      "file": "skills/ultracode-goal/scripts/tests/fixtures/gate_run_the_gate_no_ticker.md",
+      "done": [
+        "changed"
+      ],
+      "sha256": "719d63581c776aac5f9252e059785b6788f6009a92309e7cc470ebbce7e5daca",
+      "words": "em dashes replaced in the stage text and the skills' text: the pinned words follow the punctuation"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/fixtures/preflight_briefing_five_bullets.md",
+      "done": [
+        "changed"
+      ],
+      "sha256": "b0043eab31e2e4daec152940eeffe73fb6adcf4471ce3830440ecfd25f269e76",
+      "words": "em dashes replaced in the stage text and the skills' text: the pinned words follow the punctuation"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_carry_build_cache.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_a_dir_outside_the_worktree_is_refused": "369b50e9ea1ffee363c5d71aa8aa1557576fdcf424ed81f108cfd92377449a81",
+        "test_a_linked_build_folder_never_moves": "719a4353b97c07814e56cc26c69ef2b0203f8fad65c384976a42d7fc460ff565",
+        "test_a_missing_worktree_is_refused": "e9215ae2ea88487b8180aca2d217589804d4f0c1c7f60097f60a6978527d1127",
+        "test_a_named_folder_of_another_toolchain_is_carried_instead": "9a82646821a3fb51f6da43d7128f4ab836aef65548eaaf741d1c71048a978abf",
+        "test_a_named_test_result_cache_is_never_carried": "079603f9598776d309cb2cadce8d4bb85a867d41ca6f6544cf21a3543799ab8b",
+        "test_a_run_result_that_cannot_be_deleted_keeps_the_folder_out_of_the_stash": "f053e9483531b3b38a2109a25712e5dc626a3c12b3d0530bb3782035b814e75d",
+        "test_a_stash_inside_the_worktree_is_refused": "e7669d054e2f1d10dce6b0685381c1144f3d15e6962724f8b7d322a6c0bad9d2",
+        "test_a_worktree_with_no_build_folder_makes_no_stash": "e0559fcee7f555c5c7d4eafbacfa8f52e1d5f54ee784c894b63e07434ae19703",
+        "test_back_through_a_link_in_the_new_worktree_moves_nothing": "f04333f0f0dffcd8ce0232ef4f614fca01e91c4337c6c8e0178074a1d298ca06",
+        "test_back_with_no_stash_carries_nothing": "64611b10057291d7379bcea994c0440295e98f64c625cea1c13c787b28fdca01",
+        "test_the_walk_skips_nested_trees_and_other_caches": "e7a554829db7c0fef0b8819687386847c6d68bb9ccb7c36ac7acb0ff6401053f"
+      },
+      "words": "`out` and `back` refuse a stash folder not named `gate-build`"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_decision_id_and_marker_lifecycle.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_unparseable_decisions_file_fails_closed_with_a_stated_exit": "9f9193f194d991758d3f936f2c64fb9219b1e2bc88615539e073da25a6b81112"
+      },
+      "words": "em dashes replaced in the stage text and the skills' text: the pinned words follow the punctuation"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_escalation_sidecar.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_budget_marker_promoted_by_execute_only": "448657540be2c249e0204e651189a89820c3fbce3ff640c0bb9f8d206b265cfd"
+      },
+      "words": "em dashes replaced in the stage text and the skills' text: the pinned words follow the punctuation"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_own_context_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_step_3_predicate_rejects_a_one_clause_mutant": "d2d6dfa6c6128cfe13710669545435d7f117f0c9c9d5e7e1d6adcf708ec6cee6",
+        "test_execute_step_3_points_at_the_rule": "1c13172f12adbed9e6fd7f7b329e23e7f4a1a212f6e1ce4e5021b31212686d56",
+        "test_step_3_predicate_rejects_the_step_without_the_pointer": "f5afa4d68a6988c0a477a6394e014816782c6bddd73962ae2363738ee939fb0a"
+      },
+      "outside": "3f4c7c7e995f3cf0b131971d085fddb8c6b14d5582f500d9cb130dd7396485e7",
+      "words": "step 3 of Execute gained the one repair of a test review under the gate's threshold"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_trace_delegated_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_such_an_agent_writes_the_two_trace_files_of_the_non_web_fallback": "f736e970a0147b47692fb3640e68cc443fe27b3b83c90df49a8c046da31eb470"
+      },
+      "words": "em dashes replaced in the stage text and the skills' text: the pinned words follow the punctuation"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "test_functions": {
+        "test_every_sentence_on_a_hook_rejection_is_one_reviewed_against_the_bound": "1ea16aff54851fb144b907e1d210b07a097ea9279f0bbc48498d7c76c11719a8",
+        "test_the_hook_rejection_scan_lists_a_sentence_that_breaks_the_bound": "09417a92da8d1aba7e690fc2ed551ba315a2bb6443ede4db8b53cd526e3237a2"
+      },
+      "outside": "d57528b63d6c7ab8fb0b8efda1643f246c8236a139ea6eb9dcee65d1713495d4",
+      "words": "the reviewed list of sentences on a hook rejection gains the two sentences the troubleshooting page added on native Windows without Git for Windows"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_hook_liveness_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_troubleshooting_predicate_rejects_a_dropped_part": "6db2d8795be885d9cb2f5c9ac656be58e353a2775fda02bc521abe4e05b1d421",
+        "test_the_troubleshooting_predicate_rejects_one_fix_for_two_causes": "a98a19ee09808a27a53fffa7f3066cb3e322168b439e89723a34af0f4f853493",
+        "test_the_troubleshooting_predicate_rejects_the_resume_as_211_left_it": "f9367914f14e50ab701a0514e917e9940ed629d755fff17a175d15be0745b4e2",
+        "test_troubleshooting_says_what_the_probe_finds_and_what_to_do": "c4e092fc40b83fc96a1f7fe739c66243701fcbcf5a18b27718f4bd9ba94c5cf0"
+      },
+      "outside": "f7165ffdd1369f87bc383497c90efc58bc6b549af80ed292b06efdeb3a627bb5",
+      "words": "the docs say that native Windows needs Git for Windows: the pinned sentences of those pages follow"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_hook_onfailure_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_troubleshooting_names_the_message_and_the_recovery": "824c59772c744ea3e0328e7e4c239409d6a7c7f3f14828217fc6bb3c70f4131b"
+      },
+      "words": "the docs say that native Windows needs Git for Windows: the pinned sentences of those pages follow"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_ac_prescribed_downgrade_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_no_script_names_the_kind_and_a_resume_stops_on_it": "35cd40c4adab43482632893a031949b7a86fb9a46eedce4d24475f1712d76cf0"
+      },
+      "words": "no script but the kernel's vocabulary module and the guard's fenced copy of it names the kind"
+    }
+  ]
+}
