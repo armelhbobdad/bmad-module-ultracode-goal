@@ -140,7 +140,7 @@ def test_decisions_json_is_merged_not_overwritten():
 
 def test_unparseable_decisions_file_fails_closed_with_a_stated_exit():
     text = _resolve()
-    assert re.search(r"stop\s*[-—]*\s*do not overwrite\s*it", text, re.IGNORECASE), (
+    assert re.search(r"stop\s*[-:]*\s*do not overwrite\s*it", text, re.IGNORECASE), (
         "an unreadable answer record must not be overwritten"
     )
     assert "corrupt-" in text, (
