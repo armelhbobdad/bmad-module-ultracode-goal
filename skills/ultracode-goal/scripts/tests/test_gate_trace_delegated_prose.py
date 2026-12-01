@@ -360,8 +360,8 @@ def test_such_an_agent_writes_the_two_trace_files_of_the_non_web_fallback():
     assert _agent_writes_the_fallback_files(_rule())
     # The two files the fallback names, each with its own shape below it.
     nonweb = _section(GATE, _NONWEB_HEAD)
-    assert "\n**`trace-<id>.md`** " in nonweb
-    assert "\n**`gate-decision-<id>.json`** " in nonweb
+    assert "\n**`trace-<id>.md`**: " in nonweb
+    assert "\n**`gate-decision-<id>.json`**: " in nonweb
 
 
 def test_fallback_predicate_rejects_the_text_without_the_sentence():

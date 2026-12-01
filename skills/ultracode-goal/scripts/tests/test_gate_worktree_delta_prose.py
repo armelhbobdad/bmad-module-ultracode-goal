@@ -2875,6 +2875,12 @@ _HOOK_REJECTION_SENTENCES = {
         ("On a run UCG 3.x armed, that resume is also the one that re-arms the hoo", "f128489bf7e7"),
         ("Start from the symptom you observed and follow it to the section that ex", "b8cdcd44aae2"),
         ("A drive that stops before a story's gate logs its verdict can leave one ", "c624e906aef8"),
+        # Reviewed: the native Windows cause of "Every tool call is refused",
+        # a guard whose Bash command runs in PowerShell, and the Claude Code
+        # version from which its failure refuses the call; a hook that cannot
+        # start, and nothing of a hook's rejection of the evidence commit.
+        ("- **Native Windows without Git for Windows, or with a Git Bash that Clau", "1c8b0d9e6b74"),
+        ("Claude Code's changelog lists this refusal under 2.1.299: before that ve", "377916b50bf3"),
     ),
     # Reviewed (#211): Stage 2's arming, which now ends with the probe the
     # guard must refuse or preflight stops; a check before the launch, and
