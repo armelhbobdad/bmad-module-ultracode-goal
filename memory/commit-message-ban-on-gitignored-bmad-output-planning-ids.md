@@ -1,0 +1,8 @@
+---
+created: "2026-11-27 10:40"
+session: "5b07f74c-c6ab-4198-89e2-8c44ba4ea42d"
+---
+
+# Commit-message ban on gitignored _bmad-output planning ids
+
+On 2026-11-27 the user stated the rule in these words: "make sure all commit messages never contain bmad ignored artefact info like "Epic", "FR", "AC", etc...". The planning set (PRD, architecture, Epics and stories) lives in gitignored `_bmad-output/`, so an Epic or story number, or a requirement or criterion id (the letters of its family, a hyphen and a number), in a commit message points at a document no reader of the public repository can open: a commit says what changed in the module's own terms. The assistant's reading, not the user's words: the module's own vocabulary stays, because UCG runs a user's Epics and stories and reads their acceptance criteria, so a subject like `give a moved AC a form` describes behaviour, while "Epic 61" or "story 61-1" used as a pointer into the plan does not. Also the assistant's extension, which the user can narrow: pull request titles and bodies, branch names, change fragments and the names of tests and files follow the same rule. These are the first user words on record for the id rule that [the tracked-tree ban](tracked-tree-ban-on-gitignored-bmad-output-planning-ids.md) applies to files. When this was written no check enforced it: `tools/validate-no-em-dash.js` already reads a branch's commit messages since its merge base (in the `em-dash` job of `.github/workflows/quality.yaml` and in `npm test`), which is where such a check can sit, and the planning set uses many more id families than the three the user named (`OQ`, `RR`, `SM` and `KC` among them), so a check built on a short list of families misses most of them.
