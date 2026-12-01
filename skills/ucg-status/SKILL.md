@@ -20,7 +20,7 @@ one move: run the renderer and show what came back.
 
 - This skill ships no `scripts/` or `customize.toml` of its own: the renderer
   (`status_render.py`), `customize.toml`, and `references/` all live in the **parent
-  `ultracode-goal` module**. `{ucg-root}` names that module directory —
+  `ultracode-goal` module**. `{ucg-root}` names that module directory:
   `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
   `{project-root}/skills/ultracode-goal` in a source checkout of the module itself.
   Resolve it once (first of those two that exists) and qualify every script path with
@@ -63,7 +63,7 @@ uv run {ucg-root}/scripts/status_render.py --impl-artifacts {workflow.implementa
 
 `--deferred-work` carries the scalar Conventions told you to resolve. The two paths are
 independent in the parent `customize.toml`, and the renderer defaults the ledger to
-`deferred-work.md` *inside* `--impl-artifacts` when the flag is absent — so omitting it on
+`deferred-work.md` *inside* `--impl-artifacts` when the flag is absent, so omitting it on
 a project that moved the ledger renders `n/a`, or a different checkout's ledger, while
 looking exactly like a clean read. Pass it and the render reads the same ledger the gate writes,
 the same way `{ucg-root}/references/finalize.md` threads that scalar to `mem_observation.py`.

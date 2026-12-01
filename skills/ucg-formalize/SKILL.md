@@ -8,7 +8,7 @@ description: Opt-in standalone readiness verdict for one BMAD Epic via the `/ucg
 ## Overview
 
 `/ucg-formalize <epic>` is the **opt-in, operator-on-demand** readiness verdict for a
-single BMAD Epic — the thin LLM layer over the readiness kernel
+single BMAD Epic: the thin LLM layer over the readiness kernel
 (`scripts/formalize_check.py`). It adapts the kernel's graduated verdict
 (ready / remediable / blocked) into the canonical five-key headless envelope; it never
 recomputes the readiness verdict. Each verdict and remediation lands in
@@ -19,7 +19,7 @@ recomputes the readiness verdict. Each verdict and remediation lands in
 - This skill ships no `scripts/` or `customize.toml` of its own: the kernel
   (`formalize_check.py`, `headless_envelope.py`), `customize.toml`, and `references/`
   all live in the **parent `ultracode-goal` module**. `{ucg-root}` names that module
-  directory — `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
+  directory: `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
   `{project-root}/skills/ultracode-goal` in a source checkout of the module itself.
   Resolve it once (first of those two that exists) and qualify every script path with
   it, so `{ucg-root}/scripts/…` and `{ucg-root}/customize.toml` resolve from any cwd.
@@ -30,13 +30,13 @@ recomputes the readiness verdict. Each verdict and remediation lands in
   `{workflow.trace_output_dir}` (step 2's leaked-TEA destination) and
   `{workflow.deferred_work_path}` resolve from the parent module's `customize.toml`
   workflow block (the same path scalars the autonomous run reads).
-  `{planning_artifacts}` is not a workflow scalar — it resolves from BMad
+  `{planning_artifacts}` is not a workflow scalar. It resolves from BMad
   core `config.yaml` (root + `bmm` section), mirroring the parent SKILL.md, and is not
   part of the customize override surface.
 - **Of the three universal `[workflow]` defaults, this entry point loads one and runs
   neither.** `persistent_facts` **is** loaded: it is read-only context, and a cold
   standalone verdict is exactly the session that has none. `activation_steps_prepend` and
-  `activation_steps_append` are **not** executed here — they are operator-configured
+  `activation_steps_append` are **not** executed here: they are operator-configured
   actions belonging to the autonomous run, and the standalone surfaces stay thin and
   side-effect-free. `ucg-resolve` and `ucg-status` state this same split, so the three
   agree; `ucg-status` in particular could not honor it otherwise, having promised to write
@@ -64,8 +64,8 @@ recomputes the readiness verdict. Each verdict and remediation lands in
 ## On Activation
 
 `/ucg-formalize` can run cold (outside an active `ultracode goal` run), so resolve the
-scalars this skill consumes — the step-1 kernel's *and* step 2's
-`{workflow.trace_output_dir}` — before calling the kernel, against the **parent** module,
+scalars this skill consumes, the step-1 kernel's *and* step 2's
+`{workflow.trace_output_dir}`, before calling the kernel, against the **parent** module,
 so they are the same path scalars the autonomous run reads. Run `uv run --no-project
 {project-root}/_bmad/scripts/resolve_customization.py --skill {ucg-root} --key workflow`
 (on failure, merge `{ucg-root}/customize.toml` →
@@ -81,7 +81,7 @@ blocker list, so the Headless `reason` renders.
 
 ## 1. Run the readiness kernel
 
-Resolve the Epic id `<id>` the operator named, then run the readiness kernel — qualified
+Resolve the Epic id `<id>` the operator named, then run the readiness kernel, qualified
 by `{ucg-root}` so it resolves from any cwd:
 
 ```
@@ -99,7 +99,7 @@ when its file is named by its story number alone (`2-4.md` for `2-4-a-new-login-
 so record it in `.decision-log.md` with the verdict, one line per key and
 its parent file, and outside `-H` name it to the operator with the verdict.
 Do not recompute it: read `mechanical_budget` and the verdict off the JSON, never re-derive
-them here. There is one kernel — a second readiness evaluator would let the two callers
+them here. There is one kernel: a second readiness evaluator would let the two callers
 drift.
 
 The kernel is fail-closed: a missing / unreadable / ambiguous artifact is recorded
@@ -116,18 +116,18 @@ TEA's system-level files never raise one.
 Iterate the kernel's `mechanical_gaps[]` and apply the machine-derivable fix for
 each entry where `remediable: true`. The remediation per kind:
 
-- **`leaked_tea_artifact`** — move the TEA artifact from the source/impl tree to the
+- **`leaked_tea_artifact`**: move the TEA artifact from the source/impl tree to the
   `{workflow.trace_output_dir}` root and re-point any reference to it. A path move is
   meaning-preserving. Verify identity before moving: a non-TEA false positive is
-  archived *out of* the impl-artifacts scan tree — never into the trace dir (that
+  archived *out of* the impl-artifacts scan tree, never into the trace dir (that
   misfiles it) and never left in place (an uncleared remediable gap keeps the verdict
   off `ready`).
-- **`orphaned_index`** (regenerable story/AC) — regenerate the missing story or AC
+- **`orphaned_index`** (regenerable story/AC): regenerate the missing story or AC
   stub via `ucg-create-story` so the cited id resolves.
-- **`missing_planning_artifact` / `missing_impl_artifact`** — backfill the
+- **`missing_planning_artifact` / `missing_impl_artifact`**: backfill the
   regenerable scaffold (a PRD/ADR stub, the `sprint-status.yaml` rollup via
   `bmad-sprint-planning`).
-- **`ac_missing_named_verification` / `ac_missing_anti_vacuous_twin`** — backfill the
+- **`ac_missing_named_verification` / `ac_missing_anti_vacuous_twin`**: backfill the
   canonical named-verification / anti-vacuous-twin / gate-ability scaffold derivable
   from the AC shape.
 - **`story_keys_uncovered` / `story_without_ac`**: run the `ucg-create-story` scaffold
@@ -159,21 +159,21 @@ each entry where `remediable: true`. The remediation per kind:
   `3-2` shipped sits below its row, and an inserted `3-2a` beside an in-progress `3-2`
   is its own story too): scaffold it like any other key, and never set a row `done` or
   move one to clear the gap.
-- **`no_in_scope_stories`** — same scaffold, but this gap's `detail` names only the Epic
+- **`no_in_scope_stories`**: same scaffold, but this gap's `detail` names only the Epic
   and the artifacts directory, never a key list, so take the keys from the **sprint
   rollup's rows for this Epic** instead of trying to read them out of `detail`. First
   discriminate on the input: when the Epic id matches **no row at all** in the rollup,
-  that is a mistyped or unseeded Epic, not a gap to scaffold over — record it as a
+  that is a mistyped or unseeded Epic, not a gap to scaffold over: record it as a
   non-remediable blocker and route to `status=blocked` rather than authoring stories for
   an Epic nobody planned.
-- **`blank_pxi_score`** — write the gap's own `recomputed` value into the blank Score
+- **`blank_pxi_score`**: write the gap's own `recomputed` value into the blank Score
   cell at its `source` line. Use the value the kernel supplies; never re-derive the
   product here, which would be a second multiplier free to disagree with the first.
 
 The kernel emits **ten** `remediable: true` kinds and the list above covers all ten. A
 `remediable: true` kind that is nonetheless *not* listed here is never improvised from
 its `detail`: record it as a non-remediable blocker naming the kind and route to
-`status=blocked`. That clause is what keeps this list honest as the kernel grows — a new
+`status=blocked`. That clause is what keeps this list honest as the kernel grows: a new
 kind blocks loudly instead of being guessed at, and the halt catch-all below then covers
 the never-remediated case as well as the remediated-but-unfixed one.
 
@@ -198,7 +198,7 @@ skill beside the ultracode-goal skill): name the operator's fix, run from the pr
 substitute another skill (`bmad-build`, `bmad-build-auto`, or BMAD's deprecated
 `bmad-create-story`) or write the story file or its acceptance criteria by hand.
 Likewise cap the loop at one pass per gap: if a kernel re-run still
-reports a gap whose `kind`+`source` a prior pass already remediated, the fix did not take —
+reports a gap whose `kind`+`source` a prior pass already remediated, the fix did not take:
 record it as a non-remediable blocker and route to `status=blocked` rather than re-entering
 step 2, so the remediate-then-re-run loop always converges instead of spinning silently.
 
@@ -211,7 +211,7 @@ post-remediation kernel's `judgment_candidates[]` list (step 2's re-run), each c
 kernel flags on one line), as targeted hypotheses
 to confirm (it confirms the flagged sources, it does not scan blind), plus the artifact
 paths. The corpus stays in the
-subagent's discarded context (zero-net-context) — this layer holds only the returned findings.
+subagent's discarded context (zero-net-context): this layer holds only the returned findings.
 
 The kernel only *flags*; the subagent *decides*. It must **confirm-or-clear** each seeded
 `judgment_candidate` into `reds` or `concerns`, never recording one as a RED unprompted,
@@ -222,13 +222,13 @@ Fail-closed: a `judgment_candidate` the subagent can neither confirm nor clear *
 to RED** (JUDGMENT), mirroring `gate_eval.py`'s `nfr_status is None → failing` and the
 identical rule the spine's scan carries (`{ucg-root}/references/preflight.md`, second hypothesis
 stream). Without it a candidate the subagent simply does not return on is neither red nor
-concern, and silently vanishes into an accept — which would make this standalone pass
+concern, and silently vanishes into an accept, which would make this standalone pass
 fail-open exactly where the spine's is fail-closed, and contradict the kernel's own
 fail-closed contract stated in step 1. **This rule binds the degraded inline read below
 too**: losing the subagent costs the zero-net-context property, never the fail-closed one.
 
-The subagent must return **only this object** — the live three-key contract the parent
-`{ucg-root}/references/preflight.md` semantic scan uses — no prose, no document quotes beyond the
+The subagent must return **only this object**, the live three-key contract the parent
+`{ucg-root}/references/preflight.md` semantic scan uses, no prose, no document quotes beyond the
 one-line evidence fields:
 
 ```json
@@ -243,7 +243,7 @@ one-line evidence fields:
 ```
 
 **Mint ids before mapping, and apply the operator's closes.** Hand the returned scan
-object — the degraded inline read below yields the same object — to the same id layer the
+object (the degraded inline read below yields the same object) to the same id layer the
 spine runs (`{ucg-root}/references/preflight.md`, step 3), in report-only mode:
 
 ```
@@ -254,7 +254,7 @@ It mints each red's stable id and drops every red whose id an operator already c
 `{workflow.implementation_artifacts}/.decisions.json`, so a decision answered through
 `/ucg-resolve` does not re-block this surface at every invocation. Never mint, compare, or
 edit an id by hand, and a non-zero exit clears nothing: every scanned red stands.
-`--dry-run` is deliberate — `.preflight-reds.json` is the autonomous run's durable
+`--dry-run` is deliberate: `.preflight-reds.json` is the autonomous run's durable
 registry and a standalone readiness check must not overwrite it, which also means a red
 found only here is not answerable through `/ucg-resolve` until an autonomous preflight
 records it.
@@ -326,7 +326,7 @@ never gave. The budget and reds clause is the *explanation* of a ready verdict, 
 test for one.
 
 An artifact the kernel could not read is fail-closed to `status=blocked` (mirroring
-`gate_eval.py`'s `nfr_status is None -> failing` read), never treated as neutral —
+`gate_eval.py`'s `nfr_status is None -> failing` read), never treated as neutral:
 formalize's `blocked` is a deliberate strengthening over gate_eval's reloop.
 
 For a blocked envelope, assemble the **ordered blocker list**: confirmed reds, then
@@ -338,13 +338,13 @@ positionally from it.
 ## Headless
 
 With `-H`, run non-interactively and emit exactly one object at the single exit point.
-This is the canonical five-always-present-key envelope — byte-identical to the
+This is the canonical five-always-present-key envelope, byte-identical to the
 autonomous parent `SKILL.md` shape: `skill` is the constant `ultracode-goal` (never
 `ucg-formalize`), and the script-layer keys (`verdict`, `mechanical_budget`) never leak
 into the envelope.
 
-Serialize through the one shared module `{ucg-root}/scripts/headless_envelope.py` — the
-same definition `{ucg-root}/references/preflight.md` and `{ucg-root}/references/finalize.md` use — so this entry
+Serialize through the one shared module `{ucg-root}/scripts/headless_envelope.py`, the
+same definition `{ucg-root}/references/preflight.md` and `{ucg-root}/references/finalize.md` use, so this entry
 point and the autonomous run cannot serialize the same verdict differently. The module
 exposes **two** entry points, and they are **picked by shape, never by name**:
 
@@ -354,7 +354,7 @@ exposes **two** entry points, and they are **picked by shape, never by name**:
 | reject (`status=blocked`) | `build_headless_envelope(<ordered blocker list>, <decision-log path>)` | the step-4 ordered blocker list |
 
 `build_headless_envelope` reads like the general adapter and is not: it is the **blocked**
-one, which is why it is also exported as `build_blocked_envelope` — the name to read for.
+one, which is why it is also exported as `build_blocked_envelope`, the name to read for.
 Handing it a complete-shaped mapping now raises `ValueError`; before it raised, it read no
 blockers, *synthesised* one, appended that fabrication to `.decision-log.md`, and wrote a
 `blocked` `run-result.json` over a successful run. That was observed in the field, which is
@@ -400,9 +400,9 @@ The kernel emits a self-measured `timing` block on every verdict carrying `wall_
 `mechanical_ms`, `epic`, and `artifact_count`. Append those four values verbatim as one line to
 `.decision-log.md` on every verdict, reusing the existing decision-log channel. They are the
 only durations recorded: measured by the kernel in Python, copied here, never authored. This
-layer times nothing itself — a duration the model derives by subtracting two clock reads it
+layer times nothing itself: a duration the model derives by subtracting two clock reads it
 carried across the remediation loop is authored arithmetic wearing a measurement's name.
 
 The wall-clock ceiling is declared-unknown: set only from a first real
 preflight-invoked run, never authored here. An over-budget formalize never blocks, escalates, or
-downgrades a verdict — the measurement is provenance, not a gate.
+downgrades a verdict: the measurement is provenance, not a gate.
