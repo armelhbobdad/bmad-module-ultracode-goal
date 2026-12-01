@@ -295,7 +295,7 @@ def test_budget_marker_promoted_by_execute_only():
     # the trigger, the four mapped values and the sole-promoter statement stay
     # green, so the red is attributable to that clause alone.
     mutant = section.replace(
-        "**Leave the markdown in place — never delete it, never rewrite it.** It is the "
+        "**Leave the markdown in place: never delete it, never rewrite it.** It is the "
         "hook's own record of the count. For a story that advanced it is the sizing note's "
         "source, and for a story that escalates it is the residual that survives a session "
         "which died before this promotion, so consuming it could destroy the only evidence "

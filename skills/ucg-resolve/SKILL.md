@@ -14,7 +14,7 @@ back to the resume the module already has.
 
 The loop only counts as closed if an answer given here is not asked for again. So a
 decision resolved at this surface is consumed by the next preflight's semantic
-intervention scan and does not re-fire — that consumption lives in
+intervention scan and does not re-fire. That consumption lives in
 `{ucg-root}/references/preflight.md`, step 3, and it is the half that makes this skill
 more than a note-taker.
 
@@ -22,7 +22,7 @@ more than a note-taker.
 
 - This skill ships no `scripts/` or `customize.toml` of its own: the scripts,
   `customize.toml`, and `references/` all live in the **parent `ultracode-goal`
-  module**. `{ucg-root}` names that module directory —
+  module**. `{ucg-root}` names that module directory:
   `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
   `{project-root}/skills/ultracode-goal` in a source checkout of the module itself.
   Resolve it once (first of those two that exists) and qualify every script path with
@@ -35,7 +35,7 @@ more than a note-taker.
   run reads and writes).
 - The decision log is canonical memory: record each answer and the disposition applied to
   it as you go. It lives in the run's own folder,
-  `{project-root}/_bmad-output/ultracode-goal/<run folder>/.decision-log.md` — the module's
+  `{project-root}/_bmad-output/ultracode-goal/<run folder>/.decision-log.md`: the module's
   default runs root, which no `customize.toml` scalar carries. Write to the folder whose
   Epic the enumerated artifacts belong to; ask the operator when more than one could be it,
   and when none exists append nothing rather than create a stray log. Append to it with
@@ -44,7 +44,7 @@ more than a note-taker.
 
 ## On Activation
 
-`/ucg-resolve` normally runs **cold** — the operator arrives at a run that stopped, in a
+`/ucg-resolve` normally runs **cold**: the operator arrives at a run that stopped, in a
 session that never saw it start. That is the whole point of this surface, so resolve the
 scalars before reading any artifact. Run `uv run --no-project
 {project-root}/_bmad/scripts/resolve_customization.py --skill {ucg-root} --key workflow`
@@ -53,8 +53,8 @@ scalars before reading any artifact. Run `uv run --no-project
 `{project-root}/_bmad/custom/ultracode-goal.user.toml`, scalars override / arrays append).
 
 That block also carries the module's three universal defaults, and this entry point takes
-**one of them**: load `{workflow.persistent_facts}` — read-only context, and a cold session
-is the one that most needs it. Do **not** execute `{workflow.activation_steps_prepend}` or
+**one of them**: load `{workflow.persistent_facts}` (read-only context, and a cold session
+is the one that most needs it). Do **not** execute `{workflow.activation_steps_prepend}` or
 `{workflow.activation_steps_append}`: those are operator-configured actions belonging to the
 autonomous run, and a standalone decide-surface stays side-effect-free apart from the answers
 it is here to record. `ucg-formalize` and `ucg-status` state the same split, so the three
@@ -71,34 +71,34 @@ This surface applies answers and clears artifacts, so it is for a run that has *
 An operator who only wants to know what is pending gets that from the read-only
 `/ucg-status`; begin this pass only when they are here to decide.
 
-Three sources, all on disk. Read these and nothing else — the run's transcript is gone,
+Three sources, all on disk. Read these and nothing else. The run's transcript is gone,
 and anything not written down is not a pending decision this surface can honor.
 
-1. **The typed escalation sidecars** — `{workflow.implementation_artifacts}/escalation-<story_id>.json`,
+1. **The typed escalation sidecars**: `{workflow.implementation_artifacts}/escalation-<story_id>.json`,
    one per escalating story, each a single object with the four string fields `source`,
    `kind`, `decision_needed`, and `evidence`. A sidecar left pending by an earlier run is
    genuinely still pending: the arming step deliberately does not purge `escalation-*.json`,
    so a decision an operator chose to leave open survives to this pass.
-2. **The preflight RED sidecar** — `{workflow.implementation_artifacts}/.preflight-reds.json`,
+2. **The preflight RED sidecar**: `{workflow.implementation_artifacts}/.preflight-reds.json`,
    shape `{"reds": [...]}`. **One** file holds the REDs the last preflight left pending, from
    whichever Epic ran it (section 2 says what that means for an entry no RED carries). There
    is no second RED sidecar and no per-story one: a per-story or per-run RED file would carry
    an id that changed between scans, and an id that changes cannot carry an answer forward.
-3. **The deferred-work ledger** — `{workflow.deferred_work_path}`, restricted to its
+3. **The deferred-work ledger**: `{workflow.deferred_work_path}`, restricted to its
    `decision:` rows. Those are the rows whose `source` column reads `decision` (as opposed
    to `gate` or `code-review`) **and** whose `status` is still `open`; a row already marked
    `resolved` is not a pending decision. The ledger is a markdown table per Epic: read
    **every** table, not just the first (earlier runs' parked work sits under the earlier
    headings), locate columns by header **name** rather than by position, and let a malformed
-   or bullet-list ledger yield no rows here rather than a crash — the same three properties
+   or bullet-list ledger yield no rows here rather than a crash: the same three properties
    the in-repo reader has (`{ucg-root}/scripts/status_render.py`, `ledger_rows()`).
 
 **Every pending item is keyed by a stable `id`.**
 
-**For a preflight RED, read the `id` off the sidecar entry — never re-derive it.** Each
+**For a preflight RED, read the `id` off the sidecar entry, never re-derive it.** Each
 entry in `.preflight-reds.json` carries its own minted `id`, written there by the preflight
 that found it (`{ucg-root}/references/preflight.md`, step 3). The id is a pure function of
-the decision — its `kind`, the bare artifact path, and a digest of the wording — so a RED a
+the decision (its `kind`, the bare artifact path, and a digest of the wording) so a RED a
 later scan restates unchanged **inherits its existing id**, and the value on the entry is
 the same one the next preflight derives for that finding; a reworded decision derives a new
 id and is asked again. Re-deriving your own by hand would be guesswork against a recipe run
@@ -106,7 +106,7 @@ by a different session: the moment your version and the derived one diverge, the
 record names an id no scan ever produces, the RED stands, and the run blocks forever on a
 question the operator already answered.
 
-**For a typed escalation sidecar, ask the id layer for the id** — that file is hard-capped
+**For a typed escalation sidecar, ask the id layer for the id**. That file is hard-capped
 at four fields and cannot carry one, so its id is derived rather than read:
 
 ```
@@ -121,7 +121,7 @@ since earlier passes keyed some that way, but never key an answer by an id minte
 that path: section 2 mints those ids only to recognize an entry already recorded.
 
 It prints the id and touches nothing. **A ledger `decision:` row is keyed by the same
-call** — kind `decision`, the ledger path, and the row's reason — because the row's own
+call** (kind `decision`, the ledger path, and the row's reason) because the row's own
 `id` column is unique only within its Epic heading, so `d1` under one Epic and `d1` under
 another would key to a single entry in a project-wide `.decisions.json` and one answer
 would silently suppress a decision the operator was never shown.
@@ -134,15 +134,15 @@ implementation mints it; every surface reads it.
 Every minted form keeps **line numbers excluded**: the scan reports `source` as
 `<artifact path:line>`, and the id layer strips that `:line` suffix before deriving
 anything, so an id is never minted from the raw `source` value. Why the recipe is shaped
-that way — including the digest that keeps two findings of the same `kind` in one artifact
-apart — lives in `{ucg-root}/references/preflight.md`, step 3, and in
+that way, including the digest that keeps two findings of the same `kind` in one artifact
+apart, lives in `{ucg-root}/references/preflight.md`, step 3, and in
 `{ucg-root}/scripts/red_ids.py`.
 
 ## 2. Walk them in one guided pass
 
 Present the enumerated decisions **once**, in one ordered pass, and take an answer for
 each. For every item show its `kind`, the artifact it came from, and the exact decision
-needed — the same three facts the artifact already carries, so the operator is reading the
+needed: the same three facts the artifact already carries, so the operator is reading the
 run's own record rather than a summary of it.
 
 Do not re-open an item whose `.decisions.json` entry carries an `action` of `close`.
@@ -239,7 +239,7 @@ applies only the latest ruling for each line or AC: a later return or reassignme
 replaces an earlier one.
 
 **If an existing `.decisions.json` is unreadable, unparseable, or parsed but missing a
-list-valued `decisions`, stop — do not overwrite it.** Say which file failed and why. This
+list-valued `decisions`, stop: do not overwrite it.** Say which file failed and why. This
 is the fail-closed twin of the rule preflight already applies to the same file (an
 unparseable suppression file suppresses nothing): here the file is the operator's
 accumulated answers, so writing over one we could not read would destroy the record rather
@@ -250,27 +250,27 @@ that can unblock the run: the **operator** repairs the file, or moves it aside (
 `.decisions.json.corrupt-<timestamp>`, say), and a fresh pass then starts a new record.
 Say plainly that moving it aside discards every answer it held, so the REDs those `close`
 entries were suppressing come back as pending and block again. This surface never repairs,
-moves, or deletes the file itself — recovering a corrupt record is a judgment call about
+moves, or deletes the file itself: recovering a corrupt record is a judgment call about
 which answers are still trustworthy, and that belongs to the person who gave them.
 
 The two dispositions are genuinely different things, not two names for one:
 
-- **`close`** — the decision is made. Apply it immediately, record the entry, and clear
+- **`close`**: the decision is made. Apply it immediately, record the entry, and clear
   the artifact that carried it. For a preflight RED, record the entry and then re-apply the
   override through the id layer with `uv run {ucg-root}/scripts/red_ids.py --from-sidecar
   --impl-artifacts {workflow.implementation_artifacts}`, which removes it and records the
   closed id in the sidecar's `resolved` audit list. For the other two sources, delete the answered typed
   escalation sidecar, or mark the ledger row resolved. Clearing the RED sidecar is
-  **entry-level removal, never deleting the file** — it holds the REDs nobody has answered
+  **entry-level removal, never deleting the file**: it holds the REDs nobody has answered
   yet, and deleting it would discard every one of them. Let the script do that removal
   rather than editing the file by hand: it is the component that owns these ids, and a
   second writer hand-editing the registry is how the id an answer is keyed to goes missing. Leave the raw `.escalation-<story_id>.md` markdown residual alone: it is the only
   evidence that the escalation happened at all, and the session that wrote it is gone.
-  **Closing a `budget-overrun` escalation also resets that story's turn counter** — delete
+  **Closing a `budget-overrun` escalation also resets that story's turn counter**: delete
   `{workflow.implementation_artifacts}/.budget-<story_id>.json`, or set its `turns` to `0`.
   The Stop hook's counter is persistent and monotonic
   (`{ucg-root}/scripts/hooks/budget_stop.py` increments it every Stop event and marks
-  the story once it reaches the ceiling), and no ordinary resume clears it — the Stage 2 arming purge
+  the story once it reaches the ceiling), and no ordinary resume clears it: the Stage 2 arming purge
   (`{ucg-root}/references/preflight.md`, step 5) deliberately skips it on re-entry so a story cannot evade its ceiling by stopping and
   resuming. Leave it standing here and the resumed story escalates again at the resume's
   step-0 ceiling check, before it has done a single turn of the work the operator just authorized, and
@@ -383,7 +383,7 @@ The two dispositions are genuinely different things, not two names for one:
   child the close waits on the parent's story file stating the amended text, the operator's
   own edit of that file. An amendment keeps the AC's number and its claim, so, unlike a
   move, it retires nothing a sibling reads. This surface never edits an AC itself.
-- **`defer`** — the decision is not made yet. Record the entry **without clearing
+- **`defer`**: the decision is not made yet. Record the entry **without clearing
   anything**. The artifact stays exactly where it is, the item stays pending, and the next
   preflight still blocks on it.
 
@@ -413,7 +413,7 @@ from both, by `id`, and say that a later preflight can raise any of them again a
 on it, and that the pass after that preflight asks it. **Hand back
 only when the pass closed at least one item, or when the operator asks for the resume**: a
 pass that deferred everything hands into a run blocked on the identical items, and an empty
-enumeration means the run stopped for a non-decision reason — say so, point at the read-only
+enumeration means the run stopped for a non-decision reason: say so, point at the read-only
 `/ucg-status`, and hand nothing back. A pass that found only orphaned entries is not an
 empty enumeration, so do not say the run stopped for a non-decision reason: the run can
 have stopped on a RED that another Epic's preflight has since dropped from
@@ -425,12 +425,12 @@ Otherwise hand back to the resume the module already has, which **routes by the 
 the blocked run reached**, not by story. Which branch applies is not a detail this surface
 may skip, because the two arrive from different places:
 
-- **Blocked at Stage 1 or Stage 2** — epic unresolved, or a preflight RED, which is the
+- **Blocked at Stage 1 or Stage 2**: epic unresolved, or a preflight RED, which is the
   arrival this skill's own trigger advertises. Re-run **from that stage**, so the hard
   preflight gate is never skipped and the answered RED is consumed by the scan that
   applies the override. Such a run blocked before any story, so it carries no gate
   verdicts and there is no story to re-enter at.
-- **The log carries gate verdicts** — re-enter Execute at the first story whose last
+- **The log carries gate verdicts**: re-enter Execute at the first story whose last
   verdict is not advance; advanced stories are not re-run. Within that branch there is
   no other re-entry point: it is not the first story of the Epic, and not the story the
   answered decision happened to name, either of which would re-run stories that already
@@ -438,15 +438,15 @@ may skip, because the two arrive from different places:
   story advanced and a story's `.evidence-owed-<story_id>` is on disk, the resume drives no
   story: it makes that story's owed evidence commit and goes to Finalize.
 
-Either branch **re-asserts** — never rebuilds — the Epic branch, both hooks, the
+Either branch **re-asserts**, never rebuilds, the Epic branch, both hooks, the
 allowlist, the `.mem-state.json` recall latch, and the in-flight story's baseline marker.
 The latch belongs on that list here more than anywhere: this skill is reached from a
 blocked run, which removed its latch at its last exit (Stage 6, or preflight step 4's
 STOP) with `mem_recall.py unlatch`, so the resume writes a fresh one under its own run
 id, never the blocked run's. The baseline marker splits on whether
-`.baseline-<story_id>` exists: mid-story it is **re-read, never regenerated** — the story
+`.baseline-<story_id>` exists: mid-story it is **re-read, never regenerated** (the story
 may already carry commits, and a regenerated baseline silently re-anchors its evidence
-range to a mid-story HEAD — while at a story boundary there is none to re-read and one is
+range to a mid-story HEAD) while at a story boundary there is none to re-read and one is
 written fresh at `HEAD`, which is the half the Execute reference owns.
 
 What this section pins is the routing branch and the re-assert set, nothing further. The
