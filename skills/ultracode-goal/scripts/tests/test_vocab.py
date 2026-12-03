@@ -9,7 +9,10 @@ The module is the only home of the kinds, classes and reasons the kernel writes,
 of the table that gives each guard rule id its class, and of the list of
 top-level kernel scripts. The guard imports nothing of UCG's, so it holds the
 same tables between two fence lines, and a parity test keeps the copy equal to
-the module, value for value.
+the module, value for value and type for type at every depth, over every name
+the module binds (dunders, imports and `__future__` features aside), private
+and lowercase names among them. A rule id the guard names outside its copy
+must be a key of the module's rule-id table.
 
 Every check below runs on the real module and on mutants of it, built at test
 time in a temporary folder: each case whose id starts with `seeded` holds one
@@ -21,10 +24,12 @@ Stdlib + pytest only.
 
 from __future__ import annotations
 
+import __future__
 import importlib.util
 import itertools
 import json
 import re
+import types
 from pathlib import Path
 
 import pytest
@@ -39,8 +44,11 @@ _RECORD_SCRIPT = _SCRIPTS / "tests" / "baseline_record.py"
 _FENCE_BEGIN = "# --- vocabulary copy begin"
 _FENCE_END = "# --- vocabulary copy end"
 
-_KEBAB = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
-_RULE_ID = re.compile(r"^G-(?P<cls>[a-z]+(?:-[a-z]+)*)-(?P<nn>\d{2})$")
+# Each matched whole (`fullmatch`): no line break after the value, and only the ASCII digits.
+_KEBAB = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_RULE_ID = re.compile(r"G-(?P<cls>[a-z]+(?:-[a-z]+)*)-(?P<nn>[0-9]{2})")
+# A rule id anywhere in the guard's text.
+_RULE_ID_IN_TEXT = re.compile(r"(?<![\w-])G-[a-z]+(?:-[a-z]+)*-[0-9]{2}(?![\w-])")
 
 _RULE_CLASSES = (
     "ref-move",
@@ -103,8 +111,24 @@ def _vocab(tmp_path: Path, edits=()):
 
 
 def _public(namespace: dict) -> dict:
-    """The tables of a namespace: its public names in capitals."""
-    return {name: value for name, value in namespace.items() if name.isupper() and not name.startswith("_")}
+    """Every name a namespace binds, private and lowercase ones among them; dunders, modules and `__future__` features aside."""
+    return {
+        name: value
+        for name, value in namespace.items()
+        if not (name.startswith("__") and name.endswith("__"))
+        and not isinstance(value, (types.ModuleType, __future__._Feature))
+    }
+
+
+def _shape(value):
+    """A value with the type of every part beside it, at every depth, so 0 and False differ inside a table."""
+    if isinstance(value, dict):
+        return ("dict", tuple(sorted(((_shape(key), _shape(inner)) for key, inner in value.items()), key=repr)))
+    if isinstance(value, (list, tuple)):
+        return (type(value).__name__, tuple(_shape(inner) for inner in value))
+    if isinstance(value, (set, frozenset)):
+        return (type(value).__name__, tuple(sorted((_shape(inner) for inner in value), key=repr)))
+    return (type(value).__name__, value)
 
 
 def _expect(problems: list[str], expect: str | None) -> None:
@@ -132,7 +156,7 @@ def _kebab_problems(vocab) -> list[str]:
         *(cls for cls in vocab.DENY_KINDS.values() if cls is not None),
     ]
     assert values, "the module holds no class, kind or reason"
-    return [f"{value!r} is not lowercase kebab-case" for value in values if not _KEBAB.match(str(value))]
+    return [f"{value!r} is not lowercase kebab-case" for value in values if not _KEBAB.fullmatch(str(value))]
 
 
 @pytest.mark.parametrize(
@@ -143,6 +167,7 @@ def _kebab_problems(vocab) -> list[str]:
         pytest.param((('"first-launch"', '"First-Launch"'),), "First-Launch", id="seeded-reason-in-capitals"),
         pytest.param((('"coupled-stories"', '"coupled stories"'),), "coupled stories", id="seeded-escalation-kind-with-a-space"),
         pytest.param((('"start-self-check": None', '"startSelfCheck": None'),), "startSelfCheck", id="seeded-deny-kind-in-camel-case"),
+        pytest.param((('"coupled-stories"', '"coupled-stories\\n"'),), "coupled-stories", id="seeded-escalation-kind-ending-in-a-line-break"),
     ],
 )
 def test_values_kebab_case(tmp_path, edits, expect):
@@ -161,7 +186,7 @@ def _rule_problems(vocab) -> list[str]:
     if sorted(classes) != sorted(_RULE_CLASSES) or len(set(classes)) != len(classes):
         problems.append(f"the rule classes are {classes!r}, not the eleven")
     for rule, cls in vocab.RULE_IDS.items():
-        shape = _RULE_ID.match(rule)
+        shape = _RULE_ID.fullmatch(rule)
         if shape is None:
             problems.append(f"{rule!r} is not a rule id of the form G-<class>-<nn>")
         elif not isinstance(cls, str):
@@ -173,27 +198,70 @@ def _rule_problems(vocab) -> list[str]:
     return problems
 
 
-_NO_RULES = "RULE_IDS: dict[str, str] = {}"
+# The opening of the rule-id table: an entry goes in right after it, whatever the table holds already.
+_RULES_OPEN = "RULE_IDS: dict[str, str] = {"
+
+
+def _rule_entered(entry: str) -> tuple[tuple[str, str], ...]:
+    """The edit that puts `entry` first in the module's rule-id table."""
+    return ((_RULES_OPEN, f"{_RULES_OPEN}{entry}, "),)
 
 
 @pytest.mark.parametrize(
     ("edits", "expect"),
     [
         pytest.param((), None, id="real-tree"),
-        pytest.param(((_NO_RULES, 'RULE_IDS: dict[str, str] = {"G-ref-move-01": "ref-move"}'),), None, id="rule-with-its-class"),
-        pytest.param(((_NO_RULES, 'RULE_IDS: dict[str, str] = {"G-push-01": None}'),), "G-push-01", id="seeded-rule-with-no-class"),
+        pytest.param(_rule_entered('"G-ref-move-01": "ref-move"'), None, id="rule-with-its-class"),
         pytest.param(
-            ((_NO_RULES, 'RULE_IDS: dict[str, str] = {"G-push-01": ("push", "ref-move")}'),),
-            "G-push-01",
-            id="seeded-rule-with-two-classes",
+            _rule_entered('"G-ref-move-01": "ref-move", "G-kernel-form-01": "kernel-form"'), None, id="two-rules-with-their-classes"
         ),
-        pytest.param(((_NO_RULES, 'RULE_IDS: dict[str, str] = {"G-deploy-01": "deploy"}'),), "G-deploy-01", id="seeded-rule-with-an-unlisted-class"),
-        pytest.param(((_NO_RULES, 'RULE_IDS: dict[str, str] = {"G-push-01": "ref-move"}'),), "G-push-01", id="seeded-rule-id-names-another-class"),
+        pytest.param(_rule_entered('"G-push-01": None'), "G-push-01", id="seeded-rule-with-no-class"),
+        pytest.param(_rule_entered('"G-push-01": ("push", "ref-move")'), "G-push-01", id="seeded-rule-with-two-classes"),
+        pytest.param(_rule_entered('"G-deploy-01": "deploy"'), "G-deploy-01", id="seeded-rule-with-an-unlisted-class"),
+        pytest.param(_rule_entered('"G-push-01": "ref-move"'), "G-push-01", id="seeded-rule-id-names-another-class"),
+        pytest.param(_rule_entered('"G-push-01\\n": "push"'), "G-push-01", id="seeded-rule-id-ending-in-a-line-break"),
+        pytest.param(_rule_entered('"G-push-\\u0661\\u0662": "push"'), "G-push-", id="seeded-rule-id-with-digits-other-than-ascii"),
         pytest.param((('    "recall",\n', ""),), "not the eleven", id="seeded-class-dropped"),
     ],
 )
 def test_every_rule_has_one_class(tmp_path, edits, expect):
     _expect(_rule_problems(_vocab(tmp_path, edits)), expect)
+
+
+def _guard_rule_problems(vocab, guard_text: str) -> list[str]:
+    """Each rule id the guard names outside its fenced copy that the module's rule-id table does not hold."""
+    copy = _fenced(guard_text)
+    outside = guard_text.replace(copy, "") if copy is not None else guard_text
+    return [
+        f"the guard names the rule id {rule!r}, which the rule-id table of lib/vocab.py does not hold"
+        for rule in sorted(set(_RULE_ID_IN_TEXT.findall(outside)))
+        if rule not in vocab.RULE_IDS
+    ]
+
+
+def _after_the_fence(guard_text: str, code: str) -> str:
+    """The guard's text with `code` on the lines right after its fence end line."""
+    lines = guard_text.splitlines(keepends=True)
+    ends = [index for index, line in enumerate(lines) if line.startswith(_FENCE_END)]
+    assert len(ends) == 1, "the guard holds no single fence end line"
+    return "".join([*lines[: ends[0] + 1], code, *lines[ends[0] + 1 :]])
+
+
+_KERNEL_FORM_DENY = '_SAMPLE_DENY = "G-kernel-form-01: run the kernel script in its start form"\n'
+
+
+@pytest.mark.parametrize(
+    ("edits", "code", "expect"),
+    [
+        pytest.param((), "", None, id="real-tree"),
+        pytest.param(_rule_entered('"G-kernel-form-01": "kernel-form"'), _KERNEL_FORM_DENY, None, id="guard-rule-id-the-table-holds"),
+        pytest.param((), _KERNEL_FORM_DENY, "G-kernel-form-01", id="seeded-guard-rule-id-the-table-lacks"),
+        pytest.param((), "# A deny of the push class, G-push-03, refuses a push.\n", "G-push-03", id="seeded-guard-rule-id-in-a-comment"),
+    ],
+)
+def test_guard_rule_ids_in_the_table(tmp_path, edits, code, expect):
+    guard_text = _GUARD_FILE.read_text(encoding="utf-8")
+    _expect(_guard_rule_problems(_vocab(tmp_path, edits), _after_the_fence(guard_text, code) if code else guard_text), expect)
 
 
 # ---------------------------------------------------------------------------
@@ -247,6 +315,9 @@ def _pin_history_problems(vocab) -> list[str]:
         for reason in reasons:
             if reason not in table.get(cls, ()):
                 problems.append(f"{reason!r} is not a reason of the class {cls!r}")
+        held = tuple(table.get(cls, ()))
+        problems += [f"{reason!r} is a reason of the class {cls!r} the vocabulary does not list" for reason in held if reason not in reasons]
+        problems += [f"{reason!r} is listed twice under the class {cls!r}" for reason in sorted(set(held)) if held.count(reason) > 1]
     seen: dict[str, str] = {}
     for cls, reasons in table.items():
         for reason in reasons:
@@ -270,6 +341,12 @@ def _pin_history_problems(vocab) -> list[str]:
         ),
         pytest.param((('"interpreter-gone", ', ""),), "interpreter-gone", id="seeded-reason-dropped"),
         pytest.param((('"opt-in": (', '"optin": ('),), "opt-in", id="seeded-class-renamed"),
+        pytest.param(
+            (('"boundary-re-pin")', '"boundary-re-pin", "boundary-repin")'),),
+            "boundary-repin",
+            id="seeded-extra-reason-in-a-class",
+        ),
+        pytest.param((('"boundary-re-pin")', '"boundary-re-pin", "first-launch")'),), "listed twice", id="seeded-reason-listed-twice"),
     ],
 )
 def test_pin_history_classes(tmp_path, edits, expect):
@@ -350,7 +427,7 @@ def _parity_problems(vocab, guard_text: str) -> list[str]:
     problems += [
         f"{name} differs: the module holds {ours[name]!r}, the guard's copy {theirs[name]!r}"
         for name in sorted(ours.keys() & theirs.keys())
-        if ours[name] != theirs[name] or type(ours[name]) is not type(theirs[name])
+        if _shape(ours[name]) != _shape(theirs[name])
     ]
     return problems
 
@@ -367,6 +444,24 @@ def _parity_problems(vocab, guard_text: str) -> list[str]:
             id="seeded-table-missing-from-the-copy",
         ),
         pytest.param((), ((_FENCE_BEGIN, "# --- a fence line no longer"),), "no fenced copy", id="seeded-fence-gone"),
+        pytest.param(
+            (),
+            (('"pin-mismatch": {"overridable": False}', '"pin-mismatch": {"overridable": 0}'),),
+            "RED_KINDS",
+            id="seeded-guard-copy-flag-of-another-type",
+        ),
+        pytest.param(
+            (("\nRULE_IDS:", "\n_SLOT_FRESHNESS_SECONDS = 120\n\nRULE_IDS:"),),
+            (),
+            "_SLOT_FRESHNESS_SECONDS",
+            id="seeded-private-name-missing-from-the-copy",
+        ),
+        pytest.param(
+            (("\nRULE_IDS:", "\nfreshness_seconds = 120\n\nRULE_IDS:"),),
+            (),
+            "freshness_seconds",
+            id="seeded-lowercase-name-missing-from-the-copy",
+        ),
     ],
 )
 def test_guard_copy_parity(tmp_path, vocab_edits, guard_edits, expect):
