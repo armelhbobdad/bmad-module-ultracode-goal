@@ -18,8 +18,9 @@ source scan that finds a record path built outside the resolver, whose
 patterns stand in this file. Every other test loads the resolver inside its
 own body, never at import time.
 
-Every repository here is a real one made in a temporary folder, with no global
-or system git configuration; every key, story and path is invented.
+Every repository here is a real one the shared helper `tests/ucg_git.py` makes
+in a temporary folder, with no global or system git configuration; every key,
+story and path is invented.
 
 Stdlib + pytest only.
 """
@@ -64,22 +65,13 @@ def _base_moved_off_the_account_home(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _git_env() -> dict[str, str]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
-    return env
-
-
 def _git(cwd: Path, *args: str) -> str:
-    done = subprocess.run(
-        ["git", "-c", "init.defaultBranch=main", *args],
-        cwd=cwd,
-        env=_git_env(),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return done.stdout
+    """Git through the shared helper tests/ucg_git.py, loaded here, inside a test's body."""
+    if str(_SCRIPTS / "tests") not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS / "tests"))
+    import ucg_git
+
+    return ucg_git.git(cwd, "-c", "init.defaultBranch=main", *args)
 
 
 def _repository(path: Path) -> Path:

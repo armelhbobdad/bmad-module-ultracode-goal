@@ -231,6 +231,14 @@
       ],
       "sha256": "5c90ea77e88553d48866b6cad2e367a707efd2bfce4351593c1a75e5445e6482",
       "words": "Python's tested versions are every minor of the header range, so the pinned versions, the CI python-version the cases edit and the header literal follow it; new cases read the Python range, the git and uv minimums and the Claude Code minimum from the list"
+    },
+    {
+      "file": "test/test-pack-contents.js",
+      "done": [
+        "extended"
+      ],
+      "sha256": "d3a6e60c9f563ba7424e653f6a6895ddae8361f233f78d04c1b9892320d1adc2",
+      "words": "a kept-out row for the seeded test data under assets/seeded/, which tests alone read, and a case that runs the row on a packed list holding one path under that folder"
     }
   ]
 }

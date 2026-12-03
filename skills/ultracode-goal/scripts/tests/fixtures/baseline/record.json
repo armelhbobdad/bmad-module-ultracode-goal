@@ -1,4 +1,23 @@
 {
+  "direct_git_test_files": [
+    "skills/ultracode-goal/scripts/tests/test_carry_build_cache.py",
+    "skills/ultracode-goal/scripts/tests/test_claim_check.py",
+    "skills/ultracode-goal/scripts/tests/test_drive_epic.py",
+    "skills/ultracode-goal/scripts/tests/test_execute_intent_to_add_prose.py",
+    "skills/ultracode-goal/scripts/tests/test_gate_trail.py",
+    "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+    "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py",
+    "skills/ultracode-goal/scripts/tests/test_inert_controls.py",
+    "skills/ultracode-goal/scripts/tests/test_link_worktree_deps.py",
+    "skills/ultracode-goal/scripts/tests/test_mem_common.py",
+    "skills/ultracode-goal/scripts/tests/test_mem_observation.py",
+    "skills/ultracode-goal/scripts/tests/test_mem_recall.py",
+    "skills/ultracode-goal/scripts/tests/test_preflight_assert_armed.py",
+    "skills/ultracode-goal/scripts/tests/test_preflight_branch_remediation.py",
+    "skills/ultracode-goal/scripts/tests/test_preflight_check.py",
+    "skills/ultracode-goal/scripts/tests/test_preflight_hook_liveness_prose.py",
+    "skills/ultracode-goal/scripts/tests/test_ucg_status_renderer.py"
+  ],
   "files": {
     "skills/ultracode-goal/scripts/tests/bench_ucg_formalize.md": {
       "sha256": "1def0f6c4dae4a7ccf437dcbd66b2d174419dfc48820b36328dc60372d0dc61f"
@@ -5631,6 +5650,20 @@
     "story-skills-without-shims.yaml",
     "tea-config-comment-only-value.yaml"
   ],
+  "gate_replacing_tests": [
+    "skills/ultracode-goal/scripts/tests/test_gate_trail.py::test_trail_never_reapplies_production_and",
+    "skills/ultracode-goal/scripts/tests/test_operator_owed.py::test_a_story_with_no_operator_evidence_ac_is_answered_without_the_matrix"
+  ],
+  "prose_pin_lines": 26128,
+  "real_time_bound_tests": [
+    "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py::test_one_long_path_word_under_a_latch_is_decided_in_time",
+    "skills/ultracode-goal/scripts/tests/test_health_check_fp.py::test_a_hanging_gh_is_stopped_with_everything_it_started",
+    "skills/ultracode-goal/scripts/tests/test_health_check_fp.py::test_run_stops_a_call_and_everything_it_started_at_the_limit"
+  ],
+  "stage_prose_bytes": {
+    "builder": 141642,
+    "gate": 175630
+  },
   "surfaces": {
     "escalation_kinds": [
       "ac-amendment-needed",

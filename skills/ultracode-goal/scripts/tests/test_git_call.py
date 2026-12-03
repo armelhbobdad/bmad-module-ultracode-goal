@@ -23,7 +23,7 @@ kernel built at test time with one violation in it, and the check must report
 it.
 
 Every repository here is a real one made in a temporary folder. Plain git runs
-with no global or system configuration; a kernel git call drops those settings
+through the tests' shared helper, with no global or system configuration; a kernel git call drops those settings
 with every other `GIT_*` variable, so HOME and XDG_CONFIG_HOME point at empty
 folders while it runs. Every key, path and message is invented.
 
@@ -110,23 +110,18 @@ def _git_call():
     return _load(_GIT_CALL_FILE, "git_call_under_test")
 
 
-def _plain_env(extra: dict | None = None) -> dict:
-    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
-    env.update(extra or {})
-    return env
+def _ucg_git():
+    """The tests' shared git helper, loaded inside the test that needs it."""
+    if str(_SCRIPTS / "tests") not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS / "tests"))
+    import ucg_git
+
+    return ucg_git
 
 
 def _plain(cwd: Path, *args: str, extra: dict | None = None, input: str | None = None) -> subprocess.CompletedProcess:
-    """Plain git, as a user's shell would start it."""
-    return subprocess.run(
-        ["git", *args],
-        cwd=cwd,
-        env=_plain_env(extra),
-        input=input if input is not None else "",
-        capture_output=True,
-        text=True,
-    )
+    """Plain git, as a user's shell would start it, through the shared helper."""
+    return _ucg_git().run(cwd, *args, extra=extra, input=input if input is not None else "")
 
 
 def _ok(cwd: Path, *args: str, input: str | None = None) -> str:
@@ -159,9 +154,7 @@ def _program(folder: Path, name: str, canary: Path, body: str = "") -> Path:
 
 
 def _real_git_folder() -> str:
-    found = shutil.which("git")
-    assert found, "these tests need git on PATH"
-    return os.path.dirname(os.path.abspath(found))
+    return os.path.dirname(_ucg_git().git_path())
 
 
 def _ran(canary: Path) -> bool:

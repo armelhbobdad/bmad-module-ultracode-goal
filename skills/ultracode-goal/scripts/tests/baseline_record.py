@@ -38,6 +38,38 @@ keys:
   hand-off kinds: each value the stage text gives a `kind` (`kind` `<value>`,
   `kind` to `<value>`, `kind` is `"<value>"` and the quoted values after it in
   the same sentence) and each value of a script's `HANDOFF_KINDS` table.
+- `stage_prose_bytes`: for each phase `assets/stage-prose-sets.json` declares
+  (the builder and the gate), the bytes of stage prose it must read, the sum of
+  the sizes of its files at the tag. The sets are read from the data file
+  beside this script's own skill, not from the tag: they say what is measured,
+  as the detectors below do; a declared file the tag does not hold is refused.
+- `prose_pin_lines`: the number of lines of the `*_prose.py` tests at the tag
+  (fixtures aside), the tests that pin stage wording; each line counts, a CR LF
+  or a lone CR ending one, a last line with no line end among them.
+- `direct_git_test_files`: each Python test file at the tag that starts git
+  directly, not through the shared helper `tests/ucg_git.py` or
+  `lib/git_call.py`.
+- `real_time_bound_tests`: each test at the tag, as `<file>::<function>`, that
+  compares the difference of two readings of a real-time clock with a constant
+  upper bound.
+- `gate_replacing_tests`: each test at the tag, as `<file>::<function>`, that
+  patches, stubs or replaces a function `gate_eval.py` holds or
+  `operator_owed.py`'s `read_matrix`.
+
+The last three are the exception sets of the suite's lints, which run the same
+detectors on the current tree (`direct_git_problems`, `real_time_problems`,
+`gate_replacement_problems`) and report every finding the record does not
+list; `stage_prose_problems` reports a figure more than 10% above its baseline
+value that no pending change fragment explains with the words "stage prose".
+
+A Python test file is a `.py` file under the two test folders, outside a
+`fixtures` folder, named `test_*` or `test-*`, or `conftest.py`. It starts git
+directly when it hands a process starter of the standard library
+(`subprocess`, `os.exec*`, `os.spawn*`, `os.system`, `os.popen`,
+`os.posix_spawn*`, `asyncio`'s, `pty.spawn`) an argv whose first word is git, a
+path to git or a shell command that runs git, by a literal, a name bound to
+one, an argv added to one or a runner of the file that hands one of its
+parameters on as the command, or when it looks git up with `shutil.which`.
 
 Hashes are lowercase sha256 hex. A test function's sha256 is taken over its
 source lines as text, from its first decorator line to its last line, each line
@@ -103,7 +135,27 @@ INSTALLER_CLI = "tools/cli/ucg-cli.js"
 INSTALLER_COMMANDS = "tools/cli/commands"
 SKILLS = "skills"
 
-TOP_LEVEL_KEYS = ("files", "fragments", "surfaces", "tag")
+# The data file that declares the files each phase's stage prose holds, beside this script's own skill.
+PROSE_SETS = Path(__file__).resolve().parents[2] / "assets" / "stage-prose-sets.json"
+PROSE_PIN_SUFFIX = "_prose.py"
+
+STAGE_PROSE_KEY = "stage_prose_bytes"
+PROSE_PINS_KEY = "prose_pin_lines"
+DIRECT_GIT_KEY = "direct_git_test_files"
+REAL_TIME_KEY = "real_time_bound_tests"
+GATE_REPLACING_KEY = "gate_replacing_tests"
+
+TOP_LEVEL_KEYS = (
+    DIRECT_GIT_KEY,
+    "files",
+    "fragments",
+    GATE_REPLACING_KEY,
+    PROSE_PINS_KEY,
+    REAL_TIME_KEY,
+    STAGE_PROSE_KEY,
+    "surfaces",
+    "tag",
+)
 DONE_VALUES = ("changed", "extended", "helpers changed", "removed", "regenerated", "reviewed list extended")
 ENTRY_KEYS = frozenset({"file", "done", "words", "test_functions", "outside", "sha256"})
 
@@ -334,6 +386,552 @@ def handoff_kinds(source: str, path: str) -> set[str]:
 
 
 # ---------------------------------------------------------------------------
+# The test files, the stage prose and the lines that pin it
+# ---------------------------------------------------------------------------
+
+
+def _parts(path: str) -> list[str]:
+    return path.split("/")
+
+
+def is_python_test_file(path: str) -> bool:
+    """A `.py` file under the two test folders, outside a fixtures folder, named `test_*`, `test-*` or `conftest.py`."""
+    parts = _parts(path)
+    name = parts[-1]
+    if not _under(path, TEST_FOLDERS) or "fixtures" in parts or "__pycache__" in parts or not name.endswith(".py"):
+        return False
+    return name.startswith(("test_", "test-")) or name == "conftest.py"
+
+
+def is_prose_pin_file(path: str) -> bool:
+    """A `*_prose.py` test, outside a fixtures folder: a test that pins stage wording."""
+    parts = _parts(path)
+    return _under(path, TEST_FOLDERS) and "fixtures" not in parts and "__pycache__" not in parts and parts[-1].endswith(PROSE_PIN_SUFFIX)
+
+
+def count_lines(data: bytes) -> int:
+    """The lines of a file: a LF, a CR LF or a lone CR ends one, and a last line with no line end counts."""
+    text = data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n")
+    return text.count("\n") + (1 if text and not text.endswith("\n") else 0)
+
+
+def prose_pin_lines(files: dict[str, bytes]) -> int:
+    """The lines of the prose tests among `files` (each path mapped to its bytes)."""
+    return sum(count_lines(data) for path, data in files.items() if is_prose_pin_file(path))
+
+
+def read_prose_sets(path: Path | str = PROSE_SETS) -> dict[str, list[str]]:
+    """Each phase the data file declares, mapped to the files, by their path from the root, its stage prose holds."""
+    try:
+        phases = json.loads(Path(path).read_text(encoding="utf-8"))["phases"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise RecordError(f"the stage-prose sets {path} cannot be read: {error}") from None
+    if not isinstance(phases, dict) or not phases or any(
+        not isinstance(files, list) or not files or not all(isinstance(file, str) and file for file in files) for files in phases.values()
+    ):
+        raise RecordError(f"the stage-prose sets {path} declare no phase with its files")
+    return phases
+
+
+def stage_prose_figures(sets: dict[str, list[str]], read) -> dict[str, int]:
+    """Each phase's bytes of stage prose; `read(path)` gives a file's bytes, or None when there is none."""
+    figures = {}
+    for phase, files in sorted(sets.items()):
+        total = 0
+        for path in files:
+            data = read(path)
+            if data is None:
+                raise RecordError(f"{path}, a file the {phase} phase's stage prose holds, is not in the tree")
+            total += len(data)
+        figures[phase] = total
+    return figures
+
+
+def _tree_files(root: Path, wanted) -> dict[str, Path]:
+    """Each file under the two test folders of a work tree that `wanted` takes, by its path from the root."""
+    found = {}
+    for folder in TEST_FOLDERS:
+        base = root / folder
+        if not base.is_dir():
+            continue
+        for path in base.rglob("*"):
+            relative = path.relative_to(root).as_posix()
+            if wanted(relative) and path.is_file():
+                found[relative] = path
+    return dict(sorted(found.items()))
+
+
+def tree_python_test_files(root: Path | str) -> dict[str, str]:
+    """The text of each Python test file of a work tree, by its path from the root."""
+    return {path: file.read_text(encoding="utf-8", errors="replace") for path, file in _tree_files(Path(root), is_python_test_file).items()}
+
+
+def tree_stage_prose_figures(root: Path | str) -> dict[str, int]:
+    """Each phase's bytes of stage prose in a work tree."""
+    root = Path(root)
+
+    def read(path: str) -> bytes | None:
+        file = root / path
+        return file.read_bytes() if file.is_file() else None
+
+    return stage_prose_figures(read_prose_sets(), read)
+
+
+def tree_prose_pin_lines(root: Path | str) -> int:
+    """The lines of the prose tests of a work tree."""
+    return prose_pin_lines({path: file.read_bytes() for path, file in _tree_files(Path(root), is_prose_pin_file).items()})
+
+
+# ---------------------------------------------------------------------------
+# Detectors: git started directly, a real-time bound, a gate stand-in
+# ---------------------------------------------------------------------------
+
+_PROCESS_STARTERS = frozenset(
+    {
+        "subprocess.run",
+        "subprocess.Popen",
+        "subprocess.call",
+        "subprocess.check_call",
+        "subprocess.check_output",
+        "subprocess.getoutput",
+        "subprocess.getstatusoutput",
+        "os.system",
+        "os.popen",
+        "os.posix_spawn",
+        "os.posix_spawnp",
+        "asyncio.create_subprocess_exec",
+        "asyncio.create_subprocess_shell",
+        "pty.spawn",
+    }
+    | {f"os.{verb}{suffix}" for verb in ("exec", "spawn") for suffix in ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")}
+)
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "/bin/sh", "/bin/bash", "/usr/bin/env"})
+# A shell command that runs git: at its start, after a separator, or in a command substitution.
+_SHELL_GIT = re.compile(r"(?:^|[;&|(]|\$\()\s*(?:\w+=\S*\s+)*git(?:\s|$)")
+_REAL_TIME = frozenset(f"time.{name}{suffix}" for name in ("time", "monotonic", "perf_counter") for suffix in ("", "_ns"))
+_MATRIX_MODULE, _MATRIX_READER = "operator_owed", "read_matrix"
+_GATE_MODULE = "gate_eval"
+
+
+def _parsed(text: str) -> ast.Module | None:
+    try:
+        return ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+
+
+def _imports(tree: ast.Module) -> dict[str, str]:
+    """Each name a file binds by an import, mapped to the dotted name it stands for."""
+    names = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                names[alias.asname or alias.name.split(".")[0]] = alias.name if alias.asname else alias.name.split(".")[0]
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            for alias in node.names:
+                names[alias.asname or alias.name] = f"{node.module}.{alias.name}"
+    return names
+
+
+def _dotted(node: ast.AST, imports: dict[str, str]) -> str | None:
+    """The dotted name an expression such as `subprocess.run` stands for, through the file's imports."""
+    parts = []
+    while isinstance(node, ast.Attribute):
+        parts.append(node.attr)
+        node = node.value
+    if not isinstance(node, ast.Name):
+        return None
+    parts.append(imports.get(node.id, node.id))
+    return ".".join(reversed(parts))
+
+
+def _bound(tree: ast.Module) -> dict[str, list[ast.AST]]:
+    """Each name the file binds, anywhere, mapped to every value it binds it to; a loop's
+    name is bound to each item of what it loops over."""
+    bound: dict[str, list[ast.AST]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.Assign, ast.AnnAssign, ast.AugAssign, ast.NamedExpr)) and node.value is not None:
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(target, ast.Name):
+                    bound.setdefault(target.id, []).append(node.value)
+        elif isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)) and isinstance(node.target, ast.Name):
+            items = node.iter.elts if isinstance(node.iter, (ast.List, ast.Tuple, ast.Set)) else [node.iter]
+            bound.setdefault(node.target.id, []).extend(items)
+    return bound
+
+
+def _head_name(node: ast.AST) -> str | None:
+    """The name at the head of a command: the command itself, its first word, or what it is added to."""
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Starred):
+        return _head_name(node.value)
+    if isinstance(node, (ast.List, ast.Tuple)) and node.elts:
+        return _head_name(node.elts[0])
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return _head_name(node.left)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("list", "tuple") and node.args:
+        return _head_name(node.args[0])
+    return None
+
+
+class _GitStarts:
+    """The places a file starts git: a process starter or a runner of the file given git, and a lookup of git."""
+
+    def __init__(self, tree: ast.Module):
+        self.tree = tree
+        self.imports = _imports(tree)
+        self.bound = _bound(tree)
+        self.functions: dict[str, ast.AST] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                self.functions.setdefault(node.name, node)
+        # Each runner of the file: a function that hands one of these parameters on as a command.
+        self.runners: dict[str, set[str]] = {}
+
+    def gitish(self, node: ast.AST, seen: frozenset = frozenset()) -> bool:
+        """Whether an expression is git, a path to git, an argv that starts git or a shell command that runs it."""
+        if isinstance(node, ast.Constant):
+            value = node.value
+            return isinstance(value, str) and (value == "git" or value.endswith("/git") or bool(_SHELL_GIT.match(value)))
+        if isinstance(node, ast.JoinedStr):
+            first = node.values[0] if node.values else None
+            return isinstance(first, ast.Constant) and isinstance(first.value, str) and bool(_SHELL_GIT.match(first.value))
+        if isinstance(node, (ast.List, ast.Tuple)):
+            if not node.elts:
+                return False
+            if self.gitish(node.elts[0], seen):
+                return True
+            words = [item.value for item in node.elts if isinstance(item, ast.Constant) and isinstance(item.value, str)]
+            return bool(words) and words[0] in _SHELLS and any(_SHELL_GIT.search(word) for word in words[1:])
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return self.gitish(node.left, seen)
+        if isinstance(node, (ast.Starred, ast.Subscript)):
+            return self.gitish(node.value, seen)
+        if isinstance(node, ast.IfExp):
+            return self.gitish(node.body, seen) or self.gitish(node.orelse, seen)
+        if isinstance(node, ast.Call):
+            name = _dotted(node.func, self.imports)
+            # A lookup of git with shutil.which is a finding of its own (see `lines`).
+            if name in ("shlex.split", "list", "tuple"):
+                return bool(node.args) and self.gitish(node.args[0], seen)
+            if name in ("os.path.join", "posixpath.join") and node.args:
+                return self.gitish(node.args[-1], seen)
+            # `"git status".split()`: the words of a command line.
+            return isinstance(node.func, ast.Attribute) and node.func.attr == "split" and self.gitish(node.func.value, seen)
+        if isinstance(node, ast.Name) and node.id not in seen:
+            return any(self.gitish(value, seen | {node.id}) for value in self.bound.get(node.id, []))
+        return False
+
+    def _starter(self, call: ast.Call) -> bool:
+        return _dotted(call.func, self.imports) in _PROCESS_STARTERS
+
+    def _runner(self, call: ast.Call) -> bool:
+        return isinstance(call.func, ast.Name) and bool(self.runners.get(call.func.id))
+
+    def _commands(self, call: ast.Call):
+        """The arguments that can name what a process starter, or a runner of the file, starts."""
+        if self._starter(call):
+            yield from call.args
+            yield from (keyword.value for keyword in call.keywords if keyword.arg in ("args", "executable", "file", "path"))
+            return
+        function = self.functions[call.func.id]
+        names = [arg.arg for arg in [*function.args.posonlyargs, *function.args.args]]
+        vararg = function.args.vararg.arg if function.args.vararg else None
+        heads = self.runners[call.func.id]
+        for index, arg in enumerate(call.args):
+            if isinstance(arg, ast.Starred):
+                break
+            if (index < len(names) and names[index] in heads) or (index == len(names) and vararg in heads):
+                yield arg
+        yield from (keyword.value for keyword in call.keywords if keyword.arg in heads)
+
+    def lines(self) -> list[int]:
+        """The line of each place the file starts git directly."""
+        changed = True
+        while changed:
+            changed = False
+            for name, function in self.functions.items():
+                params = {arg.arg for arg in [*function.args.posonlyargs, *function.args.args, *function.args.kwonlyargs]}
+                if function.args.vararg:
+                    params.add(function.args.vararg.arg)
+                for call in (node for node in ast.walk(function) if isinstance(node, ast.Call)):
+                    if not (self._starter(call) or self._runner(call)):
+                        continue
+                    for argument in self._commands(call):
+                        head = _head_name(argument)
+                        if head in params and head not in self.runners.setdefault(name, set()):
+                            self.runners[name].add(head)
+                            changed = True
+        found = set()
+        for call in (node for node in ast.walk(self.tree) if isinstance(node, ast.Call)):
+            if _dotted(call.func, self.imports) == "shutil.which" and call.args and self.gitish(call.args[0]):
+                found.add(call.lineno)
+            elif (self._starter(call) or self._runner(call)) and any(self.gitish(arg) for arg in self._commands(call)):
+                found.add(call.lineno)
+        return sorted(found)
+
+
+def git_start_lines(text: str) -> list[int]:
+    """The line of each place a Python file starts git directly."""
+    tree = _parsed(text)
+    return [] if tree is None else _GitStarts(tree).lines()
+
+
+def direct_git_files(files: dict[str, str]) -> list[str]:
+    """Each Python test file among `files` (each path mapped to its text) that starts git directly."""
+    return sorted(path for path, text in files.items() if is_python_test_file(path) and git_start_lines(text))
+
+
+def _functions(tree: ast.Module):
+    """Each module-level function and each method of a module-level class, by the name a finding gives
+    it, and the statements outside them as `<module>`."""
+    outside = []
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield node.name, node
+        elif isinstance(node, ast.ClassDef):
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    yield f"{node.name}.{item.name}", item
+                else:
+                    outside.append(item)
+            outside.extend(ast.Expr(value=decorator) for decorator in node.decorator_list)
+        else:
+            outside.append(node)
+    yield "<module>", ast.Module(body=outside, type_ignores=[])
+
+
+class _Clock:
+    """The real-time readings of one function, and the differences of two of them."""
+
+    def __init__(self, function: ast.AST, imports: dict[str, str]):
+        self.imports = imports
+        self.readings: set[str] = set()
+        self.differences: set[str] = set()
+        assigns = [node for node in ast.walk(function) if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None]
+        changed = True
+        while changed:
+            changed = False
+            for node in assigns:
+                for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                    if not isinstance(target, ast.Name):
+                        continue
+                    for names, test in ((self.readings, self.reading), (self.differences, self.difference)):
+                        if target.id not in names and test(node.value):
+                            names.add(target.id)
+                            changed = True
+
+    def reading(self, node: ast.AST) -> bool:
+        if isinstance(node, ast.Call):
+            return _dotted(node.func, self.imports) in _REAL_TIME
+        return isinstance(node, ast.Name) and node.id in self.readings
+
+    def difference(self, node: ast.AST) -> bool:
+        """A difference of two real-time readings, or one scaled by a constant."""
+        if isinstance(node, ast.BinOp):
+            if isinstance(node.op, ast.Sub):
+                return self.reading(node.left) and self.reading(node.right)
+            if isinstance(node.op, (ast.Mult, ast.Div, ast.FloorDiv)):
+                if self.difference(node.left) and self.constant(node.right):
+                    return True
+                return isinstance(node.op, ast.Mult) and self.constant(node.left) and self.difference(node.right)
+            return False
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in ("abs", "float", "int", "round"):
+            return bool(node.args) and self.difference(node.args[0])
+        return isinstance(node, ast.Name) and node.id in self.differences
+
+    def constant(self, node: ast.AST) -> bool:
+        """An expression that reads no real-time clock: numbers, names, a script's constants."""
+        for item in ast.walk(node):
+            if isinstance(item, ast.Call) and _dotted(item.func, self.imports) in _REAL_TIME:
+                return False
+            if isinstance(item, ast.Name) and (item.id in self.readings or item.id in self.differences):
+                return False
+        return True
+
+    def bounded(self, compare: ast.Compare) -> bool:
+        """Whether a comparison holds a real-time interval under a constant upper bound."""
+        operands = [compare.left, *compare.comparators]
+        for left, operator, right in zip(operands, compare.ops, operands[1:]):
+            if isinstance(operator, (ast.Lt, ast.LtE)) and self.difference(left) and self.constant(right):
+                return True
+            if isinstance(operator, (ast.Gt, ast.GtE)) and self.constant(left) and self.difference(right):
+                return True
+        return False
+
+
+def real_time_bounds(files: dict[str, str]) -> list[str]:
+    """Each test among the Python test files of `files`, as `<file>::<function>`, that bounds a real-time interval."""
+    found = []
+    for path, text in sorted(files.items()):
+        tree = _parsed(text) if is_python_test_file(path) else None
+        if tree is None:
+            continue
+        imports = _imports(tree)
+        for name, function in _functions(tree):
+            clock = _Clock(function, imports)
+            if any(isinstance(node, ast.Compare) and clock.bounded(node) for node in ast.walk(function)):
+                found.append(f"{path}::{name}")
+    return sorted(set(found))
+
+
+def gate_functions(source: str) -> set[str]:
+    """The names of the module-level functions of `gate_eval.py`'s source."""
+    tree = _parsed(source)
+    return set() if tree is None else {node.name for node in tree.body if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+
+def _mentions(text: str, module: str) -> bool:
+    return re.search(rf"(?<!\w){module}(?!\w)", text) is not None
+
+
+class _Replacements:
+    """The places a file patches, stubs or replaces a gate function or the matrix reader."""
+
+    def __init__(self, tree: ast.Module, functions: set[str]):
+        self.functions = functions
+        self.bound = {name: [ast.unparse(value) for value in values] for name, values in _bound(tree).items()}
+        for name, dotted in _imports(tree).items():
+            self.bound.setdefault(name, []).append(dotted)
+
+    def _texts(self, node: ast.AST) -> list[str]:
+        """The text of a target, and of what each name in it is bound to."""
+        texts = [ast.unparse(node)]
+        for item in ast.walk(node):
+            if isinstance(item, ast.Name):
+                texts.extend(self.bound.get(item.id, []))
+        return texts
+
+    def _target(self, texts: list[str], attribute: str) -> bool:
+        if attribute in self.functions and any(_mentions(text, _GATE_MODULE) for text in texts):
+            return True
+        return attribute == _MATRIX_READER and any(_mentions(text, _MATRIX_MODULE) for text in texts)
+
+    def _module(self, key: ast.AST) -> bool:
+        value = key.value if isinstance(key, ast.Constant) else None
+        return isinstance(value, str) and (_mentions(value, _GATE_MODULE) or _mentions(value, _MATRIX_MODULE))
+
+    def site(self, node: ast.AST) -> bool:
+        if isinstance(node, ast.Call):
+            func = ast.unparse(node.func)
+            last = func.rsplit(".", 1)[-1]
+            args = node.args
+            strings = [isinstance(arg, ast.Constant) and isinstance(arg.value, str) for arg in args]
+            if last in ("setattr", "delattr") or func.endswith("patch.object"):
+                if len(args) >= 2 and strings[1]:
+                    return self._target(self._texts(args[0]), args[1].value)
+                if args and strings[0] and "." in args[0].value:
+                    module, _, attribute = args[0].value.rpartition(".")
+                    return self._target([module], attribute)
+                return False
+            if last == "patch" and args and strings[0]:
+                module, _, attribute = args[0].value.rpartition(".")
+                return self._target([module], attribute)
+            if last == "setitem" and len(args) >= 2 and "modules" in ast.unparse(args[0]):
+                return self._module(args[1])
+            return False
+        if isinstance(node, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
+            targets = node.targets if isinstance(node, (ast.Assign, ast.Delete)) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Attribute) and self._target(self._texts(target.value), target.attr):
+                    return True
+                if isinstance(target, ast.Subscript) and "modules" in ast.unparse(target.value) and self._module(target.slice):
+                    return True
+        return False
+
+
+def gate_replacements(files: dict[str, str], functions: set[str]) -> list[str]:
+    """Each test among the Python test files of `files`, as `<file>::<function>`, that stands in for a gate
+    function (`functions`, the names `gate_eval.py` holds) or the matrix reader."""
+    found = []
+    for path, text in sorted(files.items()):
+        tree = _parsed(text) if is_python_test_file(path) else None
+        if tree is None:
+            continue
+        finder = _Replacements(tree, functions)
+        for name, function in _functions(tree):
+            if any(finder.site(node) for node in ast.walk(function)):
+                found.append(f"{path}::{name}")
+    return sorted(set(found))
+
+
+# ---------------------------------------------------------------------------
+# The lints and the budget, on a work tree against the record
+# ---------------------------------------------------------------------------
+
+
+def direct_git_problems(record: dict, root: Path | str) -> list[str]:
+    """Each Python test file of the tree that starts git directly and is not in the record's set."""
+    listed = set(record[DIRECT_GIT_KEY])
+    files = tree_python_test_files(root)
+    return [
+        f"{path} starts git directly (line {', '.join(map(str, git_start_lines(files[path])))}), and the baseline record "
+        "does not list it: start git through tests/ucg_git.py or lib/git_call.py"
+        for path in direct_git_files(files)
+        if path not in listed
+    ]
+
+
+def real_time_problems(record: dict, root: Path | str) -> list[str]:
+    """Each test of the tree that bounds a real-time interval and is not in the record's set."""
+    listed = set(record[REAL_TIME_KEY])
+    return [
+        f"{test} compares the difference of two real-time clock readings with a constant upper bound, "
+        "and the baseline record does not list it: bound CPU time, or wait on an event"
+        for test in real_time_bounds(tree_python_test_files(root))
+        if test not in listed
+    ]
+
+
+def gate_replacement_problems(record: dict, root: Path | str) -> list[str]:
+    """Each test of the tree that stands in for a gate function or the matrix reader and is not in the record's set."""
+    listed = set(record[GATE_REPLACING_KEY])
+    gate = Path(root) / GATE_EVAL
+    try:
+        functions = gate_functions(gate.read_text(encoding="utf-8"))
+    except OSError as error:
+        raise RecordError(f"{GATE_EVAL} cannot be read: {error}") from None
+    if not functions:
+        raise RecordError(f"{GATE_EVAL} holds no function")
+    return [
+        f"{test} replaces a function {GATE_EVAL} holds or {_MATRIX_MODULE}.py's {_MATRIX_READER}, and the baseline "
+        "record does not list it: run gate_eval.py on gate files written to disk"
+        for test in gate_replacements(tree_python_test_files(root), functions)
+        if test not in listed
+    ]
+
+
+_STAGE_PROSE_WORDS = re.compile(r"\bstage\s+prose\b", re.IGNORECASE)
+
+
+def stage_prose_problems(record: dict, root: Path | str) -> list[str]:
+    """Each phase whose figure in the tree is more than 10% above its baseline value, while no pending change
+    fragment (a `.yaml` file under `changes/` the record does not hold) gives a reason with the words "stage prose"."""
+    root = Path(root)
+    baseline = record[STAGE_PROSE_KEY]
+    figures = tree_stage_prose_figures(root)
+    held = set(record["fragments"])
+    folder = root / FRAGMENTS
+    reasons = sorted(
+        path.name
+        for path in (folder.glob("*.yaml") if folder.is_dir() else [])
+        if path.is_file() and path.name not in held and _STAGE_PROSE_WORDS.search(path.read_text(encoding="utf-8", errors="replace"))
+    )
+    problems = []
+    for phase, now in sorted(figures.items()):
+        before = baseline.get(phase)
+        if not isinstance(before, int):
+            problems.append(f"the baseline record holds no stage prose figure for the {phase} phase")
+        elif now * 10 > before * 11 and not reasons:
+            problems.append(
+                f"the {phase} phase's stage prose grew from {before} to {now} bytes, more than 10% over its baseline "
+                'value, and no pending change fragment gives the reason with the words "stage prose"'
+            )
+    return problems
+
+
+# ---------------------------------------------------------------------------
 # Reading the tag with git
 # ---------------------------------------------------------------------------
 
@@ -426,7 +1024,9 @@ def build_record(repo: Path, tag: str) -> dict:
         if path not in tree:
             raise RecordError(f"{path} is not in the tree of the tag {tag!r}")
     commands = [path for path in tree if _under(path, (INSTALLER_COMMANDS,))]
-    contents = _contents(repo, [tree[path] for path in {*test_files, *stage_text, *scripts, *surface_files, *commands}])
+    prose_sets = read_prose_sets()
+    prose_files = sorted({path for files in prose_sets.values() for path in files if path in tree})
+    contents = _contents(repo, [tree[path] for path in {*test_files, *stage_text, *scripts, *surface_files, *commands, *prose_files}])
 
     def text(path: str) -> str | None:
         if path not in tree:
@@ -447,9 +1047,16 @@ def build_record(repo: Path, tag: str) -> dict:
     fragments = sorted(path[len(FRAGMENTS) + 1 :] for path in tree if _under(path, (FRAGMENTS,)) and path.endswith(".yaml"))
     envelope = text(ENVELOPE) or ""
     gate_eval = text(GATE_EVAL) or ""
+    tests = {path: contents[tree[path]] for path in test_files}
+    test_texts = {path: data.decode("utf-8", errors="replace") for path, data in tests.items() if is_python_test_file(path)}
     return {
         "tag": tag,
         "fragments": fragments,
+        STAGE_PROSE_KEY: stage_prose_figures(prose_sets, lambda path: contents[tree[path]] if path in tree else None),
+        PROSE_PINS_KEY: prose_pin_lines(tests),
+        DIRECT_GIT_KEY: direct_git_files(test_texts),
+        REAL_TIME_KEY: real_time_bounds(test_texts),
+        GATE_REPLACING_KEY: gate_replacements(test_texts, gate_functions(gate_eval)),
         "files": {path: file_entry(contents[tree[path]], path) for path in sorted(test_files)},
         "surfaces": {
             "escalation_kinds": sorted(kinds),

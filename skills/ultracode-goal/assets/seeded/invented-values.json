@@ -1,0 +1,33 @@
+{
+  "description": "Every story key, Epic id, run id, absolute path and address the seeded data and the new test fixtures hold, and one pattern per kind of id and of time: ids are counted under a fixed prefix, times from one fixed invented start, 2026-01-01T00:00:00Z. A story that adds such a value extends this list in its own commit. Read by tests only.",
+  "keys": {
+    "story key": ["story", "story_key"],
+    "epic id": ["epic", "epic_id"],
+    "run id": ["run", "run_id"],
+    "id": ["segment", "session_id", "sessionId", "uuid", "parentUuid", "pid", "ppid", "commit", "head"],
+    "time": ["time", "timestamp", "started_at", "ended_at", "written_at", "mtime"]
+  },
+  "story keys": ["61-1-sample-story"],
+  "epic ids": ["61"],
+  "run ids": ["epic-61-20260101T000000Z"],
+  "paths": [
+    "/opt/sample-python/bin/python3.11",
+    "/opt/sample-python/lib/python3.11/bin/python3.11",
+    "/opt/sample-tools/bin/gh",
+    "/opt/sample-tools/bin/git"
+  ],
+  "addresses": ["https://example.invalid/sample-owner/sample-repository.git", "author@example.invalid"],
+  "patterns": {
+    "segment id": "^seg-20260101T\\d{6}Z$",
+    "run id": "^epic-61-20260101T\\d{6}Z$",
+    "session id": "^00000000-0000-4000-8000-0000000000\\d{2}$",
+    "short commit id": "^0123456789abcd[0-9a-f]{2}$",
+    "commit id": "^0123456789abcdef0123456789abcdef012345[0-9a-f]{2}$",
+    "process id": "^4242\\d{2}$",
+    "time": "^2026-01-01T\\d{2}:\\d{2}:\\d{2}(?:\\.\\d{1,6})?Z$",
+    "date": "^2026-01-01$",
+    "compact time": "^20260101T\\d{6}Z$",
+    "epoch seconds": "^17672256\\d{2}$",
+    "epoch milliseconds": "^17672256\\d{5}$"
+  }
+}

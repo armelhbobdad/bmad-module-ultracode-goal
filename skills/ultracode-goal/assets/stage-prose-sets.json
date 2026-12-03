@@ -1,0 +1,7 @@
+{
+  "description": "The stage prose each phase of a run must read, by its path from the repository root. The suite sums the bytes of each phase's files and records both figures; read by tests only.",
+  "phases": {
+    "builder": ["skills/ultracode-goal/SKILL.md", "skills/ultracode-goal/references/execute.md"],
+    "gate": ["skills/ultracode-goal/SKILL.md", "skills/ultracode-goal/references/gate.md"]
+  }
+}

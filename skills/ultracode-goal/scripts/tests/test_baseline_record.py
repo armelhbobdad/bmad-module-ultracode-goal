@@ -10,16 +10,19 @@ from a release tag alone: the tag, the names of its change fragments, every
 file of the two test folders with its sha256 (and, for a Python file that holds
 test functions, the sha256 of each one and of the text outside them), and the
 public surfaces later checks compare (flags, printed keys, subcommands,
-configuration keys, the headless envelope, the escalation and hand-off kinds).
+configuration keys, the headless envelope, the escalation and hand-off kinds),
+the bytes of stage prose each phase must read, the lines of the tests that pin
+stage wording, and the exception sets of the suite's three lints.
 
 The changed-tests list holds one entry per change made to a file the record
 holds. The comparison reads the record through the script's reader and passes
 only when every such file and test function is as the record holds it, or as
 the latest entry naming it records.
 
-Every repository here is a real one made in a temporary folder, with no global
-or system git configuration; the release, its files and every value in them
-are invented. The script is loaded or started inside each test's body.
+Every repository here is a real one the shared helper `tests/ucg_git.py` makes
+in a temporary folder, with no global or system git configuration; the release,
+its files and every value in them are invented. The script is loaded or started
+inside each test's body.
 
 Stdlib + pytest only.
 """
@@ -30,7 +33,6 @@ import hashlib
 import importlib.util
 import itertools
 import json
-import os
 import subprocess
 import sys
 from pathlib import Path
@@ -65,39 +67,21 @@ def _sha(data: str | bytes) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _git_env() -> dict[str, str]:
-    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-    env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0")
-    return env
+def _ucg_git():
+    """The shared helper tests/ucg_git.py, loaded inside a test's body."""
+    if str(_SCRIPTS / "tests") not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS / "tests"))
+    import ucg_git
+
+    return ucg_git
 
 
 def _git(cwd: Path, *args: str) -> str:
-    done = subprocess.run(
-        ["git", "-c", "init.defaultBranch=main", *args],
-        cwd=cwd,
-        env=_git_env(),
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return done.stdout
+    return _ucg_git().git(cwd, *args)
 
 
 def _commit(repo: Path, message: str) -> None:
-    _git(repo, "add", "-A")
-    _git(
-        repo,
-        "-c",
-        "user.name=Sample Author",
-        "-c",
-        "user.email=author@example.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "commit",
-        "-q",
-        "-m",
-        message,
-    )
+    _ucg_git().commit(repo, message)
 
 
 def _write(root: Path, relative: str | Path, text: str | bytes) -> Path:
@@ -114,7 +98,7 @@ def _run(repo: Path, *args: str) -> subprocess.CompletedProcess:
     return subprocess.run(
         [sys.executable, str(_RECORD_SCRIPT), *args],
         cwd=repo,
-        env=_git_env(),
+        env=_ucg_git().env(),
         capture_output=True,
         text=True,
         timeout=120,
@@ -224,6 +208,9 @@ _STAGE_TEXT = (
     "A RED of kind `sample-red-kind` is no escalation.\n"
 )
 
+_SKILL = "# A sample skill\n"
+_GATE_STAGE = "# A sample gate stage\n\nRead the gate files.\n"
+
 _DRIVER = """HANDOFF_KINDS = frozenset({"sample-split", "sample-handed-off"})
 BLOCKERS = [{"kind": "sample_dict_kind"}]
 """
@@ -250,6 +237,8 @@ def _sample_tree(repo: Path) -> None:
         "skills/ultracode-goal/scripts/drive_epic.py": _DRIVER,
         "skills/ultracode-goal/customize.toml": _CUSTOMIZE,
         "skills/ultracode-goal/references/execute.md": _STAGE_TEXT,
+        "skills/ultracode-goal/SKILL.md": _SKILL,
+        "skills/ultracode-goal/references/gate.md": _GATE_STAGE,
         "tools/cli/ucg-cli.js": _CLI,
         "tools/cli/commands/install.js": "module.exports = {\n  command: 'install',\n};\n",
         "tools/cli/commands/status.js": "module.exports = {\n  command: 'status',\n};\n",
@@ -261,9 +250,7 @@ def _sample_tree(repo: Path) -> None:
 
 def _tagged_repo(tmp_path: Path) -> Path:
     """A repository whose tag holds the sample tree, with a later commit and a dirty work tree on top."""
-    repo = tmp_path / "repo"
-    repo.mkdir()
-    _git(repo, "init", "-q")
+    repo = _ucg_git().init(tmp_path / "repo")
     _sample_tree(repo)
     _commit(repo, "sample tree")
     _git(repo, "tag", _TAG)
@@ -292,6 +279,20 @@ _EXPECTED_FILES = {
     "test/fixtures/data.json",
 }
 
+_KEYS = sorted(
+    [
+        "direct_git_test_files",
+        "files",
+        "fragments",
+        "gate_replacing_tests",
+        "prose_pin_lines",
+        "real_time_bound_tests",
+        "stage_prose_bytes",
+        "surfaces",
+        "tag",
+    ]
+)
+
 _EXPECTED_SURFACES = {
     "escalation_kinds": ["sample-handed-off", "sample-overrun", "sample-split", "sample-undriven"],
     "gate_eval_flags": ["--epic-level", "--profile", "--trace-output"],
@@ -308,9 +309,9 @@ def _check_values(repo: Path, out: Path) -> None:
     raw = out.read_text(encoding="utf-8")
     data = json.loads(raw)
     assert raw == json.dumps(data, indent=2, sort_keys=True, ensure_ascii=False) + "\n", "not sorted and indented"
-    assert sorted(data) == ["files", "fragments", "surfaces", "tag"]
+    assert sorted(data) == _KEYS
     record = _module().read_record(out)
-    assert sorted(record) == ["files", "fragments", "surfaces", "tag"]
+    assert sorted(record) == _KEYS
     assert record["tag"] == _TAG
     assert record["fragments"] == ["alpha-change.yaml", "beta-change.yaml"]
     assert set(record["files"]) == _EXPECTED_FILES
@@ -329,6 +330,13 @@ def _check_values(repo: Path, out: Path) -> None:
     for whole in (f"{_TESTS}/helper_sample.py", f"{_TESTS}/fixtures/sample.md", "test/test-sample.js"):
         assert sorted(record["files"][whole]) == ["sha256"], whole
     assert record["surfaces"] == _EXPECTED_SURFACES
+    stage = len(_SKILL.encode("utf-8"))
+    assert record["stage_prose_bytes"] == {
+        "builder": stage + len(_STAGE_TEXT.encode("utf-8")),
+        "gate": stage + len(_GATE_STAGE.encode("utf-8")),
+    }
+    assert record["prose_pin_lines"] == 0
+    assert record["direct_git_test_files"] == record["real_time_bound_tests"] == record["gate_replacing_tests"] == []
 
 
 def _same_bytes_twice(repo: Path, out: Path) -> None:
@@ -367,7 +375,7 @@ def _unknown_key_ignored(repo: Path, out: Path) -> None:
     extended = repo / "extended.json"
     extended.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     assert module.read_record(extended) == module.read_record(out)
-    assert sorted(module.read_record(extended)) == ["files", "fragments", "surfaces", "tag"]
+    assert sorted(module.read_record(extended)) == _KEYS
 
 
 # A second release of the throwaway repository: the sample tree with a few files written over it.
@@ -450,6 +458,51 @@ def _flags_not_positionals(repo: Path, out: Path) -> None:
     assert record["surfaces"]["preflight_check_flags"] == _EXPECTED_SURFACES["preflight_check_flags"]
 
 
+_DIRECT_GIT = 'import subprocess\n\n\ndef test_starts(tmp_path):\n    subprocess.run(["git", "init"], cwd=tmp_path)\n'
+_BOUNDED = "import time\n\n\ndef test_bounded():\n    start = time.monotonic()\n    assert time.monotonic() - start < 5\n"
+_MATRIX = (
+    "import operator_owed\n\n\ndef test_stands_in(monkeypatch):\n"
+    '    monkeypatch.setattr(operator_owed, "read_matrix", lambda *a: None)\n'
+)
+_PROSE = '"""A sample prose test."""\n\n\ndef test_wording():\n    assert "word"\n'
+
+
+def _sets_and_figures_at_the_tag(repo: Path, out: Path) -> None:
+    # The tag's own files, never the later commit's or the work tree's.
+    record = _variant_record(
+        repo,
+        {
+            f"{_TESTS}/test_starts_git.py": _DIRECT_GIT,
+            f"{_TESTS}/test_bounded_clock.py": _BOUNDED,
+            "test/test-stands-in.py": _MATRIX,
+            f"{_TESTS}/test_sample_prose.py": _PROSE,
+            f"{_TESTS}/fixtures/test_fixture_prose.py": _PROSE,
+            "skills/ultracode-goal/SKILL.md": _SKILL * 3,
+        },
+    )
+    assert record["direct_git_test_files"] == [f"{_TESTS}/test_starts_git.py"]
+    assert record["real_time_bound_tests"] == [f"{_TESTS}/test_bounded_clock.py::test_bounded"]
+    assert record["gate_replacing_tests"] == ["test/test-stands-in.py::test_stands_in"]
+    assert record["prose_pin_lines"] == 5
+    stage = 3 * len(_SKILL.encode("utf-8"))
+    assert record["stage_prose_bytes"] == {
+        "builder": stage + len(_STAGE_TEXT.encode("utf-8")),
+        "gate": stage + len(_GATE_STAGE.encode("utf-8")),
+    }
+
+
+def _declared_file_missing_refused(repo: Path, out: Path) -> None:
+    _git(repo, "checkout", "-q", "-f", _TAG)
+    _git(repo, "rm", "-q", "skills/ultracode-goal/references/gate.md")
+    _commit(repo, "no gate stage")
+    _git(repo, "tag", _VARIANT_TAG)
+    refused = repo.parent / "refused-record.json"
+    done = _run(repo, "--tag", _VARIANT_TAG, "--out", str(refused))
+    assert done.returncode == 1, done.stdout
+    assert "references/gate.md" in done.stderr and "gate phase" in done.stderr, done.stderr
+    assert not refused.exists()
+
+
 @pytest.mark.parametrize(
     "check",
     [
@@ -466,6 +519,8 @@ def _flags_not_positionals(repo: Path, out: Path) -> None:
         pytest.param(_status_given_by_keyword, id="status-value-given-as-a-keyword"),
         pytest.param(_lone_cr_read_as_lf, id="lone-cr-read-as-lf"),
         pytest.param(_flags_not_positionals, id="flags-hold-no-positional-argument"),
+        pytest.param(_sets_and_figures_at_the_tag, id="lint-sets-and-prose-figures-written-at-the-tag"),
+        pytest.param(_declared_file_missing_refused, id="stage-prose-file-missing-at-the-tag-refused"),
     ],
 )
 def test_record_written_from_tag(tmp_path, check):

@@ -30,6 +30,14 @@ function shippedCopyFilter(src) {
   if (DEV_ARTIFACTS.has(base)) return false;
   // Skip pytest suites — dev-only, not needed at runtime
   if (base === 'tests' && path.basename(path.dirname(src)) === 'scripts') return false;
+  // The seeded test data, which tests alone read and .npmignore keeps out of the package.
+  if (
+    base === 'seeded' &&
+    path.basename(path.dirname(src)) === 'assets' &&
+    path.basename(path.dirname(path.dirname(src))) === 'ultracode-goal'
+  ) {
+    return false;
+  }
   return true;
 }
 
