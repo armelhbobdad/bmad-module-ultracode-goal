@@ -6,7 +6,8 @@
 """The stage-prose budget: the bytes of stage prose a builder phase and a gate
 phase must read, and the test lines that pin stage wording.
 
-`assets/stage-prose-sets.json` declares the files each phase reads. The suite
+`stage-prose-sets.json`, beside this module, declares the files each phase
+reads. The suite
 computes each phase's figure, the sum of the bytes of its files, and records it
 as a property of the test run (a property of the test case in the junit
 report), beside the baseline value the baseline record holds; it does the same
@@ -15,11 +16,30 @@ wording. No figure is written into a file under the repository: the figures are
 computed again in a process of their own, under an audit hook that lists every
 file it opens for writing, and that list holds nothing under the repository.
 
-A figure more than 10% above its baseline value fails the test unless a
-pending change fragment (a `.yaml` file under `changes/` whose name the
-baseline record does not hold) gives the reason with the words "stage prose".
-The line count is recorded only. Each case whose id starts with `seeded` holds
-one figure that grew with no such reason, and the check must report it.
+A figure more than 10% above its baseline value fails the test when it grew
+by more bytes than the stage-prose allowances give its phase.
+`stage-prose-allowances.json`, beside this module, holds them in this shape:
+
+    {
+      "description": "<what the file is>",
+      "allowances": [
+        {"phase": "<a phase of stage-prose-sets.json>", "bytes": <growth allowed, a positive whole number>,
+         "fragment": "<file name of a pending change fragment under changes/>"}
+      ]
+    }
+
+A pending change fragment is a `.yaml` file under `changes/` whose name the
+baseline record does not hold. The allowances of one phase add up. An entry
+is refused, and the test fails, when its fragment is not pending (the record
+holds it, or it is not under `changes/`) or does not hold the words "stage
+prose"; the fragment's wording is read no further, and a fragment no entry
+names allows nothing. A change that grows stage prose adds an entry naming
+the fragment that states the growth in words; the figure itself stays out of
+the fragment, which becomes a release note.
+
+The line count is recorded only. Each case whose id starts with `seeded`
+holds one figure that grew past what its allowances give it, or one refused
+allowance, and the check must report it.
 
 `baseline_record.py` and the shared git helper are loaded inside each test's
 body. Every repository here is a real one made in a temporary folder with no
@@ -47,7 +67,8 @@ _REPO_ROOT = _SCRIPTS.parents[2]
 _TESTS = _SCRIPTS / "tests"
 _RECORD_SCRIPT = _TESTS / "baseline_record.py"
 _RECORD = _TESTS / "fixtures" / "baseline" / "record.json"
-_SETS = _SCRIPTS.parent / "assets" / "stage-prose-sets.json"
+_SETS = _TESTS / "stage-prose-sets.json"
+_ALLOWANCES = _TESTS / "stage-prose-allowances.json"
 
 _COUNTER = itertools.count()
 
@@ -183,14 +204,20 @@ def test_records_figures(record_property, request):
 
 
 # ---------------------------------------------------------------------------
-# A figure more than 10% over its baseline value needs a fragment's reason
+# A figure more than 10% over its baseline value needs an allowance
 # ---------------------------------------------------------------------------
 
 # The sample record: each phase's baseline value, and the one fragment it holds.
 _BASELINE_FIGURES = {"builder": 1000, "gate": 1000}
 _HELD_FRAGMENT = "held-sample-change.yaml"
-_REASON = "type: changed\ndescription: The execute stage gains a rule, so the stage prose grows by 11%.\n"
+_PENDING = "pending-sample-change.yaml"
+_OTHER_PENDING = "other-sample-change.yaml"
+_REASON = "type: changed\ndescription: The execute stage gains a rule, so its stage prose grows.\n"
 _NO_REASON = "type: changed\ndescription: The execute stage gains a rule.\n"
+
+
+def _allow(phase: str, allowed: int, fragment: str = _PENDING) -> dict:
+    return {"phase": phase, "bytes": allowed, "fragment": fragment}
 
 
 def _sample_tree(root: Path, builder: int, gate: int, fragments: dict[str, str]) -> None:
@@ -208,22 +235,37 @@ def _sample_tree(root: Path, builder: int, gate: int, fragments: dict[str, str])
         _write(root, f"changes/{name}", text)
 
 
+# Each case: the builder and gate figures, the fragments under changes/, and the allowances.
 _GROWTH_CASES = {
-    "growth-with-a-pending-fragment-that-gives-the-reason": (1110, 1000, {"pending-sample-change.yaml": _REASON}),
-    "growth-of-exactly-ten-percent": (1100, 1100, {}),
-    "figures-no-larger": (900, 1000, {}),
-    "gate-growth-with-a-pending-fragment-that-gives-the-reason": (1000, 1110, {"pending-sample-change.yaml": _REASON}),
-    "reason-in-capitals": (1110, 1000, {"pending-sample-change.yaml": _REASON.replace("stage prose", "Stage Prose")}),
-    "builder-figure-eleven-percent-over": (1110, 1000, {}),
-    "gate-figure-eleven-percent-over": (1000, 1110, {}),
-    "pending-fragment-lacks-the-words": (1110, 1000, {"pending-sample-change.yaml": _NO_REASON}),
-    "only-a-held-fragment-has-the-words": (
-        1110,
+    "growth-with-an-allowance-naming-a-pending-fragment": (1110, 1000, {_PENDING: _REASON}, [_allow("builder", 110)]),
+    "growth-of-exactly-ten-percent": (1100, 1100, {}, []),
+    "figures-no-larger": (900, 1000, {}, []),
+    "gate-growth-with-an-allowance": (1000, 1110, {_PENDING: _REASON}, [_allow("gate", 200)]),
+    "reason-in-capitals": (1110, 1000, {_PENDING: _REASON.replace("stage prose", "Stage Prose")}, [_allow("builder", 110)]),
+    "two-allowances-for-one-phase-add-up": (
+        1300,
         1000,
-        {_HELD_FRAGMENT: _REASON, "pending-sample-change.yaml": _NO_REASON},
+        {_PENDING: _REASON, _OTHER_PENDING: _REASON},
+        [_allow("builder", 150), _allow("builder", 150, _OTHER_PENDING)],
     ),
-    "words-in-a-file-that-is-no-fragment": (1110, 1000, {"notes.md": _REASON}),
-    "two-words-apart": (1110, 1000, {"pending-sample-change.yaml": _REASON.replace("stage prose", "stage and prose")}),
+    "builder-figure-eleven-percent-over": (1110, 1000, {}, []),
+    "gate-figure-eleven-percent-over": (1000, 1110, {}, []),
+    "pending-fragment-with-the-words-and-no-allowance": (1110, 1000, {_PENDING: _REASON}, []),
+    "allowance-too-small": (1300, 1000, {_PENDING: _REASON}, [_allow("builder", 299)]),
+    "one-of-two-allowances-left-out": (1300, 1000, {_PENDING: _REASON, _OTHER_PENDING: _REASON}, [_allow("builder", 150)]),
+    "allowance-for-the-other-phase": (1110, 1000, {_PENDING: _REASON}, [_allow("gate", 500)]),
+    "allowance-naming-a-missing-fragment": (1000, 1000, {}, [_allow("builder", 110)]),
+    "allowance-naming-a-held-fragment": (1000, 1000, {_HELD_FRAGMENT: _REASON}, [_allow("builder", 110, _HELD_FRAGMENT)]),
+    "allowance-naming-a-fragment-without-the-words": (1000, 1000, {_PENDING: _NO_REASON}, [_allow("builder", 110)]),
+    "allowance-naming-a-file-that-is-no-fragment": (1000, 1000, {"notes.md": _REASON}, [_allow("builder", 110, "notes.md")]),
+    "allowance-naming-a-fragment-with-the-two-words-apart": (
+        1000,
+        1000,
+        {_PENDING: _REASON.replace("stage prose", "stage and prose")},
+        [_allow("builder", 110)],
+    ),
+    "allowance-of-no-bytes": (1000, 1000, {_PENDING: _REASON}, [_allow("builder", 0)]),
+    "allowance-for-a-phase-the-sets-do-not-declare": (1000, 1000, {_PENDING: _REASON}, [_allow("planner", 110)]),
 }
 
 
@@ -231,39 +273,61 @@ _GROWTH_CASES = {
     ("case", "expect"),
     [
         pytest.param(None, None, id="real-tree"),
-        pytest.param("growth-with-a-pending-fragment-that-gives-the-reason", None, id="growth-with-a-pending-fragment-that-gives-the-reason"),
+        pytest.param("growth-with-an-allowance-naming-a-pending-fragment", None, id="growth-with-an-allowance-naming-a-pending-fragment"),
         pytest.param("growth-of-exactly-ten-percent", None, id="growth-of-exactly-ten-percent"),
         pytest.param("figures-no-larger", None, id="figures-no-larger"),
-        pytest.param(
-            "gate-growth-with-a-pending-fragment-that-gives-the-reason",
-            None,
-            id="gate-growth-with-a-pending-fragment-that-gives-the-reason",
-        ),
+        pytest.param("gate-growth-with-an-allowance", None, id="gate-growth-with-an-allowance"),
         pytest.param("reason-in-capitals", None, id="reason-words-in-capitals"),
-        pytest.param("builder-figure-eleven-percent-over", "builder", id="seeded-builder-figure-eleven-percent-over-with-no-pending-fragment"),
-        pytest.param("gate-figure-eleven-percent-over", "gate", id="seeded-gate-figure-eleven-percent-over-with-no-pending-fragment"),
-        pytest.param("pending-fragment-lacks-the-words", "builder", id="seeded-pending-fragment-lacks-the-words"),
-        pytest.param("only-a-held-fragment-has-the-words", "builder", id="seeded-only-a-fragment-the-record-holds-has-the-words"),
-        pytest.param("words-in-a-file-that-is-no-fragment", "builder", id="seeded-words-in-a-file-under-changes-that-is-no-fragment"),
-        pytest.param("two-words-apart", "builder", id="seeded-fragment-has-the-two-words-apart"),
+        pytest.param("two-allowances-for-one-phase-add-up", None, id="two-allowances-for-one-phase-add-up"),
+        pytest.param("builder-figure-eleven-percent-over", "builder", id="seeded-builder-figure-eleven-percent-over-with-no-allowance"),
+        pytest.param("gate-figure-eleven-percent-over", "gate", id="seeded-gate-figure-eleven-percent-over-with-no-allowance"),
+        pytest.param(
+            "pending-fragment-with-the-words-and-no-allowance",
+            "builder",
+            id="seeded-a-pending-fragment-with-the-words-and-no-allowance-allows-nothing",
+        ),
+        pytest.param("allowance-too-small", "builder", id="seeded-an-allowance-too-small-for-the-growth"),
+        pytest.param("one-of-two-allowances-left-out", "builder", id="seeded-one-allowance-of-two-left-out"),
+        pytest.param("allowance-for-the-other-phase", "builder", id="seeded-an-allowance-for-the-other-phase"),
+        pytest.param("allowance-naming-a-missing-fragment", "not under changes/", id="seeded-an-allowance-naming-a-missing-fragment"),
+        pytest.param("allowance-naming-a-held-fragment", "baseline record holds", id="seeded-an-allowance-naming-a-fragment-the-record-holds"),
+        pytest.param(
+            "allowance-naming-a-fragment-without-the-words",
+            "does not hold the words",
+            id="seeded-an-allowance-naming-a-fragment-without-the-words",
+        ),
+        pytest.param(
+            "allowance-naming-a-file-that-is-no-fragment",
+            "not the file name of a change fragment",
+            id="seeded-an-allowance-naming-a-file-under-changes-that-is-no-fragment",
+        ),
+        pytest.param(
+            "allowance-naming-a-fragment-with-the-two-words-apart",
+            "does not hold the words",
+            id="seeded-an-allowance-naming-a-fragment-with-the-two-words-apart",
+        ),
+        pytest.param("allowance-of-no-bytes", "not a positive number of bytes", id="seeded-an-allowance-of-no-bytes"),
+        pytest.param("allowance-for-a-phase-the-sets-do-not-declare", "not a phase", id="seeded-an-allowance-for-a-phase-the-sets-do-not-declare"),
     ],
 )
-def test_growth_needs_fragment_reason(tmp_path, case, expect):
+def test_growth_needs_an_allowance(tmp_path, case, expect):
     module = _module()
     if case is None:
         root = _REPO_ROOT
         record = module.read_record(_RECORD)
+        allowances = module.read_prose_allowances()
+        assert allowances == json.loads(_ALLOWANCES.read_text(encoding="utf-8"))["allowances"]
     else:
-        builder, gate, fragments = _GROWTH_CASES[case]
+        builder, gate, fragments, allowances = _GROWTH_CASES[case]
         root = tmp_path / "tree"
         _sample_tree(root, builder, gate, fragments)
         record = {module.STAGE_PROSE_KEY: dict(_BASELINE_FIGURES), "fragments": [_HELD_FRAGMENT]}
         assert module.tree_stage_prose_figures(root) == {"builder": builder, "gate": gate}
-    problems = module.stage_prose_problems(record, root)
+    problems = module.stage_prose_problems(record, root, allowances)
     if expect is None:
         assert problems == []
     else:
-        assert problems, "the check reported nothing on a figure that grew with no reason"
+        assert problems, "the check reported nothing on a figure that grew past its allowances or on a refused allowance"
         assert all(expect in problem for problem in problems), problems
         assert all("stage prose" in problem for problem in problems), problems
 

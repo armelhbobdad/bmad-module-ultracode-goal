@@ -341,6 +341,14 @@
       ],
       "sha256": "b8b5934e31b73547c3f8facdf5a3c585655bb17e845a99e6628b7e1dd1aa69da",
       "words": "the copy of the status renderer with one write in it, regenerated for the renderer's path line, which puts its own folder first on sys.path"
+    },
+    {
+      "file": "test/test-pack-contents.js",
+      "done": [
+        "extended"
+      ],
+      "sha256": "ea75030ededdc92e0db097f8d461b9ba2f3a3a639b97410e0cba3fed104f3545",
+      "words": "a kept-out row for the stage-prose budget's data files, which tests alone read and which now sit under scripts/tests/, a case that the installer copies none of them, and a case that runs the row on a packed list holding the sets file under assets/"
     }
   ]
 }

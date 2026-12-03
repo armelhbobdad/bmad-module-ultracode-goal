@@ -38,11 +38,11 @@ keys:
   hand-off kinds: each value the stage text gives a `kind` (`kind` `<value>`,
   `kind` to `<value>`, `kind` is `"<value>"` and the quoted values after it in
   the same sentence) and each value of a script's `HANDOFF_KINDS` table.
-- `stage_prose_bytes`: for each phase `assets/stage-prose-sets.json` declares
-  (the builder and the gate), the bytes of stage prose it must read, the sum of
-  the sizes of its files at the tag. The sets are read from the data file
-  beside this script's own skill, not from the tag: they say what is measured,
-  as the detectors below do; a declared file the tag does not hold is refused.
+- `stage_prose_bytes`: for each phase `stage-prose-sets.json` declares (the
+  builder and the gate), the bytes of stage prose it must read, the sum of the
+  sizes of its files at the tag. The sets are read from the data file beside
+  this script, not from the tag: they say what is measured, as the detectors
+  below do; a declared file the tag does not hold is refused.
 - `prose_pin_lines`: the number of lines of the `*_prose.py` tests at the tag
   (fixtures aside), the tests that pin stage wording; each line counts, a CR LF
   or a lone CR ending one, a last line with no line end among them.
@@ -60,7 +60,17 @@ The last three are the exception sets of the suite's lints, which run the same
 detectors on the current tree (`direct_git_problems`, `real_time_problems`,
 `gate_replacement_problems`) and report every finding the record does not
 list; `stage_prose_problems` reports a figure more than 10% above its baseline
-value that no pending change fragment explains with the words "stage prose".
+value by more bytes than the stage-prose allowances give its phase.
+
+The stage-prose allowances, `stage-prose-allowances.json` beside this script,
+are one object whose `allowances` list holds one entry per growth a change
+allows: `phase`, a phase the sets declare; `bytes`, the growth it allows that
+phase, a positive whole number; and `fragment`, the file name of the pending
+change fragment under `changes/` (one the record does not hold) that states
+that growth in words with "stage prose". The allowances of a phase add up. An
+entry whose fragment is not pending, is not under `changes/` or does not hold
+the words "stage prose" is refused, and the fragment's wording is read no
+further. A fragment with no entry allows nothing.
 
 A Python test file is a `.py` file under the two test folders, outside a
 `fixtures` folder, named `test_*` or `test-*`, or `conftest.py`. It starts git
@@ -135,8 +145,10 @@ INSTALLER_CLI = "tools/cli/ucg-cli.js"
 INSTALLER_COMMANDS = "tools/cli/commands"
 SKILLS = "skills"
 
-# The data file that declares the files each phase's stage prose holds, beside this script's own skill.
-PROSE_SETS = Path(__file__).resolve().parents[2] / "assets" / "stage-prose-sets.json"
+# The data files of the stage-prose budget, beside this script, which tests alone read: the files each
+# phase's stage prose holds, and the growth each pending change fragment allows a phase.
+PROSE_SETS = Path(__file__).resolve().parent / "stage-prose-sets.json"
+PROSE_ALLOWANCES = Path(__file__).resolve().parent / "stage-prose-allowances.json"
 PROSE_PIN_SUFFIX = "_prose.py"
 
 STAGE_PROSE_KEY = "stage_prose_bytes"
@@ -431,6 +443,17 @@ def read_prose_sets(path: Path | str = PROSE_SETS) -> dict[str, list[str]]:
     ):
         raise RecordError(f"the stage-prose sets {path} declare no phase with its files")
     return phases
+
+
+def read_prose_allowances(path: Path | str = PROSE_ALLOWANCES) -> list:
+    """The entries of the stage-prose allowances, as the data file holds them: `stage_prose_problems` checks each."""
+    try:
+        allowances = json.loads(Path(path).read_text(encoding="utf-8"))["allowances"]
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        raise RecordError(f"the stage-prose allowances {path} cannot be read: {error}") from None
+    if not isinstance(allowances, list):
+        raise RecordError(f"the stage-prose allowances {path} hold no allowances list")
+    return allowances
 
 
 def stage_prose_figures(sets: dict[str, list[str]], read) -> dict[str, int]:
@@ -903,30 +926,55 @@ def gate_replacement_problems(record: dict, root: Path | str) -> list[str]:
 
 
 _STAGE_PROSE_WORDS = re.compile(r"\bstage\s+prose\b", re.IGNORECASE)
+_ALLOWANCE_KEYS = frozenset({"phase", "bytes", "fragment"})
 
 
-def stage_prose_problems(record: dict, root: Path | str) -> list[str]:
-    """Each phase whose figure in the tree is more than 10% above its baseline value, while no pending change
-    fragment (a `.yaml` file under `changes/` the record does not hold) gives a reason with the words "stage prose"."""
+def _allowance_problem(entry, phases, held: set[str], root: Path) -> str | None:
+    """Why one entry of the stage-prose allowances is refused, or None when it stands."""
+    if not isinstance(entry, dict) or set(entry) != _ALLOWANCE_KEYS:
+        return f"is not an object of {', '.join(sorted(_ALLOWANCE_KEYS))}"
+    phase, allowed, fragment = entry["phase"], entry["bytes"], entry["fragment"]
+    if phase not in phases:
+        return f"names {phase!r}, not a phase the stage-prose sets declare"
+    head = f"for the {phase} phase"
+    if not isinstance(allowed, int) or isinstance(allowed, bool) or allowed <= 0:
+        return f"{head} allows {allowed!r}, not a positive number of bytes"
+    if not isinstance(fragment, str) or not fragment.endswith(".yaml") or "/" in fragment or "\\" in fragment or fragment.startswith("."):
+        return f"{head} names {fragment!r}, not the file name of a change fragment"
+    if fragment in held:
+        return f"{head} names {fragment}, a fragment the baseline record holds, not a pending one"
+    path = root / FRAGMENTS / fragment
+    if not path.is_file():
+        return f"{head} names {fragment}, which is not under {FRAGMENTS}/"
+    if not _STAGE_PROSE_WORDS.search(path.read_text(encoding="utf-8", errors="replace")):
+        return f'{head} names {fragment}, which does not hold the words "stage prose"'
+    return None
+
+
+def stage_prose_problems(record: dict, root: Path | str, allowances: list | None = None) -> list[str]:
+    """Each phase whose figure in the tree is more than 10% above its baseline value and grew by more bytes than
+    the stage-prose allowances give it (`allowances`, or the data file's when None), and each allowance refused."""
     root = Path(root)
     baseline = record[STAGE_PROSE_KEY]
     figures = tree_stage_prose_figures(root)
     held = set(record["fragments"])
-    folder = root / FRAGMENTS
-    reasons = sorted(
-        path.name
-        for path in (folder.glob("*.yaml") if folder.is_dir() else [])
-        if path.is_file() and path.name not in held and _STAGE_PROSE_WORDS.search(path.read_text(encoding="utf-8", errors="replace"))
-    )
+    allowed = dict.fromkeys(figures, 0)
     problems = []
+    for number, entry in enumerate(read_prose_allowances() if allowances is None else allowances, start=1):
+        problem = _allowance_problem(entry, figures, held, root)
+        if problem is None:
+            allowed[entry["phase"]] += entry["bytes"]
+        else:
+            problems.append(f"stage prose allowance {number} {problem}")
     for phase, now in sorted(figures.items()):
         before = baseline.get(phase)
         if not isinstance(before, int):
             problems.append(f"the baseline record holds no stage prose figure for the {phase} phase")
-        elif now * 10 > before * 11 and not reasons:
+        elif now * 10 > before * 11 and now - before > allowed[phase]:
             problems.append(
                 f"the {phase} phase's stage prose grew from {before} to {now} bytes, more than 10% over its baseline "
-                'value, and no pending change fragment gives the reason with the words "stage prose"'
+                f"value and {now - before - allowed[phase]} bytes past the {allowed[phase]} the stage prose allowances give "
+                f"it: add an entry to {PROSE_ALLOWANCES.name} naming the pending change fragment that states the growth"
             )
     return problems
 
