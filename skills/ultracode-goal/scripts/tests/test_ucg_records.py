@@ -12,15 +12,20 @@ the common dir by reading `.git`, never by starting git, as git reads it (a
 submodule, a linked worktree of one, a clone with a separate gitdir and a
 `.git` folder holding a `commondir` file resolve where git says), refuses a
 `.git` it does not know with a message naming what it found and the way out,
-takes its base from the home folder of the OS account record (or
-ULTRACODE_STATE_ROOT), and never creates a folder. The layout refusal is also
+walks up from the real path of the folder it starts from, takes its base from
+the home folder of the OS account record (or ULTRACODE_STATE_ROOT, which must
+be an absolute path), refuses a base it cannot place with a named error, and
+never creates a folder. The layout refusal is also
 shown to fail on copies of the resolver with one rule changed, each written
 and loaded in a temporary folder.
 
 Two tests here check that something stays as it is, and so run on a tree that
-does not hold the resolver: the account-home guard of conftest.py, and the
+does not hold the resolver: the account-home guard of conftest.py (its
+comparison on a stand-in home, and a child pytest session running conftest.py
+itself with the account record's home a stand-in folder), and the
 source scan that finds a record path built outside the resolver, whose
-patterns stand in this file. Every other test loads the resolver inside its
+patterns stand in this file; a name in a path stands for every value the file
+binds it to. Every other test loads the resolver inside its
 own body, never at import time.
 
 Every repository here is a real one the shared helper `tests/ucg_git.py` makes
@@ -43,9 +48,13 @@ import re
 import shutil
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
+
+# The guard of conftest.py is run in a child pytest session of its own.
+pytest_plugins = ["pytester"]
 
 _SCRIPTS = Path(__file__).resolve().parents[1]
 _SKILLS = _SCRIPTS.parents[1]
@@ -113,6 +122,18 @@ def _account_home() -> Path:
     import pwd
 
     return Path(pwd.getpwuid(os.getuid()).pw_dir)
+
+
+def _stand_in_account(monkeypatch, home: Path | None) -> None:
+    """The account database answers with a record whose home is `home`, or with no record when None."""
+    import pwd
+
+    def getpwuid(uid):
+        if home is None:
+            raise KeyError(f"getpwuid(): uid not found: {uid}")
+        return types.SimpleNamespace(pw_dir=str(home), pw_uid=uid)
+
+    monkeypatch.setattr(pwd, "getpwuid", getpwuid)
 
 
 # ---------------------------------------------------------------------------
@@ -210,6 +231,11 @@ def test_key_same_for_linked_worktree(layout, tmp_path):
         found_dir, key = found[str(start)]
         assert key == expected, f"{start} has key {key}, its main checkout {expected}"
         assert os.path.realpath(found_dir) == os.path.realpath(common_dir)
+    if layout == "repository-reached-through-a-symlink":
+        # repo_key resolves the path it is given: a common dir named through the symlink keys as the real one.
+        link = starts[-1]
+        assert link.is_symlink()
+        assert _resolver().repo_key(link / ".git") == expected
     # The key names the repository, not the folder the reader started from.
     other = _repository(tmp_path / "another-repository")
     assert _resolver().repo_key(_resolver().find_common_dir(other)) != expected
@@ -451,6 +477,16 @@ def _known_layout(tmp_path: Path, layout: str) -> Path:
         _git(tmp_path, "clone", "-q", f"--separate-git-dir={tmp_path / 'separate.git'}", str(source), str(clone))
         assert (clone / ".git").is_file() and not (tmp_path / "separate.git" / "commondir").exists()
         return clone
+    if layout in ("symlink-to-a-subfolder-under-an-outer-repository", "symlink-to-a-subfolder-outside-any-repository"):
+        (source / "sample-package").mkdir()
+        links = tmp_path / "links"
+        if layout == "symlink-to-a-subfolder-under-an-outer-repository":
+            links = _repository(tmp_path / "outer-repository")
+        else:
+            links.mkdir()
+        link = links / "sample-project"
+        link.symlink_to(source / "sample-package", target_is_directory=True)
+        return link
     if layout == "git-folder-holding-a-commondir-file":
         worktree = tmp_path / "linked-worktree"
         _git(source, "worktree", "add", "-q", "--detach", str(worktree))
@@ -481,6 +517,8 @@ _KNOWN_LAYOUTS = [
     "linked-worktree-of-a-submodule",
     "clone-with-a-separate-git-dir",
     "git-folder-holding-a-commondir-file",
+    "symlink-to-a-subfolder-under-an-outer-repository",
+    "symlink-to-a-subfolder-outside-any-repository",
 ]
 
 
@@ -489,7 +527,7 @@ def test_known_layouts_resolve_as_git_does(case, tmp_path):
     seeded = case.startswith("seeded-")
     layout = "linked-worktree-of-a-submodule" if seeded else case
     start = _known_layout(tmp_path / "layout", layout)
-    git_reads = os.path.realpath(os.path.join(start, _git(start, "rev-parse", "--git-common-dir").strip()))
+    git_reads = os.path.realpath(_git(start, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
     module_root = _SCRIPTS
     if seeded:
         module_root = tmp_path / "copy"
@@ -549,9 +587,12 @@ def test_state_root_base(case, tmp_path, monkeypatch):
     elsewhere.mkdir()
     monkeypatch.setenv("HOME", str(elsewhere))
     monkeypatch.setenv("USERPROFILE", str(elsewhere))
+    # The account record's home is a stand-in folder, never the real one.
+    account = tmp_path / "account-home"
+    _stand_in_account(monkeypatch, account)
     if case == "home-variable-pointing-elsewhere":
         monkeypatch.delenv("ULTRACODE_STATE_ROOT", raising=False)
-        base = _account_home() / ".ultracode-goal"
+        base = account / ".ultracode-goal"
     else:
         base = tmp_path / "state-root-base"
         monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(base))
@@ -560,6 +601,37 @@ def test_state_root_base(case, tmp_path, monkeypatch):
     assert root == base / "repos" / key
     assert not root.is_relative_to(elsewhere), "HOME does not choose the state root"
     assert list(elsewhere.iterdir()) == [], "resolving wrote nothing under HOME"
+    assert not account.exists(), "resolving created the account home"
+
+
+# Values of ULTRACODE_STATE_ROOT that are not absolute paths.
+_NOT_ABSOLUTE = {"relative-path": "sample-state", "dot-relative-path": "./sample-state", "tilde-path": "~/sample-state"}
+
+
+@pytest.mark.parametrize("case", [*_NOT_ABSOLUTE, "no-account-record"])
+def test_state_root_base_refused(case, tmp_path, monkeypatch):
+    """A base that would land somewhere else for each process, or nowhere, is refused with a named error."""
+    ucg_records = _resolver()
+    common_dir = ucg_records.find_common_dir(_repository(tmp_path / "repository"))
+    monkeypatch.chdir(tmp_path)
+    if case == "no-account-record":
+        monkeypatch.delenv("ULTRACODE_STATE_ROOT", raising=False)
+        _stand_in_account(monkeypatch, None)
+        words = [f"user id {os.getuid()}", "run UCG as a user the account database holds"]
+        with pytest.raises(ucg_records.StateRootError) as refusal:
+            ucg_records.account_home()
+        assert all(word in str(refusal.value) for word in words), refusal.value
+    else:
+        value = _NOT_ABSOLUTE[case]
+        monkeypatch.setenv("ULTRACODE_STATE_ROOT", value)
+        words = ["ULTRACODE_STATE_ROOT", repr(value), "not an absolute path"]
+    for resolve in (ucg_records.state_root_base, lambda: ucg_records.state_root(common_dir), lambda: ucg_records.record_path("guard-log", common_dir)):
+        with pytest.raises(ucg_records.StateRootError) as refusal:
+            resolve()
+        assert all(word in str(refusal.value) for word in words), refusal.value
+    # Records in the common dir's own folder need no base.
+    assert ucg_records.record_path("pin-copy-1", common_dir) == common_dir / "ucg" / "pin.json"
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["repository"], "a refused base created a folder"
 
 
 # ---------------------------------------------------------------------------
@@ -606,34 +678,83 @@ def test_account_home_guard_names_a_write(case, tmp_path, account_home_guard):
         assert "another session on this machine may have written it" in message
 
 
+# A test the child session runs: it writes under the stand-in home's owned folder, or beside it, or nothing.
+_CHILD_TEST = """
+from pathlib import Path
+
+HOME = Path({home!r})
+
+
+def test_sample():
+    owned = HOME / ".ultracode-goal" / "repos"
+    if {write!r} == "a-record":
+        path = owned / "fedcba9876543210" / "resolve" / "sample.jsonl"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'{{"schema":1}}\\n')
+    elif {write!r} == "beside-the-owned-folder":
+        (HOME / ".ultracode-goal").mkdir()
+        (HOME / ".ultracode-goal" / "health-check-seen.json").write_text("{{}}\\n", encoding="utf-8")
+"""
+
+# Each case: what the child's test writes, and whether the account database holds a record for the user.
+_SESSION_CASES = {
+    "child-session-writing-nothing": ("nothing", True),
+    "child-session-writing-beside-the-owned-folder": ("beside-the-owned-folder", True),
+    "child-session-with-no-account-record": ("a-record", False),
+    "seeded-child-session-writing-a-record-under-the-stand-in-home": ("a-record", True),
+}
+
+
+@pytest.mark.parametrize("case", list(_SESSION_CASES))
+def test_session_guard_fails_a_run_that_writes_under_the_account_home(case, tmp_path, monkeypatch, pytester):
+    """The real conftest.py, in a child session whose account record's home is a stand-in folder."""
+    write, has_record = _SESSION_CASES[case]
+    home = tmp_path / "stand-in-home"
+    home.mkdir()
+    _stand_in_account(monkeypatch, home if has_record else None)
+    pytester.makeconftest((Path(__file__).resolve().parent / "conftest.py").read_text(encoding="utf-8"))
+    pytester.makepyfile(test_sample=_CHILD_TEST.format(home=str(home), write=write))
+    result = pytester.runpytest_inprocess("-p", "no:cacheprovider")
+    output = result.stdout.str()
+    if case.startswith("seeded-"):
+        written = home / ".ultracode-goal" / "repos" / "fedcba9876543210" / "resolve" / "sample.jsonl"
+        result.assert_outcomes(passed=1, errors=1)
+        assert str(written) in output and "another session on this machine may have written it" in output, output
+    else:
+        # No record: no account home to compare, so the run passes whatever it writes.
+        result.assert_outcomes(passed=1)
+        assert result.ret == 0, output
+
+
 # ---------------------------------------------------------------------------
 # Every record kind the resolver serves, and nothing created
 # ---------------------------------------------------------------------------
 
-# The registry's rows the resolver serves, by kind, with the home each lies in:
-# the state root, or the common dir's `ucg/` folder.
+# The registry's rows the resolver serves, by kind: the home each lies in (the
+# state root, or the common dir's `ucg/` folder) and its path below that home,
+# with the invented parts below filled in.
 _SERVED = {
-    "pin-copy-1": "common-dir",
-    "pin-history-copy": "common-dir",
-    "old-pin-history-copy": "common-dir",
-    "run-history": "common-dir",
-    "pin-copy-2": "state-root",
-    "pin-history": "state-root",
-    "old-pin-history": "state-root",
-    "run-record": "state-root",
-    "handoff-slot": "state-root",
-    "segment-record": "state-root",
-    "tip-record": "state-root",
-    "tip-rulings": "state-root",
-    "gate-worktrees": "state-root",
-    "epic-close": "state-root",
-    "step-log": "state-root",
-    "guard-log": "state-root",
-    "queue": "state-root",
-    "metrics": "state-root",
-    "folder-register": "state-root",
-    "key-source-cache": "state-root",
-    "privacy-terms": "state-root",
+    "pin-copy-1": ("common-dir", "pin.json"),
+    "pin-history-copy": ("common-dir", "pin-history.jsonl"),
+    "old-pin-history-copy": ("common-dir", "pin-history-20260101.jsonl"),
+    "run-history": ("common-dir", "run-history.jsonl"),
+    "pin-copy-2": ("state-root", "pin/pin.json"),
+    "pin-history": ("state-root", "pin/history.jsonl"),
+    "old-pin-history": ("state-root", "pin/history-20260101.jsonl"),
+    "run-record": ("state-root", "runs/epic-61-20260101T000000Z.json"),
+    "handoff-slot": ("state-root", "runs/handoff/4242-1767225600-0123456789abcdef.json"),
+    "segment-record": ("state-root", "segments/seg-20260101T000000Z/sample-entries.jsonl"),
+    "tip-record": ("state-root", "tip/seg-20260101T000000Z.jsonl"),
+    "tip-rulings": ("state-root", "tip/rulings.jsonl"),
+    "gate-worktrees": ("state-root", "tip/gate-worktrees.jsonl"),
+    "epic-close": ("state-root", "logs/epic-close.jsonl"),
+    "step-log": ("state-root", "resolve/step-log.jsonl"),
+    "guard-log": ("state-root", "logs/guard.jsonl"),
+    "queue": ("state-root", "queue/items.jsonl"),
+    "metrics": ("state-root", "metrics/rows.jsonl"),
+    "folder-register": ("state-root", "privacy/folders.jsonl"),
+    "key-source-cache": ("state-root", "privacy/key-sources.jsonl"),
+    "privacy-terms": ("state-root", "privacy-terms.txt"),
 }
 
 # Invented values for each name in braces a record's path takes.
@@ -661,7 +782,9 @@ def test_resolver_creates_nothing(base, tmp_path, monkeypatch):
     if base == "base-moved-to-an-empty-home":
         monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(home / ".ultracode-goal"))
     else:
+        # The account record's home is the empty stand-in: a resolver that creates folders writes them there.
         monkeypatch.delenv("ULTRACODE_STATE_ROOT", raising=False)
+        _stand_in_account(monkeypatch, home)
     before = _tree(tmp_path)
     common_dir = ucg_records.find_common_dir(repository)
     root = ucg_records.state_root(common_dir)
@@ -669,11 +792,11 @@ def test_resolver_creates_nothing(base, tmp_path, monkeypatch):
     assert copies == common_dir / "ucg"
     assert set(ucg_records.RECORD_KINDS) == set(_SERVED)
     paths = {}
-    for kind, home_name in _SERVED.items():
+    for kind, (home_name, relative) in _SERVED.items():
         path = ucg_records.record_path(kind, common_dir, **_PARTS)
         paths[kind] = path
         under = root if home_name == "state-root" else copies
-        assert path.is_relative_to(under) and path != under, f"{kind} resolves to {path}, outside {under}"
+        assert path == under / relative, f"{kind} resolves to {path}, not to {relative} under {under}"
         assert "{" not in str(path) and "}" not in str(path), path
         # The rows marked as today stay outside the resolver.
         assert path.name != "health-check-seen.json" and not path.name.startswith(".split-"), path
@@ -681,7 +804,10 @@ def test_resolver_creates_nothing(base, tmp_path, monkeypatch):
     assert _tree(tmp_path) == before, "resolving created a file or a folder"
     assert not root.exists() and not copies.exists()
     if base == "base-under-the-account-home":
-        assert root.is_relative_to(_account_home() / ".ultracode-goal" / "repos")
+        assert root == home / ".ultracode-goal" / "repos" / _expected_key(repository / ".git")
+    # A part that names another record's fixed path is refused: a tip record named like the rulings.
+    with pytest.raises(ValueError, match="another record's path"):
+        ucg_records.record_path("tip-record", common_dir, segment_id="rulings")
     # The rows marked as today are outside the record-path scan too.
     as_today = (
         "from pathlib import Path\n"
@@ -735,7 +861,22 @@ _JOINS = {
     "pathlib.PosixPath",
     "pathlib.PurePosixPath",
 }
-_PASS_THROUGH = {"str", "os.fspath", "os.path.abspath", "os.path.normpath", "os.path.realpath", "Path.resolve"}
+_PASS_THROUGH = {
+    "str",
+    "os.fspath",
+    "os.path.abspath",
+    "os.path.normpath",
+    "os.path.realpath",
+    "os.path.expanduser",
+    "Path.resolve",
+    "Path.expanduser",
+}
+# A method that hands back the path it is called on, absolute or with `~` expanded.
+_SAME_PATH_METHODS = {"resolve", "expanduser", "absolute", "as_posix"}
+# A separator whose `join` builds a path: "/" or the system's.
+_SEPARATORS = {"os.sep", "os.path.sep", "posixpath.sep"}
+# At most this many texts are kept for one expression: enough for every binding of a name in a script.
+_MOST_TEXTS = 64
 
 
 def _dotted(node: ast.AST) -> str:
@@ -746,66 +887,89 @@ def _dotted(node: ast.AST) -> str:
     return ""
 
 
-def _constants(tree: ast.AST) -> dict[str, str]:
-    """Names bound to one string (or a tuple of strings, read as a path) wherever they are bound."""
-    seen: dict[str, set[str]] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
-            targets, value = node.targets, node.value
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            targets, value = [node.target], node.value
-        else:
-            continue
-        text = None
-        if isinstance(value, ast.Constant) and isinstance(value.value, str):
-            text = value.value
-        elif isinstance(value, (ast.Tuple, ast.List)) and all(
-            isinstance(item, ast.Constant) and isinstance(item.value, str) for item in value.elts
-        ):
-            text = "/".join(item.value for item in value.elts)
-        for target in targets:
-            if isinstance(target, ast.Name):
-                seen.setdefault(target.id, set()).add(text if text is not None else _UNKNOWN)
-    return {name: values.pop() for name, values in seen.items() if len(values) == 1 and _UNKNOWN not in values}
+def _product(*choices: set[str], join: str = "") -> set[str]:
+    """Each way of picking one text from each set, joined by `join`, at most `_MOST_TEXTS` of them."""
+    found = {join.join(parts) for parts in itertools.islice(itertools.product(*map(sorted, choices)), _MOST_TEXTS)}
+    return found or {_UNKNOWN}
 
 
-def _text(node: ast.AST, constants: dict[str, str]) -> str:
-    """The path an expression builds, with `_UNKNOWN` for each part not known from the source."""
-    if isinstance(node, ast.Constant):
-        return node.value if isinstance(node.value, str) else _UNKNOWN
-    if isinstance(node, ast.JoinedStr):
-        return "".join(
-            part.value if isinstance(part, ast.Constant) else _text(part.value, constants) for part in node.values
-        )
-    if isinstance(node, ast.Name):
-        return constants.get(node.id, _UNKNOWN)
-    if isinstance(node, (ast.Tuple, ast.List)):
-        return "/".join(_text(item, constants) for item in node.elts)
-    if isinstance(node, ast.Starred):
-        return _text(node.value, constants)
-    if isinstance(node, ast.BinOp):
-        if isinstance(node.op, ast.Div):
-            return f"{_text(node.left, constants)}/{_text(node.right, constants)}"
-        if isinstance(node.op, ast.Add):
-            return _text(node.left, constants) + _text(node.right, constants)
-        if isinstance(node.op, ast.Mod) and isinstance(node.left, ast.Constant) and isinstance(node.left.value, str):
-            return re.sub(r"%[-#0 +]*\d*(?:\.\d+)?[a-zA-Z]", _UNKNOWN, node.left.value)
-        return _UNKNOWN
-    if isinstance(node, ast.Call):
+class _Paths:
+    """The paths an expression of one file can build: a name stands for every value it is bound to in the file."""
+
+    def __init__(self, tree: ast.AST):
+        self.bound: dict[str, list[ast.AST]] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+                targets, value = [node.target], node.value
+            else:
+                continue
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    self.bound.setdefault(target.id, []).append(value)
+        self.names: dict[str, set[str]] = {}
+
+    def name(self, name: str) -> set[str]:
+        if name not in self.names:
+            # A name met again while its own values are worked out stands for some text.
+            self.names[name] = {_UNKNOWN}
+            found: set[str] = set()
+            for value in self.bound.get(name, ()):
+                found |= self.texts(value)
+            self.names[name] = set(sorted(found)[:_MOST_TEXTS]) or {_UNKNOWN}
+        return self.names[name]
+
+    def texts(self, node: ast.AST) -> set[str]:
+        """Every path the expression can build, with `_UNKNOWN` for each part not known from the source."""
+        if isinstance(node, ast.Constant):
+            return {node.value if isinstance(node.value, str) else _UNKNOWN}
+        if isinstance(node, ast.JoinedStr):
+            return _product(*({part.value} if isinstance(part, ast.Constant) else self.texts(part.value) for part in node.values))
+        if isinstance(node, ast.Name):
+            return self.name(node.id)
+        if isinstance(node, (ast.Tuple, ast.List)):
+            return _product(*(self.texts(item) for item in node.elts), join="/")
+        if isinstance(node, ast.Starred):
+            return self.texts(node.value)
+        if isinstance(node, ast.BinOp):
+            if isinstance(node.op, ast.Div):
+                return _product(self.texts(node.left), self.texts(node.right), join="/")
+            if isinstance(node.op, ast.Add):
+                return _product(self.texts(node.left), self.texts(node.right))
+            if isinstance(node.op, ast.Mod) and isinstance(node.left, ast.Constant) and isinstance(node.left.value, str):
+                return {re.sub(r"%[-#0 +]*\d*(?:\.\d+)?[a-zA-Z]", _UNKNOWN, node.left.value)}
+            return {_UNKNOWN}
+        if isinstance(node, ast.Call):
+            return self._call(node)
+        return {_UNKNOWN}
+
+    def _call(self, node: ast.Call) -> set[str]:
         name = _dotted(node.func)
         if name in _JOINS or name.endswith(".joinpath"):
-            parts = [_text(arg, constants) for arg in node.args]
+            parts = [self.texts(arg) for arg in node.args]
             if name.endswith(".joinpath"):
-                parts.insert(0, _text(node.func.value, constants))
-            return "/".join(parts)
+                parts.insert(0, self.texts(node.func.value))
+            return _product(*parts, join="/")
         if name in _PASS_THROUGH and node.args:
-            return _text(node.args[0], constants)
-        if isinstance(node.func, ast.Attribute) and node.func.attr == "format":
-            base = node.func.value
-            if isinstance(base, ast.Constant) and isinstance(base.value, str):
-                return re.sub(r"\{[^{}]*\}", _UNKNOWN, base.value)
-        return _UNKNOWN
-    return _UNKNOWN
+            return self.texts(node.args[0])
+        if not isinstance(node.func, ast.Attribute):
+            return {_UNKNOWN}
+        method, owner = node.func.attr, node.func.value
+        if method in _SAME_PATH_METHODS and not node.args:
+            return self.texts(owner)
+        if method == "join" and len(node.args) == 1:
+            separator = "/" if _dotted(owner) in _SEPARATORS else None
+            if isinstance(owner, ast.Constant) and isinstance(owner.value, str):
+                separator = owner.value
+            if separator is not None:
+                items = node.args[0]
+                if isinstance(items, (ast.Tuple, ast.List)):
+                    return _product(*(self.texts(item) for item in items.elts), join=separator)
+                return self.texts(items) if separator == "/" else {_UNKNOWN}
+        if method == "format" and isinstance(owner, ast.Constant) and isinstance(owner.value, str):
+            return {re.sub(r"\{[^{}]*\}", _UNKNOWN, owner.value)}
+        return {_UNKNOWN}
 
 
 def _component_matches(component: str, pattern: str) -> bool:
@@ -831,9 +995,21 @@ def _docstrings(tree: ast.AST) -> set[int]:
     return found
 
 
+def _record_path_finding(texts: set[str]) -> str | None:
+    """What a path among `texts` does that only the resolver does, or None."""
+    for text in sorted(texts):
+        if _BASE_VARIABLE in text:
+            return f"reads {_BASE_VARIABLE}"
+        components = [part for part in text.split("/") if part]
+        for pattern in _RECORD_PATH_PATTERNS:
+            if _matches(components, pattern):
+                return f"builds {'/'.join(pattern)}"
+    return None
+
+
 def _record_path_findings_in_text(source: str, name: str) -> list[str]:
     tree = ast.parse(source, filename=name)
-    constants = _constants(tree)
+    paths = _Paths(tree)
     skip = _docstrings(tree)
     findings = set()
     for node in ast.walk(tree):
@@ -841,15 +1017,9 @@ def _record_path_findings_in_text(source: str, name: str) -> list[str]:
             continue
         if isinstance(node, ast.Constant) and not isinstance(node.value, str):
             continue
-        text = _text(node, constants)
-        if _BASE_VARIABLE in text:
-            findings.add(f"{name}:{node.lineno}: reads {_BASE_VARIABLE}")
-            continue
-        components = [part for part in text.split("/") if part]
-        for pattern in _RECORD_PATH_PATTERNS:
-            if _matches(components, pattern):
-                findings.add(f"{name}:{node.lineno}: builds {'/'.join(pattern)}")
-                break
+        finding = _record_path_finding(paths.texts(node))
+        if finding is not None:
+            findings.add(f"{name}:{node.lineno}: {finding}")
     return sorted(findings)
 
 
@@ -891,6 +1061,28 @@ _SEEDED_BUILDS = {
     "seeded-pin-copy-in-the-common-dir": (
         "def _sample_pin(common_dir):\n"
         "    return Path(common_dir).joinpath('ucg', 'pin.json')\n"
+    ),
+    "seeded-step-log-built-over-two-statements": (
+        "def _sample_step_log(root):\n"
+        "    resolve = root / 'resolve'\n"
+        "    return resolve / 'step-log.jsonl'\n"
+    ),
+    "seeded-state-roots-built-over-two-statements": (
+        "def _sample_state_root(home, key):\n"
+        "    base = home / '.ultracode-goal'\n"
+        "    return base / 'repos' / key\n"
+    ),
+    "seeded-guard-log-joined-with-a-slash": (
+        "def _sample_guard_log(root):\n"
+        "    return '/'.join([root, 'logs', 'guard.jsonl'])\n"
+    ),
+    "seeded-guard-log-joined-with-the-system-separator": (
+        "def _sample_guard_log(root):\n"
+        "    return os.sep.join([root, 'logs', 'guard.jsonl'])\n"
+    ),
+    "seeded-state-roots-under-an-expanded-home": (
+        "def _sample_state_roots():\n"
+        "    return Path('~/.ultracode-goal').expanduser() / 'repos'\n"
     ),
 }
 

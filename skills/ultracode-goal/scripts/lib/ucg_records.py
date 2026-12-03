@@ -21,7 +21,8 @@ Two homes hold the records it serves:
 and its main checkout share one state root, and two clones never do.
 
 The git common dir is found from a folder without starting git, by reading the
-first ``.git`` at or above it, as git reads it. The gitdir is the ``.git``
+first ``.git`` at or above its real path (symbolic links resolved, as git
+walks up from the working folder it changes to), as git reads it. The gitdir is the ``.git``
 folder, or the folder a ``.git`` file's ``gitdir:`` line names; the common dir
 is the folder the gitdir's ``commondir`` file names (a ``.git`` folder's
 included), and with no such file the gitdir itself; and the gitdir must hold
@@ -38,7 +39,11 @@ whose ``commondir`` file was removed is refused so, as git refuses it.
 ``<base>`` is ``ULTRACODE_STATE_ROOT`` while it is set, else ``.ultracode-goal``
 under the home folder of the OS account record, read from the account database
 and never from ``HOME``. Pin copy 1 is not read yet: no script writes it, so
-every repository is one with no pin copy 1 and gets that base.
+every repository is one with no pin copy 1 and gets that base. A base that
+cannot be placed is refused with ``StateRootError``: an ``ULTRACODE_STATE_ROOT``
+that is not an absolute path (a relative one, or one starting with ``~``, would
+be read against each process's working folder), and a user id the account
+database holds no record for.
 
 The records kept as they were before the state root existed (the health-check
 seen cache, the split records beside the story files) are not served here.
@@ -114,6 +119,10 @@ class GitLayoutError(Exception):
     """A `.git` the reader does not know."""
 
 
+class StateRootError(Exception):
+    """A state root's base that cannot be placed: the message names why and the way out."""
+
+
 # ---------------------------------------------------------------------------
 # The git common dir, read from `.git`
 # ---------------------------------------------------------------------------
@@ -174,8 +183,8 @@ def _layout_common_dir(dot_git: Path, mode: int) -> Path:
 
 
 def find_common_dir(start: str | os.PathLike | None = None) -> Path:
-    """The git common dir of the repository at or above `start` (the working folder when None)."""
-    folder = Path(os.path.abspath(start if start is not None else os.getcwd()))
+    """The git common dir of the repository at or above the real path of `start` (the working folder when None)."""
+    folder = Path(os.path.realpath(start if start is not None else os.getcwd()))
     for candidate in (folder, *folder.parents):
         dot_git = candidate / ".git"
         if not os.path.lexists(dot_git):
@@ -201,14 +210,27 @@ def repo_key(common_dir: str | os.PathLike) -> str:
 
 def account_home() -> Path:
     """The home folder of the OS account record (never HOME)."""
-    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    uid = os.getuid()
+    try:
+        return Path(pwd.getpwuid(uid).pw_dir)
+    except KeyError:
+        raise StateRootError(
+            f"the account database holds no record for user id {uid}, so UCG has no home folder to keep "
+            "its state root under: run UCG as a user the account database holds"
+        ) from None
 
 
 def state_root_base() -> Path:
     """ULTRACODE_STATE_ROOT while it is set, else `.ultracode-goal` under the account home."""
     moved = os.environ.get(STATE_ROOT_VARIABLE)
     if moved:
-        return Path(os.path.abspath(moved))
+        if not os.path.isabs(moved):
+            raise StateRootError(
+                f"{STATE_ROOT_VARIABLE} is {moved!r}, not an absolute path: a relative path or one starting "
+                "with ~ is read against each process's working folder, so a main checkout and its linked "
+                f"worktrees would get two state roots. Set {STATE_ROOT_VARIABLE} to an absolute path, or unset it"
+            )
+        return Path(os.path.normpath(moved))
     return account_home() / _BASE_NAME
 
 

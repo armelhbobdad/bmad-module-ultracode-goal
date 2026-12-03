@@ -8,8 +8,10 @@ when the session starts and compares it when the session ends. A difference
 fails the run and names each changed path. A test that resolves a record path
 moves the state root's base with ULTRACODE_STATE_ROOT instead.
 
-This file loads nothing of the kernel's own modules: the comparison runs the
-same on any tree. `account_home_guard` hands the same comparison to a test,
+Where there is no account record (no account database on the platform, or a
+user id it holds no record for), there is no account home and nothing to
+compare. This file loads nothing of the kernel's own modules: the comparison
+runs the same on any tree. `account_home_guard` hands the same comparison to a test,
 which runs it on a stand-in home folder.
 
 Stdlib + pytest only.
@@ -35,7 +37,10 @@ def account_home() -> Path | None:
         import pwd
     except ImportError:  # no account record to read on this platform
         return None
-    return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    try:
+        return Path(pwd.getpwuid(os.getuid()).pw_dir)
+    except KeyError:  # a user id the account database holds no record for
+        return None
 
 
 def owned_folder(home: Path) -> Path:
