@@ -204,12 +204,14 @@ The build adds Python legs to `quality.yaml`, and each one reports a check of it
 
 **Active rules (4):**
 
-| Rule                     | Effect                                                                                                                                                                    |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `deletion`               | Branch cannot be deleted.                                                                                                                                                 |
-| `non_fast_forward`       | Force-push blocked.                                                                                                                                                       |
-| `pull_request`           | Changes reach `next` through pull requests only; no approval count (`required_approving_review_count: 0`); merge commits stay allowed, since the merges above use them.   |
-| `required_status_checks` | Merge blocked until the ten checks `main-protection` requires pass, the ones [§ Required-check contexts must exist](#required-check-contexts-must-exist) lists on `main`. |
+| Rule                     | Effect                                                                                                                                                                                                                 |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `deletion`               | Branch cannot be deleted.                                                                                                                                                                                              |
+| `non_fast_forward`       | Force-push blocked.                                                                                                                                                                                                    |
+| `pull_request`           | Changes reach `next` through pull requests only; no approval count (`required_approving_review_count: 0`); merge commits stay allowed, since the merges above use them.                                                |
+| `required_status_checks` | Merge blocked until eight checks pass: the ten `main-protection` requires, the ones [§ Required-check contexts must exist](#required-check-contexts-must-exist) lists on `main`, but for the two Windows legs (below). |
+
+The two Windows legs, `python (windows-latest)` and `validate (windows-latest)`, run on every pull request into `next` and report without being required, so each passes whatever its tests do. UCG 9.0.0 refuses to run on native Windows, so each runs only what runs there: `python (windows-latest)` runs `npm run test:native-windows`, the one Python module of that refusal (`test/test-native-windows.py`), and `validate (windows-latest)` runs the installer's tests, `npm run test:install` and `npm run test:cli`. Each of their test steps carries `continue-on-error`, and the last step of each job names in a warning each test step that failed: read a run's warnings, since the green check does not show them. A checkout or an install that fails still fails the leg.
 
 ### Inspect the `next-protection` ruleset
 

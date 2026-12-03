@@ -4,6 +4,7 @@ const statusCommand = require('./commands/status');
 const uninstallCommand = require('./commands/uninstall');
 const updateCommand = require('./commands/update');
 const { startVersionCheck } = require('./lib/version-check');
+const nativeWindows = require('./native-windows');
 
 // Fix for stdin issues when running through npm on Windows
 if (process.stdin.isTTY) {
@@ -20,8 +21,9 @@ if (process.stdin.isTTY) {
 
 const packageJson = require('../../package.json');
 
-// Start async version check (non-blocking)
-const printUpdateNotice = startVersionCheck(packageJson.version);
+// Start async version check (non-blocking). None on native Windows, where
+// install and update refuse: no update notice prints there.
+const printUpdateNotice = nativeWindows.isNativeWindows() ? async () => {} : startVersionCheck(packageJson.version);
 
 program.version(packageJson.version).description('UltraCode Goal — Autonomous Epic Execution to a Machine-Checked Definition-of-Done');
 

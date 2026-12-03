@@ -68,7 +68,7 @@ tools:
     used_for: The deterministic gate, preflight, and hook scripts (run via `uv`)
     minimum: "3.11"
     tested: ["3.11", "3.12", "3.13", "3.14", "3.15"]
-    basis: The minimum is the lower end of the range the requires-python header of every script under skills/ declares (">=3.11,<3.16"); the upper end is the first minor CI does not test, so no upper bound is listed here. The quality workflow's python job runs the Python tests on 3.11 (Linux and Windows), and a job of its own for each of 3.12, 3.13, 3.14 and 3.15 runs them on Linux; the release workflow runs them on each of the five, on Linux, before the release job. The lintlang and validate jobs use 3.12.
+    basis: The minimum is the lower end of the range the requires-python header of every script under skills/ declares (">=3.11,<3.16"); the upper end is the first minor CI does not test, so no upper bound is listed here. The Python tests run on Linux, where the quality workflow's python job runs them on 3.11 and a job of its own for each of 3.12, 3.13, 3.14 and 3.15 runs them; the release workflow runs them on each of the five, on Linux, before the release job. On Windows, where UCG 9.0.0 refuses to run, the python job's Windows leg runs only the one module of the native-Windows refusal, test/test-native-windows.py, on 3.11. The lintlang and validate jobs use 3.12.
     install_url: https://www.python.org
 
   uv:

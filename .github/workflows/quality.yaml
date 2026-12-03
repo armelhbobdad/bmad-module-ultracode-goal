@@ -249,6 +249,16 @@ jobs:
     # Matrix Linux + Windows to catch platform-divergence bugs (path handling,
     # line endings, shell scripts). macOS skipped: POSIX-equivalent to Linux
     # for UCG's Node + Python surface area. Add it only if a Mac-only bug surfaces.
+    #
+    # UCG 9.0.0 refuses to run on native Windows, so the Windows leg runs the
+    # installer's tests alone, npm run test:install and npm run test:cli (whose
+    # cases there include install and update refusing, started for real), and
+    # none of the job's other checks, which run on Linux. It runs and reports
+    # without being required: each of its test steps carries continue-on-error
+    # on the Windows leg only, so a failure there passes the job, and the last
+    # step names each one that failed in a warning. The checkout and install
+    # steps carry no such setting, so they still fail the job, and the Linux
+    # leg runs as before. test/test-quality-workflow.py checks both legs.
     strategy:
       fail-fast: false
       matrix:
@@ -284,9 +294,13 @@ jobs:
           python-version: "3.12"
 
       - name: Test installation components
+        id: test-install
+        continue-on-error: ${{ matrix.os == 'windows-latest' }}
         run: npm run test:install
 
       - name: Test CLI integration
+        id: test-cli
+        continue-on-error: ${{ matrix.os == 'windows-latest' }}
         run: npm run test:cli
 
       # Reads the file list `npm pack --dry-run` gives: every skill the
@@ -297,17 +311,21 @@ jobs:
         run: npm run test:pack
 
       - name: Validate skills structure
+        if: runner.os == 'Linux'
         run: npm run validate:skills
 
       - name: Validate file references
+        if: runner.os == 'Linux'
         run: npm run validate:refs
 
       # Needs the full history-free checkout to still carry .gitignore, which it
       # does; this reads ignore RULES, not history.
       - name: Validate fixture tracking
+        if: runner.os == 'Linux'
         run: npm run validate:fixtures
 
       - name: Test docs link rewriting
+        if: runner.os == 'Linux'
         run: npm run test:rehype
 
       # The link guard is a required check, so it gets its own tests. Runs in
@@ -320,6 +338,7 @@ jobs:
       # in docs/_internal/RELEASING.md. The step keeps its name: a required
       # check is a job name, not a step name.
       - name: Test the docs link guard
+        if: runner.os == 'Linux'
         run: npm run test:docs-links-tool
 
       # These tests pin the linker's ownership rules and the Windows plain-file
@@ -327,9 +346,11 @@ jobs:
       # never fails the install, so --check is what fails the job if it did not
       # link every skill on this OS.
       - name: Test the reference skill linker
+        if: runner.os == 'Linux'
         run: npm run test:skill-links
 
       - name: Check the reference skill links
+        if: runner.os == 'Linux'
         run: node tools/link-reference-skills.js --check
 
       # CLAUDE.md is tracked, and its generated block indexes the reference
@@ -340,9 +361,11 @@ jobs:
       # leave the index stale.
       # It reads files only: no git history, no network.
       - name: Test the context index check
+        if: runner.os == 'Linux'
         run: npm run test:context-index-tool
 
       - name: Check the context index in CLAUDE.md
+        if: runner.os == 'Linux'
         run: npm run validate:context-index
 
       # tools/tool-requirements.yaml is the one list of tool versions: the
@@ -351,14 +374,17 @@ jobs:
       # preflight's Claude Code minimums, the README "Tested with" rows) with
       # it. No network, so it runs here.
       - name: Test the tool versions check
+        if: runner.os == 'Linux'
         run: npm run test:tool-requirements-tool
 
       - name: Check tool versions against tools/tool-requirements.yaml
+        if: runner.os == 'Linux'
         run: npm run validate:tool-requirements
 
       # The check itself runs only in the pre-push hook, against a token list
       # that is never committed, so CI tests the tool and nothing more.
       - name: Test the private token check
+        if: runner.os == 'Linux'
         run: npm run test:private-tokens-tool
 
       # The owner of an action can move its tag to other code, and the next
@@ -402,6 +428,16 @@ jobs:
             exit 1
           fi
           echo "All $TOTAL uses: in .github/workflows/ name a commit SHA and its version."
+
+      - name: Warn about failed test steps on Windows
+        if: runner.os == 'Windows' && (steps.test-install.outcome == 'failure' || steps.test-cli.outcome == 'failure')
+        shell: bash
+        env:
+          TEST_INSTALL: ${{ steps.test-install.outcome }}
+          TEST_CLI: ${{ steps.test-cli.outcome }}
+        run: |
+          [ "$TEST_INSTALL" != failure ] || echo "::warning title=validate (windows-latest)::npm run test:install failed. This leg runs and reports without being required, so the job still passes."
+          [ "$TEST_CLI" != failure ] || echo "::warning title=validate (windows-latest)::npm run test:cli failed. This leg runs and reports without being required, so the job still passes."
 
   # Builds the real site and resolves every emitted href against the file tree.
   # Separate from `validate` on purpose: it needs a full Astro build, which the
@@ -448,14 +484,23 @@ jobs:
         run: node tools/validate-docs-links.js --strict --require-build
 
   # Runs the Python tests on UCG's minimum Python (tools/tool-requirements.yaml),
-  # so the minimum has a run behind it, on Linux and on Windows. The jobs
-  # after it run them on each later minor of the range the scripts' headers
-  # declare (`requires-python = ">=3.11,<3.16"`), on Linux only, one job per
-  # minor: this job keeps its two legs and their check names, which the
-  # ruleset requires. tools/tool-requirements.js fails when no workflow runs
-  # the minimum or a python-version is not one of Python's tested versions,
-  # and test/test-quality-workflow.py when a minor of the range has no Linux
-  # leg of its own.
+  # so the minimum has a run behind it, on Linux. The jobs after it run them
+  # on each later minor of the range the scripts' headers declare
+  # (`requires-python = ">=3.11,<3.16"`), on Linux only, one job per minor:
+  # this job keeps its two legs and their check names, which main-protection
+  # requires (next-protection requires the Linux leg). tools/tool-requirements.js
+  # fails when no workflow runs the minimum or a python-version is not one of
+  # Python's tested versions, and test/test-quality-workflow.py when a minor
+  # of the range has no Linux leg of its own.
+  #
+  # UCG 9.0.0 refuses to run on native Windows, so the Windows leg runs only
+  # the one Python module that runs there, test/test-native-windows.py
+  # (npm run test:native-windows), and no other Python test. It runs and
+  # reports without being required: its test step carries continue-on-error,
+  # so a failure there passes the job, and the last step names it in a
+  # warning. The checkout and install steps carry no such setting, so they
+  # still fail the job, and no Linux leg carries it.
+  # test/test-quality-workflow.py checks both legs.
   python:
     strategy:
       fail-fast: false
@@ -484,7 +529,19 @@ jobs:
         run: npm ci
 
       - name: Run Python tests
+        if: runner.os == 'Linux'
         run: npm run test:python
+
+      - name: Run the native-Windows refusal tests
+        id: test-native-windows
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        run: npm run test:native-windows
+
+      - name: Warn about a failed test step on Windows
+        if: runner.os == 'Windows' && steps.test-native-windows.outcome == 'failure'
+        shell: bash
+        run: echo "::warning title=python (windows-latest)::npm run test:native-windows failed. This leg runs and reports without being required, so the job still passes."
 
   # The later minors of the range, one job each, on Linux. Each has a
   # one-dimension `os` matrix holding ubuntu-latest alone, so it reports a

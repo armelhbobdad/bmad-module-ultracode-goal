@@ -1,12 +1,16 @@
 const chalk = require('chalk');
 const { Installer } = require('../lib/installer');
 const { UI } = require('../lib/ui');
+const nativeWindows = require('../native-windows');
 
 module.exports = {
   command: 'install',
   description: 'Install UltraCode Goal into your project',
   options: [],
   action: async () => {
+    // UCG 9.0.0 does not run on native Windows yet: refuse there before the
+    // first prompt and before anything in the project is read or written.
+    if (nativeWindows.isNativeWindows()) nativeWindows.refuse();
     try {
       const ui = new UI();
       const config = await ui.promptInstall();

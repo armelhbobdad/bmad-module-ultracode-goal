@@ -317,6 +317,14 @@
       ],
       "sha256": "9bf26bffa6b5568e2fa6d4c3c142219ab3e95e742aa6613c0fcd46c887124120",
       "words": "the copy of the status renderer with one write in it, regenerated for the renderer's refusal on native Windows"
+    },
+    {
+      "file": "test/test-cli-integration.js",
+      "done": [
+        "extended"
+      ],
+      "sha256": "a129d05d1244b790c32a8d6f5a5f955b36e7c69a68f3ffdbeb36a3dea1ecfe62",
+      "words": "a new section starts the installer's CLI through test/fixtures/native-windows/launch-cli-as.js with the platform set to win32 and the registry's answer served: install and update refuse before any prompt and change nothing, in an empty folder and in one holding an 8.x install; a twin takes the refusal out of a copy of the CLI and reaches the first prompt; the refusal holds the kernel scripts' words and the 8.x install command; status, uninstall, --version and --help work and start no version check; and a scan finds no platform test outside the refusal's files. Each check has seeded cases, run on a copy in a temporary folder"
     }
   ]
 }
