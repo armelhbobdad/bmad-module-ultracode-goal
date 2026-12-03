@@ -79,6 +79,7 @@ skills/ultracode-goal/
 │   ├── lib/git_call.py            #   the one entry point of every kernel git call: absolute git, no GIT_* variable, reads run no repository program
 │   ├── lib/ids.py                 #   the one home of the id formats: run, segment and RED ids
 │   ├── lib/mem_common.py          #   shared Cross-Session Recall primitives and the run store
+│   ├── lib/native_windows.py      #   the refusal on native Windows every kernel script calls first, and the hooks' warning
 │   ├── lib/record_io.py           #   atomic record writes, locked log appends, canonical hashes, schema-aware reads
 │   ├── lib/ucg_records.py         #   the one record resolver: the state root, the common dir's copies, every record's path
 │   ├── lib/vocab.py               #   the one vocabulary: kinds, classes, reasons, rule ids, the kernel script list

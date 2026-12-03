@@ -8,7 +8,9 @@ gate, and which values its seeded data holds.
 
 - A Python test file starts git only through the shared helper
   `tests/ucg_git.py` or `lib/git_call.py`. The files that started git directly
-  at the baseline are the exception set the baseline record lists.
+  at the baseline are the exception set the baseline record lists, and
+  `test/test-native-windows.py`, which imports nothing under `skills/`, is the
+  one file outside that set that may.
 - No test replaces a function `gate_eval.py` holds, or `operator_owed.py`'s
   `read_matrix`, outside the two tests the record lists. A mutated copy of
   `gate_eval.py` run as its own process is no replacement, and a test that
@@ -101,6 +103,22 @@ _KNOWN_DIRECT_GIT = (
 
 _NEW = f"{_TESTS}/test_sample_new.py"
 
+# The one test file outside the record's set that may start git directly: it
+# runs on native Windows too, so it imports nothing under skills/, and it makes
+# its fixture repository with git under the null configuration.
+_NATIVE_WINDOWS_MODULE = "test/test-native-windows.py"
+
+
+def _direct_git_problems(module):
+    """The lint, with the module that runs on native Windows added to the record's set."""
+
+    def problems(record: dict, root: Path) -> list[str]:
+        listed = [*record[module.DIRECT_GIT_KEY], _NATIVE_WINDOWS_MODULE]
+        return module.direct_git_problems({**record, module.DIRECT_GIT_KEY: listed}, root)
+
+    return problems
+
+
 _GIT_CASES = {
     # Not reported.
     "through-the-helper": (
@@ -126,6 +144,10 @@ _GIT_CASES = {
     ),
     "file-in-the-exception-set": (
         f"{_TESTS}/test_mem_common.py",
+        "import subprocess\n\n\ndef test_sample(tmp_path):\n    subprocess.run(['git', 'init'], cwd=tmp_path)\n",
+    ),
+    "the-module-that-runs-on-native-windows": (
+        _NATIVE_WINDOWS_MODULE,
         "import subprocess\n\n\ndef test_sample(tmp_path):\n    subprocess.run(['git', 'init'], cwd=tmp_path)\n",
     ),
     "fixture-that-is-no-test-file": (
@@ -232,6 +254,10 @@ _GIT_CASES = {
         "test/test-sample-new.py",
         "import subprocess\n\n\ndef test_sample(tmp_path):\n    subprocess.run(['git', 'init'], cwd=tmp_path)\n",
     ),
+    "a-name-beside-the-module-that-runs-on-native-windows": (
+        "test/test-native-windows-sample.py",
+        "import subprocess\n\n\ndef test_sample(tmp_path):\n    subprocess.run(['git', 'init'], cwd=tmp_path)\n",
+    ),
     "test-file-in-a-subfolder": (
         f"{_TESTS}/nested/test_sample_nested.py",
         "import subprocess\n\n\ndef test_sample(tmp_path):\n    subprocess.run(['git', 'init'], cwd=tmp_path)\n",
@@ -262,6 +288,7 @@ def _git_param(case: str, seeded: bool):
                 "argv-held-as-data",
                 "git-code-in-a-string",
                 "file-in-the-exception-set",
+                "the-module-that-runs-on-native-windows",
                 "fixture-that-is-no-test-file",
                 "the-shared-helper-itself",
                 "a-runner-given-another-program",
@@ -292,6 +319,7 @@ def _git_param(case: str, seeded: bool):
                 "argv-split-by-shlex",
                 "program-named-by-a-keyword",
                 "test-file-under-the-node-test-folder",
+                "a-name-beside-the-module-that-runs-on-native-windows",
                 "test-file-in-a-subfolder",
                 "shared-fixture-file",
             )
@@ -307,7 +335,7 @@ def test_no_new_raw_git_in_tests(tmp_path, case, expect):
         assert set(_KNOWN_DIRECT_GIT) <= set(record[module.DIRECT_GIT_KEY])
         return
     files = None if case is None else dict([_GIT_CASES[case]])
-    _check_tree(tmp_path, files, expect, lambda module: module.direct_git_problems)
+    _check_tree(tmp_path, files, expect, _direct_git_problems)
 
 
 # ---------------------------------------------------------------------------

@@ -20,13 +20,17 @@ of the file; an import of `lib/` is not one.
   sibling or `lib/`, read from its source, starts as
   `<interpreter> -I -S -B <script> --help`, where Python puts no script folder
   on `sys.path`, and prints its usage with no import error: the script puts
-  its own folder on `sys.path` itself, before that import. The interpreter is
+  its own folder on `sys.path` itself, before that import. A script that is a
+  module and no command (`headless_envelope.py`, which has no usage) exits 0
+  with nothing on stdout or stderr instead. The interpreter is
   the one that runs the tests; a start is reported by the error line its
   traceback ends with, or as one that prints no usage.
 - `test_no_project_tree_code`: no top-level script, `lib/` module or hook
   imports a module that is neither the kernel's nor the standard library's,
   puts anything but its own folder (`Path(__file__).resolve().parent`, as is,
-  through `str()` or through a name bound to it) on `sys.path` or assigns to
+  through `str()` or through a name bound to it, or the part of `__file__`
+  before its last separator, the form a script writes from `sys` and
+  `__file__` alone) on `sys.path` or assigns to
   `sys.path`, imports `runpy` or `importlib`, calls `exec`, `eval`, `compile`
   or `__import__`, or starts a Python file that is not in its own folder. A
   process start is a call of a function of `subprocess`, of `os`'s `system`,
@@ -220,8 +224,14 @@ _PATH_LINE = re.compile(r"^\s*sys\.path\.(?:insert|append)\(")
 _ERROR_LINE = re.compile(r"^\w+Error: .*$", re.MULTILINE)
 
 
-def _isolated_start_problem(script: Path, cwd: Path) -> str | None:
-    """What stops a start of the script under -I -S -B before its usage output (the error it raised first), or None."""
+# The top-level scripts that are modules and no commands: a start prints nothing.
+_NO_USAGE = frozenset({"headless_envelope.py"})
+
+
+def _isolated_start_problem(script: Path, cwd: Path, usage: bool = True) -> str | None:
+    """What stops a start of the script under -I -S -B before its usage output (the error it raised first), or None.
+
+    Without `usage`, the script is a module: a clean start exits 0 with nothing on stdout or stderr."""
     proc = subprocess.run(
         [sys.executable, "-I", "-S", "-B", str(script), "--help"],
         cwd=cwd,
@@ -233,6 +243,9 @@ def _isolated_start_problem(script: Path, cwd: Path) -> str | None:
     error = _ERROR_LINE.search(proc.stderr)
     if error:
         return error.group(0)
+    if not usage:
+        clean = proc.returncode == 0 and not proc.stdout and not proc.stderr
+        return None if clean else f"exit {proc.returncode} from a module start: {proc.stdout[-500:]}{proc.stderr[-2000:]}"
     if not proc.stdout.startswith("usage: "):
         return f"exit {proc.returncode} with no usage output: {proc.stderr[-2000:]}"
     return None
@@ -251,7 +264,8 @@ def _never_main(text: str) -> str:
 
 
 _START_SEEDS = {
-    "seeded-gate-trail-without-its-own-folder-on-the-path": (_without_path_line, "ModuleNotFoundError: No module named 'gate_eval'"),
+    # The first import that needs the script's own folder on the path is lib/'s, before any sibling's.
+    "seeded-gate-trail-without-its-own-folder-on-the-path": (_without_path_line, "ModuleNotFoundError: No module named 'lib'"),
     "seeded-gate-trail-stopping-before-its-usage": (_never_main, "exit 0 with no usage output"),
 }
 
@@ -259,7 +273,7 @@ _START_SEEDS = {
 @pytest.mark.parametrize("script", [*_importing_scripts(_SCRIPTS), *_START_SEEDS])
 def test_isolated_start_finds_siblings(script, tmp_path):
     if script not in _START_SEEDS:
-        assert _isolated_start_problem(_SCRIPTS / script, tmp_path) is None
+        assert _isolated_start_problem(_SCRIPTS / script, tmp_path, usage=script not in _NO_USAGE) is None
         return
     root = _copy_scripts(tmp_path)
     # The scripts the parameters come from hold those the module names.
@@ -281,8 +295,15 @@ _LOADER_MODULES = frozenset({"runpy", "importlib"})
 _LOADER_CALLS = frozenset({"exec", "eval", "compile", "__import__"})
 # Calls that start a process, the command first.
 _STARTER = re.compile(r"subprocess\.\w+|os\.(?:system|popen|exec\w*|posix_spawn\w*)|asyncio\.create_subprocess_\w+|pty\.spawn")
-# The file's own folder, the one form the scripts write.
-_OWN_FOLDER = ast.dump(ast.parse("Path(__file__).resolve().parent", mode="eval").body)
+# The file's own folder, in the two forms the scripts write: through pathlib,
+# and from sys and __file__ alone, before any other import.
+_OWN_FOLDERS = frozenset(
+    ast.dump(ast.parse(form, mode="eval").body)
+    for form in (
+        "Path(__file__).resolve().parent",
+        r'__file__.rpartition("\\" if __file__.rfind("\\") > __file__.rfind("/") else "/")[0]',
+    )
+)
 _INTERPRETER = re.compile(r"(?:^|/)python[0-9.]*$")
 
 
@@ -328,7 +349,7 @@ class _Scan:
             if isinstance(value, ast.Call) and self.dotted(value.func) == "str":
                 if not all(map(self.own_folder, value.args[:1])):
                     return False
-            elif ast.dump(value) != _OWN_FOLDER:
+            elif ast.dump(value) not in _OWN_FOLDERS:
                 return False
         return True
 
@@ -462,6 +483,11 @@ _PROJECT_SEEDS = {
     "seeded-a-name-for-the-project-folder-put-on-the-path": (
         "story_sizing.py",
         '_PROJECT_SCRIPTS = str(Path(__file__).resolve().parents[4] / "_bmad" / "scripts")\nsys.path.append(_PROJECT_SCRIPTS)\n',
+        "on sys.path, not its own folder",
+    ),
+    "seeded-the-folder-above-the-file-put-on-the-path": (
+        "story_sizing.py",
+        'sys.path.append(__file__.rpartition("/")[0].rpartition("/")[0])\n',
         "on sys.path, not its own folder",
     ),
     "seeded-the-path-list-assigned": (

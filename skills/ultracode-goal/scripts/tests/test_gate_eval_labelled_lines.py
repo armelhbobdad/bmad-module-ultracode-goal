@@ -44,6 +44,7 @@ import importlib.util
 import itertools
 import json
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -101,6 +102,8 @@ def _write_mutant(tmp_path: Path, name: str, *pairs: tuple[str, str]) -> Path:
         src = src.replace(old, new, 1)
     path = tmp_path / f"mutant_{name}.py"
     path.write_text(src, encoding="utf-8")
+    # The script imports lib/ from its own folder, so the copy gets the folder beside it.
+    shutil.copytree(SCRIPT.parent / "lib", tmp_path / "lib", ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True)
     return path
 
 

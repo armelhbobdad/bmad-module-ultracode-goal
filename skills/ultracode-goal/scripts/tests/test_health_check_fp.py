@@ -40,6 +40,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
 import sys
 import time
@@ -3092,6 +3093,8 @@ def _copy_script(folder: Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     copy = folder / SCRIPT.name
     copy.write_bytes(SCRIPT.read_bytes())
+    # The script imports lib/ from its own folder, so the copy gets the folder beside it.
+    shutil.copytree(SCRIPT.parent / "lib", folder / "lib", ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True)
     return copy
 
 

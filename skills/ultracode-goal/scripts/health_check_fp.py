@@ -252,6 +252,15 @@ payload exits 0.
 
 from __future__ import annotations
 
+import sys
+
+# On native Windows the script refuses before anything else runs. Its own
+# folder goes on sys.path first, from __file__ alone, for lib/native_windows.py.
+sys.path.append(__file__.rpartition("\\" if __file__.rfind("\\") > __file__.rfind("/") else "/")[0])
+from lib import native_windows
+
+native_windows.refuse(1)
+
 import argparse
 import errno
 import hashlib
@@ -262,7 +271,6 @@ import shlex
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 import unicodedata

@@ -248,6 +248,75 @@
       ],
       "outside": "9cf8adcbf692693e2a7910a81db367c50211c86a0c5d98da78557c5ff67aa4e8",
       "words": "two new test functions: no shipped file under skills/, tools/cli/ or docs/ has a name that starts with test_, and no kernel script reads an environment variable that starts with CLAUDE_CODE_; the module docstring says both scans, and helpers walk the shipped folders and read each environment read of the kernel's scripts, lib/ and hooks/, with seeded cases built in a temporary folder"
+    },
+    {
+      "file": "test/test-cli-integration.js",
+      "done": [
+        "changed",
+        "extended"
+      ],
+      "sha256": "046b113953d84e1b1cd8dcc45716e43a0c31383e8818e69e70c58dbe8a077432",
+      "words": "the case that runs the formalize kernel with --help after a declined install asserts the refusal on native Windows and the usage output elsewhere, and a new case runs the kernel with the platform seeded to win32 through the launcher under test/fixtures/native-windows/ and asserts the refusal"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_eval.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "f9a73f0ddda1ca17d80f244ab71b53e538853a655c33fbf44132855683e31591",
+      "words": "the kernel scripts import lib/ from their own folder, so the helper that writes a mutant of the gate evaluator copies the lib folder beside it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_eval_labelled_lines.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "2bd7b04d6366526de44ef716c8d27830768f33692f0fddeb6886a9636607c10d",
+      "words": "the kernel scripts import lib/ from their own folder, so the helper that writes a mutant of the gate evaluator copies the lib folder beside it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_eval_reader_edges.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "1682f9392d902ef40868226fc293a22d6ff7839168e2038873cd6fa20677b43c",
+      "words": "the kernel scripts import lib/ from their own folder, so the helper that writes a mutant of the gate evaluator copies the lib folder beside it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_health_check_fp.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "d7066ea72ab703adca951bd924636c2918d2a4e89bcf1c641d08cd842cec1670",
+      "words": "the kernel scripts import lib/ from their own folder, so the helper that copies the health check script into a folder of its own copies the lib folder beside it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_mutate_check.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_plain_uv_run_works_inside_a_project_with_its_own_pyproject": "614f9d3d39395499aeca9baeef6d8fda7da5fec500166bfe00478ae5f3db277c"
+      },
+      "outside": "a999dea59646406660b75a8ea428a51c7deb9bddc975998e561cd4017ce8fde3",
+      "words": "the kernel scripts import lib/ from their own folder, so the helper that writes the mutant with the first key check copies the lib folder beside it, and the test that installs the harness under a project with its own pyproject.toml copies the lib folder beside the script, as an install holds it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_formalize_check.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "5d6cf81a01fc88e6586be01d1ce5048ac085966bdccb3b6e024b474c344de09c",
+      "words": "the table of allowed imports holds lib, the kernel's own folder, which the script imports its refusal on native Windows from"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/fixtures/ucg_status/status_render_writes.py.txt",
+      "done": [
+        "regenerated"
+      ],
+      "sha256": "9bf26bffa6b5568e2fa6d4c3c142219ab3e95e742aa6613c0fcd46c887124120",
+      "words": "the copy of the status renderer with one write in it, regenerated for the renderer's refusal on native Windows"
     }
   ]
 }

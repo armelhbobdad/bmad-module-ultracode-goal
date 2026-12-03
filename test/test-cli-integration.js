@@ -1560,6 +1560,18 @@ async function snapshotCustomToml(projectDir) {
   return out;
 }
 
+/**
+ * Whether a kernel script's run is its refusal on native Windows: exit 1, the
+ * refusal's words on stderr (the 8.x install command named from package.json),
+ * and nothing on stdout.
+ */
+function isNativeWindowsRefusal(proc) {
+  const { name } = require('../package.json');
+  const words = ['UCG 9.0.0 does not run on native Windows yet', `npx ${name}@8 install`, 'or work in WSL'];
+  const stderr = (proc.stderr || '').split(/\s+/).join(' ');
+  return proc.status === 1 && (proc.stdout || '') === '' && words.every((phrase) => stderr.includes(phrase));
+}
+
 /** grep-style count of literal `[ucg]` stamp headers under _bmad/custom/. */
 async function countUcgStamps(projectDir) {
   const customDir = path.join(projectDir, '_bmad', 'custom');
@@ -1618,10 +1630,21 @@ async function testStep6bDeclineNoOp() {
       const formalize = path.join(projectDir, '_bmad', 'ucg', 'ultracode-goal', 'scripts', 'formalize_check.py');
       assert(await fs.pathExists(formalize), 'formalize_check.py installed (standalone gate present after decline)');
       const proc = spawnSync('uv', ['run', '--script', formalize, '--help'], { encoding: 'utf8' });
+      // On native Windows every kernel script refuses: there the case asserts the refusal in place of the usage output.
       assert(
-        proc.status === 0 && /usage:\s*formalize_check\.py/i.test(proc.stdout),
+        process.platform === 'win32'
+          ? isNativeWindowsRefusal(proc)
+          : proc.status === 0 && /usage:\s*formalize_check\.py/i.test(proc.stdout),
         'formalize_check.py runs (--help) after decline',
         `status=${proc.status} stderr=${(proc.stderr || '').slice(0, 200)}`,
+      );
+      // The same start through the test's launcher, which seeds Python's platform to win32 first.
+      const launcher = path.join(__dirname, 'fixtures', 'native-windows', 'launch_as.py');
+      const seeded = spawnSync('uv', ['run', '--script', launcher, 'win32', formalize, '--help'], { encoding: 'utf8' });
+      assert(
+        isNativeWindowsRefusal(seeded),
+        'formalize_check.py refuses (--help) on native Windows after decline',
+        `status=${seeded.status} stdout=${(seeded.stdout || '').slice(0, 200)} stderr=${(seeded.stderr || '').slice(0, 300)}`,
       );
     } catch (error) {
       assert(false, 'decline no-op completes without error', error.message + '\n' + error.stack);

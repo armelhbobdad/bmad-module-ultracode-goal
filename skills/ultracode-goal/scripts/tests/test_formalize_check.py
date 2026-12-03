@@ -300,6 +300,9 @@ _STDLIB_ALLOW = frozenset(
         "collections",
         "functools",
         "itertools",
+        # The kernel's own lib/ folder, shipped beside the script: its refusal on
+        # native Windows comes from lib/native_windows.py, which imports only sys.
+        "lib",
     }
 )
 

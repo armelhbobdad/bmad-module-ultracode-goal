@@ -247,6 +247,8 @@ def _pre_blank_script(tmp_path: Path) -> Path:
     assert source.count(_BLANK_CHECK) == 1
     mutant = tmp_path / "mutate_check_pre_blank.py"
     mutant.write_text(source.replace(_BLANK_CHECK, _PRE_BLANK_CHECK), encoding="utf-8", newline="\n")
+    # The script imports lib/ from its own folder, so the copy gets the folder beside it.
+    shutil.copytree(SCRIPT.parent / "lib", tmp_path / "lib", ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True)
     return mutant
 
 
@@ -1420,6 +1422,8 @@ def test_plain_uv_run_works_inside_a_project_with_its_own_pyproject(tmp_path):
     scripts.mkdir(parents=True)
     installed = scripts / SCRIPT.name
     shutil.copy2(SCRIPT, installed)
+    # An install holds lib/ beside the script, which imports it from its own folder.
+    shutil.copytree(SCRIPT.parent / "lib", scripts / "lib", ignore=shutil.ignore_patterns("__pycache__"))
     (host / "pyproject.toml").write_text(
         '[project]\nname = "host"\nversion = "0"\nrequires-python = ">=3.11"\n'
         'dependencies = ["ucg-issue-158-no-such-package==9.9.9"]\n',
