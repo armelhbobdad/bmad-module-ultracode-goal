@@ -83,8 +83,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import NoReturn
 
-import gate_trail  # sibling script; the ledger's table parser lives there
-from lib import mem_common as mc
+sys.path.append(str(Path(__file__).resolve().parent))
+
+import gate_trail  # noqa: E402  (sibling script, path set above; the ledger's table parser lives there)
+from lib import mem_common as mc  # noqa: E402  (the scripts folder, set above)
 
 _DEAD_LETTER = "mem-outbox.dead.jsonl"
 _MAX_ATTEMPTS = 3

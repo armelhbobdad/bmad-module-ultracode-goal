@@ -239,6 +239,15 @@
       ],
       "sha256": "d3a6e60c9f563ba7424e653f6a6895ddae8361f233f78d04c1b9892320d1adc2",
       "words": "a kept-out row for the seeded test data under assets/seeded/, which tests alone read, and a case that runs the row on a packed list holding one path under that folder"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_script_headers.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "9cf8adcbf692693e2a7910a81db367c50211c86a0c5d98da78557c5ff67aa4e8",
+      "words": "two new test functions: no shipped file under skills/, tools/cli/ or docs/ has a name that starts with test_, and no kernel script reads an environment variable that starts with CLAUDE_CODE_; the module docstring says both scans, and helpers walk the shipped folders and read each environment read of the kernel's scripts, lib/ and hooks/, with seeded cases built in a temporary folder"
     }
   ]
 }

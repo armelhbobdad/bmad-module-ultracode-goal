@@ -68,9 +68,12 @@ import argparse
 import json
 import sys
 from collections.abc import Iterable
+from pathlib import Path
 from typing import NoReturn
 
-from lib import mem_common as mc
+sys.path.append(str(Path(__file__).resolve().parent))
+
+from lib import mem_common as mc  # noqa: E402  (the scripts folder, set above)
 
 _PROG = "mem_recall.py"
 
