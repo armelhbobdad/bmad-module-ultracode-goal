@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
 """Decide an Epic/story verdict from TEA's deterministic quality gate.

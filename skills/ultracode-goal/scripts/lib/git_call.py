@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
 """The one entry point of every kernel git call: ``git_call(args, cwd, write)``.

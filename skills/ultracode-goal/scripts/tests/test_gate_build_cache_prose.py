@@ -507,5 +507,5 @@ def test_the_fragment_says_what_the_prose_does():
 def test_the_scripts_header_matches_its_sibling():
     header = _read(_SCRIPT)
     assert header.startswith("#!/usr/bin/env -S uv run --script\n# /// script\n")
-    assert '# requires-python = ">=3.11"' in header and "# dependencies = []" in header
+    assert '# requires-python = ">=3.11,<3.16"' in header and "# dependencies = []" in header
     assert os.path.basename(_SCRIPT) == "carry_build_cache.py"

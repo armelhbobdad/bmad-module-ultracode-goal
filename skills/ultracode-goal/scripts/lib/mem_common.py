@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
 """Shared primitives for ultracode-goal Cross-Session Recall.
@@ -364,7 +364,13 @@ def state_path(impl_artifacts: str | os.PathLike[str]) -> Path:
 
 
 def read_state(impl_artifacts: str | os.PathLike[str]) -> dict | None:
-    """Read and JSON-parse the latch. Missing/empty/corrupt -> None (never raises)."""
+    """Read and JSON-parse the latch. Missing/empty/corrupt -> None (never raises).
+
+    A latch nested deeper than _MAX_JSON_DEPTH reads as None too, on every
+    Python: how deep json.loads parses before it raises RecursionError
+    differs between Python versions, so without the bound whether a deeply
+    nested latch read as valid depended on the interpreter.
+    """
     path = state_path(impl_artifacts)
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
@@ -375,6 +381,8 @@ def read_state(impl_artifacts: str | os.PathLike[str]) -> dict | None:
     try:
         data = json.loads(text)
     except (ValueError, RecursionError):  # RecursionError: JSON nested too deep
+        return None
+    if nested_too_deep(data):
         return None
     return data if isinstance(data, dict) else None
 
@@ -517,8 +525,8 @@ def remove_own_state(impl_artifacts: str | os.PathLike[str], run_id: str) -> tup
     Returns (removed, reason). (True, "removed") when the latch named this run
     and is now gone. Otherwise the latch path is left exactly as it is:
     "absent" when nothing is there; "unreadable" when it does not read as a
-    JSON object (read_state() gives None: empty, corrupt, nested past the
-    recursion limit, a directory); "foreign" when it is an object whose
+    JSON object (read_state() gives None: empty, corrupt, nested deeper than
+    _MAX_JSON_DEPTH, a directory); "foreign" when it is an object whose
     ``run_id`` is not this one (another run's, or none); and
     "remove-failed: <error>" when the removal itself raised. An unreadable
     latch is never assumed to be this run's. A path that is not a regular
@@ -557,7 +565,7 @@ def remove_own_state(impl_artifacts: str | os.PathLike[str], run_id: str) -> tup
 
 
 # ---------------------------------------------------------------------------
-# JSON from files anyone can edit (run files, outbox lines)
+# JSON from files anyone can edit (run files, outbox lines, the latch)
 # ---------------------------------------------------------------------------
 
 # A store record nests three levels (the record, its signatures, one

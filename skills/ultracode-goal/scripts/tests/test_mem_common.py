@@ -246,6 +246,35 @@ def test_read_state_returns_none_on_json_nested_past_the_recursion_limit(tmp_pat
     assert mc.read_state(tmp_path) is None
 
 
+def test_read_state_refuses_a_latch_nested_past_the_depth_bound(tmp_path):
+    # A green latch whose one extra field takes it to 32 levels of lists and
+    # objects (the latch's own object is the first) reads as itself. The same
+    # latch one level deeper, which json.loads parses on every Python and
+    # which reads green once parsed, is unreadable: the answer no longer
+    # depends on how deep the interpreter's parser goes.
+    def latch(levels: int) -> dict:
+        field: list = []
+        for _ in range(levels - 2):
+            field = [field]
+        return {**_v2(), "nested": field}
+
+    at_bound = latch(32)
+    assert json.dumps(at_bound).count("[") == 31 and json.dumps(at_bound).count("{") == 1
+    mc.write_state(tmp_path / "at-bound", at_bound)
+    assert mc.read_state(tmp_path / "at-bound") == at_bound
+    assert mc.latch_view(mc.read_state(tmp_path / "at-bound"))["store_ok"] is True
+
+    past = latch(33)
+    assert json.dumps(past).count("[") == 32
+    path = mc.write_state(tmp_path / "past-bound", past)
+    parsed = json.loads(path.read_text(encoding="utf-8"))
+    assert parsed == past
+    assert mc.latch_view(parsed)["store_ok"] is True
+    assert mc.read_state(tmp_path / "past-bound") is None
+    assert mc.remove_own_state(tmp_path / "past-bound", _RUN) == (False, "unreadable")
+    assert path.read_text(encoding="utf-8") == json.dumps(past, sort_keys=True) + "\n"
+
+
 # ===========================================================================
 # Local run store (cross_session_recall_store)
 # ===========================================================================

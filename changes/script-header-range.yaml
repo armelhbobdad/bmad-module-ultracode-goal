@@ -1,0 +1,6 @@
+type: breaking
+scope: ultracode-goal
+summary: |
+  Every UCG script now declares `requires-python = ">=3.11,<3.16"` in its header, the range CI runs the tests on, in place of `">=3.11"`, which allowed any later Python. `uv run` now picks a Python from 3.11 to 3.15 for them, as it already left out one below 3.11, and no longer picks a Python 3.16 or later, which no test has run.
+migration: |
+  Install a Python inside the range, 3.11 to 3.15, from a terminal before or after the update (for example `uv python install 3.13`), if uv cannot find or download one on your machine.

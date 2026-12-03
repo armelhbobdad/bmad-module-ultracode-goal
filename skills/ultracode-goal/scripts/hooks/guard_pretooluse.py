@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
 """UltraCode-Goal PreToolUse guard (Claude Code hook).
@@ -761,11 +761,12 @@ class _Lexer(shlex.shlex):
     squared: a Bash command holding one word of about 2.5 MB kept the guard
     past Claude Code's 600 s hook timeout, which under the guard item's
     `"onFailure": "block"` refuses the call. This read_token is the stdlib's
-    (CPython 3.11 to 3.14 ship the same one), branch for branch, with the
-    token kept as a list of characters and joined once at its end; only its
-    debug prints are left out, since the guard never sets `debug`. Every
-    other method is shlex's own, and the tests compare the two readings on
-    generated text.
+    (CPython 3.11 to 3.14 ship the same one; the header's range,
+    `>=3.11,<3.16`, also allows 3.15, on which CI runs the tests), branch
+    for branch, with the token kept as a list of characters and joined once
+    at its end; only its debug prints are left out, since the guard never
+    sets `debug`. Every other method is shlex's own, and the tests compare
+    the two readings on generated text on every minor of that range.
     """
 
     def read_token(self):  # noqa: C901, PLR0912  (the stdlib's state machine, kept whole)
@@ -1929,6 +1930,29 @@ _STORE_BACKEND = "jsonl"
 # mem_common.read_state() here, which would block or read on.
 _LATCH_READ_CAP = 1 << 20
 
+# mem_common._MAX_JSON_DEPTH: a latch that nests lists and objects deeper
+# than this reads as unreadable, on every Python, as read_state() reads it.
+_MAX_JSON_DEPTH = 32
+
+
+def _nested_too_deep(value: object) -> bool:
+    """mem_common.nested_too_deep(): True when ``value`` nests lists and
+    objects deeper than _MAX_JSON_DEPTH. Walked without recursion, so the
+    check itself can never raise."""
+    pending = [(value, 1)]
+    while pending:
+        item, depth = pending.pop()
+        if isinstance(item, dict):
+            children = item.values()
+        elif isinstance(item, list):
+            children = item
+        else:
+            continue
+        if depth > _MAX_JSON_DEPTH:
+            return True
+        pending.extend((child, depth + 1) for child in children)
+    return False
+
 
 def _latch_present(state_path: Path) -> bool:
     """True when anything sits at the latch path, or when that cannot be told.
@@ -1950,7 +1974,8 @@ def _read_latch(state_path: Path) -> dict | None:
     """mem_common.read_state(): the latch object, or None. Never raises.
 
     Missing, unreadable, blank, unparseable and non-object latches all read as
-    None. It also swallows the errors a hostile path can raise (a NUL in the
+    None, and so does one nested deeper than _MAX_JSON_DEPTH, whatever the
+    Python. It also swallows the errors a hostile path can raise (a NUL in the
     path, a folder), opens the latch without blocking and reads at most
     _LATCH_READ_CAP bytes: an exception or a hang here would end with no
     decision at all.
@@ -1981,6 +2006,8 @@ def _read_latch(state_path: Path) -> dict | None:
     try:
         data = json.loads(text)
     except (ValueError, RecursionError):
+        return None
+    if _nested_too_deep(data):
         return None
     return data if isinstance(data, dict) else None
 

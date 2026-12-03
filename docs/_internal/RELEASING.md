@@ -30,7 +30,7 @@ npm profile get "two-factor auth"               # expect auth-and-writes or auth
 
 ## How a release works
 
-Dispatching `release.yaml` (Actions, Release, Run workflow, with a `version_bump`) runs one job in the `release` environment, so nothing runs until a required reviewer approves (gate 1). In order:
+Dispatching `release.yaml` (Actions, Release, Run workflow, with a `version_bump`) first runs the Python tests in five jobs, one per minor of the range the scripts' headers declare (3.11 to 3.15), on Linux, outside the environment and with read-only contents; a resume runs none of them. The `release` job needs them, and runs only when every one succeeded or, on a resume, when none ran. It runs in the `release` environment, so nothing of it runs until a required reviewer approves (gate 1). In order:
 
 1. **The release gate.** `node tools/changes.js gate` refuses a `version_bump` that the change fragments in `changes/` and the covered surfaces (`tools/covered-surfaces.js`) do not allow, before the tests run and before anything is committed. A stable bump (`patch`, `minor`, `major`) is refused from any ref but `main`, and on `main` a `minor` or `major` is refused while `main` carries an unpublished version ([§ The release gate](#the-release-gate)).
 2. **Tests and the required checks.** `npm test` runs on the release runner. A dispatch from `main` then compares the required checks of the live `main-protection` ruleset with the jobs of `quality.yaml` (`tools/check-required-checks.js --ruleset`) and stops when they differ.
@@ -45,7 +45,8 @@ How the dispatch ref forks the pipeline, and where the two paths rejoin to tag a
 
 ```mermaid
 flowchart TD
-    D["Dispatch release.yaml"] --> P["Approve release environment"]
+    D["Dispatch release.yaml"] --> PY["Python tests on 3.11 to 3.15, one job each, none on a resume"]
+    PY --> P["Approve release environment"]
     P --> RES{"version_bump=resume?"}
     RES -->|"yes"| RS["Resume: tag, publish, Release and docs, each only if missing"]
     RES -->|"no"| GU["From main: refuse a bump past an unpublished cut"]
@@ -87,7 +88,7 @@ flowchart TD
 
 ### Required-check contexts must exist
 
-Branch-protection rulesets can only require status checks that have reported at least once. Open any PR (or dispatch `quality.yaml` manually) so these contexts exist. They are the checks the jobs of `quality.yaml` report, matrix values included, and the `main-protection` ruleset requires every one:
+Branch-protection rulesets can only require status checks that have reported at least once. Open any PR (or dispatch `quality.yaml` manually) so these contexts exist. They are the checks the jobs of `quality.yaml` report, matrix values included. The `main-protection` ruleset requires the ten it required before the Python legs on 3.12, 3.13, 3.14 and 3.15 were added, and the four checks of those legs once the maintainer adds them, after `next` is merged into `main` and before the release is dispatched ([§ The pull request from `next` into `main`](#the-pull-request-from-next-into-main)):
 
 <!-- required-checks:start -->
 
@@ -100,11 +101,15 @@ Branch-protection rulesets can only require status checks that have reported at 
 - `validate (windows-latest)`
 - `python (ubuntu-latest)`
 - `python (windows-latest)`
+- `python 3.12 (ubuntu-latest)`
+- `python 3.13 (ubuntu-latest)`
+- `python 3.14 (ubuntu-latest)`
+- `python 3.15 (ubuntu-latest)`
 - `docs-links`
 
 <!-- required-checks:end -->
 
-A job reports one check, named by its `name:` or else by its key; a job with a one-dimension matrix reports one per value, `key (value)`. The live ruleset requires all ten (`em-dash` joined it on 2026-10-17). A check a new job reports is added to the ruleset's `required_status_checks` once it has reported (fetch the ruleset, change its `rules`, `PUT` it back, as in [§ Restore from a saved baseline](#restore-from-a-saved-baseline)): until then `node tools/check-required-checks.js --ruleset` fails, and so does a release dispatched from `main`.
+A job reports one check, named by its `name:` or else by its key; a job with a one-dimension matrix reports one per value, `<name> (<value>)`. The live ruleset requires the ten it required before the four Python legs were added (`em-dash` joined it on 2026-10-17), and those legs' four checks once the maintainer adds them, after `next` is merged into `main` and before the release is dispatched. A check a new job reports is added to the ruleset's `required_status_checks` once it has reported (fetch the ruleset, change its `rules`, `PUT` it back, as in [§ Restore from a saved baseline](#restore-from-a-saved-baseline)): until then `node tools/check-required-checks.js --ruleset` fails, and so does a release dispatched from `main`.
 
 **Coupling with `quality.yaml`:** the jobs of that workflow, this list and the ruleset's `required_status_checks` list must agree. A check the ruleset requires that no job reports blocks every pull request, and keeps a release's bot PR waiting until the `Wait for required status checks` step of `release.yaml` times out, after the release commit is pushed. A job the ruleset does not require gates nothing: a pull request can merge with it red. Two checks keep the lists in step:
 

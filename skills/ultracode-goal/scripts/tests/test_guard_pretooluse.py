@@ -5405,6 +5405,11 @@ def _parity_corpus(tmp_path: Path) -> dict[str, object]:
     store = tmp_path / "abs" / "recall"
     without_store = _v2_latch(store)
     del without_store["store"]
+    # 32 lists under the latch's own object: one level past the 32 both
+    # readers allow.
+    nested: list = []
+    for _ in range(31):
+        nested = [nested]
     return {
         "v1-green-by-old-rules": _GREEN_STATE,
         "v1-red": {**_GREEN_STATE, "recall": "off"},
@@ -5444,6 +5449,9 @@ def _parity_corpus(tmp_path: Path) -> dict[str, object]:
         # json.loads raises RecursionError on these: both readers read None.
         "deep-array": "[" * 100000 + "]" * 100000,
         "deep-object": '{"a":' * 50000 + "1" + "}" * 50000,
+        # Every Python parses this one, and it would read green: both readers
+        # read None, past the depth bound.
+        "v2-green-nested-past-the-depth-bound": {**_v2_latch(store), "nested": nested},
     }
 
 
@@ -5507,6 +5515,32 @@ def test_csr_parity_corpus_reads_as_the_spec_says(guard_module, tmp_path: Path, 
     assert view("version-3") == (3, False, None)
     assert view("zero-byte") == (None, False, None)
     assert guard_module._read_latch(tmp_path / "nowhere" / ".mem-state.json") is None
+
+
+def test_read_latch_refuses_a_latch_nested_past_the_depth_bound(guard_module, tmp_path: Path) -> None:
+    """A green latch whose one extra field takes it to 32 levels of lists and
+    objects reads as itself; the same latch one level deeper, which every
+    Python parses and which reads green once parsed, reads as None, as
+    mem_common.read_state() reads it, and the parity corpus holds it."""
+    store = tmp_path / "abs" / "recall"
+
+    def latch(levels: int) -> dict:
+        field: list = []
+        for _ in range(levels - 2):
+            field = [field]
+        return {**_v2_latch(store), "nested": field}
+
+    at_bound = _write_latch_payload(tmp_path / "at-bound", latch(32))
+    assert json.dumps(latch(32)).count("[") == 31
+    assert guard_module._read_latch(at_bound) == latch(32)
+    assert guard_module._latch_view(guard_module._read_latch(at_bound))["store_ok"] is True
+
+    past = _write_latch_payload(tmp_path / "past-bound", latch(33))
+    parsed = json.loads(past.read_text(encoding="utf-8"))
+    assert parsed == latch(33)
+    assert guard_module._latch_view(parsed)["store_ok"] is True
+    assert guard_module._read_latch(past) is None
+    assert _parity_corpus(tmp_path)["v2-green-nested-past-the-depth-bound"] == latch(33)
 
 
 @_NEEDS_GIT

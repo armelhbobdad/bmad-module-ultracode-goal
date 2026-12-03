@@ -153,6 +153,84 @@
       ],
       "outside": "38a71c71120b21539f729cfb4e1e271da4a41a87832e7b6cf9dd3011d9a32d11",
       "words": "the folder a mutant of the script runs in also holds a copy of the lib folder, which the copied preflight script now imports from"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_script_headers.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "e7929c21cfc78440217ce8f2bfcc83b91dcf4a891c2c22c5b4a21e95145cca2f",
+      "words": "the module docstring says the bounded range and the constant X; helpers read the range of every shipped header and the tested minors of the quality workflow, for the two new test functions"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "2af9ff4b51dcdc9e66214c36f290233cac7bd73b77a68e850efd5f676ff5deec",
+      "words": "the latch parity corpus gains a green latch with a field that takes it past the depth bound"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_assert_armed.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_the_python_minimum_is_the_one_each_hook_s_header_sets": "3932cb78a84b957322f761a732d9feb47de5c080aad2a30f857beaf0f8531def"
+      },
+      "words": "the hooks' headers declare the bounded range, so the pinned header literal follows it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_merge_customization.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_exit_code_lane_and_pep723": "8a5eaa064b61c79ec0c8ca4fb050b4e73892217970fe24be23b58483a802b017"
+      },
+      "words": "the script's header declares the bounded range, so the pinned header literal follows it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_build_cache_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_the_scripts_header_matches_its_sibling": "0b6c5214fd60661f182a790df928591e26e8ec8b239bd54d2540bc50822fabed"
+      },
+      "words": "the scripts' headers declare the bounded range, so the pinned header literal follows it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_mem_common.py",
+      "done": [
+        "extended"
+      ],
+      "words": "a test function for the latch reader's depth bound"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/fixtures/ucg_status/status_render_writes.py.txt",
+      "done": [
+        "regenerated"
+      ],
+      "sha256": "fdd92c7c6dcac40ce3baaa8df873f51b6f235987c93384e4b0701772f22df38b",
+      "words": "the copy of the status renderer with one write in it, regenerated for the renderer's new header range"
+    },
+    {
+      "file": "test/test-release-workflow.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "37fa46fdbe3c942d30eab846157f4f7ad8bb72e47932fbf01523159d118cde08",
+      "words": "helpers read the Python jobs that run before the release job and the release job's condition, over every result those jobs can end with, for a new test function"
+    },
+    {
+      "file": "test/test-tool-requirements.js",
+      "done": [
+        "changed",
+        "extended"
+      ],
+      "sha256": "5c90ea77e88553d48866b6cad2e367a707efd2bfce4351593c1a75e5445e6482",
+      "words": "Python's tested versions are every minor of the header range, so the pinned versions, the CI python-version the cases edit and the header literal follow it; new cases read the Python range, the git and uv minimums and the Claude Code minimum from the list"
     }
   ]
 }
