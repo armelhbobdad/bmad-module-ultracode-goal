@@ -9,7 +9,13 @@ A single-object record is replaced atomically (a temporary file in the same
 folder, then os.replace); a log is JSONL, each line appended under a short
 exclusive lock on a sibling lock file; a structured value hashes to the
 lowercase sha256 of its canonical JSON; a reader refuses a record whose
-`schema` is higher than it knows and ignores a key it does not know.
+`schema` is higher than it knows, saying a newer release wrote it, and ignores
+a key it does not know. A time a record carries is UTC ending in Z, and an
+interval carries a monotonic reading. An append cut off part-way is named by
+the next append's cut-line entry, so no line is glued to it, and the reader
+leaves out or skips what was cut off while it still refuses any other damage.
+The refusal of a higher schema is also shown to fail on a copy of the module
+with its test removed; each copy is written and loaded in a temporary folder.
 
 The seeded segment-record and step-log lines under `assets/seeded/records/`
 are read here through the same reader. The source scan for a log opened in a
@@ -23,17 +29,22 @@ Stdlib + pytest only.
 from __future__ import annotations
 
 import ast
+import errno
 import fnmatch
 import hashlib
+import importlib.util
 import io
+import itertools
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
 import unicodedata
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -195,6 +206,9 @@ def _torn(log: Path) -> list[str]:
             problems.append(f"line {number} is torn")
             continue
         index = record.get("writer")
+        if not isinstance(index, int):
+            problems.append(f"line {number} is no writer's line")
+            continue
         if record.get("pad") != chr(ord("a") + index) * _LINE_PAD:
             problems.append(f"line {number} holds another writer's bytes")
         writers.append(index)
@@ -590,3 +604,344 @@ def test_logs_append_only(case, tmp_path):
     findings = _truncating_opens(copy_root)
     assert findings, f"the scan misses {case}"
     assert all(int(finding.split(":")[1]) >= added_from for finding in findings), findings
+
+
+# ---------------------------------------------------------------------------
+# Copies of the module with one rule changed, each in a folder of its own
+# ---------------------------------------------------------------------------
+
+_COPIES = itertools.count()
+
+
+def _record_io_copy(root: Path, mutations: tuple[tuple[str, str], ...]):
+    """A copy of the module with each anchor replaced, loaded from `root/lib/record_io.py`."""
+    source = _HELPER_FILE.read_text(encoding="utf-8")
+    for anchor, replacement in mutations:
+        assert source.count(anchor) == 1, f"{anchor!r} is not one place of lib/record_io.py"
+        source = source.replace(anchor, replacement)
+    (root / "lib").mkdir(parents=True)
+    path = root / "lib" / "record_io.py"
+    path.write_text(source, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(f"record_io_copy_{next(_COPIES)}", path)
+    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
+
+
+# ---------------------------------------------------------------------------
+# Times are UTC ISO 8601 ending in Z; an interval carries a monotonic reading
+# ---------------------------------------------------------------------------
+
+_UTC_TIME = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z")
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "a-moment-in-another-zone-written-in-utc",
+        "now-written-in-utc-under-a-local-zone-far-from-it",
+        "a-moment-with-no-zone-refused",
+        "an-interval-carries-a-monotonic-reading",
+    ],
+)
+def test_time_format(case, monkeypatch):
+    record_io = _record_io()
+    if case == "a-moment-in-another-zone-written-in-utc":
+        moment = datetime(2026, 1, 1, 1, 0, 5, tzinfo=timezone(timedelta(hours=1)))
+        assert record_io.utc_time(moment) == "2026-01-01T00:00:05Z"
+        assert record_io.utc_time(moment.astimezone(timezone(timedelta(hours=-7)))) == "2026-01-01T00:00:05Z"
+        return
+    if case == "now-written-in-utc-under-a-local-zone-far-from-it":
+        # A local time written with a Z would fall outside the two UTC readings around it.
+        monkeypatch.setenv("TZ", "Pacific/Kiritimati")
+        time.tzset()
+        try:
+            earliest = datetime.now(timezone.utc).replace(microsecond=0)
+            written = [record_io.utc_time(), record_io.reading()["at"]]
+            latest = datetime.now(timezone.utc)
+        finally:
+            monkeypatch.undo()
+            time.tzset()
+        for text in written:
+            assert _UTC_TIME.fullmatch(text), text
+            assert earliest <= datetime.strptime(text, "%Y-%m-%dT%H:%M:%S%z") <= latest, text
+        return
+    if case == "a-moment-with-no-zone-refused":
+        with pytest.raises(ValueError):
+            record_io.utc_time(datetime(2026, 1, 1, 0, 0, 5))
+        return
+    # The monotonic clock, not the wall clock, measures the interval.
+    lower = time.monotonic()
+    first = record_io.reading()
+    upper = time.monotonic()
+    assert lower <= first["monotonic"] <= upper, "a reading's monotonic value is no monotonic clock reading"
+    second = record_io.reading()
+    measured = record_io.interval(first, second)
+    assert measured == {
+        "started_at": first["at"],
+        "ended_at": second["at"],
+        "monotonic_seconds": second["monotonic"] - first["monotonic"],
+    }
+    assert _UTC_TIME.fullmatch(measured["started_at"]) and _UTC_TIME.fullmatch(measured["ended_at"])
+    # A wall clock set back between the two readings leaves the measured seconds as the monotonic clock gives them.
+    stepped = record_io.interval(
+        {"at": "2026-01-01T00:00:09Z", "monotonic": 100.25}, {"at": "2026-01-01T00:00:01Z", "monotonic": 102.75}
+    )
+    assert stepped == {"started_at": "2026-01-01T00:00:09Z", "ended_at": "2026-01-01T00:00:01Z", "monotonic_seconds": 2.5}
+
+
+# ---------------------------------------------------------------------------
+# The higher-schema refusal: its Twin, and the way out it names
+# ---------------------------------------------------------------------------
+
+# The reader with its schema test removed: a higher schema is read as any other.
+_SCHEMA_TEST_REMOVED = (("if found > schema:", "if False:"),)
+
+
+@pytest.mark.parametrize("form", ["single-object-record", "log-line"])
+def test_higher_schema_twin(form, tmp_path, monkeypatch):
+    copy = _record_io_copy(tmp_path / "copy", _SCHEMA_TEST_REMOVED)
+    # The refusal's own test fails on the copy.
+    monkeypatch.setattr(sys.modules[__name__], "_record_io", lambda: copy)
+    (tmp_path / "refusal").mkdir()
+    with pytest.raises(pytest.fail.Exception):
+        test_higher_schema_refused_unknown_key_ignored(form, tmp_path / "refusal")
+    # The copy reads the record of a higher schema.
+    newer = {"schema": 2, "story": "61-1-sample-story"}
+    if form == "single-object-record":
+        path = tmp_path / "record.json"
+        path.write_bytes(copy.encode_record(newer))
+        assert copy.read(path, schema=1) == newer
+    else:
+        path = tmp_path / "log.jsonl"
+        path.write_bytes(copy.encode_line(newer))
+        assert copy.read_lines(path, schema=1) == [newer]
+
+
+@pytest.mark.parametrize("form", ["single-object-record", "log-line"])
+def test_higher_schema_names_release(form, tmp_path):
+    record_io = _record_io()
+    known = {"schema": 1, "story": "61-1-sample-story"}
+    newer = {"schema": 3, "story": "61-1-sample-story"}
+    if form == "single-object-record":
+        path = tmp_path / "record.json"
+        path.write_bytes(record_io.encode_record(newer))
+        with pytest.raises(record_io.NewerSchemaError) as refusal:
+            record_io.read(path, schema=1)
+    else:
+        path = tmp_path / "log.jsonl"
+        path.write_bytes(record_io.encode_line(known) + record_io.encode_line(newer))
+        with pytest.raises(record_io.NewerSchemaError) as refusal:
+            record_io.read_lines(path, schema=1)
+    message = str(refusal.value)
+    assert str(path) in message, message
+    assert "a newer UCG release wrote" in message, message
+    assert "install that release or a later one" in message, message
+
+
+# ---------------------------------------------------------------------------
+# An append cut off part-way, and the append after it
+# ---------------------------------------------------------------------------
+
+_REAL_WRITE = os.write
+
+
+def _cut_line(run: bytes, offset: int) -> bytes:
+    """The cut-line entry naming `run`, the log's bytes from `offset` to the entry, encoded here."""
+    entry = {"cut_line": {"length": len(run), "offset": offset, "sha256": hashlib.sha256(run).hexdigest()}, "schema": 1}
+    return (json.dumps(entry, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def _failing_writes(log: Path, keep):
+    """An os.write whose first call on the log writes `keep(n)` of the n bytes it is given; its next fails as on a full disk."""
+    calls = []
+
+    def write(handle, data):
+        if not (log.exists() and os.path.samestat(os.fstat(handle), os.stat(log))):
+            return _REAL_WRITE(handle, data)
+        calls.append(len(data))
+        if len(calls) == 1:
+            return _REAL_WRITE(handle, bytes(data[: keep(len(data))]))
+        raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+
+    return write
+
+
+# Killed by a signal at its second write: the first wrote half of what it was given.
+_KILLED_APPENDER = r"""
+import os, signal, sys
+sys.path.insert(0, sys.argv[1])
+from lib import record_io
+
+real_write = os.write
+calls = []
+
+def write(handle, data):
+    calls.append(len(data))
+    if len(calls) == 1:
+        return real_write(handle, bytes(data[: len(data) // 2]))
+    os.kill(os.getpid(), signal.SIGKILL)
+
+os.write = write
+record_io.append(sys.argv[2], {"schema": 1, "entry": "cut-off", "note": "sample " * 20})
+"""
+
+_CUTS = [
+    "second-write-fails-as-on-a-full-disk",
+    "process-killed-between-the-two-writes",
+    "cut-leaves-all-of-the-line-but-its-line-break",
+    "cut-of-the-logs-first-append",
+    "closing-write-cut-after-its-line-break",
+    "closing-write-cut-inside-its-cut-line-entry",
+]
+
+
+@pytest.mark.parametrize("cut", _CUTS)
+def test_append_after_a_cut_off_append(cut, tmp_path, monkeypatch, capsys):
+    record_io = _record_io()
+    log = tmp_path / "state-root" / "logs" / "sample.jsonl"
+    log.parent.mkdir(parents=True)
+    before = [] if cut == "cut-of-the-logs-first-append" else [{"schema": 1, "entry": n, "note": "sample"} for n in (1, 2)]
+    for entry in before:
+        record_io.append(log, entry)
+    prefix = log.read_bytes() if before else b""
+    # An append after a whole entry writes its own line alone.
+    assert prefix == b"".join(record_io.encode_line(entry) for entry in before)
+    start = len(prefix)
+    cut_off = {"schema": 1, "entry": "cut-off", "note": "sample " * 20}
+    if cut == "process-killed-between-the-two-writes":
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", _KILLED_APPENDER, str(_SCRIPTS), str(log)],
+            capture_output=True,
+            text=True,
+            timeout=60,
+        )
+        assert done.returncode == -signal.SIGKILL, done.stderr
+    else:
+        keep = (lambda n: n - 1) if cut == "cut-leaves-all-of-the-line-but-its-line-break" else (lambda n: n // 2)
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "write", _failing_writes(log, keep))
+            with pytest.raises(OSError):
+                record_io.append(log, cut_off)
+    piece = log.read_bytes()[start:]
+    assert piece and not piece.endswith(b"\n"), "the append was not cut off part-way"
+    if cut == "cut-leaves-all-of-the-line-but-its-line-break":
+        assert piece == record_io.encode_line(cut_off)[:-1]
+    run = piece + b"\n"
+    if cut.startswith("closing-write-cut"):
+        keep = (lambda n: 1) if cut == "closing-write-cut-after-its-line-break" else (lambda n: n // 2)
+        with monkeypatch.context() as patch:
+            patch.setattr(os, "write", _failing_writes(log, keep))
+            with pytest.raises(OSError):
+                record_io.append(log, {"schema": 1, "entry": "cut-off-in-its-closing-write"})
+        closing = log.read_bytes()[start + len(piece) :]
+        if cut == "closing-write-cut-after-its-line-break":
+            assert closing == b"\n"
+        else:
+            assert len(closing) > 1 and b"\n" + _cut_line(run, start)[: len(closing) - 1] == closing, closing
+        # A read before the next append: every entry before the first cut, with a note.
+        capsys.readouterr()
+        assert record_io.read_lines(log, schema=1) == before
+        noted = capsys.readouterr().err
+        assert str(log) in noted and f"offset {start}" in noted, noted
+        run = piece + closing + (b"" if closing.endswith(b"\n") else b"\n")
+    later = {"schema": 1, "entry": "later", "note": "sample"}
+    record_io.append(log, later)
+    # Its closing write, a line break and a cut-line entry naming both pieces at once, then its own line.
+    assert log.read_bytes() == prefix + run + _cut_line(run, start) + record_io.encode_line(later)
+    capsys.readouterr()
+    entries = record_io.read_lines(log, schema=1)
+    assert entries == [*before, later]
+    assert not any("cut_line" in entry for entry in entries), "a cut-line entry was handed on"
+    noted = capsys.readouterr().err
+    assert str(log) in noted and f"offset {start}" in noted, noted
+
+
+# ---------------------------------------------------------------------------
+# What a reader leaves out, skips and refuses
+# ---------------------------------------------------------------------------
+
+_WHOLE = [{"schema": 1, "entry": n, "note": "sample"} for n in (1, 2)]
+_TORN = b'{"schema":1,"entry":"cut-off","no'
+
+
+def _cut_line_value(value) -> bytes:
+    return (json.dumps({"cut_line": value, "schema": 1}, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
+
+
+def _damaged_log(case: str, record_io) -> bytes:
+    first, second = (record_io.encode_line(entry) for entry in _WHOLE)
+    damage = _TORN + b"\n"
+    if case == "a-last-piece-with-no-line-break-left-out":
+        return first + second + _TORN
+    if case == "a-last-line-with-a-line-break-left-out":
+        return first + second + b'{"entry":"a line with no schema"}\n'
+    if case == "a-line-not-whole-before-a-whole-entry-refused":
+        return first + damage + second
+    if case == "a-cut-line-entry-naming-other-bytes-refused":
+        other = _cut_line(damage.replace(b"no", b"on"), len(first))
+        return first + damage + other + second
+    if case == "a-cut-line-entry-naming-bytes-from-inside-a-line-refused":
+        offset = len(first) - 6
+        return first + damage + _cut_line((first + damage)[offset:], offset) + second
+    if case == "a-cut-line-entry-naming-nothing-it-can-read-refused":
+        return first + damage + _cut_line_value("sample") + second
+    if case == "a-cut-line-entry-with-no-sha256-refused":
+        return first + damage + _cut_line_value({"offset": len(first), "length": len(damage)}) + second
+    if case == "a-cut-line-entry-with-a-key-it-does-not-know-read":
+        named = {"offset": len(first), "length": len(damage), "sha256": hashlib.sha256(damage).hexdigest()}
+        return first + damage + _cut_line_value({**named, "reason": "sample"}) + second
+    raise AssertionError(case)  # pragma: no cover - a table typo
+
+
+# The copy of the reader that skips every line that is not a whole entry, and drops every cut-line entry unread.
+_SKIPPING_READER = (
+    (
+        'raise RecordError(f"{log}: line {index + 1} is not a whole entry, and no cut-line entry right after it names it")',
+        "index -= 1\n            continue",
+    ),
+    ("first = _named_run(entry, data, starts, index)", "first = index"),
+)
+
+_LEFT_OUT = ["a-last-piece-with-no-line-break-left-out", "a-last-line-with-a-line-break-left-out"]
+_REFUSED = [
+    "a-line-not-whole-before-a-whole-entry-refused",
+    "a-cut-line-entry-naming-other-bytes-refused",
+    "a-cut-line-entry-naming-bytes-from-inside-a-line-refused",
+    "a-cut-line-entry-naming-nothing-it-can-read-refused",
+    "a-cut-line-entry-with-no-sha256-refused",
+]
+# A key a later release adds to a cut-line entry is left unread, as in any record.
+_SKIPPED = ["a-cut-line-entry-with-a-key-it-does-not-know-read"]
+
+
+@pytest.mark.parametrize(
+    "case", [*_LEFT_OUT, *_SKIPPED, *_REFUSED, *(f"seeded-skipping-reader-on-{refused}" for refused in _REFUSED)]
+)
+def test_cut_lines_read_and_damage_refused(case, tmp_path, capsys):
+    record_io = _record_io()
+    log = tmp_path / "sample.jsonl"
+    seeded = case.startswith("seeded-skipping-reader-on-")
+    layout = case[len("seeded-skipping-reader-on-") :] if seeded else case
+    log.write_bytes(_damaged_log(layout, record_io))
+    if case in _LEFT_OUT:
+        capsys.readouterr()
+        assert record_io.read_lines(log, schema=1) == _WHOLE
+        noted = capsys.readouterr().err
+        assert str(log) in noted, noted
+        return
+    if case in _SKIPPED:
+        capsys.readouterr()
+        assert record_io.read_lines(log, schema=1) == _WHOLE
+        noted = capsys.readouterr().err
+        assert str(log) in noted and f"offset {len(record_io.encode_line(_WHOLE[0]))}" in noted, noted
+        return
+    reader = _record_io_copy(tmp_path / "skipping-reader", _SKIPPING_READER) if seeded else record_io
+    try:
+        read = reader.read_lines(log, schema=1)
+    except reader.RecordError:
+        read = None
+    if seeded:
+        assert read is not None, "the check reported nothing on a reader that skips every line that is not whole"
+    else:
+        assert read is None, f"the damaged log was read: {read}"

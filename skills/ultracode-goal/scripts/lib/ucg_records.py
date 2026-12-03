@@ -21,13 +21,19 @@ Two homes hold the records it serves:
 and its main checkout share one state root, and two clones never do.
 
 The git common dir is found from a folder without starting git, by reading the
-first ``.git`` at or above it. Two layouts are known: a ``.git`` folder (a main
-checkout), and a ``.git`` file whose ``gitdir:`` line names a folder that holds
-a ``commondir`` file (a linked worktree). Anything else is refused with
-``GitLayoutError``: a file with no ``gitdir:`` line, a pointer to a missing
-folder, a gitdir with no ``commondir`` file (a submodule checkout, or a clone
-made with ``--separate-git-dir``), a common dir with no ``HEAD``, or an entry
-that is neither a file nor a folder.
+first ``.git`` at or above it, as git reads it. The gitdir is the ``.git``
+folder, or the folder a ``.git`` file's ``gitdir:`` line names; the common dir
+is the folder the gitdir's ``commondir`` file names (a ``.git`` folder's
+included), and with no such file the gitdir itself; and the gitdir must hold
+``HEAD`` and the common dir ``objects/`` and ``refs/``, the test git applies
+before it takes a folder for a repository. So a main checkout, a linked
+worktree, a submodule checkout, a linked worktree of a submodule, a clone made
+with ``--separate-git-dir`` and a ``.git`` that links to a linked worktree's
+folder each resolve to the folder ``git rev-parse --git-common-dir`` gives
+there. Anything else is refused with ``GitLayoutError``, whose message names
+the ``.git`` and what was found there, and the way out: run UCG from the
+repository's main checkout or one of its linked worktrees. A linked worktree
+whose ``commondir`` file was removed is refused so, as git refuses it.
 
 ``<base>`` is ``ULTRACODE_STATE_ROOT`` while it is set, else ``.ultracode-goal``
 under the home folder of the OS account record, read from the account database
@@ -61,6 +67,9 @@ _COPIES = "ucg"
 _KEY_LENGTH = 16
 _POINTER_LIMIT = 4096  # bytes read from a `.git` file or a `commondir` file
 _GITDIR_PREFIX = b"gitdir: "
+# The folders a common dir holds, by the test git applies.
+_REPOSITORY_FOLDERS = ("objects", "refs")
+_WAY_OUT = "Run UCG from the repository's main checkout or one of its linked worktrees."
 
 # Every record kind served: the home it lies in and its path below that home.
 # A part in braces is given by the caller.
@@ -125,26 +134,42 @@ def _is_regular(path: Path) -> bool:
         return False
 
 
-def _layout_common_dir(dot_git: Path, mode: int) -> Path | None:
-    """The common dir a known layout names, or None for a layout the reader does not know."""
+def _refusal(dot_git: Path, found: str) -> GitLayoutError:
+    """The refusal of a `.git` the reader does not know: what it found there, and the way out."""
+    return GitLayoutError(f"{dot_git} is not a .git layout UCG knows: {found}. {_WAY_OUT}")
+
+
+def _gitdir(dot_git: Path, mode: int) -> Path:
+    """The gitdir a `.git` names: the folder itself, or the folder its `gitdir:` line names."""
     if stat.S_ISDIR(mode):
-        common = dot_git
-    elif stat.S_ISREG(mode):
-        line = _read_pointer(dot_git)
-        prefix = os.fsdecode(_GITDIR_PREFIX)
-        if not line.startswith(prefix) or not line[len(prefix) :]:
-            return None
-        admin = dot_git.parent / line[len(prefix) :]
-        if not admin.is_dir() or not _is_regular(admin / "commondir"):
-            return None
-        named = _read_pointer(admin / "commondir")
-        if not named:
-            return None
-        common = admin / named
+        return dot_git
+    if not stat.S_ISREG(mode):
+        raise _refusal(dot_git, "it is neither a file nor a folder")
+    line = _read_pointer(dot_git)
+    prefix = os.fsdecode(_GITDIR_PREFIX)
+    if not line.startswith(prefix) or not line[len(prefix) :]:
+        raise _refusal(dot_git, "it is a file with no 'gitdir:' line")
+    return dot_git.parent / line[len(prefix) :]
+
+
+def _layout_common_dir(dot_git: Path, mode: int) -> Path:
+    """The common dir a known layout names; a layout the reader does not know is refused."""
+    gitdir = _gitdir(dot_git, mode)
+    if not gitdir.is_dir():
+        raise _refusal(dot_git, f"its gitdir {gitdir} is no folder")
+    if not os.path.lexists(gitdir / "HEAD"):
+        raise _refusal(dot_git, f"its gitdir {gitdir} holds no HEAD")
+    pointer = gitdir / "commondir"
+    if not os.path.lexists(pointer):
+        common = gitdir
     else:
-        return None
-    if not common.is_dir() or not os.path.lexists(common / "HEAD"):
-        return None
+        named = _read_pointer(pointer) if _is_regular(pointer) else ""
+        if not named:
+            raise _refusal(dot_git, f"the commondir file of its gitdir {gitdir} names no folder")
+        common = gitdir / named
+    missing = [f"{name}/" for name in _REPOSITORY_FOLDERS if not (common / name).is_dir()]
+    if missing:
+        raise _refusal(dot_git, f"its common dir {common} holds no {' and no '.join(missing)}")
     return Path(os.path.realpath(common))
 
 
@@ -159,10 +184,7 @@ def find_common_dir(start: str | os.PathLike | None = None) -> Path:
             mode = os.stat(dot_git).st_mode
         except OSError:
             mode = 0
-        common = _layout_common_dir(dot_git, mode)
-        if common is None:
-            raise GitLayoutError(f"{dot_git} is not a .git layout the reader knows")
-        return common
+        return _layout_common_dir(dot_git, mode)
     raise GitLayoutError(f"no .git at or above {folder}")
 
 

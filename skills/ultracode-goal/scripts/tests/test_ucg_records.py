@@ -8,9 +8,14 @@
 The resolver returns the path of every record UCG keeps outside a story's
 tree: under the state root `<base>/repos/<key>/`, where the key comes from the
 repository's git common dir, and in the common dir's own `ucg/` folder. It finds
-the common dir by reading `.git`, never by starting git, refuses a `.git` it
-does not know, takes its base from the home folder of the OS account record
-(or ULTRACODE_STATE_ROOT), and never creates a folder.
+the common dir by reading `.git`, never by starting git, as git reads it (a
+submodule, a linked worktree of one, a clone with a separate gitdir and a
+`.git` folder holding a `commondir` file resolve where git says), refuses a
+`.git` it does not know with a message naming what it found and the way out,
+takes its base from the home folder of the OS account record (or
+ULTRACODE_STATE_ROOT), and never creates a folder. The layout refusal is also
+shown to fail on copies of the resolver with one rule changed, each written
+and loaded in a temporary folder.
 
 Two tests here check that something stays as it is, and so run on a tree that
 does not hold the resolver: the account-home guard of conftest.py, and the
@@ -30,6 +35,8 @@ from __future__ import annotations
 import ast
 import fnmatch
 import hashlib
+import importlib.util
+import itertools
 import json
 import os
 import re
@@ -215,11 +222,12 @@ def test_key_same_for_linked_worktree(layout, tmp_path):
 
 def _unknown_layout(tmp_path: Path, layout: str) -> Path:
     checkout = tmp_path / "checkout"
-    if layout == "separate-git-dir-without-commondir":
-        # A real layout git makes: the gitdir it points to has no commondir file.
+    if layout == "separate-git-dir-without-commondir-or-objects":
+        # A layout git makes, less its objects/ folder: a gitdir with no commondir file, which git refuses then.
         checkout.parent.mkdir(parents=True, exist_ok=True)
         _git(tmp_path, "init", "-q", f"--separate-git-dir={tmp_path / 'separate.git'}", str(checkout))
         assert not (tmp_path / "separate.git" / "commondir").exists()
+        shutil.rmtree(tmp_path / "separate.git" / "objects")
         return checkout
     checkout.mkdir(parents=True)
     dot_git = checkout / ".git"
@@ -248,7 +256,7 @@ def _unknown_layout(tmp_path: Path, layout: str) -> Path:
     [
         "git-file-without-a-gitdir-line",
         "gitdir-naming-a-missing-folder",
-        "separate-git-dir-without-commondir",
+        "separate-git-dir-without-commondir-or-objects",
         "commondir-naming-a-missing-folder",
         "git-folder-without-head",
         "git-entry-that-is-a-fifo",
@@ -260,6 +268,269 @@ def test_unknown_git_layout_refused(layout, tmp_path):
     with pytest.raises(ucg_records.GitLayoutError) as refusal:
         ucg_records.find_common_dir(checkout)
     assert str(refusal.value).strip(), "the refusal carries a reason"
+
+
+# ---------------------------------------------------------------------------
+# Copies of the resolver with one rule changed, each in a folder of its own
+# ---------------------------------------------------------------------------
+
+_COPIES = itertools.count()
+
+# The resolver with its layout test removed: no HEAD, objects/ or refs/ looked for.
+_LAYOUT_TEST_REMOVED = (('if not os.path.lexists(gitdir / "HEAD"):', "if False:"), ("if missing:", "if False:"))
+# A resolver that reads every gitdir as its own common dir.
+_EVERY_GITDIR_ITS_OWN_COMMON_DIR = (("if not os.path.lexists(pointer):", "if True:"),)
+# A resolver that takes any gitdir with no commondir file as its own common dir.
+_GITDIR_WITHOUT_COMMONDIR_TAKEN = (("        common = gitdir\n", "        return Path(os.path.realpath(gitdir))\n"),)
+
+
+def _resolver_copy(root: Path, mutations: tuple[tuple[str, str], ...]):
+    """A copy of the resolver with each anchor replaced, at `root/lib/ucg_records.py`, loaded."""
+    source = _RESOLVER_FILE.read_text(encoding="utf-8")
+    for anchor, replacement in mutations:
+        assert source.count(anchor) == 1, f"{anchor!r} is not one place of lib/ucg_records.py"
+        source = source.replace(anchor, replacement)
+    (root / "lib").mkdir(parents=True)
+    path = root / "lib" / "ucg_records.py"
+    path.write_text(source, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(f"ucg_records_copy_{next(_COPIES)}", path)
+    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
+
+
+# ---------------------------------------------------------------------------
+# The refusal of an unknown layout: its Twin, and what it names
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "layout",
+    ["git-folder-without-head", "commondir-naming-a-missing-folder", "separate-git-dir-without-commondir-or-objects"],
+)
+def test_unknown_git_layout_twin(layout, tmp_path, monkeypatch):
+    copy = _resolver_copy(tmp_path / "copy", _LAYOUT_TEST_REMOVED)
+    # The refusal's own test fails on the copy.
+    monkeypatch.setattr(sys.modules[__name__], "_resolver", lambda: copy)
+    with pytest.raises(pytest.fail.Exception):
+        test_unknown_git_layout_refused(layout, tmp_path / "refusal")
+    # The copy returns a common dir for the unknown layout.
+    checkout = _unknown_layout(tmp_path / "layout", layout)
+    assert isinstance(copy.find_common_dir(checkout), Path)
+
+
+def _commondir_naming_nothing(base: Path, layout: str) -> Path:
+    """A `.git` file naming a gitdir whose commondir names no folder: an empty file, or a folder."""
+    checkout = base / "checkout"
+    checkout.mkdir(parents=True)
+    admin = base / "admin-folder"
+    admin.mkdir()
+    (admin / "HEAD").write_text("ref: refs/heads/main\n", encoding="utf-8")
+    if layout == "commondir-entry-that-is-a-folder":
+        (admin / "commondir").mkdir()
+    else:
+        (admin / "commondir").write_bytes(b"")
+    (checkout / ".git").write_text(f"gitdir: {admin}\n", encoding="utf-8")
+    return checkout
+
+
+# What the refusal says it found, by layout.
+_FOUND = {
+    "git-entry-that-is-a-fifo": "neither a file nor a folder",
+    "git-file-without-a-gitdir-line": "a file with no 'gitdir:' line",
+    "gitdir-naming-a-missing-folder": "is no folder",
+    "git-folder-without-head": "holds no HEAD",
+    "git-folder-with-objects-and-refs-but-no-head": "holds no HEAD",
+    "commondir-file-naming-no-folder": "names no folder",
+    "commondir-entry-that-is-a-folder": "names no folder",
+    "commondir-naming-a-missing-folder": "holds no objects/ and no refs/",
+    "separate-git-dir-without-commondir-or-objects": "holds no objects/",
+}
+_WAY_OUT = "run UCG from the repository's main checkout or one of its linked worktrees"
+
+
+@pytest.mark.parametrize("layout", list(_FOUND))
+def test_unknown_git_layout_names_exit(layout, tmp_path):
+    ucg_records = _resolver()
+    outer = tmp_path / "outer-repository"
+    outer.mkdir()
+    _git(outer, "init", "-q")
+    if layout.startswith("commondir-file-") or layout.startswith("commondir-entry-"):
+        checkout = _commondir_naming_nothing(outer, layout)
+    elif layout == "git-folder-with-objects-and-refs-but-no-head":
+        checkout = outer / "checkout"
+        for name in ("objects", "refs"):
+            (checkout / ".git" / name).mkdir(parents=True)
+    else:
+        checkout = _unknown_layout(outer, layout)
+    # The outer repository is one the reader knows: a reader that skipped the unknown `.git` would return it.
+    assert ucg_records.find_common_dir(outer) == Path(os.path.realpath(outer / ".git"))
+    with pytest.raises(ucg_records.GitLayoutError) as refusal:
+        ucg_records.find_common_dir(checkout)
+    message = str(refusal.value)
+    assert str(checkout / ".git") in message, message
+    assert _FOUND[layout] in message, message
+    assert _WAY_OUT.lower() in message.lower(), message
+
+
+# ---------------------------------------------------------------------------
+# The layouts git knows, read as git reads them
+# ---------------------------------------------------------------------------
+
+# Run in a process of its own, as the key reader above: every way of starting
+# a process refuses, so a common dir read by starting git fails.
+_LAYOUT_READER = r"""
+import json, os, subprocess, sys
+
+def _refuse(*args, **kwargs):
+    raise AssertionError("the resolver started a process")
+
+subprocess.Popen = _refuse
+for _name in (
+    "system", "popen", "fork", "forkpty", "posix_spawn", "posix_spawnp",
+    "execv", "execve", "execvp", "execvpe", "execl", "execle", "execlp", "execlpe",
+    "spawnv", "spawnve", "spawnvp", "spawnvpe", "spawnl", "spawnle", "spawnlp", "spawnlpe",
+):
+    if hasattr(os, _name):
+        setattr(os, _name, _refuse)
+
+sys.path.insert(0, sys.argv[1])
+from lib import ucg_records
+
+out = {}
+for start in sys.argv[2:]:
+    try:
+        common_dir = ucg_records.find_common_dir(start)
+    except ucg_records.GitLayoutError as error:
+        out[start] = ["refused", str(error)]
+    else:
+        out[start] = ["read", str(common_dir), ucg_records.repo_key(common_dir)]
+print(json.dumps(out))
+"""
+
+
+def _read_without_git(tmp_path: Path, module_root: Path, start: Path) -> list[str]:
+    """What the resolver under `module_root` reads at `start`, in a process where git only marks that it ran."""
+    canary = tmp_path / "git-was-started"
+    fake_bin = tmp_path / "fake-bin"
+    fake_bin.mkdir()
+    fake_git = fake_bin / "git"
+    fake_git.write_text(f"#!/bin/sh\ntouch '{canary}'\nexit 1\n", encoding="utf-8")
+    fake_git.chmod(0o755)
+    env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+    env["PATH"] = str(fake_bin)
+    env["ULTRACODE_STATE_ROOT"] = str(tmp_path / "moved-base")
+    done = subprocess.run(
+        [sys.executable, "-I", "-c", _LAYOUT_READER, str(module_root), str(start)],
+        cwd=tmp_path,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert done.returncode == 0, done.stderr
+    assert not canary.exists(), "the common dir was read by starting git"
+    return json.loads(done.stdout)[str(start)]
+
+
+def _known_layout(tmp_path: Path, layout: str) -> Path:
+    """A checkout in a layout git knows: the folder to start from."""
+    source = _repository(tmp_path / "source-repository")
+    if layout in ("submodule-checkout", "linked-worktree-of-a-submodule"):
+        superproject = _repository(tmp_path / "superproject")
+        _git(superproject, "-c", "protocol.file.allow=always", "submodule", "add", "-q", str(source), "sample-submodule")
+        submodule = superproject / "sample-submodule"
+        assert (submodule / ".git").is_file()
+        if layout == "submodule-checkout":
+            return submodule
+        worktree = tmp_path / "submodule-worktree"
+        _git(submodule, "worktree", "add", "-q", "--detach", str(worktree))
+        return worktree
+    if layout == "clone-with-a-separate-git-dir":
+        clone = tmp_path / "clone"
+        _git(tmp_path, "clone", "-q", f"--separate-git-dir={tmp_path / 'separate.git'}", str(source), str(clone))
+        assert (clone / ".git").is_file() and not (tmp_path / "separate.git" / "commondir").exists()
+        return clone
+    if layout == "git-folder-holding-a-commondir-file":
+        worktree = tmp_path / "linked-worktree"
+        _git(source, "worktree", "add", "-q", "--detach", str(worktree))
+        pointer = (worktree / ".git").read_text(encoding="utf-8")
+        admin = Path(pointer[len("gitdir: ") :].strip())
+        checkout = tmp_path / "checkout-linking-the-worktree-folder"
+        checkout.mkdir()
+        (checkout / ".git").symlink_to(admin, target_is_directory=True)
+        assert (checkout / ".git").is_dir() and (checkout / ".git" / "commondir").is_file()
+        return checkout
+    raise AssertionError(layout)  # pragma: no cover - a table typo
+
+
+def _resolution_problems(read: list[str], git_reads: str) -> list[str]:
+    """How the resolver's reading differs from the common dir git gives."""
+    if read[0] != "read":
+        return [f"refused ({read[1]}), where git reads {git_reads}"]
+    problems = []
+    if os.path.realpath(read[1]) != git_reads:
+        problems.append(f"read {read[1]}, where git reads {git_reads}")
+    if read[2] != _expected_key(Path(git_reads)):
+        problems.append(f"key {read[2]}, not the key of {git_reads}")
+    return problems
+
+
+_KNOWN_LAYOUTS = [
+    "submodule-checkout",
+    "linked-worktree-of-a-submodule",
+    "clone-with-a-separate-git-dir",
+    "git-folder-holding-a-commondir-file",
+]
+
+
+@pytest.mark.parametrize("case", [*_KNOWN_LAYOUTS, "seeded-resolver-reading-every-gitdir-as-its-own-common-dir"])
+def test_known_layouts_resolve_as_git_does(case, tmp_path):
+    seeded = case.startswith("seeded-")
+    layout = "linked-worktree-of-a-submodule" if seeded else case
+    start = _known_layout(tmp_path / "layout", layout)
+    git_reads = os.path.realpath(os.path.join(start, _git(start, "rev-parse", "--git-common-dir").strip()))
+    module_root = _SCRIPTS
+    if seeded:
+        module_root = tmp_path / "copy"
+        _resolver_copy(module_root, _EVERY_GITDIR_ITS_OWN_COMMON_DIR)
+    problems = _resolution_problems(_read_without_git(tmp_path, module_root, start), git_reads)
+    if seeded:
+        assert problems, "the check reported nothing on a resolver that reads every gitdir as its own common dir"
+    else:
+        assert problems == [], problems
+
+
+@pytest.mark.parametrize(
+    "case", ["linked-worktree-without-its-commondir-file", "seeded-resolver-taking-a-gitdir-without-commondir-as-its-own"]
+)
+def test_worktree_without_commondir_refused(case, tmp_path):
+    main = _repository(tmp_path / "main-checkout")
+    worktree = tmp_path / "linked-worktree"
+    _git(main, "worktree", "add", "-q", str(worktree))
+    pointer = (worktree / ".git").read_text(encoding="utf-8")
+    admin = Path(pointer[len("gitdir: ") :].strip())
+    (admin / "commondir").unlink()
+    # git refuses the worktree there.
+    if str(_SCRIPTS / "tests") not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS / "tests"))
+    import ucg_git
+
+    assert ucg_git.run(worktree, "rev-parse", "--git-common-dir").returncode != 0, "git reads the worktree"
+    if case.startswith("seeded-"):
+        ucg_records = _resolver_copy(tmp_path / "copy", _GITDIR_WITHOUT_COMMONDIR_TAKEN)
+    else:
+        ucg_records = _resolver()
+    try:
+        ucg_records.find_common_dir(worktree)
+    except ucg_records.GitLayoutError:
+        refused = True
+    else:
+        refused = False
+    if case.startswith("seeded-"):
+        assert not refused, "the check reported nothing on a resolver that takes the gitdir as its own common dir"
+    else:
+        assert refused, "a linked worktree whose commondir file was removed was read"
 
 
 # ---------------------------------------------------------------------------

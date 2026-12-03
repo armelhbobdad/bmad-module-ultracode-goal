@@ -20,11 +20,30 @@ every object carries ``schema``, an integer from 1.
 - A log is JSONL, one object per line, and only ever grows: ``append`` adds one
   line while it holds an exclusive ``fcntl.flock`` on a sibling lock file
   (``<log>.lock``). A correction is a new line, never a rewrite.
+- A whole entry is a line, ended by a line break, that parses as a JSON object
+  carrying ``schema``. An append cut off part-way (a full disk, a process
+  killed between the writes of its line) leaves its line cut off at the log's
+  end. So ``append``, under the lock, reads the log's end first: when anything
+  follows the last whole entry, its closing write is a line break where none
+  ends the log and a cut-line entry naming those bytes, from the end of that
+  entry or the log's start, by offset, length and sha256; only then does it
+  write its own line. No line is glued to a cut-off one, and a closing write
+  cut off in turn is named, with the piece before it, by the next append.
+- ``read_lines`` leaves out everything after the log's last whole entry, skips
+  a run of lines a cut-line entry right after it names exactly, a whole entry
+  among them included, each with a note on stderr naming the log and the
+  offset, and hands on no cut-line entry. Any other line that is not a whole
+  entry, and a cut-line entry naming other bytes than the run right before it,
+  refuse the log.
 - A hash is lowercase sha256 hex: ``file_hash`` over a file's raw bytes,
   ``canonical_hash`` over canonical JSON (sorted keys, ``,`` and ``:``
   separators, no ASCII escaping, every string in Unicode normal form C).
 - ``read`` and ``read_lines`` refuse a record whose ``schema`` is higher than
-  the one the caller knows, and leave a key they do not know in place, unread.
+  the one the caller knows, saying a newer UCG release wrote it and naming the
+  way out, and leave a key they do not know in place, unread.
+- A time a record carries is UTC ISO 8601 to the second, ending in ``Z``
+  (``utc_time``); an interval carries the seconds the monotonic clock measured
+  between its two readings, beside their two times (``reading``, ``interval``).
 
 No folder is created here: a writer's caller makes the record's folder.
 
@@ -33,22 +52,30 @@ Stdlib only; POSIX only (``fcntl``).
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import fcntl
 import hashlib
 import io
 import json
 import os
+import sys
 import tempfile
+import time
 import unicodedata
+from datetime import datetime, timezone
 from pathlib import Path
 
 SCHEMA_KEY = "schema"
+CUT_LINE_KEY = "cut_line"
+UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 # One write call hands the file at most this many bytes. No file system
 # promises that a single write lands whole, so the lock, held across every
 # piece of a line, is what keeps the line whole, whatever its length.
 _WRITE_PIECE = io.DEFAULT_BUFFER_SIZE
+# An append reads the log's end back from its last byte in blocks of this size.
+_TAIL_BLOCK = 1 << 16
 
 
 class RecordError(ValueError):
@@ -88,6 +115,60 @@ def encode_line(record: dict) -> bytes:
 
 
 # ---------------------------------------------------------------------------
+# Times
+# ---------------------------------------------------------------------------
+
+
+def utc_time(moment: datetime | None = None) -> str:
+    """A time as a record carries it: UTC, ISO 8601 to the second, ending in Z; now when `moment` is None."""
+    if moment is None:
+        moment = datetime.now(timezone.utc)
+    elif moment.utcoffset() is None:
+        raise ValueError("a time with no zone cannot be written as UTC")
+    return moment.astimezone(timezone.utc).strftime(UTC_FORMAT)
+
+
+def reading() -> dict:
+    """Both clocks read at once: the UTC time a record carries, and the monotonic clock in seconds."""
+    return {"at": utc_time(), "monotonic": time.monotonic()}
+
+
+def interval(start: dict, end: dict) -> dict:
+    """The interval between two readings: the time of each, and the seconds the monotonic clock measured."""
+    return {
+        "started_at": start["at"],
+        "ended_at": end["at"],
+        "monotonic_seconds": end["monotonic"] - start["monotonic"],
+    }
+
+
+# ---------------------------------------------------------------------------
+# Whole entries and cut-line entries
+# ---------------------------------------------------------------------------
+
+
+def _whole_entry(line: bytes) -> dict | None:
+    """The entry `line` holds when it is a whole entry: ended by a line break, a JSON object carrying schema."""
+    if not line.endswith(b"\n"):
+        return None
+    try:
+        entry = json.loads(line.decode("utf-8"))
+        _schema_of(entry)
+    except ValueError:
+        return None
+    return entry
+
+
+def _cut_line_entry(run: bytes, offset: int) -> dict:
+    """The cut-line entry naming `run`, the log's bytes from `offset` up to the entry."""
+    return {SCHEMA_KEY: 1, CUT_LINE_KEY: {"offset": offset, "length": len(run), "sha256": hashlib.sha256(run).hexdigest()}}
+
+
+def _note(text: str) -> None:
+    print(f"note: {text}", file=sys.stderr)
+
+
+# ---------------------------------------------------------------------------
 # Writing
 # ---------------------------------------------------------------------------
 
@@ -120,18 +201,54 @@ def replace(path: str | os.PathLike, record: dict) -> None:
     _sync_folder(target.parent)
 
 
+def _whole_end(handle: int, size: int) -> int:
+    """Where the log's last whole entry ends, read back from the log's end: 0 when it holds none."""
+    base, held, end = size, b"", size
+    while end > 0:
+        # The line examined ends at `end`; it starts after the line break before its last byte.
+        cut = held.rfind(b"\n", 0, max(end - 1 - base, 0))
+        if cut < 0 and base > 0:
+            step = min(base, _TAIL_BLOCK)
+            base -= step
+            held = os.pread(handle, step, base) + held
+            continue
+        start = base + cut + 1
+        if _whole_entry(held[start - base : end - base]) is not None:
+            return end
+        end = start
+    return 0
+
+
+def _closing_write(handle: int) -> bytes:
+    """What an append writes before its own line: nothing when no byte follows the log's last whole
+    entry; else a line break where none ends the log, then a cut-line entry naming those bytes."""
+    size = os.fstat(handle).st_size
+    start = _whole_end(handle, size)
+    if start == size:
+        return b""
+    run = os.pread(handle, size - start, start)
+    line_break = b"" if run.endswith(b"\n") else b"\n"
+    return line_break + encode_line(_cut_line_entry(run + line_break, start))
+
+
+def _write_all(handle: int, data: bytes) -> None:
+    view = memoryview(data)
+    while view:
+        written = os.write(handle, view[:_WRITE_PIECE])
+        view = view[written:]
+
+
 def append(path: str | os.PathLike, record: dict) -> None:
-    """Append `record` as one line to the log at `path`, under its lock."""
+    """Append `record` as one line to the log at `path`, under its lock, after naming any cut-off bytes at its end."""
     log = Path(path)
-    data = memoryview(encode_line(record))
+    data = encode_line(record)
     lock = os.open(log.with_name(log.name + ".lock"), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        out = os.open(log, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o600)
+        out = os.open(log, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o600)
         try:
-            while data:
-                written = os.write(out, data[:_WRITE_PIECE])
-                data = data[written:]
+            _write_all(out, _closing_write(out))
+            _write_all(out, data)
         finally:
             os.close(out)
     finally:
@@ -147,7 +264,10 @@ def check(record: object, *, schema: int) -> dict:
     """`record` when its schema is one the reader knows (`schema` or lower)."""
     found = _schema_of(record)
     if found > schema:
-        raise NewerSchemaError(f"schema {found} is higher than {schema}")
+        raise NewerSchemaError(
+            f"a newer UCG release wrote this record (schema {found}; this release reads schema {schema} and lower): "
+            "install that release or a later one"
+        )
     return record
 
 
@@ -158,27 +278,79 @@ def _parse(data: bytes) -> object:
         raise RecordError(f"not JSON: {error}") from None
 
 
+def _checked(path: str | os.PathLike, record: object, schema: int) -> dict:
+    """`check`, its refusal of a higher schema naming the record's file."""
+    try:
+        return check(record, schema=schema)
+    except NewerSchemaError as error:
+        raise NewerSchemaError(f"{path}: {error}") from None
+
+
 def read(path: str | os.PathLike, *, schema: int) -> dict:
     """The single-object record at `path`."""
-    return check(_parse(Path(path).read_bytes()), schema=schema)
+    return _checked(path, _parse(Path(path).read_bytes()), schema)
+
+
+def _lines(data: bytes) -> tuple[list[int], list[dict | None]]:
+    """Where each line of a log starts, and the entry each holds when it is a whole entry, else None."""
+    starts, entries = [], []
+    begin = 0
+    while begin < len(data):
+        stop = data.find(b"\n", begin) + 1 or len(data)
+        starts.append(begin)
+        entries.append(_whole_entry(data[begin:stop]))
+        begin = stop
+    return starts, entries
+
+
+def _named_run(entry: dict, data: bytes, starts: list[int], index: int) -> int | None:
+    """The line the run a cut-line entry names starts on, when it names exactly the bytes right before it."""
+    try:
+        named = entry[CUT_LINE_KEY]
+        offset = named["offset"]
+        run = data[offset : starts[index]]
+        first = bisect.bisect_left(starts, offset, 0, index)
+        # A key the entry carries beyond these three is one a later release added: it is not read.
+        if starts[first] == offset and (named["length"], named["sha256"]) == (len(run), hashlib.sha256(run).hexdigest()):
+            return first
+    except (TypeError, KeyError):
+        pass
+    return None
 
 
 def read_lines(path: str | os.PathLike, *, schema: int) -> list[dict]:
-    """Every line of the log at `path`, in order."""
-    data = Path(path).read_bytes()
-    if not data:
-        return []
-    if not data.endswith(b"\n"):
-        raise RecordError("the last line is not whole")
-    records = []
-    for number, line in enumerate(data[:-1].split(b"\n"), 1):
-        try:
-            records.append(check(_parse(line), schema=schema))
-        except NewerSchemaError:
-            raise
-        except RecordError as error:
-            raise RecordError(f"line {number}: {error}") from None
-    return records
+    """Every entry of the log at `path`, in order: cut-off bytes left out or skipped, no cut-line entry handed on."""
+    log = Path(path)
+    data = log.read_bytes()
+    starts, entries = _lines(data)
+    last = max((index for index, entry in enumerate(entries) if entry is not None), default=-1)
+    end = starts[last + 1] if last + 1 < len(starts) else len(data)
+    if end < len(data):
+        _note(
+            f"{log}: left out the {len(data) - end} bytes after its last whole entry, from offset {end}: "
+            "an append under way or cut off, which the next append names"
+        )
+    kept = []
+    index = last
+    while index >= 0:
+        entry = entries[index]
+        if entry is None:
+            raise RecordError(f"{log}: line {index + 1} is not a whole entry, and no cut-line entry right after it names it")
+        _checked(log, entry, schema)
+        if CUT_LINE_KEY not in entry:
+            kept.append(entry)
+            index -= 1
+            continue
+        first = _named_run(entry, data, starts, index)
+        if first is None:
+            raise RecordError(f"{log}: the cut-line entry on line {index + 1} names other bytes than the run right before it")
+        _note(
+            f"{log}: skipped the {starts[index] - starts[first]} bytes from offset {starts[first]}: "
+            f"an append cut off there, named by the cut-line entry on line {index + 1}"
+        )
+        index = first - 1
+    kept.reverse()
+    return kept
 
 
 # ---------------------------------------------------------------------------
