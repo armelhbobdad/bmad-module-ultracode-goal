@@ -76,6 +76,7 @@ skills/ultracode-goal/
 │   ├── merge_config.py            #   install-time config merge into shared _bmad
 │   ├── merge_customization.py     #   install-time UCG-awareness fragment merge
 │   ├── merge_help_csv.py          #   install-time help-CSV merge
+│   ├── lib/git_call.py            #   the one entry point of every kernel git call: absolute git, no GIT_* variable, reads run no repository program
 │   ├── lib/mem_common.py          #   shared Cross-Session Recall primitives and the run store
 │   ├── lib/record_io.py           #   atomic record writes, locked log appends, canonical hashes, schema-aware reads
 │   ├── lib/ucg_records.py         #   the one record resolver: the state root, the common dir's copies, every record's path

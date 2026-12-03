@@ -258,6 +258,89 @@ KERNEL_SCRIPTS = (
 
 # --- vocabulary copy end ------------------------------------------------------
 
+# This hook imports nothing from lib/ (module docstring), so it keeps its own
+# copy of lib/git_call.py, the one entry point of every kernel git call, between
+# the two fence lines below: the text between them is the module's own, line
+# for line, and the parity test in test_git_call.py compares the two.
+# --- git_call copy begin: lib/git_call.py, line for line --------------------
+# The options a read puts before its subcommand: no repository hook (a hooks
+# folder that holds none) and no file-system monitor.
+_GIT_CALL_READ_OPTIONS = ("-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false")
+# The variables a read adds: no optional lock, so no index write of its own,
+# and no replace ref.
+_GIT_CALL_READ_VARIABLES = {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
+# The subcommands that print a patch, and those that check a signature.
+_GIT_CALL_PATCH_COMMANDS = frozenset({"diff", "log", "show"})
+_GIT_CALL_SIGNATURE_COMMANDS = frozenset({"log", "show"})
+# The options before the subcommand that take the next word as their value.
+_GIT_CALL_VALUE_OPTIONS = frozenset({"-c", "-C"})
+# The resolved path, once there is one.
+_git_call_resolved: list[str] = []
+
+
+def git_path() -> str:
+    """The absolute path of the git every call starts, resolved once per process.
+
+    Only an absolute folder of PATH counts, other than the current folder.
+    Raises FileNotFoundError when none holds an executable git.
+    """
+    if not _git_call_resolved:
+        here = os.path.realpath(os.getcwd())
+        for folder in os.environ.get("PATH", "").split(os.pathsep):
+            if not os.path.isabs(folder) or os.path.realpath(folder) == here:
+                continue
+            candidate = os.path.join(folder, "git")
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                _git_call_resolved.append(candidate)
+                break
+        else:
+            raise FileNotFoundError("no git in an absolute folder of PATH other than the current folder")
+    return _git_call_resolved[0]
+
+
+def git_call(
+    args: list[str],
+    cwd: str | os.PathLike | None,
+    write: bool,
+    *,
+    input: bytes | str | None = None,
+    timeout: float | None = None,
+    text: bool | None = None,
+    encoding: str | None = None,
+    errors: str | None = None,
+) -> subprocess.CompletedProcess:
+    """Run git with `args` (its first word `git`) in `cwd`: a read unless `write`."""
+    if not args or args[0] != "git":
+        raise ValueError(f"git_call takes an argv whose first word is git, not {list(args)[:1]!r}")
+    words = list(args[1:])
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    if not write:
+        index = 0
+        while index < len(words) and words[index].startswith("-"):
+            index += 2 if words[index] in _GIT_CALL_VALUE_OPTIONS else 1
+        command = words[index] if index < len(words) else ""
+        flags = []
+        if command in _GIT_CALL_PATCH_COMMANDS:
+            flags += ["--no-ext-diff", "--no-textconv"]
+        if command in _GIT_CALL_SIGNATURE_COMMANDS:
+            flags.append("--no-show-signature")
+        words = [*words[:index], *_GIT_CALL_READ_OPTIONS, *words[index : index + 1], *flags, *words[index + 1 :]]
+        env.update(_GIT_CALL_READ_VARIABLES)
+    feed = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
+    return subprocess.run(
+        [git_path(), *words],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        timeout=timeout,
+        text=text,
+        encoding=encoding,
+        errors=errors,
+        **feed,
+    )
+# --- git_call copy end ---
+
 
 def _read_event() -> dict:
     try:
@@ -316,10 +399,10 @@ def _current_branch(cwd: str | None) -> str | None:
     # locale, a non-ASCII name under a locale that is not UTF-8 read one way
     # here and another in the list, and matched no protected name.
     try:
-        out = subprocess.run(
+        out = git_call(
             ["git", "rev-parse", "--abbrev-ref", "HEAD"],
             cwd=cwd or None,
-            capture_output=True,
+            write=False,
             timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
@@ -332,10 +415,10 @@ def _current_branch(cwd: str | None) -> str | None:
     # and let a commit through on an unborn `main`. The symbolic ref still
     # names the branch; outside a repository it fails too, and None stands.
     try:
-        ref = subprocess.run(
+        ref = git_call(
             ["git", "symbolic-ref", "--short", "-q", "HEAD"],
             cwd=cwd or None,
-            capture_output=True,
+            write=False,
             timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
@@ -356,10 +439,10 @@ def _staged_index_nonempty(cwd: str | None) -> bool:
     the commit rather than waving through a commit it could not inspect.
     """
     try:
-        out = subprocess.run(
+        out = git_call(
             ["git", "diff", "--cached", "--quiet"],
             cwd=cwd or None,
-            capture_output=True,
+            write=False,
             text=True,
             timeout=10,
         )
@@ -397,11 +480,11 @@ def _intent_to_add_entries(cwd: str | None) -> list[str] | None:
     listed: list[set[tuple[bytes, bytes]]] = []
     for visible in (["--ita-visible-in-index"], []):
         try:
-            out = subprocess.run(
+            out = git_call(
                 ["git", "-c", "diff.relative=false", "diff", "--cached", *visible,
                  "--name-status", "--no-renames", "-z"],
                 cwd=cwd or None,
-                capture_output=True,
+                write=False,
                 timeout=10,
             )
         except (OSError, subprocess.SubprocessError):
@@ -1672,10 +1755,10 @@ def _staged_blob(path: str, cwd: str | None) -> tuple[bool, str]:
     timeout, path not in the index): the caller fails closed on it.
     """
     try:
-        out = subprocess.run(
+        out = git_call(
             ["git", "show", f":{path}"],
             cwd=cwd or None,
-            capture_output=True,
+            write=False,
             text=True,
             timeout=10,
         )

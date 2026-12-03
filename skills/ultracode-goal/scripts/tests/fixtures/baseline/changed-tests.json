@@ -125,6 +125,34 @@
         "test_no_script_names_the_kind_and_a_resume_stops_on_it": "35cd40c4adab43482632893a031949b7a86fb9a46eedce4d24475f1712d76cf0"
       },
       "words": "no script but the kernel's vocabulary module and the guard's fenced copy of it names the kind"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_claim_check.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_a_submodule_listing_that_fails_keeps_every_root_reading": "dfd9341eacaa3782ffbcf2abf6f833c3ca900066b591e70816fb76dbaa6b30d1"
+      },
+      "outside": "8933e8ae9d6fabd7fc9c46a4a1b8799ff5639fc607a226f24fdcead859224271",
+      "words": "the script asks git through the kernel's git entry point: the failing-listing case stands its helper in for the listing call, fails when claim_check no longer asks for the listing, and a copy of the script with each listing call taken out shows it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_formalize_check.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "b4a9726136f4cf628b34e1143d6ef6a1cdd9ff364892548bf9ccb886850c6cf7",
+      "words": "the folder a mutant of the script runs in also holds a copy of the lib folder, which the copied preflight script now imports from"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_formalize_nfr_status_reader.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "38a71c71120b21539f729cfb4e1e271da4a41a87832e7b6cf9dd3011d9a32d11",
+      "words": "the folder a mutant of the script runs in also holds a copy of the lib folder, which the copied preflight script now imports from"
     }
   ]
 }

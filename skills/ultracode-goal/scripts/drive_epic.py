@@ -193,6 +193,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import headless_envelope  # noqa: E402  (sibling script, path set above)
 import preflight_check  # noqa: E402  (sibling script, path set above)
+from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
 
 # Every driver-authored line carries this, so the spawned session's inherited
 # output and the drive's own account of itself stay separable.
@@ -586,10 +587,10 @@ def _git_out(repo: Path, *args: str) -> str | None:
     visibly mangled entry rather than raising mid-triage.
     """
     try:
-        proc = subprocess.run(
+        proc = git_call(
             ["git", "-C", str(repo), *args],
-            capture_output=True,
-            check=False,
+            cwd=None,
+            write=False,
             encoding="utf-8",
             errors="replace",
         )

@@ -126,6 +126,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gate_eval  # noqa: E402  (sibling script, path set above)
+from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
 
 OUTPUT_NAME = "gate-trail.md"
 
@@ -1072,11 +1073,11 @@ def commit_sha(impl_artifacts: Path | None, story: str) -> str | None:
 
 def _git_log(repo: Path, start: str, end: str) -> list[str] | None:
     try:
-        proc = subprocess.run(
+        proc = git_call(
             ["git", "-C", str(repo), "log", "--format=%h", f"{start}..{end}"],
-            capture_output=True,
+            cwd=None,
+            write=False,
             text=True,
-            check=False,
             timeout=30,
         )
     except (OSError, ValueError, subprocess.SubprocessError):

@@ -130,6 +130,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
+
 DEPENDENCY_DIR = "node_modules"
 # Folders the walk never enters, by name.
 _UNWALKED = frozenset({".git", "__pycache__"})
@@ -426,12 +430,12 @@ def _inside(path: str | Path, folder: Path) -> bool:
 def _listed_worktrees(project_root: Path) -> tuple[list[str], str]:
     """The worktrees `git worktree list --porcelain` gives for project_root, main first, or why not."""
     try:
-        proc = subprocess.run(
+        proc = git_call(
             ["git", "-C", str(project_root), "worktree", "list", "--porcelain"],
-            capture_output=True,
+            cwd=None,
+            write=False,
             encoding="utf-8",
             errors="replace",
-            stdin=subprocess.DEVNULL,
         )
     except OSError as exc:
         return [], f"git could not run: {exc}"

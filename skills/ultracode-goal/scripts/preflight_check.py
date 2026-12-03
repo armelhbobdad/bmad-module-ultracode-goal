@@ -121,6 +121,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
+
 # Minimum Claude Code versions the unattended run depends on.
 MIN_GOAL = (2, 1, 139)
 MIN_WORKFLOWS = (2, 1, 154)
@@ -276,8 +280,19 @@ def _cc_version_detail(cc_raw: str | None, below: list[str]) -> str:
 
 
 def _git(args: list[str], project_root: Path) -> tuple[int, str]:
-    code, out, _ = _run(["git", *args], cwd=project_root)
-    return code, out
+    """git's (returncode, stripped stdout) in project_root, a read; 127 when
+    it cannot start or times out."""
+    try:
+        proc = git_call(
+            ["git", *args],
+            cwd=str(project_root) if project_root else None,
+            write=False,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return 127, ""
+    return proc.returncode, proc.stdout.strip()
 
 
 def _git_branch(project_root: Path) -> str | None:

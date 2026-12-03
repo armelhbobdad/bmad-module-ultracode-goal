@@ -1,0 +1,6 @@
+type: breaking
+scope: ultracode-goal
+summary: |
+  UCG's own git calls, those its scripts and its PreToolUse guard make, now all go through one entry point, `lib/git_call.py`, which the guard carries a copy of. It drops every `GIT_*` variable the process inherits and sets `GIT_TERMINAL_PROMPT=0`, so a `GIT_DIR`, `GIT_WORK_TREE`, `GIT_CONFIG_GLOBAL`, `GIT_CONFIG_COUNT` or `GIT_CEILING_DIRECTORIES` set in the environment no longer reaches them. It starts git by an absolute path, found once per process among the absolute folders of `PATH`: an empty, `.` or relative `PATH` entry, and the current folder, are skipped. A read also runs with no repository hook, no `core.fsmonitor` program, no replace ref and no optional index lock, and a `diff`, `log` or `show` with no `diff.external`, textconv or `gpg.program` program; the writes UCG makes keep the repository's hooks. Your git configuration files are read as git finds them, and none is copied.
+migration: |
+  UCG's own git calls no longer read `GIT_*` variables from the environment, so a setting you supplied that way, such as a safe directory, a configuration file's path or a ceiling folder, must be in a git configuration file: put it in your global or system git configuration, or in the repository's own, before the run.

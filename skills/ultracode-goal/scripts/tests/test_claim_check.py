@@ -1176,17 +1176,43 @@ def test_the_reporters_names_in_an_ignored_tree_are_ignored(repo):
 
 # Each listing `_listed` runs, by a flag only its command carries: the
 # submodules' files, the folders, the index's entries, and the untracked files
-# of a submodule's checkout.
+# of a submodule's checkout. Beside each, the edit of claim_check.py that takes
+# its call out: the argv line dropped from the listings `_listed` loops over,
+# or the helper's call replaced by an empty list.
 _LISTINGS = {
-    "submodules": lambda argv: "--recurse-submodules" in argv,
-    "folders": lambda argv: "--directory" in argv,
-    "entries": lambda argv: "-s" in argv,
-    "submodule checkout": lambda argv: argv == ["git", "ls-files", "-z", "--others", "--exclude-standard"],
+    "submodules": (
+        lambda argv: "--recurse-submodules" in argv,
+        ('        ["git", "ls-files", "-z", "--full-name", "--cached", "--recurse-submodules", "--", ":/"],\n', ""),
+    ),
+    "folders": (
+        lambda argv: "--directory" in argv,
+        ('        ["git", "ls-files", "-z", "--full-name", "--others", "--exclude-standard", "--directory", "--", ":/"],\n', ""),
+    ),
+    "entries": (
+        lambda argv: "-s" in argv,
+        ('    entries = _git_names(["git", "ls-files", "-z", "-s"], repo)\n', "    entries = []\n"),
+    ),
+    "submodule checkout": (
+        lambda argv: argv == ["git", "ls-files", "-z", "--others", "--exclude-standard"],
+        ('        others = _git_names(["git", "ls-files", "-z", "--others", "--exclude-standard"], repo / path)\n', "        others = []\n"),
+    ),
 }
 
 
-@pytest.mark.parametrize("listing", list(_LISTINGS))
-def test_a_submodule_listing_that_fails_keeps_every_root_reading(repo, tmp_path, monkeypatch, listing):
+def _claim_check_without(tmp_path: Path, monkeypatch, edit: tuple[str, str]):
+    """A copy of claim_check.py with one listing call taken out, beside a copy
+    of the `lib/` folder it imports from, loaded as a module."""
+    old, new = edit
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert source.count(old) == 1, f"the listing call is not in claim_check.py once: {old!r}"
+    folder = tmp_path / "claim-check-copy"
+    shutil.copytree(SCRIPTS / "lib", folder / "lib", ignore=shutil.ignore_patterns("__pycache__"))
+    (folder / "claim_check.py").write_text(source.replace(old, new), encoding="utf-8")
+    monkeypatch.setattr(sys, "path", list(sys.path))
+    return _load("claim_check_listing_taken_out", folder / "claim_check.py")
+
+
+def _a_failed_listing_keeps_every_root_reading(module, repo, tmp_path, monkeypatch, listing) -> None:
     # The first listing alone would read `sweep.sh` under its root; with any
     # other listing failed, what the tree holds is unknown.
     if listing == "submodule checkout":
@@ -1195,18 +1221,39 @@ def test_a_submodule_listing_that_fails_keeps_every_root_reading(repo, tmp_path,
     scratch = repo / _IMPL / ".scratch-4-1"
     _artifact(scratch, "sweep.sh")
     message = "ran sweep.sh"
-    expected = cc.check(message, repo)
-    run = subprocess.run
+    expected = module.check(message, repo)
+    call = module.git_call
+    asked: list[list[str]] = []
 
-    def fails_on_submodules(argv, *args, **kwargs):
-        if _LISTINGS[listing](argv):
+    def fails_on_the_listing(argv, *args, **kwargs):
+        if _LISTINGS[listing][0](argv):
+            asked.append(argv)
             return subprocess.CompletedProcess(argv, 128, b"", b"fatal: cannot list")
-        return run(argv, *args, **kwargs)
+        return call(argv, *args, **kwargs)
 
-    monkeypatch.setattr(cc.subprocess, "run", fails_on_submodules)
-    out = cc.check(message, repo, [scratch])
+    monkeypatch.setattr(module, "git_call", fails_on_the_listing)
+    out = module.check(message, repo, [scratch])
+    assert asked, f"claim_check never asked git for the {listing} listing"
     assert out == expected
     assert out["not_in_diff"] == ["sweep.sh"]
+
+
+@pytest.mark.parametrize(
+    ("listing", "taken_out"),
+    [
+        *(pytest.param(listing, False, id=listing) for listing in _LISTINGS),
+        *(pytest.param(listing, True, id=f"seeded-{listing.replace(' ', '-')}-listing-taken-out") for listing in _LISTINGS),
+    ],
+)
+def test_a_submodule_listing_that_fails_keeps_every_root_reading(repo, tmp_path, monkeypatch, listing, taken_out):
+    if not taken_out:
+        _a_failed_listing_keeps_every_root_reading(cc, repo, tmp_path, monkeypatch, listing)
+        return
+    # The same check on a copy of claim_check.py that no longer asks for the
+    # listing: it must fail there.
+    module = _claim_check_without(tmp_path, monkeypatch, _LISTINGS[listing][1])
+    with pytest.raises(AssertionError):
+        _a_failed_listing_keeps_every_root_reading(module, repo, tmp_path, monkeypatch, listing)
 
 
 def test_with_no_root_the_reading_is_unchanged(repo):

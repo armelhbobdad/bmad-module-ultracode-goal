@@ -132,6 +132,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
+
 EXTENSIONS = frozenset(
     "py pyi ts tsx js jsx mjs cjs mts cts md mdx json jsonc yaml yml toml sh bash zsh "
     "rs go java kt kts rb php cs c h cc cpp hpp swift css scss sass less html htm vue "
@@ -292,8 +296,8 @@ def _matches(named: str, staged: list[str], project_root: Path, prefix: str = ""
 def project_prefix(project_root: Path) -> str:
     """The project root's folder below the git top level (`app/`), or ""."""
     try:
-        proc = subprocess.run(
-            ["git", "rev-parse", "--show-prefix"], cwd=project_root, capture_output=True, timeout=60
+        proc = git_call(
+            ["git", "rev-parse", "--show-prefix"], cwd=project_root, write=False, timeout=60
         )
     except (OSError, subprocess.TimeoutExpired):
         return ""
@@ -308,8 +312,8 @@ class NothingToAmend(Exception):
 
 def _rev_parse(project_root: Path, rev: str) -> tuple[int, str]:
     try:
-        proc = subprocess.run(
-            ["git", "rev-parse", "--verify", "-q", rev], cwd=project_root, capture_output=True, timeout=60
+        proc = git_call(
+            ["git", "rev-parse", "--verify", "-q", rev], cwd=project_root, write=False, timeout=60
         )
     except (OSError, subprocess.TimeoutExpired):
         return 128, ""
@@ -345,11 +349,11 @@ def amend_base(project_root: Path) -> str | None:
     if code != 0:
         return None
     try:
-        proc = subprocess.run(
+        proc = git_call(
             ["git", "hash-object", "-t", "tree", "--stdin"],
             cwd=project_root,
+            write=False,
             input=b"",
-            capture_output=True,
             timeout=60,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -363,12 +367,12 @@ def staged_paths(project_root: Path, base: str | None = None) -> list[str] | Non
     is given. Porcelain `git diff --cached` on purpose: it leaves an
     intent-to-add entry out, as a commit or an amend does."""
     try:
-        proc = subprocess.run(
+        proc = git_call(
             # From the top level even where diff.relative would name them from the cwd.
             ["git", "-c", "diff.relative=false", "diff", "--cached", "--name-only", "--no-renames", "-z"]
             + ([base, "--"] if base else []),
             cwd=project_root,
-            capture_output=True,
+            write=False,
             timeout=60,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -390,11 +394,11 @@ def _askable(path: str, project_root: Path) -> bool:
 
 def _check_ignore(paths: list[str], project_root: Path) -> tuple[int, set[str]]:
     try:
-        proc = subprocess.run(
+        proc = git_call(
             ["git", "check-ignore", "-z", "--stdin"],
             cwd=project_root,
+            write=False,
             input=("\0".join(p.rstrip("/") for p in paths) + "\0").encode("utf-8", errors="surrogateescape"),
-            capture_output=True,
             timeout=60,
         )
     except (OSError, subprocess.TimeoutExpired):
@@ -422,8 +426,8 @@ def _ask(paths: list[str], project_root: Path) -> set[str]:
 def _toplevel(project_root: Path) -> Path | None:
     """The work tree's top level, resolved, or None when git cannot name it."""
     try:
-        proc = subprocess.run(
-            ["git", "rev-parse", "--show-toplevel"], cwd=project_root, capture_output=True, timeout=60
+        proc = git_call(
+            ["git", "rev-parse", "--show-toplevel"], cwd=project_root, write=False, timeout=60
         )
     except (OSError, subprocess.TimeoutExpired):
         return None
@@ -492,7 +496,7 @@ def _holders(path: str, project_root: Path, roots: list[Path]) -> list[Path]:
 def _git_names(argv: list[str], cwd: Path) -> list[str] | None:
     """The NUL-separated names a git command prints, or None when it fails."""
     try:
-        proc = subprocess.run(argv, cwd=cwd, capture_output=True, timeout=60)
+        proc = git_call(argv, cwd=cwd, write=False, timeout=60)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if proc.returncode != 0:

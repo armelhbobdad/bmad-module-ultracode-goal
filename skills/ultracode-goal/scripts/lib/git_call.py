@@ -1,0 +1,125 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+"""The one entry point of every kernel git call: ``git_call(args, cwd, write)``.
+
+A shared kernel module, not a command: scripts import it as
+``from lib.git_call import git_call``. The guard imports nothing of UCG's, so it
+holds the code between the two fence lines below, line for line, and a parity
+test keeps the two equal.
+
+- ``args`` is the argv as the call site writes it, its first word ``git``,
+  then any ``-c <name>=<value>`` and ``-C <path>`` options, the subcommand and
+  its arguments. The word ``git`` is replaced by an absolute path, resolved
+  once per process among the absolute folders of PATH: an empty or relative
+  entry, which names the current folder or a folder below it, is skipped, and
+  so is an absolute entry naming the current folder, so a ``git`` planted in
+  the folder a process runs in never starts. When no folder holds one, the
+  call raises ``FileNotFoundError``, an ``OSError``. Pin copy 1 is not read
+  yet: every repository is one with no pin copy 1.
+- The child environment is the process's own less every ``GIT_*`` variable,
+  with ``GIT_TERMINAL_PROMPT=0``: a ``GIT_DIR``, a ``GIT_WORK_TREE``, a
+  configuration file or a safe directory supplied through the environment
+  reaches no kernel git call. ``HOME`` and ``XDG_CONFIG_HOME`` stay, so git
+  reads the operator's configuration files as it finds them; none is copied.
+- A read (``write`` false) also gets ``-c core.hooksPath=<null device>`` and
+  ``-c core.fsmonitor=false`` before its subcommand, so no repository hook and
+  no file-system monitor runs, and ``GIT_OPTIONAL_LOCKS=0`` and
+  ``GIT_NO_REPLACE_OBJECTS=1``, so it writes no index on its own and reads no
+  replace ref. A ``diff``, ``log`` or ``show`` gets ``--no-ext-diff
+  --no-textconv``, and a ``log`` or ``show`` ``--no-show-signature``, so no
+  external diff, textconv or gpg program runs.
+- A write (``write`` true) keeps the repository's hooks and settings.
+
+Returns the ``subprocess.CompletedProcess``, output captured; ``input``,
+``timeout``, ``text``, ``encoding`` and ``errors`` are handed to
+``subprocess.run``, and stdin is the null device when no input is given.
+
+Stdlib only; POSIX only.
+"""
+
+from __future__ import annotations
+
+import os
+import subprocess
+
+# --- git_call copy begin: hooks/guard_pretooluse.py holds this block line for line ---
+# The options a read puts before its subcommand: no repository hook (a hooks
+# folder that holds none) and no file-system monitor.
+_GIT_CALL_READ_OPTIONS = ("-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false")
+# The variables a read adds: no optional lock, so no index write of its own,
+# and no replace ref.
+_GIT_CALL_READ_VARIABLES = {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
+# The subcommands that print a patch, and those that check a signature.
+_GIT_CALL_PATCH_COMMANDS = frozenset({"diff", "log", "show"})
+_GIT_CALL_SIGNATURE_COMMANDS = frozenset({"log", "show"})
+# The options before the subcommand that take the next word as their value.
+_GIT_CALL_VALUE_OPTIONS = frozenset({"-c", "-C"})
+# The resolved path, once there is one.
+_git_call_resolved: list[str] = []
+
+
+def git_path() -> str:
+    """The absolute path of the git every call starts, resolved once per process.
+
+    Only an absolute folder of PATH counts, other than the current folder.
+    Raises FileNotFoundError when none holds an executable git.
+    """
+    if not _git_call_resolved:
+        here = os.path.realpath(os.getcwd())
+        for folder in os.environ.get("PATH", "").split(os.pathsep):
+            if not os.path.isabs(folder) or os.path.realpath(folder) == here:
+                continue
+            candidate = os.path.join(folder, "git")
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                _git_call_resolved.append(candidate)
+                break
+        else:
+            raise FileNotFoundError("no git in an absolute folder of PATH other than the current folder")
+    return _git_call_resolved[0]
+
+
+def git_call(
+    args: list[str],
+    cwd: str | os.PathLike | None,
+    write: bool,
+    *,
+    input: bytes | str | None = None,
+    timeout: float | None = None,
+    text: bool | None = None,
+    encoding: str | None = None,
+    errors: str | None = None,
+) -> subprocess.CompletedProcess:
+    """Run git with `args` (its first word `git`) in `cwd`: a read unless `write`."""
+    if not args or args[0] != "git":
+        raise ValueError(f"git_call takes an argv whose first word is git, not {list(args)[:1]!r}")
+    words = list(args[1:])
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    if not write:
+        index = 0
+        while index < len(words) and words[index].startswith("-"):
+            index += 2 if words[index] in _GIT_CALL_VALUE_OPTIONS else 1
+        command = words[index] if index < len(words) else ""
+        flags = []
+        if command in _GIT_CALL_PATCH_COMMANDS:
+            flags += ["--no-ext-diff", "--no-textconv"]
+        if command in _GIT_CALL_SIGNATURE_COMMANDS:
+            flags.append("--no-show-signature")
+        words = [*words[:index], *_GIT_CALL_READ_OPTIONS, *words[index : index + 1], *flags, *words[index + 1 :]]
+        env.update(_GIT_CALL_READ_VARIABLES)
+    feed = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
+    return subprocess.run(
+        [git_path(), *words],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        timeout=timeout,
+        text=text,
+        encoding=encoding,
+        errors=errors,
+        **feed,
+    )
+# --- git_call copy end ---

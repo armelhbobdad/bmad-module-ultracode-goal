@@ -62,7 +62,6 @@ import json
 import os
 import re
 import stat
-import subprocess
 import tempfile
 import time
 import unicodedata
@@ -70,6 +69,8 @@ from collections.abc import Iterable, Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
+
+from lib.git_call import git_call
 
 UCG_SCHEMA_VERSION = 1
 UCG_MARKER = "[ucg-payload:v1]"
@@ -130,13 +131,12 @@ def _git(cwd: Path, *args: str, strip: bool = True, errors: str = "replace") -> 
     a name that is not UTF-8, so it can be written back as git printed it.
     """
     try:
-        proc = subprocess.run(
+        proc = git_call(
             ["git", *args],
             cwd=str(cwd),
-            capture_output=True,
+            write=False,
             encoding="utf-8",
             errors=errors,
-            check=False,
         )
     except (OSError, ValueError):
         return 1, ""
