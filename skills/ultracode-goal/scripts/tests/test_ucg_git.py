@@ -7,14 +7,18 @@
 
 The helper starts git with no global and no system configuration: it drops every
 `GIT_*` variable a test inherits, points `GIT_CONFIG_GLOBAL` at the null device
-and sets `GIT_CONFIG_NOSYSTEM`. A kernel git call drops those settings with
+and sets `GIT_CONFIG_NOSYSTEM`. It gives `core.excludesFile` and
+`core.attributesFile` as the null device too, so the account's own ignore and
+attributes files, which git reads under XDG_CONFIG_HOME when those are unset,
+reach no repository it makes. A kernel git call drops those settings with
 every other `GIT_*` variable, so a process that runs a kernel script gets HOME
 and XDG_CONFIG_HOME pointed at an empty folder instead, and its state root moved
 off the account home.
 
 Each test plants a global configuration (in the home folder) and a system one
-(the file `GIT_CONFIG_SYSTEM` names), each holding one entry, then reads what
-`git config --show-origin --list` shows. A case whose id starts with `seeded`
+(the file `GIT_CONFIG_SYSTEM` names), each holding one entry, and an ignore and
+an attributes file under XDG_CONFIG_HOME, then reads what
+`git config --show-origin --list` shows, or what a commit takes in. A case whose id starts with `seeded`
 starts the same git with the planted settings live, and the check must see the
 planted entries there.
 
@@ -70,6 +74,10 @@ def _plant(tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
     xdg.mkdir()
     planted_system = tmp_path / "planted-system-config"
     planted_system.write_text(_config_text(_SYSTEM_ENTRY), encoding="utf-8")
+    # The account's own ignore and attributes files, which git reads when no setting names others.
+    (xdg / "git").mkdir()
+    (xdg / "git" / "ignore").write_text("*.sample\n", encoding="utf-8")
+    (xdg / "git" / "attributes").write_text("*.txt diff=planted\n", encoding="utf-8")
     for name in [name for name in os.environ if name.startswith("GIT_")]:
         monkeypatch.delenv(name)
     monkeypatch.setenv("HOME", str(home))
@@ -126,6 +134,39 @@ def test_null_global_and_system_config(tmp_path, monkeypatch, live):
     assert env["GIT_CONFIG_GLOBAL"] == os.devnull
     assert env["GIT_CONFIG_NOSYSTEM"] == "1"
     assert "GIT_CONFIG_SYSTEM" not in env
+
+
+@pytest.mark.parametrize(
+    "live",
+    [
+        pytest.param(False, id="commit-the-helper-makes"),
+        pytest.param(True, id="seeded-planted-ignore-and-attributes-read-when-not-nulled"),
+    ],
+)
+def test_account_ignore_and_attributes_files_reach_no_repository(tmp_path, monkeypatch, live):
+    """A commit takes in a file the account's ignore file matches, and no attribute of the account's applies."""
+    ucg_git = _helper()
+    _plant(tmp_path, monkeypatch)
+    repo = ucg_git.init(tmp_path / "sample-repo")
+    (repo / "kept.txt").write_text("sample\n", encoding="utf-8")
+    (repo / "data.sample").write_text("sample\n", encoding="utf-8")
+    # The twin drops the helper's two settings, as a git started outside it would.
+    extra = {"GIT_CONFIG_COUNT": "0"} if live else None
+    if live:
+        ucg_git.git(repo, "add", "-A", extra=extra)
+    else:
+        ucg_git.commit(repo, "a sample commit")
+    tracked = ucg_git.git(repo, "ls-files", extra=extra).split()
+    attribute = ucg_git.git(repo, "check-attr", "diff", "--", "kept.txt", extra=extra).strip()
+    if live:
+        assert tracked == ["kept.txt"], tracked
+        assert attribute == "kept.txt: diff: planted", attribute
+        return
+    assert tracked == ["data.sample", "kept.txt"], tracked
+    assert attribute == "kept.txt: diff: unspecified", attribute
+    env = ucg_git.env()
+    settings = {env[f"GIT_CONFIG_KEY_{index}"]: env[f"GIT_CONFIG_VALUE_{index}"] for index in range(int(env["GIT_CONFIG_COUNT"]))}
+    assert settings == {"core.excludesFile": os.devnull, "core.attributesFile": os.devnull}
 
 
 def test_inherited_git_variables_steer_no_helper_call(tmp_path, monkeypatch):

@@ -54,7 +54,10 @@ keys:
   upper bound.
 - `gate_replacing_tests`: each test at the tag, as `<file>::<function>`, that
   patches, stubs or replaces a function `gate_eval.py` holds or
-  `operator_owed.py`'s `read_matrix`.
+  `operator_owed.py`'s `read_matrix`, on the module under whatever name the
+  file holds it: each name is followed to every value the file binds it to,
+  and each name in that, back to the module's name or the path it is loaded
+  from.
 
 The last three are the exception sets of the suite's lints, which run the same
 detectors on the current tree (`direct_git_problems`, `real_time_problems`,
@@ -79,7 +82,9 @@ directly when it hands a process starter of the standard library
 `os.posix_spawn*`, `asyncio`'s, `pty.spawn`) an argv whose first word is git, a
 path to git or a shell command that runs git, by a literal, a name bound to
 one, an argv added to one or a runner of the file that hands one of its
-parameters on as the command, or when it looks git up with `shutil.which`.
+parameters on as the command, or when it looks git up with `shutil.which`. The
+value of a call of `git_path`, the lookup the shared helper and
+`lib/git_call.py` offer, under whatever name the file imports it, is git.
 
 Hashes are lowercase sha256 hex. A test function's sha256 is taken over its
 source lines as text, from its first decorator line to its last line, each line
@@ -101,9 +106,11 @@ in order, the last one the latest. An entry holds `file`; `done`, one or more of
 own terms; `test_functions`, each test function changed or removed (one whose
 pin moved in a helper it calls among them) with its sha256 after the change,
 null when removed; `outside`, the sha256 of the text outside the test functions
-after the change, when the helpers changed; and `sha256`, the sha256 of a file
-that holds no Python test function (a Node test file, a fixture) after the
-change.
+after the change, which an entry for a Python test file records whenever it
+says `helpers changed`, `extended` or `reviewed list extended`; and `sha256`,
+the sha256 of a file that holds no Python test function (a Node test file, a
+fixture) after the change, which every entry for such a file records unless it
+says `removed`.
 
 `compare_with_record` compares a tree with the record and the list, per test
 function, and returns one line per problem: a test function of the record gone
@@ -113,8 +120,11 @@ test functions equals neither the record's nor the latest one an entry records;
 any other file of the record gone, or whose sha256 equals neither the record's
 nor the one its latest entry records (a file whose latest entry says `removed`
 may be gone); an entry naming a file or a test function the record does not
-hold; and an entry whose words hold the shape of a story key. It reads only the
-files the record lists, under the root it is given.
+hold; an entry whose words hold the shape of a story key; an entry for a
+Python test file that says `helpers changed`, `extended` or `reviewed list
+extended` and records no `outside`; and an entry for any other file that does
+not say `removed` and records no `sha256`. It reads only the files the record
+lists, under the root it is given.
 
 Stdlib only.
 """
@@ -169,6 +179,8 @@ TOP_LEVEL_KEYS = (
     "tag",
 )
 DONE_VALUES = ("changed", "extended", "helpers changed", "removed", "regenerated", "reviewed list extended")
+# What an entry for a Python test file says when the text outside its test functions changed: it then records `outside`.
+OUTSIDE_DONE = frozenset({"extended", "helpers changed", "reviewed list extended"})
 ENTRY_KEYS = frozenset({"file", "done", "words", "test_functions", "outside", "sha256"})
 
 _KEBAB = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)+"
@@ -529,6 +541,8 @@ _PROCESS_STARTERS = frozenset(
     | {f"os.{verb}{suffix}" for verb in ("exec", "spawn") for suffix in ("l", "le", "lp", "lpe", "v", "ve", "vp", "vpe")}
 )
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "/bin/sh", "/bin/bash", "/usr/bin/env"})
+# The function of `tests/ucg_git.py` and of `lib/git_call.py` that returns the absolute path of git.
+_GIT_LOOKUP = "git_path"
 # A shell command that runs git: at its start, after a separator, or in a command substitution.
 _SHELL_GIT = re.compile(r"(?:^|[;&|(]|\$\()\s*(?:\w+=\S*\s+)*git(?:\s|$)")
 _REAL_TIME = frozenset(f"time.{name}{suffix}" for name in ("time", "monotonic", "perf_counter") for suffix in ("", "_ns"))
@@ -635,6 +649,9 @@ class _GitStarts:
             return self.gitish(node.body, seen) or self.gitish(node.orelse, seen)
         if isinstance(node, ast.Call):
             name = _dotted(node.func, self.imports)
+            # The lookup of git that the shared helper and lib/git_call.py offer, under any name a file imports it.
+            if name is not None and name.rsplit(".", 1)[-1] == _GIT_LOOKUP:
+                return True
             # A lookup of git with shutil.which is a finding of its own (see `lines`).
             if name in ("shlex.split", "list", "tuple"):
                 return bool(node.args) and self.gitish(node.args[0], seen)
@@ -814,16 +831,25 @@ class _Replacements:
 
     def __init__(self, tree: ast.Module, functions: set[str]):
         self.functions = functions
-        self.bound = {name: [ast.unparse(value) for value in values] for name, values in _bound(tree).items()}
-        for name, dotted in _imports(tree).items():
-            self.bound.setdefault(name, []).append(dotted)
+        self.bound = _bound(tree)
+        self.imported = _imports(tree)
 
     def _texts(self, node: ast.AST) -> list[str]:
-        """The text of a target, and of what each name in it is bound to."""
+        """The text of a target, and of what each name in it is bound to, and each name in that, and so on:
+        a module loaded from a path constant and held under any name is followed back to its path."""
         texts = [ast.unparse(node)]
-        for item in ast.walk(node):
-            if isinstance(item, ast.Name):
-                texts.extend(self.bound.get(item.id, []))
+        seen: set[str] = set()
+        pending = [node]
+        while pending:
+            for item in ast.walk(pending.pop()):
+                if not isinstance(item, ast.Name) or item.id in seen:
+                    continue
+                seen.add(item.id)
+                if item.id in self.imported:
+                    texts.append(self.imported[item.id])
+                for value in self.bound.get(item.id, []):
+                    texts.append(ast.unparse(value))
+                    pending.append(value)
         return texts
 
     def _target(self, texts: list[str], attribute: str) -> bool:
@@ -1211,6 +1237,14 @@ def compare_with_record(record: dict, entries: list[dict], root: Path | str) -> 
         for name in entry.get("test_functions", {}):
             if name not in recorded.get("test_functions", {}):
                 problems.append(f"entry {number} names {path}::{name}, a test function the record does not hold")
+        if "test_functions" in recorded:
+            said = sorted(OUTSIDE_DONE & set(entry["done"]))
+            if said and "outside" not in entry:
+                problems.append(
+                    f"entry {number} ({path}) says {', '.join(said)} and records no sha256 of the text outside its test functions"
+                )
+        elif "removed" not in entry["done"] and "sha256" not in entry:
+            problems.append(f"entry {number} ({path}) records no sha256 of the file after the change")
         by_file.setdefault(path, []).append(entry)
 
     for path, recorded in sorted(files.items()):

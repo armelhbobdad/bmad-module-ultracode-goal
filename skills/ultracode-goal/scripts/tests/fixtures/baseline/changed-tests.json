@@ -205,7 +205,8 @@
       "done": [
         "extended"
       ],
-      "words": "a test function for the latch reader's depth bound"
+      "words": "a test function for the latch reader's depth bound",
+      "outside": "acf507b433e92fb678559f85f8c1b5f0e8a1ebc44c16a791b91b8a95bfb3ddee"
     },
     {
       "file": "skills/ultracode-goal/scripts/tests/fixtures/ucg_status/status_render_writes.py.txt",

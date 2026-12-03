@@ -7,12 +7,14 @@
 gate, and which values its seeded data holds.
 
 - A Python test file starts git only through the shared helper
-  `tests/ucg_git.py` or `lib/git_call.py`. The files that started git directly
+  `tests/ucg_git.py` or `lib/git_call.py`; a process started with the path
+  either one's `git_path()` gives starts git directly. The files that started git directly
   at the baseline are the exception set the baseline record lists, and
   `test/test-native-windows.py`, which imports nothing under `skills/`, is the
   one file outside that set that may.
 - No test replaces a function `gate_eval.py` holds, or `operator_owed.py`'s
-  `read_matrix`, outside the two tests the record lists. A mutated copy of
+  `read_matrix`, outside the two tests the record lists, whatever name it
+  holds the module under (a module loaded from a path constant among them). A mutated copy of
   `gate_eval.py` run as its own process is no replacement, and a test that
   needs a verdict runs `gate_eval.py` on gate files written to disk.
 - No test compares the difference of two readings of a real-time clock with a
@@ -131,6 +133,17 @@ _GIT_CASES = {
         "from lib.git_call import git_call\n\n\ndef test_sample(tmp_path):\n"
         "    git_call(['git', 'status'], cwd=tmp_path, write=False)\n",
     ),
+    "through-the-entry-point-under-another-name": (
+        _NEW,
+        "from lib.git_call import git_call as run_git\n\n\ndef test_sample(tmp_path):\n"
+        "    run_git(['git', 'status'], cwd=tmp_path, write=False)\n",
+    ),
+    "folder-of-the-helpers-git-on-a-path": (
+        _NEW,
+        "import os\nimport subprocess\nimport sys\n\nimport ucg_git\n\n\ndef test_sample():\n"
+        "    folder = os.path.dirname(ucg_git.git_path())\n"
+        "    subprocess.run([sys.executable, '-c', 'print(1)'], env={'PATH': folder}, check=True)\n",
+    ),
     "argv-held-as-data": (
         _NEW,
         "import subprocess\nimport sys\n\nEXPECTED = ['git', 'status']\n\n\ndef test_sample():\n"
@@ -246,6 +259,21 @@ _GIT_CASES = {
         _NEW,
         "import shlex\nimport subprocess\n\n\ndef test_sample(tmp_path):\n    subprocess.run(shlex.split('git status'), cwd=tmp_path)\n",
     ),
+    "program-found-by-the-helpers-lookup": (
+        _NEW,
+        "import subprocess\n\nimport ucg_git\n\n\ndef test_sample(tmp_path):\n"
+        "    subprocess.run([ucg_git.git_path(), 'init'], cwd=tmp_path)\n",
+    ),
+    "program-found-by-the-entry-points-lookup-under-another-name": (
+        _NEW,
+        "import subprocess\n\nfrom lib.git_call import git_path as find_program\n\n\ndef test_sample(tmp_path):\n"
+        "    subprocess.run([find_program(), 'init'], cwd=tmp_path)\n",
+    ),
+    "program-found-by-a-lookup-held-in-a-name": (
+        _NEW,
+        "import subprocess\n\nimport ucg_git as helper\n\nGIT = helper.git_path()\n\n\ndef test_sample(tmp_path):\n"
+        "    subprocess.run([GIT, 'init'], cwd=tmp_path)\n",
+    ),
     "program-named-by-a-keyword": (
         _NEW,
         "import subprocess\n\n\ndef test_sample(tmp_path):\n    subprocess.run(['status'], executable='/usr/bin/git', cwd=tmp_path)\n",
@@ -285,6 +313,8 @@ def _git_param(case: str, seeded: bool):
             for case in (
                 "through-the-helper",
                 "through-the-entry-point",
+                "through-the-entry-point-under-another-name",
+                "folder-of-the-helpers-git-on-a-path",
                 "argv-held-as-data",
                 "git-code-in-a-string",
                 "file-in-the-exception-set",
@@ -317,6 +347,9 @@ def _git_param(case: str, seeded: bool):
                 "argv-named-by-keyword",
                 "argv-copied-into-a-list",
                 "argv-split-by-shlex",
+                "program-found-by-the-helpers-lookup",
+                "program-found-by-the-entry-points-lookup-under-another-name",
+                "program-found-by-a-lookup-held-in-a-name",
                 "program-named-by-a-keyword",
                 "test-file-under-the-node-test-folder",
                 "a-name-beside-the-module-that-runs-on-native-windows",
@@ -353,6 +386,13 @@ _LOAD = (
     "    module = importlib.util.module_from_spec(spec)\n    spec.loader.exec_module(module)\n    return module\n\n\n"
 )
 
+# A loader that takes a script's path, as the suite's own tests load a script from a path constant.
+_LOAD_FROM_PATH = (
+    "import importlib.util\nfrom pathlib import Path\n\nSCRIPTS = Path(__file__).resolve().parents[1]\n\n\n"
+    "def _load(path, name):\n    spec = importlib.util.spec_from_file_location(name, path)\n"
+    "    module = importlib.util.module_from_spec(spec)\n    spec.loader.exec_module(module)\n    return module\n\n\n"
+)
+
 _GATE_CASES = {
     # Not reported.
     "mutated-copy-run-as-its-own-process": (
@@ -383,6 +423,11 @@ _GATE_CASES = {
         "test_sample_reader.py",
         _LOAD + "owed = _load('operator_owed')\n\n\ndef test_sample(tmp_path):\n"
         "    assert owed.read_matrix(tmp_path, '61-1-sample-story', []) is None\n",
+    ),
+    "another-script-loaded-from-a-path-constant-under-another-name": (
+        "test_sample_other.py",
+        _LOAD_FROM_PATH + "SCRIPT = SCRIPTS / 'drive_epic.py'\nunder_test = _load(SCRIPT, 'under_test')\n\n\n"
+        "def test_sample(monkeypatch):\n    monkeypatch.setattr(under_test, 'evaluate', lambda *a: {})\n",
     ),
     "a-test-the-record-lists": (
         "test_operator_owed.py",
@@ -446,6 +491,21 @@ _GATE_CASES = {
         _LOAD + "owed = _load('operator_owed')\n\n\nclass TestSample:\n    def test_sample_new(self, monkeypatch):\n"
         "        monkeypatch.setattr(owed, 'read_matrix', lambda *a: None)\n",
     ),
+    "gate-loaded-from-a-path-constant-under-another-name": (
+        "test_sample_new.py",
+        _LOAD_FROM_PATH + "SCRIPT = SCRIPTS / 'gate_eval.py'\nge = _load(SCRIPT, 'under_test')\n\n\n"
+        "def test_sample_new(monkeypatch):\n    monkeypatch.setattr(ge, 'evaluate', lambda *a: {})\n",
+    ),
+    "gate-function-assigned-on-a-module-loaded-from-a-path-constant": (
+        "test_sample_new.py",
+        _LOAD_FROM_PATH + "SCRIPT = SCRIPTS / 'gate_eval.py'\nge = _load(SCRIPT, 'under_test')\n\n\n"
+        "def test_sample_new():\n    ge.evaluate = lambda *a: {}\n",
+    ),
+    "matrix-reader-loaded-from-a-path-constant-two-names-away": (
+        "test_sample_new.py",
+        _LOAD_FROM_PATH + "OWED = 'operator_owed.py'\nSCRIPT = SCRIPTS / OWED\nloaded = _load(SCRIPT, 'under_test')\n\n\n"
+        "def test_sample_new(monkeypatch):\n    module = loaded\n    monkeypatch.setattr(module, 'read_matrix', lambda *a: None)\n",
+    ),
     "listed-test-name-in-another-file": (
         "test_sample_new.py",
         _LOAD + "owed_mod = _load('operator_owed')\n\n\n"
@@ -473,6 +533,7 @@ def _gate_param(case: str, seeded: bool):
                 "same-name-on-another-module",
                 "module-whose-name-holds-the-gate-name",
                 "matrix-reader-read-not-replaced",
+                "another-script-loaded-from-a-path-constant-under-another-name",
                 "a-test-the-record-lists",
             )
         ),
@@ -491,6 +552,9 @@ def _gate_param(case: str, seeded: bool):
                 "gate-function-deleted",
                 "matrix-reader-replaced-at-module-level",
                 "matrix-reader-replaced-in-a-test-class",
+                "gate-loaded-from-a-path-constant-under-another-name",
+                "gate-function-assigned-on-a-module-loaded-from-a-path-constant",
+                "matrix-reader-loaded-from-a-path-constant-two-names-away",
                 "listed-test-name-in-another-file",
             )
         ),

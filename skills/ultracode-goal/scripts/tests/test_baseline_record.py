@@ -17,7 +17,10 @@ stage wording, and the exception sets of the suite's three lints.
 The changed-tests list holds one entry per change made to a file the record
 holds. The comparison reads the record through the script's reader and passes
 only when every such file and test function is as the record holds it, or as
-the latest entry naming it records.
+the latest entry naming it records, and every entry records the hash its kind
+of change calls for: the text outside the test functions for one that says
+`helpers changed`, `extended` or `reviewed list extended`, the file's own for
+one on a file with no test function that does not say `removed`.
 
 Every repository here is a real one the shared helper `tests/ucg_git.py` makes
 in a temporary folder, with no global or system git configuration; the release,
@@ -754,6 +757,46 @@ def _case_test_file_no_longer_parses(repo: Path) -> list[dict]:
     return []
 
 
+_ONE_AGAIN = _TEST_ONE.replace("assert value in _helper()", "assert value in _helper() and value")
+
+
+def _case_two_entries_naming_two_functions(repo: Path) -> list[dict]:
+    # Each function stands at the value of the latest entry naming it, not of the file's latest entry.
+    _write(repo, _sample_path("test_sample.py"), _sample_module(one=_ONE_AGAIN, two=_TWO_AGAIN))
+    return [
+        _entry(_sample_path("test_sample.py"), ["changed"], test_functions={"test_two": _sha(_TWO_AGAIN)}),
+        _entry(_sample_path("test_sample.py"), ["changed"], test_functions={"test_one": _sha(_ONE_AGAIN)}),
+    ]
+
+
+def _case_helpers_entry_then_a_function_only_entry(repo: Path) -> list[dict]:
+    # The outside text stands at the latest entry that records one, though a later entry records none.
+    _write(repo, _sample_path("test_sample.py"), _sample_module(table=_TABLE_CHANGED, two=_TWO_AGAIN))
+    return [
+        _helpers_entry(_TABLE_CHANGED),
+        _entry(_sample_path("test_sample.py"), ["changed"], test_functions={"test_two": _sha(_TWO_AGAIN)}),
+    ]
+
+
+def _case_table_changed_no_entry_at_all(repo: Path) -> list[dict]:
+    _write(repo, _sample_path("test_sample.py"), _sample_module(table=_TABLE_CHANGED))
+    return []
+
+
+def _outside_entry_without_it(done: list[str]):
+    def case(repo: Path) -> list[dict]:
+        _write(repo, _sample_path("test_sample.py"), _sample_module(table=_TABLE_CHANGED))
+        # The outside text is the record's again by the entry after it, so only the missing value is wrong.
+        return [_entry(_sample_path("test_sample.py"), done), _helpers_entry(_TABLE_CHANGED)]
+
+    return case
+
+
+def _case_fixture_entry_with_no_sha256(repo: Path) -> list[dict]:
+    _write(repo, _sample_path("fixtures/sample.md"), _FIXTURE_ONCE)
+    return [_fixture_entry(["regenerated"]), _fixture_entry(["regenerated"], _FIXTURE_ONCE)]
+
+
 def _case_entry_says_nothing_done(repo: Path) -> list[dict]:
     _write(repo, _sample_path("test_sample.py"), _sample_module(two=_TWO_AGAIN))
     return [_entry(_sample_path("test_sample.py"), [], test_functions={"test_two": _sha(_TWO_AGAIN)})]
@@ -777,9 +820,21 @@ def _case_entry_done_value_outside_the_list(repo: Path) -> list[dict]:
         pytest.param(_case_test_file_removed_with_entry, None, id="test-file-removed-with-its-entry"),
         pytest.param(_case_back_at_the_record_after_entries, None, id="values-back-at-the-record-after-their-entries"),
         pytest.param(_case_entry_path_holds_a_key_shape, None, id="entry-path-holds-a-story-key-shape"),
+        pytest.param(_case_two_entries_naming_two_functions, None, id="two-entries-for-one-file-naming-two-functions"),
+        pytest.param(_case_helpers_entry_then_a_function_only_entry, None, id="helpers-entry-then-an-entry-naming-a-function-only"),
         pytest.param(_case_function_changed_no_entry, "test_two", id="seeded-function-changed-with-no-entry"),
         pytest.param(_case_function_changed_again, "test_two", id="seeded-listed-function-changed-again"),
         pytest.param(_case_table_changed_no_helpers_entry, "outside its test functions", id="seeded-module-table-changed-with-no-helpers-entry"),
+        pytest.param(_case_table_changed_no_entry_at_all, "outside its test functions", id="seeded-module-table-changed-with-no-entry-at-all"),
+        *(
+            pytest.param(
+                _outside_entry_without_it([done]),
+                f"says {done} and records no sha256 of the text outside",
+                id=f"seeded-entry-saying-{done.replace(' ', '-')}-with-no-outside",
+            )
+            for done in ("helpers changed", "extended", "reviewed list extended")
+        ),
+        pytest.param(_case_fixture_entry_with_no_sha256, "records no sha256 of the file", id="seeded-fixture-entry-with-no-sha256"),
         pytest.param(_case_fixture_changed_no_entry, "fixtures/sample.md", id="seeded-fixture-changed-with-no-entry"),
         pytest.param(_case_entry_names_absent_file, "test_absent.py", id="seeded-entry-names-a-file-the-record-lacks"),
         pytest.param(_case_entry_names_absent_function, "test_absent", id="seeded-entry-names-a-function-the-record-lacks"),

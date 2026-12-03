@@ -17,7 +17,9 @@ module and hook reaches git through one of the two.
 
 The module, the resolver and the scripts are loaded inside each test's body,
 never at import time. The two source scans (no git subprocess outside the
-entry point, every call site a read) and the parity check stand in this file;
+entry point, every call site a read) and the parity check stand in this file.
+The first counts the entry point's own lookup, `git_path()`, as git, and both
+read a name a file imports under another name as the name it stands for;
 each case whose id starts with `seeded` runs one of them on a copy of the
 kernel built at test time with one violation in it, and the check must report
 it.
@@ -609,6 +611,8 @@ _STARTERS = {
 _ARGV_KEYWORDS = frozenset({"args", "executable"})
 # Calls whose value is their first argument, as far as the program goes.
 _PASS_THROUGH = frozenset({"which", "list", "tuple", "split"})
+# The entry point's own lookup of git, under whatever name a file imports it: its value is git.
+_GIT_LOOKUP = "git_path"
 
 
 def _kernel_files(root: Path) -> list[Path]:
@@ -640,6 +644,7 @@ class _Scope:
             self.params += [arg.arg for arg in (args.vararg, args.kwarg) if arg is not None]
         self.bindings: dict[str, list[tuple[str, ast.expr]]] = {}
         self.calls: list[ast.Call] = []
+        self.imports: _Imports | None = None
 
     def note(self, node: ast.AST) -> None:
         """Keep a call, and the name an assignment or a loop binds."""
@@ -672,6 +677,9 @@ def _scopes(tree: ast.Module, rel: str) -> list[_Scope]:
             stack.extend(ast.iter_child_nodes(child))
 
     visit(tree, None)
+    imports = _Imports(tree)
+    for scope in found:
+        scope.imports = imports
     return found
 
 
@@ -732,6 +740,9 @@ def _is_git(expr: ast.AST | None, scope: _Scope, seen: frozenset = frozenset()) 
         return _is_git(expr.left, scope, seen)
     if isinstance(expr, ast.IfExp):
         return _is_git(expr.body, scope, seen) or _is_git(expr.orelse, scope, seen)
+    if isinstance(expr, ast.Call) and _own_name(expr, scope) == _GIT_LOOKUP:
+        # `git_path()` of lib/git_call.py or of a hook's copy, under any name.
+        return True
     if isinstance(expr, ast.Call) and _callee(expr) in _PASS_THROUGH:
         # `which("git")`, `list(argv)`, `shlex.split(line)` and `line.split()`.
         candidates = [*expr.args[:1], getattr(expr.func, "value", None)]
@@ -776,6 +787,15 @@ def _callee(call: ast.Call) -> str | None:
     if isinstance(func, ast.Attribute):
         return func.attr
     return None
+
+
+def _own_name(call: ast.Call, scope: _Scope) -> str | None:
+    """The name of the function a call makes, as the module that defines it names it: an
+    imported name the file binds under another name resolves to its own."""
+    func = call.func
+    if isinstance(func, ast.Name) and scope.imports is not None and func.id in scope.imports.names:
+        return scope.imports.names[func.id][1]
+    return _callee(call)
 
 
 def _argument(call: ast.Call, runner: _Scope, param: str) -> ast.expr | None:
@@ -1102,6 +1122,33 @@ _SEEDED_SUBPROCESSES = {
         "def _seeded_probe(cwd):\n"
         '    return subprocess.run(["git", "status"], cwd=cwd, capture_output=True)\n',
     ),
+    "program-found-by-the-entry-points-own-lookup": (
+        "drive_epic.py",
+        "from lib.git_call import git_path\n"
+        "\n\n"
+        "def _seeded_head(repo):\n"
+        '    return subprocess.run([git_path(), "-C", str(repo), "rev-parse", "HEAD"], capture_output=True)\n',
+    ),
+    "program-found-by-the-entry-points-lookup-under-another-name": (
+        "gate_trail.py",
+        "from lib.git_call import git_path as _seeded_program\n"
+        "\n\n"
+        "def _seeded_status(repo):\n"
+        '    return subprocess.run([_seeded_program(), "status"], cwd=repo)\n',
+    ),
+    "program-found-by-the-lookup-of-the-entry-point-module": (
+        "claim_check.py",
+        "from lib import git_call as _seeded_entry\n"
+        "\n\n"
+        "def _seeded_status(repo):\n"
+        "    program = _seeded_entry.git_path()\n"
+        '    return subprocess.run([program, "status"], cwd=repo)\n',
+    ),
+    "program-found-by-a-hooks-own-lookup-outside-its-copy": (
+        "hooks/guard_pretooluse.py",
+        "def _seeded_probe(cwd):\n"
+        '    return subprocess.run([git_path(), "status"], cwd=cwd, capture_output=True)\n',
+    ),
 }
 
 # Code the scan must not report, each added at the end of a copy of one file.
@@ -1174,7 +1221,7 @@ def _site_problems(root: Path, write_sites: frozenset[tuple[str, str]]) -> list[
         rel = path.relative_to(root).as_posix()
         for scope in _scopes(ast.parse(path.read_text(encoding="utf-8")), rel):
             for call in scope.calls:
-                if _callee(call) != "git_call":
+                if _own_name(call, scope) != "git_call":
                     continue
                 counts[rel] += 1
                 # `write` by keyword, or as the third argument.
@@ -1220,6 +1267,28 @@ _SITE_CASES = [
         id="seeded-site-passing-write-true-as-its-third-argument",
     ),
     pytest.param("link_worktree_deps.py", ("git_call(", "_other_call("), _WRITE_SITES, True, id="seeded-moved-script-with-no-site"),
+    pytest.param(
+        "claim_check.py",
+        (
+            "proc = git_call(argv, cwd=cwd, write=False, timeout=60)",
+            "from lib.git_call import git_call as _sample_run_git\n"
+            "        proc = _sample_run_git(argv, cwd=cwd, write=False, timeout=60)",
+        ),
+        _WRITE_SITES,
+        False,
+        id="site-under-another-name-passing-write-false",
+    ),
+    pytest.param(
+        "claim_check.py",
+        (
+            "proc = git_call(argv, cwd=cwd, write=False, timeout=60)",
+            "from lib.git_call import git_call as _seeded_run_git\n"
+            "        proc = _seeded_run_git(argv, cwd=cwd, write=True, timeout=60)",
+        ),
+        _WRITE_SITES,
+        True,
+        id="seeded-site-under-another-name-passing-write-true",
+    ),
 ]
 
 
