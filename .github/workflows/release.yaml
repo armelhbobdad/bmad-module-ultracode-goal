@@ -11,9 +11,9 @@ name: Release
 #
 # 1. The release gate (`node tools/changes.js gate`) refuses a version_bump
 #    that the change fragments in changes/ and the covered surfaces
-#    (tools/covered-surfaces.js) do not allow, before the tests run and before
-#    anything is committed. A stable bump (patch, minor, major) is refused
-#    from any ref but main.
+#    (tools/covered-surfaces.js) do not allow. It runs after the five Python
+#    jobs, before `npm test` and before anything is committed. A stable bump
+#    (patch, minor, major) is refused from any ref but main.
 # 2. After the tests, a dispatch from main compares the required checks of
 #    the main-protection ruleset with the jobs of quality.yaml
 #    (tools/check-required-checks.js) and stops when they differ. Then the
@@ -362,8 +362,8 @@ jobs:
         run: node tools/release-state.js guard --bump "$VERSION_BUMP"
 
       # Refuses a version_bump the change fragments (changes/*.yaml) and the
-      # covered surfaces do not allow, before the tests run and before
-      # anything is committed: a bump below the minimum (semver.diff from the
+      # covered surfaces do not allow, after the five Python jobs, before
+      # `npm test` and before anything is committed: a bump below the minimum (semver.diff from the
       # last stable tag to the version the Bump version step will produce) or
       # below the current version, a removed covered item that no breaking
       # fragment names, a major with no breaking fragment, a stable release
