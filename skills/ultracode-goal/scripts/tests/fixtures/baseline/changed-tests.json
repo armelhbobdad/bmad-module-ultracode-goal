@@ -350,6 +350,15 @@
       ],
       "sha256": "ea75030ededdc92e0db097f8d461b9ba2f3a3a639b97410e0cba3fed104f3545",
       "words": "a kept-out row for the stage-prose budget's data files, which tests alone read and which now sit under scripts/tests/, a case that the installer copies none of them, and a case that runs the row on a packed list holding the sets file under assets/"
+    },
+    {
+      "file": "test/test-cli-integration.js",
+      "done": [
+        "changed",
+        "extended"
+      ],
+      "sha256": "faa2d36871c70be3471c1b941fe9bc8c58e0ad7b3790c568f4d8f4faada69087",
+      "words": "a new section starts status and uninstall through the launcher with the platform set to win32, in an empty folder, over an 8.x install whose module copy is out of sync and over a module folder with no manifest, and asserts each names the ways out of the kernel scripts' refusal word for word and tells the user to run neither install nor update, with the same runs on linux as controls and four seeded mutants; the platform scan lets the status and uninstall commands load the refusal's module, with a seeded case that a platform test in the uninstall command is still reported"
     }
   ]
 }

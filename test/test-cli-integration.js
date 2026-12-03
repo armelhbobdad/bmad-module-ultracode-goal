@@ -2175,7 +2175,8 @@ async function testReinstallAntiZombie() {
 // refuse in the command itself, before the first prompt and before they read
 // or write anything in the project, and exit 1; `status`, `uninstall`,
 // `--version` and `--help` work, and the CLI starts no version check, so it
-// prints no update notice. Each case starts the CLI as a process of its own
+// prints no update notice. Where `status` or `uninstall` would tell the user
+// to run `install` or `update`, it names the refusal's ways out instead. Each case starts the CLI as a process of its own
 // through test/fixtures/native-windows/launch-cli-as.js, which defines
 // process.platform before it loads the CLI and serves the registry's answer
 // for the version check, so no case reaches the real npm registry. A case
@@ -2617,6 +2618,128 @@ async function testNativeWindowsOthersWork() {
   console.log('');
 }
 
+const HINTS = 'status and uninstall on native Windows name the ways out where they would name install or update';
+
+/** The sentence of the kernel scripts' refusal (`kernel`) that names the ways out, or null. */
+function waysOutSentence(kernel) {
+  const match = kernel === null ? null : /Ways out: [\s\S]*?\.(?= To say )/.exec(kernel);
+  return match ? oneLine(match[0]) : null;
+}
+
+/**
+ * The runs whose output, elsewhere, tells the user to run `install` or
+ * `update` (`hint`), each with the project folder it runs in.
+ */
+const HINT_CASES = {
+  'status in an empty folder': { args: ['status'], folder: async () => {}, hint: 'install' },
+  'status over an 8.x install whose module copy is out of sync': { args: ['status'], folder: writeInstall8x, hint: 'update' },
+  'uninstall over a module folder with no manifest': {
+    args: ['uninstall'],
+    folder: async (dir) => fs.ensureDir(path.join(dir, '_bmad', 'ucg')),
+    hint: 'install',
+  },
+};
+
+/**
+ * What is wrong with a run of a case of HINT_CASES on native Windows: an exit
+ * status other than 0, output that does not hold the kernel scripts' ways out
+ * (`waysOut`) word for word, or output that tells the user to run `install`
+ * or `update`, the two commands that refuse there.
+ */
+function hintProblems(label, run, pkg, waysOut) {
+  const problems = [];
+  const text = oneLine(`${run.stdout} ${run.stderr}`);
+  if (run.status !== 0) problems.push(`${label} exits ${run.status}, not 0`);
+  if (waysOut === null) problems.push('lib/native_windows.py holds no ways out this test can read');
+  else if (!text.includes(waysOut)) problems.push(`${label} does not name the ways out of the kernel scripts' refusal, word for word`);
+  for (const command of ['install', 'update']) {
+    if (text.includes(`npx ${pkg.name} ${command}`)) problems.push(`${label} tells the user to run ${command}, which refuses there`);
+  }
+  return problems;
+}
+
+/** Start a case of HINT_CASES in a new project folder of its kind; the run. */
+async function hintRun({ args, folder }, { cli = REAL_CLI, platform = 'win32' } = {}) {
+  const dir = await freshDir('nw-hints');
+  try {
+    await folder(dir);
+    return await startCliAs(platform, args, dir, cli);
+  } finally {
+    await fs.remove(dir);
+  }
+}
+
+/** Each seeded case: the case it runs, the file of a copy of tools/cli/ it changes, how, and the line it expects. */
+const HINT_SEEDS = {
+  'status naming install on native Windows': {
+    case: 'status in an empty folder',
+    file: 'commands/status.js',
+    change: (source) => source.replaceAll('nativeWindows.isNativeWindows()', 'false'),
+    expected: 'status in an empty folder tells the user to run install',
+  },
+  'status naming update on native Windows': {
+    case: 'status over an 8.x install whose module copy is out of sync',
+    file: 'commands/status.js',
+    change: (source) => source.replaceAll('nativeWindows.isNativeWindows()', 'false'),
+    expected: 'status over an 8.x install whose module copy is out of sync tells the user to run update',
+  },
+  'uninstall naming install on native Windows': {
+    case: 'uninstall over a module folder with no manifest',
+    file: 'commands/uninstall.js',
+    change: (source) => source.replace('ucgExists && nativeWindows.isNativeWindows()', 'ucgExists && false'),
+    expected: 'uninstall over a module folder with no manifest tells the user to run install',
+  },
+  'the ways out worded apart from the kernel scripts': {
+    case: 'status in an empty folder',
+    file: 'native-windows.js',
+    change: (source) => source.replace('stay on the last 8.x release', 'stay on 8.x'),
+    expected: "status in an empty folder does not name the ways out of the kernel scripts' refusal",
+  },
+};
+
+async function testNativeWindowsHints() {
+  console.log(`${colors.yellow}Test Suite: native Windows, the hints of status and uninstall${colors.reset}\n`);
+  const pkg = await fs.readJson(path.join(REPO_ROOT, 'package.json'));
+  const kernelFile = path.join(REPO_ROOT, 'skills', 'ultracode-goal', 'scripts', 'lib', 'native_windows.py');
+  const waysOut = waysOutSentence(kernelRefusal((await fs.readFile(kernelFile, 'utf8')).replaceAll('\r\n', '\n')));
+  const all = [];
+  for (const [label, kase] of Object.entries(HINT_CASES)) {
+    const run = await hintRun(kase);
+    const problems = hintProblems(label, run, pkg, waysOut);
+    all.push(...problems);
+    assert(
+      problems.length === 0,
+      `${HINTS} [${label}]`,
+      `${problems.join('; ')} output=${oneLine(`${run.stdout} ${run.stderr}`).slice(0, 400)}`,
+    );
+    // The control: on Linux the same run names the command, so the case reaches the hint the ways out replace.
+    const control = await hintRun(kase, { platform: 'linux' });
+    const named = oneLine(`${control.stdout} ${control.stderr}`).includes(`npx ${pkg.name} ${kase.hint}`);
+    if (!named) all.push(`${label} on linux names no ${kase.hint}`);
+    assert(
+      named,
+      `${HINTS} [${label} on linux, the control: it names ${kase.hint}]`,
+      oneLine(`${control.stdout} ${control.stderr}`).slice(0, 400),
+    );
+  }
+  assert(all.length === 0, HINTS, all.join('; '));
+  for (const [what, seed] of Object.entries(HINT_SEEDS)) {
+    const copy = await copyCli();
+    try {
+      const seeded = await mutateCopy(copy.root, seed.file, seed.change);
+      const problems = hintProblems(seed.case, await hintRun(HINT_CASES[seed.case], { cli: copy.cli }), pkg, waysOut);
+      assert(
+        seeded && problems.some((problem) => problem.startsWith(seed.expected)),
+        `${HINTS}, seeded: ${what}`,
+        `seeded: ${seeded}; reported: ${problems.join('; ') || 'nothing'}`,
+      );
+    } finally {
+      await removeCliCopy(copy);
+    }
+  }
+  console.log('');
+}
+
 // The files that may hold the platform test of the installer's refusal.
 const PLATFORM_TEST_FILES = new Set([
   'tools/cli/native-windows.js',
@@ -2624,6 +2747,9 @@ const PLATFORM_TEST_FILES = new Set([
   'tools/cli/commands/install.js',
   'tools/cli/commands/update.js',
 ]);
+
+// The files that may also load the refusal's module, to word their hints by it, and read no platform themselves.
+const REFUSAL_WORDS_FILES = new Set(['tools/cli/commands/status.js', 'tools/cli/commands/uninstall.js']);
 
 /** Every JavaScript file of the installer under `root` (tools/cli/ and the npx entry), with forward slashes. */
 function installerSources(root) {
@@ -2647,16 +2773,19 @@ const PLATFORM_ENV_KEY = /platform|windows|win32|wsl|msystem|ostype|^os$/i;
  * Each way a file of the installer can read the platform, with what it finds
  * in `code`: `allowed` tells whether the file is one that may hold the
  * platform test, the only files that may read process.platform or load the
- * refusal's module. A platform's value, in any file, must be compared there
- * with process.platform itself.
+ * refusal's module; a file of REFUSAL_WORDS_FILES (`file`) may load the module
+ * too. A platform's value, in any file, must be compared there with
+ * process.platform itself.
  */
 const PLATFORM_READ_RULES = [
   (code, allowed) =>
     !allowed && /\bprocess\s*(?:\?\.\s*|\.\s*)platform\b|\bprocess\s*(?:\?\.\s*)?\[\s*['"`]platform['"`]\s*\]/.test(code)
       ? ['reads process.platform']
       : [],
-  (code, allowed) =>
-    !allowed && /require\(\s*['"`][^'"`]*native-windows(?:\.js)?['"`]\s*\)/.test(code) ? ["loads the refusal's module"] : [],
+  (code, allowed, file) =>
+    !allowed && !REFUSAL_WORDS_FILES.has(file) && /require\(\s*['"`][^'"`]*native-windows(?:\.js)?['"`]\s*\)/.test(code)
+      ? ["loads the refusal's module"]
+      : [],
   (code) =>
     /(?:[=:(,]|\breturn)\s*(?:(?:globalThis|global)\s*\.\s*)?process\s*(?=[;,)}\]\n]|$)|require\(\s*['"`](?:node:)?process['"`]\s*\)|\[\s*['"`]process['"`]\s*\]/m.test(
       code,
@@ -2701,7 +2830,7 @@ function platformRefusalProblems(root) {
   for (const file of installerSources(root)) {
     const code = fs.readFileSync(path.join(root, ...file.split('/')), 'utf8');
     for (const rule of PLATFORM_READ_RULES) {
-      for (const finding of rule(code, PLATFORM_TEST_FILES.has(file))) problems.push(`${file} ${finding}`);
+      for (const finding of rule(code, PLATFORM_TEST_FILES.has(file), file)) problems.push(`${file} ${finding}`);
     }
   }
   return problems;
@@ -2759,6 +2888,11 @@ const NO_LIBRARY_REFUSAL_SEEDS = {
     file: 'commands/status.js',
     change: (source) => `if (process.platform === 'win32') process.exit(1);\n${source}`,
     expected: 'tools/cli/commands/status.js reads process.platform',
+  },
+  'a platform test in the uninstall command, which may load the refusal': {
+    file: 'commands/uninstall.js',
+    change: (source) => `if (process.platform === 'win32') process.exit(1);\n${source}`,
+    expected: 'tools/cli/commands/uninstall.js reads process.platform',
   },
   'the platform read by its key in the status command': {
     file: 'commands/status.js',
@@ -2902,6 +3036,7 @@ async function runTests() {
   await testNativeWindowsTwin();
   await testNativeWindowsWaysOut();
   await testNativeWindowsOthersWork();
+  await testNativeWindowsHints();
   await testInstallerLibraryHoldsNoPlatformRefusal();
 
   console.log(`${colors.cyan}========================================`);
