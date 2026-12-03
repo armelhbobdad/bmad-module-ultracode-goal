@@ -119,9 +119,7 @@ module.exports = {
         const ucgExists = await fs.pathExists(path.join(projectDir, '_bmad/ucg'));
         if (ucgExists && nativeWindows.isNativeWindows()) {
           // On native Windows `install` refuses, so no reinstall writes the manifest: name the ways out.
-          log.warn(
-            `No manifest found, and on native Windows no reinstall can write one.\n${nativeWindows.NOT_YET}\n${nativeWindows.WAYS_OUT}`,
-          );
+          log.warn(`No manifest found.\n${nativeWindows.NOT_YET}\n${nativeWindows.WAYS_OUT}`);
         } else if (ucgExists) {
           log.warn(
             'No manifest found. Reinstall first to generate one,\nthen run uninstall again for clean removal.\nRun: npx bmad-module-ultracode-goal install',
