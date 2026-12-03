@@ -478,6 +478,9 @@ def _is_library_import(statement: ast.stmt) -> bool:
 
 
 def _is_path_line(statement: ast.stmt) -> bool:
+    """A call that puts a folder on sys.path, or an `if` with no `else` whose one statement is one."""
+    if isinstance(statement, ast.If):
+        return not statement.orelse and len(statement.body) == 1 and _is_path_line(statement.body[0])
     return (
         isinstance(statement, ast.Expr)
         and isinstance(statement.value, ast.Call)
@@ -635,8 +638,14 @@ _ORDER_SEEDS = {
     ),
     "seeded-a-script-path-line-reaching-os": (
         "gate_eval.py",
-        "sys.path.append(__file__",
-        'sys.path.append(sys.modules["os"].path.dirname(__file__) or __file__',
+        "sys.path.insert(0, __file__",
+        'sys.path.insert(0, sys.modules["os"].path.dirname(__file__) or __file__',
+        "reads sys.modules",
+    ),
+    "seeded-a-script-path-test-reaching-os": (
+        "gate_eval.py",
+        "if sys.path[:1] != [__file__",
+        'if sys.path[:1] != [sys.modules["os"].getcwd()] and [__file__',
         "reads sys.modules",
     ),
     "seeded-a-script-with-its-call-removed": (

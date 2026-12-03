@@ -325,6 +325,22 @@
       ],
       "sha256": "a129d05d1244b790c32a8d6f5a5f955b36e7c69a68f3ffdbeb36a3dea1ecfe62",
       "words": "a new section starts the installer's CLI through test/fixtures/native-windows/launch-cli-as.js with the platform set to win32 and the registry's answer served: install and update refuse before any prompt and change nothing, in an empty folder and in one holding an 8.x install; a twin takes the refusal out of a copy of the CLI and reaches the first prompt; the refusal holds the kernel scripts' words and the 8.x install command; status, uninstall, --version and --help work and start no version check; and a scan finds no platform test outside the refusal's files. Each check has seeded cases, run on a copy in a temporary folder"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "0116e95758a1e94340d25313a288741a508ad6d0e3a761f65ea4ef21f8081eb9",
+      "words": "the fixture that loads the shared memory module from its file puts the scripts folder first on sys.path for the test, since the module imports lib/, so the file runs on its own"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/fixtures/ucg_status/status_render_writes.py.txt",
+      "done": [
+        "regenerated"
+      ],
+      "sha256": "b8b5934e31b73547c3f8facdf5a3c585655bb17e845a99e6628b7e1dd1aa69da",
+      "words": "the copy of the status renderer with one write in it, regenerated for the renderer's path line, which puts its own folder first on sys.path"
     }
   ]
 }

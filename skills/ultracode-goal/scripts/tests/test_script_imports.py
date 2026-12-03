@@ -25,6 +25,17 @@ of the file; an import of `lib/` is not one.
   with nothing on stdout or stderr instead. The interpreter is
   the one that runs the tests; a start is reported by the error line its
   traceback ends with, or as one that prints no usage.
+- `test_documented_start_beside_a_project_lib_package`: each top-level
+  script but the install-time ones starts the way the stage text starts it,
+  `uv run <script> --help`, from a project folder holding a plain `lib`
+  package of its own that is on `PYTHONPATH`, and prints its usage (a module
+  that is no command exits 0 with nothing on stdout); no file of the
+  project's `lib` runs. The kernel's `lib/` is a regular package, so the
+  scripts' own folder, first on `sys.path`, wins over any `lib` after it.
+- `test_headless_envelope_loads_in_a_project_with_a_lib_package`: a process
+  started in such a project folder loads `headless_envelope.py` by file path,
+  and imports it with the scripts folder put first or last on `sys.path`,
+  and no file of the project's `lib` runs.
 - `test_no_project_tree_code`: no top-level script, `lib/` module or hook
   imports a module that is neither the kernel's nor the standard library's,
   puts anything but its own folder (`Path(__file__).resolve().parent`, as is,
@@ -60,6 +71,7 @@ from __future__ import annotations
 
 import ast
 import functools
+import os
 import re
 import shlex
 import shutil
@@ -218,8 +230,8 @@ def _importing_scripts(root: Path) -> list[str]:
     return [path.name for path in sorted(root.glob("*.py")) if any(name in kernel for _, name in _imports(_tree(path)))]
 
 
-# A line that puts a folder on sys.path.
-_PATH_LINE = re.compile(r"^\s*sys\.path\.(?:insert|append)\(")
+# A line that puts a folder on sys.path, or the test of an `if` that does.
+_PATH_LINE = re.compile(r"^\s*(?:sys\.path\.(?:insert|append)\(|if sys\.path\[:1\] != )")
 # The line a traceback ends with: the error that stopped the start.
 _ERROR_LINE = re.compile(r"^\w+Error: .*$", re.MULTILINE)
 
@@ -283,6 +295,117 @@ def test_isolated_start_finds_siblings(script, tmp_path):
     path.write_text(change(path.read_text(encoding="utf-8")), encoding="utf-8")
     problem = _isolated_start_problem(path, tmp_path)
     assert problem is not None and problem.startswith(expected), problem
+
+
+# ---------------------------------------------------------------------------
+# A `lib` package of the project's never stands in for the kernel's
+# ---------------------------------------------------------------------------
+
+# What the project's own `lib` package prints when any of it runs.
+_PROJECT_MARK = "the project's lib package ran"
+
+
+def _project_with_lib(folder: Path) -> Path:
+    """A working folder holding a plain `lib` package of its own, which says so on stderr when it runs."""
+    package = folder / "lib"
+    package.mkdir(parents=True)
+    say = f"import sys\n\nprint({_PROJECT_MARK!r}, file=sys.stderr)\n"
+    (package / "__init__.py").write_text(say, encoding="utf-8")
+    (package / "native_windows.py").write_text(say + "\n\ndef refuse(code):\n    return None\n", encoding="utf-8")
+    return folder
+
+
+def _kernel_scripts() -> list[str]:
+    """The top-level scripts but the install-time ones, by file name."""
+    return [path.name for path in sorted(_SCRIPTS.glob("*.py")) if path.name not in _INSTALL_TIME]
+
+
+def _documented_start_problem(script: Path, project: Path) -> str | None:
+    """What goes wrong when the script starts as the stage text starts it, `uv run <script> --help`, from a project
+    whose `lib` package is on PYTHONPATH, or None. The interpreter is the one that runs the tests."""
+    environment = {**os.environ, "PYTHONPATH": str(project)}
+    environment.pop("VIRTUAL_ENV", None)
+    proc = subprocess.run(
+        ["uv", "run", "--python", sys.executable, str(script), "--help"],
+        cwd=project,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    if _PROJECT_MARK in proc.stdout + proc.stderr:
+        return "the project's lib package ran inside the kernel"
+    error = _ERROR_LINE.search(proc.stderr)
+    if error:
+        return error.group(0)
+    if script.name in _NO_USAGE:
+        return None if proc.returncode == 0 and not proc.stdout else f"exit {proc.returncode} from a module start: {proc.stdout[-500:]}"
+    if not proc.stdout.startswith("usage: "):
+        return f"exit {proc.returncode} with no usage output: {proc.stderr[-2000:]}"
+    return None
+
+
+@pytest.mark.skipif(shutil.which("uv") is None, reason="uv not on PATH")
+@pytest.mark.parametrize("script", _kernel_scripts())
+def test_documented_start_beside_a_project_lib_package(script, tmp_path):
+    assert _documented_start_problem(_SCRIPTS / script, _project_with_lib(tmp_path / "project")) is None
+
+
+def test_seeded_documented_start_with_a_namespace_lib(tmp_path):
+    """A copy of the scripts whose `lib` folder has no `__init__.py` must fail the same check."""
+    if shutil.which("uv") is None:
+        pytest.skip("uv not on PATH")
+    root = _copy_scripts(tmp_path)
+    (root / "lib" / "__init__.py").unlink()
+    problem = _documented_start_problem(root / "gate_eval.py", _project_with_lib(tmp_path / "project"))
+    assert problem is not None, "a namespace lib went unnoticed"
+
+
+# How a working folder loads headless_envelope.py in its own process: by file path,
+# or by import with the scripts folder put first or last on sys.path.
+_IN_PROCESS_LOADS = {
+    "by-file-path": (
+        "import importlib.util\n"
+        "spec = importlib.util.spec_from_file_location('headless_envelope', {script!r})\n"
+        "module = importlib.util.module_from_spec(spec)\n"
+        "spec.loader.exec_module(module)\n"
+    ),
+    "by-import-with-the-scripts-folder-first": "import sys\nsys.path.insert(0, {folder!r})\nimport headless_envelope as module\n",
+    "by-import-with-the-scripts-folder-last": "import sys\nsys.path.append({folder!r})\nimport headless_envelope as module\n",
+}
+
+
+def _in_process_load_problem(scripts: Path, project: Path, load: str) -> str | None:
+    """What goes wrong when a process started in the project folder loads headless_envelope.py, or None."""
+    code = _IN_PROCESS_LOADS[load].format(script=str(scripts / "headless_envelope.py"), folder=str(scripts))
+    code += "print('loaded', callable(module.build_headless_envelope))\n"
+    proc = subprocess.run(
+        [sys.executable, "-B", "-c", code],
+        cwd=project,
+        env={key: value for key, value in os.environ.items() if key != "PYTHONPATH"},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    if _PROJECT_MARK in proc.stdout + proc.stderr:
+        return "the project's lib package ran inside the kernel"
+    error = _ERROR_LINE.search(proc.stderr)
+    if error:
+        return error.group(0)
+    return None if proc.stdout.strip() == "loaded True" else f"exit {proc.returncode}: {proc.stdout[-500:]}{proc.stderr[-2000:]}"
+
+
+@pytest.mark.parametrize("load", [*_IN_PROCESS_LOADS, "seeded-a-namespace-lib-loaded-by-file-path"])
+def test_headless_envelope_loads_in_a_project_with_a_lib_package(load, tmp_path):
+    project = _project_with_lib(tmp_path / "project")
+    if load in _IN_PROCESS_LOADS:
+        assert _in_process_load_problem(_SCRIPTS, project, load) is None
+        return
+    root = _copy_scripts(tmp_path)
+    (root / "lib" / "__init__.py").unlink()
+    assert _in_process_load_problem(root, project, "by-file-path") is not None, "a namespace lib went unnoticed"
 
 
 # ---------------------------------------------------------------------------

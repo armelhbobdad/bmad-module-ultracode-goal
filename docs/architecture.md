@@ -76,6 +76,7 @@ skills/ultracode-goal/
 │   ├── merge_config.py            #   install-time config merge into shared _bmad
 │   ├── merge_customization.py     #   install-time UCG-awareness fragment merge
 │   ├── merge_help_csv.py          #   install-time help-CSV merge
+│   ├── lib/__init__.py            #   empty: makes lib/ a regular package, so the scripts' own lib/ wins over a lib of the project's
 │   ├── lib/git_call.py            #   the one entry point of every kernel git call: absolute git, no GIT_* variable, reads run no repository program
 │   ├── lib/ids.py                 #   the one home of the id formats: run, segment and RED ids
 │   ├── lib/mem_common.py          #   shared Cross-Session Recall primitives and the run store

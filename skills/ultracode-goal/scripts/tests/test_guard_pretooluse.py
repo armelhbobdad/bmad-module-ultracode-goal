@@ -5392,8 +5392,10 @@ def test_csr_guard_imports_only_the_standard_library() -> None:
 
 
 @pytest.fixture
-def mem_common():
-    """lib/mem_common.py imported in-process from its file, fresh per test."""
+def mem_common(monkeypatch):
+    """lib/mem_common.py imported in-process from its file, fresh per test. The scripts folder goes
+    first on sys.path for the test, as test_mem_common.py puts it, since the module imports lib/."""
+    monkeypatch.syspath_prepend(str(SCRIPTS))
     spec = importlib.util.spec_from_file_location("ucg_mem_common_under_test", _MEM_COMMON)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
