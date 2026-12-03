@@ -1,3 +1,3 @@
 {"answer":"accept","entry":"decision","schema":1,"segment":"seg-20260101T000000Z","story":"61-1-sample-story"}
-{"entry":"red-close","red":"pin-mismatch:_bmad-output/implementation-artifacts/61-1-sample-story.md:0123456789abcdef","run":"epic-61-20260101T000000Z","schema":1}
+{"entry":"red-close","red":"pin-mismatch:_bmad-output/implementation-artifacts/61-1-sample-story.md:0123456789ab","run":"epic-61-20260101T000000Z","schema":1}
 {"entry":"rounds-granted","rounds":2,"run":"epic-61-20260101T000000Z","schema":1,"story":"61-1-sample-story"}

@@ -19,16 +19,21 @@ every object carries ``schema``, an integer from 1.
   record.
 - A log is JSONL, one object per line, and only ever grows: ``append`` adds one
   line while it holds an exclusive ``fcntl.flock`` on a sibling lock file
-  (``<log>.lock``). A correction is a new line, never a rewrite.
+  (``<log>.lock``). A correction is a new line, never a rewrite. The
+  top-level key ``cut_line`` is the append's own: ``encode_line``, and so
+  ``append``, refuse a caller's record that holds it.
 - A whole entry is a line, ended by a line break, that parses as a JSON object
   carrying ``schema``. An append cut off part-way (a full disk, a process
   killed between the writes of its line) leaves its line cut off at the log's
   end. So ``append``, under the lock, reads the log's end first: when anything
-  follows the last whole entry, its closing write is a line break where none
-  ends the log and a cut-line entry naming those bytes, from the end of that
-  entry or the log's start, by offset, length and sha256; only then does it
-  write its own line. No line is glued to a cut-off one, and a closing write
-  cut off in turn is named, with the piece before it, by the next append.
+  follows the last whole entry, its closing write is, where no line break ends
+  the log, a ``#`` and a line break, then a cut-line entry naming those bytes
+  and the ``#`` and line break after them, from the end of that entry or the
+  log's start, by offset, length and sha256; only then does it write its own
+  line. No JSON object ends in ``#``, so however the closing write is cut, the
+  piece before it never reads as a whole entry. No line is glued to a cut-off
+  one, and a closing write cut off in turn is named, with the piece before it,
+  by the next append.
 - ``read_lines`` leaves out everything after the log's last whole entry, skips
   a run of lines a cut-line entry right after it names exactly, a whole entry
   among them included, each with a note on stderr naming the log and the
@@ -76,6 +81,9 @@ UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 _WRITE_PIECE = io.DEFAULT_BUFFER_SIZE
 # An append reads the log's end back from its last byte in blocks of this size.
 _TAIL_BLOCK = 1 << 16
+# What a closing write puts after cut-off bytes that no line break ends: no JSON
+# object ends in `#`, so the line it closes can never become a whole entry.
+_CUT_END = b"#\n"
 
 
 class RecordError(ValueError):
@@ -107,11 +115,18 @@ def encode_record(record: dict) -> bytes:
     return (text + "\n").encode("utf-8")
 
 
-def encode_line(record: dict) -> bytes:
-    """The bytes of one log line: one object, no line break inside, then LF."""
+def _encode_line(record: dict) -> bytes:
     _schema_of(record)
     text = json.dumps(record, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
     return (text + "\n").encode("utf-8")
+
+
+def encode_line(record: dict) -> bytes:
+    """The bytes of one log line: one object, no line break inside, then LF. A caller's record
+    holds no top-level ``cut_line`` key: only an append's own cut-line entry carries it."""
+    if isinstance(record, dict) and CUT_LINE_KEY in record:
+        raise RecordError(f"a record holds no top-level {CUT_LINE_KEY} key: only an append's own cut-line entry carries it")
+    return _encode_line(record)
 
 
 # ---------------------------------------------------------------------------
@@ -221,14 +236,14 @@ def _whole_end(handle: int, size: int) -> int:
 
 def _closing_write(handle: int) -> bytes:
     """What an append writes before its own line: nothing when no byte follows the log's last whole
-    entry; else a line break where none ends the log, then a cut-line entry naming those bytes."""
+    entry; else `#` and a line break where none ends the log, then a cut-line entry naming those bytes."""
     size = os.fstat(handle).st_size
     start = _whole_end(handle, size)
     if start == size:
         return b""
     run = os.pread(handle, size - start, start)
-    line_break = b"" if run.endswith(b"\n") else b"\n"
-    return line_break + encode_line(_cut_line_entry(run + line_break, start))
+    end = b"" if run.endswith(b"\n") else _CUT_END
+    return end + _encode_line(_cut_line_entry(run + end, start))
 
 
 def _write_all(handle: int, data: bytes) -> None:

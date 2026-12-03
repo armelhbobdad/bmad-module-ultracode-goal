@@ -14,14 +14,23 @@ a key it does not know. A time a record carries is UTC ending in Z, and an
 interval carries a monotonic reading. An append cut off part-way is named by
 the next append's cut-line entry, so no line is glued to it, and the reader
 leaves out or skips what was cut off while it still refuses any other damage.
-The refusal of a higher schema is also shown to fail on a copy of the module
-with its test removed; each copy is written and loaded in a temporary folder.
+A caller's record holding the top-level key `cut_line` is refused. The
+refusal of a higher schema is also shown to fail on a copy of the module with
+its test removed; each copy is written and loaded in a temporary folder.
+
+Eight processes append at once, once as the system lands their writes and once
+with each write call landing in pieces, as on a file system that does not
+land a write whole: the lock alone keeps every line whole then, however the
+helper splits its writes, and the check reports a torn log for a copy with no
+lock, whether it writes a line in pieces or in one call.
 
 The seeded segment-record and step-log lines under `assets/seeded/records/`
-are read here through the same reader. The source scan for a log opened in a
-truncating or rewriting mode outside the append helper keeps its patterns in
-this file. Every test loads the module inside its own body, never at import
-time.
+are read here through the same reader, and each run, segment and RED id they
+give matches whole the pattern `lib/ids.py` holds for it. The source scan for
+a log opened in a truncating or rewriting mode outside the append helper keeps
+its patterns in this file; a name in a path, a mode or `os.open` flags stands
+for every value the file binds it to. Every test loads the module inside its
+own body, never at import time.
 
 Stdlib + pytest only.
 """
@@ -140,13 +149,27 @@ _WRITERS = 8
 
 # A writer says it is ready, then blocks opening the start FIFO for reading:
 # the parent opens it for writing once every writer is ready, which releases
-# them all at once.
+# them all at once. With "pieces", each write call the helper makes lands in
+# pieces of 4096 bytes, the writer yielding between two pieces, as on a file
+# system that does not land a write whole: then only the lock keeps a line
+# whole, however the helper splits its writes.
 _APPENDER = r"""
 import os, sys
 sys.path.insert(0, sys.argv[1])
 from lib import record_io
 
-log, index, size, start = sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]
+log, index, size, start, landing = sys.argv[2], int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6]
+if landing == "pieces":
+    real_write = os.write
+
+    def write(handle, data):
+        view, done = memoryview(data), 0
+        while done < len(view):
+            done += real_write(handle, view[done : done + 4096])
+            os.sched_yield()
+        return done
+
+    os.write = write
 record = {"schema": 1, "writer": index, "pad": chr(ord("a") + index) * size}
 open(f"{start}.ready-{index}", "w").close()
 os.close(os.open(start, os.O_RDONLY))
@@ -154,11 +177,22 @@ record_io.append(log, record)
 """
 
 
-def _append_at_once(module_root: Path, log: Path, start: Path) -> None:
+def _append_at_once(module_root: Path, log: Path, start: Path, landing: str = "whole") -> None:
     os.mkfifo(start)
     writers = [
         subprocess.Popen(
-            [sys.executable, "-I", "-c", _APPENDER, str(module_root), str(log), str(index), str(_LINE_PAD), str(start)],
+            [
+                sys.executable,
+                "-I",
+                "-c",
+                _APPENDER,
+                str(module_root),
+                str(log),
+                str(index),
+                str(_LINE_PAD),
+                str(start),
+                landing,
+            ],
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
         )
@@ -217,31 +251,56 @@ def _torn(log: Path) -> list[str]:
     return problems
 
 
-def _lockless_copy(tmp_path: Path) -> Path:
-    """A copy of the module with the lock taken out, in a folder of its own."""
+# An append that takes no lock and writes its line in one call: a copy of the
+# module gains it at its end, over the module's own, whatever that one does.
+_ONE_CALL_APPEND = """
+
+def append(path, record):
+    out = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        os.write(out, encode_line(record))
+    finally:
+        os.close(out)
+"""
+
+
+def _lockless_copy(tmp_path: Path, one_call: bool) -> Path:
+    """A copy of the module with the lock taken out, or with a lockless one-call append when `one_call`, in a folder of its own."""
     root = tmp_path / "lockless"
     (root / "lib").mkdir(parents=True)
     source = _HELPER_FILE.read_text(encoding="utf-8")
-    mutant = source.replace("fcntl.flock(lock, fcntl.LOCK_EX)", "None")
-    assert mutant != source, "the mutant must actually take the lock out"
+    if one_call:
+        mutant = source + _ONE_CALL_APPEND
+    else:
+        mutant = source.replace("fcntl.flock(lock, fcntl.LOCK_EX)", "None")
+        assert mutant != source, "the mutant must actually take the lock out"
     (root / "lib" / "record_io.py").write_text(mutant, encoding="utf-8")
     return root
 
 
-@pytest.mark.parametrize("appender", ["eight-processes-through-the-helper", "seeded-the-helper-without-its-lock"])
+_APPENDERS = [
+    "eight-processes-through-the-helper",
+    "eight-processes-through-the-helper-each-write-landing-in-pieces",
+    "seeded-the-helper-without-its-lock",
+    "seeded-a-lockless-helper-writing-each-line-in-one-call",
+]
+
+
+@pytest.mark.parametrize("appender", _APPENDERS)
 def test_locked_append_no_torn_lines(appender, tmp_path):
     record_io = _record_io()
-    if appender == "eight-processes-through-the-helper":
+    if not appender.startswith("seeded-"):
         log = tmp_path / "state-root" / "logs" / "sample.jsonl"
         log.parent.mkdir(parents=True)
-        _append_at_once(_SCRIPTS, log, tmp_path / "go")
+        _append_at_once(_SCRIPTS, log, tmp_path / "go", "pieces" if appender.endswith("-in-pieces") else "whole")
         assert _torn(log) == []
         assert (log.parent / (log.name + ".lock")).exists(), "the lock is not a sibling lock file"
         assert record_io.read_lines(log, schema=1)[0]["schema"] == 1
         return
-    # The check reports a torn log when the lock is gone: a few tries, since
+    # With each write landing in pieces, the check reports a torn log when the
+    # lock is gone, however the helper splits its writes: a few tries, since
     # interleaving is a race the lockless writers almost always lose at once.
-    root = _lockless_copy(tmp_path)
+    root = _lockless_copy(tmp_path, one_call=appender.endswith("-in-one-call"))
     reports = []
     for attempt in range(3):
         log = tmp_path / f"attempt-{attempt}" / "sample.jsonl"
@@ -253,7 +312,7 @@ def test_locked_append_no_torn_lines(appender, tmp_path):
 
 
 def _append_and_return(module_root: Path, log: Path, go: Path) -> Path:
-    _append_at_once(module_root, log, go)
+    _append_at_once(module_root, log, go, "pieces")
     return log
 
 
@@ -276,6 +335,11 @@ _SAME_CONTENT = {
     "nested-key-order-and-normal-form": (
         {"schema": 1, "rows": [{"b": f"r{_E_ACUTE_NFC}sum{_E_ACUTE_NFC}", "a": 2}], "z": {"y": 1, "x": None}},
         {"z": {"x": None, "y": 1}, "rows": [{"a": 2, "b": f"r{_E_ACUTE_NFD}sum{_E_ACUTE_NFD}"}], "schema": 1},
+    ),
+    # Normal form C keeps a compatibility character (the ligature fi, a full-width digit) as it is; form KC would not.
+    "compatibility-characters-kept": (
+        {"schema": 1, "note": f"\ufb01le \uff11 caf{_E_ACUTE_NFC}", f"\ufb01l{_E_ACUTE_NFC}": "sample"},
+        {"schema": 1, "note": f"\ufb01le \uff11 caf{_E_ACUTE_NFD}", f"\ufb01l{_E_ACUTE_NFD}": "sample"},
     ),
 }
 
@@ -306,6 +370,10 @@ def test_canonical_hash_stable(difference):
     assert digest == _independent_hash(first)
     changed = dict(first, schema=2)
     assert record_io.canonical_hash(changed) != digest, "a change of content keeps its hash"
+    # Content that only normal form KC makes the same hashes apart.
+    folded = json.loads(unicodedata.normalize("NFKC", json.dumps(first, ensure_ascii=False)))
+    if folded != json.loads(unicodedata.normalize("NFC", json.dumps(first, ensure_ascii=False))):
+        assert record_io.canonical_hash(folded) != digest, "a compatibility character was folded"
 
 
 # ---------------------------------------------------------------------------
@@ -343,9 +411,29 @@ def test_higher_schema_refused_unknown_key_ignored(form, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("name", ["segment-record.jsonl", "step-log.jsonl"])
+# The key a seeded line gives each id under, and the pattern of lib/ids.py the id matches whole.
+_SEEDED_IDS = {"run": "RUN_ID", "segment": "SEGMENT_ID", "red": "RED_ID"}
+
+
+def _id_problems(records: list[dict], ids) -> list[str]:
+    """Each id a seeded line gives that the pattern of lib/ids.py for its key does not match whole."""
+    return [
+        f"line {number}: {key} {record[key]!r} is not an id lib/ids.py's {pattern} matches"
+        for number, record in enumerate(records, start=1)
+        for key, pattern in _SEEDED_IDS.items()
+        if key in record and not (isinstance(record[key], str) and getattr(ids, pattern).fullmatch(record[key]))
+    ]
+
+
+@pytest.mark.parametrize("name", ["segment-record.jsonl", "step-log.jsonl", "seeded-a-red-id-with-a-16-hex-digest"])
 def test_seeded_records_parse(name):
     record_io = _record_io()
+    from lib import ids
+
+    if name.startswith("seeded-"):
+        line = {"entry": "red-close", "red": "pin-mismatch:_bmad-output/implementation-artifacts/61-1-sample-story.md:0123456789abcdef"}
+        assert _id_problems([{"schema": 1, **line}], ids), "a RED id of 16 hex went unreported"
+        return
     path = _SEEDED_RECORDS / name
     assert path.is_file(), f"no seeded lines at {path}"
     data = path.read_bytes()
@@ -354,10 +442,16 @@ def test_seeded_records_parse(name):
     assert len(records) >= 2
     for record in records:
         assert isinstance(record, dict) and record["schema"] == 1
-    # Every file in the folder is a log the reader parses.
+    # Every id a seeded line gives is one lib/ids.py's pattern for it matches.
+    assert _id_problems(records, ids) == []
+    # Every file in the folder is a log the reader parses, and the files give each kind of id at least once.
+    given = set()
     for other in sorted(_SEEDED_RECORDS.iterdir()):
         assert other.suffix == ".jsonl", other
-        assert record_io.read_lines(other, schema=1)
+        lines = record_io.read_lines(other, schema=1)
+        assert lines and _id_problems(lines, ids) == [], other
+        given |= {key for line in lines for key in _SEEDED_IDS if key in line}
+    assert given == set(_SEEDED_IDS)
 
 
 # ---------------------------------------------------------------------------
@@ -382,10 +476,17 @@ _RESOLVER_CALLS = {"record_path"}
 _RESOLVER_MODULE = "ucg_records"
 
 _UNKNOWN = "\0"
-_OPENERS = {"open", "io.open", "builtins.open", "codecs.open"}
+_OPENERS = {"open", "io.open", "builtins.open", "codecs.open", "io.FileIO", "FileIO", "_io.FileIO"}
 _JOINS = {"os.path.join", "posixpath.join", "join", "Path", "PurePath", "PosixPath", "PurePosixPath", "pathlib.Path"}
+_PASS_THROUGH = {"str", "os.fspath", "os.path.abspath", "os.path.normpath", "os.path.realpath", "os.path.expanduser"}
+# A method that hands back the path it is called on, absolute or with `~` expanded.
+_SAME_PATH_METHODS = {"resolve", "expanduser", "absolute", "as_posix"}
+# A separator whose `join` builds a path: "/" or the system's.
+_SEPARATORS = {"os.sep", "os.path.sep", "posixpath.sep"}
 # Calls whose second argument is a destination the call writes over.
 _REWRITES_TO = {"os.replace", "os.rename", "shutil.move", "shutil.copy", "shutil.copyfile", "shutil.copy2"}
+# At most this many texts are kept for one expression: enough for every binding of a name in a script.
+_MOST_TEXTS = 64
 
 
 def _dotted(node: ast.AST) -> str:
@@ -396,57 +497,104 @@ def _dotted(node: ast.AST) -> str:
     return ""
 
 
-def _constants(tree: ast.AST) -> dict[str, str]:
-    seen: dict[str, set[str]] = {}
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
-            targets, value = node.targets, node.value
-        elif isinstance(node, ast.AnnAssign) and node.value is not None:
-            targets, value = [node.target], node.value
-        else:
-            continue
-        text = value.value if isinstance(value, ast.Constant) and isinstance(value.value, str) else _UNKNOWN
-        for target in targets:
-            if isinstance(target, ast.Name):
-                seen.setdefault(target.id, set()).add(text)
-    return {name: values.pop() for name, values in seen.items() if len(values) == 1 and _UNKNOWN not in values}
+def _product(*choices: set[str], join: str = "") -> set[str]:
+    """Each way of picking one text from each set, joined by `join`, at most `_MOST_TEXTS` of them."""
+    found = {join.join(parts) for parts in itertools.islice(itertools.product(*map(sorted, choices)), _MOST_TEXTS)}
+    return found or {_UNKNOWN}
 
 
-def _text(node: ast.AST, constants: dict[str, str]) -> str:
-    if isinstance(node, ast.Constant):
-        return node.value if isinstance(node.value, str) else _UNKNOWN
-    if isinstance(node, ast.JoinedStr):
-        return "".join(
-            part.value if isinstance(part, ast.Constant) else _text(part.value, constants) for part in node.values
-        )
-    if isinstance(node, ast.Name):
-        return constants.get(node.id, _UNKNOWN)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
-        return f"{_text(node.left, constants)}/{_text(node.right, constants)}"
-    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-        return _text(node.left, constants) + _text(node.right, constants)
-    if isinstance(node, ast.Call):
+class _Paths:
+    """The texts an expression of one file can build: a name stands for every value it is bound to in the file."""
+
+    def __init__(self, tree: ast.AST):
+        self.bound: dict[str, list[ast.AST]] = {}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, (ast.AnnAssign, ast.NamedExpr)) and node.value is not None:
+                targets, value = [node.target], node.value
+            else:
+                continue
+            for target in targets:
+                if isinstance(target, ast.Name):
+                    self.bound.setdefault(target.id, []).append(value)
+        self.names: dict[str, set[str]] = {}
+        self.flag_names: dict[str, set[str]] = {}
+
+    def name(self, name: str) -> set[str]:
+        if name not in self.names:
+            # A name met again while its own values are worked out stands for some text.
+            self.names[name] = {_UNKNOWN}
+            found: set[str] = set()
+            for value in self.bound.get(name, ()):
+                found |= self.texts(value)
+            self.names[name] = set(sorted(found)[:_MOST_TEXTS]) or {_UNKNOWN}
+        return self.names[name]
+
+    def texts(self, node: ast.AST) -> set[str]:
+        """Every text the expression can build, with `_UNKNOWN` for each part not known from the source."""
+        if isinstance(node, ast.Constant):
+            return {node.value if isinstance(node.value, str) else _UNKNOWN}
+        if isinstance(node, ast.JoinedStr):
+            return _product(*({part.value} if isinstance(part, ast.Constant) else self.texts(part.value) for part in node.values))
+        if isinstance(node, ast.Name):
+            return self.name(node.id)
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            return _product(self.texts(node.left), self.texts(node.right), join="/")
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return _product(self.texts(node.left), self.texts(node.right))
+        if isinstance(node, ast.Call):
+            return self._call(node)
+        return {_UNKNOWN}
+
+    def _call(self, node: ast.Call) -> set[str]:
         name = _dotted(node.func)
         if name in _JOINS or name.endswith(".joinpath"):
-            parts = [_text(arg, constants) for arg in node.args]
+            parts = [self.texts(arg) for arg in node.args]
             if name.endswith(".joinpath"):
-                parts.insert(0, _text(node.func.value, constants))
-            return "/".join(parts)
-        if name in {"str", "os.fspath"} and node.args:
-            return _text(node.args[0], constants)
-    return _UNKNOWN
+                parts.insert(0, self.texts(node.func.value))
+            return _product(*parts, join="/")
+        if name in _PASS_THROUGH and node.args:
+            return self.texts(node.args[0])
+        if not isinstance(node.func, ast.Attribute):
+            return {_UNKNOWN}
+        method, owner = node.func.attr, node.func.value
+        if method in _SAME_PATH_METHODS and not node.args:
+            return self.texts(owner)
+        if method == "join" and len(node.args) == 1 and isinstance(node.args[0], (ast.Tuple, ast.List)):
+            separator = "/" if _dotted(owner) in _SEPARATORS else None
+            if isinstance(owner, ast.Constant) and isinstance(owner.value, str):
+                separator = owner.value
+            if separator is not None:
+                return _product(*(self.texts(item) for item in node.args[0].elts), join=separator)
+        return {_UNKNOWN}
+
+    def flags(self, node: ast.AST) -> set[str]:
+        """Each way `os.open` flags can be written out, a name standing for every value it is bound to."""
+        if isinstance(node, ast.Name) and node.id in self.bound:
+            if node.id not in self.flag_names:
+                self.flag_names[node.id] = {node.id}
+                found: set[str] = set()
+                for value in self.bound[node.id]:
+                    found |= self.flags(value)
+                self.flag_names[node.id] = set(sorted(found)[:_MOST_TEXTS])
+            return self.flag_names[node.id]
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            return _product(self.flags(node.left), self.flags(node.right), join=" | ")
+        return {ast.unparse(node)}
 
 
-def _names_a_log(node: ast.AST, constants: dict[str, str], tainted: set[str]) -> bool:
+def _names_a_log(node: ast.AST, paths: _Paths, tainted: set[str]) -> bool:
     """True when an expression is a registry log path, or a record path from the resolver."""
-    components = [part for part in _text(node, constants).split("/") if part]
-    for pattern in _LOG_PATTERNS:
-        width = len(pattern)
-        for start in range(len(components) - width + 1):
-            if all(
-                fnmatch.fnmatchcase(components[start + i].replace(_UNKNOWN, "x"), pattern[i]) for i in range(width)
-            ):
-                return True
+    for text in paths.texts(node):
+        components = [part for part in text.split("/") if part]
+        for pattern in _LOG_PATTERNS:
+            width = len(pattern)
+            for start in range(len(components) - width + 1):
+                if all(
+                    fnmatch.fnmatchcase(components[start + i].replace(_UNKNOWN, "x"), pattern[i]) for i in range(width)
+                ):
+                    return True
     for inner in ast.walk(node):
         if isinstance(inner, ast.Name) and inner.id in tainted:
             return True
@@ -457,7 +605,7 @@ def _names_a_log(node: ast.AST, constants: dict[str, str], tainted: set[str]) ->
     return False
 
 
-def _tainted_names(tree: ast.AST, constants: dict[str, str]) -> set[str]:
+def _tainted_names(tree: ast.AST, paths: _Paths) -> set[str]:
     """Names bound, anywhere in the file, to a log path or to a name already bound to one."""
     tainted: set[str] = set()
     while True:
@@ -469,35 +617,40 @@ def _tainted_names(tree: ast.AST, constants: dict[str, str]) -> set[str]:
                 targets, value = [node.target], node.value
             else:
                 continue
-            if _names_a_log(value, constants, grown):
+            if _names_a_log(value, paths, grown):
                 grown |= {target.id for target in targets if isinstance(target, ast.Name)}
         if grown == tainted:
             return tainted
         tainted = grown
 
 
-def _mode(call: ast.Call, position: int, constants: dict[str, str]) -> str | None:
-    """The mode a call opens with: its literal, "?" when not a literal, None when left at "r"."""
+def _mode(call: ast.Call, position: int, paths: _Paths) -> str | None:
+    """The mode a call opens with: "?" when any value it can have is not a literal, the literals joined, None when left at "r"."""
     node = call.args[position] if len(call.args) > position else None
     for keyword in call.keywords:
         if keyword.arg == "mode":
             node = keyword.value
     if node is None:
         return None
-    text = _text(node, constants)
-    return "?" if _UNKNOWN in text else text
+    texts = paths.texts(node)
+    return "?" if any(_UNKNOWN in text for text in texts) else " ".join(sorted(texts))
 
 
 def _truncates(mode: str | None) -> bool:
     if mode is None:
         return False
-    return mode == "?" or "w" in mode or ("+" in mode and "a" not in mode)
+    return mode == "?" or any("w" in one or ("+" in one and "a" not in one) for one in mode.split(" "))
+
+
+def _flags_rewrite(flags: set[str]) -> bool:
+    """True when any way the flags can be written truncates, or writes without O_APPEND."""
+    return any("O_TRUNC" in one or (re.search(r"O_WRONLY|O_RDWR", one) and "O_APPEND" not in one) for one in flags)
 
 
 def _truncating_opens_in_text(source: str, name: str) -> list[str]:
     tree = ast.parse(source, filename=name)
-    constants = _constants(tree)
-    tainted = _tainted_names(tree, constants)
+    paths = _Paths(tree)
+    tainted = _tainted_names(tree, paths)
     findings = set()
     for node in ast.walk(tree):
         if not isinstance(node, ast.Call):
@@ -506,24 +659,23 @@ def _truncating_opens_in_text(source: str, name: str) -> list[str]:
         method = node.func.attr if isinstance(node.func, ast.Attribute) else ""
         target, how = None, ""
         if called in _OPENERS and node.args:
-            if _truncates(_mode(node, 1, constants)):
+            if _truncates(_mode(node, 1, paths)):
                 target, how = node.args[0], "opens it to rewrite"
         elif called == "os.open" and len(node.args) >= 2:
-            flags = ast.unparse(node.args[1])
-            if "O_TRUNC" in flags or (re.search(r"O_WRONLY|O_RDWR", flags) and "O_APPEND" not in flags):
+            if _flags_rewrite(paths.flags(node.args[1])):
                 target, how = node.args[0], "opens it without O_APPEND"
         elif called in {"os.truncate"} and node.args:
             target, how = node.args[0], "truncates it"
         elif called in _REWRITES_TO and len(node.args) >= 2:
             target, how = node.args[1], "writes over it"
         elif method == "open" and called not in _OPENERS and called != "os.open":
-            if _truncates(_mode(node, 0, constants)):
+            if _truncates(_mode(node, 0, paths)):
                 target, how = node.func.value, "opens it to rewrite"
         elif method in {"write_text", "write_bytes"}:
             target, how = node.func.value, "rewrites it"
         elif method in {"replace", "rename"} and len(node.args) == 1 and not node.keywords:
             target, how = node.args[0], "writes over it"
-        if target is not None and _names_a_log(target, constants, tainted):
+        if target is not None and _names_a_log(target, paths, tainted):
             findings.add(f"{name}:{node.lineno}: {how}")
     return sorted(findings)
 
@@ -564,6 +716,24 @@ _SEEDED_OPENS = {
         "def _sample_rewrite(root):\n"
         "    with (Path(root) / _SAMPLE_METRICS).open('r+') as log:\n"
         "        log.truncate(0)\n"
+    ),
+    "seeded-open-for-writing-on-a-guard-log-built-over-two-statements": (
+        "def _sample_reset(root):\n"
+        "    logs = root / 'logs'\n"
+        "    open(logs / 'guard.jsonl', 'w').close()\n"
+    ),
+    "seeded-os-open-with-its-flags-in-a-name": (
+        "def _sample_restart(root):\n"
+        "    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC\n"
+        "    os.close(os.open(root / 'logs' / 'guard.jsonl', flags, 0o600))\n"
+    ),
+    "seeded-file-io-for-writing-on-a-queue-log": (
+        "def _sample_clear(root):\n"
+        "    io.FileIO(root / 'queue' / 'items.jsonl', 'w').close()\n"
+    ),
+    "seeded-open-for-writing-on-a-guard-log-joined-with-a-slash": (
+        "def _sample_reset(root):\n"
+        "    open('/'.join([root, 'logs', 'guard.jsonl']), 'w').close()\n"
     ),
 }
 
@@ -786,19 +956,33 @@ os.write = write
 record_io.append(sys.argv[2], {"schema": 1, "entry": "cut-off", "note": "sample " * 20})
 """
 
-_CUTS = [
-    "second-write-fails-as-on-a-full-disk",
-    "process-killed-between-the-two-writes",
-    "cut-leaves-all-of-the-line-but-its-line-break",
-    "cut-of-the-logs-first-append",
-    "closing-write-cut-after-its-line-break",
-    "closing-write-cut-inside-its-cut-line-entry",
-]
+# Each case: how the first append is cut off (its first write keeps half of its line, or all of it but its line
+# break, or the process is killed between its two writes), and how the next append's closing write is cut off in
+# turn, if it is: after the `#` and line break that close the piece, or inside its cut-line entry.
+_CUTS = {
+    "second-write-fails-as-on-a-full-disk": ("half-of-the-line", None),
+    "process-killed-between-the-two-writes": ("killed", None),
+    "cut-leaves-all-of-the-line-but-its-line-break": ("all-of-the-line-but-its-line-break", None),
+    "cut-of-the-logs-first-append": ("half-of-the-line", None),
+    "closing-write-cut-after-its-line-break": ("half-of-the-line", "after-its-line-break"),
+    "closing-write-cut-inside-its-cut-line-entry": ("half-of-the-line", "inside-its-cut-line-entry"),
+    "all-but-the-line-break-then-closing-write-cut-after-its-line-break": (
+        "all-of-the-line-but-its-line-break",
+        "after-its-line-break",
+    ),
+    "all-but-the-line-break-then-closing-write-cut-inside-its-cut-line-entry": (
+        "all-of-the-line-but-its-line-break",
+        "inside-its-cut-line-entry",
+    ),
+}
+# What a closing write puts after a piece that no line break ends.
+_CUT_END = b"#\n"
 
 
-@pytest.mark.parametrize("cut", _CUTS)
+@pytest.mark.parametrize("cut", list(_CUTS))
 def test_append_after_a_cut_off_append(cut, tmp_path, monkeypatch, capsys):
     record_io = _record_io()
+    first_cut, closing_cut = _CUTS[cut]
     log = tmp_path / "state-root" / "logs" / "sample.jsonl"
     log.parent.mkdir(parents=True)
     before = [] if cut == "cut-of-the-logs-first-append" else [{"schema": 1, "entry": n, "note": "sample"} for n in (1, 2)]
@@ -809,7 +993,7 @@ def test_append_after_a_cut_off_append(cut, tmp_path, monkeypatch, capsys):
     assert prefix == b"".join(record_io.encode_line(entry) for entry in before)
     start = len(prefix)
     cut_off = {"schema": 1, "entry": "cut-off", "note": "sample " * 20}
-    if cut == "process-killed-between-the-two-writes":
+    if first_cut == "killed":
         done = subprocess.run(
             [sys.executable, "-I", "-c", _KILLED_APPENDER, str(_SCRIPTS), str(log)],
             capture_output=True,
@@ -818,36 +1002,37 @@ def test_append_after_a_cut_off_append(cut, tmp_path, monkeypatch, capsys):
         )
         assert done.returncode == -signal.SIGKILL, done.stderr
     else:
-        keep = (lambda n: n - 1) if cut == "cut-leaves-all-of-the-line-but-its-line-break" else (lambda n: n // 2)
+        keep = (lambda n: n - 1) if first_cut == "all-of-the-line-but-its-line-break" else (lambda n: n // 2)
         with monkeypatch.context() as patch:
             patch.setattr(os, "write", _failing_writes(log, keep))
             with pytest.raises(OSError):
                 record_io.append(log, cut_off)
     piece = log.read_bytes()[start:]
     assert piece and not piece.endswith(b"\n"), "the append was not cut off part-way"
-    if cut == "cut-leaves-all-of-the-line-but-its-line-break":
+    if first_cut == "all-of-the-line-but-its-line-break":
         assert piece == record_io.encode_line(cut_off)[:-1]
-    run = piece + b"\n"
-    if cut.startswith("closing-write-cut"):
-        keep = (lambda n: 1) if cut == "closing-write-cut-after-its-line-break" else (lambda n: n // 2)
+    run = piece + _CUT_END
+    if closing_cut is not None:
+        keep = (lambda n: len(_CUT_END)) if closing_cut == "after-its-line-break" else (lambda n: n // 2)
         with monkeypatch.context() as patch:
             patch.setattr(os, "write", _failing_writes(log, keep))
             with pytest.raises(OSError):
                 record_io.append(log, {"schema": 1, "entry": "cut-off-in-its-closing-write"})
         closing = log.read_bytes()[start + len(piece) :]
-        if cut == "closing-write-cut-after-its-line-break":
-            assert closing == b"\n"
+        if closing_cut == "after-its-line-break":
+            assert closing == _CUT_END
         else:
-            assert len(closing) > 1 and b"\n" + _cut_line(run, start)[: len(closing) - 1] == closing, closing
-        # A read before the next append: every entry before the first cut, with a note.
+            whole = _CUT_END + _cut_line(run, start)
+            assert len(_CUT_END) < len(closing) < len(whole) and whole.startswith(closing), closing
+        # A read before the next append: every entry before the first cut, with a note; no append that raised.
         capsys.readouterr()
         assert record_io.read_lines(log, schema=1) == before
         noted = capsys.readouterr().err
         assert str(log) in noted and f"offset {start}" in noted, noted
-        run = piece + closing + (b"" if closing.endswith(b"\n") else b"\n")
+        run = piece + closing + (b"" if closing.endswith(b"\n") else _CUT_END)
     later = {"schema": 1, "entry": "later", "note": "sample"}
     record_io.append(log, later)
-    # Its closing write, a line break and a cut-line entry naming both pieces at once, then its own line.
+    # Its closing write, a cut-line entry naming every piece at once, then its own line.
     assert log.read_bytes() == prefix + run + _cut_line(run, start) + record_io.encode_line(later)
     capsys.readouterr()
     entries = record_io.read_lines(log, schema=1)
@@ -855,6 +1040,27 @@ def test_append_after_a_cut_off_append(cut, tmp_path, monkeypatch, capsys):
     assert not any("cut_line" in entry for entry in entries), "a cut-line entry was handed on"
     noted = capsys.readouterr().err
     assert str(log) in noted and f"offset {start}" in noted, noted
+
+
+@pytest.mark.parametrize("value", ["sample", {"offset": 0, "length": 1, "sha256": "0" * 64}])
+def test_caller_record_with_a_cut_line_key_refused(value, tmp_path):
+    """A caller's record holding the append's own key is refused, so no log holds a line every later read refuses."""
+    record_io = _record_io()
+    log = tmp_path / "sample.jsonl"
+    whole = [{"schema": 1, "entry": n, "note": "sample"} for n in (1, 3)]
+    record_io.append(log, whole[0])
+    before = log.read_bytes()
+    reserved = {"schema": 1, "entry": "note", "cut_line": value}
+    with pytest.raises(record_io.RecordError, match="cut_line"):
+        record_io.encode_line(reserved)
+    with pytest.raises(record_io.RecordError, match="cut_line"):
+        record_io.append(log, reserved)
+    assert log.read_bytes() == before, "the refused record reached the log"
+    record_io.append(log, whole[1])
+    assert record_io.read_lines(log, schema=1) == whole
+    # A key that only holds the word inside a value, or deeper down, is the caller's own.
+    record_io.append(log, {"schema": 1, "entry": "note", "note": "cut_line", "detail": {"cut_line": value}})
+    assert len(record_io.read_lines(log, schema=1)) == 3
 
 
 # ---------------------------------------------------------------------------
