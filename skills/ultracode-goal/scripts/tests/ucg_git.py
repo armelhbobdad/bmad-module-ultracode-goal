@@ -8,11 +8,14 @@ calls go through `lib/git_call.py`):
   process's own less every `GIT_*` variable, with `GIT_CONFIG_GLOBAL` at the
   null device, `GIT_CONFIG_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0`, and
   `core.excludesFile` and `core.attributesFile` given as the null device
-  through `GIT_CONFIG_COUNT`, and `extra` on top. So neither the account's
-  configuration nor the host's reaches a test's repository, nor the account's
-  own ignore and attributes files (`git/ignore` and `git/attributes` under
-  XDG_CONFIG_HOME or `~/.config`, which git reads when those two settings are
-  unset), and a `GIT_DIR` a test inherits steers none of them.
+  and `maintenance.auto` as false through `GIT_CONFIG_COUNT`, and `extra` on
+  top. So neither the account's configuration nor the host's reaches a test's
+  repository, nor the account's own ignore and attributes files (`git/ignore`
+  and `git/attributes` under XDG_CONFIG_HOME or `~/.config`, which git reads
+  when those two settings are unset), and a `GIT_DIR` a test inherits steers
+  none of them. A commit, a merge or a fetch starts no automatic maintenance,
+  which git runs in the background after the command returns: it would hold a
+  lock file under `.git/objects/` while the test goes on.
 - `run(cwd, *args)` starts git and returns the finished process; `git(cwd,
   *args)` returns its output and fails the test when git fails.
 - `init(path)` makes a repository on the branch `main` whose own
@@ -37,17 +40,20 @@ import subprocess
 from pathlib import Path
 
 # What every git this module starts runs with, whatever the test inherits: no
-# global or system configuration, and no ignore or attributes file of the
-# account's, both settings given on git's command line through the environment.
+# global or system configuration, no ignore or attributes file of the account's,
+# and no automatic maintenance, the settings given on git's command line through
+# the environment.
 NULL_SETTINGS = {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
     "GIT_TERMINAL_PROMPT": "0",
-    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_COUNT": "3",
     "GIT_CONFIG_KEY_0": "core.excludesFile",
     "GIT_CONFIG_VALUE_0": os.devnull,
     "GIT_CONFIG_KEY_1": "core.attributesFile",
     "GIT_CONFIG_VALUE_1": os.devnull,
+    "GIT_CONFIG_KEY_2": "maintenance.auto",
+    "GIT_CONFIG_VALUE_2": "false",
 }
 
 # The invented author of every commit a test makes.
@@ -61,7 +67,7 @@ def _without_git_variables() -> dict[str, str]:
 
 def env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """The environment of a git a test starts: no inherited `GIT_*` variable, no global or system
-    configuration, no ignore or attributes file of the account's."""
+    configuration, no ignore or attributes file of the account's, no automatic maintenance."""
     environment = _without_git_variables()
     environment.update(NULL_SETTINGS)
     environment.update(extra or {})
