@@ -30,9 +30,9 @@ npm profile get "two-factor auth"               # expect auth-and-writes or auth
 
 ## How a release works
 
-Dispatching `release.yaml` (Actions, Release, Run workflow, with a `version_bump`) runs one job in the `release` environment, so nothing runs until a required reviewer approves (gate 1). In order:
+Dispatching `release.yaml` (Actions, Release, Run workflow, with a `version_bump`) first runs the Python tests in five jobs, one per minor of the range the scripts' headers declare (3.11 to 3.15), on Linux, outside the environment and with read-only contents; a resume runs none of them. The `release` job needs them, and runs only when every one succeeded or, on a resume, when none ran. It runs in the `release` environment, so nothing of it runs until a required reviewer approves (gate 1). In order:
 
-1. **The release gate.** `node tools/changes.js gate` refuses a `version_bump` that the change fragments in `changes/` and the covered surfaces (`tools/covered-surfaces.js`) do not allow, before the tests run and before anything is committed. A stable bump (`patch`, `minor`, `major`) is refused from any ref but `main`, and on `main` a `minor` or `major` is refused while `main` carries an unpublished version ([§ The release gate](#the-release-gate)).
+1. **The release gate.** `node tools/changes.js gate` refuses a `version_bump` that the change fragments in `changes/` and the covered surfaces (`tools/covered-surfaces.js`) do not allow. It runs after the five Python jobs, before `npm test` and before anything is committed. A stable bump (`patch`, `minor`, `major`) is refused from any ref but `main`, and on `main` a `minor` or `major` is refused while `main` carries an unpublished version ([§ The release gate](#the-release-gate)).
 2. **Tests and the required checks.** `npm test` runs on the release runner. A dispatch from `main` then compares the required checks of the live `main-protection` ruleset with the jobs of `quality.yaml` (`tools/check-required-checks.js --ruleset`) and stops when they differ.
 3. **Bump and notes.** `npm version` bumps `package.json` and `package-lock.json`, the `Update marketplace.json version` step syncs `.claude-plugin/marketplace.json`, and the fragments added since the last stable tag are rendered into `release_notes.md` (the GitHub Release body), `release_review.md` (the **Review before approving** section of the bot PR) and, for a stable release only, a new block in `CHANGELOG.md`. A pre-publish `npm publish --dry-run` catches package validation failures before anything is pushed.
 4. **The bot PR.** From `main`, the release commit goes to a temp branch `release/bot/vX.Y.Z-<run_id>-<run_attempt>` and a bot PR, because the ruleset refuses a direct push to `main`. The run dispatches `quality.yaml` on that branch (pull request events made with `GITHUB_TOKEN` start no workflow), waits for the required checks, then waits for a maintainer to approve or admin-merge the PR (gate 2), and merges it with a merge commit. A run that fails or is cancelled before the PR merges closes it and deletes the temp branch in its last step. From any other ref (a prerelease), the tag goes on the CI commit and `main` does not move.
@@ -45,7 +45,8 @@ How the dispatch ref forks the pipeline, and where the two paths rejoin to tag a
 
 ```mermaid
 flowchart TD
-    D["Dispatch release.yaml"] --> P["Approve release environment"]
+    D["Dispatch release.yaml"] --> PY["Python tests on 3.11 to 3.15, one job each, none on a resume"]
+    PY --> P["Approve release environment"]
     P --> RES{"version_bump=resume?"}
     RES -->|"yes"| RS["Resume: tag, publish, Release and docs, each only if missing"]
     RES -->|"no"| GU["From main: refuse a bump past an unpublished cut"]
@@ -87,7 +88,7 @@ flowchart TD
 
 ### Required-check contexts must exist
 
-Branch-protection rulesets can only require status checks that have reported at least once. Open any PR (or dispatch `quality.yaml` manually) so these contexts exist. They are the checks the jobs of `quality.yaml` report, matrix values included, and the `main-protection` ruleset requires every one:
+Branch-protection rulesets can only require status checks that have reported at least once. Open any PR (or dispatch `quality.yaml` manually) so these contexts exist. They are the checks the jobs of `quality.yaml` report, matrix values included. The `main-protection` ruleset requires the ten it required before the Python legs on 3.12, 3.13, 3.14 and 3.15 were added, and the four checks of those legs once the maintainer adds them, after `next` is merged into `main` and before the release is dispatched ([§ The pull request from `next` into `main`](#the-pull-request-from-next-into-main)):
 
 <!-- required-checks:start -->
 
@@ -100,11 +101,15 @@ Branch-protection rulesets can only require status checks that have reported at 
 - `validate (windows-latest)`
 - `python (ubuntu-latest)`
 - `python (windows-latest)`
+- `python 3.12 (ubuntu-latest)`
+- `python 3.13 (ubuntu-latest)`
+- `python 3.14 (ubuntu-latest)`
+- `python 3.15 (ubuntu-latest)`
 - `docs-links`
 
 <!-- required-checks:end -->
 
-A job reports one check, named by its `name:` or else by its key; a job with a one-dimension matrix reports one per value, `key (value)`. The live ruleset requires all ten (`em-dash` joined it on 2026-10-17). A check a new job reports is added to the ruleset's `required_status_checks` once it has reported (fetch the ruleset, change its `rules`, `PUT` it back, as in [§ Restore from a saved baseline](#restore-from-a-saved-baseline)): until then `node tools/check-required-checks.js --ruleset` fails, and so does a release dispatched from `main`.
+A job reports one check, named by its `name:` or else by its key; a job with a one-dimension matrix reports one per value, `<name> (<value>)`. The live ruleset requires the ten it required before the four Python legs were added (`em-dash` joined it on 2026-10-17), and those legs' four checks once the maintainer adds them, after `next` is merged into `main` and before the release is dispatched. A check a new job reports is added to the ruleset's `required_status_checks` once it has reported (fetch the ruleset, change its `rules`, `PUT` it back, as in [§ Restore from a saved baseline](#restore-from-a-saved-baseline)): until then `node tools/check-required-checks.js --ruleset` fails, and so does a release dispatched from `main`.
 
 **Coupling with `quality.yaml`:** the jobs of that workflow, this list and the ruleset's `required_status_checks` list must agree. A check the ruleset requires that no job reports blocks every pull request, and keeps a release's bot PR waiting until the `Wait for required status checks` step of `release.yaml` times out, after the release commit is pushed. A job the ruleset does not require gates nothing: a pull request can merge with it red. Two checks keep the lists in step:
 
@@ -191,11 +196,11 @@ The same pull request moves the baseline of the 9.0.0 checks. Those checks compa
 
 When 9.0.0 is ready, one pull request brings `next` into `main`. Merge it with a merge commit, as the merges of `main` into `next`, so the history of the build stays whole, then cut 9.0.0 from `main` with `release.yaml` ([§ Cutting a Release](#cutting-a-release)).
 
-The build adds Python legs to `quality.yaml`, and each one reports a check of its own. The pull request that adds a leg also adds its check to the list in [§ Required-check contexts must exist](#required-check-contexts-must-exist), because `tools/check-required-checks.js --releasing` compares that list with the jobs on every pull request. Making those checks required is the maintainer's step, at the release: once the final pull request has merged and before `release.yaml` is dispatched, add each new check to the required checks of `main-protection` (fetch the ruleset, change its `rules`, `PUT` it back, as in [§ Restore from a saved baseline](#restore-from-a-saved-baseline)), then capture its baseline again ([§ Baseline snapshots](#baseline-snapshots)). Until then `node tools/check-required-checks.js --ruleset` fails, and so does a release dispatched from `main`.
+The build adds Python legs to `quality.yaml`, and each one reports a check of its own. The pull request that adds a leg also adds its check to the list in [§ Required-check contexts must exist](#required-check-contexts-must-exist), because `tools/check-required-checks.js --releasing` compares that list with the jobs on every pull request. Making those checks required on `main` is the maintainer's step, at the release: once the final pull request has merged and before `release.yaml` is dispatched, add each new check to the required checks of `main-protection` (fetch the ruleset, change its `rules`, `PUT` it back, as in [§ Restore from a saved baseline](#restore-from-a-saved-baseline)), then capture its baseline again ([§ Baseline snapshots](#baseline-snapshots)). Until then `node tools/check-required-checks.js --ruleset` fails, and so does a release dispatched from `main`.
 
 ### Branch protection on `next`
 
-`main-protection` applies to the default branch only, so `next` is gated by a second repository ruleset, **`next-protection`**, which the maintainer creates once `next` exists. It targets `refs/heads/next`, enforcement `active`. No tool reads it: `release.yaml` and the tools read `main-protection` alone, and no baseline of `next-protection` is committed. On `next`, the list in [§ Required-check contexts must exist](#required-check-contexts-must-exist) also names the checks of the Python legs the build adds. `next-protection` does not require them, and `main-protection` requires them only after the maintainer's step at the release ([§ The pull request from `next` into `main`](#the-pull-request-from-next-into-main)).
+`main-protection` applies to the default branch only, so `next` is gated by a second repository ruleset, **`next-protection`**, which the maintainer creates once `next` exists. It targets `refs/heads/next`, enforcement `active`. No tool reads it: `release.yaml` and the tools read `main-protection` alone, and no baseline of `next-protection` is committed. On `next`, the list in [§ Required-check contexts must exist](#required-check-contexts-must-exist) also names the checks of the Python legs the build adds. `next-protection` requires them, and `main-protection` requires them only after the maintainer's step at the release ([§ The pull request from `next` into `main`](#the-pull-request-from-next-into-main)).
 
 **Active rules (4):**
 
@@ -204,7 +209,9 @@ The build adds Python legs to `quality.yaml`, and each one reports a check of it
 | `deletion`               | Branch cannot be deleted.                                                                                                                                                 |
 | `non_fast_forward`       | Force-push blocked.                                                                                                                                                       |
 | `pull_request`           | Changes reach `next` through pull requests only; no approval count (`required_approving_review_count: 0`); merge commits stay allowed, since the merges above use them.   |
-| `required_status_checks` | Merge blocked until the ten checks `main-protection` requires pass, the ones [§ Required-check contexts must exist](#required-check-contexts-must-exist) lists on `main`. |
+| `required_status_checks` | Merge blocked until twelve checks pass: the ones [§ Required-check contexts must exist](#required-check-contexts-must-exist) lists, but for the two Windows legs (below). |
+
+The two Windows legs, `python (windows-latest)` and `validate (windows-latest)`, run on every pull request into `next` and report without being required, so each passes whatever its tests do. UCG 9.0.0 refuses to run on native Windows, so each runs only what runs there: `python (windows-latest)` runs `npm run test:native-windows`, the one Python module of that refusal (`test/test-native-windows.py`), and `validate (windows-latest)` runs the installer's tests, `npm run test:install` and `npm run test:cli`. Each of their test steps carries `continue-on-error`, and the last step of each job names in a warning each test step that failed: read a run's warnings, since the green check does not show them. A checkout or an install that fails still fails the leg.
 
 ### Inspect the `next-protection` ruleset
 
@@ -448,11 +455,11 @@ The preview prints the fragments added since the last stable tag (`git describe 
 
 Each pull request brings its own fragments, so the preview normally finds nothing missing: the required `em-dash` check runs `npm run changes:pr` on every pull request (see [CONTRIBUTING.md](../../CONTRIBUTING.md#the-pull-request-check)). It fails a pull request that changes the code the package ships (`skills/` outside the dev artifacts `.npmignore` keeps out, `tools/cli/`, `tools/ucg-npx-wrapper.js`) or `.npmignore` with no fragment of its own and no `Changelog: none (<reason>)` line in a commit message, one that removes a covered item no `breaking` fragment on it names, one that adds a covered item no `added` or `breaking` fragment on it covers, and one whose fragments are invalid or edit, rename or copy a released one. A pending fragment a pull request only edits counts only for the covered items it names in backticks. It compares each branch with its own merge base, not with the last stable tag, so the preview and the gate stay the check of the release as a whole: a pull request merged before the check existed, a `Changelog: none` line that was wrong (one line covers a whole branch), a user-visible change in what the check does not read (`package.json`, such as a raised `engines.node` floor or a new runtime dependency, `README.md` or the shipped `docs/`), and a change only the review group reveals are theirs to catch. The bot PR is exempt: its branch is `release/bot/*` of this repository, and its checks run through `workflow_dispatch`, where the step does not run, so a dispatch run's `em-dash` success does not include this check.
 
-Keep `## [Unreleased]` in `CHANGELOG.md` empty. The release inserts the new block directly under it. The gate refuses a stable release that finds text there, before the tests run, and `npm run validate:changes` fails on a pull request that adds some; a note that belongs in the release goes in a fragment.
+Keep `## [Unreleased]` in `CHANGELOG.md` empty. The release inserts the new block directly under it. The gate refuses a stable release that finds text there, after the five Python jobs and before `npm test`, and `npm run validate:changes` fails on a pull request that adds some; a note that belongs in the release goes in a fragment.
 
 ### The release gate
 
-`release.yaml` runs `node tools/changes.js gate --bump <version_bump>` after `npm ci` and, on `main`, the `Refuse to bump past an unpublished release` step, before the tests and before anything is committed. It refuses the dispatch when:
+`release.yaml` runs `node tools/changes.js gate --bump <version_bump>` after `npm ci` and, on `main`, the `Refuse to bump past an unpublished release` step, before `npm test` and before anything is committed; the `release` job that holds both starts only after the five Python jobs. It refuses the dispatch when:
 
 - the version the `Bump version` step would produce is below the minimum bump, measured with `semver.diff` from the last stable tag (so a `patch` after an unpublished, untagged `3.0.0` gives `3.0.1` and still counts as a major step from the last stable tag);
 - that version is below the current one: `npm version` moves a prerelease to a lower id without complaint (`alpha` on `3.0.0-rc.1` gives `3.0.0-alpha.0`);

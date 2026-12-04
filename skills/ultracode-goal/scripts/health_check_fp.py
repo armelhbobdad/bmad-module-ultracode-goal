@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
 """Deterministic fingerprint, seen-cache and queue plumbing for the ultracode-goal health check.
@@ -252,6 +252,18 @@ payload exits 0.
 
 from __future__ import annotations
 
+import sys
+
+# On native Windows the script refuses before anything else runs. Its own
+# folder goes first on sys.path, from __file__ alone (left where it is when it
+# is first already), so that `lib` is the kernel's own package wherever the
+# script is started or loaded from.
+if sys.path[:1] != [__file__.rpartition("\\" if __file__.rfind("\\") > __file__.rfind("/") else "/")[0]]:
+    sys.path.insert(0, __file__.rpartition("\\" if __file__.rfind("\\") > __file__.rfind("/") else "/")[0])
+from lib import native_windows
+
+native_windows.refuse(1)
+
 import argparse
 import errno
 import hashlib
@@ -262,7 +274,6 @@ import shlex
 import shutil
 import signal
 import subprocess
-import sys
 import tempfile
 import time
 import unicodedata

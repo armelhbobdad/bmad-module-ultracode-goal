@@ -11,6 +11,7 @@ const { confirm, isCancel, spinner, log, outro } = require('@clack/prompts');
 const { readManifest, MANIFEST_DIR, MANIFEST_FILE } = require('../lib/manifest');
 const { removeAllUcgSkills } = require('../lib/ide-skills');
 const { removeHelpEntries, parseCsv } = require('../lib/help-catalog');
+const nativeWindows = require('../native-windows');
 
 /**
  * Module codes whose help-catalog rows should be removed. Prefer the
@@ -116,7 +117,10 @@ module.exports = {
       if (!manifest) {
         // Check if UCG exists without manifest
         const ucgExists = await fs.pathExists(path.join(projectDir, '_bmad/ucg'));
-        if (ucgExists) {
+        if (ucgExists && nativeWindows.isNativeWindows()) {
+          // On native Windows `install` refuses, so no reinstall writes the manifest: name the ways out.
+          log.warn(`No manifest found.\n${nativeWindows.NOT_YET}\n${nativeWindows.WAYS_OUT}`);
+        } else if (ucgExists) {
           log.warn(
             'No manifest found. Reinstall first to generate one,\nthen run uninstall again for clean removal.\nRun: npx bmad-module-ultracode-goal install',
           );

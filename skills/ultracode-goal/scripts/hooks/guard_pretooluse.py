@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
 """UltraCode-Goal PreToolUse guard (Claude Code hook).
@@ -163,20 +163,208 @@ Config resolution (all optional, env wins so the conductor can inject per run):
                   skips differently and this check would not see them.
 """
 
+import json
+import sys
+
+# This hook imports nothing from lib/ (module docstring), so it keeps its own
+# copy of lib/native_windows.py's platform values and warning between the two
+# fence lines below, line for line, and the parity test in
+# test/test-native-windows.py compares the two.
+# --- native_windows copy begin: lib/native_windows.py, line for line ---
+# The values of sys.platform on native Windows, compared whole: a substring
+# test would also match darwin, where UCG runs.
+NATIVE_WINDOWS_PLATFORMS = frozenset({"win32", "cygwin", "msys"})
+# What the guard says on native Windows, where the hooks let every call through.
+HOOK_WARNING = (
+    "UltraCode-Goal: UCG's guard is off on native Windows, where UCG 9.0.0 does not run yet, "
+    "so this tool call goes ahead unchecked. Ways out: install the last 8.x release "
+    "(`npx bmad-module-ultracode-goal@8 install`), remove UCG's hook entries from "
+    "`.claude/settings.local.json`, or work in WSL."
+)
+# --- native_windows copy end ---
+
+# On native Windows, where UCG 9.0.0 does not run, every tool call goes ahead
+# with the warning, whatever armed this hook, before anything else is imported
+# or read.
+if sys.platform in NATIVE_WINDOWS_PLATFORMS:
+    print(json.dumps({"systemMessage": HOOK_WARNING}))
+    sys.exit(0)
+
 import bisect
 import fnmatch
 import functools
-import json
 import os
 import re
 import shlex
 import subprocess
-import sys
 import unicodedata
 from pathlib import Path
 from typing import NamedTuple, NoReturn
 
 DEFAULT_PROTECTED = ["main", "master"]
+
+# --- vocabulary copy begin: lib/vocab.py, value for value ---------------------
+# This hook imports nothing from lib/ (module docstring), so it keeps its own
+# copy of every table of lib/vocab.py, the kernel's one vocabulary, between
+# this line and the end line below. The parity test in test_vocab.py reads the
+# text between the two lines and compares each table with the module's, value
+# for value, so a change to either side reds until it is made to both.
+
+RULE_CLASSES = (
+    "ref-move",
+    "push",
+    "cross-checkout",
+    "protected-record",
+    "judge-input",
+    "settings",
+    "attended-step",
+    "session",
+    "commit-gate",
+    "recall",
+    "kernel-form",
+)
+
+RULE_IDS: dict[str, str] = {}
+
+DENY_KINDS: dict[str, str | None] = {
+    "settings-file-write": "settings",
+    "kernel-start-form": "kernel-form",
+    "hook-script-call": "kernel-form",
+    "kernel-form-expansion": "kernel-form",
+    "unconsumed-handoff-slot": "kernel-form",
+    "health-check-file-call": "attended-step",
+    "missing-handoff": None,
+    "start-self-check": None,
+}
+
+RED_KINDS: dict[str, dict[str, bool]] = {
+    "pin-mismatch": {"overridable": False},
+    "hook-silencer": {"overridable": False},
+    "unexplained-tip-move": {"overridable": False},
+}
+
+ESCALATION_KINDS = (
+    "ac-amendment-needed",
+    "budget-overrun",
+    "coupled-stories",
+    "defined-not-driven",
+    "evidence-commit-rejected",
+    "operator-evidence-owed",
+    "story-decomposed",
+)
+
+PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
+    "launch": ("first-launch", "boundary-re-pin"),
+    "opt-in": ("broken-state-ruling",),
+    "ruling": ("pin-break", "interpreter-gone", "hooks-rearmed"),
+}
+
+KERNEL_SCRIPTS = (
+    "carry_build_cache.py",
+    "claim_check.py",
+    "drive_epic.py",
+    "formalize_check.py",
+    "gate_eval.py",
+    "gate_trail.py",
+    "headless_envelope.py",
+    "health_check_fp.py",
+    "link_worktree_deps.py",
+    "mem_observation.py",
+    "mem_recall.py",
+    "moved_ac_check.py",
+    "mutate_check.py",
+    "operator_owed.py",
+    "preflight_check.py",
+    "probe_servers.py",
+    "red_ids.py",
+    "status_render.py",
+    "story_sizing.py",
+)
+
+# --- vocabulary copy end ------------------------------------------------------
+
+# This hook imports nothing from lib/ (module docstring), so it keeps its own
+# copy of lib/git_call.py, the one entry point of every kernel git call, between
+# the two fence lines below: the text between them is the module's own, line
+# for line, and the parity test in test_git_call.py compares the two.
+# --- git_call copy begin: lib/git_call.py, line for line --------------------
+# The options a read puts before its subcommand: no repository hook (a hooks
+# folder that holds none) and no file-system monitor.
+_GIT_CALL_READ_OPTIONS = ("-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false")
+# The variables a read adds: no optional lock, so no index write of its own,
+# and no replace ref.
+_GIT_CALL_READ_VARIABLES = {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
+# The subcommands that print a patch, and those that check a signature.
+_GIT_CALL_PATCH_COMMANDS = frozenset({"diff", "log", "show"})
+_GIT_CALL_SIGNATURE_COMMANDS = frozenset({"log", "show"})
+# The options before the subcommand that take the next word as their value.
+_GIT_CALL_VALUE_OPTIONS = frozenset({"-c", "-C"})
+# The resolved path, once there is one.
+_git_call_resolved: list[str] = []
+
+
+def git_path() -> str:
+    """The absolute path of the git every call starts, resolved once per process.
+
+    Only an absolute folder of PATH counts, other than the current folder.
+    Raises FileNotFoundError when none holds an executable git.
+    """
+    if not _git_call_resolved:
+        here = os.path.realpath(os.getcwd())
+        for folder in os.environ.get("PATH", "").split(os.pathsep):
+            if not os.path.isabs(folder) or os.path.realpath(folder) == here:
+                continue
+            candidate = os.path.join(folder, "git")
+            if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                _git_call_resolved.append(candidate)
+                break
+        else:
+            raise FileNotFoundError("no git in an absolute folder of PATH other than the current folder")
+    return _git_call_resolved[0]
+
+
+def git_call(
+    args: list[str],
+    cwd: str | os.PathLike | None,
+    write: bool,
+    *,
+    input: bytes | str | None = None,
+    timeout: float | None = None,
+    text: bool | None = None,
+    encoding: str | None = None,
+    errors: str | None = None,
+) -> subprocess.CompletedProcess:
+    """Run git with `args` (its first word `git`) in `cwd`: a read unless `write`."""
+    if not args or args[0] != "git":
+        raise ValueError(f"git_call takes an argv whose first word is git, not {list(args)[:1]!r}")
+    words = list(args[1:])
+    env = {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    if not write:
+        index = 0
+        while index < len(words) and words[index].startswith("-"):
+            index += 2 if words[index] in _GIT_CALL_VALUE_OPTIONS else 1
+        command = words[index] if index < len(words) else ""
+        flags = []
+        if command in _GIT_CALL_PATCH_COMMANDS:
+            flags += ["--no-ext-diff", "--no-textconv"]
+        if command in _GIT_CALL_SIGNATURE_COMMANDS:
+            flags.append("--no-show-signature")
+        words = [*words[:index], *_GIT_CALL_READ_OPTIONS, *words[index : index + 1], *flags, *words[index + 1 :]]
+        env.update(_GIT_CALL_READ_VARIABLES)
+    feed = {"input": input} if input is not None else {"stdin": subprocess.DEVNULL}
+    return subprocess.run(
+        [git_path(), *words],
+        cwd=cwd,
+        env=env,
+        capture_output=True,
+        timeout=timeout,
+        text=text,
+        encoding=encoding,
+        errors=errors,
+        **feed,
+    )
+# --- git_call copy end ---
 
 
 def _read_event() -> dict:
@@ -236,10 +424,10 @@ def _current_branch(cwd: str | None) -> str | None:
     # locale, a non-ASCII name under a locale that is not UTF-8 read one way
     # here and another in the list, and matched no protected name.
     try:
-        out = subprocess.run(
+        out = git_call(
             ["git", "rev-parse", "--abbrev-ref", "HEAD"],
             cwd=cwd or None,
-            capture_output=True,
+            write=False,
             timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
@@ -252,10 +440,10 @@ def _current_branch(cwd: str | None) -> str | None:
     # and let a commit through on an unborn `main`. The symbolic ref still
     # names the branch; outside a repository it fails too, and None stands.
     try:
-        ref = subprocess.run(
+        ref = git_call(
             ["git", "symbolic-ref", "--short", "-q", "HEAD"],
             cwd=cwd or None,
-            capture_output=True,
+            write=False,
             timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
@@ -276,10 +464,10 @@ def _staged_index_nonempty(cwd: str | None) -> bool:
     the commit rather than waving through a commit it could not inspect.
     """
     try:
-        out = subprocess.run(
+        out = git_call(
             ["git", "diff", "--cached", "--quiet"],
             cwd=cwd or None,
-            capture_output=True,
+            write=False,
             text=True,
             timeout=10,
         )
@@ -317,11 +505,11 @@ def _intent_to_add_entries(cwd: str | None) -> list[str] | None:
     listed: list[set[tuple[bytes, bytes]]] = []
     for visible in (["--ita-visible-in-index"], []):
         try:
-            out = subprocess.run(
+            out = git_call(
                 ["git", "-c", "diff.relative=false", "diff", "--cached", *visible,
                  "--name-status", "--no-renames", "-z"],
                 cwd=cwd or None,
-                capture_output=True,
+                write=False,
                 timeout=10,
             )
         except (OSError, subprocess.SubprocessError):
@@ -598,11 +786,12 @@ class _Lexer(shlex.shlex):
     squared: a Bash command holding one word of about 2.5 MB kept the guard
     past Claude Code's 600 s hook timeout, which under the guard item's
     `"onFailure": "block"` refuses the call. This read_token is the stdlib's
-    (CPython 3.11 to 3.14 ship the same one), branch for branch, with the
-    token kept as a list of characters and joined once at its end; only its
-    debug prints are left out, since the guard never sets `debug`. Every
-    other method is shlex's own, and the tests compare the two readings on
-    generated text.
+    (CPython 3.11 to 3.14 ship the same one; the header's range,
+    `>=3.11,<3.16`, also allows 3.15, on which CI runs the tests), branch
+    for branch, with the token kept as a list of characters and joined once
+    at its end; only its debug prints are left out, since the guard never
+    sets `debug`. Every other method is shlex's own, and the tests compare
+    the two readings on generated text on every minor of that range.
     """
 
     def read_token(self):  # noqa: C901, PLR0912  (the stdlib's state machine, kept whole)
@@ -1592,10 +1781,10 @@ def _staged_blob(path: str, cwd: str | None) -> tuple[bool, str]:
     timeout, path not in the index): the caller fails closed on it.
     """
     try:
-        out = subprocess.run(
+        out = git_call(
             ["git", "show", f":{path}"],
             cwd=cwd or None,
-            capture_output=True,
+            write=False,
             text=True,
             timeout=10,
         )
@@ -1766,6 +1955,29 @@ _STORE_BACKEND = "jsonl"
 # mem_common.read_state() here, which would block or read on.
 _LATCH_READ_CAP = 1 << 20
 
+# mem_common._MAX_JSON_DEPTH: a latch that nests lists and objects deeper
+# than this reads as unreadable, on every Python, as read_state() reads it.
+_MAX_JSON_DEPTH = 32
+
+
+def _nested_too_deep(value: object) -> bool:
+    """mem_common.nested_too_deep(): True when ``value`` nests lists and
+    objects deeper than _MAX_JSON_DEPTH. Walked without recursion, so the
+    check itself can never raise."""
+    pending = [(value, 1)]
+    while pending:
+        item, depth = pending.pop()
+        if isinstance(item, dict):
+            children = item.values()
+        elif isinstance(item, list):
+            children = item
+        else:
+            continue
+        if depth > _MAX_JSON_DEPTH:
+            return True
+        pending.extend((child, depth + 1) for child in children)
+    return False
+
 
 def _latch_present(state_path: Path) -> bool:
     """True when anything sits at the latch path, or when that cannot be told.
@@ -1787,7 +1999,8 @@ def _read_latch(state_path: Path) -> dict | None:
     """mem_common.read_state(): the latch object, or None. Never raises.
 
     Missing, unreadable, blank, unparseable and non-object latches all read as
-    None. It also swallows the errors a hostile path can raise (a NUL in the
+    None, and so does one nested deeper than _MAX_JSON_DEPTH, whatever the
+    Python. It also swallows the errors a hostile path can raise (a NUL in the
     path, a folder), opens the latch without blocking and reads at most
     _LATCH_READ_CAP bytes: an exception or a hang here would end with no
     decision at all.
@@ -1818,6 +2031,8 @@ def _read_latch(state_path: Path) -> dict | None:
     try:
         data = json.loads(text)
     except (ValueError, RecursionError):
+        return None
+    if _nested_too_deep(data):
         return None
     return data if isinstance(data, dict) else None
 

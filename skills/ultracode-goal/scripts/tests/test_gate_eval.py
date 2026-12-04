@@ -17,6 +17,7 @@ downgrade-to-reloop floor).
 from __future__ import annotations
 
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -772,6 +773,8 @@ def _write_mutant(tmp_path, name, *pairs):
         src = src.replace(old, new, 1)
     path = tmp_path / f"mutant_{name}.py"
     path.write_text(src, encoding="utf-8")
+    # The script imports lib/ from its own folder, so the copy gets the folder beside it.
+    shutil.copytree(SCRIPT.parent / "lib", tmp_path / "lib", ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True)
     return path
 
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
 """UltraCode-Goal turn-budget Stop hook (Claude Code hook).
@@ -93,11 +93,35 @@ State file: <impl>/.budget-<story>.json  {turns:int}
 Turn-ceiling marker: <impl>/.escalation-<story>.md
 """
 
-import errno
 import json
+import sys
+
+# This hook imports nothing from lib/, so it keeps its own copy of
+# lib/native_windows.py's platform values and warning between the two fence
+# lines below, line for line, and the parity test in test/test-native-windows.py
+# compares the two.
+# --- native_windows copy begin: lib/native_windows.py, line for line ---
+# The values of sys.platform on native Windows, compared whole: a substring
+# test would also match darwin, where UCG runs.
+NATIVE_WINDOWS_PLATFORMS = frozenset({"win32", "cygwin", "msys"})
+# What the guard says on native Windows, where the hooks let every call through.
+HOOK_WARNING = (
+    "UltraCode-Goal: UCG's guard is off on native Windows, where UCG 9.0.0 does not run yet, "
+    "so this tool call goes ahead unchecked. Ways out: install the last 8.x release "
+    "(`npx bmad-module-ultracode-goal@8 install`), remove UCG's hook entries from "
+    "`.claude/settings.local.json`, or work in WSL."
+)
+# --- native_windows copy end ---
+
+# On native Windows, where UCG 9.0.0 does not run, the stop goes ahead before
+# anything else is imported or read: nothing is printed and no turn is booked
+# (the guard says why, on every tool call).
+if sys.platform in NATIVE_WINDOWS_PLATFORMS:
+    sys.exit(0)
+
+import errno
 import os
 import stat
-import sys
 from pathlib import Path
 from typing import NoReturn
 

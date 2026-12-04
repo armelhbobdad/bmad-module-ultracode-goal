@@ -19,6 +19,11 @@ from typing import NamedTuple
 
 import pytest
 
+try:
+    import resource
+except ImportError:
+    resource = None
+
 HOOK = Path(__file__).resolve().parents[1] / "hooks" / "guard_pretooluse.py"
 
 # git env vars that, if inherited from the host (e.g. a git hook context), would
@@ -5392,8 +5397,10 @@ def test_csr_guard_imports_only_the_standard_library() -> None:
 
 
 @pytest.fixture
-def mem_common():
-    """lib/mem_common.py imported in-process from its file, fresh per test."""
+def mem_common(monkeypatch):
+    """lib/mem_common.py imported in-process from its file, fresh per test. The scripts folder goes
+    first on sys.path for the test, as test_mem_common.py puts it, since the module imports lib/."""
+    monkeypatch.syspath_prepend(str(SCRIPTS))
     spec = importlib.util.spec_from_file_location("ucg_mem_common_under_test", _MEM_COMMON)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -5405,6 +5412,11 @@ def _parity_corpus(tmp_path: Path) -> dict[str, object]:
     store = tmp_path / "abs" / "recall"
     without_store = _v2_latch(store)
     del without_store["store"]
+    # 32 lists under the latch's own object: one level past the 32 both
+    # readers allow.
+    nested: list = []
+    for _ in range(31):
+        nested = [nested]
     return {
         "v1-green-by-old-rules": _GREEN_STATE,
         "v1-red": {**_GREEN_STATE, "recall": "off"},
@@ -5444,6 +5456,9 @@ def _parity_corpus(tmp_path: Path) -> dict[str, object]:
         # json.loads raises RecursionError on these: both readers read None.
         "deep-array": "[" * 100000 + "]" * 100000,
         "deep-object": '{"a":' * 50000 + "1" + "}" * 50000,
+        # Every Python parses this one, and it would read green: both readers
+        # read None, past the depth bound.
+        "v2-green-nested-past-the-depth-bound": {**_v2_latch(store), "nested": nested},
     }
 
 
@@ -5507,6 +5522,32 @@ def test_csr_parity_corpus_reads_as_the_spec_says(guard_module, tmp_path: Path, 
     assert view("version-3") == (3, False, None)
     assert view("zero-byte") == (None, False, None)
     assert guard_module._read_latch(tmp_path / "nowhere" / ".mem-state.json") is None
+
+
+def test_read_latch_refuses_a_latch_nested_past_the_depth_bound(guard_module, tmp_path: Path) -> None:
+    """A green latch whose one extra field takes it to 32 levels of lists and
+    objects reads as itself; the same latch one level deeper, which every
+    Python parses and which reads green once parsed, reads as None, as
+    mem_common.read_state() reads it, and the parity corpus holds it."""
+    store = tmp_path / "abs" / "recall"
+
+    def latch(levels: int) -> dict:
+        field: list = []
+        for _ in range(levels - 2):
+            field = [field]
+        return {**_v2_latch(store), "nested": field}
+
+    at_bound = _write_latch_payload(tmp_path / "at-bound", latch(32))
+    assert json.dumps(latch(32)).count("[") == 31
+    assert guard_module._read_latch(at_bound) == latch(32)
+    assert guard_module._latch_view(guard_module._read_latch(at_bound))["store_ok"] is True
+
+    past = _write_latch_payload(tmp_path / "past-bound", latch(33))
+    parsed = json.loads(past.read_text(encoding="utf-8"))
+    assert parsed == latch(33)
+    assert guard_module._latch_view(parsed)["store_ok"] is True
+    assert guard_module._read_latch(past) is None
+    assert _parity_corpus(tmp_path)["v2-green-nested-past-the-depth-bound"] == latch(33)
 
 
 @_NEEDS_GIT
@@ -8040,8 +8081,29 @@ def _no_catch_all(src: str) -> tuple[str, str]:
     return src[start:end], "    _decide()"
 
 
+# Where Python stops reading nested JSON depends on the stack from 3.14 on:
+# 3.11 to 3.13 raise RecursionError at the recursion limit whatever the stack,
+# while the C decoder of 3.14 and later reads on until the C stack nears its
+# end, so under `ulimit -s unlimited` it reads `_DEEP` whole. The hook is
+# started with its stack capped at 8 MB, the usual Linux default, so `_DEEP`
+# is past what Python reads on every version and machine.
+_STACK_CAP = 8 * 1024 * 1024
+
+
+def _cap_the_stack() -> None:
+    """Run in the child before exec: lower its soft stack limit to the cap."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    if soft == resource.RLIM_INFINITY or soft > _STACK_CAP:
+        resource.setrlimit(resource.RLIMIT_STACK, (_STACK_CAP, hard))
+
+
+# Windows has no resource module, and its stack size is set in the executable.
+_STACK_CAPPED: dict = {"preexec_fn": _cap_the_stack} if resource is not None else {}
+
+
 def _raw_proc(hook_path: Path, stdin: str, cwd: Path) -> subprocess.CompletedProcess:
-    """Run a copy of the hook on stdin as given, which need not be an object."""
+    """Run a copy of the hook on stdin as given, which need not be an object,
+    with its stack capped."""
     return subprocess.run(
         [sys.executable, str(hook_path)],
         input=stdin,
@@ -8049,6 +8111,7 @@ def _raw_proc(hook_path: Path, stdin: str, cwd: Path) -> subprocess.CompletedPro
         capture_output=True,
         text=True,
         env=dict(os.environ),
+        **_STACK_CAPPED,
     )
 
 

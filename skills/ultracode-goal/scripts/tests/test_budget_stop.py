@@ -23,6 +23,11 @@ from pathlib import Path
 
 import pytest
 
+try:
+    import resource
+except ImportError:
+    resource = None
+
 HOOK =Path(__file__).resolve().parents[1] / "hooks" / "budget_stop.py"
 _SKILL_ROOT = Path(__file__).resolve().parents[2]
 _REPO_ROOT = Path(__file__).resolve().parents[4]
@@ -206,13 +211,39 @@ def test_a_story_marker_that_is_not_utf8_still_counts_against_unknown(tmp_path: 
 # counted is lost. These inputs each raised out of the hook before it counted.
 
 
+# Where Python stops reading nested JSON depends on the stack from 3.14 on:
+# 3.11 to 3.13 raise RecursionError at the recursion limit whatever the stack,
+# while the C decoder of 3.14 and later reads on until the C stack nears its
+# end, so under `ulimit -s unlimited` it reads an input 100,000 levels deep.
+# The hook is started with its stack capped at 8 MB, the usual Linux default,
+# so such an input is past what Python reads on every version and machine.
+_STACK_CAP = 8 * 1024 * 1024
+
+
+def _cap_the_stack() -> None:
+    """Run in the child before exec: lower its soft stack limit to the cap."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    if soft == resource.RLIM_INFINITY or soft > _STACK_CAP:
+        resource.setrlimit(resource.RLIMIT_STACK, (_STACK_CAP, hard))
+
+
+# Windows has no resource module, and its stack size is set in the executable.
+_STACK_CAPPED: dict = {"preexec_fn": _cap_the_stack} if resource is not None else {}
+
+
 def _run_raw(
     stdin: str | bytes, cwd: Path, env_extra: dict, timeout: float | None = None
 ) -> subprocess.CompletedProcess:
     env = {**os.environ, **env_extra}
     data = stdin.encode("utf-8") if isinstance(stdin, str) else stdin
     return subprocess.run(
-        [sys.executable, str(HOOK)], input=data, cwd=cwd, capture_output=True, env=env, timeout=timeout
+        [sys.executable, str(HOOK)],
+        input=data,
+        cwd=cwd,
+        capture_output=True,
+        env=env,
+        timeout=timeout,
+        **_STACK_CAPPED,
     )
 
 

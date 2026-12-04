@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
 """Link the main tree's dependency folders into a gate's measurement worktree.
@@ -120,6 +120,18 @@ project root, or `--install` comes without `--impl-artifacts`, and 3 when
 
 from __future__ import annotations
 
+import sys
+
+# On native Windows the script refuses before anything else runs. Its own
+# folder goes first on sys.path, from __file__ alone (left where it is when it
+# is first already), so that `lib` is the kernel's own package wherever the
+# script is started or loaded from.
+if sys.path[:1] != [__file__.rpartition("\\" if __file__.rfind("\\") > __file__.rfind("/") else "/")[0]]:
+    sys.path.insert(0, __file__.rpartition("\\" if __file__.rfind("\\") > __file__.rfind("/") else "/")[0])
+from lib import native_windows
+
+native_windows.refuse(1)
+
 import argparse
 import json
 import os
@@ -127,8 +139,11 @@ import re
 import shutil
 import stat
 import subprocess
-import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
 
 DEPENDENCY_DIR = "node_modules"
 # Folders the walk never enters, by name.
@@ -426,12 +441,12 @@ def _inside(path: str | Path, folder: Path) -> bool:
 def _listed_worktrees(project_root: Path) -> tuple[list[str], str]:
     """The worktrees `git worktree list --porcelain` gives for project_root, main first, or why not."""
     try:
-        proc = subprocess.run(
+        proc = git_call(
             ["git", "-C", str(project_root), "worktree", "list", "--porcelain"],
-            capture_output=True,
+            cwd=None,
+            write=False,
             encoding="utf-8",
             errors="replace",
-            stdin=subprocess.DEVNULL,
         )
     except OSError as exc:
         return [], f"git could not run: {exc}"

@@ -10,6 +10,7 @@ const fs = require('fs-extra');
 const yaml = require('js-yaml');
 const { Installer } = require('../lib/installer');
 const { UI } = require('../lib/ui');
+const nativeWindows = require('../native-windows');
 
 const UCG_FOLDER = '_bmad/ucg';
 
@@ -18,6 +19,9 @@ module.exports = {
   description: 'Update UCG files and reinstall the skill (preserves config)',
   options: [],
   action: async () => {
+    // UCG 9.0.0 does not run on native Windows yet: refuse there before
+    // anything in the project is read or written.
+    if (nativeWindows.isNativeWindows()) nativeWindows.refuse();
     try {
       const projectDir = process.cwd();
       const ucgDir = path.join(projectDir, UCG_FOLDER);

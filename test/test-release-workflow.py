@@ -103,6 +103,13 @@ Covers:
     minor compared as a number) and fails below it naming .nvmrc as the
     fix; no step installs npm or writes $GITHUB_PATH, release.yaml names no
     npm@latest, and no comment describes Node 22.22.2 or its npm 10.9.7
+  - The Python jobs: one per minor of the scripts' range, 3.11 to 3.15, on
+    ubuntu-latest alone, each a copy of the checkout and setup-uv steps of
+    quality.yaml's python job, skipped on version_bump=resume; the release
+    job needs the five and, read over every result of theirs on every
+    choice of version_bump, runs only when every one succeeded, or on a
+    resume where none ran. The check runs on release.yaml and on copies of
+    it with one problem seeded each
 
 The behaviour tests need bash and jq (both on the GitHub-hosted Ubuntu
 runner) and are skipped on Windows. The version step's tests also need node
@@ -113,6 +120,8 @@ they load.
 
 from __future__ import annotations
 
+import copy
+import itertools
 import json
 import os
 import re
@@ -120,6 +129,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Callable, NamedTuple
 
 import pytest
 import yaml
@@ -2167,3 +2177,224 @@ def test_ci_runs_node_24_while_the_supported_floor_stays_22():
     smoke = yaml.safe_load((WORKFLOWS / "install-smoke.yaml").read_text(encoding="utf-8"))
     node = [s for s in smoke["jobs"]["smoke"]["steps"] if s.get("uses", "").startswith("actions/setup-node@")]
     assert [s["with"]["node-version"] for s in node] == ["22"]
+
+
+# --------------------------------------------------------------------------
+# The Python jobs before the release job
+# --------------------------------------------------------------------------
+
+# The minors of the range the scripts' headers declare (">=3.11,<3.16").
+PYTHON_MINORS = ("3.11", "3.12", "3.13", "3.14", "3.15")
+PYTHON_SUITE = "npm run test:python"
+CHECKOUT = "actions/checkout@"
+SETUP_UV = "astral-sh/setup-uv@"
+# The results GitHub gives a job that another one needs.
+JOB_RESULTS = ("success", "failure", "cancelled", "skipped")
+STATUS_CALL = re.compile(r"\b(?:always|success|failure|cancelled)\(\)")
+
+
+def job_runs(expression: str, needed: dict[str, str], bump: str) -> bool:
+    """Whether a job with this `if:` runs, given the result of each job it needs.
+
+    As GitHub decides it: success() holds when every needed job succeeded,
+    failure() when one failed, cancelled() when one was cancelled, and an
+    `if:` that calls none of the four runs only where success() holds.
+    """
+    if not STATUS_CALL.search(expression):
+        expression = f"success() && ({expression})"
+    context = {"github.ref": "refs/heads/main", "github.event.inputs.version_bump": bump}
+    context.update({f"needs.{job}.result": result for job, result in needed.items()})
+    saved = dict(STATUS)
+    STATUS.update(
+        success=all(result == "success" for result in needed.values()),
+        failure=any(result == "failure" for result in needed.values()),
+        cancelled=any(result == "cancelled" for result in needed.values()),
+    )
+    try:
+        return evaluate(expression, context, {})
+    finally:
+        STATUS.update(saved)
+
+
+def release_ought_to_run(needed: dict[str, str], bump: str) -> bool:
+    """Every Python job succeeded, or the dispatch is a resume and none ran."""
+    results = needed.values()
+    return all(result == "success" for result in results) or (
+        bump == "resume" and all(result == "skipped" for result in results)
+    )
+
+
+def python_job_step(job: dict, prefix: str) -> dict:
+    """The job's first step using an action `prefix` names, its python-version
+    left out (an empty step when it has none)."""
+    found = next((s for s in job.get("steps", []) if str(s.get("uses", "")).startswith(prefix)), {})
+    given = {key: value for key, value in (found.get("with") or {}).items() if key != "python-version"}
+    return {**found, "with": given}
+
+
+def python_job_problems(workflow: dict, quality: dict) -> list[str]:
+    """One line per problem of the jobs that run the Python tests, and of the
+    release job's dependence on them."""
+    jobs = workflow["jobs"]
+    # PyYAML reads the bare `on:` key as the boolean true.
+    trigger = workflow.get("on", workflow.get(True))
+    choices = trigger["workflow_dispatch"]["inputs"]["version_bump"]["options"]
+    legs = {
+        job_id: job
+        for job_id, job in jobs.items()
+        if any(str(s.get("run", "")).strip() == PYTHON_SUITE for s in job.get("steps", []))
+    }
+    versions = {
+        job_id: tuple(
+            str((s.get("with") or {}).get("python-version"))
+            for s in job["steps"]
+            if str(s.get("uses", "")).startswith(SETUP_UV)
+        )
+        for job_id, job in legs.items()
+    }
+    problems = []
+    for minor in PYTHON_MINORS:
+        count = list(versions.values()).count((minor,))
+        if count != 1:
+            problems.append(f"{minor}: {count} jobs run the Python tests on it, not one")
+    python = quality["jobs"]["python"]
+    for job_id, job in legs.items():
+        if versions[job_id] not in {(minor,) for minor in PYTHON_MINORS}:
+            problems.append(f"{job_id} runs the Python tests on {', '.join(versions[job_id])}, outside the range")
+        if job.get("runs-on") != "ubuntu-latest" or "strategy" in job:
+            problems.append(f"{job_id} runs on {job.get('runs-on')}, not on ubuntu-latest alone")
+        for prefix, action in ((CHECKOUT, "checkout"), (SETUP_UV, "setup-uv")):
+            if python_job_step(job, prefix) != python_job_step(python, prefix):
+                problems.append(f"{job_id}: its {action} step is not the one of quality.yaml's python job")
+        for bump in choices:
+            runs = job_runs(str(job.get("if", "success()")), {}, bump)
+            if runs != (bump != "resume"):
+                problems.append(f"{job_id} {'runs' if runs else 'does not run'} on version_bump={bump}")
+    release = jobs["release"]
+    if sorted(release.get("needs", [])) != sorted(legs):
+        problems.append(f"the release job needs {release.get('needs')}, not the Python jobs {sorted(legs)}")
+    condition = str(release.get("if", "success()"))
+    rows = (
+        (dict(zip(sorted(legs), results)), bump)
+        for results in itertools.product(JOB_RESULTS, repeat=len(legs))
+        for bump in choices
+    )
+    wrong = next(
+        ((needed, bump) for needed, bump in rows if job_runs(condition, needed, bump) != release_ought_to_run(needed, bump)),
+        None,
+    )
+    if wrong is not None:
+        needed, bump = wrong
+        verb = "runs" if job_runs(condition, needed, bump) else "does not run"
+        problems.append(f"the release job {verb} on version_bump={bump} when its Python jobs end {needed}")
+    return problems
+
+
+def _python_step(workflow: dict, job: str, prefix: str) -> dict:
+    return next(s for s in workflow["jobs"][job]["steps"] if str(s.get("uses", "")).startswith(prefix))
+
+
+def _replace_in_condition(workflow: dict, old: str, new: str) -> None:
+    release = workflow["jobs"]["release"]
+    assert release["if"].count(old) == 1, old
+    release["if"] = release["if"].replace(old, new)
+
+
+class PythonJobSeed(NamedTuple):
+    change: Callable[[dict], None]
+    expected: tuple[str, ...]
+
+
+PYTHON_JOB_SEEDS = {
+    "seeded-a-minor-run-twice-and-one-not-at-all": PythonJobSeed(
+        lambda w: _python_step(w, "python313", SETUP_UV)["with"].update({"python-version": "3.12"}),
+        ("3.12: 2 jobs run the Python tests on it", "3.13: 0 jobs run the Python tests on it"),
+    ),
+    "seeded-a-minor-outside-the-range": PythonJobSeed(
+        lambda w: _python_step(w, "python315", SETUP_UV)["with"].update({"python-version": "3.16"}),
+        ("python315 runs the Python tests on 3.16, outside the range",),
+    ),
+    "seeded-a-job-on-windows": PythonJobSeed(
+        lambda w: w["jobs"]["python312"].update({"runs-on": "windows-latest"}),
+        ("python312 runs on windows-latest, not on ubuntu-latest alone",),
+    ),
+    "seeded-a-job-over-an-os-matrix": PythonJobSeed(
+        lambda w: w["jobs"]["python314"].update({"strategy": {"matrix": {"os": ["ubuntu-latest"]}}}),
+        ("python314 runs on ubuntu-latest, not on ubuntu-latest alone",),
+    ),
+    "seeded-a-checkout-that-is-not-the-python-jobs": PythonJobSeed(
+        lambda w: _python_step(w, "python311", CHECKOUT).update({"with": {"fetch-depth": 0}}),
+        ("python311: its checkout step is not the one of quality.yaml's python job",),
+    ),
+    "seeded-a-setup-uv-that-is-not-the-python-jobs": PythonJobSeed(
+        lambda w: _python_step(w, "python313", SETUP_UV)["with"].pop("cache-dependency-glob"),
+        ("python313: its setup-uv step is not the one of quality.yaml's python job",),
+    ),
+    "seeded-a-job-that-runs-on-a-resume": PythonJobSeed(
+        lambda w: w["jobs"]["python311"].pop("if"),
+        ("python311 runs on version_bump=resume",),
+    ),
+    "seeded-a-release-job-that-needs-a-job-less": PythonJobSeed(
+        lambda w: w["jobs"]["release"]["needs"].remove("python315"),
+        ("the release job needs",),
+    ),
+    "seeded-a-condition-with-no-status-function": PythonJobSeed(
+        lambda w: _replace_in_condition(w, "!cancelled() && ", ""),
+        ("the release job does not run on version_bump=resume",),
+    ),
+    # The first row the table gets wrong: a cancelled python312 is not it,
+    # since !cancelled() stops the release job then.
+    "seeded-a-condition-that-reads-a-skipped-job-as-success": PythonJobSeed(
+        lambda w: _replace_in_condition(
+            w, "needs.python312.result == 'success'", "needs.python312.result != 'failure'"
+        ),
+        (
+            "the release job runs on version_bump=alpha when its Python jobs end {'python311': 'success', "
+            "'python312': 'skipped', 'python313': 'success', 'python314': 'success', 'python315': 'success'}",
+        ),
+    ),
+    # A condition that asks only that no Python job failed: failure() and
+    # cancelled() stop it on a failed or a cancelled job, and a skipped one
+    # is the first row it gets wrong.
+    "seeded-a-condition-that-asks-only-that-no-job-failed": PythonJobSeed(
+        lambda w: _replace_in_condition(
+            w,
+            "(needs.python311.result == 'success' && needs.python312.result == 'success' && "
+            "needs.python313.result == 'success' && needs.python314.result == 'success' && "
+            "needs.python315.result == 'success')",
+            "!failure()",
+        ),
+        (
+            "the release job runs on version_bump=alpha when its Python jobs end {'python311': 'success', "
+            "'python312': 'success', 'python313': 'success', 'python314': 'success', 'python315': 'skipped'}",
+        ),
+    ),
+    "seeded-a-condition-that-leaves-a-job-out": PythonJobSeed(
+        lambda w: _replace_in_condition(w, "needs.python313.result == 'success' && ", ""),
+        ("the release job runs on version_bump=alpha",),
+    ),
+    "seeded-a-condition-that-runs-a-resume-after-a-failure": PythonJobSeed(
+        lambda w: _replace_in_condition(w, " && needs.python311.result == 'skipped'", ""),
+        ("the release job runs on version_bump=resume",),
+    ),
+    "seeded-a-condition-that-ignores-the-resume": PythonJobSeed(
+        lambda w: _replace_in_condition(w, "github.event.inputs.version_bump == 'resume' && ", ""),
+        ("the release job runs on version_bump=alpha",),
+    ),
+}
+
+
+@pytest.mark.parametrize("seed", [None, *PYTHON_JOB_SEEDS], ids=["release-workflow", *PYTHON_JOB_SEEDS])
+def test_python_matrix_covers_range(seed, tmp_path):
+    workflow = load_workflow()
+    quality = yaml.safe_load(QUALITY.read_text(encoding="utf-8"))
+    if seed is None:
+        assert python_job_problems(workflow, quality) == []
+        return
+    seeded = copy.deepcopy(workflow)
+    PYTHON_JOB_SEEDS[seed].change(seeded)
+    written = tmp_path / "release.yaml"
+    written.write_text(yaml.safe_dump(seeded, sort_keys=False), encoding="utf-8")
+    problems = python_job_problems(yaml.safe_load(written.read_text(encoding="utf-8")), quality)
+    for expected in PYTHON_JOB_SEEDS[seed].expected:
+        assert any(expected in problem for problem in problems), problems

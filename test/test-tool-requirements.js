@@ -7,7 +7,10 @@
  * node-version and python-version, written out or in a matrix, the Claude
  * Code minimums preflight_check.py launches above, the README "Tested with"
  * rows, the list's own schema), --write, and the PEP 723 requires-python
- * headers under skills/.
+ * headers under skills/. They also pin what the list itself gives Python
+ * (the minimum 3.11, no upper bound, and every minor of the scripts' range as
+ * tested), git and uv (no minimum) and Claude Code (the minimum 2.1.295), each
+ * check also run on a copy with the violation seeded.
  *
  * Each case copies the files the tool reads into a throwaway folder, changes
  * one thing and runs the tool there through --root. Expected line numbers are
@@ -284,12 +287,12 @@ jobs:
 test('a CI python-version that is not a tested version', () => {
   const root = makeRoot();
   const file = '.github/workflows/quality.yaml';
-  edit(root, file, 'python-version: "3.12"', 'python-version: "3.13"');
+  edit(root, file, 'python-version: "3.12"', 'python-version: "3.16"');
   expectFinding(
     root,
     file,
-    lineOf(root, file, 'python-version: "3.13"'),
-    /python-version 3\.13 is not a Python tested version .* \(3\.11, 3\.12\)/,
+    lineOf(root, file, 'python-version: "3.16"'),
+    /python-version 3\.16 is not a Python tested version .* \(3\.11, 3\.12, 3\.13, 3\.14, 3\.15\)/,
   );
 });
 
@@ -304,6 +307,7 @@ test('no workflow runs the Python minimum', () => {
   const root = makeRoot();
   const file = '.github/workflows/quality.yaml';
   edit(root, file, 'python-version: "3.11"', 'python-version: "3.12"');
+  edit(root, '.github/workflows/release.yaml', 'python-version: "3.11"', 'python-version: "3.12"');
   const { status, out } = run(root);
   assert.strictEqual(status, 1, out);
   assert.match(out, /no workflow runs Python 3\.11, the minimum/);
@@ -313,6 +317,7 @@ test('a matrix and a list are read item by item, each at its line and once; anot
   const root = makeRoot();
   // The matrix below is left as the only run of the Python minimum.
   edit(root, '.github/workflows/quality.yaml', 'python-version: "3.11"', 'python-version: "3.12"');
+  edit(root, '.github/workflows/release.yaml', 'python-version: "3.11"', 'python-version: "3.12"');
   const file = '.github/workflows/extra.yaml';
   write(
     root,
@@ -340,7 +345,7 @@ jobs:
           node-version: \${{ matrix.node }}
       - uses: actions/setup-python@v6
         with:
-          python-version: ["3.12", "3.13"]
+          python-version: ["3.12", "3.16"]
       - uses: actions/setup-python@v6
         with:
           python-version: \${{ inputs.python }}
@@ -352,8 +357,8 @@ jobs:
     out.split('\n').filter((line) => /^\S+:\d+: /.test(line)),
     [
       `${file}:${lineOf(root, file, '- node: "20"')}: node-version 20 is not a Node.js tested version in ${REQUIREMENTS} (22, 24)`,
-      `${file}:${lineOf(root, file, 'python: ["3.11", "3.10"]')}: python-version 3.10 is not a Python tested version in ${REQUIREMENTS} (3.11, 3.12)`,
-      `${file}:${lineOf(root, file, '["3.12", "3.13"]')}: python-version 3.13 is not a Python tested version in ${REQUIREMENTS} (3.11, 3.12)`,
+      `${file}:${lineOf(root, file, 'python: ["3.11", "3.10"]')}: python-version 3.10 is not a Python tested version in ${REQUIREMENTS} (3.11, 3.12, 3.13, 3.14, 3.15)`,
+      `${file}:${lineOf(root, file, '["3.12", "3.16"]')}: python-version 3.16 is not a Python tested version in ${REQUIREMENTS} (3.11, 3.12, 3.13, 3.14, 3.15)`,
     ],
   );
 });
@@ -392,8 +397,8 @@ jobs:
     out.split('\n').filter((line) => /^\S+:\d+: /.test(line)),
     [
       `${file}:${lineOf(root, file, 'node-version: "21"')}: node-version 21 is not a Node.js tested version in ${REQUIREMENTS} (22, 24)`,
-      `${file}:${lineOf(root, file, 'python-version: |')}: python-version 3.9 is not a Python tested version in ${REQUIREMENTS} (3.11, 3.12)`,
-      `${file}:${lineOf(root, file, '&python "3.8"')}: python-version 3.8 is not a Python tested version in ${REQUIREMENTS} (3.11, 3.12)`,
+      `${file}:${lineOf(root, file, 'python-version: |')}: python-version 3.9 is not a Python tested version in ${REQUIREMENTS} (3.11, 3.12, 3.13, 3.14, 3.15)`,
+      `${file}:${lineOf(root, file, '&python "3.8"')}: python-version 3.8 is not a Python tested version in ${REQUIREMENTS} (3.11, 3.12, 3.13, 3.14, 3.15)`,
     ],
   );
 });
@@ -527,7 +532,12 @@ test('a hand edit to the table is reported, and --write puts it back', () => {
 
 test('a new minimum: --write regenerates the table, and every stale copy is still reported', () => {
   const root = makeRoot();
-  edit(root, REQUIREMENTS, 'minimum: "3.11"\n    tested: ["3.11", "3.12"]', 'minimum: "3.12"\n    tested: ["3.12"]');
+  edit(
+    root,
+    REQUIREMENTS,
+    'minimum: "3.11"\n    tested: ["3.11", "3.12", "3.13", "3.14", "3.15"]',
+    'minimum: "3.12"\n    tested: ["3.12"]',
+  );
   const checked = run(root);
   assert.strictEqual(checked.status, 1, checked.out);
   assert.match(checked.out, /docs\/getting-started\.md:\d+: the prerequisites table differs/);
@@ -540,7 +550,7 @@ test('a new minimum: --write regenerates the table, and every stale copy is stil
     ['README.md', 'python.org/) >= 3.11'],
     ['CONTRIBUTING.md', 'python.org/) >= 3.11'],
     ['.github/workflows/quality.yaml', 'python-version: "3.11"'],
-    [PREFLIGHT, 'requires-python = ">=3.11"'],
+    [PREFLIGHT, 'requires-python = ">=3.11,<3.16"'],
   ]) {
     assert.match(wrote.out, new RegExp(`${file.replaceAll('.', String.raw`\.`)}:${lineOf(root, file, text)}: `), `${file} not reported`);
   }
@@ -627,6 +637,101 @@ test('in GitHub Actions each finding is also an error annotation', () => {
   const { status, out } = run(root, ['--check'], { GITHUB_ACTIONS: 'true' });
   assert.strictEqual(status, 1, out);
   assert.match(out, /^::error file=\.nvmrc,line=1::/m);
+});
+
+// --- What the list gives Python, git, uv and Claude Code ---
+
+// The keys a tool of the list can hold. None of them bounds a version from
+// above, so a key outside them could.
+const TOOL_KEY_NAMES = new Set(['name', 'summary', 'kind', 'used_for', 'minimum', 'tested', 'basis', 'install_url', 'tested_with_row']);
+// The minors the scripts' headers allow (">=3.11,<3.16"), each run by CI.
+const PYTHON_MINORS = ['3.11', '3.12', '3.13', '3.14', '3.15'];
+
+/** A copy of the files the tool reads, with `key`'s minimum line in the list set to `value`. */
+function rootWithMinimum(key, value) {
+  const root = makeRoot();
+  const lines = read(root, REQUIREMENTS).split('\n');
+  const start = lines.indexOf(`  ${key}:`);
+  assert.notStrictEqual(start, -1, `${REQUIREMENTS} holds no ${key}`);
+  const at = lines.findIndex((line, index) => index > start && line.startsWith('    minimum: '));
+  lines[at] = `    minimum: ${value}`;
+  write(root, REQUIREMENTS, lines.join('\n'));
+  return root;
+}
+
+/** What the list at `root` says of Python that it should not: a minimum other than 3.11, a key that may bound it from above, tested versions other than the range's minors. */
+function pythonRangeProblems(root) {
+  const { python } = loadRequirements(root).data.tools;
+  const problems = [];
+  if (python.minimum !== '3.11') problems.push(`the Python minimum is ${JSON.stringify(python.minimum)}, not "3.11"`);
+  const others = Object.keys(python).filter((key) => !TOOL_KEY_NAMES.has(key));
+  if (others.length > 0) problems.push(`Python has ${others.join(', ')}, which may bound it from above`);
+  if (JSON.stringify(python.tested) !== JSON.stringify(PYTHON_MINORS)) {
+    problems.push(`Python is tested on ${JSON.stringify(python.tested)}, not on ${JSON.stringify(PYTHON_MINORS)}`);
+  }
+  return problems;
+}
+
+/** git or uv with a minimum in the list at `root`. */
+function minimumProblems(root) {
+  const { tools } = loadRequirements(root).data;
+  return ['git', 'uv'].filter((key) => tools[key].minimum !== null).map((key) => `${key} has the minimum ${tools[key].minimum}`);
+}
+
+/** A Claude Code minimum other than 2.1.295 in the list at `root`. */
+function claudeCodeMinimumProblems(root) {
+  const { minimum } = loadRequirements(root).data.tools.claude_code;
+  return minimum === '2.1.295' ? [] : [`the Claude Code minimum is ${JSON.stringify(minimum)}, not "2.1.295"`];
+}
+
+const PYTHON_RANGE = 'Python has the minimum 3.11, no upper bound and every minor of the range as tested';
+
+test(PYTHON_RANGE, () => {
+  assert.deepStrictEqual(pythonRangeProblems(REPO), []);
+});
+
+test(`${PYTHON_RANGE}, seeded: a minimum of 3.12`, () => {
+  const problems = pythonRangeProblems(rootWithMinimum('python', '"3.12"'));
+  assert.ok(problems.includes('the Python minimum is "3.12", not "3.11"'), problems.join('\n'));
+});
+
+test(`${PYTHON_RANGE}, seeded: a maximum of 3.16`, () => {
+  const root = makeRoot();
+  edit(root, REQUIREMENTS, '    minimum: "3.11"\n', '    minimum: "3.11"\n    maximum: "3.16"\n');
+  const problems = pythonRangeProblems(root);
+  assert.ok(problems.includes('Python has maximum, which may bound it from above'), problems.join('\n'));
+});
+
+test(`${PYTHON_RANGE}, seeded: 3.15 left out of the tested versions`, () => {
+  const root = makeRoot();
+  edit(root, REQUIREMENTS, 'tested: ["3.11", "3.12", "3.13", "3.14", "3.15"]', 'tested: ["3.11", "3.12", "3.13", "3.14"]');
+  const problems = pythonRangeProblems(root);
+  assert.ok(
+    problems.some((problem) => problem.startsWith('Python is tested on ["3.11","3.12","3.13","3.14"]')),
+    problems.join('\n'),
+  );
+});
+
+test('git and uv have no minimum', () => {
+  assert.deepStrictEqual(minimumProblems(REPO), []);
+});
+
+test('git and uv have no minimum, seeded: git with a minimum', () => {
+  assert.deepStrictEqual(minimumProblems(rootWithMinimum('git', '"2.55.0"')), ['git has the minimum 2.55.0']);
+});
+
+test('git and uv have no minimum, seeded: uv with a minimum', () => {
+  assert.deepStrictEqual(minimumProblems(rootWithMinimum('uv', '"0.13.1"')), ['uv has the minimum 0.13.1']);
+});
+
+test('the Claude Code minimum is 2.1.295', () => {
+  assert.deepStrictEqual(claudeCodeMinimumProblems(REPO), []);
+});
+
+test('the Claude Code minimum is 2.1.295, seeded: a minimum of 2.1.296', () => {
+  assert.deepStrictEqual(claudeCodeMinimumProblems(rootWithMinimum('claude_code', '"2.1.296"')), [
+    'the Claude Code minimum is "2.1.296", not "2.1.295"',
+  ]);
 });
 
 // --- requires-python headers ---

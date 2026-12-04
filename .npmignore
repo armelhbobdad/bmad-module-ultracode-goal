@@ -74,6 +74,8 @@ skills/**/__pycache__/
 skills/**/.pytest_cache/
 skills/reports/
 skills/ultracode-goal/assets/ucg-awareness/shaping-decision.md
+# The seeded test data: tests alone read it, and no shipped script does.
+skills/ultracode-goal/assets/seeded/
 
 # Python bytecode
 __pycache__/

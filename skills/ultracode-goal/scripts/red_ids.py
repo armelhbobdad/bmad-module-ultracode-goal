@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11,<3.16"
 # ///
 """Deterministic identity for preflight REDs, and the resolved-RED override.
 
@@ -52,11 +52,22 @@ identity and suppression, and leaves every judgment to the prompt.
 
 from __future__ import annotations
 
+import sys
+
+# On native Windows the script refuses before anything else runs. Its own
+# folder goes first on sys.path, from __file__ alone (left where it is when it
+# is first already), so that `lib` is the kernel's own package wherever the
+# script is started or loaded from.
+if sys.path[:1] != [__file__.rpartition("\\" if __file__.rfind("\\") > __file__.rfind("/") else "/")[0]]:
+    sys.path.insert(0, __file__.rpartition("\\" if __file__.rfind("\\") > __file__.rfind("/") else "/")[0])
+from lib import native_windows
+
+native_windows.refuse(1)
+
 import argparse
 import hashlib
 import json
 import re
-import sys
 import unicodedata
 from pathlib import Path
 from typing import Any

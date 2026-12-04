@@ -80,11 +80,13 @@ _LABELLED_ONLY = (
 
 
 def _mutant_dir(tmp_path: Path, name: str, *pairs: tuple[str, str]) -> Path:
-    """A mutated kernel beside copies of the siblings it imports."""
+    """A mutated kernel beside copies of the siblings it imports and of the
+    whole `lib/` folder they import from."""
     folder = tmp_path / name
     folder.mkdir()
     for sibling in ("preflight_check.py", "gate_eval.py"):
         shutil.copy(SCRIPTS / sibling, folder / sibling)
+    shutil.copytree(SCRIPTS / "lib", folder / "lib", ignore=shutil.ignore_patterns("__pycache__"))
     src = SCRIPT.read_text(encoding="utf-8")
     for index, (old, new) in enumerate(pairs):
         assert old in src, f"mutation anchor {index} drifted out of formalize_check.py: {name}"

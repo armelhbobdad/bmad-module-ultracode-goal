@@ -133,6 +133,8 @@ def _mutant(tmp_path: Path, name: str, pairs: tuple[tuple[str, str], ...]) -> Pa
     path = tmp_path / "mutants" / name / "carry_build_cache.py"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(source, encoding="utf-8")
+    # The script imports lib/ from its own folder, so the copy gets the folder beside it.
+    shutil.copytree(SCRIPT.parent / "lib", path.parent / "lib", ignore=shutil.ignore_patterns("__pycache__"), dirs_exist_ok=True)
     return path
 
 

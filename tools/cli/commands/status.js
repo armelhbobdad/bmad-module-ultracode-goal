@@ -10,6 +10,7 @@ const yaml = require('js-yaml');
 const { readManifest } = require('../lib/manifest');
 const { getAvailablePlatforms, loadPlatforms, UCG_SKILLS } = require('../lib/ide-skills');
 const { compareTrees } = require('../lib/skill-parity');
+const nativeWindows = require('../native-windows');
 
 const packageJson = require('../../../package.json');
 
@@ -189,7 +190,12 @@ function displayStatus(status, version) {
 
   if (!status.installed) {
     console.log(chalk.yellow('  Not installed.'));
-    console.log(chalk.dim('  Run: npx bmad-module-ultracode-goal install'));
+    // On native Windows `install` refuses: name the ways out in its place.
+    if (nativeWindows.isNativeWindows()) {
+      console.log(chalk.dim(`  ${nativeWindows.NOT_YET} ${nativeWindows.WAYS_OUT}`));
+    } else {
+      console.log(chalk.dim('  Run: npx bmad-module-ultracode-goal install'));
+    }
     console.log('');
     return;
   }
@@ -268,7 +274,12 @@ function displayStatus(status, version) {
     if (anyStale) {
       console.log('');
       console.log(chalk.dim('    A copy that differs from source is the copy your runs actually load.'));
-      console.log(chalk.dim(`    Refresh with: ${chalk.reset(chalk.dim.bold('npx bmad-module-ultracode-goal update'))}`));
+      // On native Windows `update` refuses: name the ways out in its place.
+      if (nativeWindows.isNativeWindows()) {
+        console.log(chalk.dim(`    ${nativeWindows.NOT_YET} ${nativeWindows.WAYS_OUT}`));
+      } else {
+        console.log(chalk.dim(`    Refresh with: ${chalk.reset(chalk.dim.bold('npx bmad-module-ultracode-goal update'))}`));
+      }
     }
   }
   console.log('');

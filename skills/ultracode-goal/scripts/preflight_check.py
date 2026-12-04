@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
 """Mechanical preflight for an UltraCode-Goal epic run.
@@ -113,13 +113,28 @@ guard must refuse (references/preflight.md).
 
 from __future__ import annotations
 
+import sys
+
+# On native Windows the script refuses before anything else runs. Its own
+# folder goes first on sys.path, from __file__ alone (left where it is when it
+# is first already), so that `lib` is the kernel's own package wherever the
+# script is started or loaded from.
+if sys.path[:1] != [__file__.rpartition("\\" if __file__.rfind("\\") > __file__.rfind("/") else "/")[0]]:
+    sys.path.insert(0, __file__.rpartition("\\" if __file__.rfind("\\") > __file__.rfind("/") else "/")[0])
+from lib import native_windows
+
+native_windows.refuse(1, launch=True)
+
 import argparse
 import json
 import os
 import re
 import subprocess
-import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
 
 # Minimum Claude Code versions the unattended run depends on.
 MIN_GOAL = (2, 1, 139)
@@ -276,8 +291,19 @@ def _cc_version_detail(cc_raw: str | None, below: list[str]) -> str:
 
 
 def _git(args: list[str], project_root: Path) -> tuple[int, str]:
-    code, out, _ = _run(["git", *args], cwd=project_root)
-    return code, out
+    """git's (returncode, stripped stdout) in project_root, a read; 127 when
+    it cannot start or times out."""
+    try:
+        proc = git_call(
+            ["git", *args],
+            cwd=str(project_root) if project_root else None,
+            write=False,
+            text=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return 127, ""
+    return proc.returncode, proc.stdout.strip()
 
 
 def _git_branch(project_root: Path) -> str | None:
@@ -1378,14 +1404,15 @@ _UV_EMPTY_OK = frozenset(
 # beside it), which preflight never writes and the skill does not ship: uv
 # 0.12.15 exits 2 on either, "Unable to find lockfile for Python script".
 _UV_LOCKFILE_FLAGS = ("--frozen", "--locked")
-# The Python both hooks' headers require (`requires-python = ">=3.11"`), as
-# (major, minor). Given `--python`, uv runs the script on the Python that
-# request selects, the newest installed one it admits, with only a warning
-# when the header does not allow it: uv 0.12.15 ran `--python 3.10` on 3.10.21
-# and `--python '<=3.11'` on 3.10.21 where no 3.11.0 was installed, and on
-# 3.9 the guard crashes at import (exit 1). Which Python a request selects
-# depends on what the machine has installed, so the minimum holds everywhere
-# only for a request whose every Python meets it.
+# The lowest Python both hooks' headers allow (`requires-python =
+# ">=3.11,<3.16"`), as (major, minor). Given `--python`, uv runs the script
+# on the Python that request selects, the newest installed one it admits,
+# with only a warning when the header does not allow it: uv 0.12.15 ran
+# `--python 3.10` on 3.10.21 and `--python '<=3.11'` on 3.10.21 where no
+# 3.11.0 was installed, and on 3.9 the guard crashes at import (exit 1).
+# Which Python a request selects depends on what the machine has installed,
+# so the minimum holds everywhere only for a request whose every Python
+# meets it.
 _SCRIPT_PYTHON_MINIMUM = (3, 11)
 # How uv reads a `--python` request as a version, in any case, trimmed: an
 # optional implementation name, joined by nothing, "@" or "-", then a version
@@ -1989,6 +2016,10 @@ def _read_latch(impl_artifacts: Path, run_id: str | None) -> dict:
     if not isinstance(data, dict):
         # Valid JSON that is not an object is still not a latch; reporting it
         # must not crash the manifest (the latch never moves the exit code).
+        return {"state": "unreadable", "certifies": None}
+    if _mem_common().nested_too_deep(data):
+        # Past the depth bound mem_common.read_state() and the guard refuse, on
+        # every Python: the same latch must not read as present here.
         return {"state": "unreadable", "certifies": None}
     latch_run = data.get("run_id")
     out: dict = {

@@ -21,8 +21,12 @@
  *
  * Kept out: test/, each skill's scripts/tests/, changes/, website/,
  * release-audits/, the release runbook, every maintainer tool directly under
- * tools/, root Markdown files other than README.md, Python bytecode and the
- * BMad Builder's skills/reports/.
+ * tools/, root Markdown files other than README.md, Python bytecode, the
+ * BMad Builder's skills/reports/, the seeded test data under
+ * skills/ultracode-goal/assets/seeded/ and the stage-prose budget's data files
+ * (stage-prose-*.json), which tests alone read and the installer copies none
+ * of. Each case whose name starts with "seeded" runs one of those last two
+ * rows on a packed list that holds one such path, and the row must report it.
  *
  * The tracked files come from `git ls-files`, so an untracked file in a
  * working tree changes nothing here.
@@ -42,6 +46,12 @@ const RUNBOOK = 'docs/_internal/RELEASING.md';
 // A maintainer note inside a skill: tracked, passed by the installer's filter
 // in a checkout, and kept out of the package by .npmignore.
 const MAINTAINER_NOTES = new Set(['skills/ultracode-goal/assets/ucg-awareness/shaping-decision.md']);
+// The seeded test data: tracked, read by tests alone, and kept out of the package.
+const SEEDED = 'skills/ultracode-goal/assets/seeded/';
+const SEEDED_LABEL = 'the seeded test data under assets/seeded/';
+// The stage-prose budget's data files: tracked, read by tests alone, and neither packed nor installed.
+const STAGE_PROSE_DATA = /(^|\/)stage-prose-[a-z]+\.json$/;
+const STAGE_PROSE_LABEL = 'the stage-prose data, which tests alone read';
 
 let passed = 0;
 let failed = 0;
@@ -134,6 +144,8 @@ const KEPT_OUT = [
   ['a root Markdown file other than README.md', (file) => /^[^/]+\.md$/.test(file) && file !== 'README.md'],
   ['Python bytecode', (file) => /(^|\/)__pycache__\//.test(file) || file.endsWith('.pyc')],
   ['skills/reports/', (file) => file.startsWith('skills/reports/')],
+  [SEEDED_LABEL, (file) => file.startsWith(SEEDED)],
+  [STAGE_PROSE_LABEL, (file) => STAGE_PROSE_DATA.test(file)],
 ];
 
 for (const [label, matches] of KEPT_OUT) {
@@ -143,6 +155,33 @@ for (const [label, matches] of KEPT_OUT) {
     assert.ok(found.length === 0, `in the package: ${found.slice(0, 10).join(', ')}${more}`);
   });
 }
+
+test('seeded: a packed list that holds one path under assets/seeded/ is reported', () => {
+  const [, matches] = KEPT_OUT.find(([label]) => label === SEEDED_LABEL);
+  const seededPath = `${SEEDED}records/sample-record.jsonl`;
+  const list = ['skills/ultracode-goal/SKILL.md', 'skills/ultracode-goal/assets/module.yaml', seededPath];
+  assert.deepStrictEqual(
+    list.filter((file) => matches(file)),
+    [seededPath],
+  );
+});
+
+test('the stage-prose data is tracked, and the installer copies none of it', () => {
+  const files = tracked('skills/ultracode-goal').filter((file) => STAGE_PROSE_DATA.test(file));
+  assert.ok(files.length >= 2, `the stage-prose data files are not tracked: ${files.join(', ')}`);
+  const copied = files.filter((file) => installerCopies(file, 'skills/ultracode-goal'));
+  assert.deepStrictEqual(copied, [], `the installer copies: ${copied.join(', ')}`);
+});
+
+test('seeded: a packed list that holds the stage-prose sets under assets/ is reported', () => {
+  const [, matches] = KEPT_OUT.find(([label]) => label === STAGE_PROSE_LABEL);
+  const dataPath = 'skills/ultracode-goal/assets/stage-prose-sets.json';
+  const list = ['skills/ultracode-goal/SKILL.md', 'skills/ultracode-goal/assets/module.yaml', dataPath];
+  assert.deepStrictEqual(
+    list.filter((file) => matches(file)),
+    [dataPath],
+  );
+});
 
 console.log(`\n${passed} passed, ${failed} failed (${packed.size} files in the package)`);
 if (failed > 0) process.exit(1);

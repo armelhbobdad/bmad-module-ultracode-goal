@@ -1,0 +1,4 @@
+type: fixed
+scope: ultracode-goal
+summary: |
+  A recall latch (`.mem-state.json`) nested deeper than 32 levels is now read as unreadable on every Python, by the run store, the PreToolUse guard and the launch manifest preflight writes alike. Before, how deep a latch could nest and still be read as valid, a green one among them, depended on the Python version.

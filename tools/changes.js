@@ -1366,6 +1366,7 @@ const NOT_SHIPPED_PATHS = [
   /^skills\/(?:.+\/)?(?:__pycache__|\.pytest_cache)\//,
   /^skills\/reports\//,
   /^skills\/ultracode-goal\/assets\/ucg-awareness\/shaping-decision\.md$/,
+  /^skills\/ultracode-goal\/assets\/seeded\//,
   /\.test\.js$/,
   /\.pyc$/,
 ];

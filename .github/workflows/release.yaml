@@ -1,14 +1,19 @@
 name: Release
 
 # The only release path for bmad-module-ultracode-goal, dispatched by hand
-# (workflow_dispatch with a version_bump). The job runs in the `release` GitHub
-# Environment, so nothing runs until a required reviewer approves (gate 1).
+# (workflow_dispatch with a version_bump). Five jobs first run the Python
+# tests, one per minor of the range the scripts' headers declare (3.11 to
+# 3.15), on Linux, outside the environment and with read-only contents; a
+# resume runs none of them. The `release` job needs them and runs only when
+# every one succeeded, or, on a resume, when none ran. It runs in the
+# `release` GitHub Environment, so nothing of it runs until a required
+# reviewer approves (gate 1).
 #
 # 1. The release gate (`node tools/changes.js gate`) refuses a version_bump
 #    that the change fragments in changes/ and the covered surfaces
-#    (tools/covered-surfaces.js) do not allow, before the tests run and before
-#    anything is committed. A stable bump (patch, minor, major) is refused
-#    from any ref but main.
+#    (tools/covered-surfaces.js) do not allow. It runs after the five Python
+#    jobs, before `npm test` and before anything is committed. A stable bump
+#    (patch, minor, major) is refused from any ref but main.
 # 2. After the tests, a dispatch from main compares the required checks of
 #    the main-protection ruleset with the jobs of quality.yaml
 #    (tools/check-required-checks.js) and stops when they differ. Then the
@@ -90,7 +95,170 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # The Python tests on each minor of the range, one job per minor, on Linux
+  # only, with the checkout and setup-uv steps of quality.yaml's python job
+  # and a literal python-version. version_bump=resume runs no tests, so they
+  # skip on a resume.
+  python311:
+    name: python 3.11
+    if: github.event.inputs.version_bump != 'resume'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        # Held on v5: v6 changes how it stores the git credentials, and release.yaml pushes with them.
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.11"
+          # Keyed on package.json, as in the release job.
+          cache-dependency-glob: package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Python tests
+        run: npm run test:python
+
+  python312:
+    name: python 3.12
+    if: github.event.inputs.version_bump != 'resume'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        # Held on v5: v6 changes how it stores the git credentials, and release.yaml pushes with them.
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.12"
+          # Keyed on package.json, as in the release job.
+          cache-dependency-glob: package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Python tests
+        run: npm run test:python
+
+  python313:
+    name: python 3.13
+    if: github.event.inputs.version_bump != 'resume'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        # Held on v5: v6 changes how it stores the git credentials, and release.yaml pushes with them.
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.13"
+          # Keyed on package.json, as in the release job.
+          cache-dependency-glob: package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Python tests
+        run: npm run test:python
+
+  python314:
+    name: python 3.14
+    if: github.event.inputs.version_bump != 'resume'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        # Held on v5: v6 changes how it stores the git credentials, and release.yaml pushes with them.
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+          # Keyed on package.json, as in the release job.
+          cache-dependency-glob: package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Python tests
+        run: npm run test:python
+
+  python315:
+    name: python 3.15
+    if: github.event.inputs.version_bump != 'resume'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        # Held on v5: v6 changes how it stores the git credentials, and release.yaml pushes with them.
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.15"
+          # Keyed on package.json, as in the release job.
+          cache-dependency-glob: package.json
+
+      - name: Setup Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: ".nvmrc"
+          cache: "npm"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run Python tests
+        run: npm run test:python
+
   release:
+    needs: [python311, python312, python313, python314, python315]
+    # Runs when every Python job succeeded, or on a resume, when none ran.
+    # A status function (!cancelled()) is needed for the job to run at all
+    # after skipped jobs; with it, the results are checked one by one, so a
+    # failed or cancelled Python job, or one skipped outside a resume, stops
+    # the release. The expression sits in a block scalar: a plain scalar
+    # starting with `!` is a YAML tag.
+    if: >-
+      !cancelled() && ((needs.python311.result == 'success' && needs.python312.result == 'success' && needs.python313.result == 'success' && needs.python314.result == 'success' && needs.python315.result == 'success') || (github.event.inputs.version_bump == 'resume' && needs.python311.result == 'skipped' && needs.python312.result == 'skipped' && needs.python313.result == 'skipped' && needs.python314.result == 'skipped' && needs.python315.result == 'skipped'))
     runs-on: ubuntu-latest
     environment: release
     env:
@@ -194,8 +362,8 @@ jobs:
         run: node tools/release-state.js guard --bump "$VERSION_BUMP"
 
       # Refuses a version_bump the change fragments (changes/*.yaml) and the
-      # covered surfaces do not allow, before the tests run and before
-      # anything is committed: a bump below the minimum (semver.diff from the
+      # covered surfaces do not allow, after the five Python jobs, before
+      # `npm test` and before anything is committed: a bump below the minimum (semver.diff from the
       # last stable tag to the version the Bump version step will produce) or
       # below the current version, a removed covered item that no breaking
       # fragment names, a major with no breaking fragment, a stable release

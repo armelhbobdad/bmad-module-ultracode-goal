@@ -7,6 +7,7 @@
  * - Uninstall removes all tracked files
  * - IDE skill installation for each target
  * - Manifest accuracy
+ * - Native Windows: install and update refuse there, the other commands work
  *
  * Usage: node test/test-cli-integration.js
  */
@@ -783,9 +784,14 @@ async function testStatusCoversEverySkill() {
       lines.join('\n'),
     );
     assert(/matches source/.test(row(lines, 'module copy')), 'removed IDE story skill: the module copy row still matches source');
+    // The hint is read from `status` started through the launcher as if Node ran
+    // on Linux, so the case holds on any platform: on native Windows `status`
+    // names the refusal's ways out in its place, which testNativeWindowsHints covers.
+    const onLinux = await startCliAs('linux', ['status'], projectDir);
     assert(
-      lines.some((line) => /Refresh with: npx bmad-module-ultracode-goal update/.test(line)),
+      onLinux.status === 0 && oneLine(onLinux.stdout).includes('Refresh with: npx bmad-module-ultracode-goal update'),
       'removed IDE story skill: the refresh hint is shown',
+      `exit ${onLinux.status}: ${oneLine(`${onLinux.stdout} ${onLinux.stderr}`).slice(0, 400)}`,
     );
 
     // (c) A module copy without its SKILL.md is not installed, and the Skills row says which.
@@ -1560,6 +1566,18 @@ async function snapshotCustomToml(projectDir) {
   return out;
 }
 
+/**
+ * Whether a kernel script's run is its refusal on native Windows: exit 1, the
+ * refusal's words on stderr (the 8.x install command named from package.json),
+ * and nothing on stdout.
+ */
+function isNativeWindowsRefusal(proc) {
+  const { name } = require('../package.json');
+  const words = ['UCG 9.0.0 does not run on native Windows yet', `npx ${name}@8 install`, 'or work in WSL'];
+  const stderr = (proc.stderr || '').split(/\s+/).join(' ');
+  return proc.status === 1 && (proc.stdout || '') === '' && words.every((phrase) => stderr.includes(phrase));
+}
+
 /** grep-style count of literal `[ucg]` stamp headers under _bmad/custom/. */
 async function countUcgStamps(projectDir) {
   const customDir = path.join(projectDir, '_bmad', 'custom');
@@ -1618,10 +1636,21 @@ async function testStep6bDeclineNoOp() {
       const formalize = path.join(projectDir, '_bmad', 'ucg', 'ultracode-goal', 'scripts', 'formalize_check.py');
       assert(await fs.pathExists(formalize), 'formalize_check.py installed (standalone gate present after decline)');
       const proc = spawnSync('uv', ['run', '--script', formalize, '--help'], { encoding: 'utf8' });
+      // On native Windows every kernel script refuses: there the case asserts the refusal in place of the usage output.
       assert(
-        proc.status === 0 && /usage:\s*formalize_check\.py/i.test(proc.stdout),
+        process.platform === 'win32'
+          ? isNativeWindowsRefusal(proc)
+          : proc.status === 0 && /usage:\s*formalize_check\.py/i.test(proc.stdout),
         'formalize_check.py runs (--help) after decline',
         `status=${proc.status} stderr=${(proc.stderr || '').slice(0, 200)}`,
+      );
+      // The same start through the test's launcher, which seeds Python's platform to win32 first.
+      const launcher = path.join(__dirname, 'fixtures', 'native-windows', 'launch_as.py');
+      const seeded = spawnSync('uv', ['run', '--script', launcher, 'win32', formalize, '--help'], { encoding: 'utf8' });
+      assert(
+        isNativeWindowsRefusal(seeded),
+        'formalize_check.py refuses (--help) on native Windows after decline',
+        `status=${seeded.status} stdout=${(seeded.stdout || '').slice(0, 200)} stderr=${(seeded.stderr || '').slice(0, 300)}`,
       );
     } catch (error) {
       assert(false, 'decline no-op completes without error', error.message + '\n' + error.stack);
@@ -2144,6 +2173,803 @@ async function testReinstallAntiZombie() {
 }
 
 // ============================================================
+// Native Windows: install and update refuse, the rest works
+// ============================================================
+//
+// UCG 9.0.0 does not run on native Windows yet. There `install` and `update`
+// refuse in the command itself, before the first prompt and before they read
+// or write anything in the project, and exit 1; `status`, `uninstall`,
+// `--version` and `--help` work, and the CLI starts no version check, so it
+// prints no update notice. Where `status` or `uninstall` would tell the user
+// to run `install` or `update`, it names the refusal's ways out instead. Each case starts the CLI as a process of its own
+// through test/fixtures/native-windows/launch-cli-as.js, which defines
+// process.platform before it loads the CLI and serves the registry's answer
+// for the version check, so no case reaches the real npm registry. A case
+// that needs a mutant builds a copy of the CLI in a temporary folder. Nothing
+// here loads tools/cli/native-windows.js: each case starts the CLI, or reads
+// the installer's files, inside its own body.
+
+const NATIVE_WINDOWS_FIXTURES = path.join(__dirname, 'fixtures', 'native-windows');
+const CLI_LAUNCHER = path.join(NATIVE_WINDOWS_FIXTURES, 'launch-cli-as.js');
+const INSTALL_8X = path.join(NATIVE_WINDOWS_FIXTURES, 'install-8x.json');
+const REAL_CLI = path.join(REPO_ROOT, 'tools', 'cli', 'ucg-cli.js');
+// The registry's answer the launcher serves: a version above any the package carries.
+const NEWER_VERSION = '999.0.0';
+const UPDATE_NOTICE = 'Update available';
+const REFUSAL_OPENING = 'UCG 9.0.0 does not run on native Windows yet';
+const UNCHANGED_SENTENCE = 'An 8.x install already in this project was not changed.';
+
+const REFUSES = 'install and update refuse on native Windows and change nothing';
+const TWIN_REACHES_PROMPT = 'Twin: without its refusal, install on native Windows reaches the prompt';
+const WAYS_OUT = 'the native Windows refusal names the 8.x install command and the ways out';
+const OTHERS_WORK = 'status, uninstall, version and help work on native Windows and print no update notice';
+const NO_LIBRARY_REFUSAL = "the installer's library holds no platform refusal";
+
+/** Report a case that does not run on this platform, without counting it. */
+function skip(testName, reason) {
+  console.log(`${colors.dim}- ${testName} (skipped: ${reason})${colors.reset}`);
+}
+
+/** A new, empty temporary folder. */
+async function freshDir(label) {
+  return fs.mkdtemp(path.join(os.tmpdir(), `ucg-test-${label}-`));
+}
+
+// eslint-disable-next-line no-control-regex -- stripping ANSI colour codes
+const COLOUR_CODE = /\u001B\[[\d;?]*[A-Za-z]/g;
+
+/** Text with its colour codes removed and each run of whitespace read as one space. */
+function oneLine(text) {
+  return (text || '').replaceAll(COLOUR_CODE, '').split(/\s+/).join(' ').trim();
+}
+
+/**
+ * Start `cli` through the launcher with `args`, in the folder `cwd`, as if
+ * Node ran on `platform` (`-` leaves Node's own), the registry answering
+ * NEWER_VERSION. The addresses the run requested are read from a file kept
+ * outside `cwd`, so the project folder sees nothing of the launcher.
+ */
+async function startCliAs(platform, args, cwd, cli = REAL_CLI) {
+  const { spawnSync } = require('node:child_process');
+  const side = await freshDir('nw-requests');
+  const requestsFile = path.join(side, 'requests.txt');
+  try {
+    const proc = spawnSync(process.execPath, [CLI_LAUNCHER, platform, NEWER_VERSION, requestsFile, cli, ...args], {
+      cwd,
+      encoding: 'utf8',
+      input: '',
+      timeout: 60_000,
+    });
+    const requests = (await fs.pathExists(requestsFile)) ? (await fs.readFile(requestsFile, 'utf8')).split('\n').filter(Boolean) : [];
+    return { status: proc.status, signal: proc.signal, stdout: proc.stdout || '', stderr: proc.stderr || '', requests };
+  } finally {
+    await fs.remove(side);
+  }
+}
+
+/** Each file under `dir` with the sha256 of its bytes, and each folder, in a stable order. */
+async function treeSnapshot(dir) {
+  const crypto = require('node:crypto');
+  const entries = [];
+  async function walk(current) {
+    for (const entry of await fs.readdir(current, { withFileTypes: true })) {
+      const full = path.join(current, entry.name);
+      const relative = path.relative(dir, full).split(path.sep).join('/');
+      if (entry.isDirectory()) {
+        entries.push(`${relative}/`);
+        await walk(full);
+      } else {
+        entries.push(
+          `${relative} ${crypto
+            .createHash('sha256')
+            .update(await fs.readFile(full))
+            .digest('hex')}`,
+        );
+      }
+    }
+  }
+  await walk(dir);
+  return entries.toSorted();
+}
+
+/** Write the 8.x install of test/fixtures/native-windows/install-8x.json into `dir`. */
+async function writeInstall8x(dir) {
+  const { files } = await fs.readJson(INSTALL_8X);
+  for (const [relative, text] of Object.entries(files)) {
+    await fs.outputFile(path.join(dir, ...relative.split('/')), text, 'utf8');
+  }
+}
+
+const PROJECT_FOLDERS = {
+  'an empty folder': async () => {},
+  'a folder with an 8.x install': writeInstall8x,
+};
+
+/**
+ * What is wrong with a run of `command` that should be its refusal on native
+ * Windows: an exit status other than 1, anything on stdout (the banner or a
+ * prompt, which come first otherwise), no refusal on stderr, or a change to
+ * the project folder, whose snapshots `before` and `after` are.
+ */
+function refusalProblems(command, run, before, after) {
+  const problems = [];
+  if (run.status !== 1) problems.push(`${command} exits ${run.status}${run.signal ? ` (${run.signal})` : ''}, not 1`);
+  if (run.stdout !== '') problems.push(`${command} prints on stdout before it stops: ${oneLine(run.stdout).slice(0, 160)}`);
+  if (!oneLine(run.stderr).includes(REFUSAL_OPENING)) problems.push(`${command} prints no refusal on stderr`);
+  if (JSON.stringify(before) !== JSON.stringify(after)) {
+    const added = after.filter((entry) => !before.includes(entry));
+    const gone = before.filter((entry) => !after.includes(entry));
+    problems.push(
+      `${command} changed the project folder (new or changed: ${added.join(', ') || 'none'}; gone or changed: ${gone.join(', ') || 'none'})`,
+    );
+  }
+  return problems;
+}
+
+/** Start `command` in a new project folder of the kind `folder` names, and judge it as a refusal. */
+async function refusalCase(command, folder, { cli = REAL_CLI, platform = 'win32' } = {}) {
+  const dir = await freshDir('nw-project');
+  try {
+    await PROJECT_FOLDERS[folder](dir);
+    const before = await treeSnapshot(dir);
+    const run = await startCliAs(platform, [command], dir, cli);
+    const after = await treeSnapshot(dir);
+    return { run, problems: refusalProblems(command, run, before, after) };
+  } finally {
+    await fs.remove(dir);
+  }
+}
+
+/**
+ * A copy of the CLI in a temporary folder, beside a copy of package.json and
+ * a link to the repository's node_modules, for a case that runs a mutant.
+ */
+async function copyCli() {
+  const root = await freshDir('nw-cli-copy');
+  await fs.copy(path.join(REPO_ROOT, 'tools', 'cli'), path.join(root, 'tools', 'cli'));
+  await fs.copy(path.join(REPO_ROOT, 'package.json'), path.join(root, 'package.json'));
+  await fs.symlink(path.join(REPO_ROOT, 'node_modules'), path.join(root, 'node_modules'), 'junction');
+  return { root, cli: path.join(root, 'tools', 'cli', 'ucg-cli.js') };
+}
+
+async function removeCliCopy(copy) {
+  await fs.unlink(path.join(copy.root, 'node_modules'));
+  await fs.remove(copy.root);
+}
+
+/** Rewrite the file `relative` (below tools/cli/) of a copy with `change`; whether the text changed. */
+async function mutateCopy(root, relative, change) {
+  const file = path.join(root, 'tools', 'cli', ...relative.split('/'));
+  const source = (await fs.readFile(file, 'utf8')).replaceAll('\r\n', '\n');
+  const mutant = change(source);
+  await fs.writeFile(file, mutant, 'utf8');
+  return mutant !== source;
+}
+
+// The statement of the install and update commands that refuses on native Windows.
+const REFUSAL_STATEMENT = /^[ \t]*if \(nativeWindows\.isNativeWindows\(\)\)[^\n]*\n/m;
+
+async function testNativeWindowsRefusal() {
+  console.log(`${colors.yellow}Test Suite: native Windows, install and update refuse${colors.reset}\n`);
+  const all = [];
+  for (const command of ['install', 'update']) {
+    for (const folder of Object.keys(PROJECT_FOLDERS)) {
+      const { problems } = await refusalCase(command, folder);
+      all.push(...problems);
+      assert(problems.length === 0, `${REFUSES} [${command}, ${folder}]`, problems.join('; '));
+    }
+  }
+  // On the Windows leg the CLI also starts with Node's own platform, as a user starts it there.
+  for (const command of ['install', 'update']) {
+    for (const folder of Object.keys(PROJECT_FOLDERS)) {
+      const title = `${REFUSES} [${command}, ${folder}, started for real]`;
+      if (process.platform !== 'win32') {
+        skip(title, 'runs on native Windows only');
+        continue;
+      }
+      const { problems } = await refusalCase(command, folder, { platform: '-' });
+      all.push(...problems);
+      assert(problems.length === 0, title, problems.join('; '));
+    }
+  }
+  assert(all.length === 0, REFUSES, all.join('; '));
+
+  // An update that writes into the 8.x install before it refuses changes the project.
+  const copy = await copyCli();
+  try {
+    const seeded = await mutateCopy(copy.root, 'commands/update.js', (source) =>
+      source.replace(REFUSAL_STATEMENT, (line) => `    require('node:fs').appendFileSync('_bmad/ucg/VERSION', '.1');\n${line}`),
+    );
+    const { problems } = await refusalCase('update', 'a folder with an 8.x install', { cli: copy.cli });
+    assert(
+      seeded && problems.some((problem) => problem.startsWith('update changed the project folder')),
+      `${REFUSES}, seeded: update writing into the 8.x install before it refuses`,
+      `seeded: ${seeded}; reported: ${problems.join('; ') || 'nothing'}`,
+    );
+  } finally {
+    await removeCliCopy(copy);
+  }
+  console.log('');
+}
+
+// What the refusal check reports of a run that is no refusal: its exit, its stdout and its stderr.
+const NO_REFUSAL_REPORTED = ['install exits 0, not 1', 'install prints on stdout before it stops', 'install prints no refusal on stderr'];
+
+async function testNativeWindowsTwin() {
+  console.log(`${colors.yellow}Test Suite: native Windows, the refusal's twin${colors.reset}\n`);
+  const copy = await copyCli();
+  try {
+    const removed = await mutateCopy(copy.root, 'commands/install.js', (source) => source.replace(REFUSAL_STATEMENT, ''));
+    const { run, problems } = await refusalCase('install', 'an empty folder', { cli: copy.cli });
+    const reached = oneLine(run.stdout).includes('Project name:');
+    const reported = NO_REFUSAL_REPORTED.every((opening) => problems.some((problem) => problem.startsWith(opening)));
+    assert(
+      removed && reached && reported,
+      TWIN_REACHES_PROMPT,
+      `refusal taken out: ${removed}; first prompt reached: ${reached}; the refusal check reports: ${problems.join('; ') || 'nothing'}`,
+    );
+  } finally {
+    await removeCliCopy(copy);
+  }
+  console.log('');
+}
+
+/** The refusal of skills/ultracode-goal/scripts/lib/native_windows.py, whose text is `source`, or null. */
+function kernelRefusal(source) {
+  const tracker = /^ISSUE_TRACKER = "([^"]+)"$/m.exec(source);
+  const block = /^REFUSAL = \(\n([\s\S]*?)\n\)$/m.exec(source);
+  if (!tracker || !block) return null;
+  const parts = block[1].split('\n').map((line) => /^\s*f?"((?:[^"\\]|\\.)*)"\s*$/.exec(line));
+  if (parts.some((part) => !part)) return null;
+  return parts
+    .map((part) => part[1])
+    .join('')
+    .replace('{ISSUE_TRACKER}', tracker[1]);
+}
+
+/**
+ * What is wrong with `text`, what `command` printed on stderr, as the
+ * refusal's ways out: package.json must have one bin, named after the
+ * package, and `text` must hold the kernel scripts' refusal (`kernel`) word
+ * for word and each way out.
+ */
+function waysOutProblems(command, text, pkg, kernel) {
+  const problems = [];
+  const bins = Object.keys(pkg.bin || {});
+  if (bins.length !== 1 || bins[0] !== pkg.name) problems.push(`package.json has the bins ${bins.join(', ')}, not one named ${pkg.name}`);
+  if (kernel === null) problems.push('lib/native_windows.py holds no REFUSAL this test can read');
+  const phrases = [
+    ["the kernel scripts' refusal, word for word", kernel === null ? null : oneLine(kernel)],
+    ['the last 8.x release', 'stay on the last 8.x release'],
+    ['the 8.x install command', `install it with \`npx ${pkg.name}@8 install\``],
+    ['WSL', 'or work in WSL'],
+    ['the issue tracker package.json names under bugs', pkg.bugs && pkg.bugs.url],
+    ['that an 8.x install already in this project was not changed', UNCHANGED_SENTENCE],
+  ];
+  for (const [what, phrase] of phrases) {
+    if (phrase && !text.includes(phrase)) problems.push(`${command} does not name ${what}`);
+    if (!phrase) problems.push(`no words to look for: ${what}`);
+  }
+  return problems;
+}
+
+/** Each seeded case: how it changes package.json, the kernel script or the words printed, and the line it expects. */
+const WAYS_OUT_SEEDS = {
+  'a second bin in package.json': {
+    pkg: (pkg) => ({ ...pkg, bin: { ...pkg.bin, 'sample-tool': 'tools/sample-tool.js' } }),
+    expected: 'package.json has the bins',
+  },
+  'a bin named apart from the package': {
+    pkg: (pkg) => ({ ...pkg, bin: { 'sample-tool': 'tools/ucg-npx-wrapper.js' } }),
+    expected: 'package.json has the bins sample-tool, not one named',
+  },
+  'no issue tracker in package.json': {
+    pkg: (pkg) => ({ ...pkg, bugs: undefined }),
+    expected: 'no words to look for: the issue tracker package.json names under bugs',
+  },
+  'a kernel script without its issue tracker': {
+    kernel: (source) => source.replace(/^ISSUE_TRACKER = .*$/m, ''),
+    expected: 'lib/native_windows.py holds no REFUSAL this test can read',
+  },
+  'a kernel script without its refusal': {
+    kernel: (source) => source.replace(/^REFUSAL = \(/m, 'MESSAGE = ('),
+    expected: 'lib/native_windows.py holds no REFUSAL this test can read',
+  },
+  'a kernel refusal with a line this test cannot read': {
+    kernel: (source) => source.replace(/^REFUSAL = \(\n/m, '$&    SAMPLE_PREFIX\n'),
+    expected: 'lib/native_windows.py holds no REFUSAL this test can read',
+  },
+  'the refusal worded apart from the kernel scripts': {
+    text: (text) => text.replace('because nobody could try it there', 'for now'),
+    expected: "install does not name the kernel scripts' refusal, word for word",
+  },
+  'the 8.x install command left out': {
+    text: (text) => text.replace('@8 install', '@latest install'),
+    expected: 'install does not name the 8.x install command',
+  },
+  'the sentence on the 8.x install left out': {
+    text: (text) => text.replace(UNCHANGED_SENTENCE, ''),
+    expected: 'install does not name that an 8.x install already in this project was not changed',
+  },
+};
+
+async function testNativeWindowsWaysOut() {
+  console.log(`${colors.yellow}Test Suite: native Windows, the refusal's ways out${colors.reset}\n`);
+  const pkg = await fs.readJson(path.join(REPO_ROOT, 'package.json'));
+  const kernelFile = path.join(REPO_ROOT, 'skills', 'ultracode-goal', 'scripts', 'lib', 'native_windows.py');
+  const kernelSource = (await fs.readFile(kernelFile, 'utf8')).replaceAll('\r\n', '\n');
+  const kernel = kernelRefusal(kernelSource);
+  const all = [];
+  const printed = {};
+  for (const command of ['install', 'update']) {
+    const dir = await freshDir('nw-words');
+    try {
+      const run = await startCliAs('win32', [command], dir);
+      const text = oneLine(run.stderr);
+      printed[command] = text;
+      const problems = waysOutProblems(command, text, pkg, kernel);
+      all.push(...problems);
+      assert(problems.length === 0, `${WAYS_OUT} [${command}]`, `${problems.join('; ')} stderr=${text.slice(0, 600)}`);
+    } finally {
+      await fs.remove(dir);
+    }
+  }
+  assert(all.length === 0, WAYS_OUT, all.join('; '));
+  for (const [what, seed] of Object.entries(WAYS_OUT_SEEDS)) {
+    let changed = false;
+    let problems;
+    try {
+      const seededPkg = seed.pkg ? seed.pkg(pkg) : pkg;
+      const seededKernel = seed.kernel ? kernelRefusal(seed.kernel(kernelSource)) : kernel;
+      const seededText = seed.text ? seed.text(printed.install) : printed.install;
+      changed = seededPkg !== pkg || seededKernel !== kernel || seededText !== printed.install;
+      problems = waysOutProblems('install', seededText, seededPkg, seededKernel);
+    } catch (error) {
+      // A check that throws on what it reads reports nothing: the case fails.
+      problems = [`the check threw: ${error.message}`];
+    }
+    assert(
+      changed && problems.some((problem) => problem.startsWith(seed.expected)),
+      `${WAYS_OUT}, seeded: ${what}`,
+      `changed: ${changed}; reported: ${problems.join('; ') || 'nothing'}`,
+    );
+  }
+  console.log('');
+}
+
+/**
+ * What is wrong with a run of a command that works on native Windows: an exit
+ * status other than 0, an update notice, or a version check started.
+ */
+function workingProblems(label, run) {
+  const problems = [];
+  if (run.status !== 0) problems.push(`${label} exits ${run.status}, not 0`);
+  if (oneLine(`${run.stdout} ${run.stderr}`).includes(UPDATE_NOTICE)) problems.push(`${label} prints an update notice`);
+  if (run.requests.length > 0) problems.push(`${label} starts a version check (${run.requests.join(', ')})`);
+  return problems;
+}
+
+/** Start the CLI with `args` in a new empty folder; the run and its problems as a command that works. */
+async function workingCase(label, args, { cli = REAL_CLI, platform = 'win32' } = {}) {
+  const dir = await freshDir('nw-works');
+  try {
+    const run = await startCliAs(platform, args, dir, cli);
+    return { run, problems: workingProblems(label, run) };
+  } finally {
+    await fs.remove(dir);
+  }
+}
+
+const WORKING_COMMANDS = { status: ['status'], uninstall: ['uninstall'], version: ['--version'], help: ['--help'] };
+
+async function testNativeWindowsOthersWork() {
+  console.log(`${colors.yellow}Test Suite: native Windows, the other commands work${colors.reset}\n`);
+  const all = [];
+  for (const [label, args] of Object.entries(WORKING_COMMANDS)) {
+    const { problems } = await workingCase(label, args);
+    all.push(...problems);
+    assert(problems.length === 0, `${OTHERS_WORK} [${args.join(' ')}]`, problems.join('; '));
+  }
+  // The control: on Linux the same status, with the same answer served, starts
+  // the check and prints the notice, so the cases above cannot pass for want of one.
+  {
+    const { run } = await workingCase('status', ['status'], { platform: 'linux' });
+    const shown = run.status === 0 && oneLine(run.stderr).includes(UPDATE_NOTICE) && run.requests.length === 1;
+    if (!shown) all.push('the served answer printed no notice on linux');
+    assert(
+      shown,
+      `${OTHERS_WORK} [status on linux, the control: the served answer prints the notice]`,
+      `status=${run.status} requests=${run.requests.join(', ')} stderr=${oneLine(run.stderr).slice(0, 200)}`,
+    );
+  }
+  assert(all.length === 0, OTHERS_WORK, all.join('; '));
+
+  const copy = await copyCli();
+  try {
+    const anchor = '  action: async () => {\n';
+    const seeded = await mutateCopy(copy.root, 'commands/uninstall.js', (source) =>
+      source.replace(
+        anchor,
+        `${anchor}    if (process.platform === 'win32') {\n      console.error('UltraCode-Goal: uninstall refused on native Windows.');\n      process.exit(1);\n    }\n`,
+      ),
+    );
+    const { problems } = await workingCase('uninstall', ['uninstall'], { cli: copy.cli });
+    assert(
+      seeded && problems.includes('uninstall exits 1, not 0'),
+      `${OTHERS_WORK}, seeded: uninstall refusing too`,
+      `seeded: ${seeded}; reported: ${problems.join('; ') || 'nothing'}`,
+    );
+  } finally {
+    await removeCliCopy(copy);
+  }
+
+  const started = await copyCli();
+  try {
+    const seeded = await mutateCopy(started.root, 'ucg-cli.js', (source) =>
+      source.replace('nativeWindows.isNativeWindows() ? async () => {} : startVersionCheck(', 'startVersionCheck('),
+    );
+    const { problems } = await workingCase('status', ['status'], { cli: started.cli });
+    const reported =
+      problems.includes('status prints an update notice') &&
+      problems.some((problem) => problem.startsWith('status starts a version check'));
+    assert(
+      seeded && reported,
+      `${OTHERS_WORK}, seeded: the version check started on native Windows`,
+      `seeded: ${seeded}; reported: ${problems.join('; ') || 'nothing'}`,
+    );
+  } finally {
+    await removeCliCopy(started);
+  }
+  console.log('');
+}
+
+const HINTS = 'status and uninstall on native Windows name the ways out where they would name install or update';
+
+/** The sentence of the kernel scripts' refusal (`kernel`) that names the ways out, or null. */
+function waysOutSentence(kernel) {
+  const match = kernel === null ? null : /Ways out: [\s\S]*?\.(?= To say )/.exec(kernel);
+  return match ? oneLine(match[0]) : null;
+}
+
+/**
+ * The runs whose output, elsewhere, tells the user to run `install` or
+ * `update` (`hint`), each with the project folder it runs in.
+ */
+const HINT_CASES = {
+  'status in an empty folder': { args: ['status'], folder: async () => {}, hint: 'install' },
+  'status over an 8.x install whose module copy is out of sync': { args: ['status'], folder: writeInstall8x, hint: 'update' },
+  'uninstall over a module folder with no manifest': {
+    args: ['uninstall'],
+    folder: async (dir) => fs.ensureDir(path.join(dir, '_bmad', 'ucg')),
+    hint: 'install',
+  },
+};
+
+/**
+ * What is wrong with a run of a case of HINT_CASES on native Windows: an exit
+ * status other than 0, output that does not hold the kernel scripts' ways out
+ * (`waysOut`) word for word, or output that tells the user to run `install`
+ * or `update`, the two commands that refuse there.
+ */
+function hintProblems(label, run, pkg, waysOut) {
+  const problems = [];
+  const text = oneLine(`${run.stdout} ${run.stderr}`);
+  if (run.status !== 0) problems.push(`${label} exits ${run.status}, not 0`);
+  if (waysOut === null) problems.push('lib/native_windows.py holds no ways out this test can read');
+  else if (!text.includes(waysOut)) problems.push(`${label} does not name the ways out of the kernel scripts' refusal, word for word`);
+  for (const command of ['install', 'update']) {
+    if (text.includes(`npx ${pkg.name} ${command}`)) problems.push(`${label} tells the user to run ${command}, which refuses there`);
+  }
+  return problems;
+}
+
+/** Start a case of HINT_CASES in a new project folder of its kind; the run. */
+async function hintRun({ args, folder }, { cli = REAL_CLI, platform = 'win32' } = {}) {
+  const dir = await freshDir('nw-hints');
+  try {
+    await folder(dir);
+    return await startCliAs(platform, args, dir, cli);
+  } finally {
+    await fs.remove(dir);
+  }
+}
+
+/** Each seeded case: the case it runs, the file of a copy of tools/cli/ it changes, how, and the line it expects. */
+const HINT_SEEDS = {
+  'status naming install on native Windows': {
+    case: 'status in an empty folder',
+    file: 'commands/status.js',
+    change: (source) => source.replaceAll('nativeWindows.isNativeWindows()', 'false'),
+    expected: 'status in an empty folder tells the user to run install',
+  },
+  'status naming update on native Windows': {
+    case: 'status over an 8.x install whose module copy is out of sync',
+    file: 'commands/status.js',
+    change: (source) => source.replaceAll('nativeWindows.isNativeWindows()', 'false'),
+    expected: 'status over an 8.x install whose module copy is out of sync tells the user to run update',
+  },
+  'uninstall naming install on native Windows': {
+    case: 'uninstall over a module folder with no manifest',
+    file: 'commands/uninstall.js',
+    change: (source) => source.replace('ucgExists && nativeWindows.isNativeWindows()', 'ucgExists && false'),
+    expected: 'uninstall over a module folder with no manifest tells the user to run install',
+  },
+  'the ways out worded apart from the kernel scripts': {
+    case: 'status in an empty folder',
+    file: 'native-windows.js',
+    change: (source) => source.replace('stay on the last 8.x release', 'stay on 8.x'),
+    expected: "status in an empty folder does not name the ways out of the kernel scripts' refusal",
+  },
+};
+
+async function testNativeWindowsHints() {
+  console.log(`${colors.yellow}Test Suite: native Windows, the hints of status and uninstall${colors.reset}\n`);
+  const pkg = await fs.readJson(path.join(REPO_ROOT, 'package.json'));
+  const kernelFile = path.join(REPO_ROOT, 'skills', 'ultracode-goal', 'scripts', 'lib', 'native_windows.py');
+  const waysOut = waysOutSentence(kernelRefusal((await fs.readFile(kernelFile, 'utf8')).replaceAll('\r\n', '\n')));
+  const all = [];
+  for (const [label, kase] of Object.entries(HINT_CASES)) {
+    const run = await hintRun(kase);
+    const problems = hintProblems(label, run, pkg, waysOut);
+    all.push(...problems);
+    assert(
+      problems.length === 0,
+      `${HINTS} [${label}]`,
+      `${problems.join('; ')} output=${oneLine(`${run.stdout} ${run.stderr}`).slice(0, 400)}`,
+    );
+    // The control: on Linux the same run names the command, so the case reaches the hint the ways out replace.
+    const control = await hintRun(kase, { platform: 'linux' });
+    const named = oneLine(`${control.stdout} ${control.stderr}`).includes(`npx ${pkg.name} ${kase.hint}`);
+    if (!named) all.push(`${label} on linux names no ${kase.hint}`);
+    assert(
+      named,
+      `${HINTS} [${label} on linux, the control: it names ${kase.hint}]`,
+      oneLine(`${control.stdout} ${control.stderr}`).slice(0, 400),
+    );
+  }
+  assert(all.length === 0, HINTS, all.join('; '));
+  for (const [what, seed] of Object.entries(HINT_SEEDS)) {
+    const copy = await copyCli();
+    try {
+      const seeded = await mutateCopy(copy.root, seed.file, seed.change);
+      const problems = hintProblems(seed.case, await hintRun(HINT_CASES[seed.case], { cli: copy.cli }), pkg, waysOut);
+      assert(
+        seeded && problems.some((problem) => problem.startsWith(seed.expected)),
+        `${HINTS}, seeded: ${what}`,
+        `seeded: ${seeded}; reported: ${problems.join('; ') || 'nothing'}`,
+      );
+    } finally {
+      await removeCliCopy(copy);
+    }
+  }
+  console.log('');
+}
+
+// The files that may hold the platform test of the installer's refusal.
+const PLATFORM_TEST_FILES = new Set([
+  'tools/cli/native-windows.js',
+  'tools/cli/ucg-cli.js',
+  'tools/cli/commands/install.js',
+  'tools/cli/commands/update.js',
+]);
+
+// The files that may also load the refusal's module, to word their hints by it, and read no platform themselves.
+const REFUSAL_WORDS_FILES = new Set(['tools/cli/commands/status.js', 'tools/cli/commands/uninstall.js']);
+
+/** Every JavaScript file of the installer under `root` (tools/cli/ and the npx entry), with forward slashes. */
+function installerSources(root) {
+  const files = [];
+  const walk = (relative) => {
+    for (const entry of fs.readdirSync(path.join(root, ...relative.split('/')), { withFileTypes: true })) {
+      const child = `${relative}/${entry.name}`;
+      if (entry.isDirectory()) walk(child);
+      else if (/\.[cm]?js$/.test(entry.name)) files.push(child);
+    }
+  };
+  walk('tools/cli');
+  if (fs.existsSync(path.join(root, 'tools', 'ucg-npx-wrapper.js'))) files.push('tools/ucg-npx-wrapper.js');
+  return files.toSorted();
+}
+
+const PLATFORM_VALUE = /(['"`])(win32|win64|win|windows|windows_nt|cygwin|msys|mingw32|mingw64)\1/gi;
+const PLATFORM_ENV_KEY = /platform|windows|win32|wsl|msystem|ostype|^os$/i;
+
+/**
+ * Each way a file of the installer can read the platform, with what it finds
+ * in `code`: `allowed` tells whether the file is one that may hold the
+ * platform test, the only files that may read process.platform or load the
+ * refusal's module; a file of REFUSAL_WORDS_FILES (`file`) may load the module
+ * too. A platform's value, in any file, must be compared there with
+ * process.platform itself.
+ */
+const PLATFORM_READ_RULES = [
+  (code, allowed) =>
+    !allowed && /\bprocess\s*(?:\?\.\s*|\.\s*)platform\b|\bprocess\s*(?:\?\.\s*)?\[\s*['"`]platform['"`]\s*\]/.test(code)
+      ? ['reads process.platform']
+      : [],
+  (code, allowed, file) =>
+    !allowed && !REFUSAL_WORDS_FILES.has(file) && /require\(\s*['"`][^'"`]*native-windows(?:\.js)?['"`]\s*\)/.test(code)
+      ? ["loads the refusal's module"]
+      : [],
+  (code) =>
+    /(?:[=:(,]|\breturn)\s*(?:(?:globalThis|global)\s*\.\s*)?process\s*(?=[;,)}\]\n]|$)|require\(\s*['"`](?:node:)?process['"`]\s*\)|\[\s*['"`]process['"`]\s*\]/m.test(
+      code,
+    )
+      ? ['binds process to another name, where its platform is read unseen']
+      : [],
+  (code) =>
+    /require\(\s*['"`](?:node:)?os['"`]\s*\)\s*(?:\?\.\s*|\.\s*)(?:platform|type|release|version|machine)\b|\.\s*(?:platform|type)\s*\(\s*\)|\{[^}]*\b(?:platform|type|release|version|machine)\b[^}]*\}\s*=\s*require\(\s*['"`](?:node:)?os['"`]\s*\)|(?:\bfrom\s+|\bimport\s*\(\s*)['"`](?:node:)?os['"`]/.test(
+      code,
+    )
+      ? ["reads the platform through Node's os module"]
+      : [],
+  (code) => {
+    const keys = [];
+    for (const match of code.matchAll(/\bprocess\s*(?:\?\.|\.)\s*env\s*(?:(?:\?\.|\.)\s*([A-Za-z_$][\w$]*)|(?:\?\.)?\[\s*([^\]]*)\])/g)) {
+      const literal = match[2] === undefined ? match[1] : /^(['"`])([^'"`]*)\1$/.exec(match[2].trim())?.[2];
+      keys.push(literal === undefined ? null : literal);
+    }
+    // process.env taken whole (bound to a name, destructured or handed on), where any key is read unseen.
+    const whole = /\bprocess\s*(?:\?\.|\.)\s*env\b(?!\s*(?:\?\.|\.|\[))/.test(code);
+    return whole || keys.some((key) => key === null || PLATFORM_ENV_KEY.test(key))
+      ? ['reads the platform from an environment variable']
+      : [];
+  },
+  (code) => (/['"`][^'"`\n]*--(?:platform|os|windows|win32|native-windows)\b/i.test(code) ? ['takes the platform from a flag'] : []),
+  (code) => (/['"`][^'"`\n]*\/proc\/(?:version|sys\/kernel\/osrelease)/.test(code) ? ['reads the platform from a file'] : []),
+  (code) => {
+    const found = [];
+    for (const match of code.matchAll(PLATFORM_VALUE)) {
+      const before = code.slice(0, match.index);
+      const after = code.slice(match.index + match[0].length);
+      const direct = /\bprocess\s*\.\s*platform\s*[!=]==?\s*$/.test(before) || /^\s*[!=]==?\s*process\s*\.\s*platform\b/.test(after);
+      if (!direct) found.push(`compares a platform it did not read from process.platform with ${match[0]}`);
+    }
+    return found;
+  },
+];
+
+/** One line per way a file of the installer under `root` reads or tests the platform outside the refusal's place. */
+function platformRefusalProblems(root) {
+  const problems = [];
+  for (const file of installerSources(root)) {
+    const code = fs.readFileSync(path.join(root, ...file.split('/')), 'utf8');
+    for (const rule of PLATFORM_READ_RULES) {
+      for (const finding of rule(code, PLATFORM_TEST_FILES.has(file), file)) problems.push(`${file} ${finding}`);
+    }
+  }
+  return problems;
+}
+
+/** Each seeded case: the file of a copy of tools/cli/ it changes, how, and the line the scan must report. */
+const NO_LIBRARY_REFUSAL_SEEDS = {
+  'a refusal in installer.js': {
+    file: 'lib/installer.js',
+    change: (source) =>
+      `if (process.platform === 'win32') {\n  console.error('UltraCode-Goal: refused on native Windows.');\n  process.exit(1);\n}\n${source}`,
+    expected: 'tools/cli/lib/installer.js reads process.platform',
+  },
+  'a platform read from an environment variable': {
+    file: 'commands/install.js',
+    change: (source) => `const runsOn = process.env.UCG_PLATFORM || 'linux';\n${source}`,
+    expected: 'tools/cli/commands/install.js reads the platform from an environment variable',
+  },
+  'process aliased in installer.js': {
+    file: 'lib/installer.js',
+    change: (source) => `const { platform } = process;\n${source}`,
+    expected: 'tools/cli/lib/installer.js binds process to another name',
+  },
+  'os.platform() in the uninstall command': {
+    file: 'commands/uninstall.js',
+    change: (source) => `const os = require('node:os');\nconst onWindows = os.platform().startsWith('win');\n${source}`,
+    expected: "tools/cli/commands/uninstall.js reads the platform through Node's os module",
+  },
+  "require('os').platform in a library file": {
+    file: 'lib/manifest.js',
+    change: (source) => `const runsOn = require('os').platform;\n${source}`,
+    expected: "tools/cli/lib/manifest.js reads the platform through Node's os module",
+  },
+  'the refusal loaded by installer.js': {
+    file: 'lib/installer.js',
+    change: (source) => `const nativeWindows = require('../native-windows');\n${source}`,
+    expected: "tools/cli/lib/installer.js loads the refusal's module",
+  },
+  'a platform flag on the install command': {
+    file: 'commands/install.js',
+    change: (source) => source.replace('  options: [],\n', "  options: [['--platform <name>', 'the platform to install for']],\n"),
+    expected: 'tools/cli/commands/install.js takes the platform from a flag',
+  },
+  'a platform read from a file in the update command': {
+    file: 'commands/update.js',
+    change: (source) => `const runsOn = require('node:fs').readFileSync('.platform', 'utf8').trim() === 'win32';\n${source}`,
+    expected: "tools/cli/commands/update.js compares a platform it did not read from process.platform with 'win32'",
+  },
+  'a release file read in the update command': {
+    file: 'commands/update.js',
+    change: (source) => `const runsOnWsl = require('node:fs').readFileSync('/proc/version', 'utf8').includes('microsoft');\n${source}`,
+    expected: 'tools/cli/commands/update.js reads the platform from a file',
+  },
+  'a platform test in the status command': {
+    file: 'commands/status.js',
+    change: (source) => `if (process.platform === 'win32') process.exit(1);\n${source}`,
+    expected: 'tools/cli/commands/status.js reads process.platform',
+  },
+  'a platform test in the uninstall command, which may load the refusal': {
+    file: 'commands/uninstall.js',
+    change: (source) => `if (process.platform === 'win32') process.exit(1);\n${source}`,
+    expected: 'tools/cli/commands/uninstall.js reads process.platform',
+  },
+  'the platform read by its key in the status command': {
+    file: 'commands/status.js',
+    change: (source) => `const runsOn = process['platform'];\n${source}`,
+    expected: 'tools/cli/commands/status.js reads process.platform',
+  },
+  'process loaded as a module in a library file': {
+    file: 'lib/ui.js',
+    change: (source) => `const proc = require('node:process');\n${source}`,
+    expected: 'tools/cli/lib/ui.js binds process to another name',
+  },
+  'the platform destructured from the os module in installer.js': {
+    file: 'lib/installer.js',
+    change: (source) => `const { platform } = require('node:os');\n${source}`,
+    expected: "tools/cli/lib/installer.js reads the platform through Node's os module",
+  },
+  'the environment destructured in the update command': {
+    file: 'commands/update.js',
+    change: (source) => `const { UCG_PLATFORM } = process.env;\n${source}`,
+    expected: 'tools/cli/commands/update.js reads the platform from an environment variable',
+  },
+  'an environment variable named at run time in installer.js': {
+    file: 'lib/installer.js',
+    change: (source) => `const key = 'UCG_PLATFORM';\nconst runsOn = process.env[key];\n${source}`,
+    expected: 'tools/cli/lib/installer.js reads the platform from an environment variable',
+  },
+  'the environment bound to a name in the install command': {
+    file: 'commands/install.js',
+    change: (source) => `const env = process.env;\n${source}`,
+    expected: 'tools/cli/commands/install.js reads the platform from an environment variable',
+  },
+  'process read by its key from the global object in a library file': {
+    file: 'lib/ui.js',
+    change: (source) => `const runsOn = globalThis['process'].platform;\n${source}`,
+    expected: 'tools/cli/lib/ui.js binds process to another name',
+  },
+  'the os module imported in the status command': {
+    file: 'commands/status.js',
+    change: (source) => `import os from 'node:os';\n${source}`,
+    expected: "tools/cli/commands/status.js reads the platform through Node's os module",
+  },
+  'the os module imported at run time in the status command': {
+    file: 'commands/status.js',
+    change: (source) => `const runsOn = import('node:os').then((os) => os.platform);\n${source}`,
+    expected: "tools/cli/commands/status.js reads the platform through Node's os module",
+  },
+};
+
+async function testInstallerLibraryHoldsNoPlatformRefusal() {
+  console.log(`${colors.yellow}Test Suite: native Windows, where the installer tests the platform${colors.reset}\n`);
+  const problems = platformRefusalProblems(REPO_ROOT);
+  assert(problems.length === 0, NO_LIBRARY_REFUSAL, problems.join('; '));
+  for (const [what, seed] of Object.entries(NO_LIBRARY_REFUSAL_SEEDS)) {
+    const root = await freshDir('nw-scan');
+    try {
+      await fs.copy(path.join(REPO_ROOT, 'tools', 'cli'), path.join(root, 'tools', 'cli'));
+      await fs.copy(path.join(REPO_ROOT, 'tools', 'ucg-npx-wrapper.js'), path.join(root, 'tools', 'ucg-npx-wrapper.js'));
+      const changed = await mutateCopy(root, seed.file, seed.change);
+      const found = platformRefusalProblems(root);
+      assert(
+        changed && found.some((problem) => problem.startsWith(seed.expected)),
+        `${NO_LIBRARY_REFUSAL}, seeded: ${what}`,
+        `changed: ${changed}; reported: ${found.join('; ') || 'nothing'}`,
+      );
+    } finally {
+      await fs.remove(root);
+    }
+  }
+  console.log('');
+}
+
+// ============================================================
 // Runner
 // ============================================================
 
@@ -2211,6 +3037,12 @@ async function runTests() {
   await testSkillParityDetection();
   await testStatusCoversEverySkill();
   await testBannerGeometry();
+  await testNativeWindowsRefusal();
+  await testNativeWindowsTwin();
+  await testNativeWindowsWaysOut();
+  await testNativeWindowsOthersWork();
+  await testNativeWindowsHints();
+  await testInstallerLibraryHoldsNoPlatformRefusal();
 
   console.log(`${colors.cyan}========================================`);
   console.log('Test Results:');

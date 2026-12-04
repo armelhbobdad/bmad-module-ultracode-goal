@@ -300,6 +300,9 @@ _STDLIB_ALLOW = frozenset(
         "collections",
         "functools",
         "itertools",
+        # The kernel's own lib/ folder, shipped beside the script: its refusal on
+        # native Windows comes from lib/native_windows.py, which imports only sys.
+        "lib",
     }
 )
 
@@ -311,11 +314,13 @@ _SIBLING_SCRIPTS = frozenset({"preflight_check", "gate_eval"})
 
 
 def _mutant_path(tmp_path: Path) -> Path:
-    """Where a mutated copy of the script runs, beside the siblings it imports."""
+    """Where a mutated copy of the script runs, beside the siblings it imports
+    and the whole `lib/` folder they import from."""
     mutant_dir = tmp_path / "src"
     mutant_dir.mkdir()
     for name in _SIBLING_SCRIPTS:
         shutil.copy(SCRIPT.parent / f"{name}.py", mutant_dir)
+    shutil.copytree(SCRIPT.parent / "lib", mutant_dir / "lib", ignore=shutil.ignore_patterns("__pycache__"))
     return mutant_dir / "mutant_formalize_check.py"
 
 

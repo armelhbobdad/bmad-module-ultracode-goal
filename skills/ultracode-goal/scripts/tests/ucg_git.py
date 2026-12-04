@@ -1,0 +1,141 @@
+"""Real git repositories for the tests, with no global and no system git configuration.
+
+A test file that needs a repository imports this module itself; `conftest.py`
+does not. It is the one place a test starts git (a kernel script's own git
+calls go through `lib/git_call.py`):
+
+- `env(extra)` is the environment of every git this module starts: the
+  process's own less every `GIT_*` variable, with `GIT_CONFIG_GLOBAL` at the
+  null device, `GIT_CONFIG_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0`, and
+  `core.excludesFile` and `core.attributesFile` given as the null device
+  through `GIT_CONFIG_COUNT`, and `extra` on top. So neither the account's
+  configuration nor the host's reaches a test's repository, nor the account's
+  own ignore and attributes files (`git/ignore` and `git/attributes` under
+  XDG_CONFIG_HOME or `~/.config`, which git reads when those two settings are
+  unset), and a `GIT_DIR` a test inherits steers none of them.
+- `run(cwd, *args)` starts git and returns the finished process; `git(cwd,
+  *args)` returns its output and fails the test when git fails.
+- `init(path)` makes a repository on the branch `main` whose own
+  configuration holds an invented author and no signing; `commit(repo,
+  message)` commits everything in its work tree and returns the commit id.
+- `git_path()` is the absolute path of the git on PATH, for a test that wraps it.
+- `kernel_env(folder, extra)` is the environment of a process that runs a
+  kernel script. A kernel git call drops every `GIT_*` variable it inherits,
+  the null settings above among them, so HOME and XDG_CONFIG_HOME point at
+  `folder`, an empty folder, and git finds no account configuration there;
+  ULTRACODE_STATE_ROOT points below it, so the script resolves no record under
+  the account home. The host's system configuration stays read.
+
+Stdlib only.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+# What every git this module starts runs with, whatever the test inherits: no
+# global or system configuration, and no ignore or attributes file of the
+# account's, both settings given on git's command line through the environment.
+NULL_SETTINGS = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_TERMINAL_PROMPT": "0",
+    "GIT_CONFIG_COUNT": "2",
+    "GIT_CONFIG_KEY_0": "core.excludesFile",
+    "GIT_CONFIG_VALUE_0": os.devnull,
+    "GIT_CONFIG_KEY_1": "core.attributesFile",
+    "GIT_CONFIG_VALUE_1": os.devnull,
+}
+
+# The invented author of every commit a test makes.
+AUTHOR_NAME = "Sample Author"
+AUTHOR_EMAIL = "author@example.invalid"
+
+
+def _without_git_variables() -> dict[str, str]:
+    return {name: value for name, value in os.environ.items() if not name.startswith("GIT_")}
+
+
+def env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment of a git a test starts: no inherited `GIT_*` variable, no global or system
+    configuration, no ignore or attributes file of the account's."""
+    environment = _without_git_variables()
+    environment.update(NULL_SETTINGS)
+    environment.update(extra or {})
+    return environment
+
+
+def git_path() -> str:
+    """The absolute path of the git on PATH."""
+    found = shutil.which("git")
+    if not found:
+        raise FileNotFoundError("these tests need git on PATH")
+    return os.path.abspath(found)
+
+
+def run(
+    cwd: str | os.PathLike,
+    *args: str,
+    extra: dict[str, str] | None = None,
+    input: str | bytes | None = None,
+    text: bool = True,
+    timeout: float | None = 120,
+) -> subprocess.CompletedProcess:
+    """Start git with `args` in `cwd`; the finished process, output captured."""
+    return subprocess.run(
+        [git_path(), *args],
+        cwd=cwd,
+        env=env(extra),
+        input=input,
+        capture_output=True,
+        text=text,
+        timeout=timeout,
+        check=False,
+    )
+
+
+def git(cwd: str | os.PathLike, *args: str, extra: dict[str, str] | None = None, input: str | None = None) -> str:
+    """Start git with `args` in `cwd` and return its output; a git that fails fails the test."""
+    done = run(cwd, *args, extra=extra, input=input)
+    if done.returncode != 0:
+        raise AssertionError(f"git {' '.join(args)} failed ({done.returncode}): {done.stderr.strip()}")
+    return done.stdout
+
+
+def init(path: str | os.PathLike) -> Path:
+    """A new repository at `path`, on the branch `main`, its author in its own configuration."""
+    repo = Path(path)
+    repo.mkdir(parents=True, exist_ok=True)
+    git(repo, "init", "-q", "-b", "main")
+    for name, value in (
+        ("user.name", AUTHOR_NAME),
+        ("user.email", AUTHOR_EMAIL),
+        ("commit.gpgsign", "false"),
+        ("tag.gpgsign", "false"),
+    ):
+        git(repo, "config", name, value)
+    return repo
+
+
+def commit(repo: str | os.PathLike, message: str) -> str:
+    """Commit everything in the work tree of `repo`; the new commit's id."""
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", message)
+    return git(repo, "rev-parse", "HEAD").strip()
+
+
+def kernel_env(folder: str | os.PathLike, extra: dict[str, str] | None = None) -> dict[str, str]:
+    """The environment of a process that runs a kernel script: an empty home, a state root below it."""
+    home = Path(folder)
+    home.mkdir(parents=True, exist_ok=True)
+    environment = _without_git_variables()
+    environment.update(
+        HOME=str(home),
+        XDG_CONFIG_HOME=str(home),
+        ULTRACODE_STATE_ROOT=str(home / "state-root"),
+    )
+    environment.update(extra or {})
+    return environment

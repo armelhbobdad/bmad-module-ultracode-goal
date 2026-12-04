@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
 """Synthesize the per-story evidence trail a finished Epic leaves behind.
@@ -116,16 +116,28 @@ re-implemented, so the trail always describes the same file that decided.
 
 from __future__ import annotations
 
+import sys
+
+# On native Windows the script refuses before anything else runs. Its own
+# folder goes first on sys.path, from __file__ alone (left where it is when it
+# is first already), so that `lib` is the kernel's own package wherever the
+# script is started or loaded from.
+if sys.path[:1] != [__file__.rpartition("\\" if __file__.rfind("\\") > __file__.rfind("/") else "/")[0]]:
+    sys.path.insert(0, __file__.rpartition("\\" if __file__.rfind("\\") > __file__.rfind("/") else "/")[0])
+from lib import native_windows
+
+native_windows.refuse(1)
+
 import argparse
 import json
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gate_eval  # noqa: E402  (sibling script, path set above)
+from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
 
 OUTPUT_NAME = "gate-trail.md"
 
@@ -1072,11 +1084,11 @@ def commit_sha(impl_artifacts: Path | None, story: str) -> str | None:
 
 def _git_log(repo: Path, start: str, end: str) -> list[str] | None:
     try:
-        proc = subprocess.run(
+        proc = git_call(
             ["git", "-C", str(repo), "log", "--format=%h", f"{start}..{end}"],
-            capture_output=True,
+            cwd=None,
+            write=False,
             text=True,
-            check=False,
             timeout=30,
         )
     except (OSError, ValueError, subprocess.SubprocessError):

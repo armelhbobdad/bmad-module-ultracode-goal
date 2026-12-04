@@ -1481,7 +1481,7 @@ def test_the_python_minimum_is_the_one_each_hook_s_header_sets() -> None:
     for script in ("guard_pretooluse.py", "budget_stop.py"):
         text = (SCRIPTS / "hooks" / script).read_text(encoding="utf-8")
         header = text.split("# /// script\n", 1)[1].split("# ///\n", 1)[0]
-        assert '# requires-python = ">=3.11"\n' in header, script
+        assert '# requires-python = ">=3.11,<3.16"\n' in header, script
 
 
 def test_the_options_that_take_an_empty_value_are_the_ones_uv_0_12_15_takes() -> None:
@@ -2261,6 +2261,33 @@ def test_a_green_v2_latch_reports_green_and_still_never_certifies(tmp_path: Path
     assert latch["store_ok"] is True
     assert latch["owned_by_this_run"] is True
     assert latch["certifies"] is None
+
+
+def test_latch_report_refuses_a_latch_nested_past_the_depth_bound(tmp_path: Path) -> None:
+    """A green latch whose one extra field takes it to 32 levels of lists and
+    objects reports green; the same latch one level deeper, which every Python
+    parses, reports as unreadable, as the guard and lib/mem_common.py read it."""
+    root = _repo(tmp_path)
+    _arm(root)
+    impl = root / "impl"
+
+    def latch(levels: int) -> dict:
+        field: list = []
+        for _ in range(levels - 2):
+            field = [field]
+        return _v2_latch(tmp_path / "store", {"nested": field})
+
+    _write_latch(impl, latch(32))
+    code, out = _run(root, "--run-id", _LATCH_RUN, impl=impl)
+    assert code == 0 and out["armed"] is True
+    assert out["checks"]["latch"]["state"] == "present"
+    assert out["checks"]["latch"]["store_ok"] is True
+
+    _write_latch(impl, latch(33))
+    assert json.loads((impl / ".mem-state.json").read_text(encoding="utf-8")) == latch(33)
+    code, out = _run(root, "--run-id", _LATCH_RUN, impl=impl)
+    assert code == 0 and out["armed"] is True
+    assert out["checks"]["latch"] == {"state": "unreadable", "certifies": None}
 
 
 @pytest.mark.parametrize(

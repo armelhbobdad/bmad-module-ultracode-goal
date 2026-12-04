@@ -1,6 +1,6 @@
 #!/usr/bin/env -S uv run --script
 # /// script
-# requires-python = ">=3.11"
+# requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
 """Cross-Session Recall write path for ultracode-goal: write and drain.
@@ -72,19 +72,30 @@ Every NOTE and WARN line write and drain produce goes to stdout, in the
 
 from __future__ import annotations
 
+import sys
+
+# On native Windows the script refuses before anything else runs. Its own
+# folder goes first on sys.path, from __file__ alone (left where it is when it
+# is first already), so that `lib` is the kernel's own package wherever the
+# script is started or loaded from.
+if sys.path[:1] != [__file__.rpartition("\\" if __file__.rfind("\\") > __file__.rfind("/") else "/")[0]]:
+    sys.path.insert(0, __file__.rpartition("\\" if __file__.rfind("\\") > __file__.rfind("/") else "/")[0])
+from lib import native_windows
+
+native_windows.refuse(1)
+
 import argparse
 import hashlib
 import json
 import os
 import re
-import sys
 import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NoReturn
 
-import gate_trail  # sibling script; the ledger's table parser lives there
-from lib import mem_common as mc
+import gate_trail  # noqa: E402  (sibling script, path set above; the ledger's table parser lives there)
+from lib import mem_common as mc  # noqa: E402  (the scripts folder, set above)
 
 _DEAD_LETTER = "mem-outbox.dead.jsonl"
 _MAX_ATTEMPTS = 3

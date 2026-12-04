@@ -692,7 +692,7 @@ def test_exit_code_lane_and_pep723(tmp_path, engine):
     assert block is not None, "no PEP-723 script block"
     block_body = block.group(1)
     assert "tomli-w" in block_body, block_body
-    assert 'requires-python = ">=3.11"' in block_body
+    assert 'requires-python = ">=3.11,<3.16"' in block_body
 
     # (b) A syntactically-broken fragment TOML => exit 1 (validation), not 2.
     custom = _engine_tree(tmp_path, engine)
