@@ -16,8 +16,8 @@ wording. No figure is written into a file under the repository: the figures are
 computed again in a process of their own, under an audit hook that lists every
 file it opens for writing, and that list holds nothing under the repository.
 
-A figure more than 10% above its baseline value fails the test when it grew
-by more bytes than the stage-prose allowances give its phase.
+Each phase may grow by 10% of its baseline value, plus the bytes the
+stage-prose allowances give it; a figure that grew by more fails the test.
 `stage-prose-allowances.json`, beside this module, holds them in this shape:
 
     {
@@ -239,6 +239,7 @@ def _sample_tree(root: Path, builder: int, gate: int, fragments: dict[str, str])
 _GROWTH_CASES = {
     "growth-with-an-allowance-naming-a-pending-fragment": (1110, 1000, {_PENDING: _REASON}, [_allow("builder", 110)]),
     "growth-of-exactly-ten-percent": (1100, 1100, {}, []),
+    "allowance-adds-to-the-ten-percent": (1300, 1000, {_PENDING: _REASON}, [_allow("builder", 200)]),
     "figures-no-larger": (900, 1000, {}, []),
     "gate-growth-with-an-allowance": (1000, 1110, {_PENDING: _REASON}, [_allow("gate", 200)]),
     "reason-in-capitals": (1110, 1000, {_PENDING: _REASON.replace("stage prose", "Stage Prose")}, [_allow("builder", 110)]),
@@ -246,13 +247,13 @@ _GROWTH_CASES = {
         1300,
         1000,
         {_PENDING: _REASON, _OTHER_PENDING: _REASON},
-        [_allow("builder", 150), _allow("builder", 150, _OTHER_PENDING)],
+        [_allow("builder", 100), _allow("builder", 100, _OTHER_PENDING)],
     ),
     "builder-figure-eleven-percent-over": (1110, 1000, {}, []),
     "gate-figure-eleven-percent-over": (1000, 1110, {}, []),
     "pending-fragment-with-the-words-and-no-allowance": (1110, 1000, {_PENDING: _REASON}, []),
-    "allowance-too-small": (1300, 1000, {_PENDING: _REASON}, [_allow("builder", 299)]),
-    "one-of-two-allowances-left-out": (1300, 1000, {_PENDING: _REASON, _OTHER_PENDING: _REASON}, [_allow("builder", 150)]),
+    "allowance-too-small": (1300, 1000, {_PENDING: _REASON}, [_allow("builder", 199)]),
+    "one-of-two-allowances-left-out": (1300, 1000, {_PENDING: _REASON, _OTHER_PENDING: _REASON}, [_allow("builder", 100)]),
     "allowance-for-the-other-phase": (1110, 1000, {_PENDING: _REASON}, [_allow("gate", 500)]),
     "allowance-naming-a-missing-fragment": (1000, 1000, {}, [_allow("builder", 110)]),
     "allowance-naming-a-held-fragment": (1000, 1000, {_HELD_FRAGMENT: _REASON}, [_allow("builder", 110, _HELD_FRAGMENT)]),
@@ -275,6 +276,7 @@ _GROWTH_CASES = {
         pytest.param(None, None, id="real-tree"),
         pytest.param("growth-with-an-allowance-naming-a-pending-fragment", None, id="growth-with-an-allowance-naming-a-pending-fragment"),
         pytest.param("growth-of-exactly-ten-percent", None, id="growth-of-exactly-ten-percent"),
+        pytest.param("allowance-adds-to-the-ten-percent", None, id="an-allowance-adds-to-the-ten-percent"),
         pytest.param("figures-no-larger", None, id="figures-no-larger"),
         pytest.param("gate-growth-with-an-allowance", None, id="gate-growth-with-an-allowance"),
         pytest.param("reason-in-capitals", None, id="reason-words-in-capitals"),

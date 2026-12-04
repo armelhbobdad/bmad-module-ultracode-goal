@@ -62,8 +62,8 @@ keys:
 The last three are the exception sets of the suite's lints, which run the same
 detectors on the current tree (`direct_git_problems`, `real_time_problems`,
 `gate_replacement_problems`) and report every finding the record does not
-list; `stage_prose_problems` reports a figure more than 10% above its baseline
-value by more bytes than the stage-prose allowances give its phase.
+list; `stage_prose_problems` reports a figure that grew by more than 10% of
+its baseline value plus the bytes the stage-prose allowances give its phase.
 
 The stage-prose allowances, `stage-prose-allowances.json` beside this script,
 are one object whose `allowances` list holds one entry per growth a change
@@ -978,8 +978,8 @@ def _allowance_problem(entry, phases, held: set[str], root: Path) -> str | None:
 
 
 def stage_prose_problems(record: dict, root: Path | str, allowances: list | None = None) -> list[str]:
-    """Each phase whose figure in the tree is more than 10% above its baseline value and grew by more bytes than
-    the stage-prose allowances give it (`allowances`, or the data file's when None), and each allowance refused."""
+    """Each phase whose figure in the tree grew by more than 10% of its baseline value plus the bytes the
+    stage-prose allowances give it (`allowances`, or the data file's when None), and each allowance refused."""
     root = Path(root)
     baseline = record[STAGE_PROSE_KEY]
     figures = tree_stage_prose_figures(root)
@@ -996,11 +996,11 @@ def stage_prose_problems(record: dict, root: Path | str, allowances: list | None
         before = baseline.get(phase)
         if not isinstance(before, int):
             problems.append(f"the baseline record holds no stage prose figure for the {phase} phase")
-        elif now * 10 > before * 11 and now - before > allowed[phase]:
+        elif (now - before) * 10 > before + allowed[phase] * 10:
             problems.append(
-                f"the {phase} phase's stage prose grew from {before} to {now} bytes, more than 10% over its baseline "
-                f"value and {now - before - allowed[phase]} bytes past the {allowed[phase]} the stage prose allowances give "
-                f"it: add an entry to {PROSE_ALLOWANCES.name} naming the pending change fragment that states the growth"
+                f"the {phase} phase's stage prose grew from {before} to {now} bytes, more than 10% of its baseline "
+                f"value plus the {allowed[phase]} bytes the stage prose allowances give it: add an entry to "
+                f"{PROSE_ALLOWANCES.name} naming the pending change fragment that states the growth"
             )
     return problems
 
