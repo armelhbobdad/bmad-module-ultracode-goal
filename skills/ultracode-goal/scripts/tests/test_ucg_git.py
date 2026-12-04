@@ -10,7 +10,8 @@ The helper starts git with no global and no system configuration: it drops every
 and sets `GIT_CONFIG_NOSYSTEM`. It gives `core.excludesFile` and
 `core.attributesFile` as the null device too, so the account's own ignore and
 attributes files, which git reads under XDG_CONFIG_HOME when those are unset,
-reach no repository it makes. A kernel git call drops those settings with
+reach no repository it makes, and turns git's automatic maintenance off, so no
+git it starts leaves a maintenance job running in the background. A kernel git call drops those settings with
 every other `GIT_*` variable, so a process that runs a kernel script gets HOME
 and XDG_CONFIG_HOME pointed at an empty folder instead, and its state root moved
 off the account home.
@@ -150,7 +151,7 @@ def test_account_ignore_and_attributes_files_reach_no_repository(tmp_path, monke
     repo = ucg_git.init(tmp_path / "sample-repo")
     (repo / "kept.txt").write_text("sample\n", encoding="utf-8")
     (repo / "data.sample").write_text("sample\n", encoding="utf-8")
-    # The twin drops the helper's two settings, as a git started outside it would.
+    # The twin drops the helper's settings, as a git started outside it would.
     extra = {"GIT_CONFIG_COUNT": "0"} if live else None
     if live:
         ucg_git.git(repo, "add", "-A", extra=extra)
@@ -166,7 +167,7 @@ def test_account_ignore_and_attributes_files_reach_no_repository(tmp_path, monke
     assert attribute == "kept.txt: diff: unspecified", attribute
     env = ucg_git.env()
     settings = {env[f"GIT_CONFIG_KEY_{index}"]: env[f"GIT_CONFIG_VALUE_{index}"] for index in range(int(env["GIT_CONFIG_COUNT"]))}
-    assert settings == {"core.excludesFile": os.devnull, "core.attributesFile": os.devnull}
+    assert settings == {"core.excludesFile": os.devnull, "core.attributesFile": os.devnull, "maintenance.auto": "false"}
 
 
 def test_inherited_git_variables_steer_no_helper_call(tmp_path, monkeypatch):
@@ -196,6 +197,36 @@ def test_commit_in_a_new_repository(tmp_path, monkeypatch):
     assert failed.returncode != 0
     with pytest.raises(AssertionError):
         ucg_git.git(repo, "rev-parse", "--verify", "--quiet", "refs/heads/sample-missing")
+
+
+@pytest.mark.parametrize(
+    "live",
+    [
+        pytest.param(False, id="commit-through-the-helper"),
+        pytest.param(True, id="seeded-maintenance-started-when-not-turned-off"),
+    ],
+)
+def test_a_commit_starts_no_background_maintenance(tmp_path, monkeypatch, live):
+    """A commit through the helper starts no `git maintenance run --auto`, which git leaves running in the
+    background after the commit returns, holding a lock file under `.git/objects/` while it runs."""
+    ucg_git = _helper()
+    _plant(tmp_path, monkeypatch)
+    repo = ucg_git.init(tmp_path / "sample-repo")
+    (repo / "sample.txt").write_text("sample\n", encoding="utf-8")
+    trace = tmp_path / "trace.txt"
+    extra = {"GIT_TRACE": str(trace)}
+    if live:
+        # The twin puts another setting in the third place, so maintenance runs, and in the foreground,
+        # so the test leaves no job behind.
+        extra.update({"GIT_CONFIG_KEY_2": "maintenance.autoDetach", "GIT_CONFIG_VALUE_2": "false"})
+    ucg_git.git(repo, "add", "-A", extra=extra)
+    ucg_git.git(repo, "commit", "-q", "-m", "a sample commit", extra=extra)
+    started = [line for line in trace.read_text(encoding="utf-8").splitlines() if "maintenance run --auto" in line]
+    if live:
+        assert started, "the commit started no maintenance with the setting taken out"
+        return
+    assert started == [], started
+    assert ucg_git.env()["GIT_CONFIG_KEY_2"] == "maintenance.auto"
 
 
 _KERNEL_READ = r"""
