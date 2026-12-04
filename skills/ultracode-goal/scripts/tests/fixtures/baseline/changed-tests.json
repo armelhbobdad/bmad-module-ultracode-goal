@@ -383,6 +383,14 @@
       },
       "outside": "32de7ccb40e39692ad565573d515e6f0bb4e29ad146cb76c279f7c7843d5b0bf",
       "words": "the runner that hands the guard raw stdin starts it with its soft stack limit capped at 8 MB, so a JSON array nested 100,000 deep, as the whole event or as a value inside it, is past what Python reads on 3.14 and later under any stack limit, as it is on 3.11 to 3.13"
+    },
+    {
+      "file": "test/test-cli-integration.js",
+      "done": [
+        "changed"
+      ],
+      "sha256": "87fe4617c5303bad637b595ea2d4184526a34df4c5f4322718cbb6f92533361c",
+      "words": "the status case over an IDE copy missing a story skill reads the refresh hint from status started through the launcher with the platform set to linux, so it holds on native Windows too, where status names the refusal's ways out in the hint's place"
     }
   ]
 }

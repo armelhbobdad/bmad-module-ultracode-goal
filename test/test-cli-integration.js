@@ -784,9 +784,14 @@ async function testStatusCoversEverySkill() {
       lines.join('\n'),
     );
     assert(/matches source/.test(row(lines, 'module copy')), 'removed IDE story skill: the module copy row still matches source');
+    // The hint is read from `status` started through the launcher as if Node ran
+    // on Linux, so the case holds on any platform: on native Windows `status`
+    // names the refusal's ways out in its place, which testNativeWindowsHints covers.
+    const onLinux = await startCliAs('linux', ['status'], projectDir);
     assert(
-      lines.some((line) => /Refresh with: npx bmad-module-ultracode-goal update/.test(line)),
+      onLinux.status === 0 && oneLine(onLinux.stdout).includes('Refresh with: npx bmad-module-ultracode-goal update'),
       'removed IDE story skill: the refresh hint is shown',
+      `exit ${onLinux.status}: ${oneLine(`${onLinux.stdout} ${onLinux.stderr}`).slice(0, 400)}`,
     );
 
     // (c) A module copy without its SKILL.md is not installed, and the Skills row says which.
