@@ -391,6 +391,18 @@
       ],
       "sha256": "87fe4617c5303bad637b595ea2d4184526a34df4c5f4322718cbb6f92533361c",
       "words": "the status case over an IDE copy missing a story skill reads the refresh hint from status started through the launcher with the platform set to linux, so it holds on native Windows too, where status names the refusal's ways out in the hint's place"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_health_check_fp.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_a_hanging_gh_is_stopped_with_everything_it_started": "23e40d642834557fe4bc5335165442ffaa49735ae8de0d1917b22c3d9f16fa90"
+      },
+      "outside": "5dc9da0b6df1e177185a1b30a425df83e498cad02cc80029c534ba069bd10985",
+      "words": "the helper that tells whether a process has ended reads /proc before it signals the process, so a zombie reaped between the two looks reads as ended, and the hanging gh case asserts the wait loop's last answer instead of looking again"
     }
   ]
 }

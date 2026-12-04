@@ -1622,17 +1622,24 @@ def test_seen_hands_gh_the_ten_second_limit(tmp_path, mod, monkeypatch, capsys):
 
 
 def _gone(pid: int) -> bool:
+    """Whether pid has ended: a zombie (Z) or one being reaped (X), or no such process.
+
+    /proc is read before the signal check, so a zombie its new parent reaps
+    between the two reads as no such process, never as one that still runs.
+    """
+    try:
+        state = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0]
+    except (OSError, IndexError):
+        state = None  # no entry: reaped already, or a system without /proc
+    if state is not None:
+        return state in ("Z", "X")
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
         return True
     except PermissionError:
-        return False
-    stat = Path(f"/proc/{pid}/stat")
-    try:
-        return stat.read_text().rsplit(")", 1)[1].split()[0] == "Z"  # a zombie has ended
-    except (OSError, IndexError):
-        return False
+        pass
+    return False
 
 
 @needs_posix
@@ -1655,9 +1662,9 @@ def test_a_hanging_gh_is_stopped_with_everything_it_started(tmp_path, fake_gh, m
     assert elapsed < 1.0 + 3 * mod.KILL_WAIT_SEC + 5
     pid = int(child.read_text(encoding="utf-8").strip())
     deadline = time.monotonic() + 5
-    while not _gone(pid) and time.monotonic() < deadline:
+    while not (gone := _gone(pid)) and time.monotonic() < deadline:
         time.sleep(0.05)
-    assert _gone(pid), "the process gh started outlived the time limit"
+    assert gone, "the process gh started outlived the time limit"
 
 
 # --- record --------------------------------------------------------------------
