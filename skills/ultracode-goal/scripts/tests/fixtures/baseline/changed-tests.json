@@ -359,6 +359,30 @@
       ],
       "sha256": "faa2d36871c70be3471c1b941fe9bc8c58e0ad7b3790c568f4d8f4faada69087",
       "words": "a new section starts status and uninstall through the launcher with the platform set to win32, in an empty folder, over an 8.x install whose module copy is out of sync and over a module folder with no manifest, and asserts each names the ways out of the kernel scripts' refusal word for word and tells the user to run neither install nor update, with the same runs on linux as controls and four seeded mutants; the platform scan lets the status and uninstall commands load the refusal's module, with a seeded case that a platform test in the uninstall command is still reported"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_budget_stop.py",
+      "done": [
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_a_counter_it_cannot_read_restarts_as_an_unparseable_one_does": "83ddcc396cdc46ed6eb44b61e902eda9b326ff1426b2e90be85bc0f5815e0e8a",
+        "test_an_event_it_cannot_read_still_counts_the_turn": "fed6150f9ddd1834db4bd247ee51e0a4cceed1d28358f763274f9978214480e1"
+      },
+      "outside": "ad2207e87fb8b4b265d440752268c91db69e70e26446f34dd2d0a49c91e4c54e",
+      "words": "the runner that hands the hook raw stdin starts it with its soft stack limit capped at 8 MB, so an event or a counter nested 100,000 deep is past what Python reads on 3.14 and later under any stack limit, as it is on 3.11 to 3.13"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py",
+      "done": [
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_an_event_the_guard_cannot_read_is_denied_with_a_reason": "ea2ceacb27ac9bc9b1b56d0d300d9ff2bad314754ef7130bb072c95506d53c81",
+        "test_mutant_without_the_catch_all_ends_with_no_decision": "e173911d14f83d46bbcf7013b9eb7a9d08320e8215c1473a07f9becdcc49b54d"
+      },
+      "outside": "32de7ccb40e39692ad565573d515e6f0bb4e29ad146cb76c279f7c7843d5b0bf",
+      "words": "the runner that hands the guard raw stdin starts it with its soft stack limit capped at 8 MB, so a JSON array nested 100,000 deep, as the whole event or as a value inside it, is past what Python reads on 3.14 and later under any stack limit, as it is on 3.11 to 3.13"
     }
   ]
 }

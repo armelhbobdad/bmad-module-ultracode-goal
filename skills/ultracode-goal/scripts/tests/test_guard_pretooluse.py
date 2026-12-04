@@ -19,6 +19,11 @@ from typing import NamedTuple
 
 import pytest
 
+try:
+    import resource
+except ImportError:
+    resource = None
+
 HOOK = Path(__file__).resolve().parents[1] / "hooks" / "guard_pretooluse.py"
 
 # git env vars that, if inherited from the host (e.g. a git hook context), would
@@ -8076,8 +8081,29 @@ def _no_catch_all(src: str) -> tuple[str, str]:
     return src[start:end], "    _decide()"
 
 
+# Where Python stops reading nested JSON depends on the stack from 3.14 on:
+# 3.11 to 3.13 raise RecursionError at the recursion limit whatever the stack,
+# while the C decoder of 3.14 and later reads on until the C stack nears its
+# end, so under `ulimit -s unlimited` it reads `_DEEP` whole. The hook is
+# started with its stack capped at 8 MB, the usual Linux default, so `_DEEP`
+# is past what Python reads on every version and machine.
+_STACK_CAP = 8 * 1024 * 1024
+
+
+def _cap_the_stack() -> None:
+    """Run in the child before exec: lower its soft stack limit to the cap."""
+    soft, hard = resource.getrlimit(resource.RLIMIT_STACK)
+    if soft == resource.RLIM_INFINITY or soft > _STACK_CAP:
+        resource.setrlimit(resource.RLIMIT_STACK, (_STACK_CAP, hard))
+
+
+# Windows has no resource module, and its stack size is set in the executable.
+_STACK_CAPPED: dict = {"preexec_fn": _cap_the_stack} if resource is not None else {}
+
+
 def _raw_proc(hook_path: Path, stdin: str, cwd: Path) -> subprocess.CompletedProcess:
-    """Run a copy of the hook on stdin as given, which need not be an object."""
+    """Run a copy of the hook on stdin as given, which need not be an object,
+    with its stack capped."""
     return subprocess.run(
         [sys.executable, str(hook_path)],
         input=stdin,
@@ -8085,6 +8111,7 @@ def _raw_proc(hook_path: Path, stdin: str, cwd: Path) -> subprocess.CompletedPro
         capture_output=True,
         text=True,
         env=dict(os.environ),
+        **_STACK_CAPPED,
     )
 
 
