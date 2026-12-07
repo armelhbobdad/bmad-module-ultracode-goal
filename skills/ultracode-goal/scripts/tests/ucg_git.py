@@ -1,8 +1,9 @@
 """Real git repositories for the tests, with no global and no system git configuration.
 
-A test file that needs a repository imports this module itself; `conftest.py`
-does not. It is the one place a test starts git (a kernel script's own git
-calls go through `lib/git_call.py`):
+A test file that needs a repository imports this module itself; in
+`conftest.py` only the shared launch fixture does, inside its body. It is the
+one place a test starts git (a kernel script's own git calls go through
+`lib/git_call.py`):
 
 - `env(extra)` is the environment of every git this module starts: the
   process's own less every `GIT_*` variable, with `GIT_CONFIG_GLOBAL` at the

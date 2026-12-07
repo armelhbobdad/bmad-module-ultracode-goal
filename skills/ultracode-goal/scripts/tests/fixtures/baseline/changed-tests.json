@@ -403,6 +403,14 @@
       },
       "outside": "5dc9da0b6df1e177185a1b30a425df83e498cad02cc80029c534ba069bd10985",
       "words": "the helper that tells whether a process has ended reads /proc before it signals the process, so a zombie reaped between the two looks reads as ended, and the hanging gh case asserts the wait loop's last answer instead of looking again"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_check.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "9bff4018a89667ec6f0700236d65fff966fd9108f30abf0e39ae1e4c2a16cfe7",
+      "words": "the fixture that moves each case's home also moves the state-root base under the case's temporary folder, so a default-mode command-line case runs the first launch there and never under the account home"
     }
   ]
 }

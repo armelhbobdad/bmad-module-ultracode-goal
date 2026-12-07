@@ -59,6 +59,16 @@ Output: JSON to stdout. Exit 0 whenever a payload is produced (a non-green
 preflight is a valid result, not an error). Exit 2 is reserved for invocation
 errors where no useful payload can be produced.
 
+The segment launch: once `build_report` has returned, the default mode runs
+the launch steps (`lib/launch_steps.py`) on the repository `--project-root`
+lies in, never on the one of the working folder, when that repository holds
+no pin witness (its first launch), and prints what they return under the key
+`launch`, beside `checks`. A project root in no git repository runs no launch
+step, and neither does `--rollup` or `--assert-armed`. Step 3 makes the state
+root when it is absent, chooses the interpreter and looks for `git` and `gh`
+on PATH; with no interpreter inside the tested range it removes the folders it
+made, prints the refusal on stderr and nothing on stdout, and exits 1.
+
 Rollup mode (`--rollup`): a separate, cheaper read used by Stage 1
 (references/ingest-and-scope.md, "Resolve the Epic and its artifacts" step 1).
 It parses ONLY sprint-status.yaml and emits a compact per-Epic story-status
@@ -135,6 +145,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
+from lib import launch_steps, pin_common, ucg_records  # noqa: E402  (the scripts folder, set above)
 
 # Minimum Claude Code versions the unattended run depends on.
 MIN_GOAL = (2, 1, 139)
@@ -2422,6 +2433,19 @@ def _resolve(path_arg: str, project_root: Path) -> Path:
     return path if path.is_absolute() else (project_root / path)
 
 
+def _segment_launch(project_root: Path) -> dict | None:
+    """The launch steps on the repository at `project_root`, at its first launch: what step 3 returns. None when
+    `project_root` lies in no git repository or its repository holds a pin witness. Raises
+    launch_steps.NoInterpreter."""
+    try:
+        common_dir = ucg_records.find_common_dir(project_root)
+    except ucg_records.GitLayoutError:
+        return None
+    if pin_common.has_pin(common_dir):
+        return None
+    return launch_steps.interpreter_and_tool_paths(project_root, common_dir)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Mechanical preflight for an UltraCode-Goal epic run "
@@ -2555,6 +2579,13 @@ def main(argv: list[str] | None = None) -> int:
         protected_branches=protected,
         profile=args.profile,
     )
+    try:
+        launch = _segment_launch(project_root)
+    except launch_steps.NoInterpreter as refusal:
+        print(refusal, file=sys.stderr)
+        return 1
+    if launch is not None:
+        report["launch"] = launch
     print(json.dumps(report, indent=2))
     return 0
 

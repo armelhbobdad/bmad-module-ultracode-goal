@@ -14,14 +14,32 @@ compare. This file loads nothing of the kernel's own modules: the comparison
 runs the same on any tree. `account_home_guard` hands the same comparison to a test,
 which runs it on a stand-in home folder.
 
+The shared launch fixture, `launch_repository`, is what a test that needs the
+segment launch asks for by name. It builds a repository whose preflight report
+holds no blocker but `git_branch` and `git_clean`: UCG's story skills and the
+production profile's TEA skills under `.claude/skills/`, TEA's config, a
+pytest config, and a baseline committed on `main`. It gives that repository an
+environment of its own: an empty home with the state root's base below it, a
+folder of uv-managed Pythons that holds none, and a PATH of two folders, the
+first holding a stand-in `claude` that prints the highest version preflight
+requires, `git` and `uv`, the second `python3.<minor>`, the interpreter the
+tests run on. So a launch behaves alike on any host, one with no `claude`
+included. It asserts that report before it yields, read in a process of its
+own, and its `run` starts preflight's default mode in another. It makes its
+baseline commit through `tests/ucg_git.py`, which it imports inside its body.
+
 Stdlib + pytest only.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import os
+import shutil
 import stat
+import subprocess
+import sys
 import types
 from pathlib import Path
 
@@ -123,3 +141,158 @@ def account_home_guard():
         snapshot=snapshot,
         report=report,
     )
+
+
+# ---------------------------------------------------------------------------
+# The shared launch fixture
+# ---------------------------------------------------------------------------
+
+_TESTS = Path(__file__).resolve().parent
+_SCRIPTS = _TESTS.parent
+_SKILLS = _SCRIPTS.parents[1]
+PREFLIGHT = _SCRIPTS / "preflight_check.py"
+
+# The blockers a launch runs beside: the Epic branch to create and the tree to commit.
+LAUNCH_BLOCKERS = frozenset({"git_branch", "git_clean"})
+# The version the stand-in `claude` prints: the highest of the minimums preflight checks.
+STAND_IN_CLAUDE_VERSION = "2.1.295"
+# The skills preflight looks for: UCG's story skills, copied from this tree, and the
+# TEA skills the production profile delegates to, each a stand-in SKILL.md.
+STORY_SKILLS = ("ucg-create-story", "ucg-dev-story")
+TEA_SKILLS = (
+    "bmad-testarch-framework",
+    "bmad-testarch-ci",
+    "bmad-testarch-test-design",
+    "bmad-testarch-atdd",
+    "bmad-testarch-automate",
+    "bmad-testarch-test-review",
+    "bmad-testarch-nfr",
+    "bmad-testarch-trace",
+)
+# An invented Epic id for preflight's --epic.
+_EPIC = "61"
+# Preflight's report on a repository, read in a process of its own: `build_report` alone, so
+# reading it runs no launch step.
+_REPORT = """\
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, sys.argv[1])
+import preflight_check
+
+root = Path(sys.argv[2])
+report = preflight_check.build_report(
+    project_root=root,
+    epic=sys.argv[3],
+    tea_config=root / "_bmad" / "tea" / "config.yaml",
+    impl_artifacts=root / "_bmad-output" / "implementation-artifacts",
+    protected_branches=preflight_check.DEFAULT_PROTECTED,
+)
+print(json.dumps(report))
+"""
+
+
+def _stand_in(path: Path, body: str) -> Path:
+    """An executable shell script at `path`."""
+    path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+@pytest.fixture
+def launch_repository(tmp_path):
+    """A repository the segment launch runs on, and the environment it runs in.
+
+    The namespace it returns holds `repo`, `home` (the working folder `run`
+    starts preflight in, outside the repository), `state_base` (the state root's
+    base, absent until a launch makes it), `bin` and `python` (the two folders
+    of PATH), `interpreter` (the real path of the interpreter the tests run
+    on, which `python` names `python3.<minor>`), `minor` (that name), `env`, and
+    `run(script=..., env=..., cwd=..., project_root=...)`, which starts
+    preflight's default mode on `repo` (or on `project_root`) and returns the
+    finished process.
+    """
+    if str(_TESTS) not in sys.path:
+        sys.path.insert(0, str(_TESTS))
+    import ucg_git
+
+    base = tmp_path / "launch"
+    repo = ucg_git.init(base / "repository")
+    skills = repo / ".claude" / "skills"
+    for skill in STORY_SKILLS:
+        shutil.copytree(_SKILLS / skill, skills / skill, ignore=shutil.ignore_patterns("__pycache__"))
+    for skill in TEA_SKILLS:
+        (skills / skill).mkdir(parents=True)
+        (skills / skill / "SKILL.md").write_text(f"---\nname: {skill}\n---\n", encoding="utf-8")
+    tea = repo / "_bmad" / "tea"
+    tea.mkdir(parents=True)
+    (tea / "config.yaml").write_text('test_artifacts: "{project-root}/_bmad-output/test-artifacts"\n', encoding="utf-8")
+    (repo / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    ucg_git.commit(repo, "Sample baseline")
+
+    tools = base / "bin"
+    tools.mkdir()
+    _stand_in(tools / "claude", f"printf '%s\\n' '{STAND_IN_CLAUDE_VERSION} (Claude Code)'\n")
+    os.symlink(ucg_git.git_path(), tools / "git")
+    uv = shutil.which("uv")
+    assert uv, "the launch fixture needs uv on PATH, as the launch does"
+    os.symlink(os.path.abspath(uv), tools / "uv")
+    python = base / "python"
+    python.mkdir()
+    interpreter = os.path.realpath(getattr(sys, "_base_executable", sys.executable))
+    minor = f"python{sys.version_info[0]}.{sys.version_info[1]}"
+    os.symlink(interpreter, python / minor)
+    home = base / "home"
+    env = ucg_git.kernel_env(
+        home,
+        {"PATH": os.pathsep.join([str(tools), str(python)]), "UV_PYTHON_INSTALL_DIR": str(base / "uv-pythons")},
+    )
+
+    read = subprocess.run(
+        [sys.executable, "-c", _REPORT, str(_SCRIPTS), str(repo), _EPIC],
+        env=env,
+        cwd=home,
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    assert read.returncode == 0, read.stderr
+    blockers = {blocker["id"] for blocker in json.loads(read.stdout)["blockers"]}
+    assert blockers <= LAUNCH_BLOCKERS, f"the launch fixture's report holds blockers a launch waits on: {sorted(blockers)}"
+
+    def run(
+        *, script: Path = PREFLIGHT, env: dict | None = None, cwd: Path | None = None, project_root: Path | None = None
+    ) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [
+                sys.executable,
+                str(script),
+                "--project-root",
+                str(repo if project_root is None else project_root),
+                "--epic",
+                _EPIC,
+                "--tea-config",
+                "{project-root}/_bmad/tea/config.yaml",
+                "--impl-artifacts",
+                "{project-root}/_bmad-output/implementation-artifacts",
+            ],
+            env=fixture.env if env is None else env,
+            cwd=home if cwd is None else cwd,
+            capture_output=True,
+            text=True,
+            timeout=180,
+        )
+
+    fixture = types.SimpleNamespace(
+        repo=repo,
+        home=home,
+        state_base=Path(env["ULTRACODE_STATE_ROOT"]),
+        bin=tools,
+        python=python,
+        interpreter=interpreter,
+        minor=minor,
+        env=env,
+        run=run,
+    )
+    return fixture

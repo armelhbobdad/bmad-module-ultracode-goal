@@ -59,12 +59,16 @@ def _isolated_home(tmp_path, monkeypatch) -> Path:
     """Point the home directory at an empty temp dir, so a skill the host
     happens to have under ~/.claude/skills cannot satisfy a case (HOME on
     POSIX, USERPROFILE on Windows: Path.home() reads whichever applies), and
-    drop a host CLAUDE_CONFIG_DIR, which would relocate that directory."""
+    drop a host CLAUDE_CONFIG_DIR, which would relocate that directory. Move
+    the state root's base to an absolute folder under the test's own temp dir
+    too, so a default-mode run's first launch makes its state root there and
+    never under the account home."""
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(tmp_path / "state-root-base"))
     return home
 
 
