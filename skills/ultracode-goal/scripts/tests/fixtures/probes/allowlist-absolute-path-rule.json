@@ -1,0 +1,72 @@
+{
+  "observed": "An allow rule that names the interpreter's absolute path, written into the local settings file during a session, lets the next kernel-form call in that same session run without a prompt, in default and in acceptEdits mode, for a bare path and for a single-quoted path that holds a space.",
+  "claude_code_version": "2.1.337",
+  "platform": "linux",
+  "setup": "One throwaway git repository per mode and cell, outside the checkout and outside any scratch folder, each with no local settings file at the start and its own copy of the probe script, which the record gives one invented path. The interpreter was a machine Python; the quoted cell reached it through a link in a folder whose name holds a space, inside that cell's repository. Each session ran on the interactive terminal CLI, started with the cell's permission mode, its folder trusted at the dialog. The account's settings held no allow rule; the hooks they armed gave no permission decision (each answered with an empty object), and the control call asked in every cell.",
+  "steps": [
+    "Control: the session ran the kernel-form call before any rule was written. Claude Code asked, and the call was refused.",
+    "The session ran a script that wrote the cell's rule into the repository's local settings file. That call was approved once with the plain Yes, which adds no rule.",
+    "The session ran the same kernel-form call again, in the same session, with no restart.",
+    "The session ended. What the round left under the Claude folder was listed and removed, the round's entries in the account's Claude Code config file were removed too, and the listing was taken again."
+  ],
+  "observations": [
+    "In every cell the control call asked, so nothing else approved the call.",
+    "In every cell the third call ran with no dialog, and the interpreter reported -I, -S and -B in effect.",
+    "The rule took effect in the session already running, with no restart.",
+    "At the control, Claude Code's offer to stop asking read \"<interpreter path> *\": the path, then any words, with no quotes, also for the path that holds a space."
+  ],
+  "outcome_values": {
+    "matches-without-prompt": "the call ran with no dialog in the running session, with no restart",
+    "prompts": "the call asked in the running session, and ran with no dialog in a new session of the same mode",
+    "no-match": "the call asked in the running session and in a new session of the same mode"
+  },
+  "cells": [
+    {
+      "mode": "default",
+      "cell": "bare",
+      "rule": "Bash(/opt/sample-python/bin/python3.11 -I -S -B:*)",
+      "call": "/opt/sample-python/bin/python3.11 -I -S -B /opt/sample-skill/scripts/probe_call.py --cell sample-default-bare",
+      "control_asked": true,
+      "asked": false,
+      "outcome": "matches-without-prompt"
+    },
+    {
+      "mode": "default",
+      "cell": "quoted",
+      "rule": "Bash('/opt/sample python/bin/python3' -I -S -B:*)",
+      "call": "'/opt/sample python/bin/python3' -I -S -B /opt/sample-skill/scripts/probe_call.py --cell sample-default-quoted",
+      "control_asked": true,
+      "asked": false,
+      "outcome": "matches-without-prompt"
+    },
+    {
+      "mode": "acceptEdits",
+      "cell": "bare",
+      "rule": "Bash(/opt/sample-python/bin/python3.11 -I -S -B:*)",
+      "call": "/opt/sample-python/bin/python3.11 -I -S -B /opt/sample-skill/scripts/probe_call.py --cell sample-acceptedits-bare",
+      "control_asked": true,
+      "asked": false,
+      "outcome": "matches-without-prompt"
+    },
+    {
+      "mode": "acceptEdits",
+      "cell": "quoted",
+      "rule": "Bash('/opt/sample python/bin/python3' -I -S -B:*)",
+      "call": "'/opt/sample python/bin/python3' -I -S -B /opt/sample-skill/scripts/probe_call.py --cell sample-acceptedits-quoted",
+      "control_asked": true,
+      "asked": false,
+      "outcome": "matches-without-prompt"
+    }
+  ],
+  "outcome": {
+    "default": {
+      "bare": "matches-without-prompt",
+      "quoted": "matches-without-prompt"
+    },
+    "acceptEdits": {
+      "bare": "matches-without-prompt",
+      "quoted": "matches-without-prompt"
+    }
+  },
+  "left_under_claude_folder": []
+}

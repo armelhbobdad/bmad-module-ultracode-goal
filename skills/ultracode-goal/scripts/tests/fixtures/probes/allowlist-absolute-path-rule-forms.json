@@ -1,0 +1,28 @@
+{
+  "forms": [
+    {
+      "mode": "default",
+      "cell": "bare",
+      "rule": "Bash(/opt/sample-python/bin/python3.11 -I -S -B:*)",
+      "call": "/opt/sample-python/bin/python3.11 -I -S -B /opt/sample-skill/scripts/probe_call.py --cell sample-default-bare"
+    },
+    {
+      "mode": "default",
+      "cell": "quoted",
+      "rule": "Bash('/opt/sample python/bin/python3' -I -S -B:*)",
+      "call": "'/opt/sample python/bin/python3' -I -S -B /opt/sample-skill/scripts/probe_call.py --cell sample-default-quoted"
+    },
+    {
+      "mode": "acceptEdits",
+      "cell": "bare",
+      "rule": "Bash(/opt/sample-python/bin/python3.11 -I -S -B:*)",
+      "call": "/opt/sample-python/bin/python3.11 -I -S -B /opt/sample-skill/scripts/probe_call.py --cell sample-acceptedits-bare"
+    },
+    {
+      "mode": "acceptEdits",
+      "cell": "quoted",
+      "rule": "Bash('/opt/sample python/bin/python3' -I -S -B:*)",
+      "call": "'/opt/sample python/bin/python3' -I -S -B /opt/sample-skill/scripts/probe_call.py --cell sample-acceptedits-quoted"
+    }
+  ]
+}

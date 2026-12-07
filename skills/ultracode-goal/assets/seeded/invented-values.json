@@ -11,8 +11,11 @@
   "epic ids": ["61"],
   "run ids": ["epic-61-20260101T000000Z"],
   "paths": [
+    "/opt/sample",
+    "/opt/sample python/bin/python3",
     "/opt/sample-python/bin/python3.11",
     "/opt/sample-python/lib/python3.11/bin/python3.11",
+    "/opt/sample-skill/scripts/probe_call.py",
     "/opt/sample-tools/bin/gh",
     "/opt/sample-tools/bin/git"
   ],
