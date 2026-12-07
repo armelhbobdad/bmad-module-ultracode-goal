@@ -1,0 +1,520 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11,<3.16"
+# dependencies = []
+# ///
+"""The pin library: the witnesses of a pin, the opt-in state, the manifest, and
+the pin and pin-history writer.
+
+A shared kernel module, not a command: scripts import it as
+``from lib import pin_common``. Every record it reads or writes is found
+through the resolver, ``lib/ucg_records.py``, and written through
+``lib/record_io.py``.
+
+The pin lives in two homes, each a pin copy beside a pin-history copy:
+
+- pin copy 1 and the pin-history copy in the common dir's own folder,
+  ``<git common dir>/ucg/``;
+- pin copy 2 and the pin history under the state root, in ``pin/``.
+
+Both pin copies hold the same bytes, one JSON object: ``schema``, the common
+dir it serves (``common_dir``, its real path), the state root's path
+(``state_root``), the segment whose launch wrote it (``segment``), the UCG
+version (``ucg_version``), the manifest digest (``pin_digest``), the hash of
+each manifest input by its name (``manifest``) and the time it was written
+(``written_at``). The resolver reads the state root from pin copy 1.
+
+A pin-history entry is one line of each history copy, an object carrying
+``schema``, its vocabulary ``class`` and its ``reason``; an entry of class
+``opt-in`` records its names under ``entries``. Its hash is the sha256 of its
+line as the copies hold it, line break included (``entry_hash``). Every
+append writes the common-dir copy first, then the state-root copy
+(``append_history``), one entry at a time, so a failure between the two
+leaves the common-dir copy one line longer.
+
+A segment's folder, ``segments/<segment id>/`` under the state root, holds its
+records by name: the segment record (``segment``), whose entries carry the pin
+digest under ``pin_digest`` and the hashes of the pin-history entries they
+carry under ``pin_history_hashes``, and the launch plan-row record
+(``plan-rows-launch``). The current segment is the latest of the segment ids
+that name a folder there. An entry of the run-history chain carries the pin
+digest under ``pin_digest`` too.
+
+- ``has_pin(common_dir)`` is true when any one witness exists: either pin copy,
+  either pin-history copy, or an entry carrying a pin digest in the run-history
+  chain or in any segment record. A log or a folder that cannot be read counts
+  as one, so a damaged witness never reads as none. The dated old pin-history
+  copies are never read. It stands between two fence lines and calls the
+  resolver by the bare names ``lib/ucg_records.py`` defines and nothing but
+  the standard library, so the guard can hold it line for line beside its own
+  copy of the resolver.
+- ``opt_in_state(common_dir)`` reads ``never`` only when no witness exists. It
+  reads ``broken`` when either pair (the two pin copies, the two pin-history
+  copies) is not both present, readable and agreeing, when pin copy 1 cannot
+  be read, and when pin copy 1 records another common dir than the current one
+  (a moved or a copied repository folder). Otherwise it reads the entries
+  folded by name, in pin-history order, from the entries of class ``opt-in``
+  alone: each name once, where it first stands. Nothing else is read: a live
+  file a feature uses turns no entry on or off. A pin or a pin-history entry a
+  newer release wrote is refused, naming the way out.
+- Two pin copies agree when byte-equal. Two pin-history copies agree when
+  byte-equal, or when one is the other plus one final complete line whose hash
+  the current segment's record carries.
+- ``manifest(project_root, segment_id)`` hashes, input by input, both installed
+  UCG copies (each UCG skill folder under ``.claude/skills/``, and the whole
+  ``_bmad/ucg/``), each TEA skill folder a run profile can delegate to,
+  TEA's configuration, both UCG configuration layers, the customization
+  layers ``_bmad/custom/<skill>.toml`` and ``.user.toml`` of each UCG and TEA
+  skill a run invokes, the BMAD configuration files those skills read,
+  ``.claude/settings.json``, ``.claude/settings.local.json`` but its
+  ``permissions.allow`` list, and the segment's launch plan-row record. Every
+  file of an installed folder is hashed, ``__pycache__`` folders included.
+  Each line of an input names its path below the input (``.`` for the input
+  itself) and its kind: ``absent``, ``dir``, ``file`` (raw-byte sha256),
+  ``settings`` (the local settings file as canonical JSON without its allow
+  list, an empty ``permissions`` object read as none), ``link`` (its target as
+  written, then what it leads to, a folder that leads back into one being
+  walked recorded as ``loop``) or ``other`` (a special file, never opened).
+  Names are written byte for byte, a backslash doubled and each byte past ASCII
+  as an escape, so no two names read alike. A local settings file that is no
+  JSON object is hashed as raw bytes. A path
+  that cannot be read refuses the manifest with ``ManifestError``. Nothing of
+  the interpreter is hashed.
+
+Stdlib only; POSIX only (through ``lib/record_io.py``).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import stat
+from pathlib import Path
+from typing import NamedTuple
+
+from lib import record_io
+from lib.ids import SEGMENT_ID
+from lib.ucg_records import find_common_dir, record_path, same_common_dir, state_root
+
+# --- has_pin copy begin: the standard library and the resolver's bare names only, so the guard can hold this block line for line ---
+# The segment record's name in its segment's folder.
+SEGMENT_RECORD = "segment"
+# The key an entry of the run-history chain or of a segment record carries a pin digest under.
+PIN_DIGEST_KEY = "pin_digest"
+# The pin copy and the pin-history copy of each home: the common dir's, then the state root's.
+_HAS_PIN_COMMON_DIR_FILES = ("pin-copy-1", "pin-history-copy")
+_HAS_PIN_STATE_ROOT_FILES = ("pin-copy-2", "pin-history")
+# A segment id that stands for any, to find the folder every segment's folder lies in.
+_HAS_PIN_ANY_SEGMENT = "any"
+
+
+def _has_pin_digest_entry(path) -> bool:
+    """Whether the log at `path` holds an entry carrying a pin digest; one that cannot be read counts as one."""
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    for line in data.split(b"\n"):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get(PIN_DIGEST_KEY):
+            return True
+    return False
+
+
+def has_pin(common_dir) -> bool:
+    """Whether any witness of a pin exists for the repository whose git common dir is `common_dir`."""
+    for kind in _HAS_PIN_COMMON_DIR_FILES:
+        if os.path.lexists(record_path(kind, common_dir)):
+            return True
+    if _has_pin_digest_entry(record_path("run-history", common_dir)):
+        return True
+    for kind in _HAS_PIN_STATE_ROOT_FILES:
+        if os.path.lexists(record_path(kind, common_dir)):
+            return True
+    segments = record_path("segment-record", common_dir, segment_id=_HAS_PIN_ANY_SEGMENT, name=SEGMENT_RECORD).parent.parent
+    try:
+        names = os.listdir(segments)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    for name in names:
+        try:
+            record = record_path("segment-record", common_dir, segment_id=name, name=SEGMENT_RECORD)
+        except ValueError:
+            continue
+        if _has_pin_digest_entry(record):
+            return True
+    return False
+# --- has_pin copy end ---
+
+
+PIN_SCHEMA = 1
+HISTORY_SCHEMA = 1
+SEGMENT_SCHEMA = 1
+
+# The launch plan-row record's name in its segment's folder.
+LAUNCH_PLAN_ROWS = "plan-rows-launch"
+# The key a segment-record entry carries the hashes of the pin-history entries it carries under.
+CARRIED_KEY = "pin_history_hashes"
+# A pin-history entry's class, the class the opt-in set folds from, and the key its names stand under.
+CLASS_KEY = "class"
+OPT_IN_CLASS = "opt-in"
+ENTRIES_KEY = "entries"
+
+# The three opt-in states.
+NEVER = "never"
+BROKEN = "broken"
+ENTRIES = "entries"
+
+# The UCG skills the installer copies, each a folder of both installed copies.
+UCG_SKILLS = ("ultracode-goal", "ucg-create-story", "ucg-dev-story", "ucg-formalize", "ucg-resolve", "ucg-status")
+# UCG's own skill, whose two configuration layers are UCG's, and the UCG skills a run invokes beside it.
+UCG_SKILL = "ultracode-goal"
+UCG_RUN_SKILLS = ("ucg-create-story", "ucg-dev-story")
+# The TEA skills a run profile can delegate to (every profile of preflight_check.py's table).
+TEA_SKILLS = (
+    "bmad-testarch-framework",
+    "bmad-testarch-ci",
+    "bmad-testarch-test-design",
+    "bmad-testarch-atdd",
+    "bmad-testarch-automate",
+    "bmad-testarch-test-review",
+    "bmad-testarch-nfr",
+    "bmad-testarch-trace",
+)
+# The BMAD configuration files those skills read: the four central layers BMAD's resolver merges, and the
+# files a skill reads when that resolver cannot run.
+BMAD_CONFIGURATION = (
+    "_bmad/config.toml",
+    "_bmad/config.user.toml",
+    "_bmad/custom/config.toml",
+    "_bmad/custom/config.user.toml",
+    "_bmad/config.yaml",
+    "_bmad/config.user.yaml",
+    "_bmad/bmm/config.yaml",
+)
+# Where the inputs lie below the project root.
+_SKILLS_FOLDER = ".claude/skills"
+_UCG_COPY = "_bmad/ucg"
+_TEA_CONFIGURATION = "_bmad/tea/config.yaml"
+_CUSTOMIZATION_FOLDER = "_bmad/custom"
+_LAYERS = (".toml", ".user.toml")
+PROJECT_SETTINGS = ".claude/settings.json"
+LOCAL_SETTINGS = ".claude/settings.local.json"
+# The plan-row record's name among the manifest's inputs.
+PLAN_ROW_INPUT = "plan-row-record"
+# The name of a special file's type, by its mode.
+_SPECIAL_FILES = {
+    stat.S_IFIFO: "fifo",
+    stat.S_IFSOCK: "socket",
+    stat.S_IFCHR: "character-device",
+    stat.S_IFBLK: "block-device",
+}
+
+
+class ManifestError(Exception):
+    """A manifest input that cannot be read: no pin can be computed while it cannot."""
+
+
+class OptInState(NamedTuple):
+    """The opt-in state: `never`, `broken` or `entries`, and the entries folded (none but in `entries`)."""
+
+    state: str
+    entries: tuple[str, ...] = ()
+
+
+class _Broken(Exception):
+    """A witness pair that is not both present, readable and agreeing, or a pin copy 1 serving another common dir."""
+
+
+# ---------------------------------------------------------------------------
+# Pin-history entries and their carrier
+# ---------------------------------------------------------------------------
+
+
+def line_hash(line: bytes) -> str:
+    """The hash of one pin-history line, its line break included."""
+    return hashlib.sha256(line).hexdigest()
+
+
+def entry_hash(entry: dict) -> str:
+    """The hash a carrier holds for `entry`: that of its line as the pin-history copies hold it."""
+    return line_hash(record_io.encode_line(entry))
+
+
+def current_segment(common_dir) -> str | None:
+    """The latest of the segment ids that name a folder in the state root's segments folder; None when there is none."""
+    segments = record_path("segment-record", common_dir, segment_id=_HAS_PIN_ANY_SEGMENT, name=SEGMENT_RECORD).parent.parent
+    try:
+        names = os.listdir(segments)
+    except OSError:
+        return None
+    return max((name for name in names if SEGMENT_ID.fullmatch(name)), default=None)
+
+
+def carried_hashes(common_dir) -> frozenset[str]:
+    """The pin-history entry hashes the current segment's record carries; none where it cannot be read."""
+    segment = current_segment(common_dir)
+    if segment is None:
+        return frozenset()
+    record = record_path("segment-record", common_dir, segment_id=segment, name=SEGMENT_RECORD)
+    try:
+        entries = record_io.read_lines(record, schema=SEGMENT_SCHEMA)
+    except (OSError, record_io.RecordError):
+        return frozenset()
+    carried = set()
+    for entry in entries:
+        hashes = entry.get(CARRIED_KEY)
+        if isinstance(hashes, list):
+            carried.update(value for value in hashes if isinstance(value, str))
+    return frozenset(carried)
+
+
+def histories_agree(first: bytes, second: bytes, carried) -> bool:
+    """Whether two pin-history copies agree: byte-equal, or one the other plus one final complete line whose hash
+    is among `carried`."""
+    if first == second:
+        return True
+    shorter, longer = sorted((first, second), key=len)
+    if not longer.startswith(shorter):
+        return False
+    if shorter and not shorter.endswith(b"\n"):
+        return False
+    extra = longer[len(shorter) :]
+    if not extra.endswith(b"\n") or extra.count(b"\n") != 1:
+        return False
+    return line_hash(extra) in carried
+
+
+def fold(history: list[dict]) -> tuple[str, ...]:
+    """The names the entries of class `opt-in` record, folded in pin-history order: each once, where it first stands."""
+    folded: list[str] = []
+    for entry in history:
+        if entry.get(CLASS_KEY) != OPT_IN_CLASS:
+            continue
+        names = entry.get(ENTRIES_KEY)
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            raise ValueError("an opt-in entry records its entries as a list of names")
+        for name in names:
+            if name not in folded:
+                folded.append(name)
+    return tuple(folded)
+
+
+# ---------------------------------------------------------------------------
+# The opt-in state
+# ---------------------------------------------------------------------------
+
+
+def _read_bytes(path: Path) -> bytes:
+    try:
+        return path.read_bytes()
+    except OSError:
+        raise _Broken from None
+
+
+def _pin_record(path: Path, data: bytes) -> dict:
+    """The pin a copy holds, when it can be read: a record carrying the common dir it serves and an absolute state root."""
+    try:
+        record = json.loads(data)
+        record_io.check(record, schema=PIN_SCHEMA)
+    except record_io.NewerSchemaError as error:
+        raise record_io.NewerSchemaError(f"{path}: {error}") from None
+    except ValueError:
+        raise _Broken from None
+    root, served = record.get("state_root"), record.get("common_dir")
+    if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
+        raise _Broken
+    return record
+
+
+def _pinned_entries(common_dir) -> tuple[str, ...]:
+    """The entries the pin folds, or _Broken."""
+    copy_1 = record_path("pin-copy-1", common_dir)
+    pin_1 = _read_bytes(copy_1)
+    pinned = _pin_record(copy_1, pin_1)
+    if not same_common_dir(pinned["common_dir"], common_dir):
+        raise _Broken
+    if _read_bytes(record_path("pin-copy-2", common_dir)) != pin_1:
+        raise _Broken
+    copies = (record_path("pin-history-copy", common_dir), record_path("pin-history", common_dir))
+    first, second = _read_bytes(copies[0]), _read_bytes(copies[1])
+    if not histories_agree(first, second, carried_hashes(common_dir)):
+        raise _Broken
+    longer = copies[0] if len(first) >= len(second) else copies[1]
+    try:
+        return fold(record_io.read_lines(longer, schema=HISTORY_SCHEMA))
+    except record_io.NewerSchemaError:
+        raise
+    except (OSError, ValueError):
+        raise _Broken from None
+
+
+def opt_in_state(common_dir) -> OptInState:
+    """The opt-in state of the repository whose git common dir is `common_dir`, read from its witnesses alone."""
+    if not has_pin(common_dir):
+        return OptInState(NEVER)
+    try:
+        return OptInState(ENTRIES, _pinned_entries(common_dir))
+    except _Broken:
+        return OptInState(BROKEN)
+
+
+# ---------------------------------------------------------------------------
+# The writer
+# ---------------------------------------------------------------------------
+
+
+def write_pin(common_dir, manifest: dict, *, segment_id: str, ucg_version: str) -> dict:
+    """Write both pin copies, pin copy 1 first, the same bytes in each; the record written."""
+    served = Path(os.path.realpath(common_dir))
+    record = {
+        "schema": PIN_SCHEMA,
+        "common_dir": str(served),
+        "state_root": str(state_root(served)),
+        "segment": segment_id,
+        "ucg_version": ucg_version,
+        "pin_digest": manifest["digest"],
+        "manifest": {name: value["sha256"] for name, value in manifest["inputs"].items()},
+        "written_at": record_io.utc_time(),
+    }
+    for kind in ("pin-copy-1", "pin-copy-2"):
+        path = record_path(kind, served)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        record_io.replace(path, record)
+    return record
+
+
+def append_history(common_dir, entry: dict) -> str:
+    """Append `entry` to both pin-history copies, the common dir's first, then the state root's; its hash.
+
+    Each copy lies in the folder of its pin copy, which `write_pin` makes: no entry is appended before the pin."""
+    for kind in ("pin-history-copy", "pin-history"):
+        record_io.append(record_path(kind, common_dir), entry)
+    return entry_hash(entry)
+
+
+# ---------------------------------------------------------------------------
+# The manifest
+# ---------------------------------------------------------------------------
+
+
+def _inputs() -> list[str]:
+    """Every manifest input below the project root, by its path there."""
+    inputs = [f"{_SKILLS_FOLDER}/{skill}" for skill in UCG_SKILLS]
+    inputs.append(_UCG_COPY)
+    inputs += [f"{_SKILLS_FOLDER}/{skill}" for skill in TEA_SKILLS]
+    inputs.append(_TEA_CONFIGURATION)
+    for skill in (UCG_SKILL, *UCG_RUN_SKILLS, *TEA_SKILLS):
+        inputs += [f"{_CUSTOMIZATION_FOLDER}/{skill}{layer}" for layer in _LAYERS]
+    inputs += BMAD_CONFIGURATION
+    inputs += [PROJECT_SETTINGS, LOCAL_SETTINGS]
+    return inputs
+
+
+def _without_allow_list(settings: dict) -> dict:
+    """The local settings without the `permissions.allow` list; a `permissions` object left empty read as none."""
+    permissions = settings.get("permissions")
+    if not isinstance(permissions, dict):
+        return settings
+    kept = {key: value for key, value in settings.items() if key != "permissions"}
+    rest = {key: value for key, value in permissions.items() if key != "allow"}
+    if rest:
+        kept["permissions"] = rest
+    return kept
+
+
+def _file_hash(path: Path) -> tuple[str, str]:
+    return "file", record_io.file_hash(path)
+
+
+def _local_settings_hash(path: Path) -> tuple[str, str]:
+    data = path.read_bytes()
+    try:
+        settings = json.loads(data)
+        if isinstance(settings, dict):
+            return "settings", record_io.canonical_hash(_without_allow_list(settings))
+    except ValueError:
+        pass
+    return "file", line_hash(data)
+
+
+def _shown(name: str) -> str:
+    """A name as a manifest line holds it, byte for byte: a backslash doubled and each byte past ASCII written as an
+    escape, so no two names read alike (canonical JSON would read two Unicode forms of one name alike)."""
+    return os.fsencode(name).replace(b"\\", b"\\\\").decode("ascii", "backslashreplace")
+
+
+def _refusal(path: Path, error: OSError) -> ManifestError:
+    return ManifestError(
+        f"{path} cannot be read ({error.strerror or error}): the pin hashes it, so no pin can be computed "
+        "while it cannot be read; make it readable again"
+    )
+
+
+def _walk(path: Path, relative: str, lines: list, walking: frozenset[str], hash_file) -> None:
+    """Add the lines of `path`, named `relative` below its input, and of everything below it."""
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        lines.append([relative, "absent", ""])
+        return
+    except OSError as error:
+        raise _refusal(path, error) from None
+    if stat.S_ISLNK(info.st_mode):
+        try:
+            lines.append([relative, "link", _shown(os.readlink(path))])
+            info = os.stat(path)
+        except FileNotFoundError:
+            return
+        except OSError as error:
+            raise _refusal(path, error) from None
+    if stat.S_ISDIR(info.st_mode):
+        real = os.path.realpath(path)
+        if real in walking:
+            lines.append([relative, "loop", ""])
+            return
+        lines.append([relative, "dir", ""])
+        try:
+            names = sorted(os.listdir(path))
+        except OSError as error:
+            raise _refusal(path, error) from None
+        for name in names:
+            child = _shown(name) if relative == "." else f"{relative}/{_shown(name)}"
+            _walk(path / name, child, lines, walking | {real}, hash_file)
+    elif stat.S_ISREG(info.st_mode):
+        try:
+            lines.append([relative, *hash_file(path)])
+        except OSError as error:
+            raise _refusal(path, error) from None
+    else:
+        lines.append([relative, "other", _SPECIAL_FILES.get(stat.S_IFMT(info.st_mode), "unknown")])
+
+
+def _input(path: Path, hash_file) -> dict:
+    lines: list = []
+    _walk(path, ".", lines, frozenset(), hash_file)
+    return {"sha256": record_io.canonical_hash(lines), "entries": lines}
+
+
+def manifest(project_root, segment_id: str) -> dict:
+    """The manifest of the project at `project_root` for the segment `segment_id`: each input's lines and hash, by
+    its name, and the digest over every input's hash."""
+    root = Path(project_root)
+    inputs = {}
+    for name in _inputs():
+        inputs[name] = _input(root / name, _local_settings_hash if name == LOCAL_SETTINGS else _file_hash)
+    plan_rows = record_path("segment-record", find_common_dir(root), segment_id=segment_id, name=LAUNCH_PLAN_ROWS)
+    inputs[PLAN_ROW_INPUT] = _input(plan_rows, _file_hash)
+    return {
+        "digest": record_io.canonical_hash({name: value["sha256"] for name, value in inputs.items()}),
+        "inputs": inputs,
+    }

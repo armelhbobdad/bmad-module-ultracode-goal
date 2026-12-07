@@ -28,6 +28,13 @@ patterns stand in this file; a name in a path stands for every value the file
 binds it to. Every other test loads the resolver inside its
 own body, never at import time.
 
+Once pin copy 1 exists, the state root is the one it names while it names the
+current common dir; while it names another (a moved or a copied repository
+folder), `<base>/repos/<key>/` for the current common dir, `<base>` being the
+folder its state-root path lies under; and while it cannot be read, the base a
+repository with no pin copy 1 gets. The refusals of the base name their way
+out, which a copy of the resolver whose message drops it fails to.
+
 Every repository here is a real one the shared helper `tests/ucg_git.py` makes
 in a temporary folder, with no global or system git configuration; every key,
 story and path is invented.
@@ -1107,3 +1114,193 @@ def test_no_script_builds_record_paths(case, tmp_path):
     lines = {int(finding.split(":")[1]) for finding in findings}
     assert all(line >= added_from for line in lines), findings
     assert all(finding.startswith("ultracode-goal/scripts/red_ids.py:") for finding in findings), findings
+
+
+# ---------------------------------------------------------------------------
+# The state root read from pin copy 1
+# ---------------------------------------------------------------------------
+
+# An invented segment id, as pin copy 1 records the segment that wrote it.
+_PINNED_SEGMENT = "seg-20260101T000000Z"
+
+
+def _write_pin_copy_1(common_dir: Path, fields: dict) -> Path:
+    """Pin copy 1 as the segment launch writes it, in the common dir's own folder: `fields` among its keys."""
+    path = _resolver().record_path("pin-copy-1", common_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"schema": 1, "segment": _PINNED_SEGMENT, **fields}) + "\n", encoding="utf-8")
+    return path
+
+
+# Pin copy 1 readable and naming the current common dir: what ULTRACODE_STATE_ROOT says then.
+_CURRENT_PIN = {
+    "pin-copy-1-naming-the-current-common-dir-the-variable-naming-another-base": "another-base",
+    "pin-copy-1-naming-the-current-common-dir-the-variable-unset": None,
+    "pin-copy-1-naming-the-current-common-dir-the-variable-not-absolute": "sample-state",
+}
+# Pin copy 1 that cannot be read, by what stands there; the base is then the variable's.
+_UNREADABLE_PIN = [
+    "pin-copy-1-not-json",
+    "pin-copy-1-no-json-object",
+    "pin-copy-1-a-folder",
+    "pin-copy-1-without-a-state-root",
+    "pin-copy-1-naming-a-state-root-that-is-not-absolute",
+    "pin-copy-1-without-the-common-dir-it-serves",
+]
+# A copy of the resolver with one rule changed, and the case it runs.
+_SEEDED_PIN_READS = {
+    "seeded-resolver-taking-the-account-home-while-pin-copy-1-cannot-be-read": (
+        (("moved = os.environ.get(STATE_ROOT_VARIABLE)", "moved = None"),),
+        "pin-copy-1-not-json",
+    ),
+}
+
+
+def _pin_copy_1_scenario(ucg_records, case: str, tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
+    """Set the case up: the common dir to resolve, and the state root it must resolve to."""
+    first_base = tmp_path / "first-launch-base"
+    variable_base = tmp_path / "another-base"
+    account = tmp_path / "account-home"
+    _stand_in_account(monkeypatch, account)
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(variable_base))
+    repository = _repository(tmp_path / "first-folder")
+    common_dir = ucg_records.find_common_dir(repository)
+    recorded = first_base / "repos" / _expected_key(common_dir)
+    if case in _CURRENT_PIN:
+        # The state root pin copy 1 names, taken as it is: not the key's folder under the base it lies under.
+        named = first_base / "repos" / "sample-recorded-key"
+        _write_pin_copy_1(common_dir, {"common_dir": str(common_dir), "state_root": str(named)})
+        value = _CURRENT_PIN[case]
+        if value is None:
+            monkeypatch.delenv("ULTRACODE_STATE_ROOT")
+        elif value != "another-base":
+            monkeypatch.setenv("ULTRACODE_STATE_ROOT", value)
+        return common_dir, named
+    if case in ("moved-repository-folder", "copied-repository-folder"):
+        _write_pin_copy_1(common_dir, {"common_dir": str(common_dir), "state_root": str(recorded)})
+        other = tmp_path / "second-folder"
+        if case == "moved-repository-folder":
+            repository.rename(other)
+        else:
+            shutil.copytree(repository, other, symlinks=True)
+        current = ucg_records.find_common_dir(other)
+        assert current != common_dir
+        # The base pin copy 1's state-root path lies under, the key the current common dir's.
+        return current, first_base / "repos" / _expected_key(current)
+    path = ucg_records.record_path("pin-copy-1", common_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if case == "pin-copy-1-not-json":
+        path.write_bytes(b"{this is no record\n")
+    elif case == "pin-copy-1-no-json-object":
+        path.write_text(json.dumps([str(common_dir), str(recorded)]) + "\n", encoding="utf-8")
+    elif case == "pin-copy-1-a-folder":
+        path.mkdir()
+    elif case == "pin-copy-1-without-a-state-root":
+        _write_pin_copy_1(common_dir, {"common_dir": str(common_dir)})
+    elif case == "pin-copy-1-naming-a-state-root-that-is-not-absolute":
+        _write_pin_copy_1(common_dir, {"common_dir": str(common_dir), "state_root": f"repos/{_expected_key(common_dir)}"})
+    elif case == "pin-copy-1-without-the-common-dir-it-serves":
+        _write_pin_copy_1(common_dir, {"state_root": str(recorded)})
+    else:  # pragma: no cover - a table typo
+        raise AssertionError(case)
+    return common_dir, variable_base / "repos" / _expected_key(common_dir)
+
+
+def _pin_copy_1_problems(ucg_records, case: str, tmp_path: Path, monkeypatch) -> list[str]:
+    """How the state root the resolver gives on the case differs from the one it must give."""
+    common_dir, expected = _pin_copy_1_scenario(ucg_records, case, tmp_path, monkeypatch)
+    problems = []
+    found = ucg_records.state_root(common_dir)
+    if found != expected:
+        problems.append(f"state root {found}, not {expected}")
+    pin_copy_2 = ucg_records.record_path("pin-copy-2", common_dir)
+    if pin_copy_2.parent.parent != expected:
+        problems.append(f"pin copy 2 at {pin_copy_2}, outside {expected}")
+    if found.is_relative_to(tmp_path / "account-home"):
+        problems.append(f"state root {found} under the account home")
+    return problems
+
+
+@pytest.mark.parametrize(
+    "case", [*_CURRENT_PIN, "moved-repository-folder", "copied-repository-folder", *_UNREADABLE_PIN, *_SEEDED_PIN_READS]
+)
+def test_state_root_from_pin_copy_1(case, tmp_path, monkeypatch):
+    if case in _SEEDED_PIN_READS:
+        mutations, scenario = _SEEDED_PIN_READS[case]
+        copy = _resolver_copy(tmp_path / "copy", mutations)
+        problems = _pin_copy_1_problems(copy, scenario, tmp_path / "seeded", monkeypatch)
+        assert problems, "the check reported nothing on a resolver that takes the account home over the variable"
+        return
+    assert _pin_copy_1_problems(_resolver(), case, tmp_path, monkeypatch) == []
+
+
+# ---------------------------------------------------------------------------
+# The refusals of the state root's base name their way out
+# ---------------------------------------------------------------------------
+
+# Each refusal: the value of ULTRACODE_STATE_ROOT, or None for an account the account database holds no record for.
+_BASE_REFUSALS = {
+    "relative-path": "sample-state",
+    "dot-relative-path": "./sample-state",
+    "tilde-path": "~/sample-state",
+    "no-account-record": None,
+}
+# A copy of the resolver whose refusal drops its way out, and the refusal it runs.
+_SEEDED_WAYS_OUT = {
+    "seeded-not-absolute-refusal-without-its-way-out": (
+        (
+            (
+                'f"worktrees would get two state roots. Set {STATE_ROOT_VARIABLE} to an absolute path, or unset it"',
+                'f"worktrees would get two state roots."',
+            ),
+        ),
+        "relative-path",
+    ),
+    "seeded-no-account-refusal-without-its-way-out": (
+        (('"its state root under: run UCG as a user the account database holds"', '"its state root under."'),),
+        "no-account-record",
+    ),
+}
+
+
+def _refusal_problems(ucg_records, case: str, tmp_path: Path, monkeypatch) -> list[str]:
+    """What each refusal of the base on the case fails to name: what it refused, and the way out."""
+    common_dir = ucg_records.find_common_dir(_repository(tmp_path / "repository"))
+    value = _BASE_REFUSALS[case]
+    if value is None:
+        monkeypatch.delenv("ULTRACODE_STATE_ROOT", raising=False)
+        _stand_in_account(monkeypatch, None)
+        named, way_out = f"user id {os.getuid()}", "run UCG as a user the account database holds"
+    else:
+        monkeypatch.setenv("ULTRACODE_STATE_ROOT", value)
+        named, way_out = repr(value), "Set ULTRACODE_STATE_ROOT to an absolute path, or unset it"
+    problems = []
+    resolves = {
+        "the base": ucg_records.state_root_base,
+        "the state root": lambda: ucg_records.state_root(common_dir),
+        "a record path": lambda: ucg_records.record_path("guard-log", common_dir),
+    }
+    for name, resolve in resolves.items():
+        try:
+            resolve()
+        except ucg_records.StateRootError as refusal:
+            message = str(refusal)
+        else:
+            problems.append(f"{name}: nothing refused")
+            continue
+        if named not in message:
+            problems.append(f"{name}: the refusal does not name {named}: {message}")
+        if way_out.lower() not in message.lower():
+            problems.append(f"{name}: the refusal names no way out: {message}")
+    return problems
+
+
+@pytest.mark.parametrize("case", [*_BASE_REFUSALS, *_SEEDED_WAYS_OUT])
+def test_state_root_refusals_name_the_way_out(case, tmp_path, monkeypatch):
+    if case in _SEEDED_WAYS_OUT:
+        mutations, refusal = _SEEDED_WAYS_OUT[case]
+        copy = _resolver_copy(tmp_path / "copy", mutations)
+        problems = _refusal_problems(copy, refusal, tmp_path / "seeded", monkeypatch)
+        assert problems, "the check reported nothing on a resolver whose refusal names no way out"
+        return
+    assert _refusal_problems(_resolver(), case, tmp_path, monkeypatch) == []
