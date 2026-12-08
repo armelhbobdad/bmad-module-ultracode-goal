@@ -736,6 +736,14 @@
       ],
       "outside": "b81f39d462aa52a7b00c42b5f25a8cce5d964e6633c0392e3ecdb853e27ceb02",
       "words": "the reviewed sentence on a kernel script that refuses the first-launch form on a pinned repository, in the ucg-resolve and ucg-status skills, now names the re-arm script of the skill copy the pinned hook commands name, so its entries hold their new hashes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_trail.py",
+      "done": [
+        "extended"
+      ],
+      "outside": "e0538e24a310370c4a1817ad7ff5db18823a25607fa0827b9d16cb163ce6862e",
+      "words": "a failed write also covers a trail text UTF-8 cannot encode and a copy that removes its temporary file after an OSError alone, with the descriptor of the temporary file refused as a full disk refuses it; two test functions for a write stopped by an interrupt or another error, which leaves no temporary file, and for a leftover temporary trail, which neither blocks the next invocation nor is read by it"
     }
   ]
 }

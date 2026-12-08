@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -2978,18 +2979,26 @@ def test_a_second_invocation_keeps_the_first_trail(case, tmp_path):
 
 @pytest.mark.parametrize(
     "fails",
-    ["the-write-of-the-new-trail", "the-rename-onto-the-trail", "seeded-a-write-after-the-earlier-trail-moved"],
+    [
+        "the-write-of-the-new-trail",
+        "the-rename-onto-the-trail",
+        "a-trail-text-utf-8-cannot-encode",
+        "seeded-a-write-after-the-earlier-trail-moved",
+        "seeded-a-copy-that-cleans-up-after-an-os-error-only",
+    ],
 )
 def test_a_write_that_fails_keeps_the_earlier_trail(fails, tmp_path, monkeypatch, capsys):
     """Past argument checking and rendering, a write that fails leaves the
     run folder as it was: the earlier `gate-trail.md` where it was, no
     `gate-trail-1.md`, no temporary file; the script prints one line on stderr,
     no traceback, nothing on stdout, and exits 1. The write fails as a full
-    disk fails it, every file opened for writing in the run folder refused, or
-    at the rename that puts the new trail in place. `main` runs in this
-    process, `render` answering a sample trail. Its seeded case, the earlier
-    trail moved aside before the new one is written, as the script once did,
-    is reported."""
+    disk fails it, every file opened for writing in the run folder refused, at
+    the rename that puts the new trail in place, or on a trail text UTF-8
+    cannot encode (a value argv decoded from a byte that is no UTF-8). `main`
+    runs in this process, `render` answering a sample trail. Its seeded cases,
+    the earlier trail moved aside before the new one is written, as the script
+    once did, and a copy that removes its temporary file after an OSError
+    alone, are reported."""
     import builtins
     import errno
     import io
@@ -2998,8 +3007,26 @@ def test_a_write_that_fails_keeps_the_earlier_trail(fails, tmp_path, monkeypatch
     run_dir.mkdir()
     earlier = b"# Gate trail: an earlier sample\n"
     (run_dir / "gate-trail.md").write_bytes(earlier)
-    monkeypatch.setattr(gate_trail, "render", lambda *args, **kwargs: "# Gate trail: a later sample\n")
-    if fails == "the-rename-onto-the-trail":
+    later = "# Gate trail: a later sample\n"
+    if fails in ("a-trail-text-utf-8-cannot-encode", "seeded-a-copy-that-cleans-up-after-an-os-error-only"):
+        later = "# Gate trail: 61-1-sample-\udcff\n"
+    monkeypatch.setattr(gate_trail, "render", lambda *args, **kwargs: later)
+    if fails == "seeded-a-copy-that-cleans-up-after-an-os-error-only":
+
+        def write_trail(out, text):
+            temporary = out.with_name(f".{out.name}.sample.tmp")
+            try:
+                with open(temporary, "x", encoding="utf-8") as handle:
+                    handle.write(text)
+                os.replace(temporary, out)
+            except OSError:
+                temporary.unlink()
+                raise
+
+        monkeypatch.setattr(gate_trail, "_write_trail", write_trail)
+    elif fails == "a-trail-text-utf-8-cannot-encode":
+        pass
+    elif fails == "the-rename-onto-the-trail":
 
         def replace(source, target):
             raise OSError(errno.EXDEV, "the sample rename is refused")
@@ -3009,7 +3036,9 @@ def test_a_write_that_fails_keeps_the_earlier_trail(fails, tmp_path, monkeypatch
         real = io.open
 
         def refusing(file, mode="r", *args, **kwargs):
-            if isinstance(file, (str, Path)) and Path(file).parent == run_dir and any(flag in mode for flag in "wax+"):
+            # A path in the run folder, or a descriptor a temporary file was made under, opened for writing.
+            named = isinstance(file, (str, Path)) and Path(file).parent == run_dir
+            if (named or isinstance(file, int)) and any(flag in mode for flag in "wax+"):
                 raise OSError(errno.ENOSPC, "No space left on device (sample)")
             return real(file, mode, *args, **kwargs)
 
@@ -3022,9 +3051,12 @@ def test_a_write_that_fails_keeps_the_earlier_trail(fails, tmp_path, monkeypatch
                 lambda out, text: (gate_trail._keep_earlier_trail(out), out.write_text(text, encoding="utf-8")),
             )
 
-    code = gate_trail.main(
-        ["--run-dir", str(run_dir), "--profile", "light", "--epic", "61", "--story", "61-1-sample-story", "--repo", str(tmp_path)]
-    )
+    try:
+        code = gate_trail.main(
+            ["--run-dir", str(run_dir), "--profile", "light", "--epic", "61", "--story", "61-1-sample-story", "--repo", str(tmp_path)]
+        )
+    except UnicodeError as error:
+        code = f"raised {error!r}"
     said = capsys.readouterr()
     found = {path.name: path.read_bytes() for path in run_dir.iterdir()}
     problems = []
@@ -3038,6 +3070,88 @@ def test_a_write_that_fails_keeps_the_earlier_trail(fails, tmp_path, monkeypatch
         assert problems, fails
     else:
         assert problems == []
+
+
+@pytest.mark.parametrize("stopped_by", ["an-interrupt", "an-error-of-another-kind"])
+def test_a_stopped_write_leaves_no_temporary_file(stopped_by, tmp_path, monkeypatch):
+    """An invocation stopped while it writes the new trail, by an interrupt or
+    by an error that is no OSError, raises it again with no temporary file
+    left in the run folder and the earlier trail where it was."""
+    import io
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    earlier = b"# Gate trail: an earlier sample\n"
+    (run_dir / "gate-trail.md").write_bytes(earlier)
+    monkeypatch.setattr(gate_trail, "render", lambda *args, **kwargs: "# Gate trail: a later sample\n")
+    stop = KeyboardInterrupt() if stopped_by == "an-interrupt" else RuntimeError("a sample stop")
+
+    class Stopping:
+        """The file the temporary trail is written to, stopped at its first write."""
+
+        def __init__(self, handle):
+            self.handle = handle
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *raised):
+            self.handle.close()
+            return False
+
+        def write(self, text):
+            raise stop
+
+    def stopping_open(file, mode="r", *args, **kwargs):
+        handle = io.open(file, mode, *args, **kwargs)
+        # A descriptor a temporary file was made under, or a path in the run folder, opened for writing.
+        named = isinstance(file, (str, Path)) and Path(file).parent == run_dir
+        return Stopping(handle) if (named or isinstance(file, int)) and any(flag in mode for flag in "wx") else handle
+
+    monkeypatch.setattr(gate_trail, "open", stopping_open, raising=False)
+
+    with pytest.raises(type(stop)):
+        gate_trail.main(
+            ["--run-dir", str(run_dir), "--profile", "light", "--epic", "61", "--story", "61-1-sample-story", "--repo", str(tmp_path)]
+        )
+
+    assert {path.name: path.read_bytes() for path in run_dir.iterdir()} == {"gate-trail.md": earlier}
+
+
+# Each leftover temporary trail an invocation killed before its clean-up could leave: its name, beside the trail.
+_LEFTOVERS = {
+    "one-named-by-this-process-id": lambda: f".gate-trail.md.{os.getpid()}.tmp",
+    "one-named-as-a-temporary-file-is-now": lambda: ".gate-trail.md.sampleab.tmp",
+}
+
+
+@pytest.mark.parametrize("leftover", list(_LEFTOVERS))
+def test_a_leftover_temporary_trail_neither_blocks_nor_is_read(leftover, tmp_path, monkeypatch, capsys):
+    """A temporary trail an earlier invocation left behind when it was killed
+    stays as it was: the next invocation writes its own trail, under a name of
+    its own, moves the earlier trail aside and exits 0, and the trail it writes
+    holds nothing of the leftover."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    earlier = b"# Gate trail: an earlier sample\n"
+    (run_dir / "gate-trail.md").write_bytes(earlier)
+    stale = b"# Gate trail: a sample left half-written"
+    (run_dir / _LEFTOVERS[leftover]()).write_bytes(stale)
+    later = "# Gate trail: a later sample\n"
+    monkeypatch.setattr(gate_trail, "render", lambda *args, **kwargs: later)
+
+    code = gate_trail.main(
+        ["--run-dir", str(run_dir), "--profile", "light", "--epic", "61", "--story", "61-1-sample-story", "--repo", str(tmp_path)]
+    )
+
+    said = capsys.readouterr()
+    assert code == 0 and said.err == "", (code, said.err)
+    found = {path.name: path.read_bytes() for path in run_dir.iterdir()}
+    assert found == {
+        "gate-trail.md": later.encode("utf-8"),
+        "gate-trail-1.md": earlier,
+        _LEFTOVERS[leftover](): stale,
+    }, sorted(found)
 
 
 @pytest.mark.parametrize(

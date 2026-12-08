@@ -121,8 +121,13 @@ to `gate-trail-<n>.md` in the same folder, `<n>` one past the highest number
 such a file there carries, from 1, so no invocation's trail is written over;
 it prints only the path it wrote. An invocation refused before that moves
 nothing and writes nothing. One that cannot write the new trail, move the
-earlier one or rename the new one into place leaves the earlier trail where it
-was, removes its temporary file, prints one line on stderr and exits 1.
+earlier one or rename the new one into place, a trail text UTF-8 cannot encode
+among them, leaves the earlier trail where it was, removes its temporary file,
+prints one line on stderr and exits 1; an invocation stopped by any other
+error or an interrupt removes its temporary file too. The temporary file takes
+a name no other invocation holds (`tempfile.mkstemp` in the run folder), so a
+leftover one, from an invocation killed before it could remove it, neither
+blocks a later invocation nor is read by it.
 
 Gate-artifact resolution is imported from `gate_eval.py` rather than
 re-implemented, so the trail always describes the same file that decided.
@@ -158,6 +163,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1436,7 +1442,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         run_dir.mkdir(parents=True, exist_ok=True)
         _write_trail(out, text)
-    except OSError as error:
+    except (OSError, UnicodeError) as error:
         print(
             f"gate_trail.py could not write the gate trail at {out} ({error}); an earlier trail there is where it "
             "was. Free the run folder (its space, its permissions) and run gate_trail.py again.",
@@ -1448,20 +1454,27 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _write_trail(out: Path, text: str) -> None:
-    """Write the trail `text` at `out`: first to a temporary file beside it, then the earlier trail moved aside, then
-    the temporary file renamed onto `out`. A write that fails leaves the earlier trail where it was, and a rename
-    that fails puts it back; either raises the OSError, and the temporary file is gone."""
-    temporary = out.with_name(f".{out.name}.{os.getpid()}.tmp")
+    """Write the trail `text` at `out`: first to a temporary file beside it, under a name no other invocation holds,
+    then the earlier trail moved aside, then the temporary file renamed onto `out`. A write that fails leaves the
+    earlier trail where it was, and a rename that fails puts it back; whatever stops it, an error of any kind or an
+    interrupt, raises again once the temporary file is gone."""
+    descriptor, name = tempfile.mkstemp(prefix=f".{out.name}.", suffix=".tmp", dir=out.parent)
+    temporary = Path(name)
     kept = None
     try:
-        with open(temporary, "x", encoding="utf-8") as handle:
+        try:
+            handle = open(descriptor, "w", encoding="utf-8")
+        except BaseException:
+            os.close(descriptor)
+            raise
+        with handle:
             handle.write(text)
         kept = _keep_earlier_trail(out)
         os.replace(temporary, out)
-    except OSError:
+    except BaseException:
         if kept is not None and not out.exists():
             kept.rename(out)
-        if temporary.exists():
+        if os.path.lexists(temporary):
             temporary.unlink()
         raise
 
