@@ -1,0 +1,23 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000104",
+  "transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-stop-input-print-mode/00000000-0000-4000-8000-000000000104.jsonl",
+  "cwd": "/opt/sample-probe/stop-input-print-mode",
+  "prompt_id": "00000000-0000-4000-8001-000000000057",
+  "permission_mode": "acceptEdits",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "STARTED",
+  "background_tasks": [
+    {
+      "id": "bsample08",
+      "type": "shell",
+      "status": "running",
+      "description": "Sample task description 12",
+      "command": "sleep 15; echo sample-bg-finished"
+    }
+  ],
+  "session_crons": []
+}

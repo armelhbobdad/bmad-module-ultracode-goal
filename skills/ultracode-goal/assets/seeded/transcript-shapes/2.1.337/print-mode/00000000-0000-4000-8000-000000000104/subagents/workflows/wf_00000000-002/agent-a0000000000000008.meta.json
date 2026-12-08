@@ -1,0 +1,12 @@
+{
+  "agentType": "workflow-subagent",
+  "isBuiltIn": true,
+  "description": "A",
+  "workflowPhase": "Run",
+  "spawnDepth": 1,
+  "requestShape": "foreground",
+  "requestNonInteractive": true,
+  "model": "haiku",
+  "pickedEffortModel": "claude-sonnet-5-5",
+  "inWorkflowRun": true
+}

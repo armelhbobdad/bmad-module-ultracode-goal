@@ -1,0 +1,122 @@
+{
+  "observed": "A PreToolUse hook that a tool call wrote into the local settings file during a session fired on the next tool call of that same session, with no restart, before Claude Code asked about that call, in default and in acceptEdits mode, on the version the round ran on and on the 2.1.295 floor. Its input held session_id and tool_use_id, its environment held CLAUDE_PID, and the kernel script that call started found the ancestor whose pid is that CLAUDE_PID in its own parent chain.",
+  "claude_code_version": "2.1.337",
+  "floor_version": "2.1.295",
+  "platform": "linux",
+  "setup": "One throwaway git repository per version and mode, outside the checkout and outside any scratch folder, each with no local settings file at the start. The version the round ran on was the installed command-line tool; the floor was installed into a throwaway folder with npm, its auto-updater off. Each session ran on the interactive terminal CLI inside a terminal multiplexer on this machine, started with the cell's permission mode, its folder trusted at the dialog. The probe's three scripts were started in the kernel start form, a machine interpreter's absolute path followed by -I -S -B. The arm script appended a PreToolUse hook with the matcher * to the repository's local settings file. The hook script recorded its input, CLAUDE_PID, CLAUDE_CODE_SESSION_ID and its own parent chain, and answered with an empty object, which gives no decision. The walk script walked its own parent chain in the process table and looked for the ancestor whose pid is the CLAUDE_PID of its own environment. The account's own hooks gave no permission decision and no allow rule matched the round's calls: every call asked.",
+  "steps": [
+    "The session ran the arm script with the Bash tool. Claude Code asked, and the call was approved once with the plain Yes, which adds no rule.",
+    "The session ran the walk script with the Bash tool as its next tool call, with no restart. Claude Code asked, and the call was approved once with the plain Yes.",
+    "What the hook received and what the walk script found were recorded outside the repository, and the fixtures were built from them with invented values.",
+    "The session ended. What the round left under the Claude folder was listed and removed, the round's entries in the account's Claude Code config file were removed too, and the listing was taken again."
+  ],
+  "observations": [
+    "In every cell the hook armed by the arm call fired on the walk call, the next tool call of the same session, before Claude Code asked about it; it fired once per cell, since the arm call ran before the hook was written.",
+    "On both versions the hook input held the same fields: session_id, transcript_path, cwd, scratchpad_dir, prompt_id, permission_mode, effort, hook_event_name, tool_name, tool_input and tool_use_id.",
+    "In every cell CLAUDE_CODE_SESSION_ID in the hook's environment equalled the hook input's session_id.",
+    "In every cell the walk script's environment held the CLAUDE_PID the hook saw, and its parent chain held that pid two steps up: the script, the shell the Bash tool started, then the claude process.",
+    "The hook's own parent chain reached the same claude process, through the shell that started the hook's command.",
+    "The scratchpad_dir value had another layout on the floor than on the version the round ran on: a folder named after the project and the session on the floor, a numbered folder on the newer version."
+  ],
+  "outcome_values": {
+    "fired": "the hook that the previous tool call wrote into the local settings file ran on the next tool call of the same session, with no restart",
+    "not-fired": "the hook that the previous tool call wrote into the local settings file did not run on the next tool call of the same session"
+  },
+  "cells": [
+    {
+      "claude_code_version": "2.1.337",
+      "mode": "default",
+      "fired": true,
+      "hook_input_fields": [
+        "session_id",
+        "transcript_path",
+        "cwd",
+        "scratchpad_dir",
+        "prompt_id",
+        "permission_mode",
+        "effort",
+        "hook_event_name",
+        "tool_name",
+        "tool_input",
+        "tool_use_id"
+      ],
+      "claude_pid": "424203",
+      "ancestor_found": true,
+      "outcome": "fired"
+    },
+    {
+      "claude_code_version": "2.1.337",
+      "mode": "acceptEdits",
+      "fired": true,
+      "hook_input_fields": [
+        "session_id",
+        "transcript_path",
+        "cwd",
+        "scratchpad_dir",
+        "prompt_id",
+        "permission_mode",
+        "effort",
+        "hook_event_name",
+        "tool_name",
+        "tool_input",
+        "tool_use_id"
+      ],
+      "claude_pid": "424208",
+      "ancestor_found": true,
+      "outcome": "fired"
+    },
+    {
+      "claude_code_version": "2.1.295",
+      "mode": "default",
+      "fired": true,
+      "hook_input_fields": [
+        "session_id",
+        "transcript_path",
+        "cwd",
+        "scratchpad_dir",
+        "prompt_id",
+        "permission_mode",
+        "effort",
+        "hook_event_name",
+        "tool_name",
+        "tool_input",
+        "tool_use_id"
+      ],
+      "claude_pid": "424213",
+      "ancestor_found": true,
+      "outcome": "fired"
+    },
+    {
+      "claude_code_version": "2.1.295",
+      "mode": "acceptEdits",
+      "fired": true,
+      "hook_input_fields": [
+        "session_id",
+        "transcript_path",
+        "cwd",
+        "scratchpad_dir",
+        "prompt_id",
+        "permission_mode",
+        "effort",
+        "hook_event_name",
+        "tool_name",
+        "tool_input",
+        "tool_use_id"
+      ],
+      "claude_pid": "424218",
+      "ancestor_found": true,
+      "outcome": "fired"
+    }
+  ],
+  "outcome": {
+    "2.1.337": {
+      "default": "fired",
+      "acceptEdits": "fired"
+    },
+    "2.1.295": {
+      "default": "fired",
+      "acceptEdits": "fired"
+    }
+  },
+  "left_under_claude_folder": []
+}

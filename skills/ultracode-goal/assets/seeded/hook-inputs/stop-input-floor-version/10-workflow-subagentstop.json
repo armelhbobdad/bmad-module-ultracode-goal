@@ -1,0 +1,26 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000120",
+  "transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-stop-input-floor-version/00000000-0000-4000-8000-000000000120.jsonl",
+  "cwd": "/opt/sample-probe/stop-input-floor-version",
+  "prompt_id": "00000000-0000-4000-8001-000000000069",
+  "permission_mode": "acceptEdits",
+  "agent_id": "a0000000000000014",
+  "agent_type": "workflow-subagent",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "SubagentStop",
+  "stop_hook_active": false,
+  "agent_transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-stop-input-floor-version/00000000-0000-4000-8000-000000000120/subagents/workflows/wf_00000000-003/agent-a0000000000000014.jsonl",
+  "last_assistant_message": "BETA",
+  "background_tasks": [
+    {
+      "id": "wsample03",
+      "type": "workflow",
+      "status": "running",
+      "description": "Sample task description 13",
+      "name": "sample-workflow-03"
+    }
+  ],
+  "session_crons": []
+}

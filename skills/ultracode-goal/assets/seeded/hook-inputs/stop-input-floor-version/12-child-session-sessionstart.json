@@ -1,0 +1,7 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000122",
+  "transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-stop-input-floor-version/00000000-0000-4000-8000-000000000122.jsonl",
+  "cwd": "/opt/sample-probe/stop-input-floor-version",
+  "hook_event_name": "SessionStart",
+  "source": "startup"
+}

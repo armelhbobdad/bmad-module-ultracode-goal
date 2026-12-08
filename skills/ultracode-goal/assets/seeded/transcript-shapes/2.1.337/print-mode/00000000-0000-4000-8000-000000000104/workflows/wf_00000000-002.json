@@ -1,0 +1,76 @@
+{
+  "runId": "wf_00000000-002",
+  "timestamp": "2026-01-01T00:19:16.347Z",
+  "taskId": "wsample02",
+  "script": "Sample text 0168. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler.",
+  "scriptPath": "/opt/sample-home/.claude/projects/-opt-sample-probe-stop-input-print-mode/00000000-0000-4000-8000-000000000104/workflows/scripts/sample-workflow-02-wf_00000000-002.js",
+  "result": {
+    "results": ["ALPHA", "BETA"]
+  },
+  "agentCount": 2,
+  "logs": [],
+  "durationMs": 14389,
+  "summary": "Sample task description 08",
+  "workflowName": "sample-workflow-02",
+  "status": "completed",
+  "startTime": 1767226741824,
+  "phases": [
+    {
+      "title": "Run"
+    }
+  ],
+  "defaultModel": "claude-sonnet-5-5",
+  "workflowProgress": [
+    {
+      "type": "workflow_phase",
+      "index": 1,
+      "title": "Run"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 1,
+      "label": "A",
+      "phaseIndex": 1,
+      "phaseTitle": "Run",
+      "agentId": "a0000000000000008",
+      "model": "claude-haiku-5-5",
+      "state": "done",
+      "startedAt": 1767226742102,
+      "queuedAt": 1767226742033,
+      "attempt": 1,
+      "lastToolName": "Bash",
+      "lastToolSummary": "sleep 8; echo ALPHA",
+      "promptPreview": "Sample text 0169.",
+      "promptFramed": true,
+      "lastProgressAt": 1767226755702,
+      "tokens": 10924,
+      "toolCalls": 1,
+      "durationMs": 13596,
+      "resultPreview": "ALPHA"
+    },
+    {
+      "type": "workflow_agent",
+      "index": 2,
+      "label": "B",
+      "phaseIndex": 1,
+      "phaseTitle": "Run",
+      "agentId": "a0000000000000009",
+      "model": "claude-haiku-5-5",
+      "state": "done",
+      "startedAt": 1767226742103,
+      "queuedAt": 1767226742035,
+      "attempt": 1,
+      "lastToolName": "Bash",
+      "lastToolSummary": "sleep 8; echo BETA",
+      "promptPreview": "Sample text 0170.",
+      "promptFramed": true,
+      "lastProgressAt": 1767226756321,
+      "tokens": 10912,
+      "toolCalls": 1,
+      "durationMs": 12542,
+      "resultPreview": "BETA"
+    }
+  ],
+  "totalTokens": 21836,
+  "totalToolCalls": 2
+}

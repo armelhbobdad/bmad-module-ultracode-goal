@@ -1,0 +1,11 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000104",
+  "transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-stop-input-print-mode/00000000-0000-4000-8000-000000000104.jsonl",
+  "cwd": "/opt/sample-probe/stop-input-print-mode",
+  "hook_event_name": "SessionStart",
+  "source": "resume",
+  "seconds_since_last_response": 9,
+  "context_tokens": 19526,
+  "prompt_cache_likely_expired": false,
+  "estimated_cache_write_usd": 0.0781
+}
