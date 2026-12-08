@@ -8,6 +8,8 @@
 A shared kernel module, not a command: scripts import it as
 ``from lib import launch_steps``. `preflight_check.py` runs the launch from its
 default mode; the code a launch step and `rearm.py` are to share lives here.
+The tested range and the command that installs a Python inside it are
+``lib/start_check.py``'s, which every kernel script's version check reads.
 
 Step 3, ``interpreter_and_tool_paths(project_root, common_dir)``, makes the
 state root when it is absent, chooses the interpreter, and looks for ``git``
@@ -53,6 +55,37 @@ found on PATH as ``git`` is, and neither is pinned.
 with no pin copy 1 (``lib/git_call.py``): only an absolute folder counts,
 other than the current folder.
 
+Step 4, ``arm(project_root, common_dir, start_path)``, is the one function
+that writes UCG's hook wiring and its allow rule into the local settings file,
+``.claude/settings.local.json`` of the checkout at ``project_root``. It
+removes every hook item whose command names ``guard_pretooluse.py`` or
+``budget_stop.py``, under any event, 8.0.0's command form included, with each
+group that held only those, and arms both hooks in the kernel start
+form, the common dir as the one argument each hook command passes
+(``hook_command``)::
+
+    '<start path>' -I -S -B '<skill-root>/scripts/hooks/<name>.py' '<common dir>'
+
+each path in single quotes, a single quote inside one written ``'"'"'``, with
+no environment assignment, so the hooks read their values from the segment
+record: the guard in a group of its own on the all-tools matcher ``*`` with
+``"onFailure": "block"``, the Stop hook in a group of its own with no
+``onFailure``, which Claude Code ignores there. The skill root is the one this
+module lies in. In ``permissions.allow`` it keeps every rule but one of an
+earlier arming, a rule ending in `` -I -S -B:*)``, and appends the rule of the
+kernel start form (``allow_rule``), in the form the allow-rule probe recorded
+as matching: ``Bash(<start path> -I -S -B:*)``, the start path as
+``shlex.quote`` writes it, bare where that function leaves it bare and else in
+single quotes; the ``uv run`` rule the first launch is started under stays
+beside it. Every other key stays as it was. It writes the file whole, through
+a new file in its folder renamed onto it, with the mode of the file it
+replaces (a new file is readable by its owner alone). A file that is no JSON
+object, or whose ``hooks``, an event's list, a group, a hook item,
+``permissions.allow`` or a rule in it has another type than the one Claude
+Code reads, is refused with ``ArmingError``, which names the file and the way out:
+``read_settings(project_root)`` reads it so before a launch writes anything,
+and ``arm`` takes what it read.
+
 Step 7, ``write_segment_record(common_dir, segment_id, entries)``, is the one
 function that writes the segment record, ``segments/<segment id>/segment.jsonl``
 under the state root: it appends each entry in order, each carrying the schema
@@ -88,20 +121,17 @@ import contextlib
 import json
 import os
 import re
+import shlex
+import stat
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from lib import pin_common, record_io
 from lib.git_call import git_call
+from lib.start_check import FIRST_UNTESTED, INSTALL, KERNEL_FLAGS, LOWEST, RANGE
 from lib.ucg_records import record_path, state_root
-
-# The tested range: its lowest minor, and the first minor not tested.
-LOWEST = (3, 11)
-FIRST_UNTESTED = (3, 16)
-RANGE = f">={LOWEST[0]}.{LOWEST[1]},<{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1]}"
-# The command that installs the newest minor inside the range.
-INSTALL = f"uv python install {FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1] - 1}"
 
 # The search, its preferences in the order they run, and what a candidate reports when it runs.
 _SEARCH = ("python", "find", "--system", "--no-project", "--no-config")
@@ -308,6 +338,136 @@ def interpreter_and_tool_paths(project_root, common_dir) -> dict:
         },
         "tool_paths": tool_paths(),
     }
+
+
+# ---------------------------------------------------------------------------
+# Step 4: UCG's hooks and the allow rule, in the kernel start form
+# ---------------------------------------------------------------------------
+
+GUARD_HOOK = "guard_pretooluse.py"
+STOP_HOOK = "budget_stop.py"
+# The skill root this module lies in: <skill-root>/scripts/lib/launch_steps.py.
+SKILL_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# The end of an allow rule of the kernel start form: an earlier arming's is replaced.
+_RULE_END = " " + " ".join(KERNEL_FLAGS) + ":*)"
+_WAY_OUT = "Mend the file by hand, or move it aside, outside the session, then run preflight again."
+
+
+class ArmingError(Exception):
+    """A local settings file the arming cannot rewrite: the message names it, what was found and the way out."""
+
+
+def single_quoted(path: str) -> str:
+    """`path` in single quotes, a single quote inside it written '"'"'."""
+    return "'" + path.replace("'", "'\"'\"'") + "'"
+
+
+def hook_command(start_path: str, hook: str, common_dir, skill_root: str = SKILL_ROOT) -> str:
+    """The command that starts the hook `hook` in the kernel start form, with `common_dir` as its one argument."""
+    script = os.path.join(skill_root, "scripts", "hooks", hook)
+    return " ".join([single_quoted(start_path), *KERNEL_FLAGS, single_quoted(script), single_quoted(str(common_dir))])
+
+
+def allow_rule(start_path: str) -> str:
+    """The allow rule for every call in the kernel start form on the start path `start_path`."""
+    return f"Bash({shlex.quote(start_path)}{_RULE_END}"
+
+
+def _settings_path(project_root) -> Path:
+    return Path(project_root) / pin_common.LOCAL_SETTINGS
+
+
+def _refused(settings_file: Path, found: str) -> ArmingError:
+    return ArmingError(f"UCG cannot arm its hooks in {settings_file}: {found}. {_WAY_OUT}")
+
+
+def read_settings(project_root) -> dict:
+    """The local settings file of the checkout at `project_root`, an empty object where there is none. Raises
+    ArmingError for a file the arming cannot rewrite."""
+    settings_file = _settings_path(project_root)
+    try:
+        text = settings_file.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeDecodeError) as error:
+        raise _refused(settings_file, f"it cannot be read ({type(error).__name__})") from None
+    try:
+        settings = json.loads(text)
+    except ValueError:
+        raise _refused(settings_file, "it is no JSON") from None
+    if not isinstance(settings, dict):
+        raise _refused(settings_file, "it holds no JSON object")
+    hooks = settings.get("hooks", {})
+    if not isinstance(hooks, dict):
+        raise _refused(settings_file, "its hooks are no object")
+    for event, groups in hooks.items():
+        if not isinstance(groups, list) or not all(isinstance(group, dict) for group in groups):
+            raise _refused(settings_file, f"its {event} hooks are no list of objects")
+        for group in groups:
+            items = group.get("hooks", [])
+            if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+                raise _refused(settings_file, f"a group of its {event} hooks holds no list of objects")
+    permissions = settings.get("permissions", {})
+    allow = permissions.get("allow", []) if isinstance(permissions, dict) else None
+    if not isinstance(allow, list) or not all(isinstance(rule, str) for rule in allow):
+        raise _refused(settings_file, "its permissions.allow is no list of strings")
+    return settings
+
+
+def _is_ucg_item(item: dict) -> bool:
+    command = item.get("command")
+    return isinstance(command, str) and (GUARD_HOOK in command or STOP_HOOK in command)
+
+
+def _write(settings_file: Path, settings: dict) -> None:
+    """Write `settings` whole at `settings_file`, through a new file beside it renamed onto it, with the mode of the
+    file it replaces (a new file is readable by its owner alone)."""
+    try:
+        mode = stat.S_IMODE(os.stat(settings_file).st_mode)
+    except FileNotFoundError:
+        mode = None
+    settings_file.parent.mkdir(parents=True, exist_ok=True)
+    handle, new_file = tempfile.mkstemp(prefix=f".{settings_file.name}.", suffix=".new", dir=settings_file.parent)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(settings, indent=2) + "\n")
+        if mode is not None:
+            os.chmod(new_file, mode)
+        os.replace(new_file, settings_file)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(new_file)
+        raise
+
+
+def arm(project_root, common_dir, start_path: str, settings: dict | None = None) -> dict:
+    """Launch step 4: arm UCG's hooks in the kernel start form and the allow rule of `start_path` in the local settings
+    file of the checkout at `project_root`, starting from `settings` as `read_settings` read it (read now when None);
+    the hook commands and the rule written. Raises ArmingError."""
+    settings_file = _settings_path(project_root)
+    settings = read_settings(project_root) if settings is None else settings
+    hooks = {}
+    for event, groups in settings.get("hooks", {}).items():
+        kept = []
+        for group in groups:
+            items = group.get("hooks", [])
+            left = [item for item in items if not _is_ucg_item(item)]
+            if len(left) == len(items):
+                kept.append(group)
+            elif left:
+                kept.append({**group, "hooks": left})
+        hooks[event] = kept
+    guard, stop = (hook_command(start_path, hook, common_dir) for hook in (GUARD_HOOK, STOP_HOOK))
+    hooks.setdefault("PreToolUse", []).append({"matcher": "*", "hooks": [{"type": "command", "command": guard, "onFailure": "block"}]})
+    hooks.setdefault("Stop", []).append({"hooks": [{"type": "command", "command": stop}]})
+    permissions = dict(settings.get("permissions", {}))
+    rule = allow_rule(start_path)
+    permissions["allow"] = [entry for entry in permissions.get("allow", []) if not entry.endswith(_RULE_END)] + [rule]
+    try:
+        _write(settings_file, {**settings, "hooks": hooks, "permissions": permissions})
+    except OSError as error:
+        raise _refused(settings_file, f"writing it failed ({type(error).__name__}: {error})") from None
+    return {"settings": str(settings_file), "guard": guard, "stop": stop, "allow_rule": rule}
 
 
 # ---------------------------------------------------------------------------

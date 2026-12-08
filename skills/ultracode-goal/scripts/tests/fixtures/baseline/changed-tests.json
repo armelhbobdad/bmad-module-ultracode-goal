@@ -411,6 +411,26 @@
       ],
       "outside": "9bff4018a89667ec6f0700236d65fff966fd9108f30abf0e39ae1e4c2a16cfe7",
       "words": "the fixture that moves each case's home also moves the state-root base under the case's temporary folder, so a default-mode command-line case runs the first launch there and never under the account home"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/fixtures/ucg_status/status_render_writes.py.txt",
+      "done": [
+        "regenerated"
+      ],
+      "sha256": "cbe9d63de1a461610eaa65ef9a194f38ad4042725e6431a690497a22ac73a2d0",
+      "words": "the copy of the status renderer with one write in it, regenerated for the renderer's version check and its start-form self-check"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_escalation_sidecar.py",
+      "done": [
+        "changed",
+        "reviewed list extended"
+      ],
+      "test_functions": {
+        "test_budget_stop_emits_no_typed_sidecar_and_fires_nothing": "8dc1ca86839d1ac78dc25b0a54806e5b95839a5c99dec93fed17ab0319488f48"
+      },
+      "outside": "ce78b153caf5500c14d1c4e663cce5451473ff4744f10a2706f5228053fbeec6",
+      "words": "the Stop hook's reviewed imports gain the four standard-library modules its fenced copy of the record resolver needs"
     }
   ]
 }

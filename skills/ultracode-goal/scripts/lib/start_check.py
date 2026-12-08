@@ -1,0 +1,143 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11,<3.16"
+# dependencies = []
+# ///
+"""The start-time checks of every top-level kernel script: the version check and the self-check.
+
+A shared kernel module, not a command. Every top-level kernel script calls
+both right after the native-Windows refusal (``lib/native_windows.py``), and
+before any other import or statement, ``status`` being the script's lane, 1
+for an authority script and 0 for a reporter::
+
+    from lib import start_check
+
+    start_check.version(1, __file__)
+    start_check.self_check(1, __file__)
+
+- ``version(status, script)``: on a Python outside the tested range
+  ``>=3.11,<3.16`` (``RANGE``), read by its minor, so a pre-release of a minor
+  inside the range is inside it, the script prints on stderr the version it
+  runs on, the range and a Python inside it with the command that installs it
+  (``INSTALL``), typed in a terminal, and exits with ``status``. There is no
+  exception: a first launch and ``rearm.py`` refuse there too.
+- ``self_check(status, script)``: on the repository of the working folder,
+  found as every kernel script finds its common dir (``lib/ucg_records.py``),
+  never one an option such as ``--project-root`` names, when that repository
+  holds a pin witness (``lib/pin_common.py``), the script runs only isolated
+  with no site (``sys.flags.isolated`` and ``sys.flags.no_site``) on the
+  recorded interpreter: the real path of ``sys.executable`` is the current
+  real path of the start path the current segment's record holds in its
+  latest entry that has one (``recorded_start_path``). Otherwise it prints on
+  stderr each comparison that failed and the accepted command, the recorded
+  start path and the script's path each as ``shlex.quote`` writes it, then
+  ``-I -S -B``, and exits with ``status``. Where the working folder lies in no
+  repository, or in one with no pin witness, and where no record of the
+  repository holds a start path (so there is nothing to compare with, and the
+  launch that records one must still run), it returns and changes nothing.
+  ``rearm.py`` never calls it.
+
+The check catches a wrong start made by mistake (plain ``uv run``, another
+interpreter, a version file); it proves nothing about the interpreter, which
+code loaded before the script's first line can make answer anything.
+
+Imports only ``sys`` at its top, so the version check runs before anything a
+script imports; the self-check imports the resolver and the pin library when
+it runs.
+"""
+
+import sys
+
+# The tested range: its lowest minor, and the first minor not tested.
+LOWEST = (3, 11)
+FIRST_UNTESTED = (3, 16)
+RANGE = f">={LOWEST[0]}.{LOWEST[1]},<{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1]}"
+# The newest minor inside the range, and the command that installs it.
+INSIDE = f"{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1] - 1}"
+INSTALL = f"uv python install {INSIDE}"
+# The options of the kernel start form.
+KERNEL_FLAGS = ("-I", "-S", "-B")
+
+
+def _name(script: str) -> str:
+    return script.replace("\\", "/").rpartition("/")[2]
+
+
+def version(status: int, script: str) -> None:
+    """On a Python outside the tested range, print the refusal on stderr and exit with ``status``; else return."""
+    if LOWEST <= tuple(sys.version_info[:2]) < FIRST_UNTESTED:
+        return
+    running = "%d.%d.%d" % tuple(sys.version_info[:3])
+    print(
+        f"UltraCode-Goal: {_name(script)} refuses to start on Python {running}, outside the tested range {RANGE}. "
+        f"Start it on a Python inside the range, such as Python {INSIDE}, which `{INSTALL}` installs, typed in a "
+        "terminal.",
+        file=sys.stderr,
+    )
+    sys.exit(status)
+
+
+def recorded_start_path(common_dir) -> str | None:
+    """The start path the current segment's record holds in its latest entry that has one, on the repository whose
+    git common dir is `common_dir`; None where no segment, no record or no such entry can be read."""
+    from lib import pin_common, record_io, ucg_records
+
+    segment = pin_common.current_segment(common_dir)
+    if segment is None:
+        return None
+    path = ucg_records.record_path("segment-record", common_dir, segment_id=segment, name=pin_common.SEGMENT_RECORD)
+    try:
+        entries = record_io.read_lines(path, schema=pin_common.SEGMENT_SCHEMA)
+    except (OSError, ValueError):
+        return None
+    return next((entry["start_path"] for entry in reversed(entries) if isinstance(entry.get("start_path"), str)), None)
+
+
+def comparisons(start: str) -> list[str]:
+    """Each comparison of the self-check that fails for this process, against the recorded start path `start`."""
+    import os
+
+    failed = []
+    if not sys.flags.isolated:
+        failed.append("it runs without -I (sys.flags.isolated is 0)")
+    if not sys.flags.no_site:
+        failed.append("it runs without -S (sys.flags.no_site is 0)")
+    running, recorded = os.path.realpath(sys.executable), os.path.realpath(start)
+    if running != recorded:
+        failed.append(f"it runs on the interpreter {running}, and the recorded start path {start} leads to {recorded}")
+    return failed
+
+
+def accepted_command(start: str, script: str) -> str:
+    """The kernel start form of `script` on the recorded start path `start`, as typed in a shell."""
+    import os
+    import shlex
+
+    return " ".join([shlex.quote(start), *KERNEL_FLAGS, shlex.quote(os.path.abspath(script))])
+
+
+def self_check(status: int, script: str) -> None:
+    """On a pinned repository, refuse a start other than the kernel start form: print the failed comparisons and the
+    accepted command on stderr, and exit with ``status``. Anywhere else, return and change nothing."""
+    from lib import pin_common, ucg_records
+
+    try:
+        common_dir = ucg_records.find_common_dir()
+        if not pin_common.has_pin(common_dir):
+            return
+        start = recorded_start_path(common_dir)
+    except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError, ValueError):
+        return
+    if start is None:
+        return
+    failed = comparisons(start)
+    if not failed:
+        return
+    print(
+        f"UltraCode-Goal: {_name(script)} refuses to start: on this repository, which a segment launch pinned, a "
+        "kernel script runs only in the kernel start form, isolated with no site on the recorded interpreter, and "
+        f"{'; '.join(failed)}. Start it in the kernel start form, followed by its arguments:\n"
+        f"{accepted_command(start, script)}",
+        file=sys.stderr,
+    )
+    sys.exit(status)

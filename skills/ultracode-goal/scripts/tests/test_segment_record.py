@@ -10,7 +10,8 @@
   path and version, the `git` and `gh` paths, the values `--workflow-values`
   carries (the values hooks read and the trace output folder among them), the
   resolved BMAD release, the step-log listing digest, the `permissions.allow`
-  list of the local settings file and the minimum length in gated stories.
+  list of the local settings file, as the launch's arming leaves it, and the
+  minimum length in gated stories.
   The remote is `origin` where there are others, and the BMAD release the
   version under `installation:`, not a module's.
 - `--workflow-values` that is no JSON object is refused, and nothing written.
@@ -22,10 +23,11 @@
 - Each entry the launch writes, a pin break's included, has the keys of the
   latest seeded line of its kind under `assets/seeded/records/`, and the
   seeded lines parse with the record reader. A settings file with no
-  `permissions.allow` list is recorded with an empty one.
+  `permissions.allow` list is recorded with the one rule the arming writes.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
-`conftest.py`. The kernel's modules are loaded inside each test's body. Every
+`conftest.py`, started in the kernel start form once a launch has pinned the
+repository. The kernel's modules are loaded inside each test's body. Every
 name, key and value is invented.
 
 Stdlib + pytest only.
@@ -33,11 +35,13 @@ Stdlib + pytest only.
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import json
 import os
 import platform
 import re
+import shlex
 import sys
 import types
 from pathlib import Path
@@ -79,8 +83,10 @@ def _git_helper():
 
 @pytest.fixture
 def repository(launch_repository, monkeypatch):
-    """The shared launch fixture, with this process's state-root base set to the fixture's."""
+    """The shared launch fixture, with this process's state-root base set to the fixture's, starting preflight in the
+    kernel start form once a launch has pinned the repository, as the start-time self-check accepts there."""
     monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(launch_repository.state_base))
+    launch_repository.run = functools.partial(launch_repository.run, kernel_form=True)
     return launch_repository
 
 
@@ -96,6 +102,11 @@ def _path(fixture, kind: str, **parts) -> Path:
 
 def _segment_record(fixture, segment: str) -> list[dict]:
     return _lib().record_io.read_lines(_path(fixture, "segment-record", segment_id=segment, name="segment"), schema=1)
+
+
+def _kernel_rule(start: str) -> str:
+    """The allow rule the arming writes for the kernel start form of the start path `start`."""
+    return f"Bash({shlex.quote(start)} -I -S -B:*)"
 
 
 def _launch(fixture, *args: str) -> str:
@@ -142,7 +153,8 @@ def test_fields_present(repository):
     assert launch["bmad_release"] == "6.12.0"
     listing = _path(fixture, "segment-record", segment_id=segment, name="step-log-listing")
     assert launch["step_log_listing_digest"] == hashlib.sha256(listing.read_bytes()).hexdigest()
-    assert launch["permissions_allow"] == ["Bash(sample-tool:*)"]
+    # The operator's rule, and beside it the rule the arming writes for the kernel start form.
+    assert launch["permissions_allow"] == ["Bash(sample-tool:*)", _kernel_rule(interpreter["start_path"])]
     assert launch["minimum_gated_stories"] == 3
 
 
@@ -255,7 +267,7 @@ def test_matches_seeded_shape(repository):
 
     written = _segment_record(fixture, segment)
     assert [entry["entry"] for entry in written] == ["interpreter", "tool-paths", "workflow-values", "launch", "pin-break"]
-    assert written[3]["permissions_allow"] == []
+    assert written[3]["permissions_allow"] == [_kernel_rule(written[0]["start_path"])]
     shapes = _latest_keys(seeded)
     for entry in written:
         assert set(entry) == shapes.get(entry["entry"]), entry["entry"]

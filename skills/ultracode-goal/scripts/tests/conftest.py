@@ -31,8 +31,14 @@ own: the driver wraps the record writer's `append` and `replace`, and writes
 to the trace file each call it saw, in order, with its path, its record and
 the pin-history entry hashes the current segment's record carried when the
 call began, then hands preflight's exit code on. The driver loads the
-kernel's modules in its own process, never in this one. The fixture makes its
-baseline commit through `tests/ucg_git.py`, which it imports inside its body.
+kernel's modules in its own process, never in this one. Asked for the kernel
+start form, `run` starts preflight, or the driver, on a repository a launch
+pinned as the kernel's start-time self-check accepts there: the start path
+the current segment's record holds, then `-I -S -B`, from the top of the
+checkout; it reads that start path from the record's JSON lines, through the
+state root pin copy 1 names, and on a repository with no such record starts
+it as it does otherwise. The fixture makes its baseline commit through
+`tests/ucg_git.py`, which it imports inside its body.
 
 Stdlib + pytest only.
 """
@@ -42,6 +48,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -177,6 +184,9 @@ TEA_SKILLS = (
 )
 # An invented Epic id for preflight's --epic.
 _EPIC = "61"
+# The kernel start form's options, and the name of a segment's folder.
+KERNEL_FLAGS = ("-I", "-S", "-B")
+_SEGMENT_FOLDER = re.compile(r"seg-\d{8}T\d{6}Z")
 # Preflight's report on a repository, read in a process of its own: `build_report` alone, so
 # reading it runs no launch step.
 _REPORT = """\
@@ -234,6 +244,21 @@ sys.exit(code)
 """
 
 
+def recorded_start_path(repo: Path) -> str | None:
+    """The start path the current segment's record of the repository at `repo`, a main checkout, holds in its latest
+    entry that has one; None where pin copy 1 names no state root or no record holds one."""
+    try:
+        pin = json.loads((repo / ".git" / "ucg" / "pin.json").read_text(encoding="utf-8"))
+        segments = Path(pin["state_root"]) / "segments"
+        current = max(name for name in os.listdir(segments) if _SEGMENT_FOLDER.fullmatch(name))
+        lines = (segments / current / "segment.jsonl").read_text(encoding="utf-8").splitlines()
+        entries = [json.loads(line) for line in lines if line.strip()]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    starts = [entry["start_path"] for entry in entries if isinstance(entry, dict) and isinstance(entry.get("start_path"), str)]
+    return starts[-1] if starts else None
+
+
 def _stand_in(path: Path, body: str) -> Path:
     """An executable shell script at `path`."""
     path.write_text("#!/bin/sh\n" + body, encoding="utf-8")
@@ -251,10 +276,12 @@ def launch_repository(tmp_path):
     of PATH), `interpreter` (the real path of the interpreter the tests run
     on, which `python` names `python3.<minor>`), `minor` (that name), `env`, and
     `run(script=..., env=..., cwd=..., project_root=..., args=..., stdin=...,
-    trace=...)`, which starts preflight's default mode on `repo` (or on
-    `project_root`), with `args` after the options it always passes, and
-    returns the finished process; with `trace`, through the driver that writes
-    the record writer's calls there.
+    trace=..., kernel_form=...)`, which starts preflight's default mode on
+    `repo` (or on `project_root`), with `args` after the options it always
+    passes, and returns the finished process; with `trace`, through the driver
+    that writes the record writer's calls there; with `kernel_form`, once a
+    launch pinned `repo`, in the kernel start form, from `repo` unless `cwd`
+    names another folder.
     """
     if str(_TESTS) not in sys.path:
         sys.path.insert(0, str(_TESTS))
@@ -313,8 +340,12 @@ def launch_repository(tmp_path):
         args: tuple = (),
         stdin=None,
         trace: Path | None = None,
+        kernel_form: bool = False,
     ) -> subprocess.CompletedProcess:
-        start = [sys.executable, str(script)] if trace is None else [sys.executable, "-c", _TRACED, str(script), str(trace)]
+        recorded = recorded_start_path(repo) if kernel_form else None
+        head = [sys.executable] if recorded is None else [recorded, *KERNEL_FLAGS]
+        where = (home if recorded is None else repo) if cwd is None else cwd
+        start = [*head, str(script)] if trace is None else [*head, "-c", _TRACED, str(script), str(trace)]
         return subprocess.run(
             [
                 *start,
@@ -329,7 +360,7 @@ def launch_repository(tmp_path):
                 *args,
             ],
             env=fixture.env if env is None else env,
-            cwd=home if cwd is None else cwd,
+            cwd=where,
             stdin=stdin,
             capture_output=True,
             text=True,

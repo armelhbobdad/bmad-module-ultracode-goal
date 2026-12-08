@@ -25,8 +25,11 @@ comparison on a stand-in home, and a child pytest session running conftest.py
 itself with the account record's home a stand-in folder), and the
 source scan that finds a record path built outside the resolver, whose
 patterns stand in this file; a name in a path stands for every value the file
-binds it to. Every other test loads the resolver inside its
-own body, never at import time.
+binds it to. The scan leaves out the resolver's own file and, in each hook,
+the text between the fence lines of the hook's copy of the resolver; a copy
+of each hook that builds a record path outside those fences is reported.
+Every other test loads the resolver inside its own body, never at import
+time.
 
 Once pin copy 1 exists, the state root is the one it names while it names the
 current common dir; while it names another (a moved or a copied repository
@@ -1030,14 +1033,35 @@ def _record_path_findings_in_text(source: str, name: str) -> list[str]:
     return sorted(findings)
 
 
+# The fence lines between which each hook holds its copy of the resolver, which imports nothing of UCG's.
+_COPY_BEGIN = "# --- ucg_records copy begin"
+_COPY_END = "# --- ucg_records copy end"
+
+
+def _without_resolver_copy(source: str) -> str:
+    """A hook's source with each line between its resolver fences left empty, so every other line keeps its number."""
+    kept, inside = [], False
+    for line in source.split("\n"):
+        if line.startswith(_COPY_END):
+            inside = False
+        kept.append("" if inside else line)
+        if line.startswith(_COPY_BEGIN):
+            inside = True
+    return "\n".join(kept)
+
+
 def _record_path_findings(root: Path, resolver: Path | None) -> list[str]:
-    """Every record path a Python file under `root` builds, the resolver's own file and tests left out."""
+    """Every record path a Python file under `root` builds, the resolver's own file, each hook's copy of it and tests
+    left out."""
     findings = []
     for path in sorted(root.rglob("*.py")):
         relative = path.relative_to(root)
         if "tests" in relative.parts[:-1] or (resolver is not None and path == resolver):
             continue
-        findings += _record_path_findings_in_text(path.read_text(encoding="utf-8"), relative.as_posix())
+        source = path.read_text(encoding="utf-8")
+        if relative.parts[-2:-1] == ("hooks",):
+            source = _without_resolver_copy(source)
+        findings += _record_path_findings_in_text(source, relative.as_posix())
     return findings
 
 
@@ -1094,7 +1118,18 @@ _SEEDED_BUILDS = {
 }
 
 
-@pytest.mark.parametrize("case", ["the-real-tree", *_SEEDED_BUILDS])
+# Each hook's seeded copy, which builds the segment record's path outside its resolver fences.
+_SEEDED_HOOK_BUILDS = {
+    "seeded-guard-building-a-segment-record-path-outside-its-resolver-copy": "hooks/guard_pretooluse.py",
+    "seeded-stop-hook-building-a-segment-record-path-outside-its-resolver-copy": "hooks/budget_stop.py",
+}
+_HOOK_BUILD = (
+    "def _sample_segment_record(state_root, segment):\n"
+    "    return Path(state_root) / 'segments' / segment / 'segment.jsonl'\n"
+)
+
+
+@pytest.mark.parametrize("case", ["the-real-tree", *_SEEDED_BUILDS, *_SEEDED_HOOK_BUILDS])
 def test_no_script_builds_record_paths(case, tmp_path):
     if case == "the-real-tree":
         findings = _record_path_findings(_SKILLS, _RESOLVER_FILE)
@@ -1102,18 +1137,20 @@ def test_no_script_builds_record_paths(case, tmp_path):
         # The scan reads the scripts: it is not passing on an empty folder.
         assert (_SKILLS / "ultracode-goal" / "scripts" / "red_ids.py").is_file()
         return
+    script = _SEEDED_HOOK_BUILDS.get(case, "red_ids.py")
     copy_root = tmp_path / "skills"
-    copy = copy_root / "ultracode-goal" / "scripts" / "red_ids.py"
+    copy = copy_root / "ultracode-goal" / "scripts" / script
     copy.parent.mkdir(parents=True)
-    original = (_SCRIPTS / "red_ids.py").read_text(encoding="utf-8")
-    assert _record_path_findings_in_text(original, "red_ids.py") == []
-    copy.write_text(original + "\n\n" + _SEEDED_BUILDS[case], encoding="utf-8")
+    original = (_SCRIPTS / script).read_text(encoding="utf-8")
+    copy.write_text(original, encoding="utf-8")
+    assert _record_path_findings(copy_root, None) == []
+    copy.write_text(original + "\n\n" + _SEEDED_BUILDS.get(case, _HOOK_BUILD), encoding="utf-8")
     added_from = original.count("\n") + 3
     findings = _record_path_findings(copy_root, None)
     assert findings, f"the scan misses {case}"
     lines = {int(finding.split(":")[1]) for finding in findings}
     assert all(line >= added_from for line in lines), findings
-    assert all(finding.startswith("ultracode-goal/scripts/red_ids.py:") for finding in findings), findings
+    assert all(finding.startswith(f"ultracode-goal/scripts/{script}:") for finding in findings), findings
 
 
 # ---------------------------------------------------------------------------

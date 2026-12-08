@@ -79,16 +79,17 @@ skills/ultracode-goal/
 │   ├── lib/__init__.py            #   empty: makes lib/ a regular package, so the scripts' own lib/ wins over a lib of the project's
 │   ├── lib/git_call.py            #   the one entry point of every kernel git call: absolute git, no GIT_* variable; a read runs no hook, file-system monitor, external diff, textconv or gpg program and reads no replace ref
 │   ├── lib/ids.py                 #   the one home of the id formats: run, segment and RED ids
-│   ├── lib/launch_steps.py        #   the segment launch steps rearm.py is to run too: the interpreter chooser, the git and gh paths, the segment record's writer and the step-log listing
+│   ├── lib/launch_steps.py        #   the segment launch steps rearm.py is to run too: the interpreter chooser, the git and gh paths, the arming of UCG's hooks and allow rule in the kernel start form, the segment record's writer and the step-log listing
 │   ├── lib/mem_common.py          #   shared Cross-Session Recall primitives and the run store
 │   ├── lib/native_windows.py      #   the refusal on native Windows every kernel script calls first, and the hooks' warning
 │   ├── lib/pin_common.py          #   the pin library: has_pin, opt_in_state, the manifest, the pin and pin-history writer
 │   ├── lib/record_io.py           #   atomic record writes, locked log appends, canonical hashes, schema-aware reads
+│   ├── lib/start_check.py         #   the start-time checks every kernel script runs after the native-Windows refusal: the tested range, and the kernel start form on a pinned repository
 │   ├── lib/ucg_records.py         #   the one record resolver: the state root, the common dir's copies, every record's path
 │   ├── lib/vocab.py               #   the one vocabulary: kinds, classes, reasons, rule ids, the kernel script list
 │   └── hooks/
-│       ├── guard_pretooluse.py    #   commit invariants (PreToolUse)
-│       └── budget_stop.py         #   turn budget (Stop)
+│       ├── guard_pretooluse.py    #   commit invariants (PreToolUse); its start-time self-check on a pinned repository
+│       └── budget_stop.py         #   turn budget (Stop); its start-time self-check on a pinned repository
 └── assets/
     ├── module.yaml · module-setup.md · module-help.csv   # install metadata
     └── ucg-awareness/             # shift-left planning customization fragments

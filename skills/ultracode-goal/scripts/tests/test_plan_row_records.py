@@ -16,7 +16,8 @@
   launch record.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
-`conftest.py`; a launch whose record writes a test reads in order runs through
+`conftest.py`, started in the kernel start form once a launch has pinned the
+repository; a launch whose record writes a test reads in order runs through
 the fixture's trace driver. The kernel's modules are loaded inside each test's
 body. Every name, key and value is invented.
 
@@ -25,6 +26,7 @@ Stdlib + pytest only.
 
 from __future__ import annotations
 
+import functools
 import json
 import sys
 import types
@@ -50,8 +52,10 @@ def _lib():
 
 @pytest.fixture
 def repository(launch_repository, monkeypatch):
-    """The shared launch fixture, with this process's state-root base set to the fixture's."""
+    """The shared launch fixture, with this process's state-root base set to the fixture's, starting preflight in the
+    kernel start form once a launch has pinned the repository, as the start-time self-check accepts there."""
     monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(launch_repository.state_base))
+    launch_repository.run = functools.partial(launch_repository.run, kernel_form=True)
     return launch_repository
 
 

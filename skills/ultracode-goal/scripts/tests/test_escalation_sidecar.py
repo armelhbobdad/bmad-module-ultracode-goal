@@ -438,7 +438,11 @@ def test_budget_stop_emits_no_typed_sidecar_and_fires_nothing():
     # `stat` reads the file type, so the hook neither reads nor writes through
     # a symlink or a FIFO at its counter's or its marker's name, and `errno`
     # tells a marker path too long for the system from a missing one.
-    allowed = {"errno", "json", "os", "stat", "sys", "pathlib", "typing"}
+    # `hashlib`, `pwd`, `re` and `types` serve the hook's fenced copy of the
+    # record resolver, which finds the state root (the repository key, the
+    # account home) through which the start-time self-check reads the start
+    # path the segment record holds.
+    allowed = {"errno", "json", "os", "stat", "sys", "pathlib", "typing", "hashlib", "pwd", "re", "types"}
     assert roots <= allowed, f"the Stop hook grew an import it has no business holding: {sorted(roots - allowed)}"
 
     for node in ast.walk(tree):

@@ -61,6 +61,13 @@ from lib import native_windows
 
 native_windows.refuse(0)
 
+# Then it refuses on a Python outside the tested range and, on a repository
+# a launch pinned, any start but the kernel start form (lib/start_check.py).
+from lib import start_check
+
+start_check.version(0, __file__)
+start_check.self_check(0, __file__)
+
 import argparse
 import json
 import re

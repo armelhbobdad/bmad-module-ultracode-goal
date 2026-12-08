@@ -74,16 +74,20 @@ neither does `--rollup` or `--assert-armed`.
     broken-state ruling, opens a new segment: it writes the previous
     segment's end plan-row record when that segment has none (step 2); makes
     the state root, chooses the interpreter and looks for `git` and `gh` on
-    PATH (step 3, `lib/launch_steps.py`); writes the new segment's launch
-    plan-row record, the story rows of `--epic` in `sprint-status.yaml`
+    PATH (step 3, `lib/launch_steps.py`); arms UCG's two hooks in the kernel
+    start form, the recorded start path then `-I -S -B`, the hook and the
+    common dir as its one argument, in place of every UCG hook entry an
+    earlier arming left, 8.0.0's included, and the allow rule of that form,
+    in the local settings file (step 4, `lib/launch_steps.py`); writes the new
+    segment's launch plan-row record, the story rows of `--epic` in `sprint-status.yaml`
     (step 5); hashes the manifest (step 6); writes the segment record (step
     7): the interpreter, the `git` and `gh` paths, the `--workflow-values`
     object when given, then the launch entry with its time, the pin digest,
     the remote's address and `git ls-remote --get-url` value without their
-    userinfo, the BMAD release, the `permissions.allow` list, the minimum
-    length in gated stories, the step-log listing's digest and the hashes of
-    the step-log entries it consumes and of the pin-history entries it is
-    about to append; writes the tip record's segment-open entry with the tips
+    userinfo, the BMAD release, the `permissions.allow` list as step 4 left
+    it, the minimum length in gated stories, the step-log listing's digest and
+    the hashes of the step-log entries it consumes and of the pin-history
+    entries it is about to append; writes the tip record's segment-open entry with the tips
     of the Epic branch and of every protected branch (step 8); writes both pin
     copies, then appends the pin-history entry of class `launch`, reason
     `first-launch` or `boundary-re-pin` (step 9), after, for a broken-state
@@ -92,11 +96,15 @@ neither does `--rollup` or `--assert-armed`.
     sha256; and prints the step-log entries since the last pin, which it
     stores in the segment's folder (step 10).
   - One consuming a pin-break ruling and nothing else keeps the segment: it
-    runs steps 3, 6, 9 and 10, appends one `pin-break` entry to the segment
+    runs steps 3, 4, 6, 9 and 10, appends one `pin-break` entry to the segment
     record in the place of step 7, and appends a pin-history entry of class
     `ruling`, reason `pin-break`, with the old and the new pin digest.
   - With no interpreter inside the tested range, step 3 removes the folders
     it made, prints the refusal on stderr and nothing on stdout, and exits 1.
+  - A local settings file step 4 cannot rewrite (no JSON object, or a hooks
+    or allow list of another type than Claude Code reads) is refused before
+    the launch writes anything: the refusal names the file and the way out
+    on stderr, nothing goes to stdout, and preflight exits 1.
 
 Rollup mode (`--rollup`): a separate, cheaper read used by Stage 1
 (references/ingest-and-scope.md, "Resolve the Epic and its artifacts" step 1).
@@ -120,9 +128,13 @@ the resume escalates it first, and those reasons come first in `reasons`;
 references/execute.md), each UCG hook command splitting, the way the shell
 splits it, into `<env> uv run <script>` (an unquoted path with a space, or an
 assignment quoted with its name, does not, and that hook never starts; a
-shell operator, redirection or expansion fails it too), the five injected hook env vars
+shell operator, redirection or expansion fails it too), or, on a repository
+that holds a pin witness, into the kernel start form the segment launch
+arms (the recorded start path, `-I -S -B`, the hook and the repository's
+common dir, and nothing else), the five injected hook env vars
 (accepted from the hook command strings OR the inherited process env, both
-of which preflight step 5 permits), the UCG
+of which preflight step 5 permits; none is asked of hooks armed in the kernel
+start form, which read their values from the segment record), the UCG
 story skills (a manual deletion between spawns, or an interrupted UCG install
 or update, can remove them), and the Claude Code version against the
 minimums step 1 enforces (`checks.cc_version`: below 2.1.295 Claude Code
@@ -163,6 +175,13 @@ if sys.path[:1] != [__file__.rpartition("\\" if __file__.rfind("\\") > __file__.
 from lib import native_windows
 
 native_windows.refuse(1, launch=True)
+
+# Then it refuses on a Python outside the tested range and, on a repository
+# a launch pinned, any start but the kernel start form (lib/start_check.py).
+from lib import start_check
+
+start_check.version(1, __file__)
+start_check.self_check(1, __file__)
 
 import argparse
 import json
@@ -1805,10 +1824,68 @@ def _command_problem(command: str, script: str) -> str | None:
     return None
 
 
+# The kernel start form's options, which a hook command armed in that form passes after the start path.
+_KERNEL_FLAGS = list(start_check.KERNEL_FLAGS)
+
+
+def _pinned_start(project_root: Path) -> tuple[str | None, Path] | None:
+    """On a repository that holds a pin witness, the start path its current segment's record holds (None where it
+    holds none) and its common dir; None on a repository with no pin witness, or none at all."""
+    try:
+        common_dir = ucg_records.find_common_dir(project_root)
+        if not pin_common.has_pin(common_dir):
+            return None
+        return start_check.recorded_start_path(common_dir), common_dir
+    except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError, ValueError):
+        return None
+
+
+def _in_eight_x_form(command: str) -> bool:
+    """Whether `command` is in 8.0.0's command form, `<env> uv run <script>`, as far as its first words tell: a
+    leading assignment, or `uv` as the command. A command whose quoting does not parse, or that starts with no
+    word, is not."""
+    tokens = _shell_tokens(command)
+    if not tokens or tokens[0][0] != "word":
+        return False
+    if _ASSIGNMENT.match(tokens[0][2]):
+        return True
+    return _last_path_part(tokens[0][1]) in ("uv", "uv.exe")
+
+
+def _kernel_command_problem(command: str, script: str, start: str | None, common_dir: Path) -> str | None:
+    """Why `script` would not start from this hook command as the segment launch arms it, in the kernel start form,
+    or None: read as the shell splits it, it must be six words, the recorded start path `start`, `-I`, `-S`, `-B`, a
+    path to `script` under a skill root's `scripts/hooks/`, and the repository's common dir `common_dir`, with no
+    operator, redirection or expansion."""
+    tokens = _shell_tokens(command)
+    if tokens is None:
+        return "its quoting does not parse"
+    for kind, shown, _, _, _ in tokens:
+        if kind != "word":
+            return "the shell would read %s, so the command would be more than the kernel start form" % json.dumps(shown)
+    words = [word for _, word, _, _, _ in tokens]
+    if start is None:
+        return "no segment record of this repository holds a start path, so the kernel start form has none to name"
+    if words[:4] != [start, *_KERNEL_FLAGS]:
+        return "the shell would start %s, not the recorded start path %s with %s" % (
+            json.dumps(" ".join(words[:4])),
+            json.dumps(start),
+            " ".join(_KERNEL_FLAGS),
+        )
+    if len(words) != 6:
+        return "the shell would hand the hook %d words after %s, not its path and the common dir" % (len(words) - 4, " ".join(_KERNEL_FLAGS))
+    if not words[4].replace("\\", "/").endswith("/scripts/hooks/" + script):
+        return "%s is no path to %s under a skill root's scripts/hooks/" % (json.dumps(words[4]), script)
+    if not ucg_records.same_common_dir(words[5], common_dir):
+        return "the hook would be handed %s, not this repository's common dir %s" % (json.dumps(words[5]), json.dumps(str(common_dir)))
+    return None
+
+
 def _assert_hooks(project_root: Path) -> dict:
     """Are both UCG hooks armed, with the PreToolUse matcher in all-tools form,
     `"onFailure": "block"` on every guard item, and every UCG hook command one
-    the shell splits into `<env> uv run <script>`?
+    the shell splits into `<env> uv run <script>`, or, on a repository that
+    holds a pin witness, into the kernel start form the segment launch arms?
 
     Matcher assertion mirrors preflight step 5: `*` or an absent matcher key both
     select every tool; anything narrower (the observed `Bash`-only arming) leaves
@@ -1819,8 +1896,13 @@ def _assert_hooks(project_root: Path) -> dict:
     the whole item, so the guard does not run at all. The Stop budget hook's
     item is not read for it: Claude Code ignores the key on Stop. Each UCG
     command, the budget hook's too, is read the way the shell splits it
-    (`_command_problem`). Fail-closed: a missing or unparseable settings file
-    is NOT armed.
+    (`_command_problem`). On a repository that holds a pin witness, a command
+    not in 8.0.0's form (`_in_eight_x_form`) is read as the kernel start form
+    the launch arms, naming the recorded start path and the repository's
+    common dir (`_kernel_command_problem`); `kernel_form` is true when both
+    hooks are present and every UCG command is read so, and then the hook
+    environment is not asked (`_assert_hook_env`). Fail-closed: a missing or
+    unparseable settings file is NOT armed.
     """
     settings_path = project_root / ".claude" / "settings.local.json"
     try:
@@ -1835,6 +1917,7 @@ def _assert_hooks(project_root: Path) -> dict:
             "guard_on_failure": [],
             "commands_start_scripts": False,
             "command_problems": [],
+            "kernel_form": False,
             "ok": False,
         }
     entries = _hook_entries(settings)
@@ -1847,10 +1930,16 @@ def _assert_hooks(project_root: Path) -> dict:
     # One line per UCG item, in file order, whose command would not start its
     # script; empty when every one would (or when there is none to read).
     problems: list[str] = []
+    pinned = _pinned_start(project_root)
+    kernel_items = 0
     for event, script, entry in [("PreToolUse", _GUARD_SCRIPT, e) for _, e in guard] + [
         ("Stop", _BUDGET_SCRIPT, e) for e in budget
     ]:
-        problem = _command_problem(entry["command"], script)
+        if pinned is not None and not _in_eight_x_form(entry["command"]):
+            kernel_items += 1
+            problem = _kernel_command_problem(entry["command"], script, *pinned)
+        else:
+            problem = _command_problem(entry["command"], script)
         if problem is not None:
             problems.append("%s under %s: %s" % (script, event, problem))
     return {
@@ -1862,6 +1951,7 @@ def _assert_hooks(project_root: Path) -> dict:
         "guard_on_failure": on_failure,
         "commands_start_scripts": not problems,
         "command_problems": problems,
+        "kernel_form": bool(guard) and bool(budget) and kernel_items == len(guard) + len(budget),
         "ok": bool(guard) and bool(budget) and matcher_ok and on_failure_ok and not problems,
     }
 
@@ -1921,11 +2011,15 @@ def _command_reason(problems: list[str]) -> str:
     )
 
 
-def _assert_hook_env(project_root: Path) -> dict:
+def _assert_hook_env(project_root: Path, kernel_form: bool = False) -> dict:
     """Where each injected hook var lives: the hook command string, the process
     env, or nowhere. `ok` is all-five-present — a missing var is an invariant
     silently enforcing nothing, which is the exact state this mode exists to
-    surface."""
+    surface. Hooks armed in the kernel start form on a pinned repository read
+    their values from the segment record, so none is asked of them: `asked` is
+    false, and nothing is missing."""
+    if kernel_form:
+        return {"asked": False, "sources": {}, "missing": [], "ok": True}
     settings_path = project_root / ".claude" / "settings.local.json"
     try:
         settings = json.loads(settings_path.read_text(encoding="utf-8"))
@@ -1944,7 +2038,7 @@ def _assert_hook_env(project_root: Path) -> dict:
         else:
             sources[var] = "absent"
     missing = [v for v, s in sources.items() if s == "absent"]
-    return {"sources": sources, "missing": missing, "ok": not missing}
+    return {"asked": True, "sources": sources, "missing": missing, "ok": not missing}
 
 
 def _assert_story_skills(project_root: Path) -> dict:
@@ -2399,7 +2493,7 @@ def build_assert_armed(
 ) -> dict:
     branch = _assert_branch(project_root, epic_branch_prefix, protected)
     hooks = _assert_hooks(project_root)
-    hook_env = _assert_hook_env(project_root)
+    hook_env = _assert_hook_env(project_root, hooks["kernel_form"])
     skills = _assert_story_skills(project_root)
     cc_version = _assert_cc_version()
     checks: dict = {
@@ -2657,11 +2751,13 @@ def _keep_old_histories(common_dir: Path, segment: str) -> None:
 
 
 def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: list, options: argparse.Namespace) -> dict:
-    """A launch that opens a new segment: steps 2, 3 and 5 to 10."""
+    """A launch that opens a new segment: steps 2 to 10, the local settings file read for step 4 before step 2."""
+    settings = launch_steps.read_settings(project_root)
     previous = pin_common.current_segment(common_dir)
     if previous is not None:
         _write_missing_end_record(project_root, common_dir, previous, options.impl_artifacts, options.epic)
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir)
+    launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
     segment = new_segment_id(previous)
     rows = _plan_rows(project_root, options.impl_artifacts, options.epic)
     _write_plan_rows(common_dir, segment, pin_common.LAUNCH_PLAN_ROWS, "launch", options.epic, rows)
@@ -2719,9 +2815,11 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
 
 
 def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list, options: argparse.Namespace) -> dict:
-    """A launch that consumes a pin-break ruling: steps 3, 6, 9 and 10 under the current segment, one entry appended
-    to its record in the place of step 7."""
+    """A launch that consumes a pin-break ruling: steps 3, 4, 6, 9 and 10 under the current segment, one entry
+    appended to its record in the place of step 7."""
+    settings = launch_steps.read_settings(project_root)
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir)
+    launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
     manifest = pin_common.manifest(project_root, segment)
     listing, listing_digest = launch_steps.list_step_log(common_dir, segment, since=segment)
     pinned = [entry["pin_digest"] for entry in _segment_record(common_dir, segment) if pin_common.PIN_DIGEST_KEY in entry]
@@ -2760,7 +2858,8 @@ def _segment_launch(project_root: Path, report: dict, options: argparse.Namespac
 
     None when `project_root` lies in no git repository, or when its repository holds a pin witness and its step log
     no entry a launch consumes that no launch has consumed. On a report holding a blocker other than `git_branch`
-    and `git_clean`, it writes nothing and names those blockers under `waits_on`. Raises launch_steps.NoInterpreter."""
+    and `git_clean`, it writes nothing and names those blockers under `waits_on`. Raises launch_steps.NoInterpreter
+    and launch_steps.ArmingError."""
     try:
         common_dir = ucg_records.find_common_dir(project_root)
     except ucg_records.GitLayoutError:
@@ -2828,7 +2927,9 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="Emit only the resume manifest: branch, hooks (incl. the all-tools "
         "matcher, the guard's \"onFailure\": \"block\", and each hook command "
-        "splitting into <env> uv run <script>), injected hook env, "
+        "splitting into <env> uv run <script>, or on a pinned repository into "
+        "the kernel start form), injected hook env (none asked of the kernel "
+        "start form), "
         "the UCG story "
         "skills (ucg-create-story, ucg-dev-story), the Claude Code version "
         "(claude --version, against the minimums the cc_version blocker "
@@ -2942,7 +3043,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         launch = _segment_launch(project_root, report, options)
-    except launch_steps.NoInterpreter as refusal:
+    except (launch_steps.NoInterpreter, launch_steps.ArmingError) as refusal:
         print(refusal, file=sys.stderr)
         return 1
     if launch is not None:

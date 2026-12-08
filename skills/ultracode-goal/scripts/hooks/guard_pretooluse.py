@@ -126,6 +126,23 @@ This hook is invoked standalone from settings.local.json. It MUST stay fully
 self-contained: no sibling imports (the shared library lib/mem_common.py et al.
 are NOT imported).
 
+Start-time self-check: the segment launch arms the guard in the kernel start
+form, `'<start path>' -I -S -B '<skill-root>/scripts/hooks/guard_pretooluse.py'
+'<common dir>'`, the git common dir of the repository it pinned being the
+hook's one argument, the armed scalar, which the guard reads in place of the
+hook input's working folder. Before it decides on any call, the guard started
+so on a repository that holds a pin witness (its fenced copy of
+lib/pin_common.py's has_pin) refuses the call, exit 2, unless it runs isolated
+with no site (`sys.flags.isolated`, `sys.flags.no_site`) on the recorded
+interpreter: the real path of `sys.executable` is the real path of the start
+path the current segment's record holds in its latest entry that has one,
+read through its fenced copy of the record resolver, lib/ucg_records.py. Its
+reason names each comparison that failed and the way out,
+`uv run --no-config <skill-root>/scripts/rearm.py` typed in a terminal, the
+skill root as `shlex.quote` writes it. Started in 8.0.0's command form, with
+no argument, and where no segment record holds a start path, it runs no
+self-check. On native Windows it lets the call through before all of this.
+
 Config resolution (all optional, env wins so the conductor can inject per run):
   ULTRACODE_PROTECTED_BRANCHES  comma-separated; default "main,master"
   ULTRACODE_IMPL_ARTIFACTS      dir holding run state (story id + markers)
@@ -193,12 +210,15 @@ if sys.platform in NATIVE_WINDOWS_PLATFORMS:
 import bisect
 import fnmatch
 import functools
+import hashlib
 import os
+import pwd
 import re
 import shlex
 import subprocess
 import unicodedata
 from pathlib import Path
+from types import MappingProxyType
 from typing import NamedTuple, NoReturn
 
 DEFAULT_PROTECTED = ["main", "master"]
@@ -367,6 +387,294 @@ def git_call(
         **feed,
     )
 # --- git_call copy end ---
+
+
+# This hook imports nothing from lib/ (module docstring), so it keeps its own
+# copy of the record resolver, lib/ucg_records.py, between the two fence
+# lines below: the parts of it the start-time self-check calls, each line
+# the module's own, in the module's order, its reader of `.git` left out,
+# since the hook is handed its common dir.
+# --- ucg_records copy begin: lib/ucg_records.py, line for line ---
+STATE_ROOT_VARIABLE = "ULTRACODE_STATE_ROOT"
+
+STATE_ROOT = "state-root"
+COMMON_DIR = "common-dir"
+
+_BASE_NAME = ".ultracode-goal"
+_REPOS = "repos"
+_COPIES = "ucg"
+_KEY_LENGTH = 16
+
+# Every record kind served: the home it lies in and its path below that home.
+# A part in braces is given by the caller.
+RECORD_KINDS = MappingProxyType(
+    {
+        # The common dir's copies.
+        "pin-copy-1": (COMMON_DIR, "pin.json"),
+        "pin-history-copy": (COMMON_DIR, "pin-history.jsonl"),
+        "old-pin-history-copy": (COMMON_DIR, "pin-history-{date}.jsonl"),
+        "run-history": (COMMON_DIR, "run-history.jsonl"),
+        # The pin.
+        "pin-copy-2": (STATE_ROOT, "pin/pin.json"),
+        "pin-history": (STATE_ROOT, "pin/history.jsonl"),
+        "old-pin-history": (STATE_ROOT, "pin/history-{date}.jsonl"),
+        # Runs, and the guard's handoff slots.
+        "run-record": (STATE_ROOT, "runs/{run_id}.json"),
+        "handoff-slot": (STATE_ROOT, "runs/handoff/{pid}-{start_time}-{command_hash}.json"),
+        # Segments and the tip.
+        "segment-record": (STATE_ROOT, "segments/{segment_id}/{name}.jsonl"),
+        "tip-record": (STATE_ROOT, "tip/{segment_id}.jsonl"),
+        "tip-rulings": (STATE_ROOT, "tip/rulings.jsonl"),
+        "gate-worktrees": (STATE_ROOT, "tip/gate-worktrees.jsonl"),
+        # Logs.
+        "epic-close": (STATE_ROOT, "logs/epic-close.jsonl"),
+        "step-log": (STATE_ROOT, "resolve/step-log.jsonl"),
+        "guard-log": (STATE_ROOT, "logs/guard.jsonl"),
+        "queue": (STATE_ROOT, "queue/items.jsonl"),
+        "metrics": (STATE_ROOT, "metrics/rows.jsonl"),
+        # The privacy check.
+        "folder-register": (STATE_ROOT, "privacy/folders.jsonl"),
+        "key-source-cache": (STATE_ROOT, "privacy/key-sources.jsonl"),
+        "privacy-terms": (STATE_ROOT, "privacy-terms.txt"),
+    }
+)
+
+_PART = re.compile(r"\{(\w+)\}")
+_PART_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+-]{0,199}")
+_FIXED = frozenset((home, template) for home, template in RECORD_KINDS.values() if "{" not in template)
+
+
+class StateRootError(Exception):
+    """A state root's base that cannot be placed: the message names why and the way out."""
+
+
+def repo_key(common_dir: str | os.PathLike) -> str:
+    """The state-root key of a repository, from its git common dir."""
+    text = os.path.normcase(os.path.realpath(common_dir))
+    return hashlib.sha256(os.fsencode(text)).hexdigest()[:_KEY_LENGTH]
+
+
+# ---------------------------------------------------------------------------
+# The two homes
+# ---------------------------------------------------------------------------
+
+
+def account_home() -> Path:
+    """The home folder of the OS account record (never HOME)."""
+    uid = os.getuid()
+    try:
+        return Path(pwd.getpwuid(uid).pw_dir)
+    except KeyError:
+        raise StateRootError(
+            f"the account database holds no record for user id {uid}, so UCG has no home folder to keep "
+            "its state root under: run UCG as a user the account database holds"
+        ) from None
+
+
+def state_root_base() -> Path:
+    """ULTRACODE_STATE_ROOT while it is set, else `.ultracode-goal` under the account home."""
+    moved = os.environ.get(STATE_ROOT_VARIABLE)
+    if moved:
+        if not os.path.isabs(moved):
+            raise StateRootError(
+                f"{STATE_ROOT_VARIABLE} is {moved!r}, not an absolute path: a relative path or one starting "
+                "with ~ is read against each process's working folder, so a main checkout and its linked "
+                f"worktrees would get two state roots. Set {STATE_ROOT_VARIABLE} to an absolute path, or unset it"
+            )
+        return Path(os.path.normpath(moved))
+    return account_home() / _BASE_NAME
+
+
+def same_common_dir(first: str | os.PathLike, second: str | os.PathLike) -> bool:
+    """Whether two paths name one git common dir, read as the key reads them."""
+    return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
+
+
+def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
+    """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read."""
+    path = common_dir_home(common_dir) / RECORD_KINDS["pin-copy-1"][1]
+    try:
+        with open(path, "rb") as handle:
+            record = json.loads(handle.read())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    root, served = record.get("state_root"), record.get("common_dir")
+    if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
+        return None
+    return Path(root), served
+
+
+def state_root(common_dir: str | os.PathLike) -> Path:
+    """The state root of the repository whose git common dir is `common_dir`: the one pin copy 1 names
+    while it names that common dir, else `<base>/repos/<key>/`."""
+    pinned = _pinned_location(common_dir)
+    if pinned is None:
+        return state_root_base() / _REPOS / repo_key(common_dir)
+    root, served = pinned
+    if same_common_dir(served, common_dir):
+        return root
+    # A moved or a copied repository folder: the base pin copy 1's state-root path lies under.
+    return root.parent.parent / _REPOS / repo_key(common_dir)
+
+
+def common_dir_home(common_dir: str | os.PathLike) -> Path:
+    """The common dir's own folder for UCG's copies."""
+    return Path(common_dir) / _COPIES
+
+
+def record_path(kind: str, common_dir: str | os.PathLike, **parts: object) -> Path:
+    """The path of a record of `kind`, with the parts its path takes (others are ignored)."""
+    try:
+        home, template = RECORD_KINDS[kind]
+    except KeyError:
+        raise ValueError(f"no record kind {kind!r}") from None
+    values = {}
+    for name in _PART.findall(template):
+        if name not in parts:
+            raise ValueError(f"a {kind} path needs {name}")
+        value = str(parts[name])
+        if not _PART_VALUE.fullmatch(value):
+            raise ValueError(f"{name} {value!r} is not a name a record path takes")
+        values[name] = value
+    relative = template.format(**values)
+    if values and (home, relative) in _FIXED:
+        raise ValueError(f"{relative} is another record's path")
+    base = state_root(common_dir) if home == STATE_ROOT else common_dir_home(common_dir)
+    return base / relative
+# --- ucg_records copy end ---
+
+
+# The same for the pin library's has_pin, lib/pin_common.py, by which the
+# self-check tells a repository a segment launch pinned: the text between the
+# two fence lines below is the module's own fenced block, line for line.
+# --- has_pin copy begin: lib/pin_common.py, line for line ---
+# The segment record's name in its segment's folder.
+SEGMENT_RECORD = "segment"
+# The key an entry of the run-history chain or of a segment record carries a pin digest under.
+PIN_DIGEST_KEY = "pin_digest"
+# The pin copy and the pin-history copy of each home: the common dir's, then the state root's.
+_HAS_PIN_COMMON_DIR_FILES = ("pin-copy-1", "pin-history-copy")
+_HAS_PIN_STATE_ROOT_FILES = ("pin-copy-2", "pin-history")
+# A segment id that stands for any, to find the folder every segment's folder lies in.
+_HAS_PIN_ANY_SEGMENT = "any"
+
+
+def _has_pin_digest_entry(path) -> bool:
+    """Whether the log at `path` holds an entry carrying a pin digest; one that cannot be read counts as one."""
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    for line in data.split(b"\n"):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and entry.get(PIN_DIGEST_KEY):
+            return True
+    return False
+
+
+def has_pin(common_dir) -> bool:
+    """Whether any witness of a pin exists for the repository whose git common dir is `common_dir`."""
+    for kind in _HAS_PIN_COMMON_DIR_FILES:
+        if os.path.lexists(record_path(kind, common_dir)):
+            return True
+    if _has_pin_digest_entry(record_path("run-history", common_dir)):
+        return True
+    for kind in _HAS_PIN_STATE_ROOT_FILES:
+        if os.path.lexists(record_path(kind, common_dir)):
+            return True
+    segments = record_path("segment-record", common_dir, segment_id=_HAS_PIN_ANY_SEGMENT, name=SEGMENT_RECORD).parent.parent
+    try:
+        names = os.listdir(segments)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    for name in names:
+        try:
+            record = record_path("segment-record", common_dir, segment_id=name, name=SEGMENT_RECORD)
+        except ValueError:
+            continue
+        if _has_pin_digest_entry(record):
+            return True
+    return False
+# --- has_pin copy end ---
+
+
+# The start-time self-check. Armed in the kernel start form, the hook is
+# started as `'<start path>' -I -S -B '<this file>' '<common dir>'`, the common
+# dir of the repository the segment launch armed it for being its one argument,
+# the armed scalar, which it reads in place of the hook input's working folder.
+# Started in 8.0.0's command form, with no argument, it keeps 8.0.0's
+# behaviour and runs no self-check.
+# The name of a segment's folder: the current segment is the latest of them.
+_START_CHECK_SEGMENT = re.compile(r"seg-\d{8}T\d{6}Z")
+
+
+def _recorded_start_path(common_dir: str) -> str | None:
+    """The start path the current segment's record holds in its latest entry that has one, on the repository whose
+    git common dir is `common_dir`; None where no segment, no record or no such entry can be read."""
+    segments = record_path("segment-record", common_dir, segment_id="any", name="segment").parent.parent
+    try:
+        current = max((name for name in os.listdir(segments) if _START_CHECK_SEGMENT.fullmatch(name)), default=None)
+        if current is None:
+            return None
+        with open(record_path("segment-record", common_dir, segment_id=current, name="segment"), "rb") as handle:
+            data = handle.read()
+    except OSError:
+        return None
+    start = None
+    for line in data.split(b"\n"):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(entry, dict) and isinstance(entry.get("start_path"), str):
+            start = entry["start_path"]
+    return start
+
+
+def _start_problems(start: str) -> list[str]:
+    """Each comparison of the self-check that fails for this process, against the recorded start path `start`."""
+    failed = []
+    if not sys.flags.isolated:
+        failed.append("it runs without -I (sys.flags.isolated is 0)")
+    if not sys.flags.no_site:
+        failed.append("it runs without -S (sys.flags.no_site is 0)")
+    running, recorded = os.path.realpath(sys.executable), os.path.realpath(start)
+    if running != recorded:
+        failed.append(f"it runs on the interpreter {running}, and the recorded start path {start} leads to {recorded}")
+    return failed
+
+
+def _start_check() -> None:
+    """Refuse the call when the guard, armed in the kernel start form on a repository that holds a pin witness and
+    a recorded start path, does not run isolated with no site on the recorded interpreter."""
+    if len(sys.argv) < 2:
+        return
+    common_dir = sys.argv[1]
+    if not has_pin(common_dir):
+        return
+    start = _recorded_start_path(common_dir)
+    if start is None:
+        return
+    failed = _start_problems(start)
+    if not failed:
+        return
+    rearm = f"uv run --no-config {shlex.quote(os.path.dirname(_scripts_dir()))}/scripts/rearm.py"
+    _deny(
+        "UltraCode-Goal guard: refusing this tool call, because the guard was not started in the kernel start form "
+        "the segment launch armed it in, isolated with no site on the recorded interpreter: "
+        f"{'; '.join(failed)}. The way out is `{rearm}`, typed in a terminal outside the session, which arms "
+        "UCG's hooks again."
+    )
 
 
 def _read_event() -> dict:
@@ -4132,6 +4440,7 @@ def main() -> None:
 
 
 def _decide() -> None:
+    _start_check()
     event = _read_event()
     if not isinstance(event, dict):
         # A JSON value that is not an object: no tool name, input or cwd can
