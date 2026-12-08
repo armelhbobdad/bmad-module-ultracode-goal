@@ -26,9 +26,14 @@ opt-in state read from them, and the pin and pin-history writer.
   state-root copy. From no history copies, it makes the state-root copy exist
   empty before the first entry, so an append stopped after each write leaves
   copies that read as they did before it began or that agree. An append that
-  stopped between its two writes is mended by the next one, in the same
-  segment or in a later one, which leaves the copies byte-equal; an absent
-  copy beside one holding entries is left absent and reads broken.
+  stopped between its two writes is mended by the next one in the same
+  segment, or by the leveling a launch runs before it opens a later one,
+  which leaves the copies byte-equal; an absent copy beside one holding
+  entries is left absent and reads broken.
+- The mend takes only the line the current segment's record carries, as the
+  reader does: a line only an earlier segment's record carries, added to one
+  copy, is never appended to the other, and the pair stays broken
+  (`test_mend_takes_only_the_current_segment_line`).
 
 The module is loaded inside each test's body, never at import time. Every
 repository here is a real one the shared helper `tests/ucg_git.py` makes in a
@@ -738,10 +743,11 @@ def test_stopped_append_mended_by_next(after, tmp_path, monkeypatch):
         following = _ruling(segment=_SEGMENT)
         _carry(common_dir, _SEGMENT, [pin.entry_hash(following)])
     elif after == "boundary-launch-in-a-later-segment":
+        # The launch levels the pair while the stopped line's segment is still the current one, then opens its own.
+        pin.level_histories(common_dir)
+        assert paths["pin-history-copy"].read_bytes() == paths["pin-history"].read_bytes()
         following = _launch("boundary-re-pin", segment=_LATER_SEGMENT)
         _carry(common_dir, _LATER_SEGMENT, [pin.entry_hash(following)])
-        # The later segment's record no longer carries the stopped line: by the reading rule alone, the copies disagree.
-        assert _state(common_dir) == ("broken", ())
         pin.write_pin(common_dir, _MANIFEST, segment_id=_LATER_SEGMENT, ucg_version="9.0.0")
     else:
         paths["pin-history"].unlink()
@@ -758,6 +764,62 @@ def test_stopped_append_mended_by_next(after, tmp_path, monkeypatch):
     assert history == paths["pin-history"].read_bytes()
     assert history == _line(_launch()) + _line(stopped) + _line(following)
     assert _state(common_dir) == ("entries", _AFTER_A_STOP[after])
+
+
+# Three segments, a minute apart.
+_THIRD_SEGMENT = "seg-20260101T000200Z"
+
+
+def _launch_in(common_dir: Path, segment: str, history: list[dict], *, ruling: bool = False) -> None:
+    """A launch in `segment`: its record carrying each entry's hash, the pin, the old copies moved away on a
+    broken-state ruling launch, then each entry appended."""
+    pin, records = _pin(), _records()
+    _carry(common_dir, segment, [pin.entry_hash(entry) for entry in history])
+    pin.write_pin(common_dir, _MANIFEST, segment_id=segment, ucg_version="9.0.0")
+    if ruling:
+        date = segment[len("seg-") :]
+        for kind, dated in (("pin-history-copy", "old-pin-history-copy"), ("pin-history", "old-pin-history")):
+            old = records.record_path(kind, common_dir)
+            os.link(old, records.record_path(dated, common_dir, date=date))
+            os.unlink(old)
+    for entry in history:
+        pin.append_history(common_dir, entry)
+
+
+@pytest.mark.parametrize("case", ["a-line-an-earlier-segment-carries", "seeded-mend-that-takes-any-segment-line"])
+def test_mend_takes_only_the_current_segment_line(case, tmp_path, monkeypatch):
+    """A ruling launch turns on two names; a later one keeps only the first. The earlier opt-in line, which only
+    the earlier segment's record carries, is then added to the common-dir copy alone, and the reader reads broken.
+    The next pin break's append leaves the pair broken: it never brings the second name back."""
+    pin = _pin()
+    common_dir = _repository(tmp_path / "repository")
+    _launch_in(common_dir, _SEGMENT, [_launch(segment=_SEGMENT)])
+    both = _opt_in(["sample-entry-on", "sample-other-entry"], segment=_LATER_SEGMENT)
+    _launch_in(common_dir, _LATER_SEGMENT, [both, _launch("boundary-re-pin", segment=_LATER_SEGMENT)], ruling=True)
+    one = _opt_in(["sample-entry-on"], segment=_THIRD_SEGMENT)
+    _launch_in(common_dir, _THIRD_SEGMENT, [one, _launch("boundary-re-pin", segment=_THIRD_SEGMENT)], ruling=True)
+    assert _state(common_dir) == ("entries", ("sample-entry-on",))
+    paths = _paths(common_dir)
+    with open(paths["pin-history-copy"], "ab") as handle:
+        handle.write(_line(both))
+    assert _state(common_dir) == ("broken", ())
+    if case.startswith("seeded-"):
+        # The mend as it read before: any segment's record carries the line.
+        every = frozenset().union(*(pin._carried_by(common_dir, segment) for segment in (_SEGMENT, _LATER_SEGMENT, _THIRD_SEGMENT)))
+        monkeypatch.setattr(pin, "carried_hashes", lambda _common_dir: every)
+    following = _ruling(segment=_THIRD_SEGMENT)
+    _carry(common_dir, _THIRD_SEGMENT, [pin.entry_hash(following)])
+    pin.level_histories(common_dir)
+
+    pin.append_history(common_dir, following)
+
+    monkeypatch.undo()
+    found = _state(common_dir)
+    if case.startswith("seeded-"):
+        assert found == ("entries", ("sample-entry-on", "sample-other-entry")), "the seeded mend no longer brings the name back"
+        return
+    assert found == ("broken", ())
+    assert paths["pin-history-copy"].read_bytes() != paths["pin-history"].read_bytes()
 
 
 # ---------------------------------------------------------------------------

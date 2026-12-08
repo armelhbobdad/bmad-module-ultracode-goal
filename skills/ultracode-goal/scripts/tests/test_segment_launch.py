@@ -42,6 +42,9 @@ records it writes beside the pin.
   variable, the folder or the path and the way out, prints nothing on stdout
   and exits 1, with no traceback; one that waits on a blocker prints its
   report and what it waits on even where the state root cannot be placed.
+- A personal skills folder that is a file, a dangling link or a folder this
+  account cannot search holds no personal copy: the launch goes on, records
+  each personal copy as absent and the report names no skill blocker.
 - A launch stopped right after a write: after arming, the first launch
   leaves no witness; after its segment record, after pin copy 1 and after
   both pin copies, a pin witness and the broken state. A boundary re-pin
@@ -688,6 +691,42 @@ def test_launch_refusal_in_one_line(case, repository, tmp_path):
     assert len(lines) == 1, lines
     assert all(word in lines[0] for word in words), lines[0]
     assert "then run preflight again" in lines[0], lines[0]
+
+
+# Each personal skills folder that holds no skill Claude Code on this account can load, and how it is made.
+_UNUSABLE_PERSONAL_FOLDERS = ["a-file", "a-dangling-link", "a-folder-this-account-cannot-search"]
+
+
+@pytest.mark.parametrize("case", _UNUSABLE_PERSONAL_FOLDERS)
+def test_launch_past_a_personal_skills_folder_holding_no_skill(case, repository, tmp_path):
+    fixture = repository
+    if case == "a-folder-this-account-cannot-search" and os.geteuid() == 0:
+        pytest.skip("an account that bypasses permissions searches every folder")
+    lib = _lib()
+    personal = Path(fixture.env["CLAUDE_CONFIG_DIR"]) / "skills"
+    personal.parent.mkdir(parents=True, exist_ok=True)
+    if case == "a-file":
+        personal.write_text("sample text, no folder\n", encoding="utf-8")
+    elif case == "a-dangling-link":
+        os.symlink(tmp_path / "sample-gone-folder", personal)
+    else:
+        (personal / "ultracode-goal").mkdir(parents=True)
+        (personal / "ultracode-goal" / "SKILL.md").write_text("# a personal copy\n", encoding="utf-8")
+        personal.chmod(0o000)
+    try:
+        done = fixture.run()
+    finally:
+        if case == "a-folder-this-account-cannot-search":
+            personal.chmod(0o755)
+
+    assert "Traceback" not in done.stderr, done.stderr
+    report = _report(done)
+    assert "segment" in report["launch"], report["launch"]
+    assert [blocker["id"] for blocker in report["blockers"] if "skill" in blocker["id"]] == [], report["blockers"]
+    pin = lib.record_io.read(_path(fixture, "pin-copy-1"), schema=1)
+    absent = lib.record_io.canonical_hash([[".", "absent", ""]])
+    personal_inputs = {name: value for name, value in pin["manifest"].items() if name.startswith("personal-skills/")}
+    assert personal_inputs and set(personal_inputs.values()) == {absent}, personal_inputs
 
 
 # ---------------------------------------------------------------------------

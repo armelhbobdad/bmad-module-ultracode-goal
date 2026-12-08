@@ -35,9 +35,14 @@ leaves the common-dir copy one line longer. Before the first entry of a pair
 that failure leaves two copies the agreement rule accepts there too; and
 where the copies agree only by that rule, an earlier append having stopped
 between its two writes, it first appends the missing line to the shorter
-copy, the line a segment's record carries, so the next append leaves the
-copies byte-equal whatever segment carries it. An absent copy beside one
-holding entries is left absent, and reads broken.
+copy, the line the current segment's record carries, as the reader accepts
+it and no other, so the next append leaves the copies byte-equal. A launch
+that opens a new segment brings the pair level the same way before it
+writes there (``level_histories``), while the segment whose record carries
+the line is still the current one. A line only an earlier segment's record
+carries is never appended: the reader reads that pair as broken, and so it
+stays. An absent copy beside one holding entries is left absent, and reads
+broken.
 
 A segment's folder, ``segments/<segment id>/`` under the state root, holds its
 records by name: the segment record (``segment``), whose entries carry the pin
@@ -87,7 +92,9 @@ carries the pin digest under ``pin_digest`` too.
   UCG and TEA skills in the personal skills folder (``personal_skills_folder``,
   where preflight's skill check looks too: Claude Code runs a personal copy in
   place of the project's), each named ``personal-skills/<skill>`` and recorded
-  as absent where there is none, and the segment's launch plan-row record. Every file of an installed folder is hashed but what a
+  as absent where there is none, also where the personal skills folder is a
+  file, a dangling link or a folder this account cannot search, from which
+  Claude Code loads nothing, and the segment's launch plan-row record. Every file of an installed folder is hashed but what a
   ``__pycache__`` folder below it holds: the walk leaves out each name
   ``__pycache__``, a link or a file of that name too, with all it holds.
   Each line of an input names its path below the input (``.`` for the input
@@ -506,36 +513,19 @@ def _make_empty(path: Path) -> None:
     os.close(handle)
 
 
-def _carried_by_any(common_dir) -> frozenset[str]:
-    """The pin-history entry hashes the record of any segment carries."""
-    segments = record_path("segment-record", common_dir, segment_id=_HAS_PIN_ANY_SEGMENT, name=SEGMENT_RECORD).parent.parent
-    try:
-        names = os.listdir(segments)
-    except OSError:
-        return frozenset()
-    carried: set[str] = set()
-    for name in names:
-        if SEGMENT_ID.fullmatch(name):
-            carried |= _carried_by(common_dir, name)
-    return frozenset(carried)
+def _history_copies(common_dir) -> tuple[Path, Path]:
+    """The two pin-history copies, the common dir's first, in the order an append writes them."""
+    return record_path("pin-history-copy", common_dir), record_path("pin-history", common_dir)
 
 
-def _ready_for_append(copies: tuple[Path, Path], common_dir) -> None:
-    """Before an append: where neither pin-history copy holds a byte, make the state-root copy, the one the second
-    write appends to, exist empty; where the two agree only by one final line the shorter lacks, a line a segment's
-    record carries, append that line to the shorter. Any other pair is left as it is, for the reader to judge."""
-    try:
-        held = [_held(path) for path in copies]
-    except OSError:
-        return
-    if not any(held):
-        if held[1] is None:
-            _make_empty(copies[1])
-        return
+def _level(copies: tuple[Path, Path], common_dir, held: list[bytes | None]) -> None:
+    """Where the pin-history copies `copies`, holding `held`, agree only by one final line the shorter lacks, a line
+    the current segment's record carries, as the reader accepts it, append that line to the shorter. Any other pair is
+    left as it is, for the reader to judge."""
     first, second = held
     if first is None or second is None or first == second:
         return
-    if not histories_agree(first, second, _carried_by_any(common_dir)):
+    if not histories_agree(first, second, carried_hashes(common_dir)):
         return
     shorter = 0 if len(first) < len(second) else 1
     extra = held[1 - shorter][len(held[shorter]) :]
@@ -548,13 +538,40 @@ def _ready_for_append(copies: tuple[Path, Path], common_dir) -> None:
     record_io.append(copies[shorter], entry)
 
 
+def _ready_for_append(copies: tuple[Path, Path], common_dir) -> None:
+    """Before an append: where neither pin-history copy holds a byte, make the state-root copy, the one the second
+    write appends to, exist empty; else bring a pair one carried line apart level (_level)."""
+    try:
+        held = [_held(path) for path in copies]
+    except OSError:
+        return
+    if not any(held):
+        if held[1] is None:
+            _make_empty(copies[1])
+        return
+    _level(copies, common_dir, held)
+
+
+def level_histories(common_dir) -> None:
+    """Bring a pin-history pair an earlier append left one line apart level, where the current segment's record
+    carries that line: a launch that opens a new segment runs this before it writes there, while the segment whose
+    record carries the line is still the current one. It makes no copy and changes no other pair."""
+    copies = _history_copies(common_dir)
+    try:
+        held = [_held(path) for path in copies]
+    except OSError:
+        return
+    _level(copies, common_dir, held)
+
+
 def append_history(common_dir, entry: dict) -> str:
     """Append `entry` to both pin-history copies, the common dir's first, then the state root's; its hash.
 
     Each copy lies in the folder of its pin copy, which `write_pin` makes: no entry is appended before the pin.
     Before the first entry of a pair the state-root copy is made to exist empty, and a pair an earlier append left
-    one carried line apart is brought level first, so a stop after any entry's write leaves copies that agree."""
-    copies = (record_path("pin-history-copy", common_dir), record_path("pin-history", common_dir))
+    one line apart, by a line the current segment's record carries, is brought level first, so a stop after any
+    entry's write leaves copies that agree."""
+    copies = _history_copies(common_dir)
     _ready_for_append(copies, common_dir)
     for path in copies:
         record_io.append(path, entry)
@@ -695,10 +712,22 @@ def personal_skills_folder() -> Path | None:
         return None
 
 
+def _searchable(folder: Path) -> bool:
+    """Whether `folder` is a folder this account can search, the only kind Claude Code on this account loads a skill
+    from: a file, a dangling link, nothing at all, a folder with no search permission and one below a folder it
+    cannot search are not, and preflight's skill check finds no skill in any of them either."""
+    try:
+        return stat.S_ISDIR(os.stat(folder).st_mode) and os.access(folder, os.X_OK)
+    except (OSError, ValueError):
+        return False
+
+
 def _personal_inputs() -> dict:
     """The same-named folder in the personal skills folder of each UCG and TEA skill the manifest pins, by its input
-    name; each recorded as absent where there is no personal skills folder."""
+    name; each recorded as absent where there is no personal skills folder this account can search."""
     folder = personal_skills_folder()
+    if folder is not None and not _searchable(folder):
+        folder = None
     inputs = {}
     for skill in (*UCG_SKILLS, *TEA_SKILLS):
         name = f"{PERSONAL_SKILLS_INPUT}/{skill}"

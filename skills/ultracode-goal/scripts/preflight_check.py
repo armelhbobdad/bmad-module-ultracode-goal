@@ -768,7 +768,10 @@ def _skill_roots(project_root: Path) -> tuple[Path, ...]:
     # personal folder. $CLAUDE_CONFIG_DIR is taken as given, the way Claude
     # Code takes it: no ~ expansion, which would also raise on a ~user this
     # machine does not have. With no resolvable home directory, the project
-    # root is the only place.
+    # root is the only place. A personal folder this account cannot search (a
+    # file, a dangling link, a folder with no search permission) holds no
+    # skill _skill_file_present finds, and the manifest records each personal
+    # copy there as absent.
     personal = pin_common.personal_skills_folder()
     if personal is not None:
         roots.append(personal)
@@ -2797,7 +2800,8 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     as the source of the start path and the run values. Its step 3 keeps what the current segment's record holds,
     the one the hooks were last armed from; its changes and its step-log listing are told against the last completed
     launch (pin_common.last_launch_segment), never against a segment a cut or refused launch left half-made, and a
-    first launch tells no change."""
+    first launch tells no change. A pin-history pair an earlier append left one line apart is brought level before
+    the new segment's record, while the segment whose record carries that line is current."""
     settings = launch_steps.read_settings(project_root)
     previous = pin_common.current_segment(common_dir)
     if previous is not None:
@@ -2810,6 +2814,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     last = {} if launched is None else launch_steps.recorded_fields(common_dir, launched, nulls=True)
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
     launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
+    pin_common.level_histories(common_dir)
     segment = new_segment_id(previous)
     launch_steps.write_segment_record(common_dir, segment, _segment_fields(project_root, found, options.workflow_values))
     rows = _plan_rows(project_root, options.impl_artifacts, options.epic)
