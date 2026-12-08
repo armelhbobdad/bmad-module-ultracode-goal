@@ -34,7 +34,10 @@ input it takes, never stdin.
   `rearm.py` as the way back in an installed project.
 - `test_stdin_free_call_lines`: the calls the health check, `ucg-formalize`,
   preflight's id layer and the headless blocked emits prescribe name a file
-  written first, as written here.
+  written first, as written here, and no call of those files, as written with
+  its placeholders, reads stdin through a `-` or `--stdin` argument or a
+  redirection. Its seeded cases add one call of each shape to a file and see
+  the check report it.
 
 The launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`, with `--workflow-values` holding the implementation-artifacts
@@ -179,10 +182,15 @@ def _filled(call: str, values: dict[str, str]) -> str:
     return re.sub(r"(?<=\s)([A-Za-z][\w-]*)(?:\|[A-Za-z][\w-]*)+", r"\1", text)
 
 
+# A placeholder as the prose writes one, `<start path>` or `<run folder>`: angle brackets around text, never a redirection.
+_PLACEHOLDER = re.compile(r"<[^<>\s][^<>\n]*>")
+
+
 def _reads_stdin(call: str) -> bool:
-    """Whether the call takes input on stdin: a `-` argument or `--stdin`, with no redirection that feeds it."""
+    """Whether the call takes input on stdin: a `-` argument or `--stdin`, with no redirection that feeds it. The
+    call may be filled or as the prose writes it: each placeholder is read as one word, not as a redirection."""
     try:
-        words = shlex.split(call.replace("\\\n", " "))
+        words = shlex.split(_PLACEHOLDER.sub("placeholder", call).replace("\\\n", " "))
     except ValueError:
         return False
     return ("-" in words or "--stdin" in words) and not any(word.startswith("<") for word in words)
@@ -357,9 +365,40 @@ _CALL_LINES = {
 }
 
 
-@pytest.mark.parametrize("name", sorted(_CALL_LINES))
+def _stdin_calls(text: str) -> list[str]:
+    """The kernel calls of `text`, as written, that read stdin: a `-` or `--stdin` argument, or a redirection."""
+    return [call for call in _calls(text) if _reads_stdin(call) or re.search(r"\s<\s", call)]
+
+
+# Each seeded case: the file it adds a call to, and that call, as the prose would write it.
+_STDIN_SEEDS = {
+    "seeded-a-fingerprint-call-reading-stdin": (
+        "skills/ultracode-goal/references/health-check.md",
+        "<start path> -I -S -B {skill-root}/scripts/health_check_fp.py fingerprint --severity bug --stage gate --stdin",
+    ),
+    "seeded-a-scan-read-from-a-dash": (
+        "skills/ucg-formalize/SKILL.md",
+        "<start path> -I -S -B {ucg-root}/scripts/red_ids.py --scan - --impl-artifacts {workflow.implementation_artifacts}",
+    ),
+    "seeded-a-blocker-list-read-from-a-dash": (
+        "skills/ultracode-goal/references/finalize.md",
+        "<start path> -I -S -B {skill-root}/scripts/headless_envelope.py blocked --decision-log <path> --blockers -",
+    ),
+    "seeded-a-scan-fed-by-a-redirection": (
+        "skills/ultracode-goal/references/preflight.md",
+        '<start path> -I -S -B {skill-root}/scripts/red_ids.py --scan - < "<run folder>/scan.json"',
+    ),
+}
+
+
+@pytest.mark.parametrize("name", [*sorted(_CALL_LINES), *_STDIN_SEEDS])
 def test_stdin_free_call_lines(name):
+    if name in _STDIN_SEEDS:
+        path, call = _STDIN_SEEDS[name]
+        text = (_REPO / path).read_text(encoding="utf-8") + f"\n`{call}`\n"
+        assert _stdin_calls(text) == [call], name
+        return
     text = (_REPO / name).read_text(encoding="utf-8")
     missing = [line for line in _CALL_LINES[name] if line not in text]
     assert missing == []
-    assert not [call for call in _calls(text) if _reads_stdin(call) or re.search(r"\s<\s", call)]
+    assert _stdin_calls(text) == []
