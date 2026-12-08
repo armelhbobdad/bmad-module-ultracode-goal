@@ -471,7 +471,9 @@ def test_preflight_step4_reads_the_post_scan_verdict():
 def test_ucg_formalize_maps_the_rerun_verdict_and_rejects_an_unanswered_candidate():
     text = UCG_FORMALIZE.read_text(encoding="utf-8")
     step3 = _section(text, "## 3. Judgment subagent")
-    assert "--scan -" in step3
+    # The scan object goes through a file the calls name, never stdin, which the guard refuses on a pinned repository.
+    assert '--scan "<run folder>/formalize-scan-<n>.json"' in step3
+    assert "--scan -" not in text and "--blockers -" not in text
     # The degraded inline read still runs the id layer and the re-run.
     assert "Then run the id layer and the kernel re-run above on it" in step3
     mapping = _section(text, "## 4. Verdict mapping")
@@ -483,7 +485,8 @@ def test_ucg_formalize_maps_the_rerun_verdict_and_rejects_an_unanswered_candidat
     # left it is not the remediate row (that one needs verdict remediable).
     assert "no scan entry answered, whatever the budget | reject | `status=blocked` |" in mapping
     assert "| re-run kernel verdict unreadable, absent, or none of" in mapping
-    assert "re-run the kernel with the same scan object (`--scan -`; the judgment pass is not spawned again)" in mapping
+    assert ("re-run the kernel with the same scan object's file (`--scan \"<run folder>/formalize-scan-<n>.json\"`; "
+            "the judgment pass is not spawned again)") in mapping
     assert "then judgment candidates no scan entry answered" in mapping
     assert "with a judgment candidate no scan entry answered" in mapping
     # The old row that rejected an Epic whose every candidate was cleared is gone.

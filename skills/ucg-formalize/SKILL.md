@@ -270,12 +270,16 @@ one-line evidence fields:
  "advisories_checked": [{"sig": "<the recalled record's id, copied as given>", "status": "recurred|not-observed|unknown"}]}
 ```
 
-**Mint ids before mapping, and apply the operator's closes.** Hand the returned scan
-object (the degraded inline read below yields the same object) to the same id layer the
-spine runs (`{ucg-root}/references/preflight.md`, step 3), in report-only mode:
+**Mint ids before mapping, and apply the operator's closes.** Write the returned scan
+object (the degraded inline read below yields the same object) with the Write tool to
+`<run folder>/formalize-scan-<n>.json`, `<run folder>` and `<n>` chosen as for a
+decision-log slice (Conventions), so the name is new. Then hand that file to the same id
+layer the spine runs (`{ucg-root}/references/preflight.md`, step 3), in report-only mode.
+Every call below names the file and none reads stdin: on a repository a segment launch
+pinned, the guard refuses a kernel call fed on stdin.
 
 ```
-<start path> -I -S -B {ucg-root}/scripts/red_ids.py --scan - --impl-artifacts {workflow.implementation_artifacts} --dry-run
+<start path> -I -S -B {ucg-root}/scripts/red_ids.py --scan "<run folder>/formalize-scan-<n>.json" --impl-artifacts {workflow.implementation_artifacts} --dry-run
 ```
 
 It mints each red's stable id and drops every red whose id an operator already closed in
@@ -294,11 +298,11 @@ re-run below read `ready`. A purely cosmetic gap belongs in `concerns`, never re
 
 **Then re-run the kernel on the answered scan.** Step 1's verdict counts every judgment
 candidate as still owed, so it reads `blocked` whenever the kernel flagged one. Pass the
-same scan object to the kernel with the step-1 arguments plus `--scan -` (the object on
-stdin), as the spine does (`{ucg-root}/references/preflight.md`, step 3):
+same scan object's file to the kernel with the step-1 arguments plus `--scan` and that
+file, as the spine does (`{ucg-root}/references/preflight.md`, step 3):
 
 ```
-<start path> -I -S -B {ucg-root}/scripts/formalize_check.py <the step-1 arguments> --scan -
+<start path> -I -S -B {ucg-root}/scripts/formalize_check.py <the step-1 arguments> --scan "<run folder>/formalize-scan-<n>.json"
 ```
 
 A candidate is judged (`judged_candidates`) when an entry carries its `id` in
@@ -324,7 +328,7 @@ emit value.
 | Condition | Route | Headless status |
 |-----------|-------|-----------------|
 | re-run kernel `verdict == ready` (`mechanical_budget == 0`, every judgment candidate answered) AND no reds | accept | `status=complete` |
-| `mechanical_budget > 0`, all gaps remediable, no reds (verdict remediable) | remediate-then-re-run (step 2), re-run the kernel with the same scan object (`--scan -`; the judgment pass is not spawned again), then re-map | (loops; never emits `remediable`) |
+| `mechanical_budget > 0`, all gaps remediable, no reds (verdict remediable) | remediate-then-re-run (step 2), re-run the kernel with the same scan object's file (`--scan "<run folder>/formalize-scan-<n>.json"`; the judgment pass is not spawned again), then re-map | (loops; never emits `remediable`) |
 | any red OR any non-remediable mechanical gap OR any artifact the kernel could not read | reject | `status=blocked` |
 | re-run kernel `verdict == blocked` with a judgment candidate no scan entry answered, whatever the budget | reject | `status=blocked` |
 | re-run kernel verdict unreadable, absent, or none of `ready`, `remediable`, `blocked` | reject | `status=blocked` |
@@ -380,7 +384,7 @@ through its command line, which prints the same bytes as the call:
 | Path | Entry point | Command |
 |------|-------------|---------|
 | accept (`status=complete`) | `build_complete_envelope` | `<start path> -I -S -B {ucg-root}/scripts/headless_envelope.py complete --decision-log <decision-log path>`, with `--report` / `--deferred-work` when those artifacts exist |
-| reject (`status=blocked`) | `build_headless_envelope` | `<start path> -I -S -B {ucg-root}/scripts/headless_envelope.py blocked --decision-log <decision-log path> --blockers -`, the step-4 ordered blocker list as JSON on stdin |
+| reject (`status=blocked`) | `build_headless_envelope` | `<start path> -I -S -B {ucg-root}/scripts/headless_envelope.py blocked --decision-log <decision-log path> --blockers "<run folder>/formalize-blockers-<n>.json"`, the step-4 ordered blocker list as JSON in that file, written first with the Write tool and named as a scan file is |
 
 `build_headless_envelope` reads like the general adapter and is not: it is the **blocked**
 one, which is why it is also exported as `build_blocked_envelope`, the name to read for.

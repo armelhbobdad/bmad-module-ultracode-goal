@@ -660,6 +660,40 @@
       },
       "outside": "3cf236ede8265e81e544b3febde8a8793148d84c004be25ac7f5b7ac30ae4dcb",
       "words": "the stage prose runs each kernel script in the kernel start form, `<start path> -I -S -B`, so the pinned call follows it, and the arguments start after its six words"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_health_check_fp.py",
+      "done": [
+        "changed",
+        "extended"
+      ],
+      "test_functions": {
+        "test_every_call_passes_the_new_arguments": "9dc4e352c74209013727fed3f42d290a0bf20ef3c1cb4f62726318f530456fd8",
+        "test_the_flag_mode_says_it_skips_the_heading_check_and_prints_no_title": "bc704dab0069ad6fae0ccb59b40c33d20b15dfa53505b463c46374caef65d2f9"
+      },
+      "outside": "dc8890860ee302ead1445d9de1e1a0e7126a8b4f167bfc39a4a03597e7cc8426",
+      "words": "the fingerprint call names its names file with --names-file, which a kernel call on a pinned repository can take, and the help and docstring name both readers; a test function for --names-file"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_formalize_scan_answers.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_ucg_formalize_maps_the_rerun_verdict_and_rejects_an_unanswered_candidate": "8615ac0cb100290ed96a588aab19ddf96c2b1186d053f39a1ce388a5ca0178ce"
+      },
+      "words": "ucg-formalize hands the scan object to its calls as a file the session writes first, never on stdin"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_every_sentence_on_a_hook_rejection_is_one_reviewed_against_the_bound": "1ea16aff54851fb144b907e1d210b07a097ea9279f0bbc48498d7c76c11719a8"
+      },
+      "outside": "28c45c3b8b1e2837dfe5b40677868cb5b6a3464af7a4acc962f0d09a8b2d66d4",
+      "words": "the reviewed sentence on the headless status ends before the new one that writes the blocker list to a file, so its entry holds its new hash"
     }
   ]
 }

@@ -2734,10 +2734,11 @@ _HOOK_REJECTION_SENTENCES = {
         ("A story whose escalation is still open (`escalation-<story_id>.json` on ", "e3f7c53b9b93"),
         ("On a `blocked` run (a story escalated, so the Epic never advanced or the", "b59ae034f8db"),
         ("This hook fires **only on a `blocked` run** (a story escalated, so the E", "168e3ecabf77"),
-        # Reviewed: the sentence runs into the adapter's two command lines, now
-        # in the kernel start form; the shape each status takes is unchanged,
-        # and it answers no hook and commits nothing.
-        ("`status` is `complete` when the Epic-level gate advanced and its evidenc", "4947cf64d8f5"),
+        # Reviewed: the sentence ends before the one that has the blocker list
+        # written to a file the blocked call names, so it no longer runs into
+        # the adapter's two command lines; the shape each status takes is
+        # unchanged, and it answers no hook and commits nothing.
+        ("`status` is `complete` when the Epic-level gate advanced and its evidenc", "db457b090bc0"),
     ),
     "gate.md": (
         ("**A red backfill sweep ends the cycle at a re-loop.** A red in step 2's ", "2413be2b7f02"),
