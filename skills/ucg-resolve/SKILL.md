@@ -68,7 +68,11 @@ scripts hold the stop.
   in every kernel call exactly as preflight prints the quoted form (`start_path_quoted`):
   bare when `shlex.quote` leaves it bare, else in single quotes. When that command is
   absent or in 8.0.0's form (`uv run` and the script, after any `KEY='value'` words), use
-  the first-launch form, `uv run {ucg-root}/scripts/<name>.py`.
+  the first-launch form, `uv run {ucg-root}/scripts/<name>.py`. Where a script refuses the
+  first-launch form because a launch pinned the repository, take the start path from the
+  command its refusal prints and use the kernel start form; UCG's hooks are then not
+  armed, and `uv run --no-config {ucg-root}/scripts/rearm.py`, typed by the operator in a
+  terminal outside the session, puts them back.
 
 ## On Activation
 

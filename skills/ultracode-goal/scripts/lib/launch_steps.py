@@ -87,7 +87,7 @@ form, the common dir as the one argument each hook command passes
     '<start path>' -I -S -B '<skill-root>/scripts/hooks/<name>.py' '<common dir>'
 
 each path in single quotes, a single quote inside one written ``'"'"'``, with
-no environment assignment, so the hooks read their values from the segment
+no environment assignment, so the guard reads its values from the segment
 record: the guard in a group of its own on the all-tools matcher ``*`` with
 ``"onFailure": "block"``, the Stop hook in a group of its own with no
 ``onFailure``, which Claude Code ignores there. The skill root is the one this

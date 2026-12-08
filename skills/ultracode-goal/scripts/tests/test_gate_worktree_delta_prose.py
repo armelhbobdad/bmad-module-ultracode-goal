@@ -2707,7 +2707,9 @@ _HOOK_REJECTION_SENTENCES = {
         ("Before the next story's step 0, or before Stage 6 on that route, remove ", "bec9b3e00208"),
         ("Check every `.evidence-owed-<story_id>` of this Epic's stories this way,", "ca850de04101"),
         ("Evaluate it only after the story's Stage-5 verdict has landed, and after", "502e14ca0ed3"),
-        ("Exit 0 asserts the branch, both hooks with the all-tools matcher and the", "78e63e004d78"),
+        # Reviewed again: it now names the kernel start form a launch armed
+        # beside 8.0.0's hook commands; nothing of the evidence commit's bound.
+        ("Exit 0 asserts the branch, both hooks with the all-tools matcher and the", "a052ba0c8789"),
         # Reviewed (#196): the story's evidence folder stays untracked on a
         # tracked artifact tree, so the evidence commit's list of paths is
         # unchanged; it answers no hook and widens nothing.
@@ -2845,6 +2847,11 @@ _HOOK_REJECTION_SENTENCES = {
         # every call, and the way out is removing them by hand or installing
         # Git for Windows; nothing of a hook's rejection of the evidence commit.
         ("Where every tool call is refused, UCG's hook entries in the local settin", "edfe701bff11"),
+        # Reviewed: a kernel script that refuses the first-launch form on a
+        # pinned repository, its start path read from the command the refusal
+        # prints, and the hooks put back by rearm.py from outside the session;
+        # nothing of a hook's rejection of the evidence commit.
+        ("Where a script refuses the first-launch form because a launch pinned the", "8487d4bcc07f"),
     ),
     # Reviewed (#190): the symptom flowchart, which gained a node for a dev
     # server the gate stopped, and the last sentence of that new section, which
@@ -2922,6 +2929,9 @@ _HOOK_REJECTION_SENTENCES = {
         # Reviewed: the native Windows way out, as in SKILL.md; nothing of a
         # hook's rejection of the evidence commit.
         ("Where every tool call is refused, UCG's hook entries in the local settin", "edfe701bff11"),
+        # Reviewed: a kernel script's refusal on a pinned repository, as in
+        # SKILL.md; nothing of a hook's rejection of the evidence commit.
+        ("Where a script refuses the first-launch form because a launch pinned the", "e70cd009ee38"),
     ),
     # Reviewed: the table's stories row runs into the sentence before the table,
     # and the hunk paragraph's evidence commit into the sentence before its
@@ -2935,6 +2945,9 @@ _HOOK_REJECTION_SENTENCES = {
         # Reviewed: the native Windows way out, as in SKILL.md; nothing of a
         # hook's rejection of the evidence commit.
         ("Where every tool call is refused, UCG's hook entries in the local settin", "edfe701bff11"),
+        # Reviewed: a kernel script's refusal on a pinned repository, as in
+        # SKILL.md; nothing of a hook's rejection of the evidence commit.
+        ("Where a script refuses the first-launch form because a launch pinned the", "a62f859af87a"),
     ),
     "backfill fragment": (
         ("A repo commit hook that rejects the advance route's evidence commit is a", "a26bde51243e"),

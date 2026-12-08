@@ -694,6 +694,14 @@
       },
       "outside": "28c45c3b8b1e2837dfe5b40677868cb5b6a3464af7a4acc962f0d09a8b2d66d4",
       "words": "the reviewed sentence on the headless status ends before the new one that writes the blocker list to a file, so its entry holds its new hash"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "7a6214efa9b6f4f447ca3263f2ecbab6fd1d0e4c49f51572837b72f159a9c69b",
+      "words": "the reviewed list of sentences on a hook rejection gains the start-path rule's sentence on a script that refuses the first-launch form on a pinned repository, in SKILL.md and the ucg-resolve and ucg-status skills, and holds the new hash of the re-assertion sweep's sentence, which now names the kernel start form a launch armed"
     }
   ]
 }

@@ -27,7 +27,10 @@ seeded cases, each a copy of a stage file or of `customize.toml` with one
 violation, written to the test's temporary folder, are reported: the claim
 pass naming the Grep tool alone, a friction search whose fallback has no
 extended-regex mode, a second paragraph holding the claim pass's words with
-the Grep tool alone, and one case for each other clause. Stdlib + pytest only.
+the Grep tool alone, the health check's old ban put back in other words than
+its own (the Grep tool used instead of `grep`, a shell grep never to be run,
+`grep` off the allowlist, the allowlist holding no grep), and one case for
+each other clause. Stdlib + pytest only.
 """
 
 import re
@@ -54,6 +57,21 @@ _PLACES = {
 # The sentence the health check no longer holds, and each of its two halves.
 _BAN = "Use the Grep tool, not a shell grep: it reads a log too large to Read, and a shell grep is outside the headless allowlist."
 _BAN_WORDS = ("not a shell grep", "a shell grep is outside the headless allowlist")
+# The same two halves in other words: the Grep tool said to be used rather than a shell grep, or a shell grep said not
+# to be run; and a shell grep said to be off the allowlist, or the allowlist said to hold none.
+_SHELL_GREP = r"(?:shell grep|`(?:grep|rg)\b[^`]*`|\b(?:grep|rg)\b(?! tool))"
+_BAN_FORMS = (
+    re.compile(
+        r"\bGrep tool\b[^.]{0,80}?\b(?:not|rather than|instead of|never|over|in place of)\s+(?:an?\s+|the\s+)?"
+        + _SHELL_GREP
+    ),
+    re.compile(r"\b(?:[Nn]ever|[Dd]o not|[Dd]on't|[Aa]void)\s+(?:using\s+|use\s+|run(?:ning)?\s+)?(?:an?\s+|the\s+)?" + _SHELL_GREP),
+    re.compile(
+        _SHELL_GREP + r"[^.]{0,40}?(?:\b(?:outside|not (?:on|in)|off|missing from|absent from|left out of)\b[^.]{0,30}?"
+        r"\ballow ?list|\bnot allow ?listed\b)"
+    ),
+    re.compile(r"\ballow ?list\b[^.]{0,40}?\b(?:holds|has|lists|includes|allows)\s+no\s+(?:an?\s+)?" + _SHELL_GREP),
+)
 
 _ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
 
@@ -96,7 +114,12 @@ def _search_problems(text: str, anchor: str, form: str) -> list[str]:
 
 
 def _ban_problems(text: str) -> list[str]:
-    return [f"the health check still says {words!r}" for words in _BAN_WORDS if words in " ".join(text.split())]
+    flat = " ".join(text.split())
+    problems = [f"the health check still says {words!r}" for words in _BAN_WORDS if words in flat]
+    for sentence in re.split(r"(?<=[.!?:])\s+", flat):
+        if any(form.search(sentence) for form in _BAN_FORMS):
+            problems.append(f"the health check bans a shell grep in other words: {sentence[:200]!r}")
+    return problems
 
 
 def _allowlist_problems(text: str) -> list[str]:
@@ -185,6 +208,30 @@ _SEEDS = {
         lambda tmp: _stage_copy(
             tmp, "health-check.md", "## 3. Fingerprint",
             "Note that a shell grep is outside the headless allowlist.\n\n## 3. Fingerprint",
+        ),
+    ),
+    "seeded-the-grep-tool-said-to-be-used-instead-of-grep": (
+        "health-check-ban",
+        lambda tmp: _stage_copy(
+            tmp, "health-check.md", "## 3. Fingerprint", "Search with the Grep tool instead of `grep`.\n\n## 3. Fingerprint"
+        ),
+    ),
+    "seeded-a-shell-grep-said-never-to-be-run": (
+        "health-check-ban",
+        lambda tmp: _stage_copy(
+            tmp, "health-check.md", "## 3. Fingerprint", "Never run a shell grep on the log.\n\n## 3. Fingerprint"
+        ),
+    ),
+    "seeded-grep-said-to-be-off-the-allowlist-in-other-words": (
+        "health-check-ban",
+        lambda tmp: _stage_copy(
+            tmp, "health-check.md", "## 3. Fingerprint", "`grep` is not on the headless allowlist.\n\n## 3. Fingerprint"
+        ),
+    ),
+    "seeded-the-allowlist-said-to-hold-no-grep": (
+        "health-check-ban",
+        lambda tmp: _stage_copy(
+            tmp, "health-check.md", "## 3. Fingerprint", "The headless allowlist holds no grep.\n\n## 3. Fingerprint"
         ),
     ),
     "seeded-an-allowlist-with-a-grep-entry": ("allowlist", lambda tmp: _allowlist_copy(tmp, "grep -n")),

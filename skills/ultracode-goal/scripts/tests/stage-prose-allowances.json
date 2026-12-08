@@ -5,6 +5,8 @@
     { "phase": "builder", "bytes": 140, "fragment": "search-without-a-grep-tool.yaml" },
     { "phase": "builder", "bytes": 390, "fragment": "claim-pass-edits-retested.yaml" },
     { "phase": "gate", "bytes": 2138, "fragment": "stage-prose-kernel-form.yaml" },
-    { "phase": "gate", "bytes": 112, "fragment": "search-without-a-grep-tool.yaml" }
+    { "phase": "gate", "bytes": 112, "fragment": "search-without-a-grep-tool.yaml" },
+    { "phase": "builder", "bytes": 525, "fragment": "stage-prose-kernel-form.yaml" },
+    { "phase": "gate", "bytes": 473, "fragment": "stage-prose-kernel-form.yaml" }
   ]
 }
