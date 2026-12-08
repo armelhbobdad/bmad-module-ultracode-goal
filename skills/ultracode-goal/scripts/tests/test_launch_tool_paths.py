@@ -20,11 +20,24 @@ where its step runs at all.
   no key of its own stands in the report and no state root is made. Its
   seeded case shows that check reporting a report that carries the key and a
   state root that was made.
+- A later launch, one that opens a new segment or a pin break, keeps each
+  path the record holds while it still exists, from the latest entry that
+  holds it (a null value held by none): the interpreter, which the chooser
+  keeps while it runs inside the range, and the `git` and `gh` paths, even
+  where PATH gives another first. It looks on PATH for a tool whose recorded
+  path is gone, a link to nothing among them, or that was recorded as absent.
+  It prints, under `changes`, each change of the interpreter's start path,
+  real path or version, and of a `git` or `gh` path or real path, with the old
+  and the new value; a first launch prints none. On an interpreter whose start
+  path and real path stay, a changed version is printed alone.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`; `git` is the one the shared helper `tests/ucg_git.py` finds,
 reached through a link, and `gh` a stand-in shell script, reached through a
-link too. Every name a stand-in uses is invented.
+link too. A later launch's interpreter is the one the tests run on, reached
+through a link, or a stand-in shell script that answers the chooser's probe,
+which a stand-in `uv` names; a launch is made due by a step-log entry written
+as the operator's surface writes one. Every name a stand-in uses is invented.
 
 Stdlib + pytest only.
 """
@@ -33,6 +46,7 @@ from __future__ import annotations
 
 import json
 import os
+import platform
 import sys
 import types
 from pathlib import Path
@@ -40,6 +54,10 @@ from pathlib import Path
 import pytest
 
 _SCRIPTS = Path(__file__).resolve().parents[1]
+# An invented story key, for a pin-break ruling.
+_STORY = "61-1-sample-story"
+# What a stand-in gh prints.
+_GH = "printf 'gh version 0.0.0 (sample)\\n'\n"
 
 
 def _records():
@@ -166,3 +184,297 @@ def test_launch_step_runs_at_a_first_launch_only(where, launch_repository, tmp_p
 
     assert done.returncode == 0, done.stderr
     assert _launch_step_ran(done, fixture.state_base) == []
+
+
+# ---------------------------------------------------------------------------
+# A later launch: what it keeps, and the changes it prints
+# ---------------------------------------------------------------------------
+
+# The step-log entries that make a later launch due: a boundary declaration opens a new segment, a pin-break ruling
+# keeps the segment.
+_BOUNDARY = "boundary-declaration"
+_PIN_BREAK = "pin-break-ruling"
+# The keys of the interpreter and of the git and gh paths, as the launch prints and records them.
+_STEP_KEYS = ("start_path", "real_path", "version", "git", "git_real_path", "gh", "gh_real_path", "git_exec_path")
+# What a stand-in interpreter answers beside its version: a prefix that is its base prefix.
+_PREFIXES = '"prefix": "/opt/sample-python", "base_prefix": "/opt/sample-python"'
+
+
+def _declare(fixture, kind: str, **fields) -> None:
+    """Append a step-log entry of `kind` to the fixture repository's step log, as the operator's surface writes one."""
+    records = _records()
+    from lib import record_io
+
+    log = records.record_path("step-log", records.find_common_dir(fixture.repo))
+    log.parent.mkdir(parents=True, exist_ok=True)
+    record_io.append(log, {"schema": 1, "entry": kind, "written_at": record_io.utc_time(), **fields})
+
+
+def _recorded(fixture) -> dict:
+    """The interpreter's fields and the git and gh paths in the current segment's record, each from the latest entry
+    that holds its key."""
+    records = _records()
+    from lib import pin_common, record_io
+
+    common = records.find_common_dir(fixture.repo)
+    path = records.record_path("segment-record", common, segment_id=pin_common.current_segment(common), name="segment")
+    found = {}
+    for entry in record_io.read_lines(path, schema=1):
+        found.update({key: entry[key] for key in _STEP_KEYS if key in entry})
+    return found
+
+
+def _change(field: str, old, new) -> dict:
+    """One change as a later launch prints it."""
+    return {"field": field, "old": old, "new": new}
+
+
+class _Host:
+    """The shared launch fixture with what a case arranges beside it: two stand-in gh scripts, a folder that can go
+    ahead of the fixture's PATH and one that can go behind it, and the launches it runs there."""
+
+    def __init__(self, fixture, tmp_path: Path):
+        self.fixture = fixture
+        self.tmp = tmp_path
+        self.real_git = _git_helper().git_path()
+        self.gh_sample = _script(tmp_path / "gh-install" / "gh-sample", _GH)
+        self.gh_other = _script(tmp_path / "gh-install" / "gh-other", _GH)
+        self.ahead = tmp_path / "ahead-on-path"
+        self.behind = tmp_path / "behind-on-path"
+        self.ahead.mkdir()
+        self.behind.mkdir()
+        self.segment = None
+
+    def link(self, path: Path, target) -> Path:
+        """`path` made a link to `target`, in place of whatever stood there."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if os.path.lexists(path):
+            path.unlink()
+        os.symlink(target, path)
+        return path
+
+    def gh_on_path(self) -> Path:
+        """The fixture's first PATH folder holding `gh`, a link to the sample stand-in."""
+        return self.link(self.fixture.bin / "gh", self.gh_sample)
+
+    def stand_in_uv(self, answer: Path) -> None:
+        """A stand-in uv in the folder ahead on PATH, answering every search with `answer`."""
+        _script(self.ahead / "uv", f"printf '%s\\n' '{answer}'\n")
+
+    def launch(self, due: str | None = None, *, ahead: bool = False, behind: bool = False) -> dict:
+        """A launch, made due by a step-log entry of the kind `due` on the segment the last launch printed (none for
+        the first), with the folder ahead and the one behind on PATH as asked; what it printed under its key."""
+        if due is not None:
+            fields = {"segment": self.segment}
+            if due == _PIN_BREAK:
+                fields["story"] = _STORY
+            _declare(self.fixture, due, **fields)
+        folders = self.fixture.env["PATH"].split(os.pathsep)
+        if ahead:
+            folders.insert(0, str(self.ahead))
+        if behind:
+            folders.append(str(self.behind))
+        launch = _launch(self.fixture.run(env=dict(self.fixture.env, PATH=os.pathsep.join(folders))))
+        self.segment = launch["segment"]
+        return launch
+
+
+# Each case arranges its launches and returns the last one's printed key, with the interpreter, the git and gh paths
+# and the changes it must print.
+
+
+def _first_launch(host):
+    host.gh_on_path()
+    first = host.launch()
+    return first, first["interpreter"], first["tool_paths"], []
+
+
+def _kept_while_each_exists(due):
+    def case(host):
+        host.gh_on_path()
+        first = host.launch()
+        # Another interpreter, git and gh, each first where the launch looks: every recorded one still exists.
+        other = host.link(host.tmp / "other-python" / host.fixture.minor, host.fixture.interpreter)
+        host.stand_in_uv(other)
+        host.link(host.ahead / "git", host.real_git)
+        host.link(host.ahead / "gh", host.gh_other)
+        later = host.launch(due, ahead=True)
+        return later, first["interpreter"], first["tool_paths"], []
+
+    return case
+
+
+def _interpreter_start_path_gone(host):
+    host.gh_on_path()
+    first = host.launch()
+    (host.fixture.python / host.fixture.minor).unlink()
+    other = host.link(host.tmp / "other-python" / host.fixture.minor, host.fixture.interpreter)
+    host.stand_in_uv(other)
+    later = host.launch(_BOUNDARY, ahead=True)
+    old = first["interpreter"]
+    return later, {**old, "start_path": str(other)}, first["tool_paths"], [_change("start_path", old["start_path"], str(other))]
+
+
+def _interpreter_real_path_changed(host):
+    host.gh_on_path()
+    first = host.launch()
+    # The start path stays and now leads to another file, which answers the same version.
+    answer = '{"version": "%s", %s}' % (platform.python_version(), _PREFIXES)
+    sample = os.path.realpath(_script(host.tmp / "python-install" / "python-sample", f"printf '%s\\n' '{answer}'\n"))
+    host.link(host.fixture.python / host.fixture.minor, sample)
+    later = host.launch(_BOUNDARY)
+    old = first["interpreter"]
+    return later, {**old, "real_path": sample}, first["tool_paths"], [_change("real_path", old["real_path"], sample)]
+
+
+def _git_path_gone(host):
+    host.gh_on_path()
+    first = host.launch()
+    (host.fixture.bin / "git").unlink()
+    moved = str(host.link(host.ahead / "git", host.real_git))
+    later = host.launch(_BOUNDARY, ahead=True)
+    old = first["tool_paths"]
+    return later, first["interpreter"], {**old, "git": moved}, [_change("git", old["git"], moved)]
+
+
+def _git_real_path_changed(host):
+    host.gh_on_path()
+    first = host.launch()
+    sample = os.path.realpath(_script(host.tmp / "git-install" / "git-sample", f"exec '{host.real_git}' \"$@\"\n"))
+    host.link(host.fixture.bin / "git", sample)
+    later = host.launch(_BOUNDARY)
+    old = first["tool_paths"]
+    return later, first["interpreter"], {**old, "git_real_path": sample}, [_change("git_real_path", old["git_real_path"], sample)]
+
+
+def _gh_path_gone(due):
+    def case(host):
+        host.gh_on_path()
+        first = host.launch()
+        (host.fixture.bin / "gh").unlink()
+        moved = str(host.link(host.ahead / "gh", host.gh_sample))
+        later = host.launch(due, ahead=True)
+        old = first["tool_paths"]
+        return later, first["interpreter"], {**old, "gh": moved}, [_change("gh", old["gh"], moved)]
+
+    return case
+
+
+def _gh_path_a_link_to_nothing(host):
+    host.gh_on_path()
+    first = host.launch()
+    # The recorded gh is a link whose file is gone; another gh stands further on PATH.
+    host.gh_sample.unlink()
+    found = str(host.link(host.behind / "gh", host.gh_other))
+    real = os.path.realpath(host.gh_other)
+    later = host.launch(_BOUNDARY, behind=True)
+    old = first["tool_paths"]
+    changes = [_change("gh", old["gh"], found), _change("gh_real_path", old["gh_real_path"], real)]
+    return later, first["interpreter"], {**old, "gh": found, "gh_real_path": real}, changes
+
+
+def _gh_real_path_changed(host):
+    host.gh_on_path()
+    first = host.launch()
+    host.link(host.fixture.bin / "gh", host.gh_other)
+    real = os.path.realpath(host.gh_other)
+    later = host.launch(_BOUNDARY)
+    old = first["tool_paths"]
+    return later, first["interpreter"], {**old, "gh_real_path": real}, [_change("gh_real_path", old["gh_real_path"], real)]
+
+
+def _gh_gone_from_path(host):
+    host.gh_on_path()
+    first = host.launch()
+    (host.fixture.bin / "gh").unlink()
+    later = host.launch(_BOUNDARY)
+    old = first["tool_paths"]
+    changes = [_change("gh", old["gh"], None), _change("gh_real_path", old["gh_real_path"], None)]
+    return later, first["interpreter"], {**old, "gh": None, "gh_real_path": None}, changes
+
+
+def _gh_found_where_it_was_absent(host):
+    first = host.launch()
+    found = str(host.gh_on_path())
+    real = os.path.realpath(host.gh_sample)
+    later = host.launch(_BOUNDARY)
+    changes = [_change("gh", None, found), _change("gh_real_path", None, real)]
+    return later, first["interpreter"], {**first["tool_paths"], "gh": found, "gh_real_path": real}, changes
+
+
+def _gh_kept_from_the_latest_entry(host):
+    host.gh_on_path()
+    host.launch()
+    (host.fixture.bin / "gh").unlink()
+    host.link(host.ahead / "gh", host.gh_other)
+    broke = host.launch(_PIN_BREAK, ahead=True)
+    # The first gh back, first on PATH: the path the pin break's entry, the latest, recorded still exists.
+    host.gh_on_path()
+    later = host.launch(_BOUNDARY)
+    return later, broke["interpreter"], broke["tool_paths"], []
+
+
+def _gh_kept_past_an_entry_holding_it_absent(host):
+    host.gh_on_path()
+    first = host.launch()
+    (host.fixture.bin / "gh").unlink()
+    broke = host.launch(_PIN_BREAK)
+    assert broke["tool_paths"]["gh"] is None
+    # The gh back: the latest entry that holds a gh path is the first launch's, the pin break's null holding none.
+    host.gh_on_path()
+    later = host.launch(_BOUNDARY)
+    return later, first["interpreter"], first["tool_paths"], []
+
+
+_CHANGE_CASES = {
+    "first-launch-prints-no-change": _first_launch,
+    "each-recorded-path-kept-while-it-exists": _kept_while_each_exists(_BOUNDARY),
+    "each-recorded-path-kept-at-a-pin-break": _kept_while_each_exists(_PIN_BREAK),
+    "interpreter-start-path-gone": _interpreter_start_path_gone,
+    "interpreter-real-path-changed": _interpreter_real_path_changed,
+    "git-path-gone": _git_path_gone,
+    "git-real-path-changed": _git_real_path_changed,
+    "gh-path-gone": _gh_path_gone(_BOUNDARY),
+    "gh-path-gone-at-a-pin-break": _gh_path_gone(_PIN_BREAK),
+    "gh-path-a-link-to-nothing": _gh_path_a_link_to_nothing,
+    "gh-real-path-changed": _gh_real_path_changed,
+    "gh-gone-from-path": _gh_gone_from_path,
+    "gh-found-where-it-was-absent": _gh_found_where_it_was_absent,
+    "gh-kept-from-the-latest-entry-that-holds-it": _gh_kept_from_the_latest_entry,
+    "gh-kept-past-a-later-entry-holding-it-absent": _gh_kept_past_an_entry_holding_it_absent,
+}
+
+
+@pytest.mark.parametrize("case", list(_CHANGE_CASES))
+def test_change_printed(case, launch_repository, tmp_path, monkeypatch):
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(launch_repository.state_base))
+    host = _Host(launch_repository, tmp_path)
+
+    launch, interpreter, paths, changes = _CHANGE_CASES[case](host)
+
+    printed = {"interpreter": launch["interpreter"], "tool_paths": launch["tool_paths"], "changes": launch.get("changes")}
+    assert printed == {"interpreter": interpreter, "tool_paths": paths, "changes": changes}
+    # What it printed is what the current segment's record holds now.
+    assert _recorded(launch_repository) == {**launch["interpreter"], **launch["tool_paths"]}
+
+
+@pytest.mark.parametrize("due", [_BOUNDARY, _PIN_BREAK])
+def test_version_change_printed(due, launch_repository, tmp_path, monkeypatch):
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(launch_repository.state_base))
+    host = _Host(launch_repository, tmp_path)
+    # A stand-in interpreter named for its minor, which answers the version a file holds, and a uv that names it.
+    version = tmp_path / "sample-python-version"
+    version.write_text("3.11.9\n", encoding="utf-8")
+    answer = '{"version": "%s", ' + _PREFIXES + "}"
+    python = _script(tmp_path / "sample-python" / "python3.11", f"read -r version < '{version}'\nprintf '{answer}\\n' \"$version\"\n")
+    host.stand_in_uv(python)
+    first = host.launch(ahead=True)
+    recorded = {"start_path": str(python), "real_path": os.path.realpath(python), "version": "3.11.9"}
+    assert first["interpreter"] == recorded
+
+    # A patch update: the same start path and real path, another version.
+    version.write_text("3.11.10\n", encoding="utf-8")
+    later = host.launch(due, ahead=True)
+
+    printed = {"interpreter": later["interpreter"], "changes": later.get("changes")}
+    assert printed == {"interpreter": {**recorded, "version": "3.11.10"}, "changes": [_change("version", "3.11.9", "3.11.10")]}

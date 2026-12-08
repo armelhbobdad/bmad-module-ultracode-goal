@@ -81,8 +81,12 @@ neither does `--rollup` or `--assert-armed`.
   - A first launch, or one consuming a boundary declaration or a
     broken-state ruling, opens a new segment: it writes the previous
     segment's end plan-row record when that segment has none (step 2); makes
-    the state root, chooses the interpreter and looks for `git` and `gh` on
-    PATH (step 3, `lib/launch_steps.py`); arms UCG's two hooks in the kernel
+    the state root, chooses the interpreter and takes the `git` and `gh`
+    paths (step 3, `lib/launch_steps.py`), keeping what the previous
+    segment's record holds: the chooser gets its interpreter, and each `git`
+    and `gh` path it holds is kept while it still exists, a tool with none,
+    one recorded as absent and one whose path is gone looked for on PATH;
+    arms UCG's two hooks in the kernel
     start form, the recorded start path then `-I -S -B`, the hook and the
     common dir as its one argument, in place of every UCG hook entry an
     earlier arming left, 8.0.0's included, and the allow rule of that form,
@@ -104,9 +108,16 @@ neither does `--rollup` or `--assert-armed`.
     sha256; and prints the step-log entries since the last pin, which it
     stores in the segment's folder (step 10).
   - One consuming a pin-break ruling and nothing else keeps the segment: it
-    runs steps 3, 4, 6, 9 and 10, appends one `pin-break` entry to the segment
+    runs steps 3, 4, 6, 9 and 10, its step 3 keeping what the current
+    segment's record holds, appends one `pin-break` entry to the segment
     record in the place of step 7, and appends a pin-history entry of class
     `ruling`, reason `pin-break`, with the old and the new pin digest.
+  - Each launch prints, under `changes`, every change of the interpreter's
+    start path, real path or version, and of a `git` or `gh` path or real
+    path, with the old and the new value, against the record its step 3
+    keeps from (the previous segment's, or at a pin break the current
+    one's), each field taken from the latest entry that holds it
+    (`lib/launch_steps.py`); a first launch prints none.
   - With no interpreter inside the tested range, step 3 removes the folders
     it made, prints the refusal on stderr and nothing on stdout, and exits 1.
   - A local settings file step 4 cannot rewrite (no JSON object, or a hooks
@@ -2765,7 +2776,8 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     previous = pin_common.current_segment(common_dir)
     if previous is not None:
         _write_missing_end_record(project_root, common_dir, previous, options.impl_artifacts, options.epic)
-    found = launch_steps.interpreter_and_tool_paths(project_root, common_dir)
+    recorded = launch_steps.recorded_fields(common_dir, previous)
+    found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
     launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
     segment = new_segment_id(previous)
     rows = _plan_rows(project_root, options.impl_artifacts, options.epic)
@@ -2820,14 +2832,23 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         _keep_old_histories(common_dir, segment)
     for entry in history:
         pin_common.append_history(common_dir, entry)
-    return {**found, "segment": segment, "reason": reason, "pin_digest": manifest["digest"], "consumed": consumed, "step_log_listing": listing}
+    return {
+        **found,
+        "changes": launch_steps.changed_fields(recorded, found),
+        "segment": segment,
+        "reason": reason,
+        "pin_digest": manifest["digest"],
+        "consumed": consumed,
+        "step_log_listing": listing,
+    }
 
 
 def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list, options: argparse.Namespace) -> dict:
     """A launch that consumes a pin-break ruling: steps 3, 4, 6, 9 and 10 under the current segment, one entry
     appended to its record in the place of step 7."""
     settings = launch_steps.read_settings(project_root)
-    found = launch_steps.interpreter_and_tool_paths(project_root, common_dir)
+    recorded = launch_steps.recorded_fields(common_dir, segment)
+    found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
     launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
     manifest = pin_common.manifest(project_root, segment)
     listing, listing_digest = launch_steps.list_step_log(common_dir, segment, since=segment)
@@ -2859,7 +2880,15 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
     launch_steps.write_segment_record(common_dir, segment, [entry])
     pin_common.write_pin(common_dir, manifest, segment_id=segment, ucg_version=version)
     pin_common.append_history(common_dir, ruling)
-    return {**found, "segment": segment, "reason": PIN_BREAK, "pin_digest": manifest["digest"], "consumed": consumed, "step_log_listing": listing}
+    return {
+        **found,
+        "changes": launch_steps.changed_fields(recorded, found),
+        "segment": segment,
+        "reason": PIN_BREAK,
+        "pin_digest": manifest["digest"],
+        "consumed": consumed,
+        "step_log_listing": listing,
+    }
 
 
 def _segment_launch(project_root: Path, report: dict, options: argparse.Namespace) -> dict | None:

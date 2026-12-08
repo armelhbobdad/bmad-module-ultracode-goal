@@ -37,12 +37,32 @@ records it writes beside the pin.
 - A new segment's id follows the current one's, a second later when the clock
   has not moved past it.
 - The UCG version comes from a package.json only when that file is UCG's.
+- A launch after one that recorded `gh` as absent looks for it on PATH again
+  and records the path it finds. Its seeded case, a copy of the scripts whose
+  step 3 keeps a `gh` recorded as absent and does not look on PATH, is
+  reported.
+- After a fresh install, and after an update over an earlier release's
+  install, each made by UCG's installer run in process with node, the default
+  preflight's launch leaves the pin's opt-in record empty. Its seeded case, an
+  opt-in entry added to both pin-history copies, is reported.
+- Across a segment of a first launch and three story starts
+  (`--assert-armed`), no command writes an opt-in entry in either pin-history
+  copy. Its seeded case, a copy of `preflight_check.py` whose story start
+  writes one, is reported in each copy.
+- A preflight inside the segment, a later session's launch or a story start,
+  on a local settings file edited after the launch so that arming it again
+  would change its bytes, leaves `.claude/settings.json` and
+  `.claude/settings.local.json` byte for byte as they were. Its seeded cases,
+  a copy of `preflight_check.py` that runs the launch's arming step at a
+  preflight inside the segment and one that writes the project settings file
+  again with another layout, are each reported, naming the file rewritten.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`, started in the kernel start form once a launch has pinned the
 repository; a launch whose record writes a test reads in order runs through
 the fixture's trace driver. The kernel's modules are loaded inside each test's
-body. Every name, key and value is invented.
+body; a seeded copy of the scripts is built in the test's own folder. Every
+name, key and value is invented.
 
 Stdlib + pytest only.
 """
@@ -682,3 +702,324 @@ def test_ucg_version_source(source, tmp_path, monkeypatch):
     monkeypatch.setattr(preflight_check, "_UCG_ROOT", root)
 
     assert preflight_check._ucg_version(project) == version
+
+
+# ---------------------------------------------------------------------------
+# Seeded copies of the scripts
+# ---------------------------------------------------------------------------
+
+# The line a script's module-level code ends before.
+_MAIN_GUARD = '\nif __name__ == "__main__":\n'
+
+
+def _seeded_copy(tmp_path: Path, relative: str, insertion: str, *, wraps: tuple[str, ...], before: str | None = None) -> Path:
+    """The scripts copied into the test's folder, with `insertion` written into the copied file `relative` before
+    `before`, which that file must hold once, or at its end; each name of `wraps`, which the insertion binds again,
+    must be a function that file defines. The copy's preflight_check.py."""
+    copy = tmp_path / "seeded-skill" / "scripts"
+    shutil.copytree(_SCRIPTS, copy, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    target = copy / relative
+    text = target.read_text(encoding="utf-8")
+    for name in wraps:
+        assert text.count(f"\ndef {name}(") == 1, f"{relative} no longer defines {name} once"
+    if before is None:
+        text += insertion
+    else:
+        assert text.count(before) == 1, f"{relative} no longer holds {before!r} once"
+        text = text.replace(before, insertion + before)
+    target.write_text(text, encoding="utf-8")
+    return copy / "preflight_check.py"
+
+
+# ---------------------------------------------------------------------------
+# A gh recorded as absent is looked for again
+# ---------------------------------------------------------------------------
+
+# Step 3 keeping a gh the current segment's record holds as absent, and not looking for it on PATH: written at the
+# end of lib/launch_steps.py, where it binds the two names step 3 calls again.
+_KEEPS_GH_ABSENT = '''
+
+_looked_up_on_path = on_path
+_step_three = interpreter_and_tool_paths
+_keeps_gh_absent = []
+
+
+def on_path(name):
+    return None if name == "gh" and _keeps_gh_absent else _looked_up_on_path(name)
+
+
+def interpreter_and_tool_paths(project_root, common_dir, *args, **kwargs):
+    segment = pin_common.current_segment(common_dir)
+    record = record_path("segment-record", common_dir, segment_id=str(segment), name=pin_common.SEGMENT_RECORD)
+    holding = [entry for entry in read_log(record, pin_common.SEGMENT_SCHEMA) if "gh" in entry]
+    _keeps_gh_absent[:] = [True] if holding and holding[-1]["gh"] is None else []
+    return _step_three(project_root, common_dir, *args, **kwargs)
+'''
+
+
+def _gh_problems(fixture, launch: dict, gh: str) -> list[str]:
+    """What shows that a launch did not look for gh on PATH, where PATH gives `gh`: the gh each tool-paths entry of its
+    segment's record holds, where that is not `gh` alone."""
+    held = [entry.get("gh") for entry in _segment_record(fixture, launch["segment"]) if entry.get("entry") == "tool-paths"]
+    return [] if held == [gh] else [f"the segment record holds gh as {held!r}, not [{gh!r}], which PATH gives"]
+
+
+@pytest.mark.parametrize("step", ["gh-recorded-absent-then-on-path", "seeded-a-step-three-that-keeps-a-gh-recorded-absent"])
+def test_gh_looked_for_again(step, repository, tmp_path):
+    fixture = repository
+    run = {}
+    if step.startswith("seeded"):
+        run["script"] = _seeded_copy(tmp_path, "lib/launch_steps.py", _KEEPS_GH_ABSENT, wraps=("on_path", "interpreter_and_tool_paths"))
+    assert not [folder for folder in fixture.env["PATH"].split(os.pathsep) if os.path.lexists(Path(folder) / "gh")]
+    first = _launched(fixture)
+    assert first["tool_paths"]["gh"] is None
+    # A gh on PATH now, then a launch made due.
+    gh = tmp_path / "gh-install" / "gh-sample"
+    gh.parent.mkdir()
+    gh.write_text("#!/bin/sh\nprintf 'gh version 0.0.0 (sample)\\n'\n", encoding="utf-8")
+    gh.chmod(0o755)
+    os.symlink(gh, fixture.bin / "gh")
+    _declare(fixture, "boundary-declaration", segment=first["segment"])
+
+    later = _launched(fixture, **run)
+
+    assert later["segment"] != first["segment"], "no later launch opened a segment"
+    problems = _gh_problems(fixture, later, str(fixture.bin / "gh"))
+    if step.startswith("seeded"):
+        assert problems, "the check did not report a launch that kept gh recorded as absent"
+    else:
+        assert problems == []
+
+
+# ---------------------------------------------------------------------------
+# The pin's opt-in record stays empty
+# ---------------------------------------------------------------------------
+
+_INSTALLER = _UCG_ROOT / "tools" / "cli" / "lib" / "installer"
+# The project folder an earlier release's installer leaves, as the installer's own tests write it.
+_EARLIER_INSTALL = _UCG_ROOT / "test" / "fixtures" / "native-windows" / "install-8x.json"
+_UCG_FOLDER = "_bmad/ucg"
+_FRESH = {"ides": ["claude-code"], "install_learning": False, "_action": "fresh"}
+_INSTALLS = {
+    "fresh-install": _FRESH,
+    "update-over-an-earlier-release-install": {"_action": "update"},
+    "seeded-an-opt-in-entry-in-the-pin-history": _FRESH,
+}
+
+
+def _install(fixture, config: dict) -> None:
+    """UCG's installer run in process with node, as the installer's own tests run it, on the fixture repository."""
+    node = shutil.which("node")
+    assert node, "this test runs UCG's installer in process with node, which must be on PATH, as the installer's tests need"
+    options = {"projectDir": str(fixture.repo), "ucgFolder": _UCG_FOLDER, **config}
+    script = (
+        "new (require(" + json.dumps(str(_INSTALLER)) + ").Installer)().install(" + json.dumps(options) + ")"
+        ".then(() => process.exit(0), (error) => { console.error(error); process.exit(1); });"
+    )
+    done = subprocess.run(
+        [os.path.realpath(node), "-e", script],
+        cwd=fixture.home,
+        env=dict(fixture.env, **_git_helper().NULL_SETTINGS),
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=300,
+    )
+    assert done.returncode == 0, f"the installer failed ({done.returncode}):\n{done.stdout}{done.stderr}"
+
+
+def _write_earlier_install(repo: Path) -> None:
+    for relative, text in json.loads(_EARLIER_INSTALL.read_text(encoding="utf-8"))["files"].items():
+        path = repo / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+
+def _assert_pinned(fixture) -> None:
+    """That a launch ran: both pin copies, and the current segment's record."""
+    for kind in ("pin-copy-1", "pin-copy-2"):
+        assert _path(fixture, kind).is_file(), f"no {kind}: no launch wrote the pin"
+    segment = _lib().pin_common.current_segment(_common_dir(fixture))
+    assert segment is not None and _path(fixture, "segment-record", segment_id=segment, name="segment").is_file(), "no segment record"
+
+
+def _opt_in_record_problems(fixture) -> list[str]:
+    """What shows that the pin's opt-in record is not empty: an opt-in state other than an empty set of entries, the
+    state of a repository with no pin among them."""
+    pin_common = _lib().pin_common
+    state = pin_common.opt_in_state(_common_dir(fixture))
+    if (state.state, state.entries) == (pin_common.ENTRIES, ()):
+        return []
+    return [f"the pin's opt-in record reads {state.state} {list(state.entries)}"]
+
+
+def _seed_opt_in_entry(fixture) -> None:
+    """An opt-in entry appended to both pin-history copies, as an operator's yes at a boundary would write it."""
+    lib = _lib()
+    entry = {"schema": 1, "class": "opt-in", "reason": "sample-reason", "entries": ["sample-entry"], "written_at": lib.record_io.utc_time()}
+    lib.pin_common.append_history(_common_dir(fixture), entry)
+
+
+@pytest.mark.parametrize("install", list(_INSTALLS))
+def test_opt_in_empty_after_install_update_preflight(install, repository):
+    fixture = repository
+    if install == "update-over-an-earlier-release-install":
+        _write_earlier_install(fixture.repo)
+    _install(fixture, _INSTALLS[install])
+    assert (fixture.repo / _UCG_FOLDER / "ultracode-goal" / "scripts" / "preflight_check.py").is_file(), "no UCG copy installed"
+    assert (fixture.repo / ".claude" / "skills" / "ultracode-goal" / "SKILL.md").is_file(), "no UCG skill installed"
+
+    _launched(fixture)
+
+    _assert_pinned(fixture)
+    if install.startswith("seeded"):
+        _seed_opt_in_entry(fixture)
+        problems = _opt_in_record_problems(fixture)
+        assert any("sample-entry" in problem for problem in problems), problems
+        return
+    assert _opt_in_record_problems(fixture) == []
+
+
+# ---------------------------------------------------------------------------
+# No command writes an opt-in entry
+# ---------------------------------------------------------------------------
+
+_STORY_STARTS = ("61-1-sample-story", "61-2-sample-story", "61-3-sample-story")
+# A story start that writes an opt-in entry: written before the script's main guard, where it binds the name main
+# calls again.
+_WRITES_OPT_IN_AT_STORY_START = '''
+
+_story_start = build_assert_armed
+
+
+def build_assert_armed(**options):
+    entry = {"schema": 1, "class": "opt-in", "reason": "sample-reason", "entries": ["sample-entry"]}
+    pin_common.append_history(ucg_records.find_common_dir(options["project_root"]), entry)
+    return _story_start(**options)
+
+'''
+
+
+_HISTORY_COPIES = ("pin-history-copy", "pin-history")
+
+
+def _opt_in_entries_written(fixture) -> list[str]:
+    """Each pin-history entry of class opt-in, named by the copy that holds it."""
+    record_io = _lib().record_io
+    written = []
+    for kind in _HISTORY_COPIES:
+        entries = record_io.read_lines(_path(fixture, kind), schema=1)
+        written += [f"{kind} holds an opt-in entry naming {entry.get('entries')}" for entry in entries if entry.get("class") == "opt-in"]
+    return written
+
+
+@pytest.mark.parametrize("segment", ["first-launch-and-three-story-starts", "seeded-a-story-start-that-writes-an-opt-in-entry"])
+def test_no_command_writes_opt_in(segment, repository, tmp_path):
+    fixture = repository
+    run = {}
+    if segment.startswith("seeded"):
+        run["script"] = _seeded_copy(
+            tmp_path, "preflight_check.py", _WRITES_OPT_IN_AT_STORY_START, wraps=("build_assert_armed",), before=_MAIN_GUARD
+        )
+    _launched(fixture)
+    _assert_pinned(fixture)
+    written = [f"after the first launch, {entry}" for entry in _opt_in_entries_written(fixture)]
+
+    for story in _STORY_STARTS:
+        done = fixture.run(args=("--assert-armed", "--story", story), **run)
+        assert done.returncode in (0, 1), done.stderr
+        assert "armed" in json.loads(done.stdout), done.stdout
+        written += [f"after the story start of {story}, {entry}" for entry in _opt_in_entries_written(fixture)]
+
+    if segment.startswith("seeded"):
+        # The copy's story start writes one in each copy, and the check names each.
+        for kind in ("pin-history-copy", "pin-history"):
+            assert any(entry.startswith(f"after the story start of {_STORY_STARTS[0]}, {kind} ") for entry in written), written
+    else:
+        assert written == []
+
+
+# ---------------------------------------------------------------------------
+# No settings file rewritten inside a segment
+# ---------------------------------------------------------------------------
+
+_SETTINGS_FILES = (".claude/settings.json", ".claude/settings.local.json")
+# A preflight that runs the launch's arming step inside the segment: written before the script's main guard, where it
+# binds the name main calls again.
+_ARMS_INSIDE_THE_SEGMENT = '''
+
+_launch_step = _segment_launch
+
+
+def _segment_launch(project_root, report, options):
+    common_dir = ucg_records.find_common_dir(project_root)
+    if pin_common.has_pin(common_dir) and not _pending(common_dir):
+        start = start_check.recorded_start_path(common_dir)
+        launch_steps.arm(project_root, common_dir, start, launch_steps.read_settings(project_root))
+    return _launch_step(project_root, report, options)
+
+'''
+
+
+# A preflight that writes the project settings file again inside the segment, as JSON with another layout: written
+# before the script's main guard, where it binds the name main calls again.
+_REWRITES_PROJECT_SETTINGS = '''
+
+_launch_step = _segment_launch
+
+
+def _segment_launch(project_root, report, options):
+    project_settings = Path(project_root) / pin_common.PROJECT_SETTINGS
+    project_settings.write_text(json.dumps(json.loads(project_settings.read_text()), indent=2) + "\\n")
+    return _launch_step(project_root, report, options)
+
+'''
+# The seeded preflight copies, by case: what each copy inserts, and the settings file it rewrites.
+_SEEDED_SETTINGS_WRITERS = {
+    "seeded-a-preflight-that-arms-again-inside-the-segment": (_ARMS_INSIDE_THE_SEGMENT, ".claude/settings.local.json"),
+    "seeded-a-preflight-that-rewrites-the-project-settings-file": (_REWRITES_PROJECT_SETTINGS, ".claude/settings.json"),
+}
+
+
+def _settings_bytes(fixture) -> dict:
+    """The bytes of each settings file, None for one that is absent."""
+    return {name: (fixture.repo / name).read_bytes() if (fixture.repo / name).exists() else None for name in _SETTINGS_FILES}
+
+
+def _rewritten_settings(before: dict, after: dict) -> list[str]:
+    """The settings files whose bytes differ between two readings."""
+    return [name for name in _SETTINGS_FILES if before[name] != after[name]]
+
+
+@pytest.mark.parametrize("preflight", ["later-session-launch", "story-start", *_SEEDED_SETTINGS_WRITERS])
+def test_no_settings_rewrite_inside_segment(preflight, repository, tmp_path):
+    fixture = repository
+    (fixture.repo / ".claude" / "settings.json").write_text('{\n  "env": {"SAMPLE_KEY": "sample-value"}\n}\n', encoding="utf-8")
+    _launched(fixture)
+    # Inside the segment the local settings file is edited: UCG's Stop hook entry removed, the rest written with
+    # another indentation and key order. Arming it again would change its bytes.
+    local = fixture.repo / ".claude" / "settings.local.json"
+    settings = json.loads(local.read_text(encoding="utf-8"))
+    stop = settings["hooks"]["Stop"]
+    settings["hooks"]["Stop"] = [group for group in stop if not any("budget_stop.py" in item.get("command", "") for item in group["hooks"])]
+    assert len(settings["hooks"]["Stop"]) < len(stop), "the launch armed no Stop hook to remove"
+    local.write_text(json.dumps(dict(reversed(list(settings.items()))), indent=4) + "\n", encoding="utf-8")
+    before = _settings_bytes(fixture)
+    assert None not in before.values()
+
+    if preflight == "story-start":
+        done = fixture.run(args=("--assert-armed", "--story", _STORY))
+        assert done.returncode in (0, 1), done.stderr
+        assert "launch" not in json.loads(done.stdout)
+    else:
+        run = {}
+        if preflight.startswith("seeded"):
+            insertion = _SEEDED_SETTINGS_WRITERS[preflight][0]
+            run["script"] = _seeded_copy(tmp_path, "preflight_check.py", insertion, wraps=("_segment_launch",), before=_MAIN_GUARD)
+        assert "launch" not in _report(fixture.run(env=dict(fixture.env, CLAUDE_CODE_ENTRYPOINT="sdk-cli"), **run))
+
+    rewritten = _rewritten_settings(before, _settings_bytes(fixture))
+    if preflight.startswith("seeded"):
+        assert rewritten == [_SEEDED_SETTINGS_WRITERS[preflight][1]]
+    else:
+        assert rewritten == []

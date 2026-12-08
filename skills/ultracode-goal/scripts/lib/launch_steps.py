@@ -13,17 +13,32 @@ The tested range and the command that installs a Python inside it are
 ``lib/start_check.py``'s, which every kernel script's version check reads.
 
 Step 3, ``interpreter_and_tool_paths(project_root, common_dir, recorded=None)``,
-makes the state root when it is absent, chooses the interpreter (``recorded``
-handed to the chooser), and looks for ``git`` and ``gh`` on PATH, at every
-launch. It returns the chosen interpreter's start
-path, real path and version (``interpreter``), whether the account can write
-the start path and the real path (``account_can_write``), and the ``git`` and
-``gh`` paths and real paths with the real path of git's ``--exec-path`` folder
-(``tool_paths``), a tool PATH does not give recorded as absent (None). When
-no candidate is inside the range it removes each folder it made on the way to
-the state root, deepest first, while it is empty, one non-recursive ``rmdir``
-each and never a tree delete, so the refusal writes nothing, and raises
-``NoInterpreter``.
+makes the state root when it is absent, chooses the interpreter, and takes the
+``git`` and ``gh`` paths. ``recorded`` is what a later launch keeps: the
+fields of step 3 (``RECORDED_FIELDS``) the record of the previous segment, or
+at a pin break of the current one, holds (``recorded_fields``), or the start
+path alone, which ``rearm.py`` hands it. The chooser gets its interpreter when
+it holds a start path; each of ``git`` and ``gh`` is the path it holds while
+that path still exists, and otherwise the one PATH gives, so a tool with no
+recorded path, one recorded as absent and one whose recorded path is gone (a
+link to nothing among them) are looked for on PATH again. It returns the
+chosen interpreter's start path, real path and version (``interpreter``),
+whether the account can write the start path and the real path
+(``account_can_write``), and the ``git`` and ``gh`` paths and real paths with
+the real path of git's ``--exec-path`` folder (``tool_paths``), a tool neither
+gives recorded as absent (None). When no candidate is inside the range it
+removes each folder it made on the way to the state root, deepest first, while
+it is empty, one non-recursive ``rmdir`` each and never a tree delete, so the
+refusal writes nothing, and raises ``NoInterpreter``.
+
+``recorded_fields(common_dir, segment_id)`` reads the fields of step 3 the
+segment record of ``segment_id`` holds, each from the latest entry that holds
+it, a field whose value is null held by none; none where that segment has no
+record (a first launch). ``changed_fields(recorded, found)`` is what a later
+launch prints of step 3's result ``found``: each of those fields whose value
+differs from the one ``recorded`` holds, the interpreter's start path, real
+path and version and the ``git`` and ``gh`` paths and real paths, with the old
+and the new value; none where ``recorded`` holds no field.
 
 The chooser, ``choose_interpreter(repository, state_root, recorded=None)``:
 
@@ -288,10 +303,16 @@ def _real(path: str | None) -> str | None:
     return os.path.realpath(path) if path is not None else None
 
 
-def tool_paths() -> dict:
-    """The `git` and `gh` PATH gives and their real paths, and the real path of git's `--exec-path` folder; a tool
-    PATH does not give, None."""
-    git, gh = on_path("git"), on_path("gh")
+def _kept(path: str | None) -> str | None:
+    """`path`, a recorded path, while it still exists; None otherwise."""
+    return path if path is not None and os.path.exists(path) else None
+
+
+def tool_paths(recorded: dict | None = None) -> dict:
+    """The `git` and `gh` paths and their real paths, and the real path of git's `--exec-path` folder: each tool at
+    the path `recorded` holds while that path still exists, else the one PATH gives; a tool neither gives, None."""
+    recorded = recorded or {}
+    git, gh = (_kept(recorded.get(name)) or on_path(name) for name in ("git", "gh"))
     exec_path = None
     if git is not None:
         exec_path = _real(git_call(["git", "--exec-path"], cwd=None, write=False, text=True, timeout=_TIMEOUT).stdout.strip())
@@ -321,12 +342,15 @@ def _make(folder: Path) -> list[Path]:
 
 
 def interpreter_and_tool_paths(project_root, common_dir, recorded: dict | None = None) -> dict:
-    """Launch step 3 on the repository at `project_root`, whose git common dir is `common_dir`, the chooser keeping
-    `recorded` on its terms. Raises NoInterpreter, having removed each folder it made."""
+    """Launch step 3 on the repository at `project_root`, whose git common dir is `common_dir`, keeping what
+    `recorded` holds: the chooser keeps its interpreter on its terms when it holds a start path, and each `git` and
+    `gh` path it holds is kept while that path still exists. Raises NoInterpreter, having removed each folder it
+    made."""
+    recorded = recorded or {}
     root = state_root(common_dir)
     made = _make(root)
     try:
-        chosen = choose_interpreter(top_level(project_root), root, recorded)
+        chosen = choose_interpreter(top_level(project_root), root, recorded if recorded.get("start_path") else None)
     except NoInterpreter:
         for folder in reversed(made):
             with contextlib.suppress(OSError):
@@ -338,8 +362,38 @@ def interpreter_and_tool_paths(project_root, common_dir, recorded: dict | None =
             "start_path": account_can_write(chosen["start_path"]),
             "real_path": account_can_write(chosen["real_path"]),
         },
-        "tool_paths": tool_paths(),
+        "tool_paths": tool_paths(recorded),
     }
+
+
+# The fields of step 3 a later launch keeps and compares, as the segment record holds them: the interpreter's, then
+# the git and gh paths and real paths.
+RECORDED_FIELDS = ("start_path", "real_path", "version", "git", "git_real_path", "gh", "gh_real_path")
+
+
+def recorded_fields(common_dir, segment_id: str | None) -> dict:
+    """The fields of step 3 the segment record of `segment_id` holds, each from the latest entry that holds it, a
+    field whose value is null held by none; none where that segment has no record."""
+    # With no segment there is no record to read: its path names none, and it is absent.
+    path = record_path("segment-record", common_dir, segment_id=str(segment_id), name=pin_common.SEGMENT_RECORD)
+    found = {}
+    for entry in read_log(path, pin_common.SEGMENT_SCHEMA):
+        found.update((name, entry[name]) for name in RECORDED_FIELDS if isinstance(entry.get(name), str))
+    return found
+
+
+def changed_fields(recorded: dict, found: dict) -> list[dict]:
+    """Each field of step 3 whose value in `found`, step 3's result, differs from the one `recorded` holds, with its
+    old and its new value, in the order of RECORDED_FIELDS; none where `recorded` holds no field, as at a first
+    launch."""
+    if not recorded:
+        return []
+    now = {**found["interpreter"], **found["tool_paths"]}
+    return [
+        {"field": name, "old": recorded.get(name), "new": now.get(name)}
+        for name in RECORDED_FIELDS
+        if recorded.get(name) != now.get(name)
+    ]
 
 
 # ---------------------------------------------------------------------------
