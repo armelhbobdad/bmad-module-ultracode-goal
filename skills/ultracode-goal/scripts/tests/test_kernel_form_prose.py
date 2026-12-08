@@ -35,9 +35,16 @@ followed by an option, or the name right after `uv run` (with its options),
   kernel start form and preflight's own output: no command takes another form,
   and each of those sites prints its own. The string literals of the
   top-level kernel scripts and of `lib/`, docstrings aside, hold no command
-  either, so a site no run reaches prints none of its own text. Its seeded
-  cases, a command in each other form it can take, a site that prints no
-  command and a literal command in a script's source, are reported.
+  either, so a site no run reaches prints none of its own text. The roll-up's
+  hint prints the whole call that records the split, a placeholder for each
+  list of criterion ids: after the launch that call, its placeholders filled,
+  runs as printed and writes the split record beside the sprint status, and
+  the roll-up then reads the parent through its children; before the launch
+  it printed the same arguments after `uv run`. Its seeded cases, a command
+  in each other form it can take, a site that prints no command, a literal
+  command in a script's source, a call to record a split that lacks the
+  values it needs and one holding a placeholder no reader fills, are
+  reported.
 - `test_no_uv_run_kernel_calls`: the stage prose (`SKILL.md` and every file
   under `references/`, `ingest-and-scope.md` among them) and the `SKILL.md` of
   `ucg-formalize`, `ucg-resolve` and `ucg-status`, one parameter each, start
@@ -126,6 +133,10 @@ _SIZING = "story_sizing.py"
 _EPIC = "61"
 _PARENT = "61-1"
 _CHILDREN = ("61-1a", "61-1b")
+# The placeholders of the roll-up's call that records a split, and the words that end that call in its reason line.
+_SPLIT_PARENT_IDS = "<parent criterion ids>"
+_SPLIT_CHILD_IDS = "<criterion ids it claims>"
+_SPLIT_CALL_END = ", each `<...>` filled in"
 
 # The scripts whose module docstrings carry usage lines, and the form those lines take.
 _DOCUMENTED = (
@@ -290,6 +301,44 @@ def _rollup_hint(head: list[str], scripts: Path, inputs: tuple[Path, Path], cwd:
     return "\n".join(json.loads(done.stdout)["reasons"])
 
 
+def _split_call(reasons: str, head: str) -> list[str] | None:
+    """The words of the call to record a split that the roll-up's `reasons` print, from `head`, the command as
+    printed, to the end of its arguments; None where no reason prints it."""
+    start = reasons.find(head)
+    end = reasons.find(_SPLIT_CALL_END, start)
+    if start < 0 or end < 0:
+        return None
+    return shlex.split(reasons[start:end])
+
+
+def _split_call_problems(reasons: str, head: str, folder: Path, cwd: Path, env: dict) -> list[str]:
+    """What keeps the call to record a split that `reasons` print from writing the split record into `folder`, the
+    one beside the sprint status, once each placeholder is filled: each child row a criterion id of its own, the
+    parent all of them."""
+    words = _split_call(reasons, head)
+    if words is None:
+        return ["the roll-up prints no call to record the split"]
+    claims = {child: f"crit-{number}" for number, child in enumerate(_CHILDREN, 1)}
+    filled = []
+    for word in words:
+        row, _, ids = word.partition("=")
+        if word == _SPLIT_PARENT_IDS:
+            filled.append(",".join(claims.values()))
+        elif ids == _SPLIT_CHILD_IDS and row in claims:
+            filled.append(f"{row}={claims[row]}")
+        else:
+            filled.append(word)
+    left = [word for word in filled if "<" in word and ">" in word]
+    if left:
+        return [f"a placeholder the call's reader cannot fill: {left}"]
+    done = _run(filled, cwd, env)
+    if done.returncode != 0:
+        return [f"the call, its placeholders filled, exits {done.returncode}: {done.stderr.strip()[:300]}"]
+    if not (folder / f".split-{_PARENT}.json").is_file():
+        return [f"the call wrote no split record into {folder}"]
+    return []
+
+
 def _helps(head: list[str], scripts: Path, names, cwd: Path, env: dict) -> dict[str, str]:
     """The help each script prints, started by `head` with `--help`."""
     outputs = {}
@@ -332,7 +381,7 @@ def _seeded_problems(case: str) -> list[str]:
     if case in texts:
         return _form_problems(texts[case], expected)
     if case == "seeded-a-site-that-prints-no-command":
-        wanted = {"roll-up": f"{expected[_SIZING]} --parent {_PARENT} --record"}
+        wanted = {"roll-up": f"{expected[_SIZING]} --parent {_PARENT} --parent-acs "}
         return _missing({"roll-up": "record the split and re-run the roll-up"}, wanted)
     assert case == "seeded-a-literal-command-in-a-script-source", case
     return _literal_commands(f'HINT = "record the split with {_SIZING} --parent " + key\n', (_SIZING,))
@@ -351,10 +400,32 @@ _PRINT_SEEDS = (
 )
 
 
-@pytest.mark.parametrize("case", [*_CASES, *_PRINT_SEEDS])
+# Each seeded case of the call to record a split: its reason line, the real story_sizing.py started in the kernel
+# start form on this interpreter, written to run in the case's folder.
+_SPLIT_SEEDS = {
+    "seeded-a-roll-up-call-missing-its-values": lambda head, folder: (
+        f"record the split with {head} --parent {_PARENT} --record{_SPLIT_CALL_END}"
+    ),
+    "seeded-a-roll-up-call-with-a-placeholder-no-one-fills": lambda head, folder: (
+        f"record the split with {head} --parent {_PARENT} --parent-acs '<ids>' "
+        f"--child {shlex.quote(_CHILDREN[0] + '=' + _SPLIT_CHILD_IDS)} --record {shlex.quote(str(folder))}{_SPLIT_CALL_END}"
+    ),
+}
+
+
+@pytest.mark.parametrize("case", [*_CASES, *_PRINT_SEEDS, *_SPLIT_SEEDS])
 def test_printed_commands_kernel_form(case, request, tmp_path):
     if case in _PRINT_SEEDS:
         assert _seeded_problems(case), case
+        return
+    if case in _SPLIT_SEEDS:
+        head = shlex.join([sys.executable, *_FLAGS, str(_SCRIPTS / _SIZING)])
+        folder = tmp_path / "roll-up"
+        folder.mkdir()
+        home = tmp_path / "home"
+        env = dict(os.environ, HOME=str(home), CLAUDE_CONFIG_DIR=str(home / ".claude"), ULTRACODE_STATE_ROOT=str(tmp_path / "state"))
+        problems = _split_call_problems(_SPLIT_SEEDS[case](head, folder), head, folder, tmp_path, env)
+        assert problems, case
         return
     fixture = request.getfixturevalue("launch_repository")
     names = _kernel_scripts()
@@ -383,6 +454,14 @@ def test_printed_commands_kernel_form(case, request, tmp_path):
     head = [start, *_FLAGS]
     after = _helps(head, scripts, names, fixture.repo, env)
     after["roll-up"] = _rollup_hint(head, scripts, inputs, fixture.repo, env)
+    # The call to record the split runs as printed, its placeholders filled, and the roll-up then reads the parent
+    # through its children; before the launch it printed the same arguments after `uv run`.
+    split = _split_call_problems(after["roll-up"], pinned[_SIZING], inputs[1].parent, fixture.repo, env)
+    unpinned_call, pinned_call = _split_call(before["roll-up"], unpinned[_SIZING]), _split_call(after["roll-up"], pinned[_SIZING])
+    if unpinned_call is None or pinned_call is None or unpinned_call[3:] != pinned_call[5:]:
+        split.append(f"the call's arguments differ before and after the launch: {unpinned_call} {pinned_call}")
+    if not split and "a decomposed parent, split into" not in _rollup_hint(head, scripts, inputs, fixture.repo, env):
+        split.append("the roll-up does not read the parent through the split record the call wrote")
     after["preflight's launch"] = launched.stdout + launched.stderr
     later = fixture.run(script=scripts / "preflight_check.py", env=env, kernel_form=True)
     assert later.returncode == 0, later.stderr
@@ -397,13 +476,14 @@ def test_printed_commands_kernel_form(case, request, tmp_path):
 
     problems = [f"before the launch, {site}: {problem}" for site, text in before.items() for problem in _form_problems(text, unpinned)]
     problems += [f"after the launch, {site}: {problem}" for site, text in after.items() for problem in _form_problems(text, pinned)]
+    problems += [f"after the launch, roll-up: {problem}" for problem in split]
     # Each site prints its own command.
     problems += _missing(
         before,
         {
             f"help of {_SIZING}": f"{unpinned[_SIZING]} --parent-acs ",
             f"help of {_REARM}": unpinned[_REARM],
-            "roll-up": f"{unpinned[_SIZING]} --parent {_PARENT} --record",
+            "roll-up": f"{unpinned[_SIZING]} --parent {_PARENT} --parent-acs ",
         },
     )
     problems += _missing(
@@ -411,7 +491,7 @@ def test_printed_commands_kernel_form(case, request, tmp_path):
         {
             f"help of {_SIZING}": f"{pinned[_SIZING]} --parent-acs ",
             f"help of {_REARM}": pinned[_REARM],
-            "roll-up": f"{pinned[_SIZING]} --parent {_PARENT} --record",
+            "roll-up": f"{pinned[_SIZING]} --parent {_PARENT} --parent-acs ",
             **{site: f"\n{pinned[site.removeprefix('refusal of ')]}\n" for site in refused},
         },
     )

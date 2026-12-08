@@ -366,7 +366,20 @@ def test_without_a_record_no_shape_reads_as_a_split(tmp_path: Path) -> None:
     never-gated row's gate under an earlier reading of the row's id, place or
     story files: the conventions' own shape with no record, a lettered story
     placed above a hand-finished row, and that story with its file named the
-    way bmad-build names a spec. Each now refuses, with a pointer at the record."""
+    way bmad-build names a spec. Each now refuses, with a pointer at the record:
+    the whole call that writes it, one --child for each row above that extends
+    the id, and the folder of sprint-status.yaml after --record."""
+
+    def points_at_the_record(reason: str, ungated: str, base: Path) -> bool:
+        if not reason.startswith(f"story {ungated}: rows above it extend its id ("):
+            return False
+        above = reason.split("(", 1)[1].split(")", 1)[0].split(", ")
+        return (
+            f"story_sizing.py --parent {ungated} --parent-acs '<parent criterion ids>' " in reason
+            and all(f"--child '{row}=<criterion ids it claims>'" in reason for row in above)
+            and f"--record {base}, each `<...>` filled in" in reason
+        )
+
     layouts = {
         "conventions": (["7-1"], {"7-1a": "done", "7-1b": "done", "7-1": "done"}, ("7-1a", "7-1b"), "7-1"),
         "placed": (
@@ -393,11 +406,7 @@ def test_without_a_record_no_shape_reads_as_a_split(tmp_path: Path) -> None:
         assert out["gate_status"] == "NOT_EVALUATED", (name, out["reasons"])
         assert _refused(out, ungated), (name, out["reasons"])
         assert _read_through(out, ungated) is None, (name, out["reasons"])
-        assert any(
-            r.startswith(f"story {ungated}: rows above it extend its id (")
-            and f"story_sizing.py --parent {ungated} --record" in r
-            for r in out["reasons"]
-        ), (name, out["reasons"])
+        assert any(points_at_the_record(r, ungated, base) for r in out["reasons"]), (name, out["reasons"])
 
 
 def test_the_record_is_read_by_the_rows_exact_key(tmp_path: Path) -> None:

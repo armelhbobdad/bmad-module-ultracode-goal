@@ -702,6 +702,16 @@
       ],
       "outside": "7a6214efa9b6f4f447ca3263f2ecbab6fd1d0e4c49f51572837b72f159a9c69b",
       "words": "the reviewed list of sentences on a hook rejection gains the start-path rule's sentence on a script that refuses the first-launch form on a pinned repository, in SKILL.md and the ucg-resolve and ucg-status skills, and holds the new hash of the re-assertion sweep's sentence, which now names the kernel start form a launch armed"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_eval_rollup.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_without_a_record_no_shape_reads_as_a_split": "af4124d71c7603354aeef5dd4839930c226fd4b2f0dae12d454b4702341be553"
+      },
+      "words": "the roll-up's pointer at the split record now prints the whole story_sizing.py call, with --parent-acs, one --child for each row above that extends the id and the folder of sprint-status.yaml after --record, where it printed only --parent and a bare --record, which story_sizing.py refuses; the test asserts that call"
     }
   ]
 }

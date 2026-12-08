@@ -94,6 +94,7 @@ start_check.self_check(1, __file__)
 import argparse
 import json
 import re
+import shlex
 from pathlib import Path
 
 GATE_VERDICT = {
@@ -103,6 +104,11 @@ GATE_VERDICT = {
     "FAIL": "reloop",
     "NOT_EVALUATED": "escalate",
 }
+
+# The placeholders of the call the roll-up prints to record a split: the parent's criterion ids, and the ids a child
+# row claims. The rows and the folder the record goes to are the roll-up's own, so the call writes them out.
+SPLIT_PARENT_IDS = "<parent criterion ids>"
+SPLIT_CHILD_IDS = "<criterion ids it claims>"
 
 # Frontmatter keys a trace report may use to point at its slim gate file.
 _FRONTMATTER_GATE_KEYS = ("gateDecisionFile", "gateDecisionPath", "gate_decision_path")
@@ -1364,11 +1370,14 @@ def rollup_gate(
             above = _rows_extending_above(stories, key)
             if above:
                 record = start_check.printed_command(__file__, "story_sizing.py")
+                children = " ".join(f"--child {shlex.quote(row + '=' + SPLIT_CHILD_IDS)}" for row in above)
                 reasons.append(
                     f"story {key}: rows above it extend its id ({', '.join(above)}) "
                     "and no split record is beside sprint-status.yaml; if it was "
-                    f"decomposed, record the split with {record} --parent "
-                    f"{key} --record and re-run the roll-up"
+                    f"decomposed, record the split with {record} --parent {shlex.quote(key)} "
+                    f"--parent-acs {shlex.quote(SPLIT_PARENT_IDS)} {children} "
+                    f"--record {shlex.quote(str(sprint_status.parent))}, each `<...>` filled in "
+                    "and a --child left out for a row that is no child of it, and re-run the roll-up"
                 )
         if status not in _ROLLUP_SEVERITY:
             reasons.append(

@@ -1,0 +1,4 @@
+type: fixed
+scope: ultracode-goal
+summary: |
+  The epic roll-up's reason line for a parent with no split record, whose rows above extend its id, now prints the whole `story_sizing.py` call that records the split: `--parent`, `--parent-acs`, one `--child` for each of those rows, and `--record` with the folder that holds `sprint-status.yaml`, a placeholder standing for each list of criterion ids. It printed only `--parent <key> --record`, which `story_sizing.py` refuses as a usage error (exit 2), since `--record` takes a folder and a record needs the parent's criterion ids and its children.
