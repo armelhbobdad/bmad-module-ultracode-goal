@@ -47,6 +47,23 @@ refuses on a Python outside the tested range, with no exception.
   the range that cannot evaluate one still reaches the refusal. Its seeded
   case, `lib/start_check.py` without its `from __future__ import
   annotations`, is reported.
+- `test_hooks_refuse_below_the_range`: each hook started on a Python below
+  the range, seeded through the launcher and, where `uv python find` answers
+  for `<3.11` and for `<3.10`, a real one in the kernel start form, refuses
+  cleanly, with no traceback: the guard denies the call, exit 2, naming the
+  version, the range and `rearm.py`; the Stop hook exits 0 with nothing on
+  stdout and nothing booked, one line on stderr naming the version and the
+  range. Its seeded cases, copies of the hooks whose version check is turned
+  off, are reported.
+- `test_hook_range_copies_parity`: both hooks hold `lib/start_check.py`'s
+  tested range between their fence lines line for line, a range their
+  headers declare. Its seeded cases, a hook copy or the library changed alone
+  and a hook with no fenced copy, are reported.
+- `test_hooks_check_the_version_before_any_annotation`: in each hook, no
+  statement before the version check evaluates an annotation or imports
+  anything but `json` and `sys`, so a Python that cannot evaluate one reaches
+  the check. Its seeded case, an annotated name set above the check, is
+  reported.
 - `test_hooks_wrong_start`: on a pinned repository the guard, started in the
   kernel form by another interpreter or without `-I` or `-S`, exits 2, and
   the Stop hook started that way exits 0 and books nothing, each with the
@@ -505,6 +522,196 @@ def test_start_time_modules_evaluate_no_annotation(case, tmp_path):
         assert _annotation_problems(seeded.read_text(encoding="utf-8"), seeded.name), case
         return
     assert _annotation_problems((_SCRIPTS / "lib" / case).read_text(encoding="utf-8"), case) == []
+
+
+# ---------------------------------------------------------------------------
+# The hooks on a Python below the range
+# ---------------------------------------------------------------------------
+
+# The line of each hook that tests the version, which a seeded copy turns off.
+_HOOK_VERSION_TEST = "if tuple(sys.version_info[:2]) < LOWEST:\n"
+_HOOK_LABELS = {"guard": _GUARD, "stop-hook": _STOP_HOOK}
+
+
+def _real_version(interpreter: str) -> str:
+    done = subprocess.run(
+        [interpreter, "-I", "-S", "-c", "import sys; print('%d.%d.%d' % tuple(sys.version_info[:3]))"],
+        capture_output=True,
+        text=True,
+        timeout=_TIMEOUT,
+    )
+    return done.stdout.strip()
+
+
+def _below_range_problems(hooks: Path, hook: str, head: list, folder: Path, env: dict, shown: str) -> list[str]:
+    """What the hook in `hooks`, started with `head` on a Python below the range, does other than refuse cleanly: the
+    guard denies the call, exit 2; the Stop hook lets the stop go ahead, exit 0, with nothing on stdout and nothing
+    booked; each names the version and the range on stderr, with no traceback."""
+    impl = folder / "sample-impl-artifacts"
+    impl.mkdir(exist_ok=True)
+    if hook == _GUARD:
+        event = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": str(folder / "sample.txt")}, "cwd": str(folder)}
+    else:
+        event = {"hook_event_name": "Stop", "session_id": "sample-session", "cwd": str(folder)}
+    env = dict(env, ULTRACODE_IMPL_ARTIFACTS=str(impl), ULTRACODE_STORY_ID=_STORY)
+    done = _start([*head, hooks / hook, folder / "sample-common-dir"], folder, env, event)
+    problems = []
+    if "Traceback" in done.stderr:
+        problems.append(f"{hook}: a traceback: {done.stderr[-400:]!r}")
+    for word in (_OUT_OF_RANGE, f"Python {shown}", ">=3.11,<3.16"):
+        if word not in done.stderr:
+            problems.append(f"{hook}: stderr does not name {word!r}: {done.stderr[-400:]!r}")
+    if hook == _GUARD:
+        if done.returncode != 2:
+            problems.append(f"{hook}: exit {done.returncode}, not 2")
+        try:
+            output = json.loads(done.stdout)["hookSpecificOutput"]
+            decision, reason = output["permissionDecision"], output["permissionDecisionReason"]
+        except (ValueError, KeyError, TypeError):
+            decision, reason = None, ""
+        if decision != "deny" or _OUT_OF_RANGE not in reason or "/scripts/rearm.py" not in reason:
+            problems.append(f"{hook}: no deny naming the range and rearm.py on stdout: {done.stdout[:300]!r}")
+    else:
+        if done.returncode != 0:
+            problems.append(f"{hook}: exit {done.returncode}, not 0")
+        if done.stdout:
+            problems.append(f"{hook}: printed on stdout {done.stdout[:200]!r}")
+        if len(done.stderr.strip().splitlines()) != 1:
+            problems.append(f"{hook}: not one line on stderr: {done.stderr[-400:]!r}")
+        booked = sorted(path.name for path in impl.iterdir())
+        if booked:
+            problems.append(f"{hook}: booked {booked}")
+    return problems
+
+
+_BELOW_RANGE_CASES = [
+    *(f"{label}-on-a-seeded-python-below-the-range" for label in _HOOK_LABELS),
+    *(f"{label}-on-a-real-python-{spec}" for label in _HOOK_LABELS for spec in ("below-3.11", "below-3.10")),
+    *(f"seeded-a-{label}-with-its-version-check-turned-off" for label in _HOOK_LABELS),
+]
+
+
+@pytest.mark.parametrize("case", _BELOW_RANGE_CASES)
+def test_hooks_refuse_below_the_range(case, tmp_path):
+    hook = next(name for label, name in _HOOK_LABELS.items() if label in case)
+    folder, env = _plain_folder(tmp_path)
+    hooks = _HOOKS
+    if case.startswith("seeded-"):
+        hooks = tmp_path / "sample-skill-root" / "scripts" / "hooks"
+        hooks.mkdir(parents=True)
+        text = (_HOOKS / hook).read_text(encoding="utf-8")
+        assert text.count(_HOOK_VERSION_TEST) == 1, hook
+        (hooks / hook).write_text(text.replace(_HOOK_VERSION_TEST, "if False:\n"), encoding="utf-8")
+    if "-on-a-real-python-" in case:
+        spec = "<" + case.rpartition("-below-")[2]
+        interpreter = _below_the_range(spec)
+        if interpreter is None:
+            pytest.skip(f"uv finds no interpreter for {spec} on this host")
+        head, shown = [interpreter, "-I", "-S", "-B"], _real_version(interpreter)
+    else:
+        lowest = _header_range(_HOOKS / hook)[1]
+        head = [sys.executable, "-c", _VERSION_LAUNCHER, lowest[0], lowest[1] - 1]
+        shown = f"{lowest[0]}.{lowest[1] - 1}.0"
+    problems = _below_range_problems(hooks, hook, head, folder, env, shown)
+    if case.startswith("seeded-"):
+        assert problems, case
+    else:
+        assert problems == []
+
+
+_RANGE_LIBRARY = "lib/start_check.py"
+_RANGE_FENCE_BEGIN = "# --- start_check copy begin"
+_RANGE_FENCE_END = "# --- start_check copy end"
+_RANGE_NAMES = frozenset({"LOWEST", "FIRST_UNTESTED", "RANGE", "INSIDE", "INSTALL"})
+
+
+def _range_block(text: str) -> str | None:
+    """The lines between the one pair of range fence lines, or None when there is not one of each, in order."""
+    lines = text.splitlines()
+    begins = [number for number, line in enumerate(lines) if line.startswith(_RANGE_FENCE_BEGIN)]
+    ends = [number for number, line in enumerate(lines) if line.startswith(_RANGE_FENCE_END)]
+    if len(begins) != 1 or len(ends) != 1 or begins[0] > ends[0]:
+        return None
+    return "\n".join(lines[begins[0] + 1 : ends[0]])
+
+
+def _range_parity_problems(library: str, hooks: dict[str, str]) -> list[str]:
+    """Each hook whose fenced range is not the library's or not the range its header declares, and a library block
+    that does not set the range's names."""
+    block = _range_block(library)
+    if block is None:
+        return [f"{_RANGE_LIBRARY} holds no single fenced block"]
+    values: dict = {}
+    exec(compile(block, _RANGE_LIBRARY, "exec"), values)
+    problems = [f"{_RANGE_LIBRARY}'s fenced block does not set {name}" for name in sorted(_RANGE_NAMES - values.keys())]
+    for name, text in sorted(hooks.items()):
+        copy = _range_block(text)
+        if copy is None:
+            problems.append(f"{name} holds no single fenced copy of the range")
+        elif copy != block:
+            problems.append(f"{name}: its copy of the range differs from {_RANGE_LIBRARY}")
+        match = _HEADER_RANGE.search(text)
+        if match is None or match[1] != values.get("RANGE"):
+            problems.append(f"{name}: its header declares {match and match[1]!r}, not {values.get('RANGE')!r}")
+    return problems
+
+
+# One change to the library or a hook, and what the comparison must report.
+_RANGE_SEEDS = {
+    "seeded-a-guard-copy-with-another-lowest-minor": (_GUARD, "LOWEST = (3, 11)", "LOWEST = (3, 10)", "guard_pretooluse.py: its copy"),
+    "seeded-a-library-range-changed-alone": (_RANGE_LIBRARY, "FIRST_UNTESTED = (3, 16)", "FIRST_UNTESTED = (3, 17)", "its copy"),
+    "seeded-a-stop-hook-with-no-fenced-copy": (_STOP_HOOK, _RANGE_FENCE_END, "# --- a copy once ended", "budget_stop.py holds no"),
+    "seeded-a-library-block-without-the-install-command": (_RANGE_LIBRARY, "INSTALL = f", "_INSTALL = f", "does not set INSTALL"),
+}
+
+
+@pytest.mark.parametrize("case", ["guard", "stop-hook", *_RANGE_SEEDS])
+def test_hook_range_copies_parity(case):
+    texts = {name: (_HOOKS / name).read_text(encoding="utf-8") for name in (_GUARD, _STOP_HOOK)}
+    library = (_SCRIPTS / _RANGE_LIBRARY).read_text(encoding="utf-8")
+    if case in _RANGE_SEEDS:
+        where, old, new, expected = _RANGE_SEEDS[case]
+        if where == _RANGE_LIBRARY:
+            assert library.count(old) == 1, case
+            library = library.replace(old, new)
+        else:
+            assert texts[where].count(old) == 1, case
+            texts[where] = texts[where].replace(old, new)
+        problems = _range_parity_problems(library, texts)
+        assert any(expected in problem for problem in problems), problems
+        return
+    hook = _HOOK_LABELS[case]
+    assert _range_parity_problems(library, {hook: texts[hook]}) == []
+
+
+def _before_the_version_check(source: str) -> tuple[list[ast.stmt], bool]:
+    """The hook's top-level statements up to its version check, the `if` that reads `LOWEST`, and whether it has one."""
+    body = ast.parse(source).body
+    for index, statement in enumerate(body):
+        if isinstance(statement, ast.If) and any(isinstance(node, ast.Name) and node.id == "LOWEST" for node in ast.walk(statement.test)):
+            return body[:index], True
+    return body, False
+
+
+@pytest.mark.parametrize("case", ["guard", "stop-hook", "seeded-a-guard-setting-an-annotated-name-above-its-check"])
+def test_hooks_check_the_version_before_any_annotation(case):
+    hook = _GUARD if case != "stop-hook" else _STOP_HOOK
+    source = (_HOOKS / hook).read_text(encoding="utf-8")
+    if case.startswith("seeded-"):
+        assert source.count(_HOOK_VERSION_TEST) == 1
+        source = source.replace(_HOOK_VERSION_TEST, "_SAMPLE_KINDS: dict[str, str | None] = {}\n" + _HOOK_VERSION_TEST)
+    statements, found = _before_the_version_check(source)
+    problems = [] if found else [f"{hook}: no version check at its top level"]
+    problems += _annotation_problems(ast.unparse(ast.Module(body=statements, type_ignores=[])), hook)
+    for statement in statements:
+        if isinstance(statement, ast.ImportFrom) and statement.module != "__future__":
+            problems.append(f"{hook}: line {statement.lineno} imports from {statement.module}")
+        elif isinstance(statement, ast.Import) and {alias.name for alias in statement.names} - {"json", "sys"}:
+            problems.append(f"{hook}: line {statement.lineno} imports {[alias.name for alias in statement.names]}")
+    if case.startswith("seeded-"):
+        assert problems, case
+    else:
+        assert problems == []
 
 
 # ---------------------------------------------------------------------------

@@ -152,6 +152,11 @@ reason names each comparison that failed and the way out,
 skill root as `shlex.quote` writes it. Started in 8.0.0's command form, with
 no argument, and where no segment record holds a start path, it runs no
 self-check. On native Windows it lets the call through before all of this.
+On a Python below the tested range, `>=3.11,<3.16` as its fenced copy of
+lib/start_check.py's range holds it, which cannot evaluate this file's
+annotations, it refuses every call, exit 2, right after that, before it reads
+anything: its reason names the version, the range, `rearm.py` as above, and
+the command that installs a Python inside the range.
 
 Kernel start form: armed so on a repository that holds a pin witness, the
 guard judges by the repository its armed scalar names, whatever working
@@ -293,6 +298,51 @@ HOOK_WARNING = (
 if sys.platform in NATIVE_WINDOWS_PLATFORMS:
     print(json.dumps({"systemMessage": HOOK_WARNING}))
     sys.exit(0)
+
+# This hook imports nothing from lib/, so it keeps its own copy of
+# lib/start_check.py's tested range between the two fence lines below, line
+# for line, and the parity test in tests/test_kernel_self_check.py compares
+# the two.
+# --- start_check copy begin: lib/start_check.py, line for line ---
+# The tested range: its lowest minor, and the first minor not tested.
+LOWEST = (3, 11)
+FIRST_UNTESTED = (3, 16)
+RANGE = f">={LOWEST[0]}.{LOWEST[1]},<{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1]}"
+# The newest minor inside the range, and the command that installs it.
+INSIDE = f"{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1] - 1}"
+INSTALL = f"uv python install {INSIDE}"
+# --- start_check copy end ---
+
+# On a Python below the tested range, which cannot evaluate this file's
+# annotations, the guard refuses every tool call, exit 2, before anything else
+# is read, as every kernel script refuses to start there; a traceback, exit 1,
+# would let the call through.
+if tuple(sys.version_info[:2]) < LOWEST:
+    import os
+    import shlex
+
+    BELOW_RANGE = (
+        "UltraCode-Goal guard: refusing this tool call, because the guard runs on Python "
+        + "%d.%d.%d" % tuple(sys.version_info[:3])
+        + f", outside the tested range {RANGE}, below it, where it cannot check a call. Arm UCG's hooks on a "
+        + "Python inside the range: on a repository a segment launch armed, `uv run --no-config "
+        + shlex.quote(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        + "/scripts/rearm.py`, typed in a terminal outside the session, arms them again on one; where none is "
+        + f"installed, `{INSTALL}`, typed in a terminal, installs Python {INSIDE}."
+    )
+    print(
+        json.dumps(
+            {
+                "hookSpecificOutput": {
+                    "hookEventName": "PreToolUse",
+                    "permissionDecision": "deny",
+                    "permissionDecisionReason": BELOW_RANGE,
+                }
+            }
+        )
+    )
+    print(BELOW_RANGE, file=sys.stderr)
+    sys.exit(2)
 
 import bisect
 import fnmatch

@@ -54,12 +54,19 @@ script imports; the self-check imports the resolver and the pin library when
 it runs. Its annotations are never evaluated (``from __future__ import
 annotations``), so a Python below the range that cannot evaluate them still
 reaches the version check and refuses.
+
+The tested range and the command that installs a Python inside it, between
+the two fence lines below, are held line for line by both hooks, which import
+nothing of UCG's and refuse on a Python below the range before they evaluate
+an annotation; a parity test in ``tests/test_kernel_self_check.py`` keeps the
+copies equal.
 """
 
 from __future__ import annotations
 
 import sys
 
+# --- start_check copy begin: hooks/guard_pretooluse.py and hooks/budget_stop.py hold this block line for line ---
 # The tested range: its lowest minor, and the first minor not tested.
 LOWEST = (3, 11)
 FIRST_UNTESTED = (3, 16)
@@ -67,6 +74,7 @@ RANGE = f">={LOWEST[0]}.{LOWEST[1]},<{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1]}"
 # The newest minor inside the range, and the command that installs it.
 INSIDE = f"{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1] - 1}"
 INSTALL = f"uv python install {INSIDE}"
+# --- start_check copy end ---
 # The options of the kernel start form.
 KERNEL_FLAGS = ("-I", "-S", "-B")
 

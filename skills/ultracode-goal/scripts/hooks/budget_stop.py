@@ -103,7 +103,12 @@ of the record resolver, lib/ucg_records.py; stderr names each comparison
 that failed. Where the scalar leads to a repository with no pin witness or no
 segment record holding a start path, it skips the self-check and books as in
 8.0.0's form, from its environment and its defaults; started in 8.0.0's
-command form, with no argument, it runs no self-check either.
+command form, with no argument, it runs no self-check either. On a Python
+below the tested range, `>=3.11,<3.16` as its fenced copy of
+lib/start_check.py's range holds it, which cannot evaluate this file's
+annotations, it lets the stop go ahead uncounted, exit 0, with one line on
+stderr naming the version and the range, before it reads anything (on native
+Windows it lets the stop go ahead before that).
 
 State file: <impl>/.budget-<story>.json  {turns:int}
 Turn-ceiling marker: <impl>/.escalation-<story>.md
@@ -133,6 +138,34 @@ HOOK_WARNING = (
 # anything else is imported or read: nothing is printed and no turn is booked
 # (the guard says why, on every tool call).
 if sys.platform in NATIVE_WINDOWS_PLATFORMS:
+    sys.exit(0)
+
+# This hook imports nothing from lib/, so it keeps its own copy of
+# lib/start_check.py's tested range between the two fence lines below, line
+# for line, and the parity test in tests/test_kernel_self_check.py compares
+# the two.
+# --- start_check copy begin: lib/start_check.py, line for line ---
+# The tested range: its lowest minor, and the first minor not tested.
+LOWEST = (3, 11)
+FIRST_UNTESTED = (3, 16)
+RANGE = f">={LOWEST[0]}.{LOWEST[1]},<{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1]}"
+# The newest minor inside the range, and the command that installs it.
+INSIDE = f"{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1] - 1}"
+INSTALL = f"uv python install {INSIDE}"
+# --- start_check copy end ---
+
+# On a Python below the tested range, which cannot evaluate this file's
+# annotations, the stop goes ahead uncounted, before anything else is read,
+# with one line on stderr: the guard, started there too, refuses every tool
+# call and says how to arm the hooks on a Python inside the range.
+if tuple(sys.version_info[:2]) < LOWEST:
+    print(
+        "budget_stop: it runs on Python "
+        + "%d.%d.%d" % tuple(sys.version_info[:3])
+        + f", outside the tested range {RANGE}, below it; this turn is not counted. Arm UCG's hooks on a Python "
+        + f"inside the range, such as Python {INSIDE}, which `{INSTALL}` installs, typed in a terminal.",
+        file=sys.stderr,
+    )
     sys.exit(0)
 
 import errno
