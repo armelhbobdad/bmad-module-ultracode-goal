@@ -3305,9 +3305,13 @@ def test_an_empty_install_version_is_null(tmp_path):
 
 
 def _module_at(fake_path: str):
-    """The script's source run as a module whose __file__ is fake_path, which need not exist."""
+    """The script's source run as a module whose __file__ is fake_path, which need not exist. The real scripts folder
+    goes first on sys.path before it runs, as for any copy of a kernel script run outside that folder, so its `lib`
+    imports resolve whatever ran before it in the same process."""
     module = types.ModuleType("health_check_fp_at_a_fake_path")
     module.__file__ = fake_path
+    if sys.path[:1] != [str(SCRIPT.parent)]:
+        sys.path.insert(0, str(SCRIPT.parent))
     exec(compile(SCRIPT.read_text(encoding="utf-8"), fake_path, "exec"), module.__dict__)
     return module
 

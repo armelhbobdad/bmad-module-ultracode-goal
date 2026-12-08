@@ -712,6 +712,14 @@
         "test_without_a_record_no_shape_reads_as_a_split": "af4124d71c7603354aeef5dd4839930c226fd4b2f0dae12d454b4702341be553"
       },
       "words": "the roll-up's pointer at the split record now prints the whole story_sizing.py call, with --parent-acs, one --child for each row above that extends the id and the folder of sprint-status.yaml after --record, where it printed only --parent and a bare --record, which story_sizing.py refuses; the test asserts that call"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_health_check_fp.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "85545e147249c9bdc4de1e5dd2061f0a204bace144b4cbd19996f814d2cedf27",
+      "words": "the helper that runs the script's source from a fake path puts the real scripts folder first on sys.path before it runs, so the script's lib imports resolve when the shallow-script test runs alone in its process"
     }
   ]
 }
