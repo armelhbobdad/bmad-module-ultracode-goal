@@ -103,8 +103,8 @@ So `and/or`, `pass/fail`, `Node.js`, a URL, an e-mail address, a version
 string, an issue reference or a token holding a glob or a `$` is not a path.
 
 Usage:
-    uv run claim_check.py --message <file, or - for stdin> [--message <file> ...] [--project-root <dir>]
-        [--artifacts-root <dir> ...] [--tea-config <file>] [--amend]
+    <start path> -I -S -B <skill-root>/scripts/claim_check.py --message <file, or - for stdin>
+        [--message <file> ...] [--project-root <dir>] [--artifacts-root <dir> ...] [--tea-config <file>] [--amend]
 
 Output: JSON on stdout, `{"named": [...], "staged": [...], "not_in_diff":
 [...], "ignored": [...], "clean": bool}`, where `clean` means `not_in_diff`

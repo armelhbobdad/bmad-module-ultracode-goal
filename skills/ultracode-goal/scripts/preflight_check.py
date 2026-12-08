@@ -59,6 +59,14 @@ Output: JSON to stdout. Exit 0 whenever a payload is produced (a non-green
 preflight is a valid result, not an error). Exit 2 is reserved for invocation
 errors where no useful payload can be produced.
 
+The start path: on every run of the default mode, once the launch step has
+run, the JSON holds `start_path`, the interpreter start path the current
+segment's record holds for the repository `--project-root` lies in, when that
+repository holds a pin witness, and `start_path_quoted`, the same path as
+`shlex.quote` writes it: the path a kernel-script call names in the kernel
+start form. Both are null where no start path is recorded: a project root in
+no repository, or in one no launch has pinned, a launch that waits included.
+
 The segment launch: once `build_report` has returned, the default mode runs
 the launch on the repository `--project-root` lies in, never on the one of
 the working folder, when that repository holds no pin witness (its first
@@ -187,6 +195,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -3048,6 +3057,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if launch is not None:
         report["launch"] = launch
+    start = start_check.pinned_start_path(project_root)
+    report["start_path"] = start
+    report["start_path_quoted"] = None if start is None else shlex.quote(start)
     print(json.dumps(report, indent=2))
     return 0
 

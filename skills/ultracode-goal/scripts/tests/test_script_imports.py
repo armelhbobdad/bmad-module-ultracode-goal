@@ -20,18 +20,17 @@ of the file; an import of `lib/` is not one.
   sibling or `lib/`, read from its source, starts as
   `<interpreter> -I -S -B <script> --help`, where Python puts no script folder
   on `sys.path`, and prints its usage with no import error: the script puts
-  its own folder on `sys.path` itself, before that import. A script that is a
-  module and no command (`headless_envelope.py`, which has no usage) exits 0
-  with nothing on stdout or stderr instead. The interpreter is
-  the one that runs the tests; a start is reported by the error line its
-  traceback ends with, or as one that prints no usage.
+  its own folder on `sys.path` itself, before that import. Every one has a
+  usage, `headless_envelope.py`'s command-line entry included. The
+  interpreter is the one that runs the tests; a start is reported by the
+  error line its traceback ends with, or as one that prints no usage.
 - `test_documented_start_beside_a_project_lib_package`: each top-level
   script but the install-time ones starts the way the stage text starts it,
   `uv run <script> --help`, from a project folder holding a plain `lib`
-  package of its own that is on `PYTHONPATH`, and prints its usage (a module
-  that is no command exits 0 with nothing on stdout); no file of the
-  project's `lib` runs. The kernel's `lib/` is a regular package, so the
-  scripts' own folder, first on `sys.path`, wins over any `lib` after it.
+  package of its own that is on `PYTHONPATH`, and prints its usage,
+  `headless_envelope.py` among them; no file of the project's `lib` runs.
+  The kernel's `lib/` is a regular package, so the scripts' own folder,
+  first on `sys.path`, wins over any `lib` after it.
 - `test_headless_envelope_loads_in_a_project_with_a_lib_package`: a process
   started in such a project folder loads `headless_envelope.py` by file path,
   and imports it with the scripts folder put first or last on `sys.path`,
@@ -236,14 +235,8 @@ _PATH_LINE = re.compile(r"^\s*(?:sys\.path\.(?:insert|append)\(|if sys\.path\[:1
 _ERROR_LINE = re.compile(r"^\w+Error: .*$", re.MULTILINE)
 
 
-# The top-level scripts that are modules and no commands: a start prints nothing.
-_NO_USAGE = frozenset({"headless_envelope.py"})
-
-
-def _isolated_start_problem(script: Path, cwd: Path, usage: bool = True) -> str | None:
-    """What stops a start of the script under -I -S -B before its usage output (the error it raised first), or None.
-
-    Without `usage`, the script is a module: a clean start exits 0 with nothing on stdout or stderr."""
+def _isolated_start_problem(script: Path, cwd: Path) -> str | None:
+    """What stops a start of the script under -I -S -B before its usage output (the error it raised first), or None."""
     proc = subprocess.run(
         [sys.executable, "-I", "-S", "-B", str(script), "--help"],
         cwd=cwd,
@@ -255,9 +248,6 @@ def _isolated_start_problem(script: Path, cwd: Path, usage: bool = True) -> str 
     error = _ERROR_LINE.search(proc.stderr)
     if error:
         return error.group(0)
-    if not usage:
-        clean = proc.returncode == 0 and not proc.stdout and not proc.stderr
-        return None if clean else f"exit {proc.returncode} from a module start: {proc.stdout[-500:]}{proc.stderr[-2000:]}"
     if not proc.stdout.startswith("usage: "):
         return f"exit {proc.returncode} with no usage output: {proc.stderr[-2000:]}"
     return None
@@ -285,7 +275,7 @@ _START_SEEDS = {
 @pytest.mark.parametrize("script", [*_importing_scripts(_SCRIPTS), *_START_SEEDS])
 def test_isolated_start_finds_siblings(script, tmp_path):
     if script not in _START_SEEDS:
-        assert _isolated_start_problem(_SCRIPTS / script, tmp_path, usage=script not in _NO_USAGE) is None
+        assert _isolated_start_problem(_SCRIPTS / script, tmp_path) is None
         return
     root = _copy_scripts(tmp_path)
     # The scripts the parameters come from hold those the module names.
@@ -339,8 +329,6 @@ def _documented_start_problem(script: Path, project: Path) -> str | None:
     error = _ERROR_LINE.search(proc.stderr)
     if error:
         return error.group(0)
-    if script.name in _NO_USAGE:
-        return None if proc.returncode == 0 and not proc.stdout else f"exit {proc.returncode} from a module start: {proc.stdout[-500:]}"
     if not proc.stdout.startswith("usage: "):
         return f"exit {proc.returncode} with no usage output: {proc.stderr[-2000:]}"
     return None

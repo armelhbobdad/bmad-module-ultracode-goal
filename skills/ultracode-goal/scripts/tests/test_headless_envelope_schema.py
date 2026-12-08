@@ -675,3 +675,111 @@ def test_stability_headless_block_matches_the_omit_reason_contract():
     )
     # the block agrees with the code, which is the drift this closes
     assert "reason" not in he.build_complete_envelope("/tmp/dl.md")
+
+
+@pytest.mark.parametrize(
+    "emit",
+    [
+        "not-a-bmad-project",
+        "epic-already-complete",
+        "epic-unresolved",
+        "preflight-blocker-list",
+        "preflight-formalize-verdict",
+        "finalize-complete",
+        "finalize-blocked",
+        "formalize-accept",
+        "formalize-reject",
+        "blockers-that-are-no-json",
+        "a-complete-shaped-mapping-as-blockers",
+        "blocked-with-no-blockers",
+    ],
+)
+def test_cli_entry_same_bytes(emit, tmp_path):
+    """The command-line entry, `headless_envelope.py complete|blocked`, prints the
+    same bytes as the library call for each emit the stage text makes: stdout is
+    `render_envelope` of the envelope the call returns, with no line end, and the
+    decision log and `run-result.json` hold the bytes the call leaves (none where
+    the emit passes no implementation-artifacts folder). The blockers reach the
+    entry as JSON, a file or stdin, an ordered list or a formalize verdict;
+    blockers that are no JSON reach the call as None, an unreadable verdict. A
+    call the library refuses, a complete-shaped mapping, the entry refuses too,
+    and so it does `blocked` with no blockers: exit 2, nothing printed, nothing
+    written."""
+    import subprocess
+    import sys
+
+    reds = [
+        {"source": "story 61-1-sample-story, criterion 2", "decision_needed": "no observable outcome; décision à prendre", "kind": "red"},
+        {"id": "tea_skills", "detail": "the profile's TEA skills are missing:\n  bmad-testarch-trace"},
+        {"source": "story 61-2-sample-story", "decision_needed": "two readings of the criterion", "kind": "ambiguous"},
+    ]
+    verdict = {
+        "verdict": "blocked",
+        "judgment_candidates": [{"source": "story 61-2-sample-story", "why_machine_cannot_decide": "two readings", "kind": "ambiguous"}],
+        "judged_candidates": [{"source": "story 61-1-sample-story", "why_machine_cannot_decide": "confirmed", "kind": "red", "judged_as": "red"}],
+    }
+    impl = tmp_path / "impl-artifacts"
+    report = str(tmp_path / "run" / "run-report.md")
+    deferred = str(impl / "deferred-work.md")
+    # Each emit: its status, its blockers (None for none, a string for text that is no JSON), then whether it
+    # passes the report, the deferred-work file and impl.
+    emits = {
+        "not-a-bmad-project": ("blocked", [{"decision_needed": "not a BMAD project"}], False, False, False),
+        "epic-already-complete": ("blocked", [{"decision_needed": "epic already complete"}], False, False, True),
+        "epic-unresolved": ("blocked", [{"decision_needed": "epic unresolved"}], False, False, True),
+        "preflight-blocker-list": ("blocked", reds, False, False, True),
+        "preflight-formalize-verdict": ("blocked", verdict, False, False, True),
+        "finalize-complete": ("complete", None, True, True, True),
+        "finalize-blocked": ("blocked", [{"source": "story 61-3-sample-story", "decision_needed": "escalated"}], True, True, True),
+        "formalize-accept": ("complete", None, True, True, False),
+        "formalize-reject": ("blocked", reds[:1], True, True, False),
+        "blockers-that-are-no-json": ("blocked", "[{sample", False, False, True),
+        "a-complete-shaped-mapping-as-blockers": ("blocked", {"status": "complete", "skill": "ultracode-goal"}, False, False, True),
+        "blocked-with-no-blockers": ("blocked", None, False, False, True),
+    }
+    status, blockers, with_report, with_deferred, with_impl = emits[emit]
+    log = tmp_path / "run" / ".decision-log.md"
+    log.parent.mkdir(parents=True)
+    log.write_text("# Decision log\n", encoding="utf-8")
+    result = impl / _RESULT_FILE
+    options = {
+        "report": report if with_report else None,
+        "deferred_work": deferred if with_deferred else None,
+        "impl_artifacts": str(impl) if with_impl else None,
+    }
+
+    def state() -> tuple[bytes, bytes | None]:
+        return log.read_bytes(), result.read_bytes() if result.exists() else None
+
+    # The library call, as (exit, stdout, decision log, run-result.json): a refused call prints and writes nothing.
+    try:
+        if status == "complete":
+            envelope = he.build_complete_envelope(str(log), **options)
+        elif blockers is None:
+            raise TypeError("no blockers")
+        else:
+            envelope = he.build_headless_envelope(None if isinstance(blockers, str) else blockers, str(log), **options)
+        library = (0, he.render_envelope(envelope).encode("utf-8"), *state())
+        assert library[3] == (library[1] if with_impl else None)
+    except (TypeError, ValueError):
+        library = (2, b"", *state())
+        assert library[2:] == (b"# Decision log\n", None)
+
+    log.write_text("# Decision log\n", encoding="utf-8")
+    if result.exists():
+        result.unlink()
+    argv = [sys.executable, "-I", "-S", "-B", str(_HELPER), status, "--decision-log", str(log)]
+    stdin = None
+    if isinstance(blockers, dict):
+        source = tmp_path / "blockers.json"
+        source.write_text(json.dumps(blockers), encoding="utf-8")
+        argv += ["--blockers", str(source)]
+    elif blockers is not None:
+        argv += ["--blockers", "-"]
+        stdin = (blockers if isinstance(blockers, str) else json.dumps(blockers)).encode("utf-8")
+    for option, value in options.items():
+        if value is not None:
+            argv += ["--" + option.replace("_", "-"), value]
+    done = subprocess.run(argv, input=stdin, capture_output=True, cwd=tmp_path, timeout=120, check=False)
+    assert b"Traceback" not in done.stderr, done.stderr.decode("utf-8", "replace")
+    assert (done.returncode, done.stdout, *state()) == library

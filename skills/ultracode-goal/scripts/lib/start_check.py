@@ -36,6 +36,14 @@ for an authority script and 0 for a reporter::
   repository holds a start path (so there is nothing to compare with, and the
   launch that records one must still run), it returns and changes nothing.
   ``rearm.py`` never calls it.
+- ``pinned_start_path(where)``: the start path the self-check compares with,
+  on the repository of ``where`` (the working folder when it is None), or None
+  where the self-check returns before comparing. Preflight prints it.
+- ``printed_command(script, name)``: the command a kernel script prints for
+  the operator to start the kernel script ``name`` beside ``script``: the
+  accepted command where the working folder's repository has a pinned start
+  path, else ``uv run`` and the script's path, the form of a first launch,
+  each path as ``shlex.quote`` writes it.
 
 The check catches a wrong start made by mistake (plain ``uv run``, another
 interpreter, a version file); it proves nothing about the interpreter, which
@@ -116,18 +124,39 @@ def accepted_command(start: str, script: str) -> str:
     return " ".join([shlex.quote(start), *KERNEL_FLAGS, shlex.quote(os.path.abspath(script))])
 
 
-def self_check(status: int, script: str) -> None:
-    """On a pinned repository, refuse a start other than the kernel start form: print the failed comparisons and the
-    accepted command on stderr, and exit with ``status``. Anywhere else, return and change nothing."""
+def pinned_start_path(where=None) -> str | None:
+    """The recorded start path of the repository of `where`, the working folder when it is None, found as every
+    kernel script finds its common dir; None where that folder lies in no repository, in one with no pin witness,
+    or where no record holds a start path."""
     from lib import pin_common, ucg_records
 
     try:
-        common_dir = ucg_records.find_common_dir()
+        common_dir = ucg_records.find_common_dir() if where is None else ucg_records.find_common_dir(where)
         if not pin_common.has_pin(common_dir):
-            return
-        start = recorded_start_path(common_dir)
+            return None
+        return recorded_start_path(common_dir)
     except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError, ValueError):
-        return
+        return None
+
+
+def printed_command(script: str, name: str) -> str:
+    """The command that starts the kernel script `name`, in the folder of the script `script`, as a kernel script
+    prints it for the operator: its kernel start form on the pinned start path of the working folder's repository,
+    else `uv run` and its path, the form of a first launch. Each path as `shlex.quote` writes it."""
+    import os
+    import shlex
+
+    path = os.path.join(os.path.dirname(os.path.abspath(script)), name)
+    start = pinned_start_path()
+    if start is None:
+        return f"uv run {shlex.quote(path)}"
+    return accepted_command(start, path)
+
+
+def self_check(status: int, script: str) -> None:
+    """On a pinned repository, refuse a start other than the kernel start form: print the failed comparisons and the
+    accepted command on stderr, and exit with ``status``. Anywhere else, return and change nothing."""
+    start = pinned_start_path()
     if start is None:
         return
     failed = comparisons(start)

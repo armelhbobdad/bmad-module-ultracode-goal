@@ -2873,3 +2873,189 @@ def test_the_fragment_pin_reds_on_the_claim_it_replaced(name, claim, replaced):
     text = _release_notes(name)
     assert claim in text
     assert _fragment_failures(name, text.replace(claim, replaced))
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "a-second-invocation",
+        "a-third-invocation",
+        "a-folder-holding-the-first-and-the-third",
+        "an-invocation-that-fails",
+        "seeded-a-copy-that-writes-over-the-trail",
+        "seeded-a-copy-that-prints-the-moved-path-too",
+        "seeded-a-copy-that-moves-the-trail-before-it-fails",
+    ],
+)
+def test_a_second_invocation_keeps_the_first_trail(case, tmp_path):
+    """Once it has built the trail, and before it writes `gate-trail.md`, the
+    script moves a trail already there to `gate-trail-<n>.md` in the same
+    folder, `<n>` one past the highest number such a file there carries, from
+    1, and prints only the path it wrote: a second invocation leaves the first
+    trail in `gate-trail-1.md`, a third the second in `gate-trail-2.md`, and in
+    a folder holding `gate-trail-1.md` and `gate-trail-3.md` the trail moves to
+    `gate-trail-4.md`. An invocation that fails moves nothing and writes
+    nothing. Each seeded case runs a copy of the scripts whose `gate_trail.py`
+    writes over the trail, prints the moved trail's path too, or moves the
+    trail before it fails, and is reported."""
+    # Each seeded copy: the statement of gate_trail.py it changes, and what it becomes.
+    seeds = {
+        "seeded-a-copy-that-writes-over-the-trail": (
+            'if __name__ == "__main__":',
+            '_keep_earlier_trail = lambda out: None\n\n\nif __name__ == "__main__":',
+        ),
+        "seeded-a-copy-that-prints-the-moved-path-too": (
+            "    print(str(out))\n",
+            '    print(str(out))\n    print(str(out.with_name("gate-trail-1.md")))\n',
+        ),
+        "seeded-a-copy-that-moves-the-trail-before-it-fails": (
+            "    args = parser.parse_args(argv)\n",
+            "    args = parser.parse_args(argv)\n"
+            '    _trail = Path(args.run_dir) / "gate-trail.md"\n'
+            "    if _trail.exists():\n"
+            '        _trail.replace(_trail.with_name("gate-trail-1.md"))\n',
+        ),
+    }
+    script = SCRIPT
+    if case in seeds:
+        copy = tmp_path / "scripts"
+        shutil.copytree(SCRIPTS, copy, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+        script = copy / "gate_trail.py"
+        source = script.read_text(encoding="utf-8")
+        old, new = seeds[case]
+        assert source.count(old) == 1, old
+        script.write_text(source.replace(old, new), encoding="utf-8")
+    run_dir = tmp_path / "run"
+
+    def invoke(folder: Path, *stories: str) -> subprocess.CompletedProcess:
+        argv = [sys.executable, str(script), "--run-dir", str(folder), "--profile", "light", "--epic", "61"]
+        for story in stories:
+            argv += ["--story", story]
+        return subprocess.run([*argv, "--repo", str(tmp_path)], capture_output=True, text=True, cwd=tmp_path, check=False)
+
+    def trail(*stories: str) -> bytes:
+        """The trail an invocation with `stories` writes into an empty folder."""
+        folder = tmp_path / ("reference-" + "-".join(stories))
+        assert invoke(folder, *stories).returncode == 0
+        return (folder / "gate-trail.md").read_bytes()
+
+    def problems(done: subprocess.CompletedProcess, wrote: bool, expected: dict[str, bytes]) -> list[str]:
+        """What the invocation `done` and the run folder lack: the path written alone on stdout (nothing when it
+        wrote nothing), and each file of `expected` with its bytes, and no other file."""
+        found = {path.name: path.read_bytes() for path in run_dir.iterdir()}
+        out = []
+        if done.stdout != (f"{run_dir / 'gate-trail.md'}\n" if wrote else ""):
+            out.append(f"stdout {done.stdout!r}, stderr {done.stderr!r}")
+        if found != expected:
+            out.append(f"the run folder holds {sorted(found)}, with these bytes, not {sorted(expected)}")
+        return out
+
+    first, second, third = (f"61-{n}-sample-story" for n in (1, 2, 3))
+    if case == "a-third-invocation":
+        assert invoke(run_dir, first).returncode == 0
+        assert invoke(run_dir, second).returncode == 0
+        expected = {"gate-trail-1.md": trail(first), "gate-trail-2.md": trail(second), "gate-trail.md": trail(third)}
+        found = problems(invoke(run_dir, third), True, expected)
+    elif case == "a-folder-holding-the-first-and-the-third":
+        run_dir.mkdir()
+        earlier = {"gate-trail-1.md": b"# Gate trail: a first sample\n", "gate-trail-3.md": b"# Gate trail: a third sample\n"}
+        for name, text in earlier.items():
+            (run_dir / name).write_bytes(text)
+        assert invoke(run_dir, first).returncode == 0
+        expected = {**earlier, "gate-trail-4.md": trail(first), "gate-trail.md": trail(second)}
+        found = problems(invoke(run_dir, second), True, expected)
+    elif case in ("an-invocation-that-fails", "seeded-a-copy-that-moves-the-trail-before-it-fails"):
+        assert invoke(run_dir, first).returncode == 0
+        found = problems(invoke(run_dir, " "), False, {"gate-trail.md": trail(first)})
+    else:
+        assert invoke(run_dir, first).returncode == 0
+        found = problems(invoke(run_dir, second), True, {"gate-trail-1.md": trail(first), "gate-trail.md": trail(second)})
+    if case in seeds:
+        assert found, case
+    else:
+        assert found == []
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "a-header-with-a-suffix",
+        "a-header-it-reads-with-no-suffix",
+        "a-header-it-does-not-read-with-a-suffix",
+        "a-bold-header-with-a-suffix",
+        "a-node-header-beside-a-tests-header",
+        "seeded-a-copy-that-matches-whole-headers-only",
+        "seeded-a-copy-that-reads-no-tests-header",
+        "seeded-a-copy-that-reads-every-suffixed-header-as-tests",
+        "seeded-a-copy-that-reads-the-node-header-as-test",
+    ],
+)
+def test_a_test_header_with_a_suffix_is_read(case, tmp_path):
+    """A matrix's test column is read under a header whose name before a
+    parenthesized suffix is one the trail reads: ``Tests (`path:line`)``
+    gives the trail its planned tests, and so does ``**Tests** (`path:line`)``;
+    `Tests`, with no suffix, still does (a control); ``Notes (`path:line`)``,
+    whose name is none the trail reads, gives no test column, every
+    planned-test cell `n/a`, as before (a control); and a header the trail
+    reads whole keeps its own place in the preference, so `Test (node)` beside
+    `Tests` leaves `Tests` the test column, as before (a control). Each seeded
+    case renders with a copy of the script, one that matches whole headers
+    only, one that reads no `tests` header, one that reads every suffixed
+    header as `tests` and one that reads `Test (node)` as `test`, and is
+    reported."""
+    # Each case: the headers between the criterion and the result, the one the trail reads as the test column
+    # (None for none), and the copy's change, if any.
+    cases = {
+        "a-header-with-a-suffix": (("Tests (`path:line`)",), 0, None),
+        "a-header-it-reads-with-no-suffix": (("Tests",), 0, None),
+        "a-header-it-does-not-read-with-a-suffix": (("Notes (`path:line`)",), None, None),
+        "a-bold-header-with-a-suffix": (("**Tests** (`path:line`)",), 0, None),
+        "a-node-header-beside-a-tests-header": (("Test (node)", "Tests"), 1, None),
+        "seeded-a-copy-that-matches-whole-headers-only": (
+            ("Tests (`path:line`)",),
+            0,
+            "_header_name = lambda header: header",
+        ),
+        "seeded-a-copy-that-reads-no-tests-header": (
+            ("Tests",),
+            0,
+            '_TEST_HEADER_PREFERENCE = tuple(name for name in _TEST_HEADER_PREFERENCE if name != "tests")',
+        ),
+        "seeded-a-copy-that-reads-every-suffixed-header-as-tests": (
+            ("Notes (`path:line`)",),
+            None,
+            '_normalize_header = lambda cell, _read=_normalize_header: "tests" if "(" in cell else _read(cell)',
+        ),
+        "seeded-a-copy-that-reads-the-node-header-as-test": (
+            ("Test (node)", "Tests"),
+            1,
+            '_normalize_header = lambda cell, _read=_normalize_header: "test" if _read(cell) == "test (node)" else _read(cell)',
+        ),
+    }
+    headers, read, change = cases[case]
+    module = gate_trail
+    if change is not None:
+        module = _mutant('if __name__ == "__main__":', change + '\n\n\nif __name__ == "__main__":')
+    story = "61-1-sample-story"
+    trace = tmp_path / "test-artifacts" / "traceability"
+    trace.mkdir(parents=True)
+    columns = [[f"`tests/test_sample.py:{n}{at}`" for n in (1, 2)] for at in range(len(headers))]
+    body = "".join(f"| AC-{n} | " + " | ".join(column[n - 1] for column in columns) + " | PASS |\n" for n in (1, 2))
+    (trace / f"trace-{story}.md").write_text(
+        "---\nworkflowType: 'testarch-trace'\n---\n\n"
+        f"| AC | {' | '.join(headers)} | Result |\n|{' -- |' * (len(headers) + 2)}\n{body}",
+        encoding="utf-8",
+    )
+    text = module.render(
+        [story],
+        epic="61",
+        profile="light",
+        impl_artifacts=tmp_path / "impl-artifacts",
+        test_artifacts=trace.parent,
+        trace_output=trace,
+        decision_log=None,
+        repo=tmp_path,
+    )
+    planned = [row[1] for row in rows(section(text, story))]
+    reported = planned != (columns[read] if read is not None else ["n/a", "n/a"])
+    assert reported == case.startswith("seeded"), (case, planned)

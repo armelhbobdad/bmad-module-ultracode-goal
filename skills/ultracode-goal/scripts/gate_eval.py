@@ -65,8 +65,9 @@ Artifact resolution:
     and then to the fail-closed rule above. Following one verbatim let a story
     advance on a neighbour's gate, and on files outside the directory entirely.
 
-    python3 gate_eval.py --trace-output DIR --profile production --story 61-6 \
-        --nfr DIR/nfr-assessment.md --test-review DIR/test-review.md
+    <start path> -I -S -B <skill-root>/scripts/gate_eval.py --trace-output DIR \
+        --profile production --story 61-6 --nfr DIR/nfr-assessment.md \
+        --test-review DIR/test-review.md
 """
 
 from __future__ import annotations
@@ -1362,10 +1363,11 @@ def rollup_gate(
             # resolve it, record or not.
             above = _rows_extending_above(stories, key)
             if above:
+                record = start_check.printed_command(__file__, "story_sizing.py")
                 reasons.append(
                     f"story {key}: rows above it extend its id ({', '.join(above)}) "
                     "and no split record is beside sprint-status.yaml; if it was "
-                    "decomposed, record the split with story_sizing.py --parent "
+                    f"decomposed, record the split with {record} --parent "
                     f"{key} --record and re-run the roll-up"
                 )
         if status not in _ROLLUP_SEVERITY:
@@ -1560,7 +1562,7 @@ def main(argv: list[str] | None = None) -> int:
         "--sprint-status. Fail-closed: any not-done story, and any done story "
         "with no resolvable gate artifact of its own, refuses to NOT_EVALUATED, "
         "except a decomposed parent whose split record (.split-<key>.json beside "
-        "--sprint-status, written by story_sizing.py --record) names children that "
+        "--sprint-status, which story_sizing.py writes) names children that "
         "are each another story row of the epic, with no chain of records back to "
         "it, and which has no trace report, gate decision or trace summary of its "
         "own: its children's gates stand in for it.",

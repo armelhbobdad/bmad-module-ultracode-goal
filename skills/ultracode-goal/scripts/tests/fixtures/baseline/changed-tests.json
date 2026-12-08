@@ -431,6 +431,30 @@
       },
       "outside": "ce78b153caf5500c14d1c4e663cce5451473ff4744f10a2706f5228053fbeec6",
       "words": "the Stop hook's reviewed imports gain the four standard-library modules its fenced copy of the record resolver needs"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/fixtures/ucg_status/status_render_writes.py.txt",
+      "done": [
+        "regenerated"
+      ],
+      "sha256": "61c152c1f96dcbfe60d19493e3af26cc1f51fbf702e4ca78a7e71ae0cc4372ec",
+      "words": "the copy of the status renderer with one write in it, regenerated for the renderer's usage line in the kernel start form"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_headless_envelope_schema.py",
+      "done": [
+        "extended"
+      ],
+      "outside": "d89cc1408d8bcde0f7a17040cc835e14b29c2c20d3b1a5b9df58e42014a71930",
+      "words": "a test function that runs the envelope's command-line entry for each emit the stage text makes and compares its stdout, the decision log and run-result.json with the library call's bytes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_trail.py",
+      "done": [
+        "extended"
+      ],
+      "outside": "3202aabab6ed209b475308ac7d71ea7a0fe21f0b27cff7ce63b181646bf2480b",
+      "words": "two test functions: a second, a third and a numbered-gap invocation keep each earlier trail under gate-trail-<n>.md while a failing one moves nothing, and a matrix test header with a parenthesized suffix is read by its name before the suffix, each with seeded copies of the script"
     }
   ]
 }

@@ -79,6 +79,13 @@ them or keys its table only by a bare `ID`, `Criterion` or `Criteria` with no
 test column (a table `criterion_rows` skips), leaves them to the trace report,
 so it adds none either.
 
+A table's test column is found by its header's name, never by its position,
+the most preferred of the names `_TEST_HEADER_PREFERENCE` holds. A header that
+is not itself one of them reads as its name before a parenthesized suffix set
+apart from it by a blank, so ``Tests (`path:line`)`` reads as `tests`; one
+whose name before the suffix is none of them gives no test column, and a
+parenthesis that ends a word (`planned test(s)`) is part of the name.
+
 A decomposed child's section keeps only the rows of the criteria it claims, as
 the split record `.split-<parent key>.json` beside sprint-status.yaml gives
 them (`story_sizing.py --record` writes it, the machine record of the row
@@ -107,11 +114,20 @@ are refused up front - exit 2, nothing written - which is the invocation-error
 lane `--run-dir` and `--profile` already occupy, and costs a re-issued command
 rather than a run.
 
+A run folder can already hold the trail an earlier invocation wrote. Once the
+new trail is built, and before it writes `gate-trail.md`, the script moves the
+one there to `gate-trail-<n>.md` in the same folder, `<n>` one past the highest
+number such a file there carries, from 1, so no invocation's trail is written
+over; it prints only the path it wrote. An invocation refused before that
+moves nothing and writes nothing, and one that cannot move the earlier trail
+stops with the error before it writes.
+
 Gate-artifact resolution is imported from `gate_eval.py` rather than
 re-implemented, so the trail always describes the same file that decided.
 
-    python3 gate_trail.py --run-dir DIR --impl-artifacts DIR --trace-output DIR \
-        --profile light --story 4-1 --story 4-2
+    <start path> -I -S -B <skill-root>/scripts/gate_trail.py --run-dir DIR \
+        --impl-artifacts DIR --trace-output DIR --profile light \
+        --story 61-1 --story 61-2
 """
 
 from __future__ import annotations
@@ -137,6 +153,7 @@ start_check.self_check(1, __file__)
 
 import argparse
 import json
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -147,6 +164,8 @@ import gate_eval  # noqa: E402  (sibling script, path set above)
 from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
 
 OUTPUT_NAME = "gate-trail.md"
+# The name an earlier invocation's trail is moved to, beside the new one: `gate-trail-<n>.md`.
+_KEPT_TRAIL = re.compile(r"gate-trail-(\d+)\.md")
 
 # The five columns this trail exists to trace. Every rendered row carries all
 # five: drop one and the trail stops being an audit trail.
@@ -357,6 +376,25 @@ def _column(headers: list[str], preference: tuple[str, ...]) -> int | None:
     return None
 
 
+# A header's name and a parenthesized suffix set apart from it by a blank: ``tests (`path:line`)``. A
+# parenthesis that ends a word (`planned test(s)`) is part of the name.
+_HEADER_SUFFIX = re.compile(r"(?P<name>.*?\S)\s+\([^()]*\)")
+
+
+def _header_name(header: str) -> str:
+    """The name a normalized header reads as for the test column: itself when `_TEST_HEADER_PREFERENCE` names it,
+    else its name before a parenthesized suffix, else itself."""
+    if header in _TEST_HEADER_PREFERENCE:
+        return header
+    suffixed = _HEADER_SUFFIX.fullmatch(header)
+    return _normalize_header(suffixed.group("name")) if suffixed else header
+
+
+def _test_column(headers: list[str]) -> int | None:
+    """The test column: the most preferred header name present, each header read by `_header_name`."""
+    return _column([_header_name(header) for header in headers], _TEST_HEADER_PREFERENCE)
+
+
 def _result_column(headers: list[str]) -> int | None:
     """The result column: an exact result name, else a pass count, else coverage.
 
@@ -421,7 +459,7 @@ def _criterion_table(
         # alone skipped the one table that names the acceptance criteria.
         ac_at = ac_cols[0]
         keys = {headers[i] for i in ac_cols}
-        test_at = _column(headers, _TEST_HEADER_PREFERENCE)
+        test_at = _test_column(headers)
         result_at = _result_column(headers)
         # Coverage is not a pass: where it is the only result-like column, its
         # cells are labelled so `FULL` cannot read as a passing result.
@@ -1394,9 +1432,21 @@ def main(argv: list[str] | None = None) -> int:
 
     run_dir.mkdir(parents=True, exist_ok=True)
     out = run_dir / OUTPUT_NAME
+    _keep_earlier_trail(out)
     out.write_text(text, encoding="utf-8")
     print(str(out))
     return 0
+
+
+def _keep_earlier_trail(out: Path) -> Path | None:
+    """Move the trail an earlier invocation wrote at `out` to `gate-trail-<n>.md` beside it, `<n>` one past the
+    highest number such a file there carries, from 1; return where it went, or None when `out` holds no trail."""
+    if not out.is_file():
+        return None
+    numbers = [int(kept.group(1)) for kept in map(_KEPT_TRAIL.fullmatch, os.listdir(out.parent)) if kept]
+    target = out.with_name(f"gate-trail-{max(numbers, default=0) + 1}.md")
+    out.rename(target)
+    return target
 
 
 if __name__ == "__main__":

@@ -35,6 +35,14 @@ kernel start form in the form the allow-rule probe recorded as matching:
   and the way out, before anything is written.
 - `test_arming_refuses_a_settings_file_it_cannot_write`: a settings file in
   a folder the launch cannot write is refused with exit 1, and left as it was.
+- `test_start_path_in_json`: preflight's JSON holds the recorded start path on
+  every run, bare under `start_path` and as `shlex.quote` writes it under
+  `start_path_quoted`, the path a kernel call of the stage text names: null
+  on a run whose launch waits on a blocker, then the launch's start path, the
+  one the guard's command starts, on the launch and on a later run in the
+  kernel start form; a kernel call written with the quoted form, run through
+  `/bin/sh -c`, starts its script. One parameter each: a plain start path and
+  one that holds a space.
 
 Each launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`, the first test's from a copy of the scripts under a skill root
@@ -277,3 +285,53 @@ def test_arming_refuses_a_settings_file_it_cannot_write(launch_repository):
     assert f"UCG cannot arm its hooks in {settings_file}: writing it failed (PermissionError" in done.stderr, done.stderr
     assert settings_file.read_text(encoding="utf-8") == text
     assert [path.name for path in folder.iterdir() if path.name.endswith(".new")] == []
+
+
+# Each start-path case: the name of the folder that holds the start path.
+_START_CASES = {
+    "plain-path": "sample-python",
+    "start-path-with-a-space": "sample python folder",
+}
+
+
+@pytest.mark.parametrize("case", list(_START_CASES))
+def test_start_path_in_json(case, launch_repository):
+    fixture = launch_repository
+    python = fixture.home.parent / _START_CASES[case]
+    python.mkdir()
+    os.symlink(fixture.interpreter, python / fixture.minor)
+    start = str(python / fixture.minor)
+    env = _without_run_values(dict(fixture.env, PATH=os.pathsep.join([str(fixture.bin), str(python)])))
+
+    # A run whose launch waits on a blocker (no test framework): no start path is recorded, and both keys say so.
+    framework = fixture.repo / "pytest.ini"
+    aside = fixture.home.parent / "pytest.ini.aside"
+    framework.rename(aside)
+    waiting = fixture.run(env=env)
+    aside.rename(framework)
+    assert waiting.returncode == 0, waiting.stderr
+    report = json.loads(waiting.stdout)
+    assert "waits_on" in report["launch"], report.get("launch")
+    assert report["start_path"] is None and report["start_path_quoted"] is None, report
+
+    # The launch: the start path it recorded, the one the guard's command starts.
+    launched = fixture.run(env=env)
+    assert launched.returncode == 0, launched.stderr
+    report = json.loads(launched.stdout)
+    assert report["launch"]["interpreter"]["start_path"] == start
+    assert (report["start_path"], report["start_path_quoted"]) == (start, shlex.quote(start))
+    settings = json.loads((fixture.repo / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+    guard = _ucg_items(settings, "PreToolUse")
+    assert len(guard) == 1, guard
+    assert shlex.split(guard[0][1]["command"])[0] == report["start_path"]
+    # A kernel call written with the quoted form, as the stage text writes one, starts its script through a shell.
+    call = f"{report['start_path_quoted']} -I -S -B {shlex.quote(str(_SCRIPTS / 'story_sizing.py'))} --help"
+    started = subprocess.run(["/bin/sh", "-c", call], cwd=fixture.repo, env=env, capture_output=True, text=True, timeout=180)
+    assert started.returncode == 0 and started.stdout.startswith("usage: "), started.stderr
+
+    # A later run, in the kernel start form, launches nothing and prints the same path.
+    later = fixture.run(env=env, kernel_form=True)
+    assert later.returncode == 0, later.stderr
+    report = json.loads(later.stdout)
+    assert "launch" not in report, report["launch"]
+    assert (report["start_path"], report["start_path_quoted"]) == (start, shlex.quote(start))

@@ -164,7 +164,7 @@ own lines all carry the `ucg-drive:` prefix so the two are separable by eye and
 by grep. Capturing would buy a tidier log at the cost of hiding the only thing
 an operator has to diagnose a session that died.
 
-    python3 drive_epic.py --epic <id> --impl-artifacts DIR \\
+    <start path> -I -S -B <skill-root>/scripts/drive_epic.py --epic <id> --impl-artifacts DIR \\
         [--project-root DIR] [--profile production|light] \\
         [--permission-mode MODE] [--allow-full-autonomy] \\
         [--session-timeout SECONDS] [--skill-command CMD] \\

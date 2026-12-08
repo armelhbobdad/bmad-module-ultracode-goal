@@ -73,6 +73,7 @@ start_check.version(1, __file__)
 import argparse
 import json
 import os
+import shlex
 import subprocess
 
 from lib import launch_steps, pin_common, ucg_records
@@ -166,10 +167,13 @@ def rearm(here: str) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # The command is printed as typed, on a line of its own: a wrapped line could break a path that holds a space.
     argparse.ArgumentParser(
         prog="rearm.py",
-        description="Re-arm UCG's hooks in the kernel start form where they cannot start or refuse their own start; "
-        "typed in a terminal as `uv run --no-config <skill-root>/scripts/rearm.py`, outside the session.",
+        description="Re-arm UCG's hooks in the kernel start form where they cannot start or refuse their own\n"
+        "start. Typed in a terminal, outside the session:\n\n"
+        f"    uv run --no-config {shlex.quote(os.path.abspath(__file__))}",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     ).parse_args(argv)
     try:
         return rearm(os.getcwd())

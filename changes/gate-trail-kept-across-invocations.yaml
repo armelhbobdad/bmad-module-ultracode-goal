@@ -1,0 +1,5 @@
+type: fixed
+scope: ultracode-goal
+summary: |
+  A new invocation's gate trail no longer overwrites an earlier invocation's. When the run folder already holds a `gate-trail.md`, as it does once an earlier invocation of a work-bounded Epic finalized there, `gate_trail.py` now moves that trail to `gate-trail-<n>.md` in the same folder, `<n>` one past the highest number such a file there carries, from 1, once the new trail is built and before it writes it. It still prints only the path of the trail it wrote. An invocation that fails moves nothing and writes nothing.
+issues: [325]
