@@ -1,0 +1,4 @@
+type: added
+scope: ultracode-goal
+summary: |
+  A recovery command, `rearm.py`, typed by the operator in a terminal outside the session as `uv run --no-config <skill-root>/scripts/rearm.py`, from the checkout a segment launch armed. It runs when UCG's armed hooks cannot start or refuse their own start: the recorded interpreter is gone or fails the guard's start-time check, a hook command is not in the kernel start form, or it names a hook script where no file is. Otherwise it refuses with exit 1 and says the hooks are sound. On a repository no 9.0.0 launch has pinned, it refuses with exit 1, says so, and names the way out: run the launch, and where hook entries an 8.x release armed cannot start, remove them by hand outside the session. `--no-config` keeps a `.python-version` or a `uv.toml` of the project from choosing the interpreter uv starts it on.

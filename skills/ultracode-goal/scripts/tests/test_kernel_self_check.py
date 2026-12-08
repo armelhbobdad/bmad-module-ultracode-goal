@@ -27,7 +27,8 @@ refuses on a Python outside the tested range, with no exception.
 - `test_version_outside_range_refused`: each kernel script started on a
   Python seeded below and above the range refuses with its lane's status,
   nothing on stdout and the version on stderr; the first launch on a fixture
-  repository writes nothing.
+  repository writes nothing. `rearm.py` is held in the table by name, once,
+  and its case also reads the Python inside the range it names.
 - `test_version_check_twin`: a copy of the scripts whose one script has its
   version check taken out runs on an out-of-range Python, and the check above
   fails for it.
@@ -342,11 +343,28 @@ def _plain_folder(tmp_path: Path) -> tuple[Path, dict]:
     return folder, _git_helper().kernel_env(tmp_path / "sample-home")
 
 
-_VERSION_CASES = [f"{name}-{where}" for name in _KERNEL_SCRIPTS for where in ("below-the-range", "above-the-range")]
+# Each script the vocabulary lists, below and above the range, and `rearm.py` by name, once, whatever the list holds.
+_VERSION_CASES = [
+    *(f"{name}-{where}" for name in _KERNEL_SCRIPTS if name != _LEFT_OUT for where in ("below-the-range", "above-the-range")),
+    _LEFT_OUT,
+]
 
 
 @pytest.mark.parametrize("case", _VERSION_CASES)
 def test_version_outside_range_refused(case, tmp_path, request):
+    if case == _LEFT_OUT:
+        # Below and above the range it refuses with exit 1, and names a Python inside the range and the command that
+        # installs it.
+        script = _SCRIPTS / _LEFT_OUT
+        folder, env = _plain_folder(tmp_path)
+        _declared, _lowest, untested = _header_range(script)
+        inside = f"{untested[0]}.{untested[1] - 1}"
+        for where in ("below-the-range", "above-the-range"):
+            version = _out_of_range(script, where)
+            assert _version_problems(script, version, folder, env) == []
+            said = _seeded_start(script, version, folder, env, "--help").stderr
+            assert f"Python {inside}" in said and f"`uv python install {inside}`" in said, said
+        return
     name, where = next((name, case[len(name) + 1 :]) for name in _KERNEL_SCRIPTS if case.startswith(f"{name}-"))
     script = _SCRIPTS / name
     version = _out_of_range(script, where)

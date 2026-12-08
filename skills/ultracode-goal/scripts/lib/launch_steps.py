@@ -3,17 +3,19 @@
 # requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
-"""The steps of the segment launch that `rearm.py` is to run too, as functions.
+"""The steps of the segment launch, some of which `rearm.py` runs too, as functions.
 
 A shared kernel module, not a command: scripts import it as
 ``from lib import launch_steps``. `preflight_check.py` runs the launch from its
-default mode; the code a launch step and `rearm.py` are to share lives here.
+default mode; the code a launch step and `rearm.py` share lives here (step 3,
+the chooser, step 4 and the checkout's top, ``top_level(project_root)``).
 The tested range and the command that installs a Python inside it are
 ``lib/start_check.py``'s, which every kernel script's version check reads.
 
-Step 3, ``interpreter_and_tool_paths(project_root, common_dir)``, makes the
-state root when it is absent, chooses the interpreter, and looks for ``git``
-and ``gh`` on PATH, at every launch. It returns the chosen interpreter's start
+Step 3, ``interpreter_and_tool_paths(project_root, common_dir, recorded=None)``,
+makes the state root when it is absent, chooses the interpreter (``recorded``
+handed to the chooser), and looks for ``git`` and ``gh`` on PATH, at every
+launch. It returns the chosen interpreter's start
 path, real path and version (``interpreter``), whether the account can write
 the start path and the real path (``account_can_write``), and the ``git`` and
 ``gh`` paths and real paths with the real path of git's ``--exec-path`` folder
@@ -301,7 +303,7 @@ def tool_paths() -> dict:
 # ---------------------------------------------------------------------------
 
 
-def _top_level(project_root) -> str:
+def top_level(project_root) -> str:
     """The checkout that holds `project_root`: the first folder at or above its real path that holds a `.git`."""
     folder = Path(os.path.realpath(project_root))
     return str(next(candidate for candidate in (folder, *folder.parents) if os.path.lexists(candidate / ".git")))
@@ -318,13 +320,13 @@ def _make(folder: Path) -> list[Path]:
     return missing[::-1]
 
 
-def interpreter_and_tool_paths(project_root, common_dir) -> dict:
-    """Launch step 3 on the repository at `project_root`, whose git common dir is `common_dir`. Raises
-    NoInterpreter, having removed each folder it made."""
+def interpreter_and_tool_paths(project_root, common_dir, recorded: dict | None = None) -> dict:
+    """Launch step 3 on the repository at `project_root`, whose git common dir is `common_dir`, the chooser keeping
+    `recorded` on its terms. Raises NoInterpreter, having removed each folder it made."""
     root = state_root(common_dir)
     made = _make(root)
     try:
-        chosen = choose_interpreter(_top_level(project_root), root)
+        chosen = choose_interpreter(top_level(project_root), root, recorded)
     except NoInterpreter:
         for folder in reversed(made):
             with contextlib.suppress(OSError):

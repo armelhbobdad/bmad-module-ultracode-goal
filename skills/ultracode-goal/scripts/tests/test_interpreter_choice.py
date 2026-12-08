@@ -30,6 +30,9 @@ and for what the first launch does with its choice.
   whose chooser has its range test removed; the refusal names the range and
   the command that installs a Python inside it, typed in a terminal. A folder
   the step made that is not empty at the refusal stays, with what it holds.
+  `rearm.py`, on a repository a launch pinned whose recorded start path is
+  gone, is held to the same three cases, its Twin re-arming the hooks on the
+  interpreter below the range.
 - The launch prints the chosen start path, its real path and whether the
   account can write each.
 
@@ -51,6 +54,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -61,7 +65,7 @@ import pytest
 _SCRIPTS = Path(__file__).resolve().parents[1]
 _PREFLIGHT = _SCRIPTS / "preflight_check.py"
 # The scripts each caller of the chooser starts; a later caller joins the table.
-_CALLERS = {"launch": _PREFLIGHT}
+_CALLERS = {"launch": _PREFLIGHT, "rearm": _SCRIPTS / "rearm.py"}
 
 # The chooser with its range test removed: any version it can read is inside the range.
 _RANGE_TEST_REMOVED = (
@@ -503,16 +507,73 @@ def _assert_refuses_and_writes_nothing(fixture, tmp_path: Path, script: Path) ->
     assert _calls(log), "the stand-in uv was never asked: the refusal is not the chooser's"
 
 
+def _without_run_values(env: dict) -> dict:
+    """`env` without the values a run injects into the hooks, so each hook reads its defaults."""
+    return {name: value for name, value in env.items() if not name.startswith("ULTRACODE_") or name == "ULTRACODE_STATE_ROOT"}
+
+
+def _start_rearm(fixture, script: Path, env: dict) -> subprocess.CompletedProcess:
+    """`script`, a rearm.py, started from the top of the fixture's checkout, as typed in a terminal."""
+    return subprocess.run(
+        [sys.executable, str(script)], cwd=fixture.repo, env=env, input="", capture_output=True, text=True, timeout=180
+    )
+
+
+def _pinned_with_start_path_gone(fixture) -> None:
+    """The fixture repository pinned by a launch (the real uv), the start path it recorded removed."""
+    os.unlink(_launch(fixture.run(env=_without_run_values(fixture.env)))["interpreter"]["start_path"])
+
+
+def _tree(fixture) -> dict[str, tuple]:
+    """Every file and folder of the fixture's work tree, of its common dir's own folder for UCG's copies and under
+    the state root's base, with its inode, mode and bytes."""
+    entries: dict[str, tuple] = {}
+    for root in (fixture.repo, fixture.repo / ".git" / "ucg", fixture.state_base):
+        for current, folders, files in os.walk(root):
+            if Path(current) == fixture.repo:
+                folders[:] = [name for name in folders if name != ".git"]
+            for name in [*folders, *files]:
+                path = Path(current) / name
+                info = os.lstat(path)
+                entries[str(path)] = (info.st_ino, info.st_mode, path.read_bytes() if os.path.isfile(path) else None)
+    return entries
+
+
+def _assert_rearm_refuses_and_writes_nothing(fixture, tmp_path: Path, script: Path) -> None:
+    """`script`, a rearm.py, on a repository a launch pinned whose recorded start path is gone, its search answering
+    only an interpreter below the range for system interpreters and one above it for uv's default preference, or
+    with no uv on PATH, refuses with exit 1 and writes nothing: the work tree, the common dir's own folder for UCG's
+    copies and the state root's base stay as they were."""
+    _pinned_with_start_path_gone(fixture)
+    below = _stand_in_python(tmp_path / "older-python" / "python3.10", _BELOW)
+    above = _stand_in_python(tmp_path / "newer-python" / "python3.16", _ABOVE)
+    log = tmp_path / "uv-calls.log"
+    (fixture.bin / "uv").unlink()
+    _stand_in_uv(fixture.bin / "uv", below, above, log)
+    host = dict(_without_run_values(fixture.env), PATH=str(fixture.bin))
+    for case in ("out-of-range-answers", "no-uv-on-path"):
+        if case == "no-uv-on-path":
+            (fixture.bin / "uv").unlink()
+        before = _tree(fixture)
+        done = _start_rearm(fixture, script, host)
+        assert done.returncode == 1, f"rearm.py did not refuse ({case}): exit {done.returncode}\n{done.stderr}"
+        assert _tree(fixture) == before, f"the refusal wrote in the repository or the state root ({case})"
+    assert _calls(log), "the stand-in uv was never asked: the refusal is not the chooser's"
+
+
 @pytest.mark.parametrize("caller", list(_CALLERS))
 def test_no_candidate_refuses(caller, launch_repository, tmp_path):
+    if caller == "rearm":
+        _assert_rearm_refuses_and_writes_nothing(launch_repository, tmp_path, _CALLERS[caller])
+        return
     _assert_refuses_and_writes_nothing(launch_repository, tmp_path, _CALLERS[caller])
 
 
-def _chooser_copy(root: Path, mutations: tuple[tuple[str, str], ...]) -> Path:
-    """A copy of preflight_check.py and of lib/ with each anchor of lib/launch_steps.py replaced; the copy's
-    preflight_check.py."""
+def _chooser_copy(root: Path, mutations: tuple[tuple[str, str], ...], script: Path = _PREFLIGHT) -> Path:
+    """A copy of `script` (preflight_check.py unless said) and of lib/ with each anchor of lib/launch_steps.py
+    replaced; the copy's `script`."""
     root.mkdir(parents=True)
-    shutil.copy(_PREFLIGHT, root / "preflight_check.py")
+    shutil.copy(script, root / script.name)
     shutil.copytree(_SCRIPTS / "lib", root / "lib", ignore=shutil.ignore_patterns("__pycache__"))
     chooser = root / "lib" / "launch_steps.py"
     source = chooser.read_text(encoding="utf-8")
@@ -520,13 +581,26 @@ def _chooser_copy(root: Path, mutations: tuple[tuple[str, str], ...]) -> Path:
         assert source.count(anchor) == 1, f"{anchor!r} is not one place of lib/launch_steps.py"
         source = source.replace(anchor, replacement)
     chooser.write_text(source, encoding="utf-8")
-    return root / "preflight_check.py"
+    return root / script.name
 
 
 @pytest.mark.parametrize("caller", list(_CALLERS))
 def test_no_candidate_refusal_twin(caller, launch_repository, tmp_path):
     fixture = launch_repository
-    copy = _chooser_copy(tmp_path / "copy", _RANGE_TEST_REMOVED)
+    copy = _chooser_copy(tmp_path / "copy", _RANGE_TEST_REMOVED, _CALLERS[caller])
+    if caller == "rearm":
+        # The refusal's own assertion fails on the copy, which re-armed the hooks on the interpreter below the range.
+        with pytest.raises(AssertionError, match="did not refuse"):
+            _assert_rearm_refuses_and_writes_nothing(fixture, tmp_path / "refusal", copy)
+        settings = json.loads((fixture.repo / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+        guard = [
+            item["command"]
+            for group in settings["hooks"]["PreToolUse"]
+            for item in group["hooks"]
+            if "guard_pretooluse.py" in item["command"]
+        ]
+        assert [shlex.split(command)[0] for command in guard] == [str(tmp_path / "refusal" / "older-python" / "python3.10")]
+        return
     assert _CALLERS[caller] == _PREFLIGHT
 
     # The refusal's own assertion fails on the copy.
@@ -543,11 +617,16 @@ def test_no_candidate_refusal_twin(caller, launch_repository, tmp_path):
 @pytest.mark.parametrize("caller", list(_CALLERS))
 def test_no_candidate_names_install(caller, launch_repository, tmp_path):
     fixture = launch_repository
+    if caller == "rearm":
+        _pinned_with_start_path_gone(fixture)
     below = _stand_in_python(tmp_path / "older-python" / "python3.10", _BELOW)
     (fixture.bin / "uv").unlink()
     _stand_in_uv(fixture.bin / "uv", below, below, tmp_path / "uv-calls.log")
 
-    done = fixture.run(script=_CALLERS[caller], env=dict(fixture.env, PATH=str(fixture.bin)))
+    if caller == "rearm":
+        done = _start_rearm(fixture, _CALLERS[caller], dict(_without_run_values(fixture.env), PATH=str(fixture.bin)))
+    else:
+        done = fixture.run(script=_CALLERS[caller], env=dict(fixture.env, PATH=str(fixture.bin)))
 
     assert done.returncode == 1, done.stdout
     tested, install = _tested_range()
@@ -556,6 +635,10 @@ def test_no_candidate_names_install(caller, launch_repository, tmp_path):
     assert "typed in a terminal" in done.stderr
     # The refusal's own words, not an error escaping the script.
     assert "Traceback" not in done.stderr
+    if caller == "rearm":
+        # Its way out names the command typed again, not the launch.
+        assert "rearm.py refuses" in done.stderr and "type rearm.py again" in done.stderr, done.stderr
+        assert "preflight" not in done.stderr, done.stderr
 
 
 def test_refusal_keeps_a_folder_it_made_that_is_not_empty(tmp_path, monkeypatch):

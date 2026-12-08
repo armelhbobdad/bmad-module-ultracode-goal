@@ -351,6 +351,7 @@ KERNEL_SCRIPTS = (
     "operator_owed.py",
     "preflight_check.py",
     "probe_servers.py",
+    "rearm.py",
     "red_ids.py",
     "status_render.py",
     "story_sizing.py",
