@@ -20,8 +20,10 @@ where a launch writes pin copy 1 and the pin history. It reads that common
 dir from the `.git` above this file as git lays it out, with no git run (a
 `.git` folder, or a `.git` file naming the git dir whose `commondir` file
 names the common dir), snapshots the folder when the session starts and
-compares it when the session ends, the same way. Outside a checkout there is
-nothing to compare. `checkout_guard` hands that comparison to a test.
+compares it when the session ends, the same way. Where `<common dir>/ucg` is a
+link, the pin library writes through it, so the snapshot holds the link and
+everything below the folder it points to. Outside a checkout there is nothing
+to compare. `checkout_guard` hands that comparison to a test.
 
 The shared launch fixture, `launch_repository`, is what a test that needs the
 segment launch asks for by name. It builds a repository whose preflight report
@@ -108,12 +110,20 @@ def snapshot(home: Path) -> dict[str, str]:
 
 
 def snapshot_folder(folder: Path) -> dict[str, str]:
-    """Every entry under `folder`, by its path below it ("." for the folder); empty where it does not exist."""
+    """Every entry under `folder`, by its path below it ("." for the folder); empty where it does not exist. Where
+    `folder` is a link, "." holds the link and what it points to, and the entries are those below the folder it
+    points to: a write through the link changes the snapshot as a write into a folder in its place does."""
     try:
         info = os.lstat(folder)
     except FileNotFoundError:
         return {}
     entries = {".": _entry(folder, info)}
+    if stat.S_ISLNK(info.st_mode):
+        try:
+            info = os.stat(folder)
+        except OSError:
+            return entries
+        entries["."] += " to " + _entry(folder, info)
     if not stat.S_ISDIR(info.st_mode):
         return entries
     for current, dirs, files in os.walk(folder):

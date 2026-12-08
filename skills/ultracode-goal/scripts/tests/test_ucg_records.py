@@ -784,28 +784,35 @@ def test_sample():
         (COMMON / "sample-beside.txt").write_text("sample\\n", encoding="utf-8")
 """
 
-# Each case: what the child's test writes, and whether its folder is a checkout.
+# Each case: what the child's test writes, whether its folder is a checkout, and whether the common dir's `ucg` is a
+# link to a folder elsewhere, through which the pin library writes.
 _CHECKOUT_SESSION_CASES = {
-    "child-session-writing-nothing": ("nothing", True),
-    "child-session-writing-beside-the-ucg-folder": ("beside-the-ucg-folder", True),
-    "child-session-outside-a-checkout": ("a-pin-copy", False),
-    "seeded-child-session-writing-a-pin-copy": ("a-pin-copy", True),
-    "seeded-child-session-appending-to-the-pin-history": ("an-append", True),
+    "child-session-writing-nothing": ("nothing", True, False),
+    "child-session-writing-beside-the-ucg-folder": ("beside-the-ucg-folder", True, False),
+    "child-session-outside-a-checkout": ("a-pin-copy", False, False),
+    "child-session-writing-nothing-with-a-linked-ucg-folder": ("nothing", True, True),
+    "seeded-child-session-writing-a-pin-copy": ("a-pin-copy", True, False),
+    "seeded-child-session-appending-to-the-pin-history": ("an-append", True, False),
+    "seeded-child-session-writing-a-pin-copy-through-a-linked-ucg-folder": ("a-pin-copy", True, True),
+    "seeded-child-session-appending-through-a-linked-ucg-folder": ("an-append", True, True),
 }
 
 
 @pytest.mark.parametrize("case", list(_CHECKOUT_SESSION_CASES))
 def test_session_guard_fails_a_run_that_writes_under_the_checkouts_common_dir(case, tmp_path, monkeypatch, pytester):
     """The real conftest.py, in a child session whose folder is a repository of its own, or no checkout."""
-    write, checkout = _CHECKOUT_SESSION_CASES[case]
+    write, checkout, linked = _CHECKOUT_SESSION_CASES[case]
     home = tmp_path / "stand-in-home"
     home.mkdir()
     _stand_in_account(monkeypatch, home)
     if checkout:
         _git(pytester.path, "init", "-q")
         common = pytester.path / ".git"
-        (common / "ucg").mkdir()
-        (common / "ucg" / "pin-history.jsonl").write_text('{"schema":1}\n', encoding="utf-8")
+        folder = tmp_path / "sample-ucg-elsewhere" if linked else common / "ucg"
+        folder.mkdir()
+        (folder / "pin-history.jsonl").write_text('{"schema":1}\n', encoding="utf-8")
+        if linked:
+            os.symlink(folder, common / "ucg")
     else:
         common = pytester.path / "a-folder-of-no-checkout"
         common.mkdir()
