@@ -2893,10 +2893,10 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
 
 def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list, options: argparse.Namespace) -> dict:
     """A launch that consumes a pin-break ruling: steps 3, 4, 6, 9 and 10 under the current segment, one entry
-    appended to its record in the place of step 7. Every manifest input but the launch plan-row record, which this
-    segment's launch wrote, is read before it writes anything."""
+    appended to its record in the place of step 7. Every manifest input, the launch plan-row record this segment's
+    launch wrote included, is read before it writes anything, so one it cannot read refuses it with nothing written."""
     settings = launch_steps.read_settings(project_root)
-    pin_common.read_inputs(project_root)
+    pin_common.read_inputs(project_root, segment)
     recorded = launch_steps.recorded_fields(common_dir, segment)
     # What the last launch recorded, a null included, read before this one's entry: the changes are told against it.
     last = launch_steps.recorded_fields(common_dir, segment, nulls=True)

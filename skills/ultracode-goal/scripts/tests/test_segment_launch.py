@@ -43,7 +43,9 @@ records it writes beside the pin.
   and exits 1, with no traceback; one that waits on a blocker prints its
   report and what it waits on even where the state root cannot be placed. A
   manifest input it cannot read refuses it before it writes anything: no
-  local settings file, no segment folder. A segments folder this account
+  local settings file, no segment folder; at a pin break, the current
+  segment's launch plan-row record too: no arming, no record, pin or
+  pin-history line. A segments folder this account
   cannot write at a boundary launch, or cannot read while the launch only
   waits on a blocker, refuses in one line naming that folder.
 - A personal skills folder that is a file, a dangling link or a folder this
@@ -661,6 +663,7 @@ _REFUSALS = {
     "a-relative-state-root-base": ("ULTRACODE_STATE_ROOT is 'sample-relative-base'", "Set ULTRACODE_STATE_ROOT to an absolute path"),
     "a-state-root-base-this-account-cannot-write": ("could not make its state root", "ULTRACODE_STATE_ROOT"),
     "a-manifest-input-that-cannot-be-read": ("bmad-testarch-trace/SKILL.md cannot be read", "make it readable again"),
+    "a-pin-break-whose-launch-plan-row-record-cannot-be-read": ("plan-rows-launch.jsonl cannot be read", "make it readable again"),
     "a-relative-state-root-base-while-the-launch-waits-on-a-blocker": None,
     "a-segments-folder-this-account-cannot-write-at-a-boundary-launch": ("/segments", "cannot be read or written", "Permission denied"),
     "a-segments-folder-this-account-cannot-read-while-the-launch-waits-on-a-blocker": (
@@ -673,6 +676,7 @@ _REFUSALS = {
 _PERMISSION_REFUSALS = (
     "a-state-root-base-this-account-cannot-write",
     "a-manifest-input-that-cannot-be-read",
+    "a-pin-break-whose-launch-plan-row-record-cannot-be-read",
     "a-segments-folder-this-account-cannot-write-at-a-boundary-launch",
     "a-segments-folder-this-account-cannot-read-while-the-launch-waits-on-a-blocker",
 )
@@ -694,6 +698,18 @@ def test_launch_refusal_in_one_line(case, repository, tmp_path):
         locked.chmod(0o555)
     elif case == "a-manifest-input-that-cannot-be-read":
         locked = fixture.repo / ".claude" / "skills" / "bmad-testarch-trace" / "SKILL.md"
+        locked.chmod(0o000)
+    elif case == "a-pin-break-whose-launch-plan-row-record-cannot-be-read":
+        first = _launched(fixture)
+        # UCG's Stop hook taken out by hand, so an arming would write the settings file again.
+        settings_file = fixture.repo / ".claude" / "settings.local.json"
+        settings = json.loads(settings_file.read_text(encoding="utf-8"))
+        settings["hooks"].pop("Stop")
+        settings_file.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+        _change_pinned_input(fixture)
+        _declare(fixture, "pin-break-ruling", segment=first["segment"], story=_STORY)
+        locked = _path(fixture, "segment-record", segment_id=first["segment"], name="plan-rows-launch")
+        before = _tree(fixture.state_base, _common_dir(fixture) / "ucg", settings_file.parent)
         locked.chmod(0o000)
     elif case.startswith("a-segments-folder"):
         first = _launched(fixture)
@@ -728,6 +744,9 @@ def test_launch_refusal_in_one_line(case, repository, tmp_path):
         # Read before the launch writes anything: no hooks armed, no segment folder.
         assert not (fixture.repo / ".claude" / "settings.local.json").exists(), "the refused launch armed the hooks"
         assert _segments(fixture) == [], "the refused launch wrote a segment folder"
+    if case == "a-pin-break-whose-launch-plan-row-record-cannot-be-read":
+        # Read before the pin break writes anything: the hooks not armed again, no record, pin or history written.
+        assert _changed(before, _tree(fixture.state_base, _common_dir(fixture) / "ucg", fixture.repo / ".claude")) == []
 
 
 # Each personal skills folder that holds no skill Claude Code on this account can load, and how it is made.

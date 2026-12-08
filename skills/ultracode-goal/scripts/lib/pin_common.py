@@ -765,11 +765,15 @@ def _project_inputs(root: Path) -> dict:
     return inputs
 
 
-def read_inputs(project_root) -> None:
-    """Read every manifest input of the project at `project_root` but the launch plan-row record, raising
-    ManifestError where one cannot be read: a launch runs this before it writes anything, so an input it cannot read
-    refuses it with nothing written."""
-    _project_inputs(Path(project_root))
+def read_inputs(project_root, segment_id: str | None = None) -> None:
+    """Read every manifest input of the project at `project_root` but the launch plan-row record, and, with
+    `segment_id`, the launch plan-row record of that segment too, raising ManifestError where one cannot be read: a
+    launch runs this before it writes anything, so an input it cannot read refuses it with nothing written. A launch
+    that opens a new segment writes that segment's record itself; a pin break reads the current one's."""
+    root = Path(project_root)
+    _project_inputs(root)
+    if segment_id is not None:
+        _input(record_path("segment-record", find_common_dir(root), segment_id=segment_id, name=LAUNCH_PLAN_ROWS), _file_hash)
 
 
 def manifest(project_root, segment_id: str) -> dict:
