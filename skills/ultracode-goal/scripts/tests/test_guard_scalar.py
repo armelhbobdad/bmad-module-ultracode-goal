@@ -50,7 +50,12 @@ pinned is its one argument, the armed scalar.
   the recorded folder is let through; with a later entry, appended through
   the segment record's writing function, holding another protected branch, a
   commit on that branch is denied and one on the earlier branch is not denied
-  for it. In 8.0.0's command form on a pinned fixture whose record holds
+  for it. With the hook input's working folder a repository of its own
+  outside the armed one, the armed repository's recorded values still decide
+  each of the four, read through the armed scalar, not through the working
+  folder's common dir; a seeded copy of the guard that reads them through the
+  working folder's `.git` takes them inside the armed repository and not from
+  outside it. In 8.0.0's command form on a pinned fixture whose record holds
   other values, and in the kernel form on a repository with no pin witness,
   the guard takes all four from its environment (controls). Its case whose id
   starts with `seeded` runs both controls on a copy of the guard that removes
@@ -66,7 +71,10 @@ pinned is its one argument, the armed scalar.
   environment's values are never read. Where the current segment's record
   holds no start path, or the current segment holds no record, the kernel
   start form is not in force: the guard keeps 8.0.0's rules and takes all
-  four values from its environment.
+  four values from its environment; beside each of these two, a seeded copy
+  of the guard that reads the record's values with no start path, or that
+  reads the latest segment folder holding a record, is reported as not
+  taking the environment's values.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`; the kernel's modules are never loaded in this process: an entry
@@ -645,6 +653,12 @@ def _write_entry(fixture, common: str, segment: str, entry: dict) -> None:
 
 _KERNEL_FORM_CASES = {f"kernel-form-{value}-from-the-segment-record": value for value in _VALUES}
 _SUBFOLDER = "kernel-form-default-folder-recorded-from-a-subfolder-after-a-cd"
+_OUTSIDE = "kernel-form-values-of-the-armed-repository-from-a-repository-outside-it"
+_SEEDED_WORKING_FOLDER = "seeded-guard-copy-that-reads-the-values-through-the-working-folder"
+# The line of the guard that reads the values from the armed repository's record, and what the seeded copy reads in
+# its place: the record of the repository whose top is the working folder.
+_VALUES_READ = "    for entry in _record_entries(_pinned_common_dir()):\n"
+_VALUES_READ_HERE = '    for entry in _record_entries(os.path.join(os.getcwd(), ".git")):\n'
 _LATER_ENTRY = "kernel-form-later-entry-holding-another-protected-branch"
 _EIGHT_X_FORM = "eight-x-form-on-a-pinned-repository-whose-record-holds-other-values"
 _NO_WITNESS = "a-repository-with-no-pin-witness"
@@ -666,7 +680,20 @@ def _control_problems(case: str, fixture, tmp_path: Path, guard: Path) -> list[s
     return [problem for value in _VALUES for problem in _value_problems(value, judge, fixture.repo, environment)]
 
 
-@pytest.mark.parametrize("case", [*_KERNEL_FORM_CASES, _SUBFOLDER, _LATER_ENTRY, _EIGHT_X_FORM, _NO_WITNESS, _SEEDED_REMOVER])
+def _outside_problems(guard: Path, start: str, common: str, env: dict, recorded, tmp_path: Path) -> list[str]:
+    """What the guard at `guard`, armed in the kernel form on the pinned repository `common`, does on a commit in a
+    repository of its own outside it, other than take each value from the armed repository's record."""
+    ucg_git = _git_helper()
+    outside = ucg_git.init(tmp_path / "sample-outside-repository")
+    (outside / "README.md").write_text("Sample outside project\n", encoding="utf-8")
+    ucg_git.commit(outside, "Sample outside baseline")
+    judge = _judge([start, *_KERNEL_FLAGS], guard, common, env)
+    return [problem for value in _VALUES for problem in _value_problems(value, judge, outside, recorded)]
+
+
+@pytest.mark.parametrize(
+    "case", [*_KERNEL_FORM_CASES, _SUBFOLDER, _OUTSIDE, _SEEDED_WORKING_FOLDER, _LATER_ENTRY, _EIGHT_X_FORM, _NO_WITNESS, _SEEDED_REMOVER]
+)
 def test_value_sources_per_form(case, launch_repository, tmp_path):
     fixture = launch_repository
     recorded = _recorded_values(tmp_path)
@@ -684,6 +711,23 @@ def test_value_sources_per_form(case, launch_repository, tmp_path):
         subfolder.mkdir()
         judge = _judge([start, *_KERNEL_FLAGS], _GUARD, common, env)
         assert _value_problems("implementation-artifacts", judge, fixture.repo, default, cwd=subfolder) == []
+        return
+    if case == _OUTSIDE:
+        # A repository of its own, with no pin, outside the armed one: the hook input names it as the working folder.
+        start, common = _pin(fixture, recorded.workflow_values())
+        assert _outside_problems(_GUARD, start, common, env, recorded, tmp_path) == []
+        return
+    if case == _SEEDED_WORKING_FOLDER:
+        start, common = _pin(fixture, recorded.workflow_values())
+        source = _GUARD.read_text(encoding="utf-8")
+        assert source.count(_VALUES_READ) == 1, "the guard no longer reads its values in one line"
+        seeded = tmp_path / "sample-seeded-guard" / _GUARD.name
+        seeded.parent.mkdir()
+        seeded.write_text(source.replace(_VALUES_READ, _VALUES_READ_HERE), encoding="utf-8")
+        # Inside the armed repository the copy takes the recorded values; from a repository outside it, it does not.
+        inside = _value_problems("protected-branches", _judge([start, *_KERNEL_FLAGS], seeded, common, env), fixture.repo, recorded)
+        assert inside == [], inside
+        assert _outside_problems(seeded, start, common, env, recorded, tmp_path), "the check reported nothing"
         return
     if case == _LATER_ENTRY:
         launch = _launch(fixture, recorded.workflow_values())
@@ -723,14 +767,40 @@ def _names_the_record(text: str, record: Path) -> bool:
 
 _NO_START_PATH = "a-record-with-no-start-path"
 _NO_RECORD = "a-current-segment-with-no-record"
+# Beside each of those two controls, a copy of the guard seeded to take the record's values there: the line it
+# changes, and what it writes in its place.
+_SEEDED_LACKING = {
+    "seeded-guard-copy-that-reads-the-values-with-no-start-path": (
+        _NO_START_PATH,
+        "    if _kernel_start() is None:\n        return None\n    values: dict = {}\n",
+        "    if _pinned_common_dir() is None:\n        return None\n    values: dict = {}\n",
+    ),
+    "seeded-guard-copy-that-reads-the-latest-folder-holding-a-record": (
+        _NO_RECORD,
+        "        current = max((name for name in os.listdir(segments) if _START_CHECK_SEGMENT.fullmatch(name)), default=None)\n",
+        "        current = max((name for name in os.listdir(segments) if _START_CHECK_SEGMENT.fullmatch(name) and "
+        'os.path.isfile(record_path("segment-record", common_dir, segment_id=name, name="segment"))), default=None)\n',
+    ),
+}
 
 
-@pytest.mark.parametrize("case", ["a-launch-with-no-workflow-values", "a-record-with-no-test-artifacts-root", "values-of-another-shape", _NO_START_PATH, _NO_RECORD])
+@pytest.mark.parametrize(
+    "case",
+    ["a-launch-with-no-workflow-values", "a-record-with-no-test-artifacts-root", "values-of-another-shape", _NO_START_PATH, _NO_RECORD, *_SEEDED_LACKING],
+)
 def test_values_the_record_lacks(case, launch_repository, tmp_path):
     fixture = launch_repository
     recorded, environment = _recorded_values(tmp_path), _environment_values(tmp_path)
     env = environment.environment(fixture.env)
     repo = fixture.repo
+    guard = _GUARD
+    if case in _SEEDED_LACKING:
+        case, line, seeded_line = _SEEDED_LACKING[case]
+        source = _GUARD.read_text(encoding="utf-8")
+        assert source.count(line) == 1, f"the guard no longer holds {line!r} once"
+        guard = tmp_path / "sample-seeded-guard" / _GUARD.name
+        guard.parent.mkdir()
+        guard.write_text(source.replace(line, seeded_line), encoding="utf-8")
     if case in (_NO_START_PATH, _NO_RECORD):
         start, common = _pin(fixture, recorded.workflow_values())
         record = _current_record(fixture)
@@ -743,8 +813,10 @@ def test_values_the_record_lacks(case, launch_repository, tmp_path):
         else:
             # A later segment, the current one, whose folder holds no record.
             (record.parent.parent / "seg-99991231T235959Z").mkdir()
-        judge = _judge([start, *_KERNEL_FLAGS], _GUARD, common, env)
-        assert [problem for value in _VALUES for problem in _value_problems(value, judge, repo, environment)] == []
+        judge = _judge([start, *_KERNEL_FLAGS], guard, common, env)
+        problems = [problem for value in _VALUES for problem in _value_problems(value, judge, repo, environment)]
+        # The seeded copy takes the record's values where the guard keeps 8.0.0's rules: the check reports it.
+        assert bool(problems) is (guard != _GUARD), problems
         return
     if case == "a-launch-with-no-workflow-values":
         start, common = _pin(fixture)

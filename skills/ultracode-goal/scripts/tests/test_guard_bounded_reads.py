@@ -18,6 +18,10 @@ names: 4 MiB, 4,194,304 bytes, the bound its module docstring states.
   a larger input reads as one that cannot be read, so the call is refused
   where that input decides it (each but the run latch, which decides only a
   call that names it or the store).
+- `test_one_token_checklist_scanned_in_linear_time`: an acceptance-test
+  checklist of one token near the bound, with no test file in it, costs the
+  guard a few CPU seconds at most (the child's user and system time), not
+  the hours a scan that restarts at each character of the token would take.
 - `test_line_endings_read_as_before`: the files the guard reads within the
   bound are read as `Path.read_text` reads them, a CRLF or a CR ending a line
   as a line feed does: the call that passes every check with line feeds
@@ -45,6 +49,11 @@ import sys
 from pathlib import Path
 
 import pytest
+
+try:
+    import resource
+except ImportError:  # no resource module: the CPU case is skipped
+    resource = None
 
 _SCRIPTS = Path(__file__).resolve().parents[1]
 _GUARD = _SCRIPTS / "hooks" / "guard_pretooluse.py"
@@ -198,6 +207,33 @@ def test_worker_named_input_bounded(oversized, tmp_path):
     )
     # The bound is the one the guard's docstring states.
     assert "4,194,304 bytes" in " ".join(_GUARD.read_text(encoding="utf-8").split()), "the guard's docstring states no bound"
+
+
+# What the guard may spend, in CPU seconds, on a checklist of one token near the bound: a scan linear in the token's
+# length takes a fraction of a second, one that restarts at each of its characters far longer than the wall limit.
+_CPU_BUDGET = 10
+_WALL_LIMIT = 60
+
+
+@pytest.mark.skipif(resource is None, reason="the system gives no CPU time of a child process")
+def test_one_token_checklist_scanned_in_linear_time(tmp_path):
+    world = _World(tmp_path, None)
+    token = "sample/" * ((_BOUND - 4096) // len("sample/"))
+    checklist = world.tests_root / f"atdd-checklist-{_STORY}.md"
+    checklist.write_text(f"# Acceptance checklist for {_STORY}\n\n{token}\n", encoding="utf-8")
+    before = resource.getrusage(resource.RUSAGE_CHILDREN)
+    with open(world.stdin, "rb") as stdin:
+        try:
+            done = subprocess.run(
+                [sys.executable, str(_GUARD)], cwd=world.repo, env=world.env, stdin=stdin, capture_output=True, timeout=_WALL_LIMIT
+            )
+        except subprocess.TimeoutExpired:
+            pytest.fail(f"the guard took more than {_WALL_LIMIT} s on a checklist of one {len(token)}-character token")
+    after = resource.getrusage(resource.RUSAGE_CHILDREN)
+    spent = (after.ru_utime + after.ru_stime) - (before.ru_utime + before.ru_stime)
+
+    assert done.returncode in (0, 2), (done.returncode, done.stdout[-600:], done.stderr[-600:])
+    assert spent < _CPU_BUDGET, f"the guard spent {spent:.1f} CPU seconds on a checklist of one {len(token)}-character token"
 
 
 @pytest.mark.skipif(not os.access(_IO_COUNTS, os.R_OK), reason="the system keeps no count of the bytes a process reads")

@@ -792,13 +792,21 @@ def _start_check() -> None:
     failed = _start_problems(start)
     if not failed:
         return
-    rearm = f"uv run --no-config {shlex.quote(os.path.dirname(_scripts_dir()))}/scripts/rearm.py"
     _deny(
         "UltraCode-Goal guard: refusing this tool call, because the guard was not started in the kernel start form "
         "the segment launch armed it in, isolated with no site on the recorded interpreter: "
-        f"{'; '.join(failed)}. The way out is `{rearm}`, typed in a terminal outside the session, which arms "
-        "UCG's hooks again."
+        f"{'; '.join(failed)}. The way out is `{_rearm_command()}`, typed in a terminal outside the session, which "
+        "arms UCG's hooks again."
     )
+
+
+_REARM = "rearm.py"
+
+
+def _rearm_command() -> str:
+    """The command the operator types in a terminal outside the session to arm UCG's hooks again: `rearm.py` of
+    this skill, under `uv run --no-config`, never in the kernel start form."""
+    return f"uv run --no-config {shlex.quote(os.path.dirname(_scripts_dir()))}/scripts/{_REARM}"
 
 
 # --- The armed scalar, and the git the guard's git calls start ------------------
@@ -2241,8 +2249,11 @@ _SKIP_TOKEN = "test.skip("
 # Path-shaped tokens naming a JS/TS acceptance-test file. Deliberately loose on
 # the leading segment ({project-root}/…, an absolute path, a bare relative one)
 # and strict on the extension, so prose around the paths is not mistaken for one.
+# A match starts only where a token starts (the lookbehind): the leftmost match
+# of a token starts there anyway, and a scan that tried each later character of
+# a long token again would take time growing with the square of its length.
 _TEST_FILE = re.compile(
-    r"""[^\s`'"()\[\],]+\.(?:spec|test)\.(?:[cm]?[jt]sx?)\b"""
+    r"""(?<![^\s`'"()\[\],])[^\s`'"()\[\],]+\.(?:spec|test)\.(?:[cm]?[jt]sx?)\b"""
 )
 
 
@@ -4928,16 +4939,58 @@ def _kernel_paths() -> frozenset[str]:
 
 # One word of the exact form as the shell reads it with no expansion: bare characters `shlex.quote` leaves bare,
 # single-quoted text, double-quoted text with no `$`, backquote or backslash, and backslash escapes.
-_EXACT_WORD = re.compile(r"""(?:[A-Za-z0-9_@%+=:,./-]|'[^']*'|"[^"$`\\]*"|\\[^\n])+""")
+# A word of the exact form, written with no expansion: bare characters no shell treats as special (ASCII letters,
+# digits and `_@%+=:,./-`, and any character past ASCII, which the shell splits and expands on none of), a
+# single-quoted span, a double-quoted one holding no `$`, backquote or backslash, or one escaped character.
+_EXACT_WORD = re.compile(r"""(?:[A-Za-z0-9_@%+=:,./\x80-\U0010ffff-]|'[^']*'|"[^"$`\\]*"|\\[^\n])+""")
 _EXACT_BLANKS = re.compile(r"[ \t]*")
+
+
+def _quoted_inert(text: str) -> str:
+    """`text` with every character of a single-quoted span, and of a double-quoted one that holds no `$`, backquote
+    or backslash, written as `x`, the quotes kept: the shell expands, splits and runs nothing there, so a scan of what
+    it would run reads none of it. Any other double-quoted span is kept as it is, since the shell expands inside it.
+    A text holding an ANSI-C quote (`$'`), whose escapes a plain scan misreads, and one whose quotes do not balance
+    are left as they are, for the quote-blind scan to judge."""
+    if "$'" in text:
+        return text
+    out: list[str] = []
+    index = 0
+    size = len(text)
+    while index < size:
+        char = text[index]
+        if char == "\\" and index + 1 < size:
+            out.append(text[index : index + 2])
+            index += 2
+        elif char == "'":
+            end = text.find("'", index + 1)
+            if end == -1:
+                return text
+            out.append("'" + "x" * (end - index - 1) + "'")
+            index = end + 1
+        elif char == '"':
+            end = index + 1
+            while end < size and text[end] != '"':
+                end += 2 if text[end] == "\\" and end + 1 < size else 1
+            if end >= size:
+                return text
+            body = text[index + 1 : end]
+            out.append(f'"{body}"' if any(c in body for c in "$`\\") else '"' + "x" * len(body) + '"')
+            index = end + 1
+        else:
+            out.append(char)
+            index += 1
+    return "".join(out)
 
 
 def _exact_kernel_call(command: str, start: str) -> bool:
     """Whether the whole command is one simple command in the kernel start form: the recorded start path, `-I -S
     -B` and the path of a top-level kernel script in this skill's scripts folder, each written with no expansion,
-    then its arguments, with no operator, substitution or rebinding anywhere in it."""
+    then its arguments, with no operator, substitution or rebinding anywhere in it. What a quoted argument the shell
+    expands nothing of holds is text it runs nothing of: a `;`, `&&` or `|` followed by a keyword, or `((`, there is
+    no rebinding (`_quoted_inert`)."""
     text = command.strip()
-    if _substitution_bodies(text) or _command_rebinds(text):
+    if _substitution_bodies(text) or _command_rebinds(_quoted_inert(text)):
         return False
     lexer = _Lexer(_mask_quoted(text), posix=True, punctuation_chars=_PUNCTUATION)
     lexer.whitespace = " \t"
@@ -4988,14 +5041,24 @@ def _kernel_start_gate(command: str) -> None:
         return
     names = _scripts_run(command, _kernel_names(), "scripts")
     if names:
-        accepted = "; or ".join(f"`{_accepted_command(start, name)}`" for name in names)
+        ways = []
+        others = [name for name in names if name != _REARM]
+        if others:
+            accepted = "; or ".join(f"`{_accepted_command(start, name)}`" for name in others)
+            ways.append(f"run {accepted}, followed by its arguments")
+        if _REARM in names:
+            # rearm.py waits for a word the operator types; no tool call of the session starts it.
+            ways.append(
+                f"{_REARM} is no call for the session: the operator types `{_rearm_command()}` in a terminal "
+                "outside the session"
+            )
         _deny(
             f"UltraCode-Goal guard, rule {_KERNEL_FORM_RULE}: refusing this Bash command, because it runs the "
             f"kernel script {', '.join(names)} in a form other than the kernel start form, on this repository, which "
             "a segment launch pinned. Here a kernel script runs only as a command of its own, one simple command: "
             "the recorded start path, then -I -S -B, then the script's path in this skill's scripts folder, then "
             "its arguments, with nothing before or after it (no assignment, wrapper, pipe, redirection, other "
-            f"statement or substitution). The way out: run {accepted}, followed by its arguments."
+            f"statement or substitution). The way out: {'; and '.join(ways)}."
         )
 
 

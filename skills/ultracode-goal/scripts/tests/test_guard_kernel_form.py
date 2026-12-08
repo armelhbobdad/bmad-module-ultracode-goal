@@ -28,7 +28,9 @@ runs one in any other form, and a call that runs a script under
   taken out lets `uv run <kernel script>` through, and the check above fails
   for it, where it holds for the copy as it was.
 - `test_deny_prints_accepted_command`: the kernel-form deny prints the
-  accepted command, the start path and the script's path as `shlex.quote`
+  accepted command (for `rearm.py`, the `uv run --no-config` command the
+  operator types in a terminal outside the session, and no kernel start form
+  of it), the start path and the script's path as `shlex.quote`
   writes them, with plain paths and with a start path and a skill root that
   hold a space, and the guard lets that command through; the store deny under
   a run latch names the kernel start form, with the start path and the paths
@@ -63,10 +65,14 @@ runs one in any other form, and a call that runs a script under
   commands it finds running none (a read of the script, the test command, a
   heredoc written to a file, an install-time script).
 - `test_exact_form_reading`: what the exact form admits (blanks between its
-  words, quoted paths, an escaped space) and what it does not (a
-  substitution, rebinding text, an operator, a redirection, an unbalanced
-  quote, another start path, other flags, a script outside the scripts
-  folder, an install-time script).
+  words, quoted paths, an escaped space, a quoted argument the shell expands
+  nothing of holding `; for`, `&& let`, `| read` or `((`) and what it does
+  not (a substitution, rebinding text where the shell reads it, an operator,
+  a redirection, an unbalanced quote, another start path, other flags, a
+  script outside the scripts folder, an install-time script).
+- `test_exact_form_on_a_skill_root_with_a_non_ascii_name`: a script path
+  holding a character past ASCII is one word written bare or quoted; a glob
+  character beside it is refused.
 - `test_paths_through_a_link`: the guard reached through a link also takes
   the scripts and hook scripts of the folder the link leads to.
 - `test_8_0_0_armed_first_launch_zero_denies`: on a fixture whose hooks 8.0.0
@@ -414,11 +420,17 @@ def _store_rule(start: str, scripts: Path) -> str:
 
 @pytest.mark.parametrize(
     "case",
-    ["kernel-form-deny-with-plain-paths", "kernel-form-deny-with-paths-that-hold-a-space", "store-deny-under-a-run-latch"],
+    [
+        "kernel-form-deny-with-plain-paths",
+        "kernel-form-deny-with-paths-that-hold-a-space",
+        "store-deny-under-a-run-latch",
+        "deny-of-rearm-typed-in-the-session",
+        "deny-of-rearm-and-another-kernel-script-in-one-command",
+    ],
 )
 def test_deny_prints_accepted_command(case, launch_repository, tmp_path):
     fixture = launch_repository
-    spaced = case != "kernel-form-deny-with-plain-paths"
+    spaced = case not in ("kernel-form-deny-with-plain-paths", "deny-of-rearm-and-another-kernel-script-in-one-command")
     env = _python_folder(fixture, "sample python folder" if spaced else "sample-python")
     start, common = _pin(fixture, env, _impl_values(fixture))
     assert (" " in start) == spaced, start
@@ -433,6 +445,22 @@ def test_deny_prints_accepted_command(case, launch_repository, tmp_path):
         decision, reason = _decision(done)
         assert done.returncode == 2 and decision == "deny", (done.returncode, done.stdout, done.stderr)
         assert _store_rule(start, scripts) in reason, reason
+        return
+
+    if case.startswith("deny-of-rearm"):
+        # rearm.py typed in the session as the operator types it in a terminal: the deny names that terminal command
+        # and offers no kernel start form of rearm.py; the other script keeps its accepted command.
+        rearm = scripts / "rearm.py"
+        command = f"uv run --no-config {shlex.quote(str(rearm))}"
+        if case == "deny-of-rearm-and-another-kernel-script-in-one-command":
+            command = f"uv run {shlex.quote(str(scripts / _SAMPLE_SCRIPT))} --help; {command}"
+        done = _guard(hooks, start, common, command, fixture.repo, env)
+        decision, reason = _decision(done)
+        assert done.returncode == 2 and decision == "deny", (done.returncode, done.stdout, done.stderr)
+        assert f"`uv run --no-config {shlex.quote(str(root))}/scripts/rearm.py` in a terminal outside the session" in reason, reason
+        assert f"-I -S -B {shlex.quote(str(rearm))}" not in reason, reason
+        other = f"{shlex.quote(start)} -I -S -B {shlex.quote(str(scripts / _SAMPLE_SCRIPT))}"
+        assert (other in reason) is (case == "deny-of-rearm-and-another-kernel-script-in-one-command"), reason
         return
 
     script = scripts / _SAMPLE_SCRIPT
@@ -738,7 +766,19 @@ def _exact_reading(case: str, scripts: str) -> tuple[str, str, bool]:
         "double-quoted-paths": (_START, f'"{_START}" -I -S -B "{script}" --help', True),
         "a-start-path-with-an-escaped-space": (_SPACED_START, f"{_SPACED_START.replace(' ', chr(92) + ' ')} -I -S -B {script}", True),
         "a-substitution-in-an-argument": (_START, f'{exact} --sample "$(true)"', False),
-        "rebinding-text-in-an-argument": (_START, f"{exact} --sample '((1))'", False),
+        "rebinding-text-in-an-argument": (_START, f'{exact} --sample "${{SAMPLE_VALUE:=1}}"', False),
+        # What a single-quoted argument holds is text: the shell runs nothing of it, so it is no rebinding.
+        "a-single-quoted-argument-holding-a-semicolon-and-for": (_START, f"{exact} --mint-one sample-kind sample.md 'Keep the cache; for now the bound stays'", True),
+        "a-single-quoted-argument-holding-and-and-let": (_START, f"{exact} --mint-one sample-kind sample.md 'Stop the run && let the operator choose'", True),
+        "a-single-quoted-argument-holding-a-pipe-and-read": (_START, f"{exact} --mint-one sample-kind sample.md 'Option A | read the spec first'", True),
+        "a-single-quoted-argument-holding-double-parentheses": (_START, f"{exact} --parent-acs 'criterion one ((sample)) criterion two'", True),
+        "a-single-quoted-argument-of-plain-text": (_START, f"{exact} --mint-one sample-kind sample.md 'Keep the cache'", True),
+        "a-single-quoted-argument-holding-a-plain-semicolon": (_START, f"{exact} --mint-one sample-kind sample.md 'Keep the cache; the bound stays'", True),
+        # The same words where the shell reads them: refused.
+        "an-unquoted-semicolon-and-for-after-it": (_START, f"{exact} --sample now; for sample in a; do true; done", False),
+        "a-double-quoted-argument-holding-double-parentheses": (_START, f'{exact} --parent-acs "criterion one ((sample)) criterion two"', True),
+        "a-double-quoted-argument-holding-a-dollar-and-double-parentheses": (_START, f'{exact} --sample "$SAMPLE ((1))"', False),
+        "an-ansi-c-quoted-argument-holding-double-parentheses": (_START, f"{exact} --sample $'((1))'", False),
         "an-unbalanced-quote": (_START, f"{exact} --sample '", False),
         "an-operator-after-it": (_START, f"{exact} --help; true", False),
         "a-redirection": (_START, f"{exact} > sample.json", False),
@@ -760,6 +800,16 @@ _EXACT_READINGS = (
     "a-start-path-with-an-escaped-space",
     "a-substitution-in-an-argument",
     "rebinding-text-in-an-argument",
+    "a-single-quoted-argument-holding-a-semicolon-and-for",
+    "a-single-quoted-argument-holding-and-and-let",
+    "a-single-quoted-argument-holding-a-pipe-and-read",
+    "a-single-quoted-argument-holding-double-parentheses",
+    "a-single-quoted-argument-of-plain-text",
+    "a-single-quoted-argument-holding-a-plain-semicolon",
+    "an-unquoted-semicolon-and-for-after-it",
+    "a-double-quoted-argument-holding-double-parentheses",
+    "a-double-quoted-argument-holding-a-dollar-and-double-parentheses",
+    "an-ansi-c-quoted-argument-holding-double-parentheses",
     "an-unbalanced-quote",
     "an-operator-after-it",
     "a-redirection",
@@ -778,6 +828,22 @@ def test_exact_form_reading(case, guard):
     start, command, expected = _exact_reading(case, guard._scripts_dir())
 
     assert guard._exact_kernel_call(command, start) is expected, command
+
+
+@pytest.mark.parametrize("case", ["a-bare-path", "a-single-quoted-path", "a-bare-path-holding-a-glob-character"])
+def test_exact_form_on_a_skill_root_with_a_non_ascii_name(case, tmp_path):
+    """A skill root whose folder name holds a character past ASCII: written bare, the script path is still one word
+    the shell expands nothing of, and the exact form reads it as written; a glob character beside it is refused."""
+    root = _skill_root(tmp_path / "sample-skill-root\u00e9")
+    accented = _load_guard(root / "scripts" / "hooks" / _GUARD)
+    script = str(root / "scripts" / _SAMPLE_SCRIPT)
+    written = {
+        "a-bare-path": script,
+        "a-single-quoted-path": f"'{script}'",
+        "a-bare-path-holding-a-glob-character": script.replace("gate_eval", "gate_eva?"),
+    }[case]
+    command = f"{_START} -I -S -B {written} --help"
+    assert accented._exact_kernel_call(command, _START) is (case != "a-bare-path-holding-a-glob-character"), command
 
 
 @pytest.mark.parametrize("case", ["kernel-script-in-the-resolved-scripts-folder", "hook-script-in-the-resolved-hooks-folder"])
