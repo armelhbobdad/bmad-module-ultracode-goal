@@ -452,6 +452,62 @@ def test_start_path_form(form, tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
+def _stand_in_uv_by_path(path: Path, answers: list[tuple[Path, Path]], last: Path, log: Path) -> Path:
+    """A stand-in uv that logs the PATH of each call, one line each, and answers a search with the interpreter of
+    the first pair in `answers` whose folder that PATH holds, else with `last`."""
+    lines = [f"printf '%s\\n' \"$PATH\" >> '{log}'\n", 'case ":$PATH:" in\n']
+    lines += [f"  *':{folder}:'*) printf '%s\\n' '{found}'; exit 0 ;;\n" for folder, found in answers]
+    lines += [f"  *) printf '%s\\n' '{last}'; exit 0 ;;\n", "esac\n"]
+    return _script(path, "".join(lines))
+
+
+# Each case: the folders on PATH after the stand-in uv's, as (name, writable, the mode of the interpreter in it).
+_CUT_CASES = {
+    # The first answer is a file the account can write, in a folder it cannot.
+    "writable-file-in-an-unwritable-folder": (("first-answer", False, 0o755), ("unwritable-python", False, 0o555)),
+    # Two folders the account can write, each with an interpreter inside the range, and one it cannot.
+    "two-writable-folders-before-an-unwritable-one": (
+        ("first-answer", True, 0o755),
+        ("second-writable-python", True, 0o755),
+        ("unwritable-python", False, 0o555),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_CUT_CASES))
+def test_second_search_runs_on_the_unwritable_folders_alone(case, tmp_path, monkeypatch):
+    """A first answer the account can write, the file or its folder, starts a second search with PATH cut to the
+    folders the account cannot write, and that search's answer is the one taken."""
+    steps = _launch_steps()
+    repo, state = _unit_host(tmp_path, monkeypatch)
+    folders = []
+    for name, _writable, mode in _CUT_CASES[case]:
+        folder = tmp_path / name
+        _stand_in_python(folder / "python3.11", _INSIDE, mode=mode)
+        folders.append(folder)
+    log = tmp_path / "uv-paths.log"
+    # The first answer goes to the search on the whole PATH, the one holding the stand-in uv's own folder; each
+    # writable folder after it answers with its own interpreter while PATH holds it; the last folder answers the rest.
+    first, *between, last = folders
+    answers = [(tmp_path / "tools", first / "python3.11"), *((folder, folder / "python3.11") for folder in between)]
+    _stand_in_uv_by_path(tmp_path / "tools" / "uv", answers, last / "python3.11", log)
+    monkeypatch.setenv("PATH", os.pathsep.join(str(folder) for folder in [tmp_path / "tools", *folders]))
+    for folder, (_name, writable, _mode) in zip(folders, _CUT_CASES[case]):
+        if not writable:
+            folder.chmod(0o555)
+    try:
+        chosen = steps.choose_interpreter(repo, state)
+    finally:
+        for folder in folders:
+            folder.chmod(0o755)
+
+    paths = log.read_text(encoding="utf-8").splitlines()
+    unwritable = [str(folder) for folder, (_name, writable, _mode) in zip(folders, _CUT_CASES[case]) if not writable]
+    assert len(paths) == 2, paths
+    assert paths[1] == os.pathsep.join(unwritable), "the second search's PATH holds a folder the account can write"
+    assert chosen["start_path"] == str(last / "python3.11")
+
+
 @pytest.mark.parametrize("unwritable", ["candidate-in-an-unwritable-folder", "no-unwritable-candidate"])
 def test_prefers_unwritable_candidate(unwritable, launch_repository, tmp_path, record_property):
     fixture = launch_repository
