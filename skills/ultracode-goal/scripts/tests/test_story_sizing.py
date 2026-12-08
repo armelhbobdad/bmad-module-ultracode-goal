@@ -228,7 +228,7 @@ def _execute_sizing_call() -> list[str]:
     filled: argv after the script path."""
     text = " ".join(EXECUTE.read_text(encoding="utf-8").split())
     start = text.index("Before the split, call it with")
-    call = text[text.index("`uv run {skill-root}/scripts/story_sizing.py", start) + 1 :]
+    call = text[text.index("`<start path> -I -S -B {skill-root}/scripts/story_sizing.py", start) + 1 :]
     call = call[: call.index("`")]
     filled = (
         call.replace("'<the row's ACs>'", "AC-1,AC-2,AC-3")
@@ -236,8 +236,8 @@ def _execute_sizing_call() -> list[str]:
         .replace("{workflow.max_turns_per_story}", "25")
     )
     argv = filled.split()
-    assert argv[:3] == ["uv", "run", "{skill-root}/scripts/story_sizing.py"], argv
-    return argv[3:]
+    assert argv[:6] == ["<start", "path>", "-I", "-S", "-B", "{skill-root}/scripts/story_sizing.py"], argv
+    return argv[6:]
 
 
 def test_the_sizing_call_execute_md_shows_runs_the_sizing_half() -> None:

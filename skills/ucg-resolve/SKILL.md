@@ -18,6 +18,25 @@ intervention scan and does not re-fire. That consumption lives in
 `{ucg-root}/references/preflight.md`, step 3, and it is the half that makes this skill
 more than a note-taker.
 
+## Native Windows
+
+A session on native Windows calls no tool, prints the refusal below and stops. WSL reads
+as Linux and is not refused.
+
+> UltraCode-Goal: UCG 9.0.0 does not run on native Windows yet, because nobody could
+> try it there. Ways out: stay on the last 8.x release, or install it with
+> `npx bmad-module-ultracode-goal@8 install`, which on native Windows needs Git for
+> Windows by Claude Code's documentation and was not tried there either; or work in WSL,
+> where Claude Code runs its Linux build, not tried either. To say that native Windows
+> is needed, open an issue at
+> <https://github.com/armelhbobdad/bmad-module-ultracode-goal/issues>.
+
+Where every tool call is refused, UCG's hook entries in the local settings file cannot
+start on this machine: remove them by hand outside the session, as `SECURITY.md`
+describes ("How to remove them"), or install Git for Windows and start a new session;
+installing 8.x again does not remove them. This text is not what stops a run: the kernel
+scripts hold the stop.
+
 ## Conventions
 
 - This skill ships no `scripts/` or `customize.toml` of its own: the scripts,
@@ -41,6 +60,15 @@ more than a note-taker.
   and when none exists append nothing rather than create a stray log. Append to it with
   Write/Edit, never a Bash heredoc, as section 3 says, which also covers a log too large to
   Read.
+- `<start path>` begins every kernel call, in the kernel start form
+  `<start path> -I -S -B {ucg-root}/scripts/<name>.py`. Before your first kernel call,
+  read it from the first word of UCG's guard hook command in
+  `{project-root}/.claude/settings.local.json` (the `command` that names
+  `guard_pretooluse.py`), its single quotes removed as a shell splits words, and write it
+  in every kernel call exactly as preflight prints the quoted form (`start_path_quoted`):
+  bare when `shlex.quote` leaves it bare, else in single quotes. When that command is
+  absent or in 8.0.0's form (`uv run` and the script, after any `KEY='value'` words), use
+  the first-launch form, `uv run {ucg-root}/scripts/<name>.py`.
 
 ## On Activation
 
@@ -110,7 +138,7 @@ question the operator already answered.
 at four fields and cannot carry one, so its id is derived rather than read:
 
 ```
-uv run {ucg-root}/scripts/red_ids.py --mint-one <kind> <artifact path> <decision_needed>
+<start path> -I -S -B {ucg-root}/scripts/red_ids.py --mint-one <kind> <artifact path> <decision_needed>
 ```
 
 For a sidecar the three arguments are its own `kind`, `source` and `decision_needed`
@@ -257,7 +285,7 @@ The two dispositions are genuinely different things, not two names for one:
 
 - **`close`**: the decision is made. Apply it immediately, record the entry, and clear
   the artifact that carried it. For a preflight RED, record the entry and then re-apply the
-  override through the id layer with `uv run {ucg-root}/scripts/red_ids.py --from-sidecar
+  override through the id layer with `<start path> -I -S -B {ucg-root}/scripts/red_ids.py --from-sidecar
   --impl-artifacts {workflow.implementation_artifacts}`, which removes it and records the
   closed id in the sidecar's `resolved` audit list. For the other two sources, delete the answered typed
   escalation sidecar, or mark the ledger row resolved. Clearing the RED sidecar is

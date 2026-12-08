@@ -19,7 +19,7 @@ If `{workflow.health_check_repo}` is empty, the check is off: append `health-che
 
 ## 2. Find the findings
 
-First read the `friction:` entries no health check has reported yet: search `.decision-log.md` with the Grep tool, with line numbers, for the regex `^\s*([-*]\s+)?(friction:|health-check: (disabled|clean|discarded|done)\b)`, which finds an entry or a marker only at the start of its line (after a list bullet at most), never one quoted inside another entry. Take the `friction:` entries after the last marker (all of them when there is none). Use the Grep tool, not a shell grep: it reads a log too large to Read, and a shell grep is outside the headless allowlist. Each entry names the stage file and the section heading where an instruction was unclear, contradictory or silent on the case in hand. Drop an entry whose section heading or instruction the current stage file no longer carries: an upgrade may sit between the run that logged it and this check. Then find each point where a stage instruction you were following was wrong or contradictory (`bug`), worked but left you guessing or going back and forth (`friction`), or was silent on a case you hit (`gap`): in a direct run from those entries alone, in any other from them, the rest of the log and what is still in context. A finding's `stage` is whichever of `ingest-and-scope`, `preflight`, `define-done`, `execute`, `gate`, `finalize` was being followed when it bit, or `health-check` when the instruction is this file's own or belongs to a script or command it runs. If there is none, append `health-check: clean` (§1), display "Health Check: clean run. No workflow issues to report." in an attended run, and return.
+First read the `friction:` entries no health check has reported yet: search `.decision-log.md`, with line numbers, for the regex `^\s*([-*]\s+)?(friction:|health-check: (disabled|clean|discarded|done)\b)`, with the Grep tool where the session has one and otherwise a shell grep that makes the same search (`grep -nE`), which finds an entry or a marker only at the start of its line (after a list bullet at most), never one quoted inside another entry. Take the `friction:` entries after the last marker (all of them when there is none). Each entry names the stage file and the section heading where an instruction was unclear, contradictory or silent on the case in hand. Drop an entry whose section heading or instruction the current stage file no longer carries: an upgrade may sit between the run that logged it and this check. Then find each point where a stage instruction you were following was wrong or contradictory (`bug`), worked but left you guessing or going back and forth (`friction`), or was silent on a case you hit (`gap`): in a direct run from those entries alone, in any other from them, the rest of the log and what is still in context. A finding's `stage` is whichever of `ingest-and-scope`, `preflight`, `define-done`, `execute`, `gate`, `finalize` was being followed when it bit, or `health-check` when the instruction is this file's own or belongs to a script or command it runs. If there is none, append `health-check: clean` (§1), display "Health Check: clean run. No workflow issues to report." in an attended run, and return.
 
 ## 3. Fingerprint and draft each finding
 
@@ -30,7 +30,7 @@ Every finding, whatever its route, gets its fingerprints and its issue body on d
 **Compute the fingerprints and the title with the script.** Give the finding a one-line short description of the defect for its issue title. Write the two names and the description with the Write tool to `hc-name-{n}.json` in this run's folder (beside `.decision-log.md`), `{n}` being the finding's number, as the JSON object `{"section_heading": "<the heading>", "defect_name": "<the name>", "short_description": "<the description>"}` with each value JSON-escaped, so no quote in a name meets the shell. Then run, `<run folder>` being that folder's full path:
 
 ```
-uv run {skill-root}/scripts/health_check_fp.py fingerprint --severity {severity} --stage {stage} \
+<start path> -I -S -B {skill-root}/scripts/health_check_fp.py fingerprint --severity {severity} --stage {stage} \
   --stdin < "<run folder>/hc-name-{n}.json"
 ```
 
@@ -54,7 +54,7 @@ Profile (`production | light`), Run mode (`attended | headless`), and Module Ver
 **Module Version comes from the script:**
 
 ```
-uv run {skill-root}/scripts/health_check_fp.py version --project-root {project-root}
+<start path> -I -S -B {skill-root}/scripts/health_check_fp.py version --project-root {project-root}
 ```
 
 → `{"version", "source"}`. Write `version` into the Environment table; write `N/A` when it is `null`, or when the call fails or prints no JSON.
@@ -64,7 +64,7 @@ uv run {skill-root}/scripts/health_check_fp.py version --project-root {project-r
 **Split the repository with the script**, once, before the gate and every `gh` call:
 
 ```
-uv run {skill-root}/scripts/health_check_fp.py repo --repo "{workflow.health_check_repo}"
+<start path> -I -S -B {skill-root}/scripts/health_check_fp.py repo --repo "{workflow.health_check_repo}"
 ```
 
 → `{"repo", "host", "owner_repo", "host_flag", "is_default"}`. `{host}` is the host the value names, as `gh` reads it (`github.com` for `OWNER/REPO`), `{owner_repo}` the repository without its host, and `{host_flag}` the flag that names that host to `gh`, empty for an `OWNER/REPO` value: use each exactly as printed, and never write a host or a flag of your own. If the call fails or prints no JSON (no `uv` or script, or a value that is not `[HOST/]OWNER/REPO`), log its error: the repository stays **unsplit**, so every finding routed to live-submit goes to the local queue (§5c) with the reason "Posting these to GitHub failed." and no call of §5a runs for it.
@@ -116,7 +116,7 @@ For each finding routed to live-submit, unless the repository is unsplit (§4):
 **1. Check the seen-cache via the script:**
 
 ```
-uv run {skill-root}/scripts/health_check_fp.py seen --fp {fp} --legacy-fp {legacy_fp} \
+<start path> -I -S -B {skill-root}/scripts/health_check_fp.py seen --fp {fp} --legacy-fp {legacy_fp} \
   --cache "{workflow.health_check_seen_cache}" --repo "{workflow.health_check_repo}"
 ```
 
@@ -210,7 +210,7 @@ After creating all issues, keep for §6 the line "{N} issue(s) created on {workf
 Record each outcome that ties a finding to an open issue, via the script, with that issue's URL and today's date:
 
 ```
-uv run {skill-root}/scripts/health_check_fp.py record --fp {fp} --cache "{workflow.health_check_seen_cache}" \
+<start path> -I -S -B {skill-root}/scripts/health_check_fp.py record --fp {fp} --cache "{workflow.health_check_seen_cache}" \
   --issue-url "{url}" --action created|reacted|commented --date {YYYY-MM-DD}
 ```
 
@@ -225,7 +225,7 @@ Each finding here carries the reason sentence its routing step gave it.
 Write each such finding into `{workflow.health_check_queue_path}` with the script, `{title}` being the finding's `title`, or its `regression_title` only after a `regression` verdict whose opening line was added:
 
 ```
-uv run {skill-root}/scripts/health_check_fp.py queue --queue-dir "{workflow.health_check_queue_path}" \
+<start path> -I -S -B {skill-root}/scripts/health_check_fp.py queue --queue-dir "{workflow.health_check_queue_path}" \
   --body-file "<run folder>/hc-body-{fp}.md" \
   --title "{title}" --repo "{workflow.health_check_repo}"
 ```

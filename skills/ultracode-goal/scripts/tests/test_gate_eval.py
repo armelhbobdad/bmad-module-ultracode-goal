@@ -735,7 +735,7 @@ def test_the_shipped_epic_level_invocation_passes_the_flag():
     gate_md = (SCRIPT.parent.parent / "references" / "gate.md").read_text(encoding="utf-8")
     # Fenced invocations only. Prose ALSO names the flags while discussing them,
     # and a prose match would assert against a sentence rather than a command.
-    fenced = [ln.strip() for ln in gate_md.splitlines() if ln.strip().startswith("uv run ")]
+    fenced = [ln.strip() for ln in gate_md.splitlines() if ln.strip().startswith("<start path> -I -S -B ")]
     epic_cmd = next((ln for ln in fenced if "<epic_id>" in ln), None)
     assert epic_cmd, "references/gate.md no longer shows an epic-level invocation"
     assert "--epic-level" in epic_cmd, epic_cmd

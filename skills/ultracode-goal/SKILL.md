@@ -11,12 +11,21 @@ This skill autonomously delivers a BMAD Epic to a **machine-checked** Definition
 
 Module `bmad-module-ultracode-goal`. It orchestrates the installed BMAD epic toolbox (`bmad-sprint-planning`, `bmad-code-review`, `bmad-correct-course`, `bmad-retrospective`), its own story skills (`ucg-create-story` and `ucg-dev-story`, adapted from BMAD's deprecated `bmad-create-story` and `bmad-dev-story`, so a run needs no BMAD shim; every call to one passes `implementation_artifacts` set to `{workflow.implementation_artifacts}`, so its story files and sprint-status rows are the ones the run reads) and the TEA gates (`bmad-testarch-framework`, `-ci`, `-test-design`, `-atdd`, `-automate`, `-test-review`, `-nfr`, `-trace`). It composes Claude Code primitives (Auto Mode, Auto Memory, hooks, git branch isolation) and is a conductor over them, not a replacement for them. It cannot start `/goal`, which runs only when the operator starts one (`references/execute.md`).
 
+## Native Windows
+
+A session on native Windows calls no tool, prints the refusal below and stops. WSL reads as Linux and is not refused.
+
+> UltraCode-Goal: UCG 9.0.0 does not run on native Windows yet, because nobody could try it there. Ways out: stay on the last 8.x release, or install it with `npx bmad-module-ultracode-goal@8 install`, which on native Windows needs Git for Windows by Claude Code's documentation and was not tried there either; or work in WSL, where Claude Code runs its Linux build, not tried either. To say that native Windows is needed, open an issue at <https://github.com/armelhbobdad/bmad-module-ultracode-goal/issues>. Where UCG's folders are committed in the repository, installing 8.x changes tracked files, so a team with a member on native Windows keeps 8.x in the repository, or that member works in WSL.
+
+Where every tool call is refused, UCG's hook entries in the local settings file cannot start on this machine: remove them by hand outside the session, as `SECURITY.md` describes ("How to remove them"), or install Git for Windows and start a new session; installing 8.x again does not remove them. This text is not what stops a run: the kernel scripts hold the stop.
+
 ## Conventions
 
 - Bare paths (e.g. `references/preflight.md`) resolve from the skill root.
 - `{skill-root}` resolves to this skill's installed directory (where `customize.toml` lives).
 - `{project-root}`-prefixed paths resolve from the project working directory.
 - `{skill-name}` resolves to the skill directory's basename.
+- `<start path>` begins every kernel call, in the kernel start form `<start path> -I -S -B {skill-root}/scripts/<name>.py`. Before your first kernel call, read it from the first word of UCG's guard hook command in `{project-root}/.claude/settings.local.json` (the `command` that names `guard_pretooluse.py`), its single quotes removed as a shell splits words, and write it in every kernel call exactly as preflight prints the quoted form (`start_path_quoted`): bare when `shlex.quote` leaves it bare, else in single quotes. When that command is absent or in 8.0.0's form (`uv run` and the script, after any `KEY='value'` words), use the first-launch form, `uv run {skill-root}/scripts/<name>.py`, until a preflight call launches the segment; from then on write the start path its JSON prints in `start_path_quoted`.
 
 ## On Activation
 

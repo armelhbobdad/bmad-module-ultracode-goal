@@ -1553,8 +1553,8 @@ def _runs_the_amend_check(paragraph: str) -> bool:
         # clone's oldest commit has a `HEAD~1`.
         and "for that amend the hunk pass reads `git diff --cached <base>`, with the `base` the check printed"
         in paragraph
-        # The closing sentence, not a second command line: one `uv run` line.
-        and sum(line.startswith("uv run ") for line in paragraph.splitlines()) == 1
+        # The closing sentence, not a second command line: one command line.
+        and sum(line.startswith("<start path> -I -S -B ") for line in paragraph.splitlines()) == 1
         and paragraph.rstrip().endswith(_AMEND_SENTENCE)
     )
 
@@ -1588,10 +1588,10 @@ def test_the_amend_rule_rejects_its_mutants(old, new):
 
 
 def test_the_amend_rule_rejects_a_second_command_line():
-    """Twin: the flag written as a second fenced `uv run` line instead of in
+    """Twin: the flag written as a second fenced command line instead of in
     the closing sentence."""
     paragraph, _ = _claim_paragraph()
-    line = next(line for line in paragraph.splitlines() if line.startswith("uv run "))
+    line = next(line for line in paragraph.splitlines() if line.startswith("<start path> -I -S -B "))
     mutant = paragraph.replace(line, line + "\n" + line + " --amend", 1)
     assert not _runs_the_amend_check(mutant)
 
@@ -1600,7 +1600,7 @@ def test_step4_runs_the_check_between_staging_and_the_commit():
     paragraph, _ = _claim_paragraph()
     assert "between the staging call and the commit call" in paragraph
     assert (
-        "uv run {skill-root}/scripts/claim_check.py --message {workflow.implementation_artifacts}/.scratch-<story_id>/message.txt"
+        "<start path> -I -S -B {skill-root}/scripts/claim_check.py --message {workflow.implementation_artifacts}/.scratch-<story_id>/message.txt"
         " --message {workflow.implementation_artifacts}/.scratch-<story_id>/record-notes.md --project-root {project-root}"
         " --artifacts-root {workflow.implementation_artifacts}"
         " --artifacts-root {workflow.implementation_artifacts}/.scratch-<story_id>"
@@ -1659,7 +1659,8 @@ def test_step4_runs_the_check_between_staging_and_the_commit():
     assert "read `git diff --cached` once and find the hunk for each edit the message or the notes say this commit makes" in paragraph
     assert "a forward reference to what it lands" in paragraph
     # The search names the story id, so a comment that cites the story is found.
-    assert 'Search the project\'s own files with the Grep tool, case-insensitive, for this story\'s id, "does not exist yet" and "owed by"' in paragraph
+    assert 'Search the project\'s own files, case-insensitive, for this story\'s id, "does not exist yet" and "owed by"' in paragraph
+    assert "with the Grep tool where the session has one and otherwise a shell grep that makes the same search (`grep -riF --exclude-dir=.git`)" in paragraph
     assert "leaving out the installed skill, the run folder and this story's own record and tests" in paragraph
     assert "correct a hit only when it refers to what this commit lands" in paragraph
     assert "log it to `.decision-log.md` for that story instead" in paragraph
@@ -1678,7 +1679,7 @@ def test_execute_carries_the_ignored_tree_rule_for_a_resume():
 def test_the_documented_command_is_not_a_git_write():
     # The check runs between two guarded calls; it must not itself be one.
     paragraph, _ = _claim_paragraph()
-    commands = [line for line in paragraph.splitlines() if line.startswith("uv run ")]
+    commands = [line for line in paragraph.splitlines() if line.startswith("<start path> -I -S -B ")]
     assert len(commands) == 1 and "claim_check.py" in commands[0]
     # Resolved under a project whose path holds the word `git`, the shape the
     # guard's fail-closed scan reads most suspiciously.
@@ -1689,6 +1690,7 @@ def test_the_documented_command_is_not_a_git_write():
         .replace("{workflow.tea_config_path}", "/home/u/git/proj/_bmad/tea/config.yaml")
         .replace("<story_id>", "4-1")
         .replace("{project-root}", "/home/u/git/proj")
+        .replace("<start path>", "/home/u/git/proj/.venv/bin/python3")
     )
     guard = _load("guard_pretooluse", GUARD)
     assert guard._git_writes(resolved) == set()

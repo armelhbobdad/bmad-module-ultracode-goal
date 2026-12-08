@@ -23,7 +23,7 @@ Resolution order:
 1. Run the story-status rollup so intent is selected from a compact summary, not raw YAML:
 
    ```
-   uv run {skill-root}/scripts/preflight_check.py --rollup --project-root {project-root} --impl-artifacts {workflow.implementation_artifacts}
+   <start path> -I -S -B {skill-root}/scripts/preflight_check.py --rollup --project-root {project-root} --impl-artifacts {workflow.implementation_artifacts}
    ```
 
    It emits one line per Epic (id, story count, per-status counts, and `all_done`) and the story list per Epic. If the operator named an Epic, take it. Otherwise pick the obvious in-flight Epic from the rollup (single `in-progress`, or the next `backlog` after the last `done`). If genuinely ambiguous, list the candidates with their status and ask. Headless: pick the lowest-numbered not-`done` Epic and log the choice plus the rejected candidates. The pick stays judgment; the rollup only replaces the YAML parse.
@@ -66,7 +66,7 @@ Two scripts carry recall, and nothing else does: `scripts/mem_recall.py` checks 
 **Always run the latch**, whatever the knob says, so `.mem-state.json` exists and the PreToolUse guard gates uniformly for the rest of the run. Pass `--recall on` when `{workflow.cross_session_recall}` is `"on"`, and `--recall off` otherwise:
 
 ```
-uv run {skill-root}/scripts/mem_recall.py latch --impl-artifacts {workflow.implementation_artifacts} --run-id <run-id> --recall <on|off> --store '{workflow.cross_session_recall_store}' --project-root {project-root}
+<start path> -I -S -B {skill-root}/scripts/mem_recall.py latch --impl-artifacts {workflow.implementation_artifacts} --run-id <run-id> --recall <on|off> --store '{workflow.cross_session_recall_store}' --project-root {project-root}
 ```
 
 The store value stays in single quotes, here and in every recall command, so the shell passes it as configured: a path with a space stays one argument, and a `$VAR` reaches the script unexpanded, where it counts as unset. The script itself expands a leading `~`, and resolves a project-root token against `--project-root`.
@@ -82,7 +82,7 @@ If recall is `"off"` or the latch is red, there is nothing to read: skip the fil
 When recall is `"on"` and the latch is green, read prior runs with **one** filter call:
 
 ```
-uv run {skill-root}/scripts/mem_recall.py filter --impl-artifacts {workflow.implementation_artifacts} --store '{workflow.cross_session_recall_store}' --epic <id> --project-root {project-root}
+<start path> -I -S -B {skill-root}/scripts/mem_recall.py filter --impl-artifacts {workflow.implementation_artifacts} --store '{workflow.cross_session_recall_store}' --epic <id> --project-root {project-root}
 ```
 
 It reads this repo's run records only (matched by fingerprint, so the worktrees and clones of this repo on this machine share them), drops bad ones one by one, and prints at most five typed, ranked, defanged `records` with their `recurrence`: this Epic first, then recurring, then most recent. An empty store prints `"empty": true`, the ordinary first-run result rather than a failure. Consume only the typed `records` and `recurrence` it emits, never the run files themselves.
@@ -96,7 +96,7 @@ The Preflight stage (Stage 2) re-reads **this same filtered output** as prior-fa
 **Removing the latch.** The latch lives until the run ends. This command removes it, and nothing else does; it removes it only when the latch carries this run's id:
 
 ```
-uv run {skill-root}/scripts/mem_recall.py unlatch --impl-artifacts {workflow.implementation_artifacts} --run-id <run-id>
+<start path> -I -S -B {skill-root}/scripts/mem_recall.py unlatch --impl-artifacts {workflow.implementation_artifacts} --run-id <run-id>
 ```
 
 It prints `{"removed": ..., "reason": ...}`; log the reason when `removed` is `false`. When the call is refused, or its reason is `unreadable` or starts with `remove-failed`, also log `NOTE recall-unlatch-failed` with the latch path to `.decision-log.md` and the run report, so the person knows to delete it by hand. Another run's latch, an unreadable one and an absent one are left as they are. Finalize runs it at close-out (`references/finalize.md`). **Any stop after this step that does not reach Finalize runs it first**, attended or headless: preflight step 4's STOP (`references/preflight.md`), a refused settings write that stops preflight, a declined launch confirm, an operator who aborts at a checkpoint, a resume that stops on its RED, and the epic-unresolved exit under Progression if a latch was written. In practice every Stage 1 exit (first-touch, already-complete, epic-unresolved) comes before this step, since the run id needs the Epic id, so it has no latch to remove. Run it once at each exit and never retry it, and never remove the latch any other way (`rm`, a file tool, a script of your own). A latch it leaves in place keeps the guard denying until the next Stage 1 replaces it or the person deletes it by hand.

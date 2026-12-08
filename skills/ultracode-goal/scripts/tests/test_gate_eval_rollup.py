@@ -942,7 +942,7 @@ def test_unchanged_epic_level_invocation_still_reads_the_epic_artifact(
 
 def test_gate_md_documents_the_rollup_invocation() -> None:
     gate_md = (SCRIPTS.parent / "references" / "gate.md").read_text(encoding="utf-8")
-    fenced = [ln.strip() for ln in gate_md.splitlines() if ln.strip().startswith("uv run ")]
+    fenced = [ln.strip() for ln in gate_md.splitlines() if ln.strip().startswith("<start path> -I -S -B ")]
     epic_cmd = next((ln for ln in fenced if "--epic-level" in ln), None)
     assert epic_cmd, "gate.md no longer shows an epic-level invocation"
     assert "--rollup" in epic_cmd and "--sprint-status" in epic_cmd

@@ -38,11 +38,53 @@ followed by an option, or the name right after `uv run` (with its options),
   either, so a site no run reaches prints none of its own text. Its seeded
   cases, a command in each other form it can take, a site that prints no
   command and a literal command in a script's source, are reported.
+- `test_no_uv_run_kernel_calls`: the stage prose (`SKILL.md` and every file
+  under `references/`, `ingest-and-scope.md` among them) and the `SKILL.md` of
+  `ucg-formalize`, `ucg-resolve` and `ucg-status`, one parameter each, start
+  every kernel script they start in the kernel start form, `<start path>`
+  written as a placeholder, and start none through `uv run` but the first
+  launch, said to be that and never in a fenced block beside text that gives
+  the call's `<start path>`, and `rearm.py`, as `uv run --no-config` typed in a
+  terminal. So do seven pages, one parameter each: `references/preflight.md`,
+  `docs/troubleshooting.md`, `docs/getting-started.md`, `SECURITY.md`,
+  `docs/operating-tips.md`, `docs/cross-session-recall.md` and
+  `docs/health-check.md`; on those, a hook command is in the form the launch
+  arms, or in 8.0.0's form said to be for a repository no 9.0.0 launch has
+  pinned, or whose UCG hooks start through `uv run`; so is a sentence that
+  says the hooks run through `uv`, or that names scripts beside a `uv run`
+  that starts none; and a page that shows the kernel start form says that its
+  start path is the one preflight prints. Its seeded cases, one violation of
+  each rule, are reported.
+- `test_start_path_read_from_hook_command`: the stage prose and the three
+  skills, one parameter each, tell a session, before its first kernel call,
+  to read the start path from the first word of UCG's guard hook command in
+  the local settings file, its single quotes removed as a shell splits words,
+  to write it in every kernel call exactly as preflight prints the quoted
+  form, and to use the first-launch form when that command is absent or in
+  8.0.0's form. Its seeded cases, a copy of the stage prose with one clause
+  left out each, and one with the instruction after the first kernel call,
+  are reported.
+- `test_operating_tips_snippet`: the bullet of `docs/operating-tips.md` that
+  checks a sequencing change holds no `python3 -` snippet and shows the
+  driver's dry run as a kernel-form command. Its seeded cases, the snippet put
+  back, the command in another form and no command, are reported.
+- `test_skills_state_native_windows_refusal`: the four skills that start a
+  kernel script hold, in a section of their own above `## On Activation`, the
+  text that a session on native Windows calls no tool, prints the refusal and
+  stops, with the refusal's words as `lib/native_windows.py` holds them (the
+  tracker's address compared without its Markdown link or angle brackets),
+  `ultracode-goal`'s with the launch's added sentence; the way out of a
+  repository where every tool call is refused; and that the kernel scripts
+  hold the stop. One parameter per skill. Its seeded cases, a copy of
+  `ultracode-goal`'s `SKILL.md` with one clause changed or left out each, the
+  section moved below the first step and the text placed in another section,
+  are reported.
 
 The launches run on the shared launch fixture, `launch_repository` in
 `conftest.py`. The kernel's modules are never loaded in this process: the list
-of top-level kernel scripts is read from `lib/vocab.py`'s source. Every name,
-key and value is invented.
+of top-level kernel scripts is read from `lib/vocab.py`'s source, and the
+refusal's words from `lib/native_windows.py`'s, inside each test's body. Every
+name, key and value is invented.
 
 Stdlib + pytest only.
 """
@@ -362,3 +404,653 @@ def test_printed_commands_kernel_form(case, request, tmp_path):
     for path in [*(_SCRIPTS / name for name in names), *sorted((_SCRIPTS / "lib").glob("*.py"))]:
         problems += [f"{path.name} {found}" for found in _literal_commands(path.read_text(encoding="utf-8"), names)]
     assert problems == []
+
+
+# ---------------------------------------------------------------------------
+# The kernel calls the stage prose, the three skills and the pages show
+# ---------------------------------------------------------------------------
+
+_SKILL_ROOT = _SCRIPTS.parent
+_REPO = _SKILL_ROOT.parents[1]
+_SKILL_MD = _SKILL_ROOT / "SKILL.md"
+_THREE_SKILLS = ("ucg-formalize", "ucg-resolve", "ucg-status")
+_PAGES = (
+    "skills/ultracode-goal/references/preflight.md",
+    "docs/troubleshooting.md",
+    "docs/getting-started.md",
+    "SECURITY.md",
+    "docs/operating-tips.md",
+    "docs/cross-session-recall.md",
+    "docs/health-check.md",
+)
+# The kernel start form's words before the script, `<start path>` read as one word; the launch's hook command
+# writes the start path in single quotes.
+_HEAD = ["<start_path>", "-I", "-S", "-B"]
+_HOOK_HEAD = ["'<start_path>'", "-I", "-S", "-B"]
+_OPTION_ARGS = ("--with", "--python", "-p", "--from", "--project", "--directory")
+_SEPARATORS = ("&&", "||", ";", "|")
+
+# What says that a call is the first launch's, that a command is typed in a terminal, that 8.0.0's form is for a
+# repository no 9.0.0 launch has pinned or whose UCG hooks start through `uv run`, and where the start path comes from.
+_FIRST_LAUNCH = re.compile(r"first[- ]launch", re.IGNORECASE)
+_TERMINAL = re.compile(r"\bterminal\b", re.IGNORECASE)
+_UNPINNED = re.compile(r"no 9\.0\.0 launch has (?:yet )?pinned|\bstart(?:s|ed)? through `uv run`", re.IGNORECASE)
+_START_SAID = re.compile(r"start path (?:that )?preflight print", re.IGNORECASE)
+_KERNEL_FORM = re.compile(r"<start path> -I -S -B ")
+# A sentence that says the hooks run through uv.
+_HOOKS_THROUGH_UV = re.compile(
+    r"\b(?:hooks?|guard)\b(?:(?![.;]\s).){0,60}?\b(?:run|runs|start|starts|started)\b,?\s+"
+    r"(?:as|via|through|under|with)\s+`?uv\b",
+    re.IGNORECASE,
+)
+_PYTHON_WORD = re.compile(r"python(?:3(?:\.\d+)?)?")
+_ASSIGNMENT = re.compile(r"[A-Z_][A-Z0-9_]*=")
+
+_FENCE_MARK = re.compile(r"^\s*(`{3,}|~{3,})")
+_ITEM = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s")
+
+
+def _blocks(text: str) -> list[tuple[str, str]]:
+    """The blocks of a Markdown text, in order: each fenced block, and each run of lines between blank lines."""
+    blocks: list[tuple[str, str]] = []
+    lines: list[str] = []
+    fence = None
+    for line in text.splitlines():
+        mark = _FENCE_MARK.match(line)
+        if fence is not None:
+            lines.append(line)
+            if mark and mark.group(1)[0] == fence[0] and len(mark.group(1)) >= len(fence) \
+                    and not line.strip()[len(mark.group(1)):].strip():
+                blocks.append(("fence", "\n".join(lines)))
+                lines, fence = [], None
+            continue
+        if mark or not line.strip():
+            if lines:
+                blocks.append(("text", "\n".join(lines)))
+            lines = [line] if mark else []
+            fence = mark.group(1) if mark else None
+            continue
+        lines.append(line)
+    if lines:
+        blocks.append(("fence" if fence else "text", "\n".join(lines)))
+    return blocks
+
+
+def _units(text: str) -> list[tuple[str, str]]:
+    """Each unit of a Markdown text, with the text that says what it shows: a paragraph with itself, a list item
+    with the paragraph that leads its list, a fenced block with the blocks right before and after it, and a table
+    with the first paragraph after it that is no HTML comment."""
+    blocks = _blocks(text)
+    units: list[tuple[str, str]] = []
+    lead = ""
+    for index, (kind, body) in enumerate(blocks):
+        if kind == "fence":
+            near = [blocks[at][1] for at in (index - 1, index + 1) if 0 <= at < len(blocks)]
+            units.append((body, "\n".join([*near, body])))
+            continue
+        if body.lstrip().startswith("|"):
+            after = next((later for _, later in blocks[index + 1:] if not later.lstrip().startswith("<!--")), "")
+            units.append((body, body + "\n" + after))
+            continue
+        head: list[str] = []
+        items: list[list[str]] = []
+        for line in body.split("\n"):
+            if _ITEM.match(line):
+                items.append([line])
+            elif items:
+                items[-1].append(line)
+            else:
+                head.append(line)
+        if head:
+            lead = "\n".join(head)
+            units.append((lead, lead))
+        units += [("\n".join(item), lead + "\n" + "\n".join(item)) for item in items]
+    return units
+
+
+def _code_spans(text: str) -> list[str]:
+    """The inline code spans of a text, by CommonMark's rule: a run of backticks opens a span that the next run of
+    the same length closes."""
+    runs = [(match.start(), match.end()) for match in re.finditer(r"`+", text)]
+    spans: list[str] = []
+    index = 0
+    while index < len(runs):
+        start, end = runs[index]
+        close = next((at for at in range(index + 1, len(runs)) if runs[at][1] - runs[at][0] == end - start), None)
+        if close is None:
+            index += 1
+            continue
+        spans.append(" ".join(text[end:runs[close][0]].split()))
+        index = close + 1
+    return spans
+
+
+def _commands(unit: str) -> list[str]:
+    """The commands a unit shows: each line of a fenced block, a line that ends in a backslash joined to the next,
+    or each inline code span of a paragraph."""
+    if _FENCE_MARK.match(unit):
+        lines = re.sub(r"\\\n[ \t]*", " ", unit).split("\n")[1:-1]
+        return [line.strip() for line in lines if line.strip()]
+    return _code_spans(unit)
+
+
+def _segments(command: str) -> list[list[str]]:
+    """The words of each simple command of a command, a placeholder in angle brackets kept as one word."""
+    words = re.sub(r"<[^<>\n]*>", lambda match: match.group(0).replace(" ", "_"), command).split()
+    segments: list[list[str]] = [[]]
+    for word in words:
+        if word in _SEPARATORS:
+            segments.append([])
+        else:
+            segments[-1].append(word)
+    return segments
+
+
+def _uv_options(bare: list[str], at: int) -> list[str] | None:
+    """The options between `uv run` and the word at `at`, when a `uv run` in `bare` starts it; else None."""
+    for start in range(at - 2, -1, -1):
+        if bare[start] == "uv" and bare[start + 1] == "run":
+            options = bare[start + 2:at]
+            takes = False
+            for option in options:
+                if takes:
+                    takes = False
+                    continue
+                if not option.startswith("-"):
+                    return None
+                takes = option in _OPTION_ARGS
+            return options
+    return None
+
+
+def _segment_problems(words: list[str], context: str, names, page: bool, fenced: bool = False) -> list[str]:
+    """What is wrong with how one simple command starts a kernel script or a hook, read with the text around it;
+    `fenced` when the command is a line of a fenced block."""
+    raw = [word.strip("\"(),;:`{}") for word in words]
+    bare = [word.strip("'") for word in raw]
+    shown = " ".join(words)
+    problems = []
+    started = False
+    for at, path in enumerate(bare):
+        name = path.rpartition("/")[2]
+        if not name.endswith(".py"):
+            continue
+        options = _uv_options(bare, at)
+        if "/hooks/" in path or path.startswith("hooks/"):
+            started = started or options is not None
+            if not page or not raw[:at] or raw[:at] == _HOOK_HEAD:
+                continue
+            if options is None:
+                problems.append(f"hook-command: neither the form the launch arms nor 8.0.0's: {shown}")
+            elif not _UNPINNED.search(context):
+                problems.append(f"hook-command: 8.0.0's form not said to be for an unpinned repository: {shown}")
+            continue
+        if name not in names:
+            started = started or options is not None
+            continue
+        started = started or options is not None
+        head = bare[:at]
+        if options is not None:
+            if name == _REARM:
+                if options != ["--no-config"]:
+                    problems.append(f"uv-run-call: the recovery command not as `uv run --no-config`: {shown}")
+                elif not _TERMINAL.search(context):
+                    problems.append(f"uv-run-call: the recovery command not typed in a terminal: {shown}")
+            elif options:
+                problems.append(f"uv-run-call: with options: {shown}")
+            elif fenced and "<start path>" in context:
+                problems.append(f"uv-run-call: a fenced call beside text that gives its start path: {shown}")
+            elif not _FIRST_LAUNCH.search(context):
+                problems.append(f"uv-run-call: not said to be the first launch: {shown}")
+        elif head == _HEAD:
+            if not path.endswith("/scripts/" + name):
+                problems.append(f"kernel-form: the script without its folder: {shown}")
+        elif "<start_path>" in head or (head and head[-1] in _FLAGS):
+            problems.append(f"kernel-form: not the kernel start form: {shown}")
+        elif any(_PYTHON_WORD.fullmatch(word) for word in head):
+            problems.append(f"python-call: {shown}")
+        elif not head and "/" in path and at + 1 < len(bare):
+            problems.append(f"no-start-path: a call that names the script's path first: {shown}")
+    # A hook command in 8.0.0's form that names its script by a placeholder: assignments, then `uv run`.
+    if page and not started and "run" in bare:
+        start = bare.index("run") - 1
+        before = bare[:start]
+        if start > 0 and bare[start] == "uv" and all(word == "<env>" or _ASSIGNMENT.match(word) for word in before):
+            if not _UNPINNED.search(context):
+                problems.append(f"hook-command: 8.0.0's form not said to be for an unpinned repository: {shown}")
+    return problems
+
+
+def _prose_problems(text: str, names, page: bool) -> list[str]:
+    """What is wrong with the kernel calls a text shows: on every text, a kernel script started other than in the
+    kernel start form, but the first launch said to be that and `rearm.py` typed in a terminal; on a page, also a
+    hook command, or a sentence on how the hooks or the scripts run, in 8.0.0's form and not said to be for a
+    repository no 9.0.0 launch has pinned, and a kernel start form whose start path the page does not place."""
+    problems = []
+    for unit, context in _units(text):
+        fenced = bool(_FENCE_MARK.match(unit))
+        for command in _commands(unit):
+            for words in _segments(command):
+                problems += _segment_problems(words, context, names, page, fenced)
+        if not page:
+            continue
+        for sentence in re.split(r"(?<=[.!?])\s+", " ".join(unit.split())):
+            if _HOOKS_THROUGH_UV.search(sentence) and not _UNPINNED.search(context):
+                problems.append(f"hooks-run-through-uv: {sentence[:240]}")
+            names_scripts = re.search(r"\bscripts\b", sentence) or any(name in sentence for name in names)
+            if "uv run" in _code_spans(sentence) and names_scripts \
+                    and not (_UNPINNED.search(context) or _FIRST_LAUNCH.search(context)):
+                problems.append(f"scripts-beside-uv-run: {sentence[:240]}")
+    if page and _KERNEL_FORM.search(text) and not _START_SAID.search(text):
+        problems.append("start-path-unsaid: the page shows the kernel start form and not where its start path comes from")
+    return problems
+
+
+# Each seeded case: whether it is read as a page, its text, and the problem the check must report.
+_PROSE_SEEDS = {
+    "seeded-a-uv-run-call-outside-the-first-launch": (
+        False,
+        "Run it:\n\n```\nuv run {skill-root}/scripts/gate_eval.py --story 61-1-sample-story\n```\n",
+        "uv-run-call: not said to be the first launch",
+    ),
+    "seeded-a-fenced-uv-run-call-beside-its-start-path": (
+        False,
+        "Run it, `<start path>` being the start path preflight prints, or `uv run` before the first launch:\n\n"
+        "```\nuv run {skill-root}/scripts/gate_eval.py --story 61-1-sample-story\n```\n",
+        "uv-run-call: a fenced call beside text that gives its start path",
+    ),
+    "seeded-a-first-launch-call-with-an-option": (
+        False,
+        "At the first launch, run `uv run --no-project {skill-root}/scripts/preflight_check.py --project-root .`.\n",
+        "uv-run-call: with options",
+    ),
+    "seeded-the-recovery-command-without-no-config": (
+        False,
+        "Type `uv run {skill-root}/scripts/rearm.py` in a terminal.\n",
+        "uv-run-call: the recovery command not as",
+    ),
+    "seeded-the-recovery-command-not-typed-in-a-terminal": (
+        False,
+        "Run `uv run --no-config {skill-root}/scripts/rearm.py` from the session.\n",
+        "uv-run-call: the recovery command not typed in a terminal",
+    ),
+    "seeded-a-python-call": (
+        False,
+        "Run `python3 {skill-root}/scripts/gate_eval.py --story 61-1-sample-story`.\n",
+        "python-call",
+    ),
+    "seeded-another-interpreter-before-the-kernel-flags": (
+        False,
+        "Run `python3.11 -I -S -B {skill-root}/scripts/gate_eval.py --story 61-1-sample-story`.\n",
+        "kernel-form: not the kernel start form",
+    ),
+    "seeded-a-kernel-flag-left-out": (
+        False,
+        "Run `<start path> -I -B {skill-root}/scripts/gate_eval.py --story 61-1-sample-story`.\n",
+        "kernel-form: not the kernel start form",
+    ),
+    "seeded-an-assignment-before-the-start-path": (
+        False,
+        "Run `ULTRACODE_STORY_ID=61-1 <start path> -I -S -B {skill-root}/scripts/gate_eval.py`.\n",
+        "kernel-form: not the kernel start form",
+    ),
+    "seeded-a-kernel-call-naming-the-script-alone": (
+        False,
+        "Run `<start path> -I -S -B gate_eval.py --story 61-1-sample-story`.\n",
+        "kernel-form: the script without its folder",
+    ),
+    "seeded-a-call-with-no-start-path": (
+        False,
+        "Run `{skill-root}/scripts/gate_eval.py --story 61-1-sample-story`.\n",
+        "no-start-path",
+    ),
+    "seeded-an-8-0-0-hook-command-not-said-to-be-that": (
+        True,
+        "The guard's item: `{\"type\": \"command\", \"command\": \"<env> uv run '{skill-root}/scripts/hooks/"
+        "guard_pretooluse.py'\"}`.\n",
+        "hook-command: 8.0.0's form",
+    ),
+    "seeded-an-env-prefixed-hook-command-not-said-to-be-that": (
+        True,
+        "Quote each value: `KEY='value' uv run '<path>'`.\n",
+        "hook-command: 8.0.0's form",
+    ),
+    "seeded-a-hook-command-in-neither-form": (
+        True,
+        "The guard's command: `'<start path>' -I -B '<skill-root>/scripts/hooks/guard_pretooluse.py' "
+        "'<common dir>'`.\n",
+        "hook-command: neither",
+    ),
+    "seeded-a-qualifier-two-paragraphs-away": (
+        True,
+        "On a repository no 9.0.0 launch has pinned, the hooks are 8.0.0's.\n\nA sample paragraph.\n\n"
+        "The guard's item: `<env> uv run '{skill-root}/scripts/hooks/guard_pretooluse.py'`.\n",
+        "hook-command: 8.0.0's form",
+    ),
+    "seeded-hooks-said-to-run-through-uv": (
+        True,
+        "The hooks run, via `uv run`, two programs shipped inside the skill.\n",
+        "hooks-run-through-uv",
+    ),
+    "seeded-scripts-named-beside-a-uv-run-that-starts-none": (
+        True,
+        "Let the recall scripts' `uv run` calls through your permission mode.\n",
+        "scripts-beside-uv-run",
+    ),
+    "seeded-a-kernel-call-with-no-word-on-its-start-path": (
+        True,
+        "Run `<start path> -I -S -B {skill-root}/scripts/gate_eval.py --story 61-1-sample-story`.\n",
+        "start-path-unsaid",
+    ),
+}
+
+
+def _copied(tmp_path: Path, text: str, name: str = "seeded.md") -> str:
+    """`text` written to a file in the test's temporary folder and read back, as a seeded copy is."""
+    path = tmp_path / name
+    path.write_text(text, encoding="utf-8")
+    return path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("case", ["stage-prose", *_THREE_SKILLS, *_PAGES, *_PROSE_SEEDS])
+def test_no_uv_run_kernel_calls(case, tmp_path):
+    names = _kernel_scripts()
+    assert _REARM in names and "preflight_check.py" in names, names
+    if case in _PROSE_SEEDS:
+        page, text, expect = _PROSE_SEEDS[case]
+        problems = _prose_problems(_copied(tmp_path, text), names, page)
+        assert any(problem.startswith(expect) for problem in problems), problems
+        return
+    if case == "stage-prose":
+        files = [_SKILL_MD, *sorted((_SKILL_ROOT / "references").glob("*.md"))]
+        assert _SKILL_ROOT / "references" / "ingest-and-scope.md" in files
+        page = False
+    elif case in _THREE_SKILLS:
+        files, page = [_REPO / "skills" / case / "SKILL.md"], False
+    else:
+        files, page = [_REPO / case], True
+    problems = [
+        f"{path.relative_to(_REPO)}: {problem}"
+        for path in files
+        for problem in _prose_problems(path.read_text(encoding="utf-8"), names, page)
+    ]
+    assert problems == []
+
+
+# ---------------------------------------------------------------------------
+# Where a session reads the start path
+# ---------------------------------------------------------------------------
+
+# The clauses of the instruction, each in the one paragraph or list item that holds them all.
+_READ_CLAUSES = (
+    "Before your first kernel call",
+    "the first word of UCG's guard hook command",
+    ".claude/settings.local.json`",
+    "its single quotes removed as a shell splits words",
+    "write it in every kernel call exactly as preflight prints the quoted form",
+    "When that command is absent or in 8.0.0's form",
+    "use the first-launch form",
+)
+
+
+def _first_launch_span(unit: str) -> bool:
+    """Whether the unit shows the first-launch form: `uv run`, then a script's path under `scripts/`."""
+    return any(re.fullmatch(r"uv run \S+/scripts/\S+\.py", span) for span in _code_spans(unit))
+
+
+def _read_problems(text: str, names) -> list[str]:
+    """What the instruction on reading the start path lacks in `text`, or where it stands too late."""
+    units = [unit for unit, _ in _units(text) if "the first word of UCG's guard hook command" in unit]
+    if not units:
+        return ["no paragraph says where the start path is read"]
+    unit = units[0]
+    flat = " ".join(unit.split())
+    problems = [f"missing: {clause}" for clause in _READ_CLAUSES if clause not in flat]
+    if not _first_launch_span(unit):
+        problems.append("missing: the first-launch form's command")
+    calls = re.compile(r"(?:<start path> -I -S -B |uv run )\S*/scripts/(?:%s)" % "|".join(map(re.escape, names)))
+    first = calls.search(text)
+    if first is None or text.index(unit) > first.start():
+        problems.append("the instruction stands after the first kernel call")
+    return problems
+
+
+def _stage_prose_text() -> str:
+    """The stage prose, in the order a run reads it: `SKILL.md`, then the stage files by stage."""
+    order = ("ingest-and-scope", "preflight", "define-done", "execute", "gate", "finalize", "health-check")
+    files = [_SKILL_MD, *(_SKILL_ROOT / "references" / f"{stage}.md" for stage in order)]
+    assert sorted(files[1:]) == sorted((_SKILL_ROOT / "references").glob("*.md"))
+    return "\n\n".join(path.read_text(encoding="utf-8") for path in files)
+
+
+def _instruction_unit(text: str) -> str:
+    units = [unit for unit, _ in _units(text) if "the first word of UCG's guard hook command" in unit]
+    assert units, "the stage prose says nowhere where the start path is read"
+    return units[0]
+
+
+def _without(text: str, old: str, new: str = "") -> str:
+    """`text` with the one occurrence of `old` inside the instruction replaced by `new`."""
+    unit = _instruction_unit(text)
+    assert unit.count(old) == 1, old
+    return text.replace(unit, unit.replace(old, new), 1)
+
+
+def _moved_after_the_first_call(text: str) -> str:
+    unit = _instruction_unit(text)
+    return text.replace(unit, "", 1) + "\n\n" + unit + "\n"
+
+
+_READ_SEEDS = {
+    "seeded-no-word-on-reading-it-before-the-first-kernel-call": lambda t: _without(
+        t, "Before your first kernel call", "At some point"
+    ),
+    "seeded-the-start-path-read-from-another-word": lambda t: _without(
+        t, "the first word of UCG's guard hook command", "the last word of UCG's guard hook command"
+    ),
+    "seeded-another-settings-file": lambda t: _without(t, ".claude/settings.local.json`", ".claude/settings.json`"),
+    "seeded-the-single-quotes-kept": lambda t: _without(t, "its single quotes removed as a shell splits words", "as it stands"),
+    "seeded-the-quoted-form-not-written": lambda t: _without(
+        t, "write it in every kernel call exactly as preflight prints the quoted form", "write it in every kernel call"
+    ),
+    "seeded-no-first-launch-form-for-an-absent-command": lambda t: _without(
+        t, "When that command is absent or in 8.0.0's form", "When that command is in 8.0.0's form"
+    ),
+    "seeded-no-first-launch-form": lambda t: _without(t, "use the first-launch form", "stop"),
+    "seeded-the-first-launch-form-with-no-command": lambda t: _without(t, "`uv run ", "`"),
+    "seeded-the-instruction-after-the-first-kernel-call": _moved_after_the_first_call,
+}
+
+
+@pytest.mark.parametrize("case", ["stage-prose", *_THREE_SKILLS, *_READ_SEEDS])
+def test_start_path_read_from_hook_command(case, tmp_path):
+    names = _kernel_scripts()
+    if case in _READ_SEEDS:
+        seeded = _copied(tmp_path, _READ_SEEDS[case](_stage_prose_text()))
+        assert _read_problems(seeded, names), case
+        return
+    if case == "stage-prose":
+        text = _stage_prose_text()
+    else:
+        text = (_REPO / "skills" / case / "SKILL.md").read_text(encoding="utf-8")
+    assert _read_problems(text, names) == []
+
+
+# ---------------------------------------------------------------------------
+# The operating tips' check of a sequencing change
+# ---------------------------------------------------------------------------
+
+_TIPS = _REPO / "docs" / "operating-tips.md"
+_TIPS_BULLET = "- **Verify a sequencing change by asking the driver, not by reading the file.**"
+# The snippet the page showed before, which imports the driver's own functions.
+_OLD_SNIPPET = (
+    "\n  ```bash\n  python3 - <<'PY'\n  import sys, pathlib\n"
+    "  sys.path.insert(0, \".claude/skills/ultracode-goal/scripts\")\n  import preflight_check, drive_epic\n"
+    "  print(drive_epic.pending_ids([])[:3])\n  PY\n  ```\n"
+)
+
+
+def _tips_bullet(text: str) -> str:
+    """The bullet that checks a sequencing change, up to the next bullet of its list."""
+    start = text.index(_TIPS_BULLET)
+    end = text.find("\n- **", start + 1)
+    return text[start:] if end < 0 else text[start:end]
+
+
+def _snippet_problems(bullet: str) -> list[str]:
+    problems = []
+    if re.search(r"\bpython3?\s+-(?:\s|$)", bullet) or "import drive_epic" in bullet or "sys.path.insert" in bullet:
+        problems.append("the bullet holds a python3 - snippet")
+    kernel = [
+        words
+        for unit, _ in _units(bullet)
+        for command in _commands(unit)
+        for words in _segments(command)
+        if words[:4] == _HEAD and len(words) > 4 and words[4].strip("'").endswith("/scripts/drive_epic.py")
+    ]
+    if not kernel:
+        problems.append("the bullet shows no kernel-form command of the driver")
+    return problems
+
+
+def _tips_with(old: str, new: str) -> str:
+    bullet = _tips_bullet(_TIPS.read_text(encoding="utf-8"))
+    assert old in bullet, old
+    return bullet.replace(old, new)
+
+
+_TIPS_SEEDS = {
+    "seeded-the-python3-snippet-put-back": lambda: _tips_bullet(_TIPS.read_text(encoding="utf-8")) + _OLD_SNIPPET,
+    "seeded-the-command-in-the-first-launch-form": lambda: _tips_with("<start path> -I -S -B ", "uv run "),
+    "seeded-no-command": lambda: _tips_with("<start path> -I -S -B ", "the driver at "),
+}
+
+
+@pytest.mark.parametrize("case", ["operating-tips", *_TIPS_SEEDS])
+def test_operating_tips_snippet(case, tmp_path):
+    if case in _TIPS_SEEDS:
+        assert _snippet_problems(_copied(tmp_path, _TIPS_SEEDS[case]())), case
+        return
+    text = _TIPS.read_text(encoding="utf-8")
+    assert "python3 -" not in text
+    assert _snippet_problems(_tips_bullet(text)) == []
+
+
+# ---------------------------------------------------------------------------
+# The skills' section on native Windows
+# ---------------------------------------------------------------------------
+
+_FOUR_SKILLS = ("ultracode-goal", "ucg-formalize", "ucg-resolve", "ucg-status")
+_STOPS = ("calls no tool", "prints the refusal", "and stops")
+_WAY_OUT = (
+    "UCG's hook entries in the local settings file cannot start on this machine",
+    "remove them by hand outside the session",
+    "install Git for Windows and start a new session",
+    "installing 8.x again does not remove them",
+)
+_SCRIPTS_HOLD = "the kernel scripts hold the stop"
+
+
+def _refusal_words() -> tuple[str, str]:
+    """The refusal and the launch's added sentence, as `lib/native_windows.py` holds them."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ucg_native_windows_words", _SCRIPTS / "lib" / "native_windows.py")
+    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module.REFUSAL, module.LAUNCH_SENTENCE
+
+
+def _section(text: str, title: str) -> tuple[int, str] | None:
+    """The offset and text of the `## ` section whose heading holds `title`, up to the next `## ` heading."""
+    match = re.search(r"^## [^\n]*" + re.escape(title) + r"[^\n]*$", text, re.MULTILINE)
+    if match is None:
+        return None
+    end = re.compile(r"^## ", re.MULTILINE).search(text, match.end())
+    return match.start(), text[match.start():end.start() if end else len(text)]
+
+
+def _unmarked(text: str) -> str:
+    """`text` on one line, with a quote's markers, and the markup of a link or of an address in angle brackets,
+    taken off."""
+    text = re.sub(r"^\s*>\s?", "", text, flags=re.MULTILINE)
+    text = re.sub(r"\[[^\]]*\]\((https?://[^)\s]+)\)", r"\1", text)
+    text = re.sub(r"<(https?://[^>\s]+)>", r"\1", text)
+    return " ".join(text.split())
+
+
+def _windows_problems(text: str, launch: bool) -> list[str]:
+    refusal, sentence = _refusal_words()
+    found = _section(text, "Native Windows")
+    activation = re.search(r"^## On Activation\s*$", text, re.MULTILINE)
+    if found is None:
+        return ["no section of its own on native Windows"]
+    at, section = found
+    problems = []
+    if activation is None or at > activation.start():
+        problems.append("the section stands below the first step")
+    flat = _unmarked(section)
+    problems += [f"missing: {clause}" for clause in (*_STOPS, *_WAY_OUT, _SCRIPTS_HOLD) if clause not in flat]
+    words = f"{refusal} {sentence}" if launch else refusal
+    if words not in flat:
+        problems.append("the refusal's words differ from lib/native_windows.py's")
+    return problems
+
+
+def _goal_skill_with(old: str, new: str) -> str:
+    text = (_REPO / "skills" / "ultracode-goal" / "SKILL.md").read_text(encoding="utf-8")
+    found = _section(text, "Native Windows")
+    assert found is not None
+    section = found[1]
+    assert section.count(old) == 1, old
+    return text.replace(section, section.replace(old, new), 1)
+
+
+def _goal_section_moved_below_activation() -> str:
+    text = (_REPO / "skills" / "ultracode-goal" / "SKILL.md").read_text(encoding="utf-8")
+    found = _section(text, "Native Windows")
+    assert found is not None
+    rest = text.replace(found[1], "", 1)
+    return rest.rstrip("\n") + "\n\n" + found[1]
+
+
+_TRACKER = "https://github.com/armelhbobdad/bmad-module-ultracode-goal/issues"
+
+_WINDOWS_SEEDS = {
+    "seeded-a-word-of-the-refusal-changed": lambda: _goal_skill_with(
+        "because nobody could try it there", "because nobody tried it there"
+    ),
+    "seeded-the-tracker-address-left-out": lambda: _goal_skill_with(f"<{_TRACKER}>", "the tracker"),
+    "seeded-the-launch-sentence-left-out": lambda: _goal_skill_with(" Where UCG's folders are committed", " Where folders are"),
+    "seeded-no-word-that-it-calls-no-tool": lambda: _goal_skill_with("calls no tool", "calls few tools"),
+    "seeded-no-word-that-it-prints-the-refusal": lambda: _goal_skill_with("prints the refusal", "prints a note"),
+    "seeded-no-word-that-it-stops": lambda: _goal_skill_with("and stops", "and goes on"),
+    "seeded-no-word-that-the-hook-entries-cannot-start": lambda: _goal_skill_with(
+        "cannot start on this machine", "may start"
+    ),
+    "seeded-no-word-on-removing-them-by-hand": lambda: _goal_skill_with(
+        "remove them by hand outside the session", "leave them"
+    ),
+    "seeded-no-word-on-git-for-windows": lambda: _goal_skill_with(
+        "install Git for Windows and start a new session", "wait"
+    ),
+    "seeded-no-word-that-8-x-again-removes-nothing": lambda: _goal_skill_with(
+        "installing 8.x again does not remove them", "installing 8.x again removes them"
+    ),
+    "seeded-no-word-that-the-scripts-hold-the-stop": lambda: _goal_skill_with(_SCRIPTS_HOLD, "the text holds the stop"),
+    "seeded-the-section-below-the-first-step": _goal_section_moved_below_activation,
+    "seeded-the-text-in-another-section": lambda: _goal_skill_with("## Native Windows", "### On native Windows"),
+}
+
+
+@pytest.mark.parametrize("case", [*_FOUR_SKILLS, "tracker-address-as-a-markdown-link", *_WINDOWS_SEEDS])
+def test_skills_state_native_windows_refusal(case, tmp_path):
+    if case in _WINDOWS_SEEDS:
+        assert _windows_problems(_copied(tmp_path, _WINDOWS_SEEDS[case]()), launch=True), case
+        return
+    if case == "tracker-address-as-a-markdown-link":
+        text = _copied(tmp_path, _goal_skill_with(f"<{_TRACKER}>", f"[{_TRACKER}]({_TRACKER})"))
+        assert _windows_problems(text, launch=True) == []
+        return
+    text = (_REPO / "skills" / case / "SKILL.md").read_text(encoding="utf-8")
+    assert _windows_problems(text, launch=case == "ultracode-goal") == []

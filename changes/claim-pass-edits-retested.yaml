@@ -1,0 +1,5 @@
+type: fixed
+scope: ultracode-goal
+summary: |
+  An edit the claim pass of Execute makes to a file of the commit other than the story record is now tested before the commit: the tests that read that file, or the sweep, run again before the commit call, and the tests-ran marker is written fresh from that run, its `baseline=` line copied as Execute's step 5 copies it and its `scope=` and `packages=` lines as the sweep's marker had them, the re-run of the edited file's readers adding to that sweep. The finding: the claim pass runs after the sweep has gone green and its marker is written, so a stale claim it corrected in a test or a source file reached the commit with no test run against it, under a marker written before the edit. The stage prose a builder reads grows by the sentence that says so. A script that runs the tests again was rejected, since which tests read the edited file, and the sweep that runs them, are the stage prose's to choose, as the sweep chooses them; deleting the edit was rejected too, since the claim pass exists to correct a claim in the files this commit lands.
+issues: [332]

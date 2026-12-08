@@ -242,7 +242,7 @@ def test_the_clear_is_bound_to_scalar_resolution_not_to_stage_one():
 # --- status: a declared scalar must actually be threaded ----------------------
 def test_status_invocation_passes_the_declared_ledger_scalar():
     text = _STATUS.read_text(encoding="utf-8")
-    m = re.search(r"uv run \{ucg-root\}/scripts/status_render\.py[^\n]*", text)
+    m = re.search(r"<start path> -I -S -B \{ucg-root\}/scripts/status_render\.py[^\n]*", text)
     assert m, "the renderer invocation must be present"
     assert "--deferred-work" in m.group(0), (
         "Conventions tells the agent to resolve `deferred_work_path` and to stop if it "

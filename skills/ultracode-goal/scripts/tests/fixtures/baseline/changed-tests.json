@@ -455,6 +455,211 @@
       ],
       "outside": "3202aabab6ed209b475308ac7d71ea7a0fe21f0b27cff7ce63b181646bf2480b",
       "words": "two test functions: a second, a third and a numbered-gap invocation keep each earlier trail under gate-trail-<n>.md while a failing one moves nothing, and a matrix test header with a parenthesized suffix is read by its name before the suffix, each with seeded copies of the script"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_allowlist_covers_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_no_scanned_prose_runs_a_script_with_python": "50212da9dc7983cdf80c28fe3a40be3f69b33f6d6317806f61a7f7925babd907",
+        "test_every_prescribed_form_is_on_the_default_allowlist": "e549f27501a03197c6341ec23cfd2c27ec426476780f5dbb56c6250193f761a5",
+        "test_the_prose_prescribes_exactly_the_listed_forms": "919dcab3d92656182dffa4f2eac97bb7be93eaae63aad33bf6148326e328d8e3"
+      },
+      "outside": "4a8d83ba5a9b989a1fb3bc562269615fd556feda1dee8d9b1f72d236cd3e3a16",
+      "words": "the stage prose runs each kernel script in the kernel start form, which the rule the launch writes covers: the reason the prescribed `uv run` form gives, the module's note on what the scan leaves out and a test's note on where the scripts run follow it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_claim_check.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_step4_runs_the_check_between_staging_and_the_commit": "884fc01c7cd8c187d14a64807dac93568141aae127013dae4afe39600917d297",
+        "test_the_amend_rule_rejects_a_second_command_line": "5c80dc9bfddac3a57f3443cd2f2bafa3435bb8fdfc2c5a398c8f3b919156da90",
+        "test_the_documented_command_is_not_a_git_write": "f3f95efc8f05cb53d274776a8c5e0d4a85460452039cfd2ca0e5c9412bca13b9",
+        "test_step4_runs_the_check_with_amend_before_an_amend": "2125d66626b02c1c5a156dd3a9a263b963526a95bb7d75abbef3b9cd5574b1b7",
+        "test_the_amend_rule_rejects_its_mutants": "1fcc2069668f2a4c181d7eaba183b4ebbdddae6d2753ef636c886115c7f4ff16"
+      },
+      "outside": "29c02b4601d4af21b9e76dc64d8deb8c0d7779220321fb49bc06d88875178218",
+      "words": "the stage prose runs each kernel script in the kernel start form, `<start path> -I -S -B`, so the pinned call follows it, and the claim pass's search uses the Grep tool where the session has one and otherwise a shell grep, so the pinned search sentence follows it; the documented command is resolved with an interpreter path in place of the start path"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_decision_id_and_marker_lifecycle.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_status_invocation_passes_the_declared_ledger_scalar": "4f45f21ded272cfabef8401d97f5f6c8e308530b58645140e0a95e1c2b49af9f"
+      },
+      "words": "the stage prose runs each kernel script in the kernel start form, `<start path> -I -S -B`, so the pinned call follows it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_backfill_scoped_sweep_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_each_rule_of_the_paragraph_holds_and_is_absent_before_the_edit": "0a4dab28089cf6f2bde77845298efa9c58ae5b3b6c9114c7cbc1a0c5f8b118aa",
+        "test_each_rule_of_the_paragraph_rejects_a_one_clause_mutant": "8b8667680d1b9f4191651d416b9babc7710330f350ab3e96d0b64221c8f7ea5a",
+        "test_replay_without_a_condition_scopes_a_sweep_it_must_run_in_full": "0c769de666597f2ee0abfd79f027591bfdfe241e98ca8f855a8224553799d3f7"
+      },
+      "outside": "8e1d5563bca5420743fd28f600396ff2761595407d0db7a7a1ec78f86380cbbf",
+      "words": "the test-file check of the scoped backfill sweep uses the Grep tool where the session has one and otherwise a shell grep, so the pinned sentence the module constant holds follows it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_build_cache_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_each_rule_holds_and_is_absent_before_the_edit": "13bc1c87fe27b1d9ab820842ced5e4c0b0fa20a2b32dedf1356c31671278252c",
+        "test_each_rule_rejects_a_one_clause_mutant": "c6ce0d39c9a859f34dd2d4f61431086ccc05d3c9ca376bd21e93a3dbe27c343b",
+        "test_every_escalation_drops_the_stash": "07c3eeeff4e7e4b7bd273fcfddea39be295e8705056f87d0c061500631d41099",
+        "test_replay_on_the_pre_edit_text_loses_the_build_folder": "c4a9bca5d235567e0a16718c35e06f0431fa289231ff919369789eb6663b1918",
+        "test_the_caveats_stay_four_and_the_new_prose_breaks_no_house_rule": "76b29d37947cf12309013ae6ca183f4ca097c7ed8b505dca5b7da976e8584e8d",
+        "test_the_pre_edit_text_is_a_real_reconstruction": "f5851e8afc4c68a1153fadf7fcc5338cfef92ca6dcb3eadb4922f75361c70141",
+        "test_the_prose_names_the_scripts_own_modes_and_flags": "10acb3b64169cd8743025f8138835ce4bc5e055e4ac2ab2bf63346fd003529b8"
+      },
+      "outside": "d5c03072e1891c1fcf2e03bdc319ad222b77fa5ac12c4e2a47eabb1f4db4c74d",
+      "words": "the stage prose runs each kernel script in the kernel start form, `<start path> -I -S -B`, so the pinned call follows it; the two pinned commands are module constants"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_eval.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_the_shipped_epic_level_invocation_passes_the_flag": "45748e35b11ecc65ab21e94cb6b2a994ef465916f430da25ecc735016c7f72a2"
+      },
+      "words": "the stage prose runs each kernel script in the kernel start form, `<start path> -I -S -B`, so the pinned call follows it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_eval_rollup.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_gate_md_documents_the_rollup_invocation": "5477964ec829d154e2f49627b927398717387179431d045d215b48e3413adde9"
+      },
+      "words": "the stage prose runs each kernel script in the kernel start form, `<start path> -I -S -B`, so the pinned call follows it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_moved_ac_regate_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_documented_command_parses_with_the_scripts_own_parser": "0955b4212cd67a411bfe019c80a73e15ae97d1e615aad33eb3aac8dfa1e74a1b",
+        "test_the_check_is_anchored_before_gate_eval": "8a8b87f21d05fa4e598e9a7740dd34c5e1abb1ec2a9540fa4baded095b56d35f",
+        "test_the_check_predicate_rejects_the_pre_edit_gate_md": "ef87eabeb9916db8c14c885c8eca271fae8e12ca0c67b4f939ccbebcef6b6316",
+        "test_the_escalate_bullet_names_the_refused_check": "1979abd7da94672b71b195957f08396dc2edaa21ada599a34136b0c4c4a0f5f8",
+        "test_the_form_is_anchored_in_the_operator_route": "7f63bd4709b2943b2461c08f521915f1148c43b119ec0c1a1739c8f841b1ef88",
+        "test_the_gate_checks_trace_scored_no_moved_ac_before_gate_eval": "f9a9207481b3d2c6b3ed5dfd2dad12b5dd2f8ef943470462f418d14552cdc190",
+        "test_the_owned_paragraph_and_the_ledger_name_the_move": "75921621246302ccfb9d0e3e7f21c1f3452efc9be4a7f10655e8f95c45baf0a9",
+        "test_the_pre_edit_texts_are_real_reconstructions": "206eaa6e45d9ff733a1acbab61337189a86e5b364112fbc3885ee1c0f835dd69",
+        "test_the_route_defines_the_moved_ac_form": "9bad868ba55635160965d19a077e64dbee5511dc50af7351c070b3feddccb33a",
+        "test_the_route_predicate_rejects_the_pre_edit_gate_md": "35a3f1e21b8817f7a5c539ee25e5f18174a291f531394f147549d4014bab114f"
+      },
+      "outside": "52a46fefacfb9e24a1fb9e0801dbfcc98a1430817e677ee9abb03fe5c92bda3c",
+      "words": "the stage prose runs each kernel script in the kernel start form, `<start path> -I -S -B`, so the pinned call follows it, and the parsed arguments start after its five words"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_operator_evidence_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_documented_command_parses_with_the_scripts_own_parser": "66a1bd5e09fc308f122f743d6b82bb726ce5a96b8743434db61f9b889e7bf75b",
+        "test_the_operator_route_states_its_contract": "f1a288cba0f6b45e8751d80a97a8ccce441fa830c7238827b02ea3271294a81f"
+      },
+      "outside": "955324dad5ac88e625afe461e7002b04eaebc1832ca0f6fb26787f2942e73afa",
+      "words": "the stage prose runs each kernel script in the kernel start form, `<start path> -I -S -B`, so the pinned call follows it, and the parsed arguments start after its five words"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed",
+        "reviewed list extended"
+      ],
+      "test_functions": {
+        "test_every_sentence_on_a_hook_rejection_is_one_reviewed_against_the_bound": "1ea16aff54851fb144b907e1d210b07a097ea9279f0bbc48498d7c76c11719a8",
+        "test_reused_server_predicate_rejects_a_one_clause_mutant": "401229581138883257bd7b5c745d1bf069fc8c903f4dd0686bdae14475525aba",
+        "test_reused_server_predicate_rejects_the_three_caveat_section": "cb44a941d096fd8b7a4fde66a81de20f2fa08a83b104427d17d5e78cae73ff43",
+        "test_the_hook_rejection_scan_lists_a_sentence_that_breaks_the_bound": "09417a92da8d1aba7e690fc2ed551ba315a2bb6443ede4db8b53cd526e3237a2",
+        "test_worktree_caveat_a_reused_server_is_probed_and_never_measured_as_the_commit": "83bdd867cd8453368097b95d866fa9b707b27ad706b7bd617a7dd2f5e32cd6c5"
+      },
+      "outside": "f93c3a2b08735fad753258a17f35f6b7892fce706c002454e4b8cc1286d1a64e",
+      "words": "the stage prose runs each kernel script in the kernel start form, `<start path> -I -S -B`, so the pinned call follows it; the reviewed list of sentences on a hook rejection gains the native Windows way out in the three skills, the way out through the re-arm script in preflight and on the troubleshooting page, the un-skip proof's and the recall latch's sentences in preflight and Finalize's headless sentence, each read against the evidence commit's bound"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_health_check_fp.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_reflection_reads_the_friction_entries_no_health_check_reported": "23f52622ed7d1a30c24a86fe0baca98d54995c6ddc9d1aadec293033f426975c",
+        "test_finalize_hands_friction_to_the_health_check_only_when_it_is_on": "1d20f51ad14447d57b9d56b55ff8afec36e0f083ee52d2ef8bebfe3cc8ad0ca7",
+        "test_version_takes_no_skill_root": "81fbed460301f1bf5902259485ee3719df32517796378fdc1799814cfc5ab428",
+        "test_the_repository_is_split_once_before_the_gate_and_every_gh_call": "8771dfe7eb95b7f4dbf2761a2845cad02f69b19b1679d0e1818b93f42f5e3f1d"
+      },
+      "outside": "eae2958006ee06e2483112f0125d4973c34adab4d669702333f4cccded75eead",
+      "words": "the stage prose runs each kernel script in the kernel start form, `<start path> -I -S -B`, so the pinned call follows it; the friction searches of Finalize and the health check use the Grep tool where the session has one and otherwise a shell grep, so their pinned sentences follow it, the health check's sentence that banned a shell grep goes, the assertion that the shipped allowlist holds no grep entry stays, and `grep -n` leaves the strings the section must not hold"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_inert_controls.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_every_prose_recall_call_uses_a_store_mode": "ebe418956712fd6a6f446bc39c4e96b44f994317f772a4e45a5f73e457e18e9e",
+        "test_a_drifted_prose_command_is_denied_by_the_same_harness": "3d855032b88f3f06b0a697de7552e7fec448fed58418919bdf28c1f990c6a941",
+        "test_each_terminal_removes_the_latch_with_unlatch": "ceb92b3741ad87edd27d964ffc76f54b46ef8402eb569706cbab33db8755db0f",
+        "test_every_prose_recall_command_passes_the_real_guard": "6a6998fb16242f6f31d14b4e2a964577c112684ab9215551c3eea8a44b679875",
+        "test_the_prose_recall_commands_run_as_written": "bbcaa18902b031a204d40bea3d49d4d3805e47211d533995595acf45875740e7",
+        "test_the_quoted_store_value_reaches_the_script_as_configured": "94575553cf4d0cf7bdc7ea515f533912ab7512edf139a12723b6fa5621590131"
+      },
+      "outside": "e3b5ac7e2d0e2f405c60b94d84150b98ed4c558a6c47f6e26aee8355e269c092",
+      "words": "the stage prose runs each kernel script in the kernel start form, `<start path> -I -S -B`, so the pinned call follows it; the harness, which starts the guard in the command form of a repository no launch pinned, fills the start form with the first-launch form, `uv run`"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_formalize_step1b.py",
+      "done": [
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_an_operator_scoped_run_names_its_stories": "e68afda6e089c33cc82eaa0923d6517f2d52f3136d64e7367d65b3b33f8fbaff",
+        "test_invocation_has_all_fr5_flags_with_canonical_placeholders": "8728e5d9d75474fac94c5cd03654ed79260ff8ee38c0796553d0402876d833cb",
+        "test_invocation_is_skill_root_qualified": "d0551ff8350912edcce6925f7aabf5365f1507666aa234be9f549095f1347932",
+        "test_one_kernel_two_entry_points": "2810ba813d447ea4479738701e3d2e3c987da6dd40db08a21718d2765d3c7558"
+      },
+      "outside": "d38af1a2b0193c0d327a83cbf5007292ef64a669869054aebc52f2ac3138dc4b",
+      "words": "the stage prose runs each kernel script in the kernel start form, `<start path> -I -S -B`, so the pinned call follows it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_step5_hook_env.py",
+      "done": [
+        "extended"
+      ],
+      "outside": "07c19248a6ba0733511606cfe957513adf947bf9af196a905958a4589938550a",
+      "words": "a test function on where the guard takes its values in each hook form, step 5's hook-env bullet, the un-skip proof and the TEA paragraph, one clause per case, each with a seeded copy of the stage text"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_story_sizing.py",
+      "done": [
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_sizing_call_execute_md_shows_runs_the_sizing_half": "8b03804fcca32a68959644411a7de9f620f1fc656f3619505672d5c27f02afbc"
+      },
+      "outside": "3cf236ede8265e81e544b3febde8a8793148d84c004be25ac7f5b7ac30ae4dcb",
+      "words": "the stage prose runs each kernel script in the kernel start form, `<start path> -I -S -B`, so the pinned call follows it, and the arguments start after its six words"
     }
   ]
 }

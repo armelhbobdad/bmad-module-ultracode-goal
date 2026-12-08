@@ -14,6 +14,25 @@ single BMAD Epic: the thin LLM layer over the readiness kernel
 recomputes the readiness verdict. Each verdict and remediation lands in
 `.decision-log.md`.
 
+## Native Windows
+
+A session on native Windows calls no tool, prints the refusal below and stops. WSL reads
+as Linux and is not refused.
+
+> UltraCode-Goal: UCG 9.0.0 does not run on native Windows yet, because nobody could
+> try it there. Ways out: stay on the last 8.x release, or install it with
+> `npx bmad-module-ultracode-goal@8 install`, which on native Windows needs Git for
+> Windows by Claude Code's documentation and was not tried there either; or work in WSL,
+> where Claude Code runs its Linux build, not tried either. To say that native Windows
+> is needed, open an issue at
+> <https://github.com/armelhbobdad/bmad-module-ultracode-goal/issues>.
+
+Where every tool call is refused, UCG's hook entries in the local settings file cannot
+start on this machine: remove them by hand outside the session, as `SECURITY.md`
+describes ("How to remove them"), or install Git for Windows and start a new session;
+installing 8.x again does not remove them. This text is not what stops a run: the kernel
+scripts hold the stop.
+
 ## Conventions
 
 - This skill ships no `scripts/` or `customize.toml` of its own: the kernel
@@ -60,6 +79,15 @@ recomputes the readiness verdict. Each verdict and remediation lands in
   `cat "<run folder>/dlog-slice-formalize-<n>.md" >> "<run folder>/.decision-log.md"`. Keep
   the slice rather than deleting it: it is the only copy of the entry if the append is
   interrupted.
+- `<start path>` begins every kernel call, in the kernel start form
+  `<start path> -I -S -B {ucg-root}/scripts/<name>.py`. Before your first kernel call,
+  read it from the first word of UCG's guard hook command in
+  `{project-root}/.claude/settings.local.json` (the `command` that names
+  `guard_pretooluse.py`), its single quotes removed as a shell splits words, and write it
+  in every kernel call exactly as preflight prints the quoted form (`start_path_quoted`):
+  bare when `shlex.quote` leaves it bare, else in single quotes. When that command is
+  absent or in 8.0.0's form (`uv run` and the script, after any `KEY='value'` words), use
+  the first-launch form, `uv run {ucg-root}/scripts/<name>.py`.
 
 ## On Activation
 
@@ -85,7 +113,7 @@ Resolve the Epic id `<id>` the operator named, then run the readiness kernel, qu
 by `{ucg-root}` so it resolves from any cwd:
 
 ```
-uv run {ucg-root}/scripts/formalize_check.py --epic <id> --project-root {project-root} --planning-artifacts {planning_artifacts} --impl-artifacts {workflow.implementation_artifacts} --tea-config {workflow.tea_config_path}
+<start path> -I -S -B {ucg-root}/scripts/formalize_check.py --epic <id> --project-root {project-root} --planning-artifacts {planning_artifacts} --impl-artifacts {workflow.implementation_artifacts} --tea-config {workflow.tea_config_path}
 ```
 
 Read the kernel's readiness verdict JSON from stdout. Its shape is
@@ -141,7 +169,7 @@ each entry where `remediable: true`. The remediation per kind:
   parent's row (the `detail` names each key below a `done` parent's row, with that row;
   for a parent row that is not `done`, find the parent from the key's id). The split
   is recorded when its split record (`.split-<parent key>.json` beside
-  `sprint-status.yaml`, which `{ucg-root}/scripts/story_sizing.py --record` writes)
+  `sprint-status.yaml`, which `story_sizing.py`'s `--record` writes)
   names the child, the child's row cites the parent ACs it claims, or
   `.decision-log.md` names the parent and the ACs each child claims
   (`{ucg-root}/references/execute.md`'s decomposition conventions write all three).
@@ -247,7 +275,7 @@ object (the degraded inline read below yields the same object) to the same id la
 spine runs (`{ucg-root}/references/preflight.md`, step 3), in report-only mode:
 
 ```
-uv run {ucg-root}/scripts/red_ids.py --scan - --impl-artifacts {workflow.implementation_artifacts} --dry-run
+<start path> -I -S -B {ucg-root}/scripts/red_ids.py --scan - --impl-artifacts {workflow.implementation_artifacts} --dry-run
 ```
 
 It mints each red's stable id and drops every red whose id an operator already closed in
@@ -270,7 +298,7 @@ same scan object to the kernel with the step-1 arguments plus `--scan -` (the ob
 stdin), as the spine does (`{ucg-root}/references/preflight.md`, step 3):
 
 ```
-uv run {ucg-root}/scripts/formalize_check.py <the step-1 arguments> --scan -
+<start path> -I -S -B {ucg-root}/scripts/formalize_check.py <the step-1 arguments> --scan -
 ```
 
 A candidate is judged (`judged_candidates`) when an entry carries its `id` in
@@ -346,12 +374,13 @@ into the envelope.
 Serialize through the one shared module `{ucg-root}/scripts/headless_envelope.py`, the
 same definition `{ucg-root}/references/preflight.md` and `{ucg-root}/references/finalize.md` use, so this entry
 point and the autonomous run cannot serialize the same verdict differently. The module
-exposes **two** entry points, and they are **picked by shape, never by name**:
+exposes **two** entry points, and they are **picked by shape, never by name**. Run each
+through its command line, which prints the same bytes as the call:
 
-| Path | Entry point | Argument |
-|------|-------------|----------|
-| accept (`status=complete`) | `build_complete_envelope(<decision-log path>)` | no blocker list; `report=` / `deferred_work=` when those artifacts exist |
-| reject (`status=blocked`) | `build_headless_envelope(<ordered blocker list>, <decision-log path>)` | the step-4 ordered blocker list |
+| Path | Entry point | Command |
+|------|-------------|---------|
+| accept (`status=complete`) | `build_complete_envelope` | `<start path> -I -S -B {ucg-root}/scripts/headless_envelope.py complete --decision-log <decision-log path>`, with `--report` / `--deferred-work` when those artifacts exist |
+| reject (`status=blocked`) | `build_headless_envelope` | `<start path> -I -S -B {ucg-root}/scripts/headless_envelope.py blocked --decision-log <decision-log path> --blockers -`, the step-4 ordered blocker list as JSON on stdin |
 
 `build_headless_envelope` reads like the general adapter and is not: it is the **blocked**
 one, which is why it is also exported as `build_blocked_envelope`, the name to read for.
@@ -360,7 +389,7 @@ blockers, *synthesised* one, appended that fabrication to `.decision-log.md`, an
 `blocked` `run-result.json` over a successful run. That was observed in the field, which is
 why the shape rule is stated here rather than left to inference.
 
-**This entry point passes no `impl_artifacts`.** The parent passes it so the adapter also
+**This entry point passes no `--impl-artifacts`.** The parent passes it so the adapter also
 pins the envelope to `{workflow.implementation_artifacts}/run-result.json`; a readiness
 check is not a run, and writing that file here would overwrite an autonomous run's terminal
 verdict with the result of a standalone question. Stdout is the sole output of

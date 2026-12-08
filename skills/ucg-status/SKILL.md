@@ -16,6 +16,25 @@ useful against a run that is currently going, and a reader that touched the run'
 artifacts would be changing the thing it claims to describe. So this skill has exactly
 one move: run the renderer and show what came back.
 
+## Native Windows
+
+A session on native Windows calls no tool, prints the refusal below and stops. WSL reads
+as Linux and is not refused.
+
+> UltraCode-Goal: UCG 9.0.0 does not run on native Windows yet, because nobody could
+> try it there. Ways out: stay on the last 8.x release, or install it with
+> `npx bmad-module-ultracode-goal@8 install`, which on native Windows needs Git for
+> Windows by Claude Code's documentation and was not tried there either; or work in WSL,
+> where Claude Code runs its Linux build, not tried either. To say that native Windows
+> is needed, open an issue at
+> <https://github.com/armelhbobdad/bmad-module-ultracode-goal/issues>.
+
+Where every tool call is refused, UCG's hook entries in the local settings file cannot
+start on this machine: remove them by hand outside the session, as `SECURITY.md`
+describes ("How to remove them"), or install Git for Windows and start a new session;
+installing 8.x again does not remove them. This text is not what stops a run: the kernel
+scripts hold the stop.
+
 ## Conventions
 
 - This skill ships no `scripts/` or `customize.toml` of its own: the renderer
@@ -39,6 +58,15 @@ one move: run the renderer and show what came back.
 - This skill writes nothing, including no decision-log entry. A status read is not an
   event in the run's history, and recording every glance at a run would bury the
   decisions the log exists to carry.
+- `<start path>` begins every kernel call, in the kernel start form
+  `<start path> -I -S -B {ucg-root}/scripts/<name>.py`. Before your first kernel call,
+  read it from the first word of UCG's guard hook command in
+  `{project-root}/.claude/settings.local.json` (the `command` that names
+  `guard_pretooluse.py`), its single quotes removed as a shell splits words, and write it
+  in every kernel call exactly as preflight prints the quoted form (`start_path_quoted`):
+  bare when `shlex.quote` leaves it bare, else in single quotes. When that command is
+  absent or in 8.0.0's form (`uv run` and the script, after any `KEY='value'` words), use
+  the first-launch form, `uv run {ucg-root}/scripts/<name>.py`.
 
 ## On Activation
 
@@ -58,7 +86,7 @@ some other run, or no run, while looking exactly like a real answer.
 ## 1. Run the renderer
 
 ```
-uv run {ucg-root}/scripts/status_render.py --impl-artifacts {workflow.implementation_artifacts} --deferred-work {workflow.deferred_work_path} --runs-root {project-root}/_bmad-output/ultracode-goal --repo {project-root}
+<start path> -I -S -B {ucg-root}/scripts/status_render.py --impl-artifacts {workflow.implementation_artifacts} --deferred-work {workflow.deferred_work_path} --runs-root {project-root}/_bmad-output/ultracode-goal --repo {project-root}
 ```
 
 `--deferred-work` carries the scalar Conventions told you to resolve. The two paths are

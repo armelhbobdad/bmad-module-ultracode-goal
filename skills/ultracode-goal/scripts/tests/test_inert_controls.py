@@ -318,8 +318,8 @@ def test_every_prose_recall_call_uses_a_store_mode(path: Path):
     recall off on every run while its log line read like a recall step.
     """
     for command in _recall_commands(path):
-        assert command.startswith("uv run {skill-root}/scripts/mem_"), (
-            f"{path.name}: a recall call must be the pinned `uv run` form: {command!r}"
+        assert command.startswith("<start path> -I -S -B {skill-root}/scripts/mem_"), (
+            f"{path.name}: a recall call must be the pinned kernel start form: {command!r}"
         )
         mode = _subcommand(command)
         assert mode in _STORE_MODES, f"{path.name}: {mode!r} is not a store mode"
@@ -476,7 +476,7 @@ def test_ingest_shows_a_rendered_line_and_logs_run_id_and_epoch():
 
 # --- The latch leaves through unlatch, and only through it ----------------------
 
-_UNLATCH = "uv run {skill-root}/scripts/mem_recall.py unlatch --impl-artifacts {workflow.implementation_artifacts} --run-id <run-id>"
+_UNLATCH = "<start path> -I -S -B {skill-root}/scripts/mem_recall.py unlatch --impl-artifacts {workflow.implementation_artifacts} --run-id <run-id>"
 
 
 def test_each_terminal_removes_the_latch_with_unlatch():
@@ -833,6 +833,9 @@ class _World:
 
     def fill(self, command: str) -> str:
         values = {
+            # The harness starts the guard in 8.0.0's command form, on a repository no launch pinned, where a
+            # kernel call runs in the first-launch form (SKILL.md's Conventions).
+            "<start path> -I -S -B ": "uv run ",
             # The optional repeated groups first: they hold <...> of their own.
             "[--root-cause class=<taxonomy>,path=<artifact>]…": "--root-cause class=test-failure,path=src/app.py",
             "[--advisory sig=<record-id>]…": f"--advisory sig={_CONSUMED}",

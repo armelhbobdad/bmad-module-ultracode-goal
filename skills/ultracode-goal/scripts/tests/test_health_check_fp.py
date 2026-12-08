@@ -2160,21 +2160,20 @@ def test_reflection_reads_the_friction_entries_no_health_check_reported():
     find = _flow(_section("## 2. Find the findings", "## 3."))
     assert find.startswith(
         "## 2. Find the findings First read the `friction:` entries no health check has reported yet: search "
-        "`.decision-log.md` with the Grep tool, with line numbers, for the regex `" + _READ_PATTERN + "`, which finds "
+        "`.decision-log.md`, with line numbers, for the regex `" + _READ_PATTERN + "`, with the Grep tool where the "
+        "session has one and otherwise a shell grep that makes the same search (`grep -nE`), which finds "
         "an entry or a marker only at the start of its line (after a list bullet at most), never one quoted inside "
         "another entry. Take the `friction:` entries after the last marker (all of them when there is none)."
     )
     # An upgrade between the run that logged an entry and this check can retire its instruction.
     assert ("Drop an entry whose section heading or instruction the current stage file no longer carries: an upgrade "
             "may sit between the run that logged it and this check.") in find
-    # The reason for the Grep tool holds: the default allowlist runs no shell grep (leanness-5).
-    assert ("Use the Grep tool, not a shell grep: it reads a log too large to Read, and a shell grep is outside the "
-            "headless allowlist.") in find
+    # The shipped allowlist still runs no shell grep.
     skill_root = Path(__file__).resolve().parents[2]
     allow = re.search(r"^allowlist_commands = \[(.*)\]$", (skill_root / "customize.toml").read_text(encoding="utf-8"),
                       re.MULTILINE)
     assert allow and not [c for c in re.findall(r'"([^"]+)"', allow.group(1)) if c.split()[0] in ("grep", "rg")]
-    for gone in ("this invocation", "dlog-slice", "grep -n"):
+    for gone in ("this invocation", "dlog-slice"):
         assert gone not in find, gone
     # Only what was actually hit is reported: stated once, in the anti-fabrication rules (leanness-2).
     assert "Report only what a logged entry or the live context shows." not in find
@@ -2198,7 +2197,8 @@ def test_finalize_hands_friction_to_the_health_check_only_when_it_is_on():
     assert ("A `friction:` entry is left for the health check when `{workflow.health_check_repo}` is set, since the "
             "check reports it. When that is empty, the check is off, and the `disabled` marker it appends closes every "
             "`friction:` entry after the log's last `health-check:` marker unreported, so list each of those in the "
-            "addendum: search `.decision-log.md` with the Grep tool for the regex `" + _READ_PATTERN + "` and take the "
+            "addendum: search `.decision-log.md` for the regex `" + _READ_PATTERN + "`, with the Grep tool where the "
+            "session has one and otherwise a shell grep that makes the same search (`grep -nE`), and take the "
             "`friction:` entries after the last marker it finds (all of them when there is none).") in finalize
     assert "A `friction:` entry is left for the health check, which reports it." not in finalize
     skill = _flow((skill_root / "SKILL.md").read_text(encoding="utf-8"))
@@ -2615,7 +2615,7 @@ def test_a_refused_gh_call_stops_every_gh_call_of_the_check():
             'health_check_autosubmit) to submit unattended." in an unattended one.') in refused
 
 
-_SPLIT_CALL = 'uv run {skill-root}/scripts/health_check_fp.py repo --repo "{workflow.health_check_repo}"'
+_SPLIT_CALL = '<start path> -I -S -B {skill-root}/scripts/health_check_fp.py repo --repo "{workflow.health_check_repo}"'
 
 
 def test_the_repository_is_split_once_before_the_gate_and_every_gh_call():
@@ -3283,7 +3283,7 @@ def test_version_takes_no_skill_root(tmp_path):
     proc = _run("version", "--project-root", str(tmp_path), "--skill-root", str(tmp_path))
     assert proc.returncode == 2
     blocks = [b for b in _fenced_blocks(_reference()) if "health_check_fp.py version" in b]
-    assert blocks == ["uv run {skill-root}/scripts/health_check_fp.py version --project-root {project-root}\n"]
+    assert blocks == ["<start path> -I -S -B {skill-root}/scripts/health_check_fp.py version --project-root {project-root}\n"]
 
 
 # --- the health check's own stage -----------------------------------------------
