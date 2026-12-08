@@ -119,11 +119,14 @@ neither does `--rollup` or `--assert-armed`.
     `ruling`, reason `pin-break`, with the old and the new pin digest.
   - Each launch prints, under `changes`, every change of the interpreter's
     start path, real path or version, and of a `git` or `gh` path or real
-    path, with the old and the new value, against the record its step 3
-    keeps from (the previous segment's, or at a pin break the current
-    one's), each field taken from the latest entry that names it, a null
-    included, so a tool recorded as absent is printed once as gone and once
-    as found again (`lib/launch_steps.py`); a first launch prints none.
+    path, with the old and the new value, against what the last completed
+    launch recorded (the latest segment whose record holds a launch entry,
+    never one a cut or refused launch left half-made; at a pin break the
+    current segment's), each field taken from the latest entry that names
+    it, a null included, so a tool recorded as absent is printed once as
+    gone and once as found again (`lib/launch_steps.py`); a first launch,
+    one after a refused first launch included, prints none. Its step-log
+    listing starts after that launch's latest listing too.
   - With no interpreter inside the tested range, step 3 removes the folders
     it made, prints the refusal on stderr and nothing on stdout, and exits 1.
   - A state root that cannot be placed (a relative `ULTRACODE_STATE_ROOT`, an
@@ -2786,15 +2789,21 @@ def _keep_old_histories(common_dir: Path, segment: str) -> None:
 def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: list, options: argparse.Namespace) -> dict:
     """A launch that opens a new segment: steps 2 to 10, the local settings file read for step 4 before step 2, and
     the segment record's entries of step 3's result written before anything else lands in the new segment's folder:
-    every reader takes the latest segment folder as the current segment and its record as the source of the start
-    path and the run values."""
+    every reader takes the latest segment folder that holds a readable record as the current segment and its record
+    as the source of the start path and the run values. Its step 3 keeps what the current segment's record holds,
+    the one the hooks were last armed from; its changes and its step-log listing are told against the last completed
+    launch (pin_common.last_launch_segment), never against a segment a cut or refused launch left half-made, and a
+    first launch tells no change."""
     settings = launch_steps.read_settings(project_root)
     previous = pin_common.current_segment(common_dir)
     if previous is not None:
         _write_missing_end_record(project_root, common_dir, previous, options.impl_artifacts, options.epic)
     recorded = launch_steps.recorded_fields(common_dir, previous)
-    # What the previous launch recorded, a null included: the changes are told against it.
-    last = launch_steps.recorded_fields(common_dir, previous, nulls=True)
+    # What the last completed launch recorded, a null included: the changes are told against it, and the step-log
+    # entries since its listing are the ones since the last pin. None at a first launch, even one a refused first
+    # launch left a record before.
+    launched = None if reason == FIRST_LAUNCH else pin_common.last_launch_segment(common_dir)
+    last = {} if launched is None else launch_steps.recorded_fields(common_dir, launched, nulls=True)
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
     launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
     segment = new_segment_id(previous)
@@ -2802,7 +2811,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     rows = _plan_rows(project_root, options.impl_artifacts, options.epic)
     _write_plan_rows(common_dir, segment, pin_common.LAUNCH_PLAN_ROWS, "launch", options.epic, rows)
     manifest = pin_common.manifest(project_root, segment)
-    listing, listing_digest = launch_steps.list_step_log(common_dir, segment, since=previous)
+    listing, listing_digest = launch_steps.list_step_log(common_dir, segment, since=launched)
     version, now = _ucg_version(project_root), record_io.utc_time()
     rulings = [entry for entry, _ in pending if entry["entry"] == launch_steps.BROKEN_STATE_RULING]
     history = []
@@ -2832,7 +2841,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     )
     consumed = [digest for _, digest in pending]
     launch = {
-        "entry": "launch",
+        "entry": pin_common.LAUNCH_ENTRY,
         "reason": reason,
         "launched_at": now,
         "pin_digest": manifest["digest"],

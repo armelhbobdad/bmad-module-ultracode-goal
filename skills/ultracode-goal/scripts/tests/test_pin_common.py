@@ -19,7 +19,9 @@ opt-in state read from them, and the pin and pin-history writer.
   order, from the entries of class `opt-in` alone.
 - Two pin-history copies agree when they are byte-equal, or when one is the
   other plus one final complete line whose hash the current segment's record
-  holds, the carrier written before the append.
+  holds, the carrier written before the append. The current segment is the
+  latest segment folder that holds a readable record: past a later folder
+  that holds none, the earlier record's hash still makes the copies agree.
 - Every pin-history append writes the common-dir copy first, then the
   state-root copy. From no history copies, it makes the state-root copy exist
   empty before the first entry, so an append stopped after each write leaves
@@ -442,7 +444,7 @@ _AGREEMENT = {
     "one-held-line-longer-beside-entries-carrying-no-list-of-hashes": ("entries", ("sample-entry-on",)),
     "one-line-longer-no-segment-folder": ("broken", ()),
     "one-line-longer-held-only-in-a-folder-no-segment-takes": ("broken", ()),
-    "one-line-longer-the-current-segment-holding-no-record": ("broken", ()),
+    "one-held-line-longer-past-a-later-folder-holding-no-record": ("entries", ("sample-entry-on",)),
     "one-line-longer-the-current-segment-record-damaged": ("broken", ()),
 }
 
@@ -464,7 +466,7 @@ def test_history_agreement_rule(case, tmp_path):
         "one-held-line-longer-beside-entries-carrying-no-list-of-hashes": [_hash(extra)],
         "one-line-longer-no-segment-folder": [_hash(extra)],
         "one-line-longer-held-only-in-a-folder-no-segment-takes": [_hash(extra)],
-        "one-line-longer-the-current-segment-holding-no-record": [_hash(extra)],
+        "one-held-line-longer-past-a-later-folder-holding-no-record": [_hash(extra)],
         "one-line-longer-the-current-segment-record-damaged": [_hash(extra)],
     }.get(case, [])
     _sound_pin(common_dir, [_launch()], carried=tuple(held))
@@ -496,7 +498,9 @@ def test_history_agreement_rule(case, tmp_path):
         segments = _segment_record(common_dir, _SEGMENT).parent.parent
         (segments / _SEGMENT).rename(segments / "None")
         add(common, extra)
-    elif case == "one-line-longer-the-current-segment-holding-no-record":
+    elif case == "one-held-line-longer-past-a-later-folder-holding-no-record":
+        # A later segment folder that holds no record is no segment's yet: the current segment is the one that holds
+        # a readable record, whose record carries the hash.
         _segment_record(common_dir, _LATER_SEGMENT).parent.mkdir()
         add(common, extra)
     elif case == "one-line-longer-the-current-segment-record-damaged":

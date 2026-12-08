@@ -44,8 +44,16 @@ records by name: the segment record (``segment``), whose entries carry the pin
 digest under ``pin_digest`` and the hashes of the pin-history entries they
 carry under ``pin_history_hashes``, and the launch plan-row record
 (``plan-rows-launch``). The current segment is the latest of the segment ids
-that name a folder there. An entry of the run-history chain carries the pin
-digest under ``pin_digest`` too.
+whose folder there holds a readable segment record (a regular file that opens
+and reads): a launch writes its record before anything else lands in a new
+folder, so a folder with no record, or one whose record cannot be read, which
+a cut launch or anyone with access to the state root can leave, is no
+segment's yet, and every reader of the current segment (``current_segment``,
+the guard, the Stop hook, ``rearm.py``, a later launch) skips it alike. The
+last completed launch is the latest segment whose readable record holds the
+``launch`` entry a launch appends once its manifest and its step-log listing
+are written (``last_launch_segment``). An entry of the run-history chain
+carries the pin digest under ``pin_digest`` too.
 
 - ``has_pin(common_dir)`` is true when any one witness exists: either pin copy,
   either pin-history copy, or an entry carrying a pin digest in the run-history
@@ -290,14 +298,57 @@ def entry_hash(entry: dict) -> str:
     return line_hash(record_io.encode_line(entry))
 
 
-def current_segment(common_dir) -> str | None:
-    """The latest of the segment ids that name a folder in the state root's segments folder; None when there is none."""
+# The segment-record entry a launch appends once its manifest and its step-log listing are written.
+LAUNCH_ENTRY = "launch"
+
+
+def _segments_latest_first(common_dir) -> list[str]:
+    """The segment ids that name a folder in the state root's segments folder, the latest first; none where that
+    folder cannot be listed."""
     segments = record_path("segment-record", common_dir, segment_id=_HAS_PIN_ANY_SEGMENT, name=SEGMENT_RECORD).parent.parent
     try:
         names = os.listdir(segments)
     except OSError:
+        return []
+    return sorted((name for name in names if SEGMENT_ID.fullmatch(name)), reverse=True)
+
+
+def _record_bytes(common_dir, segment: str) -> bytes | None:
+    """The bytes of the record of the segment `segment` when it is a regular file that opens and reads; None
+    otherwise (absent, a folder, a link to nothing, a pipe, or one this account cannot read)."""
+    path = record_path("segment-record", common_dir, segment_id=segment, name=SEGMENT_RECORD)
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return None
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError:
         return None
-    return max((name for name in names if SEGMENT_ID.fullmatch(name)), default=None)
+
+
+def current_segment(common_dir) -> str | None:
+    """The latest of the segment ids whose folder in the state root's segments folder holds a readable record; None
+    when no folder holds one. A folder with no record, or with one that cannot be read, is skipped."""
+    for segment in _segments_latest_first(common_dir):
+        if _record_bytes(common_dir, segment) is not None:
+            return segment
+    return None
+
+
+def last_launch_segment(common_dir) -> str | None:
+    """The segment of the last completed launch: the latest segment whose readable record holds a `launch` entry;
+    None when no record holds one, as before a first launch completes. A half-made segment, cut or refused before
+    its launch entry, is skipped."""
+    for segment in _segments_latest_first(common_dir):
+        data = _record_bytes(common_dir, segment)
+        for line in (data or b"").split(b"\n"):
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and entry.get("entry") == LAUNCH_ENTRY:
+                return segment
+    return None
 
 
 def carried_hashes(common_dir) -> frozenset[str]:

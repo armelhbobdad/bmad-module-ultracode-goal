@@ -143,17 +143,20 @@ lib/pin_common.py's has_pin) refuses the call, exit 2, unless it runs isolated
 with no site (`sys.flags.isolated`, `sys.flags.no_site`) on the recorded
 interpreter: the real path of `sys.executable` is the real path of the start
 path the current segment's record holds in its latest entry that has one,
-read through its fenced copy of the record resolver, lib/ucg_records.py. Its
+read through its fenced copy of the record resolver, lib/ucg_records.py. The
+current segment is the latest segment folder that holds a readable record
+(a regular file that opens and reads), as the pin library reads it: a folder
+with no record, or with one that cannot be read, is skipped. Its
 reason names each comparison that failed and the way out,
 `uv run --no-config <skill-root>/scripts/rearm.py` typed in a terminal, the
 skill root as `shlex.quote` writes it. Started in 8.0.0's command form, with
 no argument, and where no segment record holds a start path, it runs no
 self-check. On native Windows it lets the call through before all of this.
 
-Kernel start form: armed so on a repository that holds a pin witness and
-whose current segment record holds a start path, the guard judges by the
-repository its armed scalar names, whatever working folder the hook input
-gives, and it refuses, exit 2, with a rule id of the kernel-form class:
+Kernel start form: armed so on a repository that holds a pin witness, the
+guard judges by the repository its armed scalar names, whatever working
+folder the hook input gives, and it refuses, exit 2, with a rule id of the
+kernel-form class:
   - a Bash command that runs a top-level kernel script (KERNEL_SCRIPTS) in
     any form but the kernel start form, the whole command one simple command
     whose words are the recorded start path, `-I -S -B` and the script's path
@@ -172,6 +175,12 @@ gives, and it refuses, exit 2, with a rule id of the kernel-form class:
   - a Bash command that runs a script under scripts/hooks/, in any form
     (G-kernel-form-03): Claude Code starts the hooks, and a test run
     exercises one.
+  Where no segment folder holds a readable record with a start path, the
+  kernel-form rule fails closed: it refuses every Bash command that runs a
+  top-level kernel script but preflight in the kernel start form on the
+  start path the guard's own hook command names (_no_start_gate), whose
+  segment launch writes a record, and names that call as the way out; it
+  never falls back to 8.0.0's rules on a pinned repository.
   The three install-time scripts (merge_config.py, merge_customization.py,
   merge_help_csv.py) are no kernel scripts and still start with `uv run`.
   What "runs" means is read toward the deny (_scripts_run, whose section
@@ -187,8 +196,8 @@ gives, and it refuses, exit 2, with a rule id of the kernel-form class:
   start is then the `git` path the armed repository's current segment record
   holds in its latest entry that has one, when it can start, else the one
   PATH gives (git_path, below the fenced git_call copy). With no pin witness,
-  with no start path recorded, or started in 8.0.0's command form, none of
-  this applies, and the guard keeps 8.0.0's rules and PATH's git.
+  or started in 8.0.0's command form, none of this applies, and the guard
+  keeps 8.0.0's rules and PATH's git.
 
 Bounded reads: the guard reads at most _READ_BOUND bytes, 4 MiB
 (4,194,304 bytes), of any file or text a worker names: the hook input on
@@ -207,7 +216,8 @@ Config resolution, in one of two forms (see _kernel_values):
   holds it (the values a segment launch records from preflight's
   `--workflow-values`). It reads none of them from its environment or from
   the hook input's working folder, so its hook command carries no environment
-  assignment. A value the record lacks, or holds in another shape, reads as
+  assignment. A value the record lacks, or holds in another shape, and every
+  value where no segment folder holds a readable record, reads as
   the default for the protected branches ("main,master") and the Epic branch
   prefix ("ultracode/epic-"), and as no folder for the two folders, which
   must be absolute paths: with no test-artifacts root the un-skip proof is
@@ -293,6 +303,7 @@ import os
 import pwd
 import re
 import shlex
+import stat
 import subprocess
 import unicodedata
 from pathlib import Path
@@ -712,22 +723,37 @@ def has_pin(common_dir) -> bool:
 # the armed scalar, which it reads in place of the hook input's working folder.
 # Started in 8.0.0's command form, with no argument, it keeps 8.0.0's
 # behaviour and runs no self-check.
-# The name of a segment's folder: the current segment is the latest of them.
+# The name of a segment's folder: the current segment is the latest of them that holds a readable record, as the
+# pin library reads it (lib/pin_common.py, current_segment).
 _START_CHECK_SEGMENT = re.compile(r"seg-\d{8}T\d{6}Z")
+
+
+def _segments_folder(common_dir: str) -> Path:
+    """The folder every segment's folder lies in, on the repository whose git common dir is `common_dir`."""
+    return record_path("segment-record", common_dir, segment_id="any", name="segment").parent.parent
 
 
 @functools.lru_cache(maxsize=2)
 def _current_record(common_dir: str) -> Path | None:
-    """The current segment's record, the record in the latest segment's folder, on the repository whose git common
-    dir is `common_dir`; None where no segment's folder can be found."""
-    segments = record_path("segment-record", common_dir, segment_id="any", name="segment").parent.parent
+    """The current segment's record on the repository whose git common dir is `common_dir`: the record in the latest
+    segment folder that holds a readable one, a regular file that opens and reads. A folder with no record, or with
+    one that cannot be read, is skipped: a launch writes its record before anything else lands in a new folder, so
+    such a folder, which a cut launch or a session can leave, is no segment's yet. None where no folder holds one."""
     try:
-        current = max((name for name in os.listdir(segments) if _START_CHECK_SEGMENT.fullmatch(name)), default=None)
+        names = sorted((name for name in os.listdir(_segments_folder(common_dir)) if _START_CHECK_SEGMENT.fullmatch(name)), reverse=True)
     except OSError:
         return None
-    if current is None:
-        return None
-    return record_path("segment-record", common_dir, segment_id=current, name="segment")
+    for name in names:
+        record = record_path("segment-record", common_dir, segment_id=name, name="segment")
+        try:
+            if not stat.S_ISREG(os.stat(record).st_mode):
+                continue
+            with open(record, "rb") as handle:
+                handle.read()
+        except OSError:
+            continue
+        return record
+    return None
 
 
 @functools.lru_cache(maxsize=2)
@@ -838,17 +864,27 @@ def _pinned_common_dir() -> str | None:
 
 @functools.lru_cache(maxsize=1)
 def _kernel_start() -> str | None:
-    """The recorded start path while the kernel start form is in force: the guard armed with a scalar that leads to a
-    repository holding a pin witness, whose current segment record holds a start path. None elsewhere, where the
-    guard keeps 8.0.0's rules (no kernel-form rule, the store exemption and its deny text as 8.0.0 has them)."""
+    """The recorded start path while the kernel start form is in force (the guard armed with a scalar that leads to
+    a repository holding a pin witness): the one its current segment record holds. None elsewhere, where the guard
+    keeps 8.0.0's rules (no kernel-form rule, the store exemption and its deny text as 8.0.0 has them), and None on
+    a pinned repository where no segment folder holds a readable record with a start path, where the kernel-form
+    rule fails closed (_kernel_start_gate)."""
     common_dir = _pinned_common_dir()
     if common_dir is None:
         return None
     return _recorded_start_path(common_dir)
 
 
+def _own_start() -> str | None:
+    """The start path the guard's own hook command names, its first word as the shell handed it to the interpreter
+    (sys.orig_argv), when it is an absolute path: the path a session reads from that command before its first
+    kernel call. None otherwise."""
+    first = sys.orig_argv[0] if sys.orig_argv else ""
+    return first if os.path.isabs(first) else None
+
+
 # --- Where the guard takes its values ---------------------------------------------
-# Armed in the kernel start form (_kernel_start), the guard takes the protected
+# Armed in the kernel start form (_pinned_common_dir), the guard takes the protected
 # branches, the implementation-artifacts folder, TEA's test-artifacts root and
 # the Epic branch prefix from the segment record of the repository its armed
 # scalar names, read through the fenced resolver copy: each from the latest
@@ -856,17 +892,18 @@ def _kernel_start() -> str | None:
 # the object a segment launch writes from preflight's `--workflow-values`. There
 # it reads none of them from its environment or from the hook input's working
 # folder, so its hook command carries no environment. Elsewhere (8.0.0's
-# command form, or a repository with no pin witness or no recorded start path)
-# each reader below reads 8.0.0's value from its environment, as 8.0.0 does.
+# command form, or a repository with no pin witness) each reader below reads
+# 8.0.0's value from its environment, as 8.0.0 does.
 _WORKFLOW_VALUES = "workflow_values"
 
 
 @functools.lru_cache(maxsize=1)
 def _kernel_values() -> dict | None:
     """The values the guard reads while the kernel start form is in force: for each key of a `workflow_values` object
-    in the armed repository's current segment record, the value the latest entry whose object holds it gives. None
-    elsewhere, where the guard reads 8.0.0's values from its environment."""
-    if _kernel_start() is None:
+    in the armed repository's current segment record, the value the latest entry whose object holds it gives; none
+    where no segment folder holds a readable record. None elsewhere, where the guard reads 8.0.0's values from its
+    environment: never on a pinned repository, whatever its segment folders hold."""
+    if _pinned_common_dir() is None:
         return None
     values: dict = {}
     for entry in _record_entries(_pinned_common_dir()):
@@ -885,8 +922,12 @@ def _recorded_folder(values: dict, key: str) -> Path | None:
 
 def _values_record() -> str:
     """The armed repository's current segment record, which a refusal or a note names where it holds no folder the
-    guard needs."""
-    return str(_current_record(_pinned_common_dir()))
+    guard needs; where no segment folder holds a readable record, the segments folder, saying so."""
+    common_dir = _pinned_common_dir()
+    record = _current_record(common_dir)
+    if record is None:
+        return f"(none: no folder under {_segments_folder(common_dir)} holds a readable one)"
+    return str(record)
 
 
 # The fenced PATH resolution, which `git_path` below falls back on.
@@ -5024,8 +5065,8 @@ def _accepted_command(start: str, name: str) -> str:
 
 def _hook_script_gate(command: str) -> None:
     """Refuse a Bash command that runs a script under scripts/hooks/, on a repository where the kernel start form
-    is in force."""
-    if _kernel_start() is None:
+    is in force, whatever its segment folders hold."""
+    if _pinned_common_dir() is None:
         return
     names = _scripts_run(command, _hook_names(), "hooks")
     if names:
@@ -5037,11 +5078,48 @@ def _hook_script_gate(command: str) -> None:
         )
 
 
+# The kernel script that launches a segment, and so writes a segment record: the one call the kernel-form rule
+# lets through on a pinned repository where no segment folder holds a readable record with a start path.
+_PREFLIGHT = "preflight_check.py"
+
+
+def _no_start_gate(command: str) -> None:
+    """On a pinned repository where no segment folder holds a readable record with a start path, refuse a Bash
+    command that runs a top-level kernel script, failing closed rather than keeping 8.0.0's rules: all but preflight
+    in the kernel start form on the start path the guard's own hook command names, whose segment launch writes a
+    record."""
+    own = _own_start()
+    if own is not None and _exact_kernel_call(command, own) and os.path.basename(_exact_words(command)[4]) == _PREFLIGHT:
+        return
+    names = _scripts_run(command, _kernel_names(), "scripts")
+    if not names:
+        return
+    if own is not None:
+        preflight = f"`{_accepted_command(own, _PREFLIGHT)}`, followed by its arguments, the start path being the one UCG's guard hook command names"
+    else:
+        preflight = f"preflight ({_PREFLIGHT}), typed in a terminal outside the session"
+    _deny(
+        f"UltraCode-Goal guard, rule {_KERNEL_FORM_RULE}: refusing this Bash command, because it runs the kernel script "
+        f"{', '.join(names)} on this repository, which a segment launch pinned, and no segment folder under "
+        f"{_segments_folder(_pinned_common_dir())} holds a readable segment record with a start path, so the guard "
+        "cannot tell the kernel start form its kernel calls run in, and it refuses them rather than keep 8.0.0's "
+        "rules. A folder with no record, or with one that cannot be read, is no segment's. The way out: run "
+        f"{preflight}, whose segment launch, where one is due, writes a new segment record; or put back the segment "
+        "record that was removed or made unreadable."
+    )
+
+
 def _kernel_start_gate(command: str) -> None:
     """Refuse a Bash command that runs a top-level kernel script in any form but the kernel start form, on a
-    repository where that form is in force, printing the accepted command."""
+    repository where that form is in force, printing the accepted command. On a pinned repository where no segment
+    folder holds a readable record with a start path, fail closed (_no_start_gate)."""
+    if _pinned_common_dir() is None:
+        return
     start = _kernel_start()
-    if start is None or _exact_kernel_call(command, start):
+    if start is None:
+        _no_start_gate(command)
+        return
+    if _exact_kernel_call(command, start):
         return
     names = _scripts_run(command, _kernel_names(), "scripts")
     if names:

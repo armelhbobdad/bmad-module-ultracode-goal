@@ -70,6 +70,10 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   word, naming why and its own command typed in a terminal outside the
   session, with nothing written; typed in a terminal outside a session, it
   re-arms.
+- `test_entry_past_a_later_folder_with_no_record`: past a later segment
+  folder that holds no record, `rearm.py` appends its entry to the record of
+  the latest folder that holds one, the launched segment's, and writes
+  nothing in the later folder.
 - `test_no_config_ignores_python_version`: started as
   `uv run --no-config`, the real uv, `rearm.py` runs on the interpreter PATH
   gives, a `.python-version` beside it or at the top of the checkout, and a
@@ -669,6 +673,27 @@ def test_word_read_only_from_a_terminal(case, launch_repository, tmp_path):
     assert why in said and f"type `uv run --no-config {shlex.quote(str(_SCRIPTS.parent))}/scripts/rearm.py` in a terminal outside the session" in said, said
     assert _PROMPT not in said, said
     assert _snapshot(fixture) == before
+
+
+def test_entry_past_a_later_folder_with_no_record(launch_repository, tmp_path):
+    """Past a later segment folder that holds no record, as a session can make one under the state root, the current
+    segment is the latest folder that holds a readable record: rearm.py appends its entry to that record and writes
+    nothing in the later folder."""
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, common = _pin(fixture, env=env)
+    segments = _state_root(fixture) / "segments"
+    launched = max(name for name in os.listdir(segments) if _SEGMENT_FOLDER.fullmatch(name))
+    later = segments / "seg-99991231T235959Z"
+    later.mkdir()
+    _break(fixture, tmp_path, "stop-hook-alone-in-the-uv-run-form", start, common)
+
+    done = _rearm(fixture, env=env, answer=_TYPED)
+
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["rearmed"]["segment"] == launched
+    assert _entries(segments / launched / "segment.jsonl")[-1]["entry"] == "rearm"
+    assert os.listdir(later) == []
 
 
 # ---------------------------------------------------------------------------

@@ -54,6 +54,11 @@ refuses on a Python outside the tested range, with no exception.
 - `test_hooks_self_check_twin`: copies of both hooks with the self-check
   taken out, started by another interpreter, run, and the check above fails
   for each.
+- `test_self_check_past_a_folder_with_no_readable_record`: past a later
+  segment folder that holds no record, as a session can make one under the
+  state root, or one whose record is a folder, the current segment is still
+  the latest folder that holds a readable record: `gate_eval.py` and both
+  hooks started by another interpreter refuse as above.
 - `test_guard_refusal_names_rearm`: the guard's refusal names
   `uv run --no-config <skill-root>/scripts/rearm.py`, typed in a terminal,
   the skill root as `shlex.quote` writes it, plain and with a space.
@@ -590,6 +595,26 @@ def test_hooks_self_check_twin(label, launch_repository, other_interpreter, tmp_
     # Past the self-check the hook decides as it would: the guard lets the Read through, the Stop hook books the turn.
     ran = f"{hook}: exit 0, not 2" if hook == _GUARD else f"{hook}: booked ['.budget-{_STORY}.json']"
     assert ran in problems, problems
+
+
+# Each later segment folder that holds no readable record, and how it is made under the segments folder.
+_NO_READABLE_RECORD = {
+    "a-later-folder-with-no-record": lambda folder: folder.mkdir(),
+    "a-later-folder-whose-record-is-a-folder": lambda folder: (folder / "segment.jsonl").mkdir(parents=True),
+}
+
+
+@pytest.mark.parametrize("case", list(_NO_READABLE_RECORD))
+def test_self_check_past_a_folder_with_no_readable_record(case, launch_repository, other_interpreter, tmp_path):
+    fixture = launch_repository
+    start, common = _pin(fixture)
+    _NO_READABLE_RECORD[case](_state_root(fixture) / "segments" / "seg-99991231T235959Z")
+    head, words = _hook_heads(start, other_interpreter)["started-by-another-interpreter"]
+
+    done = _start([*head, _SCRIPTS / "gate_eval.py", "--help"], fixture.repo, fixture.env)
+    assert done.returncode == _lane("gate_eval.py") and not done.stdout and _START_FORM in done.stderr, done.stderr
+    for hook in (_GUARD, _STOP_HOOK):
+        assert _hook_problems(fixture, _HOOKS, hook, head, common, words, tmp_path / f"impl-{hook}") == []
 
 
 @pytest.mark.parametrize("root", ["plain-skill-root", "skill-root-with-a-space"])

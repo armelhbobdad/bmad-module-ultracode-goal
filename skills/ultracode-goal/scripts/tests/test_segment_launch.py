@@ -48,6 +48,13 @@ records it writes beside the pin.
   stopped right after its launch plan-row record leaves a latest segment
   folder whose record names the start path, so the start-time self-check and
   the guard still refuse a kernel script started in another form.
+- A launch after one refused for a manifest input it cannot read, or stopped
+  right after its step-log listing, each past its segment record and before
+  its launch entry: a boundary re-pin tells its changes (a gh found since
+  the last completed launch) and lists the step-log entries it consumes
+  against the last completed launch, never against the half-made segment,
+  and a first launch after a refused first launch is still a first launch
+  and prints no change.
 - After a pin-history append stopped between its two writes, the next launch,
   a pin break in the same segment or a boundary re-pin opening a later one,
   leaves the two pin-history copies byte-equal, the stopped line in both, and
@@ -551,13 +558,14 @@ def _carrier_problems(calls: list[dict], histories: list[str]) -> list[str]:
 
 
 _BROKEN = [("opt-in", "broken-state-ruling"), ("launch", "boundary-re-pin")]
-# A segment later than the launched one, cut off after its launch plan-row record.
+# A segment folder later than the launched one, cut off after its launch plan-row record, before its record: no
+# segment's yet, so the launched segment stays the current one.
 _CUT_OFF = "seg-20991231T235959Z"
 _CARRIED = {
     "first-launch": [("launch", "first-launch")],
     "boundary-re-pin": [("launch", "boundary-re-pin")],
     "pin-break": [("ruling", "pin-break")],
-    "pin-break-on-a-segment-cut-off-before-its-record": [("ruling", "pin-break")],
+    "pin-break-past-a-folder-cut-off-before-its-record": [("ruling", "pin-break")],
     "broken-state-ruling": _BROKEN,
     "broken-state-ruling-with-a-history-copy-gone": _BROKEN,
 }
@@ -582,7 +590,7 @@ def test_carrier_holds_entry_hash(launch, repository, tmp_path):
         record = _path(fixture, "segment-record", segment_id=first["segment"], name="segment")
         _lib().record_io.append(record, {"schema": 1, "entry": "verdict", "segment": first["segment"], "story": _STORY})
         _declare(fixture, "pin-break-ruling", segment=first["segment"], story=_STORY)
-    elif launch == "pin-break-on-a-segment-cut-off-before-its-record":
+    elif launch == "pin-break-past-a-folder-cut-off-before-its-record":
         _change_pinned_input(fixture)
         cut = _path(fixture, "segment-record", segment_id=_CUT_OFF, name="plan-rows-launch")
         cut.parent.mkdir()
@@ -604,18 +612,16 @@ def test_carrier_holds_entry_hash(launch, repository, tmp_path):
     assert [(entry["class"], entry["reason"]) for entry in appended] == _CARRIED[launch]
     # The carrier: the new segment's record, or for a pin break the current one's.
     segment = printed["segment"]
-    if launch == "pin-break":
+    if launch.startswith("pin-break"):
+        # Past a folder cut off before its record too: that folder is no segment's.
         assert segment == first["segment"]
-    elif launch == "pin-break-on-a-segment-cut-off-before-its-record":
-        assert segment == _CUT_OFF
     elif first is not None:
         assert segment != first["segment"]
     carrier = _segment_record(fixture, segment)[-1]
     assert carrier["pin_history_hashes"] == [_entry_hash(entry) for entry in appended]
     if launch.startswith("pin-break"):
-        # The old pin digest the segment's record holds, none for a segment cut off before its record.
-        old_digest = first["pin_digest"] if launch == "pin-break" else None
-        assert (appended[0]["old_pin_digest"], appended[0]["new_pin_digest"]) == (old_digest, printed["pin_digest"])
+        # The old pin digest the current segment's record holds.
+        assert (appended[0]["old_pin_digest"], appended[0]["new_pin_digest"]) == (first["pin_digest"], printed["pin_digest"])
         assert first["pin_digest"] != printed["pin_digest"] and "workflow_values" not in carrier
     if launch.startswith("broken-state-ruling"):
         # The old copies kept under the new segment's stamp, both copies started afresh.
@@ -793,6 +799,90 @@ def test_launch_stopped_after_a_write(case, repository, tmp_path):
     output = json.loads(judged.stdout or "{}").get("hookSpecificOutput", {})
     assert output.get("permissionDecision") == "deny", (judged.returncode, judged.stdout, judged.stderr)
     assert "G-kernel-form-02" in output.get("permissionDecisionReason", ""), output
+
+
+# ---------------------------------------------------------------------------
+# A launch after one refused or stopped before its end
+# ---------------------------------------------------------------------------
+
+# Written into a copy of preflight_check.py before its main guard: the step-log listing written, the process stops.
+_LISTING_STOP = """
+_real_listing = launch_steps.list_step_log
+
+
+def _listing_then_stop(*args, **kwargs):
+    done = _real_listing(*args, **kwargs)
+    os._exit(75)
+
+
+launch_steps.list_step_log = _listing_then_stop
+"""
+_AFTER_HALF_MADE = [
+    "boundary-re-pin-after-one-refused-past-its-segment-record",
+    "boundary-re-pin-after-one-stopped-past-its-step-log-listing",
+    "first-launch-after-one-refused-past-its-segment-record",
+]
+
+
+def _gh_on_path(fixture, tmp_path: Path) -> str:
+    """A gh put on PATH, ahead of none: its path as PATH gives it."""
+    gh = tmp_path / "gh-install" / "gh-sample"
+    gh.parent.mkdir()
+    gh.write_text("#!/bin/sh\nprintf 'gh version 0.0.0 (sample)\\n'\n", encoding="utf-8")
+    gh.chmod(0o755)
+    os.symlink(gh, fixture.bin / "gh")
+    return str(fixture.bin / "gh")
+
+
+def _refused_past_its_record(fixture) -> None:
+    """A launch refused for a manifest input it cannot read, once it wrote its segment record."""
+    locked = fixture.repo / ".claude" / "skills" / "bmad-testarch-trace" / "SKILL.md"
+    locked.chmod(0o000)
+    try:
+        done = fixture.run()
+    finally:
+        locked.chmod(0o644)
+    assert done.returncode == 1 and done.stdout == "" and "cannot be read" in done.stderr, (done.returncode, done.stderr)
+
+
+@pytest.mark.parametrize("case", _AFTER_HALF_MADE)
+def test_launch_after_a_half_made_segment(case, repository, tmp_path):
+    """A launch after one refused or stopped past its segment record, before its launch entry, which leaves a
+    half-made segment: its changes and its step-log listing are told against the last completed launch, never
+    against that segment, and a first launch after a refused first launch is still a first launch, with no change."""
+    fixture = repository
+    lib = _lib()
+    if "refused" in case and os.geteuid() == 0:
+        pytest.skip("an account that bypasses permissions reads every manifest input")
+    first = None
+    if case.startswith("boundary"):
+        first = _launched(fixture)
+        assert first["tool_paths"]["gh"] is None
+    gh = _gh_on_path(fixture, tmp_path)
+    if first is not None:
+        declared = _declare(fixture, "boundary-declaration", segment=first["segment"])
+    if case.endswith("refused-past-its-segment-record"):
+        _refused_past_its_record(fixture)
+    else:
+        stopped = fixture.run(script=_seeded_copy(tmp_path, "preflight_check.py", _LISTING_STOP, wraps=(), before=_MAIN_GUARD))
+        assert stopped.returncode == 75, stopped.stderr
+    half_made = _segments(fixture)[-1]
+    assert half_made != (first or {}).get("segment")
+    entries = [entry.get("entry") for entry in _segment_record(fixture, half_made)]
+    assert "interpreter" in entries and "launch" not in entries, entries
+
+    later = _launched(fixture)
+
+    assert later["segment"] > half_made
+    if first is None:
+        assert later["reason"] == "first-launch" and later["changes"] == [], later
+        assert lib.pin_common.last_launch_segment(_common_dir(fixture)) == later["segment"]
+        return
+    assert later["reason"] == "boundary-re-pin", later
+    changed = {change["field"]: (change["old"], change["new"]) for change in later["changes"]}
+    assert changed.get("gh") == (None, gh), later["changes"]
+    assert [entry.get("entry") for entry in later["step_log_listing"]["entries"]] == ["boundary-declaration"], later["step_log_listing"]
+    assert later["consumed"] == [_entry_hash(declared)], later["consumed"]
 
 
 # ---------------------------------------------------------------------------

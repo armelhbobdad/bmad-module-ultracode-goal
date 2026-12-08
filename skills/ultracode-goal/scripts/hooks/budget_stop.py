@@ -342,21 +342,37 @@ def record_path(kind: str, common_dir: str | os.PathLike, **parts: object) -> Pa
 # the armed scalar, which it reads in place of the hook input's working folder.
 # Started in 8.0.0's command form, with no argument, it keeps 8.0.0's
 # behaviour and runs no self-check.
-# The name of a segment's folder: the current segment is the latest of them.
+# The name of a segment's folder: the current segment is the latest of them that holds a readable record, as the
+# pin library reads it (lib/pin_common.py, current_segment) and the guard does.
 _START_CHECK_SEGMENT = re.compile(r"seg-\d{8}T\d{6}Z")
+
+
+def _current_record_bytes(common_dir: str) -> bytes | None:
+    """The bytes of the current segment's record on the repository whose git common dir is `common_dir`: the record
+    in the latest segment folder that holds a readable one, a regular file that opens and reads. A folder with no
+    record, or with one that cannot be read, is skipped. None where no folder holds one."""
+    segments = record_path("segment-record", common_dir, segment_id="any", name="segment").parent.parent
+    try:
+        names = sorted((name for name in os.listdir(segments) if _START_CHECK_SEGMENT.fullmatch(name)), reverse=True)
+    except OSError:
+        return None
+    for name in names:
+        record = record_path("segment-record", common_dir, segment_id=name, name="segment")
+        try:
+            if not stat.S_ISREG(os.stat(record).st_mode):
+                continue
+            with open(record, "rb") as handle:
+                return handle.read()
+        except OSError:
+            continue
+    return None
 
 
 def _recorded_start_path(common_dir: str) -> str | None:
     """The start path the current segment's record holds in its latest entry that has one, on the repository whose
-    git common dir is `common_dir`; None where no segment, no record or no such entry can be read."""
-    segments = record_path("segment-record", common_dir, segment_id="any", name="segment").parent.parent
-    try:
-        current = max((name for name in os.listdir(segments) if _START_CHECK_SEGMENT.fullmatch(name)), default=None)
-        if current is None:
-            return None
-        with open(record_path("segment-record", common_dir, segment_id=current, name="segment"), "rb") as handle:
-            data = handle.read()
-    except OSError:
+    git common dir is `common_dir`; None where no segment folder holds a readable record, or no entry holds one."""
+    data = _current_record_bytes(common_dir)
+    if data is None:
         return None
     start = None
     for line in data.split(b"\n"):

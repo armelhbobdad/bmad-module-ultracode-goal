@@ -68,13 +68,19 @@ pinned is its one argument, the armed scalar.
   and advises no environment assignment on the hook command, and a commit
   finds no tests-ran marker; where it holds no test-artifacts root, the
   un-skip proof's note says the same and the commit is let through. The
-  environment's values are never read. Where the current segment's record
-  holds no start path, or the current segment holds no record, the kernel
-  start form is not in force: the guard keeps 8.0.0's rules and takes all
-  four values from its environment; beside each of these two, a seeded copy
-  of the guard that reads the record's values with no start path, or that
-  reads the latest segment folder holding a record, is reported as not
-  taking the environment's values.
+  environment's values are never read. On a pinned repository the guard
+  never falls back to 8.0.0's rules: past a later segment folder that holds
+  no record, as a session can make one, it reads the latest folder that
+  holds a readable record, takes all four values from it and refuses a
+  kernel call outside the kernel start form; where the record holds no start
+  path it still takes the record's values, and where no folder holds a
+  readable record it takes none of the environment's, and in both it
+  refuses every kernel call, the kernel start form included, naming the
+  segments folder and the one call it lets through, preflight in the kernel
+  start form on the start path its own hook command names. A seeded copy of
+  the guard that reads the latest folder whatever it holds, one that takes
+  the environment's values with no start path recorded, and one that lets
+  kernel calls through there, are each reported.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`; the kernel's modules are never loaded in this process: an entry
@@ -766,27 +772,77 @@ def _names_the_record(text: str, record: Path) -> bool:
 
 
 _NO_START_PATH = "a-record-with-no-start-path"
-_NO_RECORD = "a-current-segment-with-no-record"
-# Beside each of those two controls, a copy of the guard seeded to take the record's values there: the line it
-# changes, and what it writes in its place.
+_NO_RECORD = "a-later-segment-folder-with-no-record"
+_NO_READABLE = "no-segment-folder-with-a-readable-record"
+# Beside the first two of those controls, a copy of the guard seeded with a reading that falls back to 8.0.0's rules
+# there, failing open: the lines it changes, and what it writes in their place.
 _SEEDED_LACKING = {
-    "seeded-guard-copy-that-reads-the-values-with-no-start-path": (
-        _NO_START_PATH,
-        "    if _kernel_start() is None:\n        return None\n    values: dict = {}\n",
-        "    if _pinned_common_dir() is None:\n        return None\n    values: dict = {}\n",
-    ),
-    "seeded-guard-copy-that-reads-the-latest-folder-holding-a-record": (
+    "seeded-guard-copy-that-reads-the-latest-folder-whatever-it-holds": (
         _NO_RECORD,
-        "        current = max((name for name in os.listdir(segments) if _START_CHECK_SEGMENT.fullmatch(name)), default=None)\n",
-        "        current = max((name for name in os.listdir(segments) if _START_CHECK_SEGMENT.fullmatch(name) and "
-        'os.path.isfile(record_path("segment-record", common_dir, segment_id=name, name="segment"))), default=None)\n',
+        "            if not stat.S_ISREG(os.stat(record).st_mode):\n                continue\n"
+        '            with open(record, "rb") as handle:\n                handle.read()\n',
+        "            pass\n",
+    ),
+    "seeded-guard-copy-that-keeps-eight-x-values-with-no-start-path": (
+        _NO_START_PATH,
+        "    if _pinned_common_dir() is None:\n        return None\n    values: dict = {}\n",
+        "    if _kernel_start() is None:\n        return None\n    values: dict = {}\n",
+    ),
+    "seeded-guard-copy-that-lets-kernel-calls-through-with-no-start-path": (
+        _NO_START_PATH,
+        "    if start is None:\n        _no_start_gate(command)\n        return\n",
+        "    if start is None:\n        return\n",
     ),
 }
+# What the kernel-form rule says where no segment folder holds a readable record with a start path.
+_NO_START_SAID = "holds a readable segment record with a start path"
+
+
+def _lacking_problems(case: str, judge, guard: Path, start: str, segments: Path, fixture, recorded: _Values, environment: _Values) -> list[str]:
+    """What the guard at `guard` does, on the pinned fixture repository left as `case` says, other than fail closed:
+    take the record's values, never the environment's, refuse a kernel call outside the kernel start form, and,
+    where no record holds a start path, refuse every kernel call but preflight in the kernel start form on the start
+    path its own hook command names, naming the segments folder and that call."""
+    repo = fixture.repo
+    problems = []
+    if case == _NO_READABLE:
+        # No record to read values from: none is the environment's.
+        for value in _VALUES:
+            if not _value_problems(value, judge, repo, environment):
+                problems.append(f"{value}: the guard took the environment's value")
+    else:
+        problems += [problem for value in _VALUES for problem in _value_problems(value, judge, repo, recorded)]
+    scripts = guard.parent.parent
+    done = judge(f"python3 {shlex.quote(str(scripts / 'gate_eval.py'))} --help", repo)
+    reason = _decision(done)[1]
+    if done.returncode != 2 or not reason.startswith("UltraCode-Goal guard, rule G-kernel-form-02"):
+        problems.append(f"a kernel call outside the kernel start form is not refused by the kernel-form rule: {_said(done)}")
+    if case == _NO_RECORD:
+        return problems
+    said = " ".join(reason.split())
+    preflight = f"{shlex.quote(start)} -I -S -B {shlex.quote(str(scripts / 'preflight_check.py'))}"
+    if _NO_START_SAID not in said or str(segments) not in said or f"`{preflight}`" not in said:
+        problems.append(f"the refusal names neither the segments folder nor the preflight call: {said!r}")
+    done = judge(f"{shlex.quote(start)} -I -S -B {shlex.quote(str(scripts / 'gate_eval.py'))} --help", repo)
+    if done.returncode != 2 or _NO_START_SAID not in " ".join(_decision(done)[1].split()):
+        problems.append(f"a kernel call in the kernel start form is not refused with no start path recorded: {_said(done)}")
+    done = judge(f"{preflight} --help", repo)
+    if done.returncode != 0 or done.stdout.strip():
+        problems.append(f"preflight in the kernel start form on the guard's own start path is not let through: {_said(done)}")
+    return problems
 
 
 @pytest.mark.parametrize(
     "case",
-    ["a-launch-with-no-workflow-values", "a-record-with-no-test-artifacts-root", "values-of-another-shape", _NO_START_PATH, _NO_RECORD, *_SEEDED_LACKING],
+    [
+        "a-launch-with-no-workflow-values",
+        "a-record-with-no-test-artifacts-root",
+        "values-of-another-shape",
+        _NO_START_PATH,
+        _NO_RECORD,
+        _NO_READABLE,
+        *_SEEDED_LACKING,
+    ],
 )
 def test_values_the_record_lacks(case, launch_repository, tmp_path):
     fixture = launch_repository
@@ -801,7 +857,7 @@ def test_values_the_record_lacks(case, launch_repository, tmp_path):
         guard = tmp_path / "sample-seeded-guard" / _GUARD.name
         guard.parent.mkdir()
         guard.write_text(source.replace(line, seeded_line), encoding="utf-8")
-    if case in (_NO_START_PATH, _NO_RECORD):
+    if case in (_NO_START_PATH, _NO_RECORD, _NO_READABLE):
         start, common = _pin(fixture, recorded.workflow_values())
         record = _current_record(fixture)
         entries = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines() if line.strip()]
@@ -810,12 +866,16 @@ def test_values_the_record_lacks(case, launch_repository, tmp_path):
             # The record keeps the values the launch recorded, and holds no start path.
             kept = [{key: value for key, value in entry.items() if key != "start_path"} for entry in entries]
             record.write_text("".join(json.dumps(entry) + "\n" for entry in kept), encoding="utf-8")
-        else:
-            # A later segment, the current one, whose folder holds no record.
+        elif case == _NO_RECORD:
+            # A later segment folder, as a session can make one under the state root, which holds no record.
             (record.parent.parent / "seg-99991231T235959Z").mkdir()
+        else:
+            # The one record moved aside, a folder in its place: no segment folder holds a readable record.
+            record.rename(record.with_name("sample-moved-aside.jsonl"))
+            record.mkdir()
         judge = _judge([start, *_KERNEL_FLAGS], guard, common, env)
-        problems = [problem for value in _VALUES for problem in _value_problems(value, judge, repo, environment)]
-        # The seeded copy takes the record's values where the guard keeps 8.0.0's rules: the check reports it.
+        problems = _lacking_problems(case, judge, guard, start, record.parent.parent, fixture, recorded, environment)
+        # The guard fails closed; each seeded copy, which falls back to 8.0.0's rules, is reported.
         assert bool(problems) is (guard != _GUARD), problems
         return
     if case == "a-launch-with-no-workflow-values":
