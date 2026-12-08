@@ -1,0 +1,4 @@
+type: added
+scope: ultracode-goal
+summary: |
+  The pin's hash now leaves out the compiled files Python writes under a `__pycache__` folder of an installed UCG or TEA skill folder: a script that runs and compiles one changes nothing the pin covers. It hashes nothing of the interpreter or of uv's folders, no git configuration file, none of the per-story markers (`.baseline-<story id>` and `.tests-ran-<story id>` in the implementation-artifacts folder), and none of the project's own agent, command or other skill definitions (`.claude/agents/`, `.claude/commands/`, and the `.claude/skills/` folders that are neither UCG's nor TEA's). Of `.claude/settings.local.json` it leaves out the `permissions.allow` list alone: every other key of that file stays in the hash, the hooks, `env` and the other `permissions` keys (`deny`, `ask`, `defaultMode`, `additionalDirectories`) among them.

@@ -67,8 +67,11 @@ digest under ``pin_digest`` too.
   layers ``_bmad/custom/<skill>.toml`` and ``.user.toml`` of each UCG and TEA
   skill a run invokes, the BMAD configuration files those skills read,
   ``.claude/settings.json``, ``.claude/settings.local.json`` but its
-  ``permissions.allow`` list, and the segment's launch plan-row record. Every
-  file of an installed folder is hashed, ``__pycache__`` folders included.
+  ``permissions.allow`` list (every other key of that file is hashed, each
+  sibling of the allow list included), and the segment's launch plan-row
+  record. Every file of an installed folder is hashed but what a
+  ``__pycache__`` folder below it holds: the walk leaves out each name
+  ``__pycache__``, a link or a file of that name too, with all it holds.
   Each line of an input names its path below the input (``.`` for the input
   itself) and its kind: ``absent``, ``dir``, ``file`` (raw-byte sha256),
   ``settings`` (the local settings file as canonical JSON without its allow
@@ -79,7 +82,12 @@ digest under ``pin_digest`` too.
   as an escape, so no two names read alike. A local settings file that is no
   JSON object is hashed as raw bytes. A path
   that cannot be read refuses the manifest with ``ManifestError``. Nothing of
-  the interpreter is hashed.
+  the interpreter or of uv is hashed, nor any git configuration file, nor a
+  per-story marker (``.baseline-<story id>``, ``.tests-ran-<story id>``), nor
+  the project's own definitions: its agents (``.claude/agents/``), its
+  commands (``.claude/commands/``), the ``.claude/skills/`` folders that are
+  neither UCG's nor TEA's, and its instruction files (``CLAUDE.md`` and the
+  like).
 
 Stdlib only; POSIX only (through ``lib/record_io.py``).
 """
@@ -211,6 +219,8 @@ PROJECT_SETTINGS = ".claude/settings.json"
 LOCAL_SETTINGS = ".claude/settings.local.json"
 # The plan-row record's name among the manifest's inputs.
 PLAN_ROW_INPUT = "plan-row-record"
+# The folder CPython writes compiled files in: a name below an input the walk leaves out, with all it holds.
+_COMPILED_FOLDER = "__pycache__"
 # The name of a special file's type, by its mode.
 _SPECIAL_FILES = {
     stat.S_IFIFO: "fifo",
@@ -488,6 +498,8 @@ def _walk(path: Path, relative: str, lines: list, walking: frozenset[str], hash_
         except OSError as error:
             raise _refusal(path, error) from None
         for name in names:
+            if name == _COMPILED_FOLDER:
+                continue
             child = _shown(name) if relative == "." else f"{relative}/{_shown(name)}"
             _walk(path / name, child, lines, walking | {real}, hash_file)
     elif stat.S_ISREG(info.st_mode):

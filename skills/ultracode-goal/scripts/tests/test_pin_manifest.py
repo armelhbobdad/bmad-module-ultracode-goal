@@ -16,6 +16,18 @@ input names its relative path and its kind; an absent path is recorded as
 absent, a link by its target and what it leads to, and a file that cannot be
 read refuses the manifest.
 
+What the manifest leaves out: a `__pycache__` folder of an installed folder,
+with the compiled files in it; everything of the interpreter and of uv, and
+every git configuration file; the per-story markers (`.baseline-<story id>`,
+`.tests-ran-<story id>`); the project's agent and command definitions, the
+`.claude/skills/` folders that are neither UCG's nor TEA's, and its
+instruction files. Every other key of the local settings file, each sibling
+of the allow list among them, changes the digest. Where a test checks that the
+manifest stays as it is, a case whose id starts with `seeded` shows that the
+same check reports a violation: an edit made where the manifest does read, or
+a copy of the pin library, built in the test's own folder, that hashes or
+leaves out what the real one does not.
+
 Every case builds a project in a temporary folder, a real repository the
 shared helper `tests/ucg_git.py` makes with no global or system git
 configuration, computes the manifest, changes one thing and computes it again.
@@ -29,8 +41,11 @@ Stdlib + pytest only.
 from __future__ import annotations
 
 import hashlib
+import importlib.util
+import itertools
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -506,3 +521,488 @@ def test_special_file_recorded_unopened(tmp_path):
     assert done.returncode == 0, done.stderr
     entries = json.loads(done.stdout)
     assert ["sample-fifo", "other", "fifo"] in entries, entries
+
+
+# ---------------------------------------------------------------------------
+# What the manifest leaves out, and every other key it keeps
+# ---------------------------------------------------------------------------
+
+_COPIES = itertools.count()
+# The line of `_inputs()` after which a copy of the pin library adds inputs of its own.
+_INPUTS_ANCHOR = "    inputs += [PROJECT_SETTINGS, LOCAL_SETTINGS]\n"
+# The line of the walk that lists a folder's names.
+_LISTING_ANCHOR = "names = sorted(os.listdir(path))"
+# The lines of the local settings file's hash that keep its keys: the top-level ones, and the allow list's siblings.
+_TOP_LEVEL_ANCHOR = 'kept = {key: value for key, value in settings.items() if key != "permissions"}'
+_SIBLINGS_ANCHOR = 'rest = {key: value for key, value in permissions.items() if key != "allow"}'
+
+
+def _copy(tmp_path: Path, replacements: tuple = (), hashing: tuple = ()):
+    """A copy of the pin library, built in the test's own folder and loaded: each anchor replaced by its
+    replacement, and its manifest hashing each path of `hashing` too (a path below the project, or an absolute one)."""
+    _on_path()
+    source = (_SCRIPTS / "lib" / "pin_common.py").read_text(encoding="utf-8")
+    if hashing:
+        added = "".join(f"    inputs.append({str(path)!r})\n" for path in hashing)
+        replacements = (*replacements, (_INPUTS_ANCHOR, _INPUTS_ANCHOR + added))
+    for anchor, replacement in replacements:
+        assert source.count(anchor) == 1, f"{anchor!r} is not one place of lib/pin_common.py"
+        source = source.replace(anchor, replacement)
+    name = f"pin_common_copy_{next(_COPIES)}"
+    path = tmp_path / "copy" / f"{name}.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(source, encoding="utf-8")
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(module)  # type: ignore[union-attr]
+    return module
+
+
+def _edited(project: Path, edits: dict) -> None:
+    """Write each path below the project with its text or bytes; a path whose value is None is removed."""
+    for relative, content in edits.items():
+        path = project / relative
+        if content is None:
+            path.unlink()
+        elif isinstance(content, bytes):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(content)
+        else:
+            _write(path, content)
+
+
+def _digest_problems(before: dict, after: dict, *, kept: bool, through: str | None = None) -> list[str]:
+    """What an edit did to the digest, against what it must do: keep it (`kept`), or change it, through no
+    other input than `through` where one is named."""
+    changed = _changed(before, after)
+    if kept:
+        if after["digest"] != before["digest"]:
+            return [f"the digest changed, through {sorted(changed)}"]
+        return []
+    if after["digest"] == before["digest"]:
+        return ["the digest stayed as it was"]
+    if through is not None and changed - {through}:
+        return [f"the edit changed {sorted(changed - {through})} too, not {through} alone"]
+    return []
+
+
+def _judged(case: str, problems: list[str]) -> None:
+    """A case whose id starts with seeded passes only when the check reports what it holds; any other, when the
+    check reports nothing."""
+    if case.startswith("seeded-"):
+        assert problems, f"the check reported nothing on {case}"
+    else:
+        assert problems == [], problems
+
+
+# A compiled file of the scripts of UCG's own skill, in its `__pycache__` folder.
+_COMPILED = ".claude/skills/ultracode-goal/scripts/__pycache__/sample_script.cpython-311.pyc"
+_COMPILED_BYTES = b"\xa7\r\r\n\x00\x00\x00\x00sample compiled bytes"
+# Each case: the files the project holds before the edit, the edit, whether the digest stays as it was, and the
+# anchors of the pin library a copy replaces for the case (none: the library itself).
+_COMPILED_FILES = {
+    "a-compiled-file-in-a-new-pycache-folder-of-a-ucg-skill-folder": ({}, {_COMPILED: _COMPILED_BYTES}, True, ()),
+    "a-compiled-file-added-to-a-pycache-folder-already-there": (
+        {_COMPILED: _COMPILED_BYTES},
+        {".claude/skills/ultracode-goal/scripts/__pycache__/sample_other.cpython-311.pyc": _COMPILED_BYTES},
+        True,
+        (),
+    ),
+    "a-compiled-file-rewritten-in-its-pycache-folder": (
+        {_COMPILED: _COMPILED_BYTES},
+        {_COMPILED: _COMPILED_BYTES + b" compiled again"},
+        True,
+        (),
+    ),
+    "a-compiled-file-under-the-second-ucg-copy": (
+        {"_bmad/ucg/ultracode-goal/scripts/lib/sample_lib.py": "SAMPLE = 1\n"},
+        {"_bmad/ucg/ultracode-goal/scripts/lib/__pycache__/sample_lib.cpython-311.pyc": _COMPILED_BYTES},
+        True,
+        (),
+    ),
+    "a-compiled-file-under-a-tea-skill-folder": (
+        {".claude/skills/bmad-testarch-trace/scripts/sample_step.py": "print('sample')\n"},
+        {".claude/skills/bmad-testarch-trace/scripts/__pycache__/sample_step.cpython-311.pyc": _COMPILED_BYTES},
+        True,
+        (),
+    ),
+    "a-pycache-folder-at-the-top-of-a-skill-folder": (
+        {},
+        {".claude/skills/ucg-status/__pycache__/sample_status.cpython-311.pyc": _COMPILED_BYTES},
+        True,
+        (),
+    ),
+    "seeded-a-compiled-file-in-a-folder-not-named-pycache": (
+        {},
+        {".claude/skills/ultracode-goal/scripts/compiled/sample_script.cpython-311.pyc": _COMPILED_BYTES},
+        True,
+        (),
+    ),
+    "a-source-file-beside-a-pycache-folder-edited": (
+        {_COMPILED: _COMPILED_BYTES},
+        {".claude/skills/ultracode-goal/scripts/sample_script.py": "print('changed')\n"},
+        False,
+        (),
+    ),
+    "seeded-a-copy-that-leaves-out-every-folder-holding-a-pycache-folder": (
+        {_COMPILED: _COMPILED_BYTES},
+        {".claude/skills/ultracode-goal/scripts/sample_script.py": "print('changed')\n"},
+        False,
+        ((_LISTING_ANCHOR, 'names = [] if "__pycache__" in os.listdir(path) else sorted(os.listdir(path))'),),
+    ),
+    "a-file-in-a-folder-whose-name-only-holds-pycache": (
+        {},
+        {".claude/skills/ultracode-goal/scripts/sample-__pycache__-notes/notes.md": "# notes\n"},
+        False,
+        (),
+    ),
+    "seeded-a-copy-that-leaves-out-every-name-holding-pycache": (
+        {},
+        {".claude/skills/ultracode-goal/scripts/sample-__pycache__-notes/notes.md": "# notes\n"},
+        False,
+        ((_LISTING_ANCHOR, 'names = sorted(name for name in os.listdir(path) if "__pycache__" not in name)'),),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_COMPILED_FILES))
+def test_pycache_left_out(case, tmp_path):
+    present, edit, kept, replacements = _COMPILED_FILES[case]
+    pin = _copy(tmp_path, replacements) if replacements else _pin()
+    project = _project(tmp_path)
+    _edited(project, present)
+    before = pin.manifest(project, _SEGMENT)
+    _edited(project, edit)
+    after = pin.manifest(project, _SEGMENT)
+    _judged(case, _digest_problems(before, after, kept=kept))
+
+
+def _members(project: Path, manifest: dict) -> list[Path]:
+    """Every path the manifest reads: each input's own path, and each path below an input that it lists."""
+    members = []
+    for name, value in manifest["inputs"].items():
+        base = _plan_rows(project) if name == _PLAN_ROWS else project / name
+        members += [base if line[0] == "." else base / line[0] for line in value["entries"]]
+    return members
+
+
+def _interpreter_folders() -> set[str]:
+    """The prefix of the interpreter the manifest runs on, each form of it the interpreter gives, by its real path."""
+    return {os.path.realpath(folder) for folder in (sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix)}
+
+
+def _uv_folders(project: Path) -> dict[str, str]:
+    """uv's folders, as the real uv names them (its cache, its interpreters, its tools), the project's environment,
+    and the uv executable, each by its real path."""
+    uv = shutil.which("uv")
+    assert uv, "this case asks the real uv for its folders, which must be on PATH"
+    folders = {"executable": os.path.realpath(uv), "project-environment": os.path.realpath(project / ".venv")}
+    for name in ("cache", "python", "tool"):
+        done = subprocess.run([uv, name, "dir"], capture_output=True, text=True, timeout=60, cwd=project)
+        assert done.returncode == 0, done.stderr
+        folders[name] = os.path.realpath(done.stdout.strip())
+    return folders
+
+
+def _git_configuration_files(project: Path) -> set[str]:
+    """git's configuration files for the project: the repository's own and its worktree's, the account's (in the
+    home folder and in the configuration home) and the system's, each by its real path."""
+    common_dir = _records().find_common_dir(project)
+    home = Path.home()
+    configuration_home = Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config")
+    files = (
+        common_dir / "config",
+        common_dir / "config.worktree",
+        home / ".gitconfig",
+        configuration_home / "git" / "config",
+        Path("/etc/gitconfig"),
+    )
+    return {os.path.realpath(path) for path in files}
+
+
+def _under(path: str, folder: str) -> bool:
+    """Whether `path` is `folder` or lies below it."""
+    return (path.rstrip(os.sep) + os.sep).startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def _scope_problems(members: list[Path], interpreter: set[str], uv: set[str], git_files: set[str]) -> list[str]:
+    """Each member that lies under the interpreter's prefix or uv's folders, or is a git configuration file, by
+    the kind of what it is (the word before the colon)."""
+    problems = []
+    for member in members:
+        real = os.path.realpath(member)
+        if any(_under(real, folder) for folder in interpreter):
+            problems.append(f"interpreter: {member} lies under the interpreter's prefix")
+        if any(_under(real, folder) for folder in uv):
+            problems.append(f"uv: {member} lies under uv's folders")
+        if real in git_files:
+            problems.append(f"git configuration: {member} is a git configuration file")
+    return problems
+
+
+# Each case: the kind of member the check must report (none: the library itself, on a project holding an
+# environment uv made, beside its git configuration), and how the case makes one: a copy of the pin library that
+# hashes it, or a link to it in UCG's own skill folder.
+_SCOPE = {
+    "a-project-beside-an-interpreter-uv-and-its-git-configuration": (None, None),
+    "seeded-a-copy-that-hashes-a-module-of-the-interpreter": ("interpreter", "copy"),
+    "seeded-a-copy-that-hashes-a-file-of-uv-s-cache": ("uv", "copy"),
+    "seeded-a-copy-that-hashes-the-repository-s-git-configuration": ("git configuration", "copy"),
+    "seeded-a-skill-folder-linking-a-module-of-the-interpreter": ("interpreter", "link"),
+}
+
+
+@pytest.mark.parametrize("case", list(_SCOPE))
+def test_no_interpreter_uv_or_git_config(case, tmp_path):
+    kind, made_by = _SCOPE[case]
+    project = _project(tmp_path)
+    # The project's environment, as uv makes one: its configuration, and its interpreter linked to the real one.
+    _write(project / ".venv" / "pyvenv.cfg", f"home = {os.path.dirname(os.path.realpath(sys.executable))}\n")
+    (project / ".venv" / "bin").mkdir()
+    (project / ".venv" / "bin" / "python").symlink_to(os.path.realpath(sys.executable))
+    uv = _uv_folders(project)
+    git_files = _git_configuration_files(project)
+    member = {
+        None: None,
+        "interpreter": os.path.realpath(os.__file__),
+        "uv": os.path.join(uv["cache"], "CACHEDIR.TAG"),
+        "git configuration": str(_records().find_common_dir(project) / "config"),
+    }[kind]
+    pin = _pin()
+    if made_by == "copy":
+        pin = _copy(tmp_path, hashing=(member,))
+    elif made_by == "link":
+        (project / ".claude/skills/ultracode-goal/sample-link").symlink_to(member)
+    members = _members(project, pin.manifest(project, _SEGMENT))
+    problems = _scope_problems(members, _interpreter_folders(), set(uv.values()), git_files)
+    if case.startswith("seeded-"):
+        reported = any(problem.startswith(f"{kind}:") for problem in problems)
+        assert reported, f"the check reported no {kind} member: {problems}"
+    else:
+        assert problems == [], problems
+
+
+_IMPLEMENTATION_ARTIFACTS = "_bmad-output/implementation-artifacts"
+_BASELINE_MARKER = f"{_IMPLEMENTATION_ARTIFACTS}/.baseline-61-1-sample-story"
+_TESTS_RAN_MARKER = f"{_IMPLEMENTATION_ARTIFACTS}/.tests-ran-61-1-sample-story"
+_FIRST_SHA = "a" * 40
+_SECOND_SHA = "b" * 40
+# Each case: the markers the project holds before the edit, the edit, and the paths a copy of the pin library
+# hashes too (none: the library itself).
+_MARKERS = {
+    "a-baseline-marker-written": ({}, {_BASELINE_MARKER: f"{_FIRST_SHA}\n"}, ()),
+    "a-baseline-marker-rewritten": ({_BASELINE_MARKER: f"{_FIRST_SHA}\n"}, {_BASELINE_MARKER: f"{_SECOND_SHA}\n"}, ()),
+    "a-baseline-marker-removed": ({_BASELINE_MARKER: f"{_FIRST_SHA}\n"}, {_BASELINE_MARKER: None}, ()),
+    "a-tests-ran-marker-written": ({}, {_TESTS_RAN_MARKER: f"baseline={_FIRST_SHA}\nscope=full\n"}, ()),
+    "a-tests-ran-marker-rewritten": (
+        {_TESTS_RAN_MARKER: f"baseline={_FIRST_SHA}\nscope=full\n"},
+        {_TESTS_RAN_MARKER: f"baseline={_SECOND_SHA}\nscope=scoped\n"},
+        (),
+    ),
+    "a-tests-ran-marker-removed": (
+        {_TESTS_RAN_MARKER: f"baseline={_FIRST_SHA}\nscope=full\n"},
+        {_TESTS_RAN_MARKER: None},
+        (),
+    ),
+    "seeded-a-baseline-marker-rewritten-on-a-copy-that-hashes-the-implementation-artifacts-folder": (
+        {_BASELINE_MARKER: f"{_FIRST_SHA}\n"},
+        {_BASELINE_MARKER: f"{_SECOND_SHA}\n"},
+        (_IMPLEMENTATION_ARTIFACTS,),
+    ),
+    "seeded-a-tests-ran-marker-written-on-a-copy-that-hashes-the-implementation-artifacts-folder": (
+        {},
+        {_TESTS_RAN_MARKER: f"baseline={_FIRST_SHA}\nscope=full\n"},
+        (_IMPLEMENTATION_ARTIFACTS,),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_MARKERS))
+def test_per_story_inputs_outside(case, tmp_path):
+    present, edit, hashing = _MARKERS[case]
+    pin = _copy(tmp_path, hashing=hashing) if hashing else _pin()
+    project = _project(tmp_path)
+    rows = "development_status:\n  61-1-sample-story: in-progress\n"
+    _write(project / _IMPLEMENTATION_ARTIFACTS / "sprint-status.yaml", rows)
+    _edited(project, present)
+    before = pin.manifest(project, _SEGMENT)
+    _edited(project, edit)
+    after = pin.manifest(project, _SEGMENT)
+    _judged(case, _digest_problems(before, after, kept=True))
+
+
+_NOT_IN_THE_FILE = object()
+_HOOKS = {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": "sample-guard"}]}]}
+# One row per key of the local settings file but the allow list, by its path there: its value before the edit
+# and after it (absent: the key is not in the file).
+_KEPT_KEYS = {
+    "permissions.deny": (["Bash(sample-deny)"], ["Bash(sample-deny)", "Bash(sample-other-deny)"]),
+    "permissions.ask": (["Bash(sample-ask)"], ["Bash(sample-other-ask)"]),
+    "permissions.defaultMode": ("default", "acceptEdits"),
+    "permissions.additionalDirectories": (["../sample-shared"], ["../sample-shared", "../sample-other"]),
+    "permissions.disableBypassPermissionsMode": (_NOT_IN_THE_FILE, "disable"),
+    "permissions.blockReadsOutsideWorkingDirectories": (False, True),
+    "permissions.blockWritesOutsideWorkingDirectories": (False, True),
+    "permissions.denyInsteadOfPrompting": (False, True),
+    "permissions.sampleUndocumentedKey": ("sample", "changed"),
+    "hooks": (_HOOKS, {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "sample-guard"}]}]}),
+    "disableAllHooks": (_NOT_IN_THE_FILE, True),
+    "env": ({"SAMPLE_VARIABLE": "sample"}, {"SAMPLE_VARIABLE": "changed"}),
+    "model": ("sample-model", "sample-other-model"),
+    "fallbackModel": ("sample-model", "sample-other-model"),
+    "statusLine": (
+        {"type": "command", "command": "sample-status"},
+        {"type": "command", "command": "sample-other-status"},
+    ),
+    "apiKeyHelper": ("sample-key-helper", "sample-other-key-helper"),
+    "enabledPlugins": ({"sample-plugin@sample-marketplace": True}, {"sample-plugin@sample-marketplace": False}),
+    "extraKnownMarketplaces": (
+        {"sample-marketplace": {"source": {"source": "github", "repo": "sample-owner/sample-repository"}}},
+        {"sample-marketplace": {"source": {"source": "github", "repo": "sample-owner/sample-other-repository"}}},
+    ),
+    "enableAllProjectMcpServers": (False, True),
+    "enabledMcpjsonServers": (["sample-server"], ["sample-server", "sample-other-server"]),
+    "disabledMcpjsonServers": ([], ["sample-server"]),
+    "outputStyle": ("sample-style", "sample-other-style"),
+    "claudeMdExcludes": ([], ["docs/CLAUDE.md"]),
+    "autoMemoryEnabled": (True, False),
+    "autoMemoryDirectory": ("~/sample-memory", "~/sample-other-memory"),
+    "cleanupPeriodDays": (30, 7),
+    "includeCoAuthoredBy": (True, False),
+    "sandbox": ({"enabled": False}, {"enabled": True}),
+    "worktree": ({"sparsePaths": [".claude"]}, {"sparsePaths": [".claude", "docs"]}),
+    "sampleUndocumentedKey": ("sample", "changed"),
+}
+# Each case: the key it edits, the anchors a copy of the pin library replaces, and the paths that copy hashes too.
+_KEPT_KEY_COPIES = {
+    "seeded-permissions.deny-on-a-copy-that-leaves-out-every-sibling-of-the-allow-list": (
+        "permissions.deny",
+        ((_SIBLINGS_ANCHOR, "rest = {}"),),
+        (),
+    ),
+    "seeded-env-on-a-copy-that-keeps-the-permissions-object-alone": ("env", ((_TOP_LEVEL_ANCHOR, "kept = {}"),), ()),
+    "seeded-hooks-on-a-copy-that-also-hashes-the-whole-claude-folder": ("hooks", (), (".claude",)),
+}
+
+
+def _set(settings: dict, key: str, value) -> None:
+    """Set the key at its dotted path in the settings, or remove it where the value is absent."""
+    *parents, last = key.split(".")
+    holder = settings
+    for parent in parents:
+        holder = holder.setdefault(parent, {})
+    if value is _NOT_IN_THE_FILE:
+        holder.pop(last, None)
+    else:
+        holder[last] = value
+
+
+@pytest.mark.parametrize("case", [*_KEPT_KEYS, *_KEPT_KEY_COPIES])
+def test_only_permissions_allow_left_out(case, tmp_path):
+    key, replacements, hashing = _KEPT_KEY_COPIES.get(case, (case, (), ()))
+    first, second = _KEPT_KEYS[key]
+    pin = _copy(tmp_path, replacements, hashing) if replacements or hashing else _pin()
+    project = _project(tmp_path)
+    local = project / _LOCAL_SETTINGS
+    settings = json.loads(local.read_text(encoding="utf-8"))
+    _set(settings, key, first)
+    _write(local, json.dumps(settings, indent=2) + "\n")
+    before = pin.manifest(project, _SEGMENT)
+    _set(settings, key, second)
+    _write(local, json.dumps(settings, indent=2) + "\n")
+    after = pin.manifest(project, _SEGMENT)
+    _judged(case, _digest_problems(before, after, kept=False, through=_LOCAL_SETTINGS))
+
+
+# The non-UCG, non-TEA skill folder a case links in from outside the project, as `npm ci` links a reference skill.
+_LINKED_SKILL = ".claude/skills/sample-reference-skill"
+# Each case: the file it edits (a path below the project), its text before the edit (none: absent) and after it.
+_DEFINITIONS = {
+    "an-agent-definition-edited-under-claude-agents": (
+        ".claude/agents/sample-reviewer.md",
+        "---\nname: sample-reviewer\n---\n",
+        "---\nname: sample-reviewer\n---\nReview the sample.\n",
+    ),
+    "an-agent-definition-added-under-claude-agents": (
+        ".claude/agents/sample-planner.md",
+        None,
+        "---\nname: sample-planner\n---\n",
+    ),
+    "a-command-definition-edited-under-claude-commands": (
+        ".claude/commands/sample-command.md",
+        "Run the sample.\n",
+        "Run the sample twice.\n",
+    ),
+    "a-command-definition-added-under-claude-commands": (
+        ".claude/commands/sample-other-command.md",
+        None,
+        "Run another sample.\n",
+    ),
+    "a-file-edited-in-a-skill-folder-that-is-neither-ucg-s-nor-tea-s": (
+        ".claude/skills/bmad-sample-other/SKILL.md",
+        "# another skill\n",
+        "# another skill, edited\n",
+    ),
+    "a-skill-folder-added-that-is-neither-ucg-s-nor-tea-s": (
+        ".claude/skills/sample-project-skill/SKILL.md",
+        None,
+        "# sample\n",
+    ),
+    "a-skill-folder-whose-name-starts-with-a-ucg-skill-s-name": (
+        ".claude/skills/ultracode-goal-sample-notes/SKILL.md",
+        "# notes\n",
+        "# notes, edited\n",
+    ),
+    "a-linked-skill-folder-that-is-neither-ucg-s-nor-tea-s-edited-through-its-target": (
+        f"{_LINKED_SKILL}/SKILL.md",
+        "# reference\n",
+        "# reference, edited\n",
+    ),
+    "the-project-instruction-file": ("CLAUDE.md", "# Sample project\n", "# Sample project, edited\n"),
+    "the-project-instruction-file-under-claude": (".claude/CLAUDE.md", "# Sample\n", "# Sample, edited\n"),
+    "the-local-instruction-file": ("CLAUDE.local.md", "# Sample notes\n", "# Sample notes, edited\n"),
+    "a-rule-under-claude-rules": (".claude/rules/sample-rule.md", "Sample rule.\n", "Sample rule, edited.\n"),
+    "the-agents-instruction-file": ("AGENTS.md", "# Sample agents\n", "# Sample agents, edited\n"),
+    "the-instruction-file-of-a-subfolder": ("docs/CLAUDE.md", "# Sample docs\n", "# Sample docs, edited\n"),
+    "the-project-context-file-the-story-skills-read": (
+        "_bmad-output/project-context.md",
+        "# Sample rules\n",
+        "# Sample rules, edited\n",
+    ),
+}
+# Each case: the edit it makes, and the path a copy of the pin library hashes too.
+_DEFINITION_COPIES = {
+    "seeded-an-agent-definition-edited-on-a-copy-that-hashes-claude-agents": (
+        "an-agent-definition-edited-under-claude-agents",
+        ".claude/agents",
+    ),
+    "seeded-a-command-definition-edited-on-a-copy-that-hashes-claude-commands": (
+        "a-command-definition-edited-under-claude-commands",
+        ".claude/commands",
+    ),
+    "seeded-a-skill-folder-edited-on-a-copy-that-hashes-every-folder-under-claude-skills": (
+        "a-file-edited-in-a-skill-folder-that-is-neither-ucg-s-nor-tea-s",
+        ".claude/skills",
+    ),
+    "seeded-the-project-instruction-file-on-a-copy-that-hashes-it": ("the-project-instruction-file", "CLAUDE.md"),
+}
+
+
+@pytest.mark.parametrize("case", [*_DEFINITIONS, *_DEFINITION_COPIES])
+def test_project_definitions_outside(case, tmp_path):
+    edit, hashing = _DEFINITION_COPIES.get(case, (case, None))
+    relative, first, second = _DEFINITIONS[edit]
+    pin = _copy(tmp_path, hashing=(hashing,)) if hashing else _pin()
+    project = _project(tmp_path)
+    edited = project / relative
+    if relative.startswith(_LINKED_SKILL + "/"):
+        target = tmp_path / "sample-reference" / "sample-reference-skill"
+        target.mkdir(parents=True)
+        (project / _LINKED_SKILL).symlink_to(target, target_is_directory=True)
+        edited = target / "SKILL.md"
+    if first is not None:
+        _write(edited, first)
+    before = pin.manifest(project, _SEGMENT)
+    _write(edited, second)
+    after = pin.manifest(project, _SEGMENT)
+    _judged(case, _digest_problems(before, after, kept=True))
