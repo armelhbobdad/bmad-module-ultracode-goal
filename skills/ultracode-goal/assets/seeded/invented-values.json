@@ -19,6 +19,7 @@
     "/opt/sample-tools/bin/gh",
     "/opt/sample-tools/bin/git",
     "/opt/sample-tools/libexec/git-core",
+    "/opt/sample/.claude/skills/ultracode-goal",
     "/opt/sample/_bmad-output/implementation-artifacts",
     "/opt/sample/_bmad-output/test-artifacts",
     "/opt/sample/_bmad-output/test-artifacts/traces"
