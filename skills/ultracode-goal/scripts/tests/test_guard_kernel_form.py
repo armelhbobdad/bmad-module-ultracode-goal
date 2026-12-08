@@ -602,6 +602,9 @@ def test_hooks_script_twin(launch_repository, tmp_path):
     assert _hook_problems(list(_HOOK_FORMS), start, common, hooks, root / "scripts", fixture.repo, env) == []
 
     _take_out(hooks / _GUARD, "_hook_script_gate(command)")
+    # The guard's start form names the git common dir, which the rule on UCG's records refuses a command to name
+    # outside a read: taken out too, so what lets the run through is the gate on hook scripts alone.
+    _take_out(hooks / _GUARD, "_bash_records_gate(event)")
 
     problems = _hook_problems(list(_HOOK_FORMS), start, common, hooks, root / "scripts", fixture.repo, env)
     assert any(problem.startswith("the-guard-in-the-kernel-start-form") for problem in problems), problems
