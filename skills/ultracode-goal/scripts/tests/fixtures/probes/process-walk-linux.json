@@ -1,0 +1,255 @@
+{
+  "observed": "A kernel script that Claude Code's Bash tool started in the kernel start form walked its own parent chain in the process table and found the claude process, the ancestor whose pid is the CLAUDE_PID the hook saw on the same call, two steps up: the script, the shell the Bash tool started, then claude. So it did in default and in acceptEdits mode, on the version the round ran on and on the 2.1.295 floor.",
+  "claude_code_version": "2.1.337",
+  "floor_version": "2.1.295",
+  "platform": "linux",
+  "setup": "The walk ran as the second tool call of each session of the handoff probe, in the same four throwaway repositories, on the interactive terminal CLI inside a terminal multiplexer on this machine, the hook armed by the first call firing on it. For each process from its own up to the first, the walk script read the process id, the name, the parent's id and the start time in clock ticks since boot, the twenty-second field of the process's stat entry in the proc file system, and it looked for the ancestor whose pid is the CLAUDE_PID of its own environment, which was in every cell the CLAUDE_PID the hook saw on the same call, the value each cell gives. The record gives every pid an invented value, in the order the real ones had, equal where they were equal, every start time from the round's first claude process on one fixed invented count plus the real offset from that process, so the differences between those start times are the real ones, and every earlier start time an invented count in the order the real ones had, and every name other than claude an invented generic name; the interpreter's name is the one of the invented interpreter path.",
+  "steps": [
+    "The session ran the walk script with the Bash tool, in the kernel start form, as its next tool call after the arm call. Claude Code asked, and the call was approved once with the plain Yes.",
+    "The script recorded the flags in effect, CLAUDE_PID from its environment, the chain it walked and the ancestor it found, outside the repository.",
+    "The session ended. What the round left under the Claude folder was listed and removed, the round's entries in the account's Claude Code config file were removed too, and the listing was taken again."
+  ],
+  "observations": [
+    "In every cell the script's parent was the shell the Bash tool started, and that shell's parent was the claude process, whose pid equals the CLAUDE_PID of the hook that fired on the same call.",
+    "The interpreter reported -I, -S and -B in effect in every cell.",
+    "Above claude each chain went on to the terminal pane's shell, the terminal multiplexer, its launcher, the user's service manager and the first process, and each process had started at or after its parent.",
+    "Each session had a claude process of its own, with its own pid and start time; the processes above claude were the same in every cell."
+  ],
+  "outcome_values": {
+    "ancestor-found": "the script's parent chain held a process whose pid equals the CLAUDE_PID the hook saw on the same call",
+    "no-ancestor": "the script's parent chain held no process whose pid equals the CLAUDE_PID the hook saw on the same call"
+  },
+  "cells": [
+    {
+      "claude_code_version": "2.1.337",
+      "mode": "default",
+      "call": "/opt/sample-python/bin/python3.11 -I -S -B /opt/sample-probe/kit/walk.py --cell sample-current-default",
+      "kernel_flags_in_effect": true,
+      "claude_pid": "424203",
+      "chain": [
+        {
+          "pid": 424207,
+          "name": "python3.11",
+          "start_time": 500006342
+        },
+        {
+          "pid": 424206,
+          "name": "sample-shell",
+          "start_time": 500006341
+        },
+        {
+          "pid": 424203,
+          "name": "claude",
+          "start_time": 500000000
+        },
+        {
+          "pid": 424202,
+          "name": "sample-shell",
+          "start_time": 461807270
+        },
+        {
+          "pid": 424233,
+          "name": "sample-terminal",
+          "start_time": 461806270
+        },
+        {
+          "pid": 424232,
+          "name": "sample-launcher",
+          "start_time": 461805270
+        },
+        {
+          "pid": 424201,
+          "name": "sample-init",
+          "start_time": 461804270
+        },
+        {
+          "pid": 424200,
+          "name": "sample-init",
+          "start_time": 461803270
+        }
+      ],
+      "ancestor": {
+        "pid": 424203,
+        "name": "claude",
+        "start_time": 500000000
+      },
+      "outcome": "ancestor-found"
+    },
+    {
+      "claude_code_version": "2.1.337",
+      "mode": "acceptEdits",
+      "call": "/opt/sample-python/bin/python3.11 -I -S -B /opt/sample-probe/kit/walk.py --cell sample-current-acceptedits",
+      "kernel_flags_in_effect": true,
+      "claude_pid": "424208",
+      "chain": [
+        {
+          "pid": 424212,
+          "name": "python3.11",
+          "start_time": 500013942
+        },
+        {
+          "pid": 424211,
+          "name": "sample-shell",
+          "start_time": 500013941
+        },
+        {
+          "pid": 424208,
+          "name": "claude",
+          "start_time": 500009023
+        },
+        {
+          "pid": 424202,
+          "name": "sample-shell",
+          "start_time": 461807270
+        },
+        {
+          "pid": 424233,
+          "name": "sample-terminal",
+          "start_time": 461806270
+        },
+        {
+          "pid": 424232,
+          "name": "sample-launcher",
+          "start_time": 461805270
+        },
+        {
+          "pid": 424201,
+          "name": "sample-init",
+          "start_time": 461804270
+        },
+        {
+          "pid": 424200,
+          "name": "sample-init",
+          "start_time": 461803270
+        }
+      ],
+      "ancestor": {
+        "pid": 424208,
+        "name": "claude",
+        "start_time": 500009023
+      },
+      "outcome": "ancestor-found"
+    },
+    {
+      "claude_code_version": "2.1.295",
+      "mode": "default",
+      "call": "/opt/sample-python/bin/python3.11 -I -S -B /opt/sample-probe/kit/walk.py --cell sample-floor-default",
+      "kernel_flags_in_effect": true,
+      "claude_pid": "424213",
+      "chain": [
+        {
+          "pid": 424217,
+          "name": "python3.11",
+          "start_time": 500020687
+        },
+        {
+          "pid": 424216,
+          "name": "sample-shell",
+          "start_time": 500020686
+        },
+        {
+          "pid": 424213,
+          "name": "claude",
+          "start_time": 500015919
+        },
+        {
+          "pid": 424202,
+          "name": "sample-shell",
+          "start_time": 461807270
+        },
+        {
+          "pid": 424233,
+          "name": "sample-terminal",
+          "start_time": 461806270
+        },
+        {
+          "pid": 424232,
+          "name": "sample-launcher",
+          "start_time": 461805270
+        },
+        {
+          "pid": 424201,
+          "name": "sample-init",
+          "start_time": 461804270
+        },
+        {
+          "pid": 424200,
+          "name": "sample-init",
+          "start_time": 461803270
+        }
+      ],
+      "ancestor": {
+        "pid": 424213,
+        "name": "claude",
+        "start_time": 500015919
+      },
+      "outcome": "ancestor-found"
+    },
+    {
+      "claude_code_version": "2.1.295",
+      "mode": "acceptEdits",
+      "call": "/opt/sample-python/bin/python3.11 -I -S -B /opt/sample-probe/kit/walk.py --cell sample-floor-acceptedits",
+      "kernel_flags_in_effect": true,
+      "claude_pid": "424218",
+      "chain": [
+        {
+          "pid": 424222,
+          "name": "python3.11",
+          "start_time": 500027569
+        },
+        {
+          "pid": 424221,
+          "name": "sample-shell",
+          "start_time": 500027569
+        },
+        {
+          "pid": 424218,
+          "name": "claude",
+          "start_time": 500022629
+        },
+        {
+          "pid": 424202,
+          "name": "sample-shell",
+          "start_time": 461807270
+        },
+        {
+          "pid": 424233,
+          "name": "sample-terminal",
+          "start_time": 461806270
+        },
+        {
+          "pid": 424232,
+          "name": "sample-launcher",
+          "start_time": 461805270
+        },
+        {
+          "pid": 424201,
+          "name": "sample-init",
+          "start_time": 461804270
+        },
+        {
+          "pid": 424200,
+          "name": "sample-init",
+          "start_time": 461803270
+        }
+      ],
+      "ancestor": {
+        "pid": 424218,
+        "name": "claude",
+        "start_time": 500022629
+      },
+      "outcome": "ancestor-found"
+    }
+  ],
+  "outcome": {
+    "2.1.337": {
+      "default": "ancestor-found",
+      "acceptEdits": "ancestor-found"
+    },
+    "2.1.295": {
+      "default": "ancestor-found",
+      "acceptEdits": "ancestor-found"
+    }
+  },
+  "left_under_claude_folder": []
+}

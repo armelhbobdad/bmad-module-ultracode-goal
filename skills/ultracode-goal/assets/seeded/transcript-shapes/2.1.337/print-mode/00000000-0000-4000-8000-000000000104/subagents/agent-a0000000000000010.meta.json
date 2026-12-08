@@ -1,0 +1,14 @@
+{
+  "agentType": "sample-reader",
+  "isBuiltIn": false,
+  "launchedWithDefaults": true,
+  "description": "Sample task description 09",
+  "toolUseId": "toolu_01Sample0000000000001036",
+  "spawnDepth": 1,
+  "requestShape": "background",
+  "requestNonInteractive": true,
+  "model": "claude-haiku-5-5",
+  "modelNotNamed": true,
+  "pickedEffortModel": "claude-sonnet-5-5",
+  "finished": true
+}

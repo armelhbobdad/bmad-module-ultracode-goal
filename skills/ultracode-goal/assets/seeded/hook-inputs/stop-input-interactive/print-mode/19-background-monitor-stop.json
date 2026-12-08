@@ -1,0 +1,30 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000104",
+  "transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-stop-input-print-mode/00000000-0000-4000-8000-000000000104.jsonl",
+  "cwd": "/opt/sample-probe/stop-input-print-mode",
+  "prompt_id": "00000000-0000-4000-8001-000000000050",
+  "permission_mode": "acceptEdits",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "Sample reply 06 while a background job runs.",
+  "background_tasks": [
+    {
+      "id": "bsample05",
+      "type": "shell",
+      "status": "running",
+      "description": "Sample task description 10",
+      "command": "sleep 6; echo sample-bg-done"
+    },
+    {
+      "id": "bsample06",
+      "type": "monitor",
+      "status": "running",
+      "description": "Sample task description 11",
+      "command": "until grep -q sample-bg-done tasks/bsample05.output; do sleep 0.5; done; echo sample-bg-done"
+    }
+  ],
+  "session_crons": []
+}

@@ -1,0 +1,8 @@
+{
+  "agentType": "sample-reader",
+  "description": "Sample task description 22",
+  "toolUseId": "toolu_01Sample0000000000001058",
+  "spawnDepth": 1,
+  "requestShape": "foreground",
+  "requestNonInteractive": true
+}

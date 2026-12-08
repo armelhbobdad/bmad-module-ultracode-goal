@@ -1,0 +1,25 @@
+{
+  "claude_code_version": "2.1.337",
+  "hook_environment": {
+    "CLAUDE_PID": "424208",
+    "CLAUDE_CODE_SESSION_ID": "00000000-0000-4000-8000-000000000002"
+  },
+  "hook_input": {
+    "session_id": "00000000-0000-4000-8000-000000000002",
+    "transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-handoff-current-acceptedits/00000000-0000-4000-8000-000000000002.jsonl",
+    "cwd": "/opt/sample-probe/handoff-current-acceptedits",
+    "scratchpad_dir": "/opt/sample-tmp/claude-sample/s/000000000002/scratchpad",
+    "prompt_id": "00000000-0000-4000-8000-000000000012",
+    "permission_mode": "acceptEdits",
+    "effort": {
+      "level": "xhigh"
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "/opt/sample-python/bin/python3.11 -I -S -B /opt/sample-probe/kit/walk.py --cell sample-current-acceptedits",
+      "description": "Run the sample walk script for the sample-current-acceptedits cell"
+    },
+    "tool_use_id": "toolu_01Sample0000000000000002"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "claude_code_version": "2.1.337",
+  "hook_environment": {
+    "CLAUDE_PID": "424203",
+    "CLAUDE_CODE_SESSION_ID": "00000000-0000-4000-8000-000000000001"
+  },
+  "hook_input": {
+    "session_id": "00000000-0000-4000-8000-000000000001",
+    "transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-handoff-current-default/00000000-0000-4000-8000-000000000001.jsonl",
+    "cwd": "/opt/sample-probe/handoff-current-default",
+    "scratchpad_dir": "/opt/sample-tmp/claude-sample/s/000000000001/scratchpad",
+    "prompt_id": "00000000-0000-4000-8000-000000000011",
+    "permission_mode": "default",
+    "effort": {
+      "level": "xhigh"
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "/opt/sample-python/bin/python3.11 -I -S -B /opt/sample-probe/kit/walk.py --cell sample-current-default",
+      "description": "Run the sample walk script for the sample-current-default cell"
+    },
+    "tool_use_id": "toolu_01Sample0000000000000001"
+  }
+}

@@ -1,0 +1,23 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000120",
+  "transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-stop-input-floor-version/00000000-0000-4000-8000-000000000120.jsonl",
+  "cwd": "/opt/sample-probe/stop-input-floor-version",
+  "prompt_id": "00000000-0000-4000-8001-000000000073",
+  "permission_mode": "acceptEdits",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "Stop",
+  "stop_hook_active": false,
+  "last_assistant_message": "STARTED",
+  "background_tasks": [
+    {
+      "id": "a0000000000000015",
+      "type": "subagent",
+      "status": "running",
+      "description": "Sample task description 09",
+      "agent_type": "sample-reader"
+    }
+  ],
+  "session_crons": []
+}
