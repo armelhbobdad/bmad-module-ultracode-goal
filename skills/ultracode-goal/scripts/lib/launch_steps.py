@@ -570,6 +570,18 @@ def armed_settings(settings: dict, start_path: str, common_dir, skill_root: str 
     return {**settings, "hooks": hooks, "permissions": permissions}
 
 
+# The keys of a segment-record entry that arms UCG's hooks (a launch's first entry, a pin break's, a re-arm's): the
+# real path of the checkout whose local settings file it armed, and the skill root its hook commands name.
+ARMED_CHECKOUT_KEY = "armed_checkout"
+SKILL_ROOT_KEY = "skill_root"
+
+
+def armed_fields(project_root, skill_root: str = SKILL_ROOT) -> dict:
+    """What a segment-record entry records of an arming of the checkout at `project_root` from the skill copy at
+    `skill_root`: the checkout whose local settings file it armed, and the skill root its hook commands name."""
+    return {ARMED_CHECKOUT_KEY: os.path.realpath(project_root), SKILL_ROOT_KEY: skill_root}
+
+
 def arm(project_root, common_dir, start_path: str, settings: dict | None = None) -> dict:
     """Launch step 4: arm UCG's hooks in the kernel start form and the allow rule of `start_path` in the local settings
     file of the checkout at `project_root`, starting from `settings` as `read_settings` read it (read now when None);

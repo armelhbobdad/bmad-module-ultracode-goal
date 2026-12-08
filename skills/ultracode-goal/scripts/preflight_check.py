@@ -2754,9 +2754,13 @@ def _pending(common_dir: Path) -> list[tuple[dict, str]]:
     return pending
 
 
-def _segment_fields(found: dict, workflow_values: dict | None) -> list[dict]:
-    """The segment-record entries of step 3's result and of the `--workflow-values` option."""
-    entries = [{"entry": "interpreter", **found["interpreter"]}, {"entry": "tool-paths", **found["tool_paths"]}]
+def _segment_fields(project_root: Path, found: dict, workflow_values: dict | None) -> list[dict]:
+    """The segment-record entries of step 3's result, the first naming the checkout step 4 armed and the skill root
+    its hook commands name, and of the `--workflow-values` option."""
+    entries = [
+        {"entry": "interpreter", **found["interpreter"], **launch_steps.armed_fields(project_root)},
+        {"entry": "tool-paths", **found["tool_paths"]},
+    ]
     if workflow_values is not None:
         entries.append({"entry": "workflow-values", "workflow_values": workflow_values})
     return entries
@@ -2807,7 +2811,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
     launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
     segment = new_segment_id(previous)
-    launch_steps.write_segment_record(common_dir, segment, _segment_fields(found, options.workflow_values))
+    launch_steps.write_segment_record(common_dir, segment, _segment_fields(project_root, found, options.workflow_values))
     rows = _plan_rows(project_root, options.impl_artifacts, options.epic)
     _write_plan_rows(common_dir, segment, pin_common.LAUNCH_PLAN_ROWS, "launch", options.epic, rows)
     manifest = pin_common.manifest(project_root, segment)
@@ -2901,6 +2905,7 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
         "pin_digest": manifest["digest"],
         **found["interpreter"],
         **found["tool_paths"],
+        **launch_steps.armed_fields(project_root),
         launch_steps.LISTING_DIGEST_KEY: listing_digest,
         launch_steps.CONSUMED_KEY: consumed,
         pin_common.CARRIED_KEY: [pin_common.entry_hash(ruling)],

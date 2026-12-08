@@ -35,13 +35,27 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   naming the other copy's command as the operator types it, and writes
   nothing; with the copy that armed them gone, the other copy re-arms on
   its own hook scripts and writes no pin, naming both copies.
+- `test_both_copies_choose_the_same_root`: armed from the `.claude/skills/`
+  copy, which goes away, the `_bmad/ucg/` copy re-arms on itself; once the
+  first copy is back, its `rearm.py` names the second copy's command, which
+  the armed hooks name, and the second copy's re-arms: neither sends the
+  operator back to the other.
+- `test_record_names_the_copy_where_the_hooks_name_none`: with UCG's hook
+  entries removed by hand and another key of the local settings file
+  changed, the `_bmad/ucg/` copy's `rearm.py` reads the copy the segment
+  record names and refuses, naming the `.claude/skills/` copy's command, and
+  writes nothing.
 - `test_refusal_on_a_broken_pin_pair`: where the pin library reads the pin
   as broken (pin copy 2 edited, pin copy 1 no JSON or holding no manifest,
   the pin-history copies disagreeing), it refuses before the word, the word
   typed, says what differs and names the broken-state ruling as the way
   out, and writes nothing.
-- `test_refusal_in_a_linked_worktree`: typed in a linked worktree inside the
-  checkout, it refuses, naming the main checkout, and writes nothing.
+- `test_checkout_the_records_name`: typed in a linked worktree nested in
+  the checkout a launch armed (the gate's), or in the main checkout where a
+  launch armed a linked worktree, it refuses, naming the checkout the
+  current segment's record names as armed, and writes nothing; typed in a
+  linked worktree a launch armed itself, it re-arms that worktree's local
+  settings file and writes none in the main checkout.
 - `test_probe_that_never_ends`: with the probe's timeout lowered and a
   recorded start path whose stand-in interpreter sleeps past it, the probe
   is stopped and read as one that does not pass: it shows that, and the word
@@ -82,8 +96,9 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   the junit property `uv_version`.
 - `test_refusal_where_it_cannot_read`: typed in a folder in no repository,
   with a state root's base that is no absolute path, or on a pinned repository
-  whose local settings file is no JSON, `rearm.py` refuses with exit 1 and its
-  own words, no traceback.
+  whose local settings file is no JSON or holds a guard item whose command is
+  a JSON list, `rearm.py` refuses with exit 1 and its own words, in one line
+  for the list, no traceback.
 - `test_prints_differences_and_answers`: before it writes, `rearm.py` prints
   the pin check's differences, each input with its pinned hash and its hash
   now (the local settings file noted where it differs only in UCG's hook
@@ -119,7 +134,9 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   kernel start form, start and pass their own check on the next tool call,
   and the allow rule is rewritten for the new start path.
 - `test_no_pin_where_the_pin_or_segment_cannot_be_read`: with no segment's
-  folder left, it re-arms and writes no pin, naming why.
+  folder left, and with both pin copies holding the same pin record with no
+  manifest (a pair the pin library reads as agreeing, whose inputs none can
+  compare), it re-arms and writes no pin, naming why.
 - `test_refusal_where_a_pinned_input_cannot_be_read`: where an input the pin
   hashes cannot be read, it refuses before it shows the word, naming the file.
 
@@ -756,7 +773,10 @@ def test_no_config_ignores_python_version(case, launch_repository, tmp_path, rec
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["a-folder-in-no-repository", "a-state-root-base-that-is-no-absolute-path", "a-settings-file-that-is-no-json"])
+@pytest.mark.parametrize(
+    "case",
+    ["a-folder-in-no-repository", "a-state-root-base-that-is-no-absolute-path", "a-settings-file-that-is-no-json", "a-guard-command-that-is-a-list"],
+)
 def test_refusal_where_it_cannot_read(case, launch_repository, tmp_path):
     fixture = launch_repository
     env = _without_run_values(fixture.env)
@@ -768,10 +788,17 @@ def test_refusal_where_it_cannot_read(case, launch_repository, tmp_path):
     elif case == "a-state-root-base-that-is-no-absolute-path":
         env["ULTRACODE_STATE_ROOT"] = "sample-state-root"
         expect = "ULTRACODE_STATE_ROOT is 'sample-state-root', not an absolute path"
-    else:
+    elif case == "a-settings-file-that-is-no-json":
         _pin(fixture, env=env)
         _settings_file(fixture).write_text("{", encoding="utf-8")
         expect = f"UCG cannot arm its hooks in {_settings_file(fixture)}: it is no JSON"
+    else:
+        _pin(fixture, env=env)
+        settings = _read(_settings_file(fixture))
+        settings["hooks"]["PreToolUse"].append({"matcher": "Bash", "hooks": [{"type": "command", "command": ["sample-runner", _GUARD]}]})
+        _write(_settings_file(fixture), settings)
+        expect = f"a PreToolUse hook item in {_settings_file(fixture)} names {_GUARD} in a command that is no string but a JSON list"
+    before = _snapshot(fixture) if case == "a-guard-command-that-is-a-list" else None
 
     done = _rearm(fixture, env=env, cwd=cwd)
 
@@ -779,9 +806,11 @@ def test_refusal_where_it_cannot_read(case, launch_repository, tmp_path):
     assert "Traceback" not in done.stderr, done.stderr
     said = _words(done.stderr)
     assert f"UltraCode-Goal: rearm.py refuses: {expect}" in said, said
-    if case == "a-settings-file-that-is-no-json":
+    if case in ("a-settings-file-that-is-no-json", "a-guard-command-that-is-a-list"):
         # The way out names this command, never preflight.
         assert "type rearm.py again" in said and "preflight" not in said, said
+    if before is not None:
+        assert len(done.stderr.strip().splitlines()) == 1 and _snapshot(fixture) == before, done.stderr
 
 
 # ---------------------------------------------------------------------------
@@ -1428,15 +1457,24 @@ def test_rearm_writes_kernel_form(case, launch_repository, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["no-segment-folder-left"])
+@pytest.mark.parametrize("case", ["no-segment-folder-left", "both-pin-copies-holding-no-manifest"])
 def test_no_pin_where_the_pin_or_segment_cannot_be_read(case, launch_repository, tmp_path):
     fixture = launch_repository
     env = _without_run_values(fixture.env)
     start, common = _pin(fixture, env=env)
     env, found = _with_found(fixture, tmp_path, env)
     root = _state_root(fixture)
+    if case == "both-pin-copies-holding-no-manifest":
+        # The same bytes in both copies, a pin record with no manifest: the pair agrees, and no input can be compared.
+        os.unlink(start)
+        pin = _read(_pin_file(fixture))
+        del pin["manifest"]
+        data = json.dumps(pin, indent=2, sort_keys=True) + "\n"
+        for path in (_pin_file(fixture), root / "pin" / "pin.json"):
+            path.write_text(data, encoding="utf-8")
+    else:
+        shutil.rmtree(root / "segments")
     old_pins = _pins(fixture)
-    shutil.rmtree(root / "segments")
 
     done = _rearm(fixture, env=env, answer=_TYPED)
 
@@ -1445,6 +1483,10 @@ def test_no_pin_where_the_pin_or_segment_cannot_be_read(case, launch_repository,
     assert _pins(fixture, root) == old_pins, "rearm.py wrote a pin or a pin-history entry"
     closing = _closing(done.stderr)
     assert "wrote no new pin" in closing, closing
+    if case == "both-pin-copies-holding-no-manifest":
+        assert "\n  none compared: pin copy 1 cannot be read or holds no manifest\n" in done.stderr, done.stderr
+        assert f"pin copy 1, {_pin_file(fixture)}, cannot be read or holds no manifest" in _words(closing), closing
+        return
     # No segment's folder to append to: none is made, and it says so before and after it writes.
     assert not os.path.lexists(root / "segments"), sorted(os.listdir(root / "segments"))
     assert "\n  no segment-record entry, since no segment's folder is left under the state root;\n" in done.stderr, done.stderr
@@ -1504,6 +1546,64 @@ def _two_copies(fixture) -> tuple[Path, Path]:
     return first, second
 
 
+def _copy_problems(done: subprocess.CompletedProcess, root: Path, where: str) -> list[str]:
+    """What a refusal that sends the operator to the skill copy at `root`, which `where` names, does other than that."""
+    said = _words(done.stderr)
+    problems = []
+    if done.returncode != 1 or done.stdout or "Traceback" in done.stderr:
+        problems.append(f"no refusal: exit {done.returncode}: {said[-600:]!r}")
+    if f"{where} the skill copy at {root}, not this one" not in said:
+        problems.append(f"the refusal names neither {where!r} nor the copy at {root}: {said[-600:]!r}")
+    if f"The way out: type `uv run --no-config {shlex.quote(str(root))}/scripts/rearm.py` in a terminal outside the session." not in said:
+        problems.append(f"the refusal names no command of the copy at {root}: {said[-600:]!r}")
+    return problems
+
+
+def test_both_copies_choose_the_same_root(launch_repository, tmp_path):
+    """Armed from the `.claude/skills/` copy, which then goes away: the `_bmad/ucg/` copy re-arms on itself, with no
+    pin. Once the first copy is back, both choose the root the armed hooks name: the first copy's rearm.py sends the
+    operator to the second, whose rearm.py re-arms; neither sends the operator back."""
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    first, second = _two_copies(fixture)
+    start, common = _pin(fixture, script=first / "scripts" / "preflight_check.py", env=dict(env, PYTHONDONTWRITEBYTECODE="1"))
+    shutil.rmtree(first)
+    done = _rearm(fixture, script=second / "scripts" / "rearm.py", env=env, answer=_TYPED)
+    assert done.returncode == 0, done.stderr
+    assert _ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD) == [_kernel_form(start, _GUARD, common, second / "scripts")]
+    _copy_of_scripts(first)
+    env, found = _with_found(fixture, tmp_path, env)
+    os.unlink(start)
+
+    refused = _rearm(fixture, script=first / "scripts" / "rearm.py", env=env, answer=_TYPED)
+    rearmed = _rearm(fixture, script=second / "scripts" / "rearm.py", env=env, answer=_TYPED)
+
+    assert _copy_problems(refused, second, f"UCG's hook commands armed in {_settings_file(fixture)} name") == []
+    assert rearmed.returncode == 0 and "Traceback" not in rearmed.stderr, rearmed.stderr
+    assert _ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD) == [_kernel_form(str(found), _GUARD, common, second / "scripts")]
+
+
+def test_record_names_the_copy_where_the_hooks_name_none(launch_repository, tmp_path):
+    """Armed from the `.claude/skills/` copy, UCG's hook entries then removed by hand and another key of the local
+    settings file changed: no copy is named by the hooks, and none by a whole-file hash either. The `_bmad/ucg/`
+    copy's rearm.py reads the copy from the segment record and refuses, naming the first copy's command."""
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    first, second = _two_copies(fixture)
+    _pin(fixture, script=first / "scripts" / "preflight_check.py", env=dict(env, PYTHONDONTWRITEBYTECODE="1"))
+    settings = _read(_settings_file(fixture))
+    settings["hooks"] = {event: [group for group in groups if not any(_GUARD in str(item.get("command")) or _STOP_HOOK in str(item.get("command")) for item in group["hooks"])] for event, groups in settings["hooks"].items()}
+    settings["enabledMcpjsonServers"] = ["sample-server"]
+    _write(_settings_file(fixture), settings)
+    before = _snapshot(fixture)
+
+    done = _rearm(fixture, script=second / "scripts" / "rearm.py", env=env, answer=_TYPED)
+
+    segment = max(name for name in os.listdir(_state_root(fixture) / "segments") if _SEGMENT_FOLDER.fullmatch(name))
+    assert _copy_problems(done, first, f"the record of the segment {segment}, which the last arming wrote, names") == []
+    assert _snapshot(fixture) == before, "rearm.py wrote from the other copy"
+
+
 @pytest.mark.parametrize("case", ["two-installed-copies-with-sound-hooks", "the-copy-that-armed-them-gone"])
 def test_other_skill_copy(case, launch_repository, tmp_path):
     fixture = launch_repository
@@ -1544,23 +1644,49 @@ def test_other_skill_copy(case, launch_repository, tmp_path):
     assert "other than in UCG's hook commands" not in said, said
 
 
-def test_refusal_in_a_linked_worktree(launch_repository, tmp_path):
+_CHECKOUTS = [
+    "a-worktree-nested-in-the-armed-checkout",
+    "the-main-checkout-where-a-launch-armed-a-linked-worktree",
+    "a-linked-worktree-a-launch-armed",
+]
+
+
+@pytest.mark.parametrize("case", _CHECKOUTS)
+def test_checkout_the_records_name(case, launch_repository, tmp_path):
     fixture = launch_repository
     env = _without_run_values(fixture.env)
-    start, _common = _pin(fixture, env=env)
-    env, _found = _with_found(fixture, tmp_path, env)
+    if case == "a-worktree-nested-in-the-armed-checkout":
+        # The gate's worktree, inside the checkout a launch armed.
+        start, common = _pin(fixture, env=env)
+        worktree = fixture.repo / "_bmad-output" / "implementation-artifacts" / ".gate-worktree-61-1"
+        _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
+        typed_in, armed = worktree, fixture.repo
+    else:
+        worktree = tmp_path / "sample-linked-worktree"
+        _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
+        done = fixture.run(env=env, project_root=worktree)
+        assert done.returncode == 0, done.stderr
+        start, common = json.loads(done.stdout)["launch"]["interpreter"]["start_path"], os.path.realpath(fixture.repo / ".git")
+        typed_in = fixture.repo if case.startswith("the-main-checkout") else worktree
+        armed = worktree
+    env, found = _with_found(fixture, tmp_path, env)
     os.unlink(start)
-    worktree = fixture.repo / "_bmad-output" / "implementation-artifacts" / ".gate-worktree-61-1"
-    _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
     before = _snapshot(fixture)
+    worktree_settings = worktree / _SETTINGS
+    worktree_before = worktree_settings.read_bytes() if worktree_settings.exists() else None
 
-    done = _rearm(fixture, env=env, cwd=worktree, answer=_TYPED)
+    done = _rearm(fixture, env=env, cwd=typed_in, answer=_TYPED)
 
-    assert _snapshot(fixture) == before, "rearm.py wrote from a linked worktree"
     said = _words(done.stderr)
+    if case == "a-linked-worktree-a-launch-armed":
+        # It re-arms the worktree's own local settings file, and writes none in the main checkout.
+        assert done.returncode == 0 and "Traceback" not in done.stderr, done.stderr
+        assert _ucg_commands(_read(worktree_settings), "PreToolUse", _GUARD) == [_kernel_form(str(found), _GUARD, common)]
+        assert not (fixture.repo / _SETTINGS).exists(), "rearm.py wrote a local settings file in the main checkout"
+        return
     assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr)
-    assert f"it was typed in a linked worktree, {os.path.realpath(worktree)}," in said, said
-    assert f"the main checkout, {os.path.realpath(fixture.repo)}," in said, said
+    assert _snapshot(fixture) == before and (worktree_settings.read_bytes() if worktree_settings.exists() else None) == worktree_before
+    assert f"it was typed in {os.path.realpath(typed_in)}, and UCG's hooks run from the local settings file of {os.path.realpath(armed)}, the checkout a segment launch armed" in said, said
 
 
 # Loads rearm.py with the probe's timeout lowered, then runs it as typed.

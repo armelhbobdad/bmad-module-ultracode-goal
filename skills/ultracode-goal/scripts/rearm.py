@@ -8,8 +8,9 @@ terminal, outside the session:
 
     uv run --no-config <skill-root>/scripts/rearm.py
 
-from the top of the checkout a segment launch armed, or from any folder below
-it that lies in no linked worktree. `--no-config` keeps a `.python-version` or a `uv.toml` of the project from
+from the top of the checkout a segment launch armed (the main checkout, or a
+linked worktree a launch ran in), or from any folder below it that lies in
+no other checkout. `--no-config` keeps a `.python-version` or a `uv.toml` of the project from
 choosing the interpreter uv starts it on. It takes no argument.
 
 It runs where UCG's armed hooks cannot start or refuse their own start: the
@@ -34,19 +35,29 @@ from sound hooks by three readings:
 When all three hold, the hooks are sound: it refuses with exit 1 and writes
 nothing.
 
-An install holds two copies of the skill, under `.claude/skills/` and under
-`_bmad/ucg/`. Where UCG's armed hook commands name another copy's hook
-scripts by their absolute path, or the hook commands the pin holds do (the
-copy whose commands, armed on the recorded start path, leave the local
-settings file hashing as pinned), and that copy holds its own `rearm.py`, it
-refuses before the word and names that copy's command as the operator types
-it, since a re-arm from this copy would point the hooks at scripts the
-session's kernel calls do not name. Where that copy is gone, it re-arms on
-this one and writes no pin, naming both copies.
+Each entry of a segment record that arms the hooks (a launch's first entry,
+a pin break's, a re-arm's) records the real path of the checkout whose local
+settings file it armed (``armed_checkout``) and the skill root its hook
+commands name (``skill_root``). An install holds two copies of the skill,
+under `.claude/skills/` and under `_bmad/ucg/`. The skill root a re-arm
+names is, in this order: the first copy UCG's armed hook commands name by an
+absolute path whose hook scripts are there; else the copy the current
+segment's record names, where its hook scripts are there; else this copy.
+Where that root is another copy that holds its own `rearm.py`, it refuses
+before the word and names that copy's command as the operator types it,
+since a re-arm from this copy would point the hooks at scripts the session's
+kernel calls do not name; both copies choose alike, so neither sends the
+operator to the other. Otherwise it re-arms on this copy, and where the
+records name another copy for the hook commands the pin holds (one gone
+since), it writes no pin, naming both copies. A hook item of UCG's hooks
+whose command is no string is refused, naming the file.
 
-Typed in a linked worktree, which shares the repository's common dir but not
-the local settings file UCG's hooks run from, it refuses and names the main
-checkout. On a pin the pin library reads as broken (``opt_in_state``), the
+Typed in a checkout other than the one the current segment's record names
+as armed (a linked worktree nested in the armed checkout, such as the gate's,
+or the main checkout where a launch armed a linked worktree), which shares
+the repository's common dir but not the local settings file UCG's hooks run
+from, it refuses and names the armed checkout; where the record names none,
+it refuses in a linked worktree and names the main checkout. On a pin the pin library reads as broken (``opt_in_state``), the
 two pin copies differing among them, it refuses, says what differs and names
 the way out, a broken-state ruling in the step log, which the next segment
 launch consumes. On a repository with no pin witness, which no 9.0.0 launch has
@@ -103,8 +114,9 @@ from, before the word or after it.
 
 A refusal is one line on stderr, `UltraCode-Goal: rearm.py refuses: <reason>`,
 with exit 1 and nothing on stdout: the hooks are sound, the repository holds no
-pin witness, it was typed in a linked worktree, the hooks or the pin name
-another skill copy that holds its own rearm.py, the pin reads as broken, an
+pin witness, it was typed in a checkout other than the armed one, a hook item
+of UCG's hooks holds a command that is no string, the hooks or the record
+name another skill copy that holds its own rearm.py, the pin reads as broken, an
 input the pin hashes cannot be read, its standard input is not a terminal or
 it runs inside a Claude Code session, the word was not typed,
 no candidate is inside the range, the local settings file cannot be
@@ -242,12 +254,6 @@ def _broken_pin(common_dir) -> str:
     )
 
 
-# The copies an install lays out under the top of the checkout, and the name of the one in the personal skills folder:
-# where the pinned hook commands may name a copy the armed ones no longer name.
-_INSTALL_COPIES = ((".claude", "skills", "ultracode-goal"), ("_bmad", "ucg", "ultracode-goal"))
-_SKILL = "ultracode-goal"
-
-
 def _same_root(first: str, second: str) -> bool:
     return os.path.realpath(first) == os.path.realpath(second)
 
@@ -263,7 +269,8 @@ def _unique(roots) -> list[str]:
 
 def _armed_roots(settings: dict) -> list[str]:
     """The skill root each of UCG's hook commands in `settings` names by an absolute path to its hook script
-    (`<root>/scripts/hooks/<hook>`), in file order, each once. A relative path, 8.0.0's form, names none."""
+    (`<root>/scripts/hooks/<hook>`), in file order, the guard's first, each once. A relative path, 8.0.0's form, names
+    none."""
     roots: list[str] = []
     for event, hook in (("PreToolUse", launch_steps.GUARD_HOOK), ("Stop", launch_steps.STOP_HOOK)):
         tail = "/scripts/hooks/" + hook
@@ -276,15 +283,53 @@ def _armed_roots(settings: dict) -> list[str]:
     return _unique(roots)
 
 
-def _pinned_root(pin: dict | None, settings: dict, recorded: str | None, common_dir, candidates: list[str]) -> str | None:
-    """The first of `candidates` whose hook scripts, armed on the recorded start path, leave the local settings file
-    hashing as the pin holds it: the skill root the pinned hook commands name. None where no candidate does."""
-    pinned = None if pin is None else pin["manifest"].get(pin_common.LOCAL_SETTINGS)
-    for root in candidates if pinned is not None else ():
-        armed = launch_steps.armed_settings(settings, recorded or "", common_dir, skill_root=root)
-        if pin_common.local_settings_hash(json.dumps(armed).encode()) == pinned:
-            return root
-    return None
+def _has_hook_scripts(root: str) -> bool:
+    """Whether the skill copy at `root` holds both hook scripts."""
+    return all(os.path.isfile(os.path.join(root, "scripts", "hooks", hook)) for hook in (launch_steps.GUARD_HOOK, launch_steps.STOP_HOOK))
+
+
+def _record_entries(common_dir, segment: str | None) -> list[dict]:
+    """The entries of the record of the segment `segment`; none where there is no segment or it cannot be read."""
+    if segment is None:
+        return []
+    path = ucg_records.record_path("segment-record", common_dir, segment_id=segment, name=pin_common.SEGMENT_RECORD)
+    try:
+        return record_io.read_lines(path, schema=pin_common.SEGMENT_SCHEMA)
+    except (OSError, record_io.RecordError):
+        return []
+
+
+def _latest(entries: list[dict], key: str) -> str | None:
+    """The text the latest of `entries` that holds one holds under `key`; None where none does."""
+    return next((entry[key] for entry in reversed(entries) if isinstance(entry.get(key), str)), None)
+
+
+def _pinned_root(common_dir, pin: dict | None) -> str | None:
+    """The skill root the hook commands the pin holds name, as the records name it: in the record of the segment pin
+    copy 1 names, the latest skill root recorded at or before the entry that carries the pin's digest (the entry that
+    armed the hooks the pin hashed). None where no record names one."""
+    if pin is None or not isinstance(pin.get("segment"), str) or not pin.get("pin_digest"):
+        return None
+    root = pinned = None
+    for entry in _record_entries(common_dir, pin["segment"]):
+        if isinstance(entry.get(launch_steps.SKILL_ROOT_KEY), str):
+            root = entry[launch_steps.SKILL_ROOT_KEY]
+        if entry.get(pin_common.PIN_DIGEST_KEY) == pin["pin_digest"]:
+            pinned = root
+    return pinned
+
+
+def _chosen_root(settings: dict, settings_file: str, entries: list[dict], segment: str | None) -> tuple[str, str | None]:
+    """The skill root a re-arm names, and what names it: the first copy UCG's armed hook commands name whose hook
+    scripts are there; else the copy the current segment's record names, where its hook scripts are there; else this
+    copy, named by nothing. Both copies of an install choose alike, so neither sends the operator to the other."""
+    for root in _armed_roots(settings):
+        if _has_hook_scripts(root):
+            return root, f"UCG's hook commands armed in {settings_file} name"
+    recorded = _latest(entries, launch_steps.SKILL_ROOT_KEY)
+    if recorded is not None and _has_hook_scripts(recorded):
+        return recorded, f"the record of the segment {segment}, which the last arming wrote, names"
+    return launch_steps.SKILL_ROOT, None
 
 
 # This script's own file name, the one each copy's scripts folder holds.
@@ -296,14 +341,36 @@ def _rearm_command(root: str) -> str:
     return f"uv run --no-config {shlex.quote(root)}/scripts/{_NAME}"
 
 
-def _other_copy(elsewhere: list[tuple[str, str]], this_root: str) -> str:
-    named = "; and ".join(f"{where} name the skill copy at {root}" for root, where in elsewhere)
-    commands = " or ".join(f"`{_rearm_command(root)}`" for root, _where in elsewhere)
+def _other_copy(root: str, where: str, this_root: str) -> str:
     return (
-        f"{named}, not this one at {this_root}, and that copy holds its own rearm.py: re-armed from this copy, the "
-        "hooks would name scripts other than the ones the session's kernel calls name. It re-arms nothing and writes "
-        f"nothing. The way out: type {commands} in a terminal outside the session."
+        f"{where} the skill copy at {root}, not this one at {this_root}, and that copy holds its own rearm.py: "
+        "re-armed from this copy, the hooks would name scripts other than the ones the session's kernel calls name. "
+        f"It re-arms nothing and writes nothing. The way out: type `{_rearm_command(root)}` in a terminal outside the "
+        "session."
     )
+
+
+def _other_checkout(top: str, armed: str) -> str:
+    return (
+        f"it was typed in {top}, and UCG's hooks run from the local settings file of {armed}, the checkout a segment "
+        "launch armed, as the current segment's record names it. It re-arms nothing and writes nothing. The way out: "
+        "type rearm.py again from the top of that checkout, or from a folder below it that lies in no other checkout."
+    )
+
+
+def _not_a_string(settings: dict, settings_file: str) -> str | None:
+    """The refusal for a hook item of UCG's hooks whose command is no string, which Claude Code cannot run; None
+    where there is none."""
+    for event, hook in (("PreToolUse", launch_steps.GUARD_HOOK), ("Stop", launch_steps.STOP_HOOK)):
+        for command in _commands(settings, event, hook):
+            if not isinstance(command, str):
+                return (
+                    f"a {event} hook item in {settings_file} names {hook} in a command that is no string but a JSON "
+                    f"{type(command).__name__}, which Claude Code cannot run and a re-arm cannot read. It re-arms "
+                    "nothing and writes nothing. The way out: mend that item by hand, or remove it, outside the "
+                    "session, then type rearm.py again."
+                )
+    return None
 
 
 def _no_witness(settings_file: str) -> str:
@@ -423,39 +490,35 @@ def rearm(here: str) -> int:
     errors `main` turns into a refusal."""
     common_dir = ucg_records.find_common_dir(here)
     top = launch_steps.top_level(here)
-    # A linked worktree shares the common dir, but not the local settings file UCG's hooks run from.
-    if _git_dir(top) != os.path.realpath(common_dir):
-        return _refuse(_linked_worktree(top, common_dir))
     settings_file = os.path.join(top, pin_common.LOCAL_SETTINGS)
     if not pin_common.has_pin(common_dir):
         return _refuse(_no_witness(settings_file))
+    segment = pin_common.current_segment(common_dir)
+    entries = _record_entries(common_dir, segment)
+    # The checkout whose local settings file the last arming wrote, as the current segment's record names it: the main
+    # checkout or a linked worktree a launch ran in. Where the record names none, the main checkout: a linked worktree
+    # shares the common dir, but not the local settings file UCG's hooks run from.
+    armed_checkout = _latest(entries, launch_steps.ARMED_CHECKOUT_KEY)
+    if armed_checkout is None:
+        if _git_dir(top) != os.path.realpath(common_dir):
+            return _refuse(_linked_worktree(top, common_dir))
+    elif os.path.realpath(top) != os.path.realpath(armed_checkout):
+        return _refuse(_other_checkout(top, armed_checkout))
     settings = launch_steps.read_settings(top)
+    not_a_string = _not_a_string(settings, settings_file)
+    if not_a_string is not None:
+        return _refuse(not_a_string)
     recorded = start_check.recorded_start_path(common_dir)
     pin = pin_common.read_pin(common_dir)
-    # The skill copy the armed hooks name, and the one the pinned hook commands name, where either is not this copy.
+    # The skill copy a re-arm names, from the armed hook commands, else the record: where it is another copy that holds
+    # its own rearm.py, that copy's command is the one to type.
     this_root = launch_steps.SKILL_ROOT
-    armed_roots = _armed_roots(settings)
-    personal = pin_common.personal_skills_folder()
-    candidates = _unique(
-        [
-            this_root,
-            *armed_roots,
-            *(os.path.join(top, *copy) for copy in _INSTALL_COPIES),
-            *([os.path.join(personal, _SKILL)] if personal is not None else []),
-        ]
-    )
-    pinned_root = _pinned_root(pin, settings, recorded, common_dir, candidates)
+    chosen, where = _chosen_root(settings, settings_file, entries, segment)
+    if where is not None and not _same_root(chosen, this_root) and os.path.isfile(os.path.join(chosen, "scripts", _NAME)):
+        return _refuse(_other_copy(chosen, where, this_root))
+    # The copy the pinned hook commands name, as the records name it, where it is not this one.
+    pinned_root = _pinned_root(common_dir, pin)
     pinned_elsewhere = pinned_root if pinned_root is not None and not _same_root(pinned_root, this_root) else None
-    named = [(root, f"UCG's hook commands armed in {settings_file}") for root in armed_roots]
-    if pinned_elsewhere is not None and not any(_same_root(pinned_elsewhere, root) for root in armed_roots):
-        named.append((pinned_elsewhere, "the hook commands the pin holds"))
-    elsewhere = [
-        (root, where)
-        for root, where in named
-        if not _same_root(root, this_root) and os.path.isfile(os.path.join(root, "scripts", _NAME))
-    ]
-    if elsewhere:
-        return _refuse(_other_copy(elsewhere, this_root))
     expected = launch_steps.hook_command(recorded or "", launch_steps.GUARD_HOOK, common_dir)
     expected_stop = launch_steps.hook_command(recorded or "", launch_steps.STOP_HOOK, common_dir)
     started = _probe(expected, top, settings_file)
@@ -465,7 +528,6 @@ def rearm(here: str) -> int:
         return _refuse(_sound(settings_file, recorded))
     if pin_common.opt_in_state(common_dir).state == pin_common.BROKEN:
         return _refuse(_broken_pin(common_dir))
-    segment = pin_common.current_segment(common_dir)
     pin_file = ucg_records.record_path("pin-copy-1", common_dir)
     # With no segment there is no plan-row record: its path names none, and it is absent.
     differences = None if pin is None else pin_common.differences(pin["manifest"], pin_common.manifest(top, str(segment)))
@@ -520,7 +582,7 @@ def rearm(here: str) -> int:
     found = launch_steps.interpreter_and_tool_paths(top, common_dir, {"start_path": recorded} if started.returncode == 0 else None)
     written = launch_steps.arm(top, common_dir, found["interpreter"]["start_path"], settings)
     now = record_io.utc_time()
-    entry = {"entry": _ENTRY, "written_at": now, **found["interpreter"], **found["tool_paths"]}
+    entry = {"entry": _ENTRY, "written_at": now, **found["interpreter"], **found["tool_paths"], **launch_steps.armed_fields(top)}
     ruling = new = None
     if no_pin is None:
         new = pin_common.manifest(top, segment)
