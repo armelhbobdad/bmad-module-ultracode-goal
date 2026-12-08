@@ -16,7 +16,8 @@ records it writes beside the pin.
 - A preflight inside the segment, a later session's launch or a story start,
   leaves both pin copies as they were. Its seeded case shows the check
   reporting a pin copy rewritten.
-- The launch runs only on a report whose blockers are none or only
+- The launch runs only on a report whose blockers are none (a clean tree on
+  a branch no list protects) or only
   `git_branch` and `git_clean`, and there only when no pin witness exists or
   the step log holds a boundary declaration, a pin-break ruling or a
   broken-state ruling no launch has consumed. Where none is due, a report
@@ -26,6 +27,10 @@ records it writes beside the pin.
   key. A step log that cannot be read holds no entry, and a launch cut off
   before its segment record leaves no witness. Its seeded case shows the check
   reporting a write.
+- Preflight's `--rollup` and `--assert-armed` modes return before the
+  launch: on a repository no launch has pinned they print no `launch` key
+  and write no pin copy, pin history or segment folder, and the roll-up no
+  state root.
 - The hash of each pin-history entry the launch appends is in its carrier,
   the segment record, before the entry is appended. A broken-state launch
   keeps each old pin-history copy under a dated name and starts both afresh.
@@ -51,27 +56,34 @@ records it writes beside the pin.
   Epic branch and of every protected branch (the list `--workflow-values`
   carries, else `--protected-branch`), and prints every step-log entry
   since the last pin under its key, storing that listing in the segment's
-  folder and its digest in the segment record.
+  folder and its digest in the segment record; a pin break, which re-pins
+  under the current segment, appends its listing, from where that segment's
+  last one ended, to the same file, and its own entry carries that digest.
 - A first launch from a headless session writes what an attended one writes.
 - A new segment's id follows the current one's, a second later when the clock
-  has not moved past it.
+  has not moved past it, the clock reading that segment's own second
+  included.
 - The UCG version comes from a package.json only when that file is UCG's.
 - A launch after one that recorded `gh` as absent looks for it on PATH again
   and records the path it finds. Its seeded case, a copy of the scripts whose
   step 3 keeps a `gh` recorded as absent and does not look on PATH, is
   reported.
 - After a fresh install, and after an update over an earlier release's
-  install, each made by UCG's installer run in process with node, the default
-  preflight's launch leaves the pin's opt-in record empty. Its seeded case, an
-  opt-in entry added to both pin-history copies, is reported.
+  install, each made by UCG's installer run in process with node, the
+  installed copy's default preflight launches, arms its own hooks and leaves
+  the pin's opt-in record empty. Its seeded case, an opt-in entry added to
+  both pin-history copies, is reported.
 - Across a segment of a first launch and three story starts
-  (`--assert-armed`), no command writes an opt-in entry in either pin-history
-  copy. Its seeded case, a copy of `preflight_check.py` whose story start
-  writes one, is reported in each copy.
-- A preflight inside the segment, a later session's launch or a story start,
-  on a local settings file edited after the launch so that arming it again
-  would change its bytes, leaves `.claude/settings.json` and
-  `.claude/settings.local.json` byte for byte as they were. Its seeded cases,
+  (`--assert-armed`) on the Epic branch, each story start exits 0, armed, and
+  no command writes an opt-in entry in either pin-history copy. Its seeded
+  case, a copy of `preflight_check.py` whose story start writes one, is
+  reported in each copy.
+- A preflight inside the segment on the Epic branch, a later session's launch
+  (headless, and attended: no `CLAUDE_CODE_ENTRYPOINT`, a terminal on stdin)
+  or a story start, on a local settings file edited after the launch so that
+  arming it again would change its bytes, leaves `.claude/settings.json` and
+  `.claude/settings.local.json` byte for byte as they were; the story start
+  exits 1, for the Stop hook the edit took out alone. Its seeded cases,
   a copy of `preflight_check.py` that runs the launch's arming step at a
   preflight inside the segment and one that writes the project settings file
   again with another layout, are each reported, naming the file rewritten.
@@ -177,6 +189,15 @@ def _declare(fixture, kind: str, **fields) -> dict:
     entry = {"schema": 1, "entry": kind, "written_at": record_io.utc_time(), **fields}
     record_io.append(log, entry)
     return entry
+
+
+# The Epic branch preflight's story start asserts for the fixture's Epic, under the shipped prefix.
+_EPIC_BRANCH = "ultracode/epic-61"
+
+
+def _on_the_epic_branch(fixture) -> None:
+    """The fixture repository moved to its Epic branch, which no list protects, so a story start's branch check holds."""
+    _git_helper().git(fixture.repo, "checkout", "-q", "-b", _EPIC_BRANCH)
 
 
 def _launched(fixture, **run) -> dict:
@@ -354,6 +375,10 @@ def _arrange(case: str, fixture) -> list[str] | None:
     if case == "first-preflight-holding-only-branch-and-clean":
         (fixture.repo / "sample-notes.txt").write_text("an untracked sample file\n", encoding="utf-8")
         return None
+    if case == "first-preflight-with-no-blocker":
+        # On a branch no list protects, with a clean tree: nothing for the launch to run beside.
+        _git_helper().git(fixture.repo, "checkout", "-q", "-b", "sample-epic-61")
+        return None
     if case == "first-preflight-with-framework-present-and-branch":
         (fixture.repo / "pytest.ini").unlink()
         return ["framework_present"]
@@ -423,6 +448,7 @@ _NO_LAUNCH_BLOCKERS = {"witness-with-nothing-unconsumed-holding-tea-skills-and-b
 
 _TRIGGER_CASES = [
     "first-preflight-holding-only-branch-and-clean",
+    "first-preflight-with-no-blocker",
     "witness-with-nothing-unconsumed",
     "witness-with-nothing-unconsumed-and-a-stray-name-in-the-segments-folder",
     "witness-with-nothing-unconsumed-holding-tea-skills-and-branch",
@@ -475,6 +501,8 @@ def test_launch_trigger_rule(case, repository, tmp_path):
     assert set(blockers) - _LAUNCH_BLOCKERS == _NO_LAUNCH_BLOCKERS.get(case, set()), blockers
     if case == "first-preflight-holding-only-branch-and-clean":
         assert set(blockers) == _LAUNCH_BLOCKERS
+    if case == "first-preflight-with-no-blocker":
+        assert blockers == [] and report["green"] is True, blockers
     if case in _NO_LAUNCH:
         assert "launch" not in report
         assert _changed(before, _tree(*folders)) == [], "a preflight with nothing to consume wrote something"
@@ -488,6 +516,24 @@ def test_launch_trigger_rule(case, repository, tmp_path):
     for kind, inode in pins_after.items():
         assert inode is not None and inode != pins_before[kind], f"the launch wrote no {kind}"
     assert lines_after > lines_before, "the launch wrote no segment-record entry"
+
+
+@pytest.mark.parametrize("mode", ["--rollup", "--assert-armed"])
+def test_report_modes_launch_nothing(mode, repository):
+    """Preflight's two report modes return before the launch: on a repository no launch has pinned, where the
+    default mode would launch, they print no `launch` key and write no pin copy, no pin history and no segment
+    folder, and the roll-up makes no state root. The resume's manifest may write under the state root, so no more
+    is asked of it."""
+    fixture = repository
+    done = fixture.run(args=(mode,))
+    assert done.returncode in (0, 1), f"exit {done.returncode}\n{done.stdout}{done.stderr}"
+    printed = json.loads(done.stdout)
+    assert "launch" not in printed, printed
+    for kind in ("pin-copy-1", "pin-copy-2", "pin-history-copy", "pin-history"):
+        assert not _path(fixture, kind).exists(), f"{mode} wrote {kind}"
+    assert not (_state_root(fixture) / "segments").exists(), f"{mode} wrote a segment folder"
+    if mode == "--rollup":
+        assert not _state_root(fixture).exists(), "the roll-up made a state root"
 
 
 # ---------------------------------------------------------------------------
@@ -837,7 +883,9 @@ def test_segment_open_entry(case, repository):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("log", ["entries-since-the-last-pin", "step-log-shorter-than-the-last-listing"])
+@pytest.mark.parametrize(
+    "log", ["entries-since-the-last-pin", "step-log-shorter-than-the-last-listing", "pin-break-in-the-current-segment"]
+)
 def test_prints_step_log_listing(log, repository):
     fixture = repository
     record_io = _lib().record_io
@@ -851,6 +899,24 @@ def test_prints_step_log_listing(log, repository):
         # A log started again, now shorter than the last listing: every entry it holds is listed.
         _path(fixture, "step-log").unlink()
         later = [_declare(fixture, "boundary-declaration", segment=first["segment"])]
+    elif log == "pin-break-in-the-current-segment":
+        # A pin break re-pins under the current segment: its listing follows that segment's last one in its file.
+        _change_pinned_input(fixture)
+        later = [
+            _declare(fixture, "decision", story=_STORY, answer="hold"),
+            _declare(fixture, "pin-break-ruling", segment=first["segment"], story=_STORY),
+        ]
+        second = _report(fixture.run())["launch"]
+        assert second["reason"] == "pin-break" and second["segment"] == first["segment"], second
+        assert second["step_log_listing"]["entries"] == later
+        stored = _path(fixture, "segment-record", segment_id=first["segment"], name="step-log-listing")
+        lines = record_io.read_lines(stored, schema=1)
+        assert len(lines) == 2, lines
+        assert (lines[0]["from"], lines[0]["to"], lines[0]["entries"]) == (0, 2, before_first)
+        assert (lines[1]["from"], lines[1]["to"], lines[1]["entries"]) == (2, 4, later)
+        carrier = [entry for entry in _segment_record(fixture, first["segment"]) if entry["entry"] == "pin-break"]
+        assert len(carrier) == 1 and carrier[0]["step_log_listing_digest"] == _entry_hash(lines[1])
+        return
     else:
         later = [
             _declare(fixture, "decision", story=_STORY, answer="hold"),
@@ -901,7 +967,7 @@ def test_first_launch_headless(session, repository):
 # ---------------------------------------------------------------------------
 
 
-def test_new_segment_follows_the_current_one():
+def test_new_segment_follows_the_current_one(monkeypatch):
     if str(_SCRIPTS) not in sys.path:
         sys.path.insert(0, str(_SCRIPTS))
     import preflight_check
@@ -909,6 +975,12 @@ def test_new_segment_follows_the_current_one():
     # A current segment the clock has not reached: the new one is a second later.
     assert preflight_check.new_segment_id("seg-20991231T235959Z") == "seg-21000101T000000Z"
     from lib import ids
+
+    # A clock that reads the current segment's own second: the new one is a second later too.
+    previous, real = "seg-20260101T000000Z", ids.segment_id
+    with monkeypatch.context() as clock:
+        clock.setattr(preflight_check.ids, "segment_id", lambda moment=None: previous if moment is None else real(moment))
+        assert preflight_check.new_segment_id(previous) == "seg-20260101T000001Z"
 
     # One the clock has passed, or none: the new one is now.
     for previous in ("seg-20260101T000000Z", None):
@@ -1113,10 +1185,14 @@ def test_opt_in_empty_after_install_update_preflight(install, repository):
     if install == "update-over-an-earlier-release-install":
         _write_earlier_install(fixture.repo)
     _install(fixture, _INSTALLS[install])
-    assert (fixture.repo / _UCG_FOLDER / "ultracode-goal" / "scripts" / "preflight_check.py").is_file(), "no UCG copy installed"
+    installed = fixture.repo / _UCG_FOLDER / "ultracode-goal" / "scripts" / "preflight_check.py"
+    assert installed.is_file(), "no UCG copy installed"
     assert (fixture.repo / ".claude" / "skills" / "ultracode-goal" / "SKILL.md").is_file(), "no UCG skill installed"
 
-    _launched(fixture)
+    # The installed copy launches, as an operator's first session starts it, and arms its own hooks.
+    _launched(fixture, script=installed)
+    armed = (fixture.repo / ".claude" / "settings.local.json").read_text(encoding="utf-8")
+    assert str(installed.parent / "hooks" / "guard_pretooluse.py") in armed, "the hooks armed are not the installed copy's"
 
     _assert_pinned(fixture)
     if install.startswith("seeded"):
@@ -1168,14 +1244,15 @@ def test_no_command_writes_opt_in(segment, repository, tmp_path):
         run["script"] = _seeded_copy(
             tmp_path, "preflight_check.py", _WRITES_OPT_IN_AT_STORY_START, wraps=("build_assert_armed",), before=_MAIN_GUARD
         )
+    _on_the_epic_branch(fixture)
     _launched(fixture)
     _assert_pinned(fixture)
     written = [f"after the first launch, {entry}" for entry in _opt_in_entries_written(fixture)]
 
     for story in _STORY_STARTS:
         done = fixture.run(args=("--assert-armed", "--story", story), **run)
-        assert done.returncode in (0, 1), done.stderr
-        assert "armed" in json.loads(done.stdout), done.stdout
+        # On the Epic branch of an armed repository every story start holds.
+        assert (done.returncode, json.loads(done.stdout)["armed"]) == (0, True), (done.stdout, done.stderr)
         written += [f"after the story start of {story}, {entry}" for entry in _opt_in_entries_written(fixture)]
 
     if segment.startswith("seeded"):
@@ -1238,10 +1315,24 @@ def _rewritten_settings(before: dict, after: dict) -> list[str]:
     return [name for name in _SETTINGS_FILES if before[name] != after[name]]
 
 
-@pytest.mark.parametrize("preflight", ["later-session-launch", "story-start", *_SEEDED_SETTINGS_WRITERS])
+def _attended_run(fixture, **run) -> subprocess.CompletedProcess:
+    """A preflight started as an attended session starts it: no CLAUDE_CODE_ENTRYPOINT, a terminal on stdin."""
+    env = {name: value for name, value in fixture.env.items() if name != "CLAUDE_CODE_ENTRYPOINT"}
+    leader, follower = os.openpty()
+    try:
+        return fixture.run(env=env, stdin=follower, **run)
+    finally:
+        os.close(leader)
+        os.close(follower)
+
+
+@pytest.mark.parametrize(
+    "preflight", ["later-session-launch", "later-attended-session-launch", "story-start", *_SEEDED_SETTINGS_WRITERS]
+)
 def test_no_settings_rewrite_inside_segment(preflight, repository, tmp_path):
     fixture = repository
     (fixture.repo / ".claude" / "settings.json").write_text('{\n  "env": {"SAMPLE_KEY": "sample-value"}\n}\n', encoding="utf-8")
+    _on_the_epic_branch(fixture)
     _launched(fixture)
     # Inside the segment the local settings file is edited: UCG's Stop hook entry removed, the rest written with
     # another indentation and key order. Arming it again would change its bytes.
@@ -1256,8 +1347,17 @@ def test_no_settings_rewrite_inside_segment(preflight, repository, tmp_path):
 
     if preflight == "story-start":
         done = fixture.run(args=("--assert-armed", "--story", _STORY))
-        assert done.returncode in (0, 1), done.stderr
-        assert "launch" not in json.loads(done.stdout)
+        manifest = json.loads(done.stdout)
+        # On the Epic branch the story start exits 1 for the Stop hook taken out above alone: the hooks check, and the
+        # hook values the kernel form no longer stands in for.
+        checks = manifest["checks"]
+        failing = sorted(name for name, check in checks.items() if isinstance(check, dict) and check.get("ok") is False)
+        assert (done.returncode, manifest["armed"], failing) == (1, False, ["hook_env", "hooks"]), done.stdout
+        assert (checks["hooks"]["guard_present"], checks["hooks"]["budget_present"]) == (True, False), checks["hooks"]
+        assert manifest["reasons"][0] == "Stop budget hook (budget_stop.py) not armed", manifest["reasons"]
+        assert "launch" not in manifest
+    elif preflight == "later-attended-session-launch":
+        assert "launch" not in _report(_attended_run(fixture))
     else:
         run = {}
         if preflight.startswith("seeded"):
