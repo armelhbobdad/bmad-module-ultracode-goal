@@ -32,7 +32,9 @@ and for what the first launch does with its choice.
   the step made that is not empty at the refusal stays, with what it holds.
   `rearm.py`, on a repository a launch pinned whose recorded start path is
   gone, is held to the same three cases, its Twin re-arming the hooks on the
-  interpreter below the range.
+  interpreter below the range; that Twin runs from a whole skill copy, the
+  hooks re-pointed at it, since `rearm.py` refuses to run from a copy other
+  than the one UCG's armed hooks name.
 - The launch prints the chosen start path, its real path and whether the
   account can write each.
 
@@ -540,12 +542,25 @@ def _tree(fixture) -> dict[str, tuple]:
     return entries
 
 
+def _hooks_pointed_at(fixture, root: Path) -> None:
+    """UCG's hook commands in the fixture's local settings file re-pointed from this skill root's hook scripts to
+    those of the skill copy at `root`, as a launch from that copy would have armed them."""
+    settings = fixture.repo / ".claude" / "settings.local.json"
+    text = settings.read_text(encoding="utf-8")
+    ours = str(_SCRIPTS / "hooks") + "/"
+    assert ours in text, "the launch armed no hook from this skill root"
+    settings.write_text(text.replace(ours, str(root / "scripts" / "hooks") + "/"), encoding="utf-8")
+
+
 def _assert_rearm_refuses_and_writes_nothing(fixture, tmp_path: Path, script: Path) -> None:
     """`script`, a rearm.py, on a repository a launch pinned whose recorded start path is gone, its search answering
     only an interpreter below the range for system interpreters and one above it for uv's default preference, or
     with no uv on PATH, refuses with exit 1 and writes nothing: the work tree, the common dir's own folder for UCG's
-    copies and the state root's base stay as they were."""
+    copies and the state root's base stay as they were. A `script` of another skill copy has the hooks the launch
+    armed re-pointed at that copy first."""
     _pinned_with_start_path_gone(fixture)
+    if script.parent != _SCRIPTS:
+        _hooks_pointed_at(fixture, script.parent.parent)
     below = _stand_in_python(tmp_path / "older-python" / "python3.10", _BELOW)
     above = _stand_in_python(tmp_path / "newer-python" / "python3.16", _ABOVE)
     log = tmp_path / "uv-calls.log"
@@ -570,6 +585,19 @@ def test_no_candidate_refuses(caller, launch_repository, tmp_path):
     _assert_refuses_and_writes_nothing(launch_repository, tmp_path, _CALLERS[caller])
 
 
+def _skill_copy(root: Path, mutations: tuple[tuple[str, str], ...], script: Path) -> Path:
+    """A whole copy of the skill's scripts, under `root/scripts`, with each anchor of lib/launch_steps.py replaced;
+    the copy's `script`."""
+    shutil.copytree(_SCRIPTS, root / "scripts", ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    chooser = root / "scripts" / "lib" / "launch_steps.py"
+    source = chooser.read_text(encoding="utf-8")
+    for anchor, replacement in mutations:
+        assert source.count(anchor) == 1, f"{anchor!r} is not one place of lib/launch_steps.py"
+        source = source.replace(anchor, replacement)
+    chooser.write_text(source, encoding="utf-8")
+    return root / "scripts" / script.name
+
+
 def _chooser_copy(root: Path, mutations: tuple[tuple[str, str], ...], script: Path = _PREFLIGHT) -> Path:
     """A copy of `script` (preflight_check.py unless said) and of lib/ with each anchor of lib/launch_steps.py
     replaced; the copy's `script`."""
@@ -588,9 +616,10 @@ def _chooser_copy(root: Path, mutations: tuple[tuple[str, str], ...], script: Pa
 @pytest.mark.parametrize("caller", list(_CALLERS))
 def test_no_candidate_refusal_twin(caller, launch_repository, tmp_path):
     fixture = launch_repository
-    copy = _chooser_copy(tmp_path / "copy", _RANGE_TEST_REMOVED, _CALLERS[caller])
     if caller == "rearm":
         # The refusal's own assertion fails on the copy, which re-armed the hooks on the interpreter below the range.
+        # rearm.py runs only from the skill copy the armed hooks name, so the copy is a whole one, the hooks its own.
+        copy = _skill_copy(tmp_path / "copy", _RANGE_TEST_REMOVED, _CALLERS[caller])
         with pytest.raises(AssertionError, match="did not refuse"):
             _assert_rearm_refuses_and_writes_nothing(fixture, tmp_path / "refusal", copy)
         settings = json.loads((fixture.repo / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
@@ -603,6 +632,7 @@ def test_no_candidate_refusal_twin(caller, launch_repository, tmp_path):
         assert [shlex.split(command)[0] for command in guard] == [str(tmp_path / "refusal" / "older-python" / "python3.10")]
         return
     assert _CALLERS[caller] == _PREFLIGHT
+    copy = _chooser_copy(tmp_path / "copy", _RANGE_TEST_REMOVED, _CALLERS[caller])
 
     # The refusal's own assertion fails on the copy.
     with pytest.raises(AssertionError, match="did not refuse"):
