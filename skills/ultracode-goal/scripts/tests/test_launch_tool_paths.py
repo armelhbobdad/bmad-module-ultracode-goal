@@ -12,7 +12,9 @@ where its step runs at all.
   a relative one, and a name there that is a folder or a file the account
   cannot start, so a `git` or a `gh` planted that way is never recorded.
 - With no `gh` on PATH, the launch records `gh` as absent and goes on; with no
-  `git`, it records `git` and its `--exec-path` folder as absent.
+  `git`, preflight's own git checks report a blocker the launch waits on, and
+  the step, run on its own, records `git` and its `--exec-path` folder as
+  absent.
 - The step runs at a first launch only: on a repository that holds a pin
   witness, and on a project root inside no repository, no launch step runs,
   no key of its own stands in the report and no state root is made. Its
@@ -114,11 +116,16 @@ def test_gh_absent_continues(launch_repository):
     assert "checks" in json.loads(done.stdout)
 
 
-def test_git_absent_recorded_absent(launch_repository):
+def test_git_absent_recorded_absent(launch_repository, monkeypatch):
     fixture = launch_repository
     (fixture.bin / "git").unlink()
+    monkeypatch.setenv("PATH", fixture.env["PATH"])
+    monkeypatch.chdir(fixture.home)
+    if str(_SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS))
+    from lib import launch_steps
 
-    paths = _launch(fixture.run())["tool_paths"]
+    paths = launch_steps.tool_paths()
 
     assert paths["git"] is None and paths["git_real_path"] is None and paths["git_exec_path"] is None
 

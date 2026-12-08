@@ -5,10 +5,12 @@ This is the load-bearing gate. After this stage the run goes **unattended**: a s
 ## 1. Run the mechanical check
 
 ```
-uv run {skill-root}/scripts/preflight_check.py --project-root {project-root} --epic <id> --tea-config {workflow.tea_config_path} --impl-artifacts {workflow.implementation_artifacts} --profile <production|light> --protected-branch <name> [--protected-branch <name> …]
+uv run {skill-root}/scripts/preflight_check.py --project-root {project-root} --epic <id> --tea-config {workflow.tea_config_path} --impl-artifacts {workflow.implementation_artifacts} --profile <production|light> --protected-branch <name> [--protected-branch <name> …] --workflow-values '<the resolved [workflow] values, one JSON object>'
 ```
 
 Qualify the script path with `{skill-root}` (per SKILL.md Conventions a bare `scripts/…` resolves from the skill root, but the conductor runs from the project working directory) so it resolves regardless of cwd. Emit one `--protected-branch <name>` per entry in `{workflow.protected_branches}` (the flag is `action='append'`); without it the check falls back to its hardcoded `main, master` and silently no-ops a `protected_branches` override. The mechanical gate would then fail to flag being on a custom protected branch.
+
+Pass `--workflow-values` on this call and on every re-run of it in step 2: one JSON object, quoted as one shell word, of the resolved `[workflow]` values a hook reads (`protected_branches`, `implementation_artifacts`, `max_turns_per_story`, `epic_branch_prefix`), the trace output folder (`trace_output_dir`), and `test_artifacts`, TEA's test-artifacts root resolved as step 5 resolves `ULTRACODE_TEST_ARTIFACTS`. Any of these calls may launch the segment: once its report holds no blocker but `git_branch` and `git_clean`, the script pins the repository at its first launch and records these values in the segment record, so a call that leaves the option out records none of them.
 
 Pass the profile Stage 1 confirmed: `--profile light` on a `--light` run, `--profile production` otherwise. It picks the TEA skills the check requires (the `tea_skills` blocker in step 2). Left out, it defaults to production, which requires five skills a `--light` run never calls.
 
@@ -17,11 +19,14 @@ Pass the profile Stage 1 confirmed: `--profile light` on a `--light` run, `--pro
 ```
 {green: bool, budget: int,
  blockers: [{id, kind, severity, detail, remediable: bool}],
+ launch: {segment, reason, pin_digest, interpreter, tool_paths, step_log_listing, ...} | {waits_on: [id]},
  checks: {cc_version, goal_ok, workflows_ok, automemory_ok, hook_onfailure_ok,
           git_branch, git_clean, git_unborn, framework_present, framework_kind, test_artifacts_dirs,
           sprint_status_present, project_context_count, tea_flags, tea_skills, story_skills,
           impl_artifacts_tracked}}
 ```
+
+`launch` stands in the report only when a segment launch is due: the repository holds no pin yet, or its step log holds a boundary declaration, a pin-break ruling or a broken-state ruling no launch has consumed. While a blocker other than `git_branch` and `git_clean` stands, the launch writes nothing and `waits_on` names those blockers; clear them and re-run, and the call that clears the last one launches. A launch prints every step-log entry since the last pin under `step_log_listing`. A preflight inside the segment, a later session's or a story start's, leaves the pin as it is and prints no `launch`.
 
 `budget` is the count of mechanical blockers. The script does **not** decide semantic intervention. That is your job in step 3. Treat `green: true` from the script as *necessary but not sufficient*.
 

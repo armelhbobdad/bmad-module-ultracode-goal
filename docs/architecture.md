@@ -79,7 +79,7 @@ skills/ultracode-goal/
 │   ├── lib/__init__.py            #   empty: makes lib/ a regular package, so the scripts' own lib/ wins over a lib of the project's
 │   ├── lib/git_call.py            #   the one entry point of every kernel git call: absolute git, no GIT_* variable; a read runs no hook, file-system monitor, external diff, textconv or gpg program and reads no replace ref
 │   ├── lib/ids.py                 #   the one home of the id formats: run, segment and RED ids
-│   ├── lib/launch_steps.py        #   the segment launch steps rearm.py is to run too: the interpreter chooser, the git and gh paths
+│   ├── lib/launch_steps.py        #   the segment launch steps rearm.py is to run too: the interpreter chooser, the git and gh paths, the segment record's writer and the step-log listing
 │   ├── lib/mem_common.py          #   shared Cross-Session Recall primitives and the run store
 │   ├── lib/native_windows.py      #   the refusal on native Windows every kernel script calls first, and the hooks' warning
 │   ├── lib/pin_common.py          #   the pin library: has_pin, opt_in_state, the manifest, the pin and pin-history writer

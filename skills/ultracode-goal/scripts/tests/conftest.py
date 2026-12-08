@@ -25,7 +25,13 @@ first holding a stand-in `claude` that prints the highest version preflight
 requires, `git` and `uv`, the second `python3.<minor>`, the interpreter the
 tests run on. So a launch behaves alike on any host, one with no `claude`
 included. It asserts that report before it yields, read in a process of its
-own, and its `run` starts preflight's default mode in another. It makes its
+own, and its `run` starts preflight's default mode in another. Given a trace
+file, `run` starts that mode through a driver instead, in a process of its
+own: the driver wraps the record writer's `append` and `replace`, and writes
+to the trace file each call it saw, in order, with its path, its record and
+the pin-history entry hashes the current segment's record carried when the
+call began, then hands preflight's exit code on. The driver loads the
+kernel's modules in its own process, never in this one. The fixture makes its
 baseline commit through `tests/ucg_git.py`, which it imports inside its body.
 
 Stdlib + pytest only.
@@ -191,6 +197,41 @@ report = preflight_check.build_report(
 )
 print(json.dumps(report))
 """
+# Preflight's default mode, run by the script's `main` in a process whose record writer notes each call.
+_TRACED = """\
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+script, trace, argv = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3:]
+sys.path.insert(0, str(script.parent))
+from lib import pin_common, record_io, ucg_records
+
+common_dir = ucg_records.find_common_dir(argv[argv.index("--project-root") + 1])
+calls = []
+
+
+def traced(name, original):
+    def call(path, record):
+        carried = sorted(pin_common.carried_hashes(common_dir))
+        calls.append({"call": name, "path": str(path), "record": record, "carried": carried})
+        return original(path, record)
+
+    return call
+
+
+record_io.append = traced("append", record_io.append)
+record_io.replace = traced("replace", record_io.replace)
+spec = importlib.util.spec_from_file_location("preflight_check", script)
+preflight = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(preflight)
+try:
+    code = preflight.main(argv)
+finally:
+    trace.write_text(json.dumps(calls), encoding="utf-8")
+sys.exit(code)
+"""
 
 
 def _stand_in(path: Path, body: str) -> Path:
@@ -209,9 +250,11 @@ def launch_repository(tmp_path):
     base, absent until a launch makes it), `bin` and `python` (the two folders
     of PATH), `interpreter` (the real path of the interpreter the tests run
     on, which `python` names `python3.<minor>`), `minor` (that name), `env`, and
-    `run(script=..., env=..., cwd=..., project_root=...)`, which starts
-    preflight's default mode on `repo` (or on `project_root`) and returns the
-    finished process.
+    `run(script=..., env=..., cwd=..., project_root=..., args=..., stdin=...,
+    trace=...)`, which starts preflight's default mode on `repo` (or on
+    `project_root`), with `args` after the options it always passes, and
+    returns the finished process; with `trace`, through the driver that writes
+    the record writer's calls there.
     """
     if str(_TESTS) not in sys.path:
         sys.path.insert(0, str(_TESTS))
@@ -262,12 +305,19 @@ def launch_repository(tmp_path):
     assert blockers <= LAUNCH_BLOCKERS, f"the launch fixture's report holds blockers a launch waits on: {sorted(blockers)}"
 
     def run(
-        *, script: Path = PREFLIGHT, env: dict | None = None, cwd: Path | None = None, project_root: Path | None = None
+        *,
+        script: Path = PREFLIGHT,
+        env: dict | None = None,
+        cwd: Path | None = None,
+        project_root: Path | None = None,
+        args: tuple = (),
+        stdin=None,
+        trace: Path | None = None,
     ) -> subprocess.CompletedProcess:
+        start = [sys.executable, str(script)] if trace is None else [sys.executable, "-c", _TRACED, str(script), str(trace)]
         return subprocess.run(
             [
-                sys.executable,
-                str(script),
+                *start,
                 "--project-root",
                 str(repo if project_root is None else project_root),
                 "--epic",
@@ -276,9 +326,11 @@ def launch_repository(tmp_path):
                 "{project-root}/_bmad/tea/config.yaml",
                 "--impl-artifacts",
                 "{project-root}/_bmad-output/implementation-artifacts",
+                *args,
             ],
             env=fixture.env if env is None else env,
             cwd=home if cwd is None else cwd,
+            stdin=stdin,
             capture_output=True,
             text=True,
             timeout=180,

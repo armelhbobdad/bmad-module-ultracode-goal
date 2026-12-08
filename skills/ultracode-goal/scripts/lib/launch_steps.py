@@ -49,9 +49,35 @@ its minor, so a pre-release of a minor inside it is inside it. The chooser runs
 each candidate isolated (``-I -B``) to read its version and prefixes; uv is
 found on PATH as ``git`` is, and neither is pinned.
 
-``on_path(name)`` reads PATH as every kernel git call does
-(``lib/git_call.py``): only an absolute folder counts, other than the current
-folder.
+``on_path(name)`` reads PATH as every kernel git call does on a repository
+with no pin copy 1 (``lib/git_call.py``): only an absolute folder counts,
+other than the current folder.
+
+Step 7, ``write_segment_record(common_dir, segment_id, entries)``, is the one
+function that writes the segment record, ``segments/<segment id>/segment.jsonl``
+under the state root: it appends each entry in order, each carrying the schema
+and the segment. A launch writes the result of step 3 there as the entries
+``interpreter`` and ``tool-paths``, and a pin break one entry of its own; every
+reader of a field takes it from the latest entry that holds it, a field whose
+value is null held by none.
+
+``read_log(path, schema)`` reads a log the launch reads: every entry in order,
+none where the log is absent, and none, with a line on stderr, where it cannot
+be read. The step log, ``resolve/step-log.jsonl`` under the state root, is
+read so by ``step_log_entries(common_dir)``. Its entries
+of the kinds ``boundary-declaration``, ``pin-break-ruling`` and
+``broken-state-ruling`` (``TRIGGER_KINDS``, by the key ``entry``) are the ones
+a launch consumes, by writing the sha256 of each entry's line, as the record
+writer writes it, under ``consumed_step_log_entries`` (``CONSUMED_KEY``) in its
+carrier.
+
+Step 10, ``list_step_log(common_dir, segment_id, since=...)``, lists every
+step-log entry since the last pin: from where the latest listing of the
+segment ``since`` names (the previous segment's at a new segment's launch, the
+current one's at a pin break; the first entry when there is none, or when the
+log is now shorter) to the log's end. It appends that listing, its positions
+``from`` and ``to`` and its entries, to ``segments/<segment id>/step-log-listing.jsonl``
+and returns it with its digest, the sha256 of its line.
 
 Stdlib only; POSIX only.
 """
@@ -63,10 +89,12 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
+from lib import pin_common, record_io
 from lib.git_call import git_call
-from lib.ucg_records import state_root
+from lib.ucg_records import record_path, state_root
 
 # The tested range: its lowest minor, and the first minor not tested.
 LOWEST = (3, 11)
@@ -280,3 +308,76 @@ def interpreter_and_tool_paths(project_root, common_dir) -> dict:
         },
         "tool_paths": tool_paths(),
     }
+
+
+# ---------------------------------------------------------------------------
+# Step 7: the segment record
+# ---------------------------------------------------------------------------
+
+
+def write_segment_record(common_dir, segment_id: str, entries: list[dict]) -> None:
+    """Launch step 7: append `entries`, in order, to the segment record of `segment_id`, each carrying the schema and
+    the segment; the one function that writes the segment record."""
+    path = record_path("segment-record", common_dir, segment_id=segment_id, name=pin_common.SEGMENT_RECORD)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for entry in entries:
+        record_io.append(path, {**entry, "schema": pin_common.SEGMENT_SCHEMA, "segment": segment_id})
+
+
+# ---------------------------------------------------------------------------
+# The step log, and step 10: its listing since the last pin
+# ---------------------------------------------------------------------------
+
+# The step-log entry kinds a launch consumes, by the key `entry`.
+BOUNDARY_DECLARATION = "boundary-declaration"
+PIN_BREAK_RULING = "pin-break-ruling"
+BROKEN_STATE_RULING = "broken-state-ruling"
+TRIGGER_KINDS = (BOUNDARY_DECLARATION, PIN_BREAK_RULING, BROKEN_STATE_RULING)
+# The key a carrier holds the hashes of the step-log entries it consumes under.
+CONSUMED_KEY = "consumed_step_log_entries"
+# The listing's name in its segment's folder, and the key its digest stands under in the segment record.
+STEP_LOG_LISTING = "step-log-listing"
+LISTING_DIGEST_KEY = "step_log_listing_digest"
+STEP_LOG_SCHEMA = 1
+LISTING_SCHEMA = 1
+
+
+def read_log(path, schema: int) -> list[dict]:
+    """Every entry of the log at `path`; none when it is absent, and none, with a line on stderr, when it cannot be
+    read."""
+    try:
+        return record_io.read_lines(path, schema=schema)
+    except FileNotFoundError:
+        return []
+    except (OSError, record_io.RecordError) as error:
+        print(f"UCG could not read {path} ({error}); the launch reads it as holding no entry", file=sys.stderr)
+        return []
+
+
+def step_log_entries(common_dir) -> list[dict]:
+    """Every entry of the step log, in order."""
+    return read_log(record_path("step-log", common_dir), STEP_LOG_SCHEMA)
+
+
+def list_step_log(common_dir, segment_id: str, *, since: str | None) -> tuple[dict, str]:
+    """Launch step 10: store the listing of every step-log entry since the last pin in the folder of `segment_id`,
+    the last pin being the latest listing of the segment `since`; the listing, and its digest."""
+    entries = step_log_entries(common_dir)
+    start = 0
+    # With no segment `since` there is no listing to read: its path names none, and it is absent.
+    listed = read_log(record_path("segment-record", common_dir, segment_id=str(since), name=STEP_LOG_LISTING), LISTING_SCHEMA)
+    # A log now shorter than the last listing names no place to start from: every entry is listed.
+    if listed and listed[-1]["to"] <= len(entries):
+        start = listed[-1]["to"]
+    listing = {
+        "schema": LISTING_SCHEMA,
+        "segment": segment_id,
+        "listed_at": record_io.utc_time(),
+        "from": start,
+        "to": len(entries),
+        "entries": entries[start:],
+    }
+    path = record_path("segment-record", common_dir, segment_id=segment_id, name=STEP_LOG_LISTING)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record_io.append(path, listing)
+    return listing, pin_common.entry_hash(listing)

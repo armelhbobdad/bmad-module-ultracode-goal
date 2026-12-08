@@ -325,7 +325,10 @@ def test_refuses_venv_and_in_repo(candidate, tmp_path, monkeypatch):
 def test_repository_is_the_one_the_project_root_lies_in(launch_repository, tmp_path):
     fixture = launch_repository
     below_top = fixture.repo / "sample-package"
-    below_top.mkdir()
+    # A project root the check finds ready but for the branch and the tree, so the launch runs there.
+    shutil.copytree(fixture.repo / ".claude", below_top / ".claude")
+    shutil.copytree(fixture.repo / "_bmad", below_top / "_bmad")
+    shutil.copy(fixture.repo / "pytest.ini", below_top / "pytest.ini")
     inside = _stand_in_python(fixture.repo / "tools" / "python3.11", _INSIDE)
     log = tmp_path / "uv-calls.log"
     (fixture.bin / "uv").unlink()
@@ -529,7 +532,10 @@ def test_no_candidate_refusal_twin(caller, launch_repository, tmp_path):
     # The refusal's own assertion fails on the copy.
     with pytest.raises(AssertionError, match="did not refuse"):
         _assert_refuses_and_writes_nothing(fixture, tmp_path / "refusal", copy)
-    # The copy recorded the interpreter below the range.
+    # The copy recorded the interpreter below the range, at a first launch once more: the one above pinned the
+    # repository, so its witnesses go first.
+    shutil.rmtree(_records().find_common_dir(fixture.repo) / "ucg")
+    shutil.rmtree(fixture.state_base)
     done = fixture.run(script=copy, env=dict(fixture.env, PATH=str(fixture.bin)))
     assert _launch(done)["interpreter"]["version"] == _BELOW
 

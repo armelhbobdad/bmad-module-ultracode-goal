@@ -304,7 +304,9 @@ _git_call_resolved: list[str] = []
 
 
 def git_path() -> str:
-    """The absolute path of the git every call starts, resolved once per process.
+    """The absolute path of the git PATH gives, resolved once per process.
+
+    A call starts it on a repository with no pin copy 1.
 
     Only an absolute folder of PATH counts, other than the current folder.
     Raises FileNotFoundError when none holds an executable git.
