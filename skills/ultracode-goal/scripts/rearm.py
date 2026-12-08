@@ -62,7 +62,11 @@ then every step-log entry since the last pin (from the latest step-log
 listing of the current segment, as launch step 10 reads it), and what it
 will write. Then it waits for the word it shows, ``rearm``, typed on stdin and
 ended by Enter: any other input, none included, ends it with exit 1 and
-nothing written.
+nothing written. It reads the word only from a terminal, outside a Claude
+Code session: where its standard input is not a terminal, or where
+``CLAUDECODE`` is set in its environment (Claude Code sets it in every
+process a session starts), it refuses before it shows the word, writes
+nothing, and says to type it in a terminal outside the session.
 
 Given the word, it re-arms the hooks: launch step 3 keeps the recorded start
 path when the probe passed, the interpreter there then passing the
@@ -101,7 +105,8 @@ A refusal is one line on stderr, `UltraCode-Goal: rearm.py refuses: <reason>`,
 with exit 1 and nothing on stdout: the hooks are sound, the repository holds no
 pin witness, it was typed in a linked worktree, the hooks or the pin name
 another skill copy that holds its own rearm.py, the pin reads as broken, an
-input the pin hashes cannot be read, the word was not typed,
+input the pin hashes cannot be read, its standard input is not a terminal or
+it runs inside a Claude Code session, the word was not typed,
 no candidate is inside the range, the local settings file cannot be
 rewritten, the folder lies in no repository, the state root's base cannot be
 placed, or a newer release wrote the pin. Each way out that names a command to
@@ -152,6 +157,8 @@ _LAUNCH_AGAIN = "then run preflight again"
 _REARM_AGAIN = "then type rearm.py again"
 # The word it shows and waits for on stdin before it writes anything.
 WORD = "rearm"
+# The variable Claude Code sets in the environment of every process a session starts.
+_SESSION_VARIABLE = "CLAUDECODE"
 # The segment-record entry it appends, and the reasons of the pin-history entry a re-arm that pins writes.
 _ENTRY = "rearm"
 _INTERPRETER_GONE = "interpreter-gone"
@@ -162,6 +169,22 @@ _SAID = "UltraCode-Goal: rearm.py"
 def _refuse(reason: str) -> int:
     print(f"UltraCode-Goal: rearm.py refuses: {reason}", file=sys.stderr)
     return 1
+
+
+def _not_typed() -> str | None:
+    """Why the word cannot be one the operator types, or None: it is read only from a terminal, outside a Claude Code
+    session."""
+    if _SESSION_VARIABLE in os.environ:
+        where = f"it runs inside a Claude Code session ({_SESSION_VARIABLE} is set in its environment)"
+    elif sys.stdin is None or not sys.stdin.isatty():
+        where = "its standard input is not a terminal"
+    else:
+        return None
+    return (
+        f"it reads the word {WORD} only from a terminal the operator types in, outside a Claude Code session, and "
+        f"{where}, so it wrote nothing. The way out: type `{_rearm_command(launch_steps.SKILL_ROOT)}` in a terminal "
+        "outside the session"
+    )
 
 
 def _sound(settings_file: str, recorded: str) -> str:
@@ -484,6 +507,9 @@ def rearm(here: str) -> int:
         "no_pin": no_pin,
         "reason": reason,
     }
+    not_typed = _not_typed()
+    if not_typed is not None:
+        return _refuse(not_typed)
     print(_shown(seen), file=sys.stderr)
     typed = sys.stdin.readline()
     if typed.removesuffix("\n") != WORD:

@@ -571,11 +571,25 @@ def _without_run_values(env: dict) -> dict:
 
 
 def _start_rearm(fixture, script: Path, env: dict) -> subprocess.CompletedProcess:
-    """`script`, a rearm.py, started from the top of the fixture's checkout, as typed in a terminal, the word it shows
-    typed on its stdin, so it runs on past the word to the chooser."""
-    return subprocess.run(
-        [sys.executable, str(script)], cwd=fixture.repo, env=env, input="rearm\n", capture_output=True, text=True, timeout=180
-    )
+    """`script`, a rearm.py, started from the top of the fixture's checkout, as typed in a terminal: a
+    pseudo-terminal as its stdin, the only place it reads its word from, and the word it shows typed there, so it
+    runs on past the word to the chooser."""
+    argv = [sys.executable, str(script)]
+    master, slave = os.openpty()
+    try:
+        process = subprocess.Popen(argv, cwd=fixture.repo, env=env, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    finally:
+        os.close(slave)
+    try:
+        os.write(master, b"rearm\n")
+        stdout, stderr = process.communicate(timeout=180)
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+    finally:
+        os.close(master)
+    return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
 
 
 def _pinned_with_start_path_gone(fixture) -> None:

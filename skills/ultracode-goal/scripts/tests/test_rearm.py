@@ -63,6 +63,13 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   the chooser finds otherwise, the installed copy's hook scripts named; the
   earlier allow rule of the kernel start form is replaced, but kept where no
   segment record holds its start path.
+- `test_word_read_only_from_a_terminal`: with the Stop hook alone broken, the
+  word handed on a pipe (as a here-string a session writes hands it), and the
+  word typed in a terminal or handed on a pipe with `CLAUDECODE` set (inside
+  a Claude Code session), each makes `rearm.py` refuse before it shows the
+  word, naming why and its own command typed in a terminal outside the
+  session, with nothing written; typed in a terminal outside a session, it
+  re-arms.
 - `test_no_config_ignores_python_version`: started as
   `uv run --no-config`, the real uv, `rearm.py` runs on the interpreter PATH
   gives, a `.python-version` beside it or at the top of the checkout, and a
@@ -112,8 +119,9 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
 - `test_refusal_where_a_pinned_input_cannot_be_read`: where an input the pin
   hashes cannot be read, it refuses before it shows the word, naming the file.
 
-`rearm.py` reads the word from its stdin, so every test that takes it past
-the word types the word there, and every other test types nothing.
+`rearm.py` reads the word from its stdin, and only from a terminal, so every
+test that takes it past the word starts it with a pseudo-terminal as its
+stdin and types the word there, and every other test types nothing.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`. `rearm.py` is started in a process of its own, from the top of
@@ -264,18 +272,38 @@ def _pin(fixture, script: Path = _PREFLIGHT, env: dict | None = None) -> tuple[s
     return json.loads(done.stdout)["launch"]["interpreter"]["start_path"], os.path.realpath(fixture.repo / ".git")
 
 
-def _rearm(fixture, script: Path = _REARM, env: dict | None = None, cwd: Path | None = None, answer: str = "") -> subprocess.CompletedProcess:
+def _in_a_terminal(argv: list[str], answer: str, cwd: Path, env: dict) -> subprocess.CompletedProcess:
+    """`argv` started with a pseudo-terminal as its standard input, as typed in a terminal: `answer` typed there,
+    then the end of input (Ctrl-D, twice to end a line no line break ends) where it ends no line; its stdout and
+    stderr captured."""
+    master, slave = os.openpty()
+    try:
+        process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    finally:
+        os.close(slave)
+    try:
+        os.write(master, (answer if answer.endswith("\n") else answer + "\x04\x04").encode())
+        stdout, stderr = process.communicate(timeout=_TIMEOUT)
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+    finally:
+        os.close(master)
+    return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+
+
+def _rearm(
+    fixture, script: Path = _REARM, env: dict | None = None, cwd: Path | None = None, answer: str = "", terminal: bool = True
+) -> subprocess.CompletedProcess:
     """`rearm.py` started from the top of the fixture's checkout (or from `cwd`), as typed in a terminal, `answer`
-    typed on its stdin."""
-    return subprocess.run(
-        [sys.executable, str(script)],
-        cwd=fixture.repo if cwd is None else cwd,
-        env=_without_run_values(fixture.env) if env is None else env,
-        input=answer,
-        capture_output=True,
-        text=True,
-        timeout=_TIMEOUT,
-    )
+    typed there; with `terminal` false, `answer` handed on a pipe instead."""
+    argv = [sys.executable, str(script)]
+    where = fixture.repo if cwd is None else cwd
+    env = _without_run_values(fixture.env) if env is None else env
+    if terminal:
+        return _in_a_terminal(argv, answer, where, env)
+    return subprocess.run(argv, cwd=where, env=env, input=answer, capture_output=True, text=True, timeout=_TIMEOUT)
 
 
 def _words(text: str) -> str:
@@ -603,6 +631,44 @@ def test_trigger_cases(case, launch_repository, tmp_path):
     kept = [_rule(start)] if case == "no-recorded-start-path" else []
     assert [rule for rule in settings["permissions"]["allow"] if rule.endswith(" -I -S -B:*)")] == [*kept, _rule(armed)]
     assert json.loads(done.stdout)["rearmed"]["guard"] == _kernel_form(armed, _GUARD, common)
+
+
+# The word read only from a terminal, outside a Claude Code session: each case, and how rearm.py is started.
+_WORD_SOURCES = {
+    "typed-in-a-terminal": (True, {}),
+    "handed-on-a-pipe": (False, {}),
+    "typed-in-a-terminal-inside-a-claude-code-session": (True, {"CLAUDECODE": "1"}),
+    "handed-on-a-pipe-inside-a-claude-code-session": (False, {"CLAUDECODE": "1"}),
+}
+
+
+@pytest.mark.parametrize("case", list(_WORD_SOURCES))
+def test_word_read_only_from_a_terminal(case, launch_repository, tmp_path):
+    """The word typed on a pipe, as a here-string a session writes hands it, or from inside a Claude Code session,
+    re-arms nothing and writes nothing: rearm.py refuses, naming the terminal outside the session. Typed in a
+    terminal outside a session, it re-arms."""
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, common = _pin(fixture, env=env)
+    _break(fixture, tmp_path, "stop-hook-alone-in-the-uv-run-form", start, common)
+    terminal, extra = _WORD_SOURCES[case]
+    assert "CLAUDECODE" not in env
+    before = _snapshot(fixture)
+
+    done = _rearm(fixture, env=dict(env, **extra), answer=_TYPED, terminal=terminal)
+
+    assert "Traceback" not in done.stderr, done.stderr
+    if case == "typed-in-a-terminal":
+        assert done.returncode == 0, done.stderr
+        assert _ucg_commands(_read(_settings_file(fixture)), "Stop", _STOP_HOOK) == [_kernel_form(start, _STOP_HOOK, common)]
+        return
+    said = _words(done.stderr)
+    assert done.returncode == 1 and done.stdout == "", done.stderr
+    why = "inside a Claude Code session (CLAUDECODE is set" if extra else "its standard input is not a terminal"
+    assert said.startswith("UltraCode-Goal: rearm.py refuses: it reads the word rearm only from a terminal"), said
+    assert why in said and f"type `uv run --no-config {shlex.quote(str(_SCRIPTS.parent))}/scripts/rearm.py` in a terminal outside the session" in said, said
+    assert _PROMPT not in said, said
+    assert _snapshot(fixture) == before
 
 
 # ---------------------------------------------------------------------------
@@ -1494,15 +1560,7 @@ def test_probe_that_never_ends(launch_repository, tmp_path):
     os.unlink(start)
     _script(Path(start), f"exec {shlex.quote(shutil.which('sleep'))} 20\n")
 
-    done = subprocess.run(
-        [sys.executable, "-c", _LOWERED_TIMEOUT, str(_REARM), str(_PROBE_SECONDS)],
-        cwd=fixture.repo,
-        env=env,
-        input=_TYPED,
-        capture_output=True,
-        text=True,
-        timeout=_TIMEOUT,
-    )
+    done = _in_a_terminal([sys.executable, "-c", _LOWERED_TIMEOUT, str(_REARM), str(_PROBE_SECONDS)], _TYPED, fixture.repo, env)
 
     assert done.returncode == 0 and "Traceback" not in done.stderr, done.stderr
     said = _words(done.stderr)

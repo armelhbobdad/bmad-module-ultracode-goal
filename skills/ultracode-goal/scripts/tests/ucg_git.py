@@ -136,10 +136,12 @@ def commit(repo: str | os.PathLike, message: str) -> str:
 
 def kernel_env(folder: str | os.PathLike, extra: dict[str, str] | None = None) -> dict[str, str]:
     """The environment of a process that runs a kernel script: an empty home, Claude Code's configuration folder and
-    a state root below it."""
+    a state root below it, and no `CLAUDECODE`, which a Claude Code session running the suite sets and the operator's
+    terminal does not."""
     home = Path(folder)
     home.mkdir(parents=True, exist_ok=True)
     environment = _without_git_variables()
+    environment.pop("CLAUDECODE", None)
     environment.update(
         HOME=str(home),
         XDG_CONFIG_HOME=str(home),
