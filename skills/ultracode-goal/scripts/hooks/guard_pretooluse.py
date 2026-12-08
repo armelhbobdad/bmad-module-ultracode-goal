@@ -68,10 +68,13 @@ Enforces invariants that must NOT live in memory (context, not enforcement):
      conditions); every other body is read as commands.
      A Bash segment is exempt from both only when it runs this skill's own
      scripts/mem_recall.py or scripts/mem_observation.py, by path, as
-     `uv run <path> ...` or `python <path> ...`, with no redirection, command
-     substitution or wrapper, in a command that changes no environment or
-     command lookup. So only mem_recall.py changes the latch: `latch` writes
-     it, and `unlatch` removes it when it carries the caller's run_id.
+     `uv run <path> ...` or `python <path> ...`, or, on a repository a
+     segment launch pinned (Kernel start form, below), in the kernel start form,
+     `<start path> -I -S -B <path> ...`, the recorded start path its first
+     word, with no redirection, command substitution or wrapper, in a
+     command that changes no environment or command lookup. So only
+     mem_recall.py changes the latch: `latch` writes it, and `unlatch`
+     removes it when it carries the caller's run_id.
      Accepted residual, stated like the exec-wrapper one below: indirection
      (for the store, a `cd` then a relative path; a glob that matches a
      symlink on the way to it or a folder before that symlink, such as the
@@ -88,7 +91,11 @@ Enforces invariants that must NOT live in memory (context, not enforcement):
      ancestor directory (a search of it, removing the implementation
      artifacts folder, a `git clean` or `git stash --all`), repo-wide
      searches that reach a store inside the workspace, the interpreter `uv`
-     or `python` resolves to, with the configuration it reads, and a pinned
+     or `python` resolves to, with the configuration it reads (in the kernel
+     start form, the interpreter at the recorded start path, whatever that
+     path resolves to when the call runs, and what it loads: the call starts
+     it by that absolute path with `-I -S -B`, so no `.python-version` or
+     `uv.toml` steers it, and nothing of it is hashed or pinned), and a pinned
      call itself: the exemption checks the script's path, not its arguments,
      so a model that ignores the deny note can still run `latch` or
      `unlatch` on its own.
@@ -142,6 +149,50 @@ reason names each comparison that failed and the way out,
 skill root as `shlex.quote` writes it. Started in 8.0.0's command form, with
 no argument, and where no segment record holds a start path, it runs no
 self-check. On native Windows it lets the call through before all of this.
+
+Kernel start form: armed so on a repository that holds a pin witness and
+whose current segment record holds a start path, the guard judges by the
+repository its armed scalar names, whatever working folder the hook input
+gives, and it refuses, exit 2, with a rule id of the kernel-form class:
+  - a Bash command that runs a top-level kernel script (KERNEL_SCRIPTS) in
+    any form but the kernel start form, the whole command one simple command
+    whose words are the recorded start path, `-I -S -B` and the script's path
+    in this skill's scripts folder, then its arguments (_exact_kernel_call),
+    with no environment assignment, other statement, pipeline, subshell,
+    function or rebinding text (G-kernel-form-02); the deny prints the
+    accepted command, the start path and the script's path as `shlex.quote`
+    writes them. A script given by a relative path, by its bare name or after
+    a `cd`, and one in the `_bmad/ucg/ultracode-goal/scripts/` copy, are
+    found by their file names, so they are refused too;
+  - a Bash command that runs a script under scripts/hooks/, in any form
+    (G-kernel-form-03): Claude Code starts the hooks, and a test run
+    exercises one.
+  The three install-time scripts (merge_config.py, merge_customization.py,
+  merge_help_csv.py) are no kernel scripts and still start with `uv run`.
+  What "runs" means is read toward the deny (_scripts_run, whose section
+  comment says how). Accepted residual: a link or a copy of a kernel script
+  under another name, a name the command does not hold whole (one built at
+  run time, or read from a file), and a program that starts one from a
+  command it reads elsewhere (a git alias, a script the worker wrote); and
+  on the deny side, a command that names a kernel script's file name and
+  starts a runner is refused even where the name is only data (a linter run
+  on it through `uv run`), and so are a glob that could match one in a folder
+  that could be the scripts folder (`uv run pytest *.py`) and a project's own
+  script that bears a kernel script's file name. The git the guard's git calls
+  start is then the `git` path the armed repository's current segment record
+  holds in its latest entry that has one, when it can start, else the one
+  PATH gives (git_path, below the fenced git_call copy). With no pin witness,
+  with no start path recorded, or started in 8.0.0's command form, none of
+  this applies, and the guard keeps 8.0.0's rules and PATH's git.
+
+Bounded reads: the guard reads at most _READ_BOUND bytes, 4 MiB
+(4,194,304 bytes), of any file or text a worker names: the hook input on
+stdin, the story pointer, the tests-ran marker, the recorded baseline, the
+acceptance-test checklist and the staged content of a test file it lists
+(the run latch keeps its own 1 MiB cap, _LATCH_READ_CAP). A hook input
+larger than that is refused, and a larger file is read as one that cannot
+be read, each failing closed, so an input of any size still ends in a
+decision inside the hook's timeout.
 
 Config resolution (all optional, env wins so the conductor can inject per run):
   ULTRACODE_PROTECTED_BRANCHES  comma-separated; default "main,master"
@@ -211,6 +262,7 @@ import bisect
 import fnmatch
 import functools
 import hashlib
+import io
 import os
 import pwd
 import re
@@ -244,7 +296,10 @@ RULE_CLASSES = (
     "kernel-form",
 )
 
-RULE_IDS: dict[str, str] = {}
+RULE_IDS: dict[str, str] = {
+    "G-kernel-form-02": "kernel-form",
+    "G-kernel-form-03": "kernel-form",
+}
 
 DENY_KINDS: dict[str, str | None] = {
     "settings-file-write": "settings",
@@ -306,7 +361,11 @@ KERNEL_SCRIPTS = (
 # This hook imports nothing from lib/ (module docstring), so it keeps its own
 # copy of lib/git_call.py, the one entry point of every kernel git call, between
 # the two fence lines below: the text between them is the module's own, line
-# for line, and the parity test in test_git_call.py compares the two.
+# for line, and the parity test in test_git_call.py compares the two. The git
+# the copy starts is chosen below it: `git_path`, the name the fenced git_call
+# calls, is bound again after the start-time self-check, as lib/git_call.py
+# binds it below its own fence, to the git the armed repository's segment
+# record holds, the fenced PATH resolution being its fallback.
 # --- git_call copy begin: lib/git_call.py, line for line --------------------
 # The options a read puts before its subcommand: no repository hook (a hooks
 # folder that holds none) and no file-system monitor.
@@ -618,9 +677,11 @@ def has_pin(common_dir) -> bool:
 _START_CHECK_SEGMENT = re.compile(r"seg-\d{8}T\d{6}Z")
 
 
-def _recorded_start_path(common_dir: str) -> str | None:
-    """The start path the current segment's record holds in its latest entry that has one, on the repository whose
-    git common dir is `common_dir`; None where no segment, no record or no such entry can be read."""
+@functools.lru_cache(maxsize=8)
+def _recorded_value(common_dir: str, key: str) -> str | None:
+    """The string the current segment's record holds under `key` in its latest entry that has one, on the repository
+    whose git common dir is `common_dir`; None where no segment, no record or no such entry can be read. A line that
+    is no JSON object is skipped. Read once per process for each key."""
     segments = record_path("segment-record", common_dir, segment_id="any", name="segment").parent.parent
     try:
         current = max((name for name in os.listdir(segments) if _START_CHECK_SEGMENT.fullmatch(name)), default=None)
@@ -630,15 +691,21 @@ def _recorded_start_path(common_dir: str) -> str | None:
             data = handle.read()
     except OSError:
         return None
-    start = None
+    value = None
     for line in data.split(b"\n"):
         try:
             entry = json.loads(line)
         except ValueError:
             continue
-        if isinstance(entry, dict) and isinstance(entry.get("start_path"), str):
-            start = entry["start_path"]
-    return start
+        if isinstance(entry, dict) and isinstance(entry.get(key), str):
+            value = entry[key]
+    return value
+
+
+def _recorded_start_path(common_dir: str) -> str | None:
+    """The start path the current segment's record holds in its latest entry that has one, on the repository whose
+    git common dir is `common_dir`; None where no segment, no record or no such entry can be read."""
+    return _recorded_value(common_dir, "start_path")
 
 
 def _start_problems(start: str) -> list[str]:
@@ -677,9 +744,128 @@ def _start_check() -> None:
     )
 
 
-def _read_event() -> dict:
+# --- The armed scalar, and the git the guard's git calls start ------------------
+
+
+def _armed_scalar() -> str | None:
+    """The armed scalar: the git common dir the hook command gives as the guard's one argument. None when the guard
+    runs in 8.0.0's command form (no argument), or is loaded as a module rather than started as the hook."""
+    if __name__ != "__main__" or len(sys.argv) < 2:
+        return None
+    return sys.argv[1]
+
+
+@functools.lru_cache(maxsize=1)
+def _pinned_common_dir() -> str | None:
+    """The armed scalar when it leads to a repository that holds a pin witness (the fenced has_pin), else None: with
+    no scalar or with no witness, the guard keeps 8.0.0's rules and reads no segment record. A witness that cannot be
+    read raises, as it does in the start-time self-check, and the call is refused (main)."""
+    common_dir = _armed_scalar()
+    if common_dir is None:
+        return None
+    return common_dir if has_pin(common_dir) else None
+
+
+@functools.lru_cache(maxsize=1)
+def _kernel_start() -> str | None:
+    """The recorded start path while the kernel start form is in force: the guard armed with a scalar that leads to a
+    repository holding a pin witness, whose current segment record holds a start path. None elsewhere, where the
+    guard keeps 8.0.0's rules (no kernel-form rule, the store exemption and its deny text as 8.0.0 has them)."""
+    common_dir = _pinned_common_dir()
+    if common_dir is None:
+        return None
+    return _recorded_start_path(common_dir)
+
+
+# The fenced PATH resolution, which `git_path` below falls back on.
+_path_git_path = git_path
+
+
+def _recorded_git() -> str | None:
+    """The `git` path the armed repository's current segment record holds in its latest entry that has one, read
+    through the armed scalar and the fenced resolver, when it can start: an absolute path to an executable file.
+    None with no scalar, on a repository with no pin witness (no segment record is read then), where no entry holds
+    one, and where the one it holds cannot start."""
+    common_dir = _pinned_common_dir()
+    if common_dir is None:
+        return None
+    recorded = _recorded_value(common_dir, "git")
+    if recorded is None or not os.path.isabs(recorded) or not os.path.isfile(recorded) or not os.access(recorded, os.X_OK):
+        return None
+    return recorded
+
+
+def git_path() -> str:  # noqa: F811  (binds the name the fenced git_call calls again)
+    """The absolute path of the git a call starts: the one the armed repository's record holds, else PATH's. A git
+    missing from both raises FileNotFoundError, as the fenced resolution does, and each call site's except clause
+    takes it."""
+    recorded = _recorded_git()
+    return recorded if recorded is not None else _path_git_path()
+
+
+# --- Bounded reads --------------------------------------------------------------
+# The most bytes the guard reads of any file or text a worker names: the hook
+# input on stdin, the story pointer, the tests-ran marker, the recorded
+# baseline, the acceptance-test checklist and the staged content of a test file
+# it lists. 4 MiB, 4,194,304 bytes: far above any such input a run writes, and
+# a refusal past it ends the call with a decision well inside the hook's
+# timeout. The run latch keeps its own, smaller cap (_LATCH_READ_CAP). The
+# records the guard finds through its armed scalar (the pin witnesses, the
+# segment record) are the kernel's, not named by a worker, and the fenced
+# copies read them as the library does.
+_READ_BOUND = 4 * 1024 * 1024
+
+
+class _TooLarge(OSError):
+    """A file a worker names holds more than _READ_BOUND bytes: it reads as one that cannot be read."""
+
+
+def _bounded_bytes(path: str | os.PathLike) -> bytes:
+    """The bytes of the file at `path`, opened without blocking (a FIFO with no writer reads as empty) and never more
+    than _READ_BOUND + 1 of them read. Raises _TooLarge, an OSError, when it holds more than _READ_BOUND, and OSError
+    or ValueError where it cannot be opened or read, as Path.read_bytes does."""
+    flags = os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0)
+    fd = os.open(path, flags)
     try:
-        raw = sys.stdin.read()
+        chunks: list[bytes] = []
+        size = 0
+        # Each read asks for what is left of _READ_BOUND + 1, so the loop ends at the end of the file or there.
+        while chunk := os.read(fd, _READ_BOUND + 1 - size):
+            chunks.append(chunk)
+            size += len(chunk)
+    finally:
+        os.close(fd)
+    if size > _READ_BOUND:
+        raise _TooLarge(f"{path} holds more than {_READ_BOUND:,} bytes, the most the guard reads of a file a worker names")
+    return b"".join(chunks)
+
+
+class _Bounded:
+    """A path whose `read_text` reads as Path.read_text does (the encoding's strict decoding, universal newlines),
+    through _bounded_bytes."""
+
+    def __init__(self, path: str | os.PathLike):
+        self.path = path
+
+    def read_text(self, encoding: str = "utf-8") -> str:
+        return io.StringIO(_bounded_bytes(self.path).decode(encoding), newline=None).read()
+
+
+def _read_event() -> dict:
+    """The hook input on stdin, decoded as the stream's text, read up to _READ_BOUND bytes. An input larger than that
+    is refused (failing closed); one that is no JSON reads as {}."""
+    stream = getattr(sys.stdin, "buffer", sys.stdin)
+    raw = stream.read(_READ_BOUND + 1)
+    if len(raw) > _READ_BOUND:
+        _deny(
+            "UltraCode-Goal guard: refusing this tool call, because its hook input on stdin is larger than "
+            f"{_READ_BOUND:,} bytes, the most the guard reads of a text a worker names, so the call it describes "
+            "cannot be read whole, and it is refused (failing closed) rather than let through unchecked. Make it "
+            "as smaller calls."
+        )
+    try:
+        if isinstance(raw, bytes):
+            raw = raw.decode(getattr(sys.stdin, "encoding", None) or "utf-8", getattr(sys.stdin, "errors", None) or "strict")
         return json.loads(raw) if raw.strip() else {}
     except (json.JSONDecodeError, ValueError):
         return {}
@@ -874,7 +1060,7 @@ def _current_story(impl: Path | None) -> str | None:
             # tests-ran gate denies: an exception here would end the hook with
             # no decision, and the commit would go through.
             try:
-                return marker.read_text(encoding="utf-8").strip() or None
+                return _Bounded(marker).read_text(encoding="utf-8").strip() or None
             except (OSError, UnicodeDecodeError):
                 return None
     return None
@@ -1845,7 +2031,7 @@ def _marker_baseline_sha(marker: Path) -> str | None:
     of which the caller treats as a deny, not as "check not applicable".
     """
     try:
-        text = marker.read_text(encoding="utf-8")
+        text = _Bounded(marker).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
     match = _MARKER_BASELINE_RE.search(text)
@@ -1887,7 +2073,7 @@ def _marker_freshness_gate(marker: Path, baseline: Path) -> None:
             "written in the same compound command as the commit does not exist "
             "yet when the commit is evaluated."
         )
-    baseline_sha = _recorded_baseline_sha(baseline)
+    baseline_sha = _recorded_baseline_sha(_Bounded(baseline))
     if baseline_sha is None:
         _deny(
             "Marker-freshness guard: refusing `git commit` — this story's "
@@ -2088,9 +2274,20 @@ def _staged_blob(path: str, cwd: str | None) -> tuple[bool, str]:
     empty blob with exit 0, and the commit leaves it out, so _git_write_gates
     refuses any commit while the index holds one before this read runs.
     readable is False when the probe could not answer at all (git missing,
-    timeout, path not in the index): the caller fails closed on it.
+    timeout, path not in the index), and when the staged content is larger
+    than _READ_BOUND, whose size `git cat-file -s` gives before anything of
+    it is read: the caller fails closed on it.
     """
     try:
+        size = git_call(
+            ["git", "cat-file", "-s", f":{path}"],
+            cwd=cwd or None,
+            write=False,
+            text=True,
+            timeout=10,
+        )
+        if not size.stdout.strip().isdigit() or int(size.stdout) > _READ_BOUND:
+            return False, ""
         out = git_call(
             ["git", "show", f":{path}"],
             cwd=cwd or None,
@@ -2138,7 +2335,7 @@ def _unskip_gate(cwd: str | None, story: str | None) -> None:
     if not checklist.is_file():
         return  # no acceptance tests for this story: nothing to prove
     try:
-        text = checklist.read_text(encoding="utf-8")
+        text = _Bounded(checklist).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         _deny(
             "Un-skip proof: refusing `git commit` — the acceptance-test "
@@ -2171,7 +2368,8 @@ def _unskip_gate(cwd: str | None, story: str | None) -> None:
         if not readable:
             _deny(
                 "Un-skip proof: refusing `git commit` — `git show :"
-                f"{rel}` failed, so the staged content of an acceptance-test "
+                f"{rel}` failed, or that content is larger than {_READ_BOUND:,} "
+                "bytes, the most the guard reads, so the staged content of an acceptance-test "
                 f"file named by {source} could not be read. Failing "
                 "closed. Stage that file (`git add <path>`) in a prior, "
                 "SEPARATE tool call, or fix the path the checklist names."
@@ -2516,7 +2714,9 @@ _BRACE_SEQUENCE = re.compile(r"^(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])(?:\.\.(-?\d
 _RECALL_SCRIPTS = ("mem_recall.py", "mem_observation.py")
 
 # The leading command of an exempt segment is `uv run` or python, matched on
-# the bare word: an interpreter given by path (`./python`) is not exempt.
+# the bare word: an interpreter given by path (`./python`) is not exempt. The
+# one exception is the recorded start path on a pinned repository, followed
+# by `-I -S -B`: the kernel start form (_exempt_operand).
 _EXEMPT_PYTHON = re.compile(r"^python(?:3(?:\.\d+)?)?$")
 
 # Any of these anywhere in a segment refuses the exemption. Every redirection
@@ -3279,8 +3479,10 @@ def _exempt_operand(segment: str) -> str | None:
     After the leading assignment, keyword and group-opener strip, the segment
     must lead with `uv run` or a python and name the script right after it:
     an option first (`uv run --with x`, `python -c ...`) is not exempt, so no
-    payload can sit ahead of the pinned path. A wrapper (`env`, `sudo`,
-    `bash -c`) leads with another word and is never exempt.
+    payload can sit ahead of the pinned path. The one exception is the kernel
+    start form on a pinned repository: the recorded start path, then exactly
+    `-I -S -B`, then the script. A wrapper (`env`, `sudo`, `bash -c`) leads
+    with another word and is never exempt.
     """
     if any(marker in segment for marker in _EXEMPT_REFUSED):
         return None
@@ -3291,6 +3493,8 @@ def _exempt_operand(segment: str) -> str | None:
     rest = _strip_leading_noise(words)
     if any(_EXEMPT_UNSAFE_ASSIGNMENT.match(w) for w in words[: len(words) - len(rest)]):
         return None
+    if len(rest) > 4 and rest[:4] == [_kernel_start(), *_KERNEL_START_FLAGS]:
+        return rest[4]
     if len(rest) >= 3 and rest[0] == "uv" and rest[1] == "run":
         return rest[2]
     if len(rest) >= 2 and _EXEMPT_PYTHON.match(rest[0]):
@@ -4227,7 +4431,21 @@ def _latch_rule_text() -> str:
 
 
 def _store_rule_text() -> str:
-    """The one rule a store deny states: what may reach the store."""
+    """The one rule a store deny states: what may reach the store. On a
+    repository where the kernel start form is in force, that form, with the
+    start path and the two scripts' paths as `shlex.quote` writes them."""
+    start = _kernel_start()
+    if start is not None:
+        return (
+            "While a run latch is present, only this skill's recall scripts "
+            "reach the store, in the kernel start form: "
+            f"{shlex.quote(start)} -I -S -B followed directly by "
+            f"{shlex.quote(os.path.join(_scripts_dir(), _RECALL_SCRIPTS[0]))} or "
+            f"{shlex.quote(os.path.join(_scripts_dir(), _RECALL_SCRIPTS[1]))}, "
+            "as a shell segment of its own, with no redirection, command "
+            "substitution or wrapper, in a command that changes nothing about "
+            "the environment or about what a command name resolves to."
+        )
     return (
         "While a run latch is present, only this skill's recall scripts reach "
         "the store: `uv run`, `python`, `python3` or `python3.N` followed "
@@ -4401,6 +4619,238 @@ def _mem_gate(event: dict, impl: Path | None) -> None:
         )
 
 
+# --- Kernel start form ------------------------------------------------------------
+# On a repository a segment launch pinned, with the guard armed there in the
+# kernel start form (_kernel_start), a Bash command runs a top-level kernel
+# script only as one simple command: the recorded start path, `-I -S -B`, the
+# script's path in this skill's scripts folder, then its arguments
+# (_exact_kernel_call). Any other command that runs one is refused under the
+# kernel-form rule, and one that runs a script under scripts/hooks/ is refused
+# under the hook-script rule, whatever its form.
+#
+# Whether a command runs a script is read by name, toward the deny
+# (_scripts_run): a command runs one when a segment's command word names it, or
+# when the command names it anywhere (an assignment, an argument, a payload, a
+# substitution, the text a pipe or a file hands on) and a segment's command
+# word is a runner: an interpreter (_INTERPRETER_HEAD), `uv` and the other
+# runners and wrappers (_RUNNER_HEADS), a shell, `find` with `-exec`, a script
+# file (_SCRIPT_HEAD), or a word the reading cannot name (a path, a variable, a
+# substitution or a glob). A word names a script when the last step of a piece
+# of it (_PATH_BREAK, after each brace expansion) is the script's file name,
+# any case; a glob step does when it matches that name in a folder that could
+# be the script's own (no folder, `.`, `..`, an expansion, or a name matching
+# that folder's); and, in a runner's segment, the module a `-m` names does, by
+# its last dotted part. The command is read as written, without the heredoc
+# bodies only `cat` or `tee` read (_without_heredoc_data), as _lexable gives
+# it, with each extglob group read as a `*`, and with each `$'...'` decoded;
+# each reading is cut into segments quote-aware and quote-blind. Each way of
+# reading can only add a script run, never take one away.
+_KERNEL_FORM_RULE = "G-kernel-form-02"
+_HOOK_SCRIPT_RULE = "G-kernel-form-03"
+_KERNEL_START_FLAGS = ("-I", "-S", "-B")
+
+# The command words that run what their arguments name.
+_RUNNER_HEADS = frozenset(
+    {
+        *_EXEC_WRAPPERS,
+        *("uv", "uvx", "pipx", "pdm", "poetry", "hatch", "rye", "pixi", "conda", "mamba", "micromamba", "npx"),
+        *("eval", "source", ".", "xargs", "parallel", "watch", "flock", "chrt", "taskset", "strace", "ltrace"),
+        *("script", "su", "runuser", "unshare", "chroot", "nsenter", "busybox", "firejail", "bwrap", "ssh"),
+        *("sh", "bash", "zsh", "dash", "ksh", "mksh", "ash", "fish", "csh", "tcsh", "pwsh"),
+        *("perl", "ruby", "node", "deno", "bun", "php", "lua", "tclsh", "expect"),
+        *("awk", "gawk", "mawk", "nawk"),
+    }
+)
+_INTERPRETER_HEAD = re.compile(r"(?:python|pypy|ipython|py)[0-9.]*[a-z]?(?:\.exe)?")
+# The endings of a command word that is a script file, run by its path or its name.
+_SCRIPT_HEAD = (".py", ".pyw", ".pyz", ".pyc", ".sh", ".bash")
+# The characters of a command word the reading cannot name: a path, a variable, a substitution or a glob (a `[`
+# opens one only with a `]` after it, so the test command `[` is no runner).
+_OPAQUE_HEAD = "/$`*?"
+# The longest file name a folder holds: a glob longer than that is read as one that matches any name, so the cost
+# of matching it stays bounded.
+_NAME_MAX = 255
+_FIND_RUNS = frozenset({"-exec", "-execdir", "-ok", "-okdir"})
+# Python's `-m`, alone, ending a cluster (`-Im`) or glued to its module, and uv's `--module`.
+_MODULE_OPTION = re.compile(r"(?:-[A-Za-z]*m|--module=?)(.*)")
+# Where the quote-blind reading cuts a command into segments.
+_BLIND_BREAK = re.compile(r"[;&|()`\n\r]+")
+
+
+@functools.lru_cache(maxsize=1)
+def _kernel_names() -> tuple[dict[str, str], dict[str, str]]:
+    """The top-level kernel scripts by file name and by module name, each key casefolded."""
+    return (
+        {name.casefold(): name for name in KERNEL_SCRIPTS},
+        {name[: -len(".py")].casefold(): name for name in KERNEL_SCRIPTS},
+    )
+
+
+@functools.lru_cache(maxsize=1)
+def _hook_names() -> tuple[dict[str, str], dict[str, str]]:
+    """The scripts under scripts/hooks/ by file name and by module name, each key casefolded: each `.py` file in this
+    file's folder (itself included), as written and with symlinks resolved."""
+    here = os.path.abspath(__file__)
+    names: set[str] = set()
+    for folder in {os.path.dirname(here), os.path.dirname(os.path.realpath(here))}:
+        names.update(name for name in os.listdir(folder) if name.endswith(".py"))
+    return (
+        {name.casefold(): name for name in names},
+        {name[: -len(".py")].casefold(): name for name in names},
+    )
+
+
+def _glob_matches(name: str, pattern: str) -> bool:
+    """Whether the glob `pattern` matches `name`; one longer than _NAME_MAX matches any name."""
+    return len(pattern) > _NAME_MAX or fnmatch.fnmatchcase(name, pattern)
+
+
+def _folder_may_be(folders: str, folder: str) -> bool:
+    """Whether the folder part of a glob, casefolded, can be the folder named `folder` (`scripts`, `hooks`): it ends
+    in `.`, `..`, an expansion, or a name that is `folder` or a glob matching it."""
+    last = folders.rstrip("/").rpartition("/")[2]
+    return last in (".", "..") or any(char in last for char in "$~`") or _glob_matches(folder, last)
+
+
+def _named(word: str, names: dict[str, str], folder: str) -> list[str]:
+    """The scripts of `names` (by casefolded file name) the word names, read toward the deny."""
+    found: list[str] = []
+    for variant in _brace_variants(word):
+        for piece in _PATH_BREAK.split(variant.replace("\\", "")):
+            folders, slash, step = piece.casefold().rpartition("/")
+            if step in names:
+                found.append(names[step])
+            elif _GLOB_CHARS.search(step) and (not slash or _folder_may_be(folders, folder)):
+                found += [name for key, name in names.items() if _glob_matches(key, step)]
+    return found
+
+
+def _runner(words: list[str]) -> bool:
+    """Whether a segment's command word, the first of `words`, runs what its arguments name."""
+    head = words[0]
+    if any(char in head for char in _OPAQUE_HEAD) or "]" in head.partition("[")[2]:
+        return True
+    name = re.sub(r"""['"\\]""", "", head).casefold()
+    if name in _RUNNER_HEADS or _INTERPRETER_HEAD.fullmatch(name) or name.endswith(_SCRIPT_HEAD):
+        return True
+    return name == "find" and any(word in _FIND_RUNS for word in words)
+
+
+def _kernel_segments(command: str) -> list[list[str]]:
+    """Each segment of each reading of the command, as words: quote-aware and quote-blind."""
+    text = _without_heredoc_data(command)
+    segments: list[list[str]] = []
+    for reading in (text, _lexable(text), _EXTGLOB.sub("*", text), _decode_ansi_c(text)):
+        segments += _quoted_segments(reading)
+        for piece in _BLIND_BREAK.split(reading):
+            try:
+                segments.append(_tokenize(piece))
+            except ValueError:
+                segments.append(piece.split())
+    return segments
+
+
+def _scripts_run(command: str, names: tuple[dict[str, str], dict[str, str]], folder: str) -> list[str]:
+    """The scripts of `names` (by file name, by module name) the command runs, read toward the deny (see the
+    section comment above), sorted; none when it runs none."""
+    files, modules = names
+    found: list[str] = []
+    runs = False
+    for words in _kernel_segments(command):
+        rest = _strip_leading_noise(words)
+        runner = bool(rest) and (bool(_named(rest[0], files, folder)) or _runner(rest))
+        runs = runs or runner
+        for index, word in enumerate(words):
+            found += _named(word, files, folder)
+            module = _MODULE_OPTION.fullmatch(word) if runner else None
+            if module:
+                target = module.group(1) or "".join(words[index + 1 : index + 2])
+                stem = target.rpartition(".")[2].casefold()
+                if stem in modules:
+                    found.append(modules[stem])
+    return sorted(set(found)) if runs else []
+
+
+def _kernel_paths() -> frozenset[str]:
+    """The paths of the top-level kernel scripts in this skill's scripts folder, as written and with symlinks
+    resolved."""
+    folders = {_scripts_dir(), os.path.realpath(_scripts_dir())}
+    return frozenset(os.path.join(folder, name) for folder in folders for name in KERNEL_SCRIPTS)
+
+
+# One word of the exact form as the shell reads it with no expansion: bare characters `shlex.quote` leaves bare,
+# single-quoted text, double-quoted text with no `$`, backquote or backslash, and backslash escapes.
+_EXACT_WORD = re.compile(r"""(?:[A-Za-z0-9_@%+=:,./-]|'[^']*'|"[^"$`\\]*"|\\[^\n])+""")
+_EXACT_BLANKS = re.compile(r"[ \t]*")
+
+
+def _exact_kernel_call(command: str, start: str) -> bool:
+    """Whether the whole command is one simple command in the kernel start form: the recorded start path, `-I -S
+    -B` and the path of a top-level kernel script in this skill's scripts folder, each written with no expansion,
+    then its arguments, with no operator, substitution or rebinding anywhere in it."""
+    text = command.strip()
+    if _substitution_bodies(text) or _command_rebinds(text):
+        return False
+    lexer = _Lexer(_mask_quoted(text), posix=True, punctuation_chars=_PUNCTUATION)
+    lexer.whitespace = " \t"
+    lexer.whitespace_split = True
+    lexer.commenters = ""
+    try:
+        tokens = list(lexer)
+    except ValueError:
+        return False
+    if any(_operators(token) is not None for token in tokens):
+        return False
+    words: list[str] = []
+    index = 0
+    for _ in range(5):
+        match = _EXACT_WORD.match(text, index)
+        if match is None or text[match.end() : match.end() + 1] not in ("", " ", "\t"):
+            return False
+        words += _tokenize(match.group())
+        index = _EXACT_BLANKS.match(text, match.end()).end()
+    return words[0] == start and tuple(words[1:4]) == _KERNEL_START_FLAGS and words[4] in _kernel_paths()
+
+
+def _accepted_command(start: str, name: str) -> str:
+    """The kernel start form of the script `name`, each path as `shlex.quote` writes it."""
+    return " ".join([shlex.quote(start), *_KERNEL_START_FLAGS, shlex.quote(os.path.join(_scripts_dir(), name))])
+
+
+def _hook_script_gate(command: str) -> None:
+    """Refuse a Bash command that runs a script under scripts/hooks/, on a repository where the kernel start form
+    is in force."""
+    if _kernel_start() is None:
+        return
+    names = _scripts_run(command, _hook_names(), "hooks")
+    if names:
+        _deny(
+            f"UltraCode-Goal guard, rule {_HOOK_SCRIPT_RULE}: refusing this Bash command, because it runs "
+            f"{', '.join(names)}, a script under scripts/hooks/, which no tool call runs on this repository, which a "
+            "segment launch pinned. The way out: Claude Code starts the hooks itself, from the hook commands in the "
+            "local settings file, and a test run exercises one (the hook's tests start it on a sample input)."
+        )
+
+
+def _kernel_start_gate(command: str) -> None:
+    """Refuse a Bash command that runs a top-level kernel script in any form but the kernel start form, on a
+    repository where that form is in force, printing the accepted command."""
+    start = _kernel_start()
+    if start is None or _exact_kernel_call(command, start):
+        return
+    names = _scripts_run(command, _kernel_names(), "scripts")
+    if names:
+        accepted = "; or ".join(f"`{_accepted_command(start, name)}`" for name in names)
+        _deny(
+            f"UltraCode-Goal guard, rule {_KERNEL_FORM_RULE}: refusing this Bash command, because it runs the "
+            f"kernel script {', '.join(names)} in a form other than the kernel start form, on this repository, which "
+            "a segment launch pinned. Here a kernel script runs only as a command of its own, one simple command: "
+            "the recorded start path, then -I -S -B, then the script's path in this skill's scripts folder, then "
+            "its arguments, with nothing before or after it (no assignment, wrapper, pipe, redirection, other "
+            f"statement or substitution). The way out: run {accepted}, followed by its arguments."
+        )
+
+
 def _json_kind(value: object) -> str:
     """The JSON name of a decoded value's type, for a deny reason."""
     if value is None:
@@ -4479,6 +4929,8 @@ def _decide() -> None:
     command = tool_input.get("command") or ""
     if not isinstance(command, str):
         _allow()
+    _hook_script_gate(command)
+    _kernel_start_gate(command)
 
     try:
         verbs, unknown = _classify(command)

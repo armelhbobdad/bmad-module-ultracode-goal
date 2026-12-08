@@ -50,7 +50,10 @@ RULE_CLASSES = (
     "kernel-form",
 )
 
-RULE_IDS: dict[str, str] = {}
+RULE_IDS: dict[str, str] = {
+    "G-kernel-form-02": "kernel-form",
+    "G-kernel-form-03": "kernel-form",
+}
 
 DENY_KINDS: dict[str, str | None] = {
     "settings-file-write": "settings",

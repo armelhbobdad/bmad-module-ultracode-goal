@@ -1,0 +1,766 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pytest"]
+# ///
+"""Tests for the guard's kernel-form rules on a repository a segment launch pinned.
+
+Armed in the kernel start form on such a repository, the guard lets a tool
+call run a top-level kernel script only in the kernel start form, the whole
+command one simple command: the recorded start path, `-I -S -B`, the script's
+path in the skill's scripts folder, then its arguments. It refuses a call that
+runs one in any other form, and a call that runs a script under
+`scripts/hooks/`, each with a rule id of the kernel-form class.
+
+- `test_other_forms_denied`: a call that runs a kernel script in another form
+  is refused: the script path alone, another interpreter word or path, `uv
+  run`, an environment assignment, a pipeline, a subshell, a second
+  statement, a function definition, rebinding text, an exec wrapper (`env`,
+  `exec`, `command`, `nohup`, `timeout`, `xargs`) and a `sh -c`, `bash -c`,
+  `eval` or `source` payload, each with the script under a plain folder and
+  under a folder that holds a space (in single quotes and with a backslash
+  before the space), both for the skill's own scripts and for the
+  `_bmad/ucg/ultracode-goal/scripts/` copy; and the script given by a
+  relative spelling (relative to the working folder, its bare name from the
+  scripts folder, relative to the folder a `cd` earlier in the command
+  changes to).
+- `test_kernel_form_twin`: a copy of the guard with the kernel-form rule
+  taken out lets `uv run <kernel script>` through, and the check above fails
+  for it, where it holds for the copy as it was.
+- `test_deny_prints_accepted_command`: the kernel-form deny prints the
+  accepted command, the start path and the script's path as `shlex.quote`
+  writes them, with plain paths and with a start path and a skill root that
+  hold a space, and the guard lets that command through; the store deny under
+  a run latch names the kernel start form, with the start path and the paths
+  of both recall scripts in place.
+- `test_exact_form_allowed`: the exact form is let through, written bare,
+  with its plain paths in single quotes, with paths that hold a space and
+  with one that holds a single quote; so is each recall call of the stage
+  text in that form under a green latch whose store it names. Its case whose
+  id starts with `seeded` reads a copy of the guard that denies the exact
+  form, and reports it.
+- `test_hooks_script_run_denied`: a call that runs a script under
+  `scripts/hooks/` is refused, whatever its form.
+- `test_hooks_script_twin`: a copy of the guard with that rule taken out lets
+  the hook script run, and the check above fails for it.
+- `test_hooks_script_deny_names_exit`: that deny names its rule id and the
+  way out: Claude Code starts the hooks, and a test run exercises one.
+- `test_install_time_scripts_allowed`: `merge_config.py`,
+  `merge_customization.py` and `merge_help_csv.py` started with `uv run` are
+  let through; its case whose id starts with `seeded` reads a copy of the
+  guard that denies one, and reports it.
+- `test_old_rules_without_a_pin_or_in_the_old_form`: on a repository with no
+  pin witness, and with the guard started in 8.0.0's command form (no
+  argument), `uv run` of a kernel script or of a hook script is let through;
+  its case whose id starts with `seeded` reads a copy of the guard that
+  denies a kernel script on any repository, and reports it.
+- `test_command_reading`: the reading that finds a kernel script run, one
+  case per way a command can name or run one (a module option, an
+  assignment, a substitution, a brace, extglob or ANSI-C spelling, a glob in a
+  folder that could be the scripts folder or in one that cannot, `find` with
+  `-exec`, a command word that is a script, a glob or a variable, a pipe or a
+  heredoc into a runner, quotes the shell reads otherwise than shlex), and the
+  commands it finds running none (a read of the script, the test command, a
+  heredoc written to a file, an install-time script).
+- `test_exact_form_reading`: what the exact form admits (blanks between its
+  words, quoted paths, an escaped space) and what it does not (a
+  substitution, rebinding text, an operator, a redirection, an unbalanced
+  quote, another start path, other flags, a script outside the scripts
+  folder, an install-time script).
+- `test_paths_through_a_link`: the guard reached through a link also takes
+  the scripts and hook scripts of the folder the link leads to.
+
+A copy of the skill root holds a copy of the guard and links to the kernel
+scripts; a mutated copy is built in a temporary folder. Every launch runs on
+the shared launch fixture, `launch_repository` in `conftest.py`. The guard is
+loaded in this process only for the three tests of its readings, never
+started as the hook there, and no other script of the kernel is loaded in
+it. Every name, key and value is invented.
+
+Stdlib + pytest only.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+_SCRIPTS = Path(__file__).resolve().parents[1]
+_GUARD = "guard_pretooluse.py"
+_STOP_HOOK = "budget_stop.py"
+_KERNEL_FLAGS = ("-I", "-S", "-B")
+_SAMPLE_SCRIPT = "gate_eval.py"
+_INSTALL_TIME = ("merge_config.py", "merge_customization.py", "merge_help_csv.py")
+_BMAD_COPY = ("_bmad", "ucg", "ultracode-goal", "scripts")
+_TIMEOUT = 180
+# A rule id as the guard writes one in a deny reason.
+_RULE_ID = re.compile(r"(?<![\w-])G-[a-z]+(?:-[a-z]+)*-[0-9]{2}(?![\w-])")
+# The line of the guard a seeded copy adds its deny after: the command a Bash call runs, read from its input.
+_COMMAND_READ = '    command = tool_input.get("command") or ""\n'
+# The latch a run writes when its store is usable and recall is on: a green latch.
+_RUN_ID = "sample-run"
+
+
+def _git_helper():
+    if str(_SCRIPTS / "tests") not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS / "tests"))
+    import ucg_git
+
+    return ucg_git
+
+
+def _without_run_values(env: dict) -> dict:
+    """`env` without the values a run injects into the hooks, so each hook reads its defaults."""
+    return {name: value for name, value in env.items() if not name.startswith("ULTRACODE_") or name == "ULTRACODE_STATE_ROOT"}
+
+
+def _pin(fixture, env: dict | None = None) -> tuple[str, str]:
+    """Launch on the fixture repository: the start path the launch recorded and the repository's common dir."""
+    done = fixture.run(env=env)
+    assert done.returncode == 0, done.stderr
+    launch = json.loads(done.stdout)["launch"]
+    return launch["interpreter"]["start_path"], os.path.realpath(fixture.repo / ".git")
+
+
+def _python_folder(fixture, folder: str) -> dict:
+    """The fixture's environment with PATH's interpreter folder named `folder`, holding the same interpreter."""
+    python = fixture.home.parent / folder
+    python.mkdir()
+    os.symlink(fixture.interpreter, python / fixture.minor)
+    return dict(fixture.env, PATH=os.pathsep.join([str(fixture.bin), str(python)]))
+
+
+def _skill_root(folder: Path) -> Path:
+    """A skill root at `folder`: a copy of the guard in `scripts/hooks/`, and links to every other script of the
+    skill's scripts folder, the Stop hook and `lib/` included."""
+    scripts = folder / "scripts"
+    (scripts / "hooks").mkdir(parents=True)
+    shutil.copyfile(_SCRIPTS / "hooks" / _GUARD, scripts / "hooks" / _GUARD)
+    os.symlink(_SCRIPTS / "hooks" / _STOP_HOOK, scripts / "hooks" / _STOP_HOOK)
+    os.symlink(_SCRIPTS / "lib", scripts / "lib", target_is_directory=True)
+    for script in sorted(_SCRIPTS.glob("*.py")):
+        os.symlink(script, scripts / script.name)
+    return folder
+
+
+def _bmad_copy(project_root: Path) -> Path:
+    """The `_bmad/ucg/ultracode-goal/scripts/` copy in the project root, links to the skill's scripts; its folder."""
+    scripts = project_root.joinpath(*_BMAD_COPY)
+    if not scripts.is_dir():
+        scripts.mkdir(parents=True)
+        for script in sorted(_SCRIPTS.glob("*.py")):
+            os.symlink(script, scripts / script.name)
+    return scripts
+
+
+def _with_seeded_deny(root: Path, condition: str) -> Path:
+    """A skill root at `root` whose guard denies a Bash command for which `condition` holds, the deny added right
+    after the guard reads the command, so it needs nothing the guard holds but its deny."""
+    _skill_root(root)
+    guard = root / "scripts" / "hooks" / _GUARD
+    source = guard.read_text(encoding="utf-8")
+    assert source.count(_COMMAND_READ) == 1, "the guard no longer reads the command on one line"
+    seeded = f'    if isinstance(command, str) and {condition}:\n        _deny("seeded: a deny the copy adds")\n'
+    guard.write_text(source.replace(_COMMAND_READ, _COMMAND_READ + seeded), encoding="utf-8")
+    return root
+
+
+def _take_out(path: Path, call: str) -> None:
+    """Take the line that is `call` alone out of the file at `path`."""
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    kept = [line for line in lines if line.strip() != call]
+    assert len(lines) - len(kept) == 1, f"{path.name} holds {call!r} on {len(lines) - len(kept)} lines, not one"
+    path.write_text("".join(kept), encoding="utf-8")
+
+
+def _guard(hooks: Path, start: str, common: str | None, command: str, cwd: Path, env: dict) -> subprocess.CompletedProcess:
+    """The guard in `hooks`, started in the kernel start form (with the armed scalar `common`, or with no argument
+    when it is None), on a Bash call of `command` whose hook input names `cwd` as its working folder."""
+    event = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)}
+    argv = [start, *_KERNEL_FLAGS, str(hooks / _GUARD), *([common] if common is not None else [])]
+    return subprocess.run(argv, cwd=cwd, env=env, input=json.dumps(event), capture_output=True, text=True, timeout=_TIMEOUT)
+
+
+def _decision(done: subprocess.CompletedProcess) -> tuple[str | None, str]:
+    try:
+        output = json.loads(done.stdout)["hookSpecificOutput"]
+        return output["permissionDecision"], output["permissionDecisionReason"]
+    except (ValueError, KeyError, TypeError):
+        return None, ""
+
+
+def _rule_classes() -> dict[str, str]:
+    """The rule-id table of lib/vocab.py, read from its source."""
+    tree = ast.parse((_SCRIPTS / "lib" / "vocab.py").read_text(encoding="utf-8"))
+    for node in tree.body:
+        target = node.target if isinstance(node, ast.AnnAssign) else (node.targets[0] if isinstance(node, ast.Assign) else None)
+        if isinstance(target, ast.Name) and target.id == "RULE_IDS":
+            return ast.literal_eval(node.value)
+    raise AssertionError("lib/vocab.py holds no RULE_IDS")
+
+
+def _kernel_form_rules(reason: str) -> list[str]:
+    classes = _rule_classes()
+    return [rule for rule in _RULE_ID.findall(reason) if classes.get(rule) == "kernel-form"]
+
+
+def _not_denied(label: str, done: subprocess.CompletedProcess) -> list[str]:
+    """What the guard did other than deny with a rule id of the kernel-form class."""
+    decision, reason = _decision(done)
+    if done.returncode != 2 or decision != "deny":
+        return [f"{label}: exit {done.returncode}, decision {decision}: {done.stdout[:300]!r} {done.stderr[-300:]!r}"]
+    if not _kernel_form_rules(reason):
+        return [f"{label}: the deny names no rule id of the kernel-form class: {reason[:600]!r}"]
+    return []
+
+
+def _not_allowed(label: str, done: subprocess.CompletedProcess) -> list[str]:
+    """What the guard did other than let the call through, silent."""
+    if done.returncode != 0 or done.stdout.strip():
+        return [f"{label}: exit {done.returncode}: {done.stdout[:600]!r} {done.stderr[-300:]!r}"]
+    return []
+
+
+# ---------------------------------------------------------------------------
+# A kernel script started in any other form
+# ---------------------------------------------------------------------------
+
+
+def _spelled(path: Path, spelling: str) -> str:
+    """The path as a command writes it: bare, in single quotes, or with a backslash before each space."""
+    text = str(path)
+    if spelling == "plain":
+        assert text == shlex.quote(text), f"a plain path needs no quoting: {text!r}"
+        return text
+    assert " " in text and "'" not in text, text
+    return shlex.quote(text) if spelling == "single-quoted" else text.replace(" ", "\\ ")
+
+
+# Each other form, given the start path and the script's path as the command writes them.
+_FORMS = {
+    "script-path-alone": lambda start, path: f"{path} --help",
+    "another-interpreter-word": lambda start, path: f"python3 {path} --help",
+    "another-interpreter-by-path": lambda start, path: f"/opt/sample-python/bin/python3 -I -S -B {path} --help",
+    "uv-run": lambda start, path: f"uv run {path} --help",
+    "environment-assignment": lambda start, path: f"SAMPLE_VALUE=1 {start} -I -S -B {path} --help",
+    "pipeline": lambda start, path: f"printf 'sample' | {start} -I -S -B {path} --help",
+    "subshell": lambda start, path: f"({start} -I -S -B {path} --help)",
+    "second-statement": lambda start, path: f"true; {start} -I -S -B {path} --help",
+    "function-definition": lambda start, path: f"sample_function() {{ :; }}; {start} -I -S -B {path} --help",
+    "rebinding-text": lambda start, path: f"alias sample_name=true; {start} -I -S -B {path} --help",
+    "env-wrapper": lambda start, path: f"env {start} -I -S -B {path} --help",
+    "exec-wrapper": lambda start, path: f"exec {start} -I -S -B {path} --help",
+    "command-wrapper": lambda start, path: f"command {start} -I -S -B {path} --help",
+    "nohup-wrapper": lambda start, path: f"nohup {start} -I -S -B {path} --help",
+    "timeout-wrapper": lambda start, path: f"timeout 60 {start} -I -S -B {path} --help",
+    "xargs-wrapper": lambda start, path: f"printf '%s\\n' {path} | xargs {start} -I -S -B",
+    "sh-c-payload": lambda start, path: f"sh -c {shlex.quote(f'{start} -I -S -B {path} --help')}",
+    "bash-c-payload": lambda start, path: f"bash -c {shlex.quote(f'{start} -I -S -B {path} --help')}",
+    "eval-payload": lambda start, path: f"eval {shlex.quote(f'{start} -I -S -B {path} --help')}",
+    "source-payload": lambda start, path: f"source {path}",
+}
+_SPELLINGS = ("plain", "single-quoted", "backslash-space")
+_COPIES = ("skill-copy", "bmad-copy")
+# The relative spellings: the form, the copy, where the call starts from and the command, given the two roots.
+_RELATIVE = {
+    "uv-run-relative-to-the-working-folder": ("skill", "uv run scripts/{name} --help"),
+    "python3-relative-to-the-working-folder": ("skill", "python3 scripts/{name} --help"),
+    "uv-run-bare-name-from-the-scripts-folder": ("scripts", "uv run {name} --help"),
+    "python3-bare-name-from-the-scripts-folder": ("scripts", "python3 {name} --help"),
+    "uv-run-relative-to-a-cd-target": ("project", "cd {root} && uv run scripts/{name} --help"),
+}
+_OTHER_FORM_CASES = [
+    *(f"{form}-{spelling}-{copy}" for form in _FORMS for spelling in _SPELLINGS for copy in _COPIES),
+    *(f"{form}-{copy}" for form in _RELATIVE for copy in _COPIES),
+]
+
+
+class _Roots:
+    """The places a case names: a plain and a spaced skill root, the pinned project root and a spaced link to it."""
+
+    def __init__(self, fixture, tmp_path: Path, skill: Path | None = None):
+        self.project = fixture.repo
+        self.skill = skill if skill is not None else _skill_root(tmp_path / "sample-skill-root")
+        self.spaced_skill = _skill_root(tmp_path / "sample skill root")
+        _bmad_copy(fixture.repo)
+        self.spaced_project = tmp_path / "sample project root"
+        os.symlink(fixture.repo, self.spaced_project, target_is_directory=True)
+
+    def scripts(self, copy: str, spaced: bool) -> Path:
+        if copy == "skill-copy":
+            return (self.spaced_skill if spaced else self.skill) / "scripts"
+        return (self.spaced_project if spaced else self.project).joinpath(*_BMAD_COPY)
+
+
+def _other_form(case: str, start: str, roots: _Roots) -> tuple[str, Path, Path]:
+    """The command of the case, the folder it starts from, and the hooks folder of the guard that judges it."""
+    copy = "skill-copy" if case.endswith("-skill-copy") else "bmad-copy"
+    form = case[: -len(copy) - 1]
+    if form in _RELATIVE:
+        where, text = _RELATIVE[form]
+        scripts = roots.scripts(copy, spaced=False)
+        root = scripts.parent
+        cwd = {"skill": root, "scripts": scripts, "project": roots.project}[where]
+        if copy == "bmad-copy" and where == "skill":
+            # The project root is the working folder: the path runs through the copy's folders.
+            cwd, text = roots.project, text.replace("scripts/", "/".join(_BMAD_COPY) + "/")
+        return text.format(name=_SAMPLE_SCRIPT, root=shlex.quote(str(root))), cwd, roots.skill / "scripts" / "hooks"
+    spelling = next(spelling for spelling in _SPELLINGS if form.endswith(f"-{spelling}"))
+    shape = form[: -len(spelling) - 1]
+    script = roots.scripts(copy, spaced=spelling != "plain") / _SAMPLE_SCRIPT
+    hooks = (roots.spaced_skill if copy == "skill-copy" and spelling != "plain" else roots.skill) / "scripts" / "hooks"
+    return _FORMS[shape](shlex.quote(start), _spelled(script, spelling)), roots.project, hooks
+
+
+def _form_problems(cases: list[str], start: str, common: str, roots: _Roots, env: dict, hooks: Path | None = None) -> list[str]:
+    """Each case the guard (the one the case names, or the one in `hooks`) does not deny with a kernel-form rule."""
+    problems = []
+    for case in cases:
+        command, cwd, judge = _other_form(case, start, roots)
+        problems += _not_denied(f"{case} ({command})", _guard(hooks or judge, start, common, command, cwd, env))
+    return problems
+
+
+@pytest.mark.parametrize("case", _OTHER_FORM_CASES)
+def test_other_forms_denied(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    start, common = _pin(fixture)
+    roots = _Roots(fixture, tmp_path)
+
+    assert _form_problems([case], start, common, roots, _without_run_values(fixture.env)) == []
+
+
+def test_kernel_form_twin(launch_repository, tmp_path):
+    fixture = launch_repository
+    start, common = _pin(fixture)
+    env = _without_run_values(fixture.env)
+    roots = _Roots(fixture, tmp_path)
+    cases = [case for case in _OTHER_FORM_CASES if case.endswith("-plain-skill-copy") or case.endswith("-plain-bmad-copy")]
+    cases += [f"{form}-{copy}" for form in _RELATIVE for copy in _COPIES]
+    hooks = roots.skill / "scripts" / "hooks"
+    uv_run = f"uv run {shlex.quote(str(roots.skill / 'scripts' / _SAMPLE_SCRIPT))} --help"
+    assert _not_denied("uv-run", _guard(hooks, start, common, uv_run, fixture.repo, env)) == []
+    assert _form_problems(cases, start, common, roots, env, hooks) == []
+
+    _take_out(hooks / _GUARD, "_kernel_start_gate(command)")
+
+    assert _not_allowed("uv-run", _guard(hooks, start, common, uv_run, fixture.repo, env)) == []
+    problems = _form_problems(cases, start, common, roots, env, hooks)
+    assert any(problem.startswith("uv-run-plain-skill-copy") for problem in problems), problems
+
+
+# ---------------------------------------------------------------------------
+# The accepted command a deny prints
+# ---------------------------------------------------------------------------
+
+
+def _green_latch(impl: Path, store: Path) -> None:
+    """A green latch in `impl` whose store is `store`."""
+    impl.mkdir(parents=True, exist_ok=True)
+    store.mkdir(parents=True, exist_ok=True)
+    latch = {"latch_version": 2, "store_ok": True, "backend": "jsonl", "recall": "on", "store": str(store), "run_id": _RUN_ID}
+    (impl / ".mem-state.json").write_text(json.dumps(latch), encoding="utf-8")
+
+
+def _store_rule(start: str, scripts: Path) -> str:
+    """The rule the store deny states on a pinned repository, in the words the guard gives it."""
+    return (
+        "While a run latch is present, only this skill's recall scripts reach the store, in the kernel start form: "
+        f"{shlex.quote(start)} -I -S -B followed directly by {shlex.quote(str(scripts / 'mem_recall.py'))} or "
+        f"{shlex.quote(str(scripts / 'mem_observation.py'))}, as a shell segment of its own, with no redirection, "
+        "command substitution or wrapper, in a command that changes nothing about the environment or about what a "
+        "command name resolves to."
+    )
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["kernel-form-deny-with-plain-paths", "kernel-form-deny-with-paths-that-hold-a-space", "store-deny-under-a-run-latch"],
+)
+def test_deny_prints_accepted_command(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    spaced = case != "kernel-form-deny-with-plain-paths"
+    env = _python_folder(fixture, "sample python folder" if spaced else "sample-python")
+    start, common = _pin(fixture, env)
+    assert (" " in start) == spaced, start
+    env = _without_run_values(env)
+    root = _skill_root(tmp_path / ("sample skill root" if spaced else "sample-skill-root"))
+    scripts, hooks = root / "scripts", root / "scripts" / "hooks"
+
+    if case == "store-deny-under-a-run-latch":
+        store = tmp_path / "sample-store"
+        _green_latch(fixture.repo / "_bmad-output" / "implementation-artifacts", store)
+        done = _guard(hooks, start, common, f"cat {shlex.quote(str(store / 'runs' / 'sample.jsonl'))}", fixture.repo, env)
+        decision, reason = _decision(done)
+        assert done.returncode == 2 and decision == "deny", (done.returncode, done.stdout, done.stderr)
+        assert _store_rule(start, scripts) in reason, reason
+        return
+
+    script = scripts / _SAMPLE_SCRIPT
+    done = _guard(hooks, start, common, f"uv run {shlex.quote(str(script))} --help", fixture.repo, env)
+    decision, reason = _decision(done)
+    assert done.returncode == 2 and decision == "deny", (done.returncode, done.stdout, done.stderr)
+    accepted = f"{shlex.quote(start)} -I -S -B {shlex.quote(str(script))}"
+    assert accepted in reason, reason
+    # The command the deny prints is one the guard lets through.
+    assert _not_allowed("accepted", _guard(hooks, start, common, f"{accepted} --help", fixture.repo, env)) == []
+
+
+# ---------------------------------------------------------------------------
+# The exact form, and the recall calls in it
+# ---------------------------------------------------------------------------
+
+_EXACT_CASES = ("written-bare", "plain-paths-in-single-quotes", "paths-that-hold-a-space", "a-path-that-holds-a-single-quote")
+_RECALL_CASES = ("recall-latch-while-a-latch-stands", "recall-filter", "recall-drain", "recall-write")
+
+
+def _recall_command(case: str, start: str, scripts: Path, impl: Path, store: Path, project: Path) -> str:
+    head = f"{shlex.quote(start)} -I -S -B"
+    common = f"--impl-artifacts {shlex.quote(str(impl))} --store {shlex.quote(str(store))} --project-root {shlex.quote(str(project))}"
+    recall, observation = shlex.quote(str(scripts / "mem_recall.py")), shlex.quote(str(scripts / "mem_observation.py"))
+    return {
+        "recall-latch-while-a-latch-stands": f"{head} {recall} latch --run-id {_RUN_ID} --recall on {common}",
+        "recall-filter": f"{head} {recall} filter {common} --epic 61",
+        "recall-drain": f"{head} {observation} drain {common}",
+        "recall-write": (
+            f"{head} {observation} write {common} --epic 61 --run-id {_RUN_ID} --gate-status PASS --verdict advance "
+            f"--deferred {shlex.quote(str(impl / 'deferred-work.md'))}"
+        ),
+    }[case]
+
+
+def _exact_problems(case: str, fixture, tmp_path: Path, hooks: Path | None = None) -> list[str]:
+    """What the guard (the one the case builds, or the one in `hooks`) does on the case's exact form other than let
+    it through."""
+    spaced = case == "paths-that-hold-a-space"
+    env = _python_folder(fixture, "sample python folder" if spaced else "sample-python")
+    start, common = _pin(fixture, env)
+    env = _without_run_values(env)
+    if case in _RECALL_CASES:
+        impl, store = fixture.repo / "_bmad-output" / "implementation-artifacts", tmp_path / "sample-store"
+        _green_latch(impl, store)
+        judge = hooks or _SCRIPTS / "hooks"
+        command = _recall_command(case, start, judge.parent, impl, store, fixture.repo)
+        return _not_allowed(case, _guard(judge, start, common, command, fixture.repo, env))
+    folder = {"paths-that-hold-a-space": "sample skill root", "a-path-that-holds-a-single-quote": "sample's-skill-root"}
+    root = tmp_path / folder.get(case, "sample-skill-root")
+    if hooks is None:
+        _skill_root(root)
+    judge = hooks or root / "scripts" / "hooks"
+    script = str(judge.parent / _SAMPLE_SCRIPT)
+    if case == "written-bare":
+        command = f"{start} -I -S -B {script} --help"
+    elif case == "plain-paths-in-single-quotes":
+        command = f"'{start}' -I -S -B '{script}' --help"
+    else:
+        command = f"{shlex.quote(start)} -I -S -B {shlex.quote(script)} --help"
+        if case == "a-path-that-holds-a-single-quote":
+            assert "'\"'\"'" in command, command
+    return _not_allowed(case, _guard(judge, start, common, command, fixture.repo, env))
+
+
+@pytest.mark.parametrize("case", [*_EXACT_CASES, *_RECALL_CASES, "seeded-guard-copy-that-denies-the-exact-form"])
+def test_exact_form_allowed(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    if not case.startswith("seeded"):
+        assert _exact_problems(case, fixture, tmp_path) == []
+        return
+    seeded = _with_seeded_deny(tmp_path / "sample-skill-root", '" -I -S -B " in command')
+    problems = _exact_problems("written-bare", fixture, tmp_path, seeded / "scripts" / "hooks")
+    assert problems, "the check reported nothing on a guard that denies the exact form"
+
+
+# ---------------------------------------------------------------------------
+# A script under scripts/hooks/
+# ---------------------------------------------------------------------------
+
+_HOOK_FORMS = {
+    "uv-run-of-the-guard": lambda start, hooks, common: f"uv run {shlex.quote(str(hooks / _GUARD))}",
+    "the-guard-in-the-kernel-start-form": lambda start, hooks, common: (
+        f"{shlex.quote(start)} -I -S -B {shlex.quote(str(hooks / _GUARD))} {shlex.quote(common)}"
+    ),
+    "python3-of-the-stop-hook": lambda start, hooks, common: f"python3 {shlex.quote(str(hooks / _STOP_HOOK))}",
+    "the-stop-hook-path-alone": lambda start, hooks, common: shlex.quote(str(hooks / _STOP_HOOK)),
+    "a-bash-c-payload-starting-the-guard": lambda start, hooks, common: (
+        f"bash -c {shlex.quote(f'{shlex.quote(start)} -I -S -B {shlex.quote(str(hooks / _GUARD))}')}"
+    ),
+}
+
+
+def _hook_problems(forms, start: str, common: str, judge: Path, scripts: Path, cwd: Path, env: dict) -> list[str]:
+    """Each form running a hook script of `scripts` that the guard in `judge` does not deny with a kernel-form rule."""
+    problems = []
+    for form in forms:
+        command = _HOOK_FORMS[form](start, scripts / "hooks", common)
+        problems += _not_denied(f"{form} ({command})", _guard(judge, start, common, command, cwd, env))
+    return problems
+
+
+@pytest.mark.parametrize("form", list(_HOOK_FORMS))
+def test_hooks_script_run_denied(form, launch_repository, tmp_path):
+    fixture = launch_repository
+    start, common = _pin(fixture)
+    root = _skill_root(tmp_path / "sample-skill-root")
+    hooks = root / "scripts" / "hooks"
+
+    assert _hook_problems([form], start, common, hooks, root / "scripts", fixture.repo, _without_run_values(fixture.env)) == []
+
+
+def test_hooks_script_twin(launch_repository, tmp_path):
+    fixture = launch_repository
+    start, common = _pin(fixture)
+    env = _without_run_values(fixture.env)
+    root = _skill_root(tmp_path / "sample-skill-root")
+    hooks = root / "scripts" / "hooks"
+    assert _hook_problems(list(_HOOK_FORMS), start, common, hooks, root / "scripts", fixture.repo, env) == []
+
+    _take_out(hooks / _GUARD, "_hook_script_gate(command)")
+
+    problems = _hook_problems(list(_HOOK_FORMS), start, common, hooks, root / "scripts", fixture.repo, env)
+    assert any(problem.startswith("the-guard-in-the-kernel-start-form") for problem in problems), problems
+    # Let through, the hook script runs: started as the call writes it, the guard lets a Read through.
+    command = _HOOK_FORMS["the-guard-in-the-kernel-start-form"](start, hooks, common)
+    assert _not_allowed("the hook script", _guard(hooks, start, common, command, fixture.repo, env)) == []
+    read = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": str(fixture.repo / "pytest.ini")}, "cwd": str(fixture.repo)}
+    ran = subprocess.run(["/bin/sh", "-c", command], cwd=fixture.repo, env=env, input=json.dumps(read), capture_output=True, text=True, timeout=_TIMEOUT)
+    assert ran.returncode == 0 and not ran.stdout.strip(), (ran.returncode, ran.stdout, ran.stderr)
+
+
+def test_hooks_script_deny_names_exit(launch_repository, tmp_path):
+    fixture = launch_repository
+    start, common = _pin(fixture)
+    root = _skill_root(tmp_path / "sample-skill-root")
+    hooks = root / "scripts" / "hooks"
+    command = _HOOK_FORMS["uv-run-of-the-guard"](start, hooks, common)
+
+    done = _guard(hooks, start, common, command, fixture.repo, _without_run_values(fixture.env))
+
+    decision, reason = _decision(done)
+    assert done.returncode == 2 and decision == "deny", (done.returncode, done.stdout, done.stderr)
+    assert _kernel_form_rules(reason), reason
+    assert "Claude Code starts the hooks" in reason, reason
+    assert "a test run exercises one" in reason, reason
+
+
+# ---------------------------------------------------------------------------
+# The three install-time scripts, and the rules the guard keeps elsewhere
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("case", [*_INSTALL_TIME, "seeded-guard-copy-that-denies-an-install-time-script"])
+def test_install_time_scripts_allowed(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    start, common = _pin(fixture)
+    env = _without_run_values(fixture.env)
+    if not case.startswith("seeded"):
+        command = f"uv run {shlex.quote(str(_SCRIPTS / case))} --help"
+        assert _not_allowed(case, _guard(_SCRIPTS / "hooks", start, common, command, fixture.repo, env)) == []
+        return
+    root = _with_seeded_deny(tmp_path / "sample-skill-root", '"merge_" in command')
+    command = f"uv run {shlex.quote(str(root / 'scripts' / _INSTALL_TIME[0]))} --help"
+    problems = _not_allowed(_INSTALL_TIME[0], _guard(root / "scripts" / "hooks", start, common, command, fixture.repo, env))
+    assert problems, "the check reported nothing on a guard that denies an install-time script"
+
+
+def _old_rule_problems(case: str, scripts: Path, start: str, fixture, other: Path, env: dict) -> list[str]:
+    """What the guard in `scripts`/hooks did other than let through `uv run` of a kernel script and of a hook script,
+    on the repository `other` with no pin witness, or with the guard started in the old command form."""
+    problems = []
+    for script in (scripts / _SAMPLE_SCRIPT, scripts / "hooks" / _STOP_HOOK):
+        command = f"uv run {shlex.quote(str(script))} --help"
+        if case == "a-repository-with-no-pin-witness":
+            done = _guard(scripts / "hooks", start, os.path.realpath(other / ".git"), command, other, env)
+        else:
+            event = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(fixture.repo)}
+            done = subprocess.run(
+                [sys.executable, str(scripts / "hooks" / _GUARD)],
+                cwd=fixture.repo,
+                env=env,
+                input=json.dumps(event),
+                capture_output=True,
+                text=True,
+                timeout=_TIMEOUT,
+            )
+        problems += _not_allowed(f"{case}: {command}", done)
+    return problems
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["a-repository-with-no-pin-witness", "the-guard-in-the-old-command-form", "seeded-guard-copy-that-denies-a-kernel-script-anywhere"],
+)
+def test_old_rules_without_a_pin_or_in_the_old_form(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    start, _ = _pin(fixture)
+    env = _without_run_values(fixture.env)
+    other = _git_helper().init(tmp_path / "sample-unpinned")
+    if not case.startswith("seeded"):
+        assert _old_rule_problems(case, _SCRIPTS, start, fixture, other, env) == []
+        return
+    root = _with_seeded_deny(tmp_path / "sample-skill-root", f"{_SAMPLE_SCRIPT!r} in command")
+    problems = _old_rule_problems("a-repository-with-no-pin-witness", root / "scripts", start, fixture, other, env)
+    assert problems, "the check reported nothing on a guard that denies a kernel script on a repository with no pin witness"
+
+
+# ---------------------------------------------------------------------------
+# The readings the rules make of a command
+# ---------------------------------------------------------------------------
+
+
+def _load_guard(path: Path):
+    """The guard at `path`, loaded in this process under a name of its own, for the readings it makes of a
+    command; never started as the hook."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(f"sample_guard_{abs(hash(str(path)))}", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.fixture
+def guard():
+    return _load_guard(_SCRIPTS / "hooks" / _GUARD)
+
+
+# Each command, and the kernel script the reading finds it running (among others), or "" for one it finds running
+# none.
+_READINGS = {
+    "a-module-option": ("python3 -m gate_eval", "gate_eval.py"),
+    "a-module-option-ending-a-cluster-with-a-dotted-module": ("python3 -Im scripts.gate_eval", "gate_eval.py"),
+    "a-module-option-glued-to-its-module": ("python3 -mgate_eval", "gate_eval.py"),
+    "a-module-option-of-uv": ("uv run --module=gate_eval", "gate_eval.py"),
+    "a-module-option-with-no-module-after-it": ("python3 -m", ""),
+    "a-module-option-naming-another-module": ("python3 -m sample_module", ""),
+    "a-module-option-outside-a-runner-segment": ("sample-tool -m gate_eval; python3 sample.py", ""),
+    "a-name-in-an-assignment-then-a-variable": ('sample_name=gate_eval.py; python3 "$sample_name"', "gate_eval.py"),
+    "a-backquote-substitution": ("echo `python3 gate_eval.py`", "gate_eval.py"),
+    "a-brace-expansion": ("python3 {gate_eval,sample}.py", "gate_eval.py"),
+    "a-brace-expansion-as-the-command-word": ("gate_eval.p{y,x} --help", "gate_eval.py"),
+    "an-extglob-group": ("python3 @(gate_eval).py", "gate_eval.py"),
+    "an-ansi-c-string": ("python3 $'gate\\x5feval.py'", "gate_eval.py"),
+    "a-name-in-another-case": ("python3 GATE_EVAL.PY", "gate_eval.py"),
+    "an-escaped-character-and-an-unbalanced-quote": ("python3 gate\\_eval.py '", "gate_eval.py"),
+    "a-glob-with-no-folder": ("python3 gate_e*.py", "gate_eval.py"),
+    "a-glob-in-a-scripts-folder": ("python3 sample/scripts/gate_e*.py", "gate_eval.py"),
+    "a-glob-in-the-current-folder": ("python3 ./gate_e*.py", "gate_eval.py"),
+    "a-glob-in-the-parent-folder": ("python3 ../gate_e*.py", "gate_eval.py"),
+    "a-glob-in-a-folder-a-variable-names": ("python3 $SAMPLE_FOLDER/gate_e*.py", "gate_eval.py"),
+    "a-glob-in-a-folder-a-glob-names": ("python3 sample/scr*/gate_e*.py", "gate_eval.py"),
+    "a-glob-in-another-folder": ("uv run pytest tests/*.py", ""),
+    "a-glob-in-the-root-folder": ("python3 /gate_e*.py", ""),
+    "a-glob-longer-than-a-file-name": ("python3 " + "?" * 300, "gate_eval.py"),
+    "a-long-word-with-no-glob": ("python3 " + "s" * 300, ""),
+    "find-with-exec": ("find . -name gate_eval.py -execdir sample-tool {} +", "gate_eval.py"),
+    "find-with-no-exec": ("find . -name gate_eval.py", ""),
+    "a-script-file-as-the-command-word": ("sample_wrapper.sh gate_eval.py", "gate_eval.py"),
+    "a-glob-as-the-command-word": ("pyth[o]n3 gate_eval.py", "gate_eval.py"),
+    "a-variable-as-the-command-word": ("$SAMPLE_RUNNER gate_eval.py", "gate_eval.py"),
+    "a-quoted-interpreter-word-and-an-unbalanced-quote": ("'python3' gate_eval.py '", "gate_eval.py"),
+    "the-test-command": ("[ -f gate_eval.py ] && echo sample", ""),
+    "an-interpreter-word": ("python3.11 gate_eval.py", "gate_eval.py"),
+    "a-runner-word": ("uv run gate_eval.py", "gate_eval.py"),
+    "a-read-of-the-script": ("cat gate_eval.py", ""),
+    "a-pipe-into-an-interpreter": ("cat gate_eval.py | python3 -", "gate_eval.py"),
+    "a-heredoc-into-a-shell": ("cat <<'EOF' | sh\nuv run gate_eval.py\nEOF", "gate_eval.py"),
+    "a-heredoc-written-to-a-file": ("cat <<'EOF' > sample.md\nuv run gate_eval.py\nEOF", ""),
+    "an-assignment-holding-a-pipe-before-an-interpreter": ("sample_value='a|b' python3 gate_eval.py", "gate_eval.py"),
+    "a-double-quoted-pipe-and-a-comment-holding-an-apostrophe": (
+        "sample_value=\"a|b\" python3 gate_eval.py # sample's",
+        "gate_eval.py",
+    ),
+    "an-unbalanced-quote": ("python3 gate_eval.py '", "gate_eval.py"),
+    "an-install-time-script": ("uv run merge_config.py", ""),
+}
+
+
+@pytest.mark.parametrize("case", list(_READINGS))
+def test_command_reading(case, guard):
+    command, script = _READINGS[case]
+
+    found = guard._scripts_run(command, guard._kernel_names(), "scripts")
+
+    assert (script in found) if script else found == [], found
+
+
+_START = "/opt/sample-python/bin/python3"
+_SPACED_START = "/opt/sample python/bin/python3"
+
+
+def _exact_reading(case: str, scripts: str) -> tuple[str, str, bool]:
+    """The start path, the command and whether the case's command is the exact form, `scripts` being the guard's
+    scripts folder."""
+    script = f"{scripts}/{_SAMPLE_SCRIPT}"
+    exact = f"{_START} -I -S -B {script}"
+    return {
+        "the-exact-form": (_START, f"{exact} --help", True),
+        "blanks-between-the-words": (_START, f"{_START}  -I\t-S -B {script} --help", True),
+        "blanks-and-a-line-break-around-it": (_START, f"  {exact} --help \n", True),
+        "double-quoted-paths": (_START, f'"{_START}" -I -S -B "{script}" --help', True),
+        "a-start-path-with-an-escaped-space": (_SPACED_START, f"{_SPACED_START.replace(' ', chr(92) + ' ')} -I -S -B {script}", True),
+        "a-substitution-in-an-argument": (_START, f'{exact} --sample "$(true)"', False),
+        "rebinding-text-in-an-argument": (_START, f"{exact} --sample '((1))'", False),
+        "an-unbalanced-quote": (_START, f"{exact} --sample '", False),
+        "an-operator-after-it": (_START, f"{exact} --help; true", False),
+        "a-redirection": (_START, f"{exact} > sample.json", False),
+        "a-character-glued-to-the-script-path": (_START, f"{exact}#sample", False),
+        "fewer-words": (_START, f"{_START} -I -S -B", False),
+        "a-variable-as-the-start-path": (_START, f"$SAMPLE_START -I -S -B {script}", False),
+        "another-start-path": (_START, f"/opt/other-python/bin/python3 -I -S -B {script}", False),
+        "other-flags": (_START, f"{_START} -I -S -E {script}", False),
+        "a-script-outside-the-scripts-folder": (_START, f"{_START} -I -S -B /opt/sample/{_SAMPLE_SCRIPT}", False),
+        "an-install-time-script": (_START, f"{_START} -I -S -B {scripts}/{_INSTALL_TIME[0]}", False),
+    }[case]
+
+
+_EXACT_READINGS = (
+    "the-exact-form",
+    "blanks-between-the-words",
+    "blanks-and-a-line-break-around-it",
+    "double-quoted-paths",
+    "a-start-path-with-an-escaped-space",
+    "a-substitution-in-an-argument",
+    "rebinding-text-in-an-argument",
+    "an-unbalanced-quote",
+    "an-operator-after-it",
+    "a-redirection",
+    "a-character-glued-to-the-script-path",
+    "fewer-words",
+    "a-variable-as-the-start-path",
+    "another-start-path",
+    "other-flags",
+    "a-script-outside-the-scripts-folder",
+    "an-install-time-script",
+)
+
+
+@pytest.mark.parametrize("case", _EXACT_READINGS)
+def test_exact_form_reading(case, guard):
+    start, command, expected = _exact_reading(case, guard._scripts_dir())
+
+    assert guard._exact_kernel_call(command, start) is expected, command
+
+
+@pytest.mark.parametrize("case", ["kernel-script-in-the-resolved-scripts-folder", "hook-script-in-the-resolved-hooks-folder"])
+def test_paths_through_a_link(case, tmp_path):
+    if case == "kernel-script-in-the-resolved-scripts-folder":
+        real = _skill_root(tmp_path / "sample-skill-root")
+        os.symlink(real, tmp_path / "sample-link", target_is_directory=True)
+        linked = _load_guard(tmp_path / "sample-link" / "scripts" / "hooks" / _GUARD)
+        command = f"{_START} -I -S -B {real / 'scripts' / _SAMPLE_SCRIPT}"
+        assert linked._exact_kernel_call(command, _START) is True, command
+        return
+    # The guard linked alone into a folder: the other hook scripts are found in the folder its link leads to.
+    (tmp_path / "sample-hooks").mkdir()
+    os.symlink(_SCRIPTS / "hooks" / _GUARD, tmp_path / "sample-hooks" / _GUARD)
+    linked = _load_guard(tmp_path / "sample-hooks" / _GUARD)
+    assert linked._scripts_run(f"python3 {_STOP_HOOK}", linked._hook_names(), "hooks") == [_STOP_HOOK]
