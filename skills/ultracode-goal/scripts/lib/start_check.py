@@ -51,8 +51,12 @@ code loaded before the script's first line can make answer anything.
 
 Imports only ``sys`` at its top, so the version check runs before anything a
 script imports; the self-check imports the resolver and the pin library when
-it runs.
+it runs. Its annotations are never evaluated (``from __future__ import
+annotations``), so a Python below the range that cannot evaluate them still
+reaches the version check and refuses.
 """
+
+from __future__ import annotations
 
 import sys
 

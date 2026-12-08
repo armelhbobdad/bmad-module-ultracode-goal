@@ -35,6 +35,18 @@ refuses on a Python outside the tested range, with no exception.
 - `test_version_refusal_names_range`: the version refusal names the range
   each script's header declares and a Python inside it, with the command
   that installs it.
+- `test_version_refused_on_a_real_interpreter_below_the_range`: each
+  top-level kernel script started in the kernel start form on a real
+  interpreter below the range, the one `uv python find` answers for `<3.11`
+  and for `<3.10`, refuses with its lane's exit status, the version
+  refusal on stderr, nothing on stdout and no traceback; a parameter is
+  skipped where uv finds no such interpreter.
+- `test_start_time_modules_evaluate_no_annotation`: `lib/native_windows.py`
+  and `lib/start_check.py`, which every kernel script loads before its
+  version check, evaluate no annotation at import, so an interpreter below
+  the range that cannot evaluate one still reaches the refusal. Its seeded
+  case, `lib/start_check.py` without its `from __future__ import
+  annotations`, is reported.
 - `test_hooks_wrong_start`: on a pinned repository the guard, started in the
   kernel form by another interpreter or without `-I` or `-S`, exits 2, and
   the Stop hook started that way exits 0 and books nothing, each with the
@@ -426,6 +438,68 @@ def test_version_refusal_names_range(where, tmp_path):
         assert declared in done.stderr, (name, done.stderr)
         assert f"Python {inside}" in done.stderr, (name, done.stderr)
         assert f"`uv python install {inside}`" in done.stderr, (name, done.stderr)
+
+
+def _below_the_range(spec: str) -> str | None:
+    """The interpreter `uv python find` answers for `spec`, a range below the tested one; None where uv finds none,
+    or where there is no uv."""
+    uv = shutil.which("uv")
+    if uv is None:
+        return None
+    found = subprocess.run(
+        [uv, "python", "find", "--no-config", "--no-project", spec], capture_output=True, text=True, timeout=_TIMEOUT
+    )
+    return found.stdout.strip() if found.returncode == 0 and found.stdout.strip() else None
+
+
+@pytest.mark.parametrize("spec", ["<3.11", "<3.10"])
+def test_version_refused_on_a_real_interpreter_below_the_range(spec, tmp_path):
+    interpreter = _below_the_range(spec)
+    if interpreter is None:
+        pytest.skip(f"uv finds no interpreter for {spec} on this host")
+    folder, env = _plain_folder(tmp_path)
+    problems = []
+    for name in _KERNEL_SCRIPTS:
+        done = _start([interpreter, "-I", "-S", "-B", _SCRIPTS / name, "--help"], folder, env)
+        if done.returncode != _lane(name):
+            problems.append(f"{name}: exit {done.returncode}, not {_lane(name)}")
+        if done.stdout or "Traceback" in done.stderr or f"{name} refuses to start on Python" not in done.stderr:
+            problems.append(f"{name}: no version refusal: {done.stdout[:200]!r} {done.stderr[-400:]!r}")
+        if _OUT_OF_RANGE not in done.stderr:
+            problems.append(f"{name}: stderr does not say {_OUT_OF_RANGE!r}")
+    assert problems == [], interpreter
+
+
+def _annotation_problems(source: str, name: str) -> list[str]:
+    """Each annotation `source` evaluates when it is imported: none under `from __future__ import annotations`."""
+    tree = ast.parse(source)
+    if any(
+        isinstance(node, ast.ImportFrom) and node.module == "__future__" and any(alias.name == "annotations" for alias in node.names)
+        for node in tree.body
+    ):
+        return []
+    problems = []
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            arguments = [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs, node.args.vararg, node.args.kwarg]
+            if node.returns is not None or any(argument is not None and argument.annotation is not None for argument in arguments):
+                problems.append(f"{name}: the signature of {node.name} is annotated, and evaluated at import")
+        elif isinstance(node, ast.AnnAssign):
+            problems.append(f"{name}: line {node.lineno} holds an annotation evaluated at import")
+    return problems
+
+
+@pytest.mark.parametrize("case", ["native_windows.py", "start_check.py", "seeded-start-check-without-its-future-import"])
+def test_start_time_modules_evaluate_no_annotation(case, tmp_path):
+    if case.startswith("seeded-"):
+        source = (_SCRIPTS / "lib" / "start_check.py").read_text(encoding="utf-8")
+        line = "from __future__ import annotations\n"
+        assert source.count(line) == 1
+        seeded = tmp_path / "start_check.py"
+        seeded.write_text(source.replace(line, ""), encoding="utf-8")
+        assert _annotation_problems(seeded.read_text(encoding="utf-8"), seeded.name), case
+        return
+    assert _annotation_problems((_SCRIPTS / "lib" / case).read_text(encoding="utf-8"), case) == []
 
 
 # ---------------------------------------------------------------------------
