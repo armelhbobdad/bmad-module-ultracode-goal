@@ -93,14 +93,19 @@ neither does `--rollup` or `--assert-armed`.
     in the local settings file (step 4, `lib/launch_steps.py`); writes the new
     segment's launch plan-row record, the story rows of `--epic` in `sprint-status.yaml`
     (step 5); hashes the manifest (step 6); writes the segment record (step
-    7): the interpreter, the `git` and `gh` paths, the `--workflow-values`
-    object when given, then the launch entry with its time, the pin digest,
+    7): the interpreter, the `git` and `gh` paths and the `--workflow-values`
+    object when given, written first of all the new segment's folder holds
+    (before step 5), so a launch cut off at any later write leaves a latest
+    segment folder whose record names the start path and the run values,
+    then the launch entry with its time, the pin digest,
     the remote's address and `git ls-remote --get-url` value without their
     userinfo, the BMAD release, the `permissions.allow` list as step 4 left
     it, the minimum length in gated stories, the step-log listing's digest and
     the hashes of the step-log entries it consumes and of the pin-history
     entries it is about to append; writes the tip record's segment-open entry with the tips
-    of the Epic branch and of every protected branch (step 8); writes both pin
+    of the Epic branch and of every protected branch, the list
+    `--workflow-values` carries under `protected_branches`, else
+    `--protected-branch` (step 8); writes both pin
     copies, then appends the pin-history entry of class `launch`, reason
     `first-launch` or `boundary-re-pin` (step 9), after, for a broken-state
     ruling, keeping each old pin-history copy under a dated name and
@@ -116,10 +121,18 @@ neither does `--rollup` or `--assert-armed`.
     start path, real path or version, and of a `git` or `gh` path or real
     path, with the old and the new value, against the record its step 3
     keeps from (the previous segment's, or at a pin break the current
-    one's), each field taken from the latest entry that holds it
-    (`lib/launch_steps.py`); a first launch prints none.
+    one's), each field taken from the latest entry that names it, a null
+    included, so a tool recorded as absent is printed once as gone and once
+    as found again (`lib/launch_steps.py`); a first launch prints none.
   - With no interpreter inside the tested range, step 3 removes the folders
     it made, prints the refusal on stderr and nothing on stdout, and exits 1.
+  - A state root that cannot be placed (a relative `ULTRACODE_STATE_ROOT`, an
+    account with no home), one step 3 cannot make, and a manifest input that
+    cannot be read each end the launch the same way: one line on stderr
+    naming the variable, the folder or the path and the way out, nothing on
+    stdout, exit 1. A launch that waits on a blocker reads nothing under the
+    state root, so where it cannot be placed the report still prints, its
+    `launch` key naming what the launch waits on.
   - A local settings file step 4 cannot rewrite (no JSON object, or a hooks
     or allow list of another type than Claude Code reads) is refused before
     the launch writes anything: the refusal names the file and the way out
@@ -2722,6 +2735,9 @@ def _pending(common_dir: Path) -> list[tuple[dict, str]]:
     # The folder every segment's folder lies in, found through a segment id that stands for any.
     segments = ucg_records.record_path("segment-record", common_dir, segment_id="any", name="any").parent.parent
     for name in os.listdir(segments) if segments.is_dir() else ():
+        # Only a folder named as a segment is one: a stray name there (a dot-file a file manager leaves, say) is none.
+        if not ids.SEGMENT_ID.fullmatch(name):
+            continue
         for carrier in _segment_record(common_dir, name):
             hashes = carrier.get(launch_steps.CONSUMED_KEY)
             if isinstance(hashes, list):
@@ -2768,15 +2784,21 @@ def _keep_old_histories(common_dir: Path, segment: str) -> None:
 
 
 def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: list, options: argparse.Namespace) -> dict:
-    """A launch that opens a new segment: steps 2 to 10, the local settings file read for step 4 before step 2."""
+    """A launch that opens a new segment: steps 2 to 10, the local settings file read for step 4 before step 2, and
+    the segment record's entries of step 3's result written before anything else lands in the new segment's folder:
+    every reader takes the latest segment folder as the current segment and its record as the source of the start
+    path and the run values."""
     settings = launch_steps.read_settings(project_root)
     previous = pin_common.current_segment(common_dir)
     if previous is not None:
         _write_missing_end_record(project_root, common_dir, previous, options.impl_artifacts, options.epic)
     recorded = launch_steps.recorded_fields(common_dir, previous)
+    # What the previous launch recorded, a null included: the changes are told against it.
+    last = launch_steps.recorded_fields(common_dir, previous, nulls=True)
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
     launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
     segment = new_segment_id(previous)
+    launch_steps.write_segment_record(common_dir, segment, _segment_fields(found, options.workflow_values))
     rows = _plan_rows(project_root, options.impl_artifacts, options.epic)
     _write_plan_rows(common_dir, segment, pin_common.LAUNCH_PLAN_ROWS, "launch", options.epic, rows)
     manifest = pin_common.manifest(project_root, segment)
@@ -2822,7 +2844,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         launch_steps.CONSUMED_KEY: consumed,
         pin_common.CARRIED_KEY: [pin_common.entry_hash(entry) for entry in history],
     }
-    launch_steps.write_segment_record(common_dir, segment, [*_segment_fields(found, options.workflow_values), launch])
+    launch_steps.write_segment_record(common_dir, segment, [launch])
     _write_segment_open(project_root, common_dir, segment, options.epic_branch, options.protected)
     pin_common.write_pin(common_dir, manifest, segment_id=segment, ucg_version=version)
     if rulings:
@@ -2831,7 +2853,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         pin_common.append_history(common_dir, entry)
     return {
         **found,
-        "changes": launch_steps.changed_fields(recorded, found),
+        "changes": launch_steps.changed_fields(last, found),
         "segment": segment,
         "reason": reason,
         "pin_digest": manifest["digest"],
@@ -2845,6 +2867,8 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
     appended to its record in the place of step 7."""
     settings = launch_steps.read_settings(project_root)
     recorded = launch_steps.recorded_fields(common_dir, segment)
+    # What the last launch recorded, a null included, read before this one's entry: the changes are told against it.
+    last = launch_steps.recorded_fields(common_dir, segment, nulls=True)
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
     launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
     manifest = pin_common.manifest(project_root, segment)
@@ -2879,7 +2903,7 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
     pin_common.append_history(common_dir, ruling)
     return {
         **found,
-        "changes": launch_steps.changed_fields(recorded, found),
+        "changes": launch_steps.changed_fields(last, found),
         "segment": segment,
         "reason": PIN_BREAK,
         "pin_digest": manifest["digest"],
@@ -2893,17 +2917,24 @@ def _segment_launch(project_root: Path, report: dict, options: argparse.Namespac
 
     None when `project_root` lies in no git repository, or when its repository holds a pin witness and its step log
     no entry a launch consumes that no launch has consumed. On a report holding a blocker other than `git_branch`
-    and `git_clean`, it writes nothing and names those blockers under `waits_on`. Raises launch_steps.NoInterpreter
-    and launch_steps.ArmingError."""
+    and `git_clean`, it writes nothing and names those blockers under `waits_on`, also where the state root cannot
+    be placed, since a launch that waits reads nothing under it. Raises launch_steps.NoInterpreter,
+    launch_steps.ArmingError, launch_steps.StateRootUnmade, ucg_records.StateRootError and pin_common.ManifestError,
+    each a refusal whose words name the way out."""
     try:
         common_dir = ucg_records.find_common_dir(project_root)
     except ucg_records.GitLayoutError:
         return None
-    witness = pin_common.has_pin(common_dir)
-    pending = _pending(common_dir)
+    waits_on = [blocker["id"] for blocker in report["blockers"] if blocker["id"] not in LAUNCH_BLOCKERS]
+    try:
+        witness = pin_common.has_pin(common_dir)
+        pending = _pending(common_dir)
+    except ucg_records.StateRootError:
+        if waits_on:
+            return {"waits_on": waits_on}
+        raise
     if witness and not pending:
         return None
-    waits_on = [blocker["id"] for blocker in report["blockers"] if blocker["id"] not in LAUNCH_BLOCKERS]
     if waits_on:
         return {"waits_on": waits_on}
     kinds = {entry["entry"] for entry, _ in pending}
@@ -3067,19 +3098,30 @@ def main(argv: list[str] | None = None) -> int:
         protected_branches=protected,
         profile=args.profile,
     )
-    # The Epic branch's prefix: the one the workflow values carry, else --epic-branch-prefix.
-    prefix = (args.workflow_values or {}).get("epic_branch_prefix", args.epic_branch_prefix)
+    # The Epic branch's prefix: the one the workflow values carry, else --epic-branch-prefix. The protected branches
+    # the launch records the tips of: the list the workflow values carry, which the guard reads from the segment
+    # record, else --protected-branch.
+    values = args.workflow_values or {}
+    prefix = values.get("epic_branch_prefix", args.epic_branch_prefix)
+    carried = values.get("protected_branches")
+    if isinstance(carried, list) and all(isinstance(name, str) for name in carried):
+        launch_protected = tuple(carried)
+    else:
+        launch_protected = protected
     options = argparse.Namespace(
         epic=args.epic,
         impl_artifacts=impl_artifacts,
-        protected=protected,
+        protected=launch_protected,
         epic_branch=f"{prefix}{args.epic}",
         workflow_values=args.workflow_values,
     )
     try:
         launch = _segment_launch(project_root, report, options)
-    except (launch_steps.NoInterpreter, launch_steps.ArmingError) as refusal:
+    except (launch_steps.NoInterpreter, launch_steps.ArmingError, launch_steps.StateRootUnmade) as refusal:
         print(refusal, file=sys.stderr)
+        return 1
+    except (ucg_records.StateRootError, pin_common.ManifestError) as refusal:
+        print(f"UCG could not launch the segment: {refusal}, then run preflight again.", file=sys.stderr)
         return 1
     if launch is not None:
         report["launch"] = launch

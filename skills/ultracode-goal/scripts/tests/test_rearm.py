@@ -35,8 +35,9 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   file a command names gone (the hooks armed from a skill root that is no
   more), and with a start path that cannot be started, a guard command on
   another spelling of the start path, one on another common dir, a second
-  guard entry and a record holding no start path, `rearm.py` runs and
-  re-arms both hooks and the allow rule in the kernel start form, on the
+  guard entry, a record holding no start path, and the start path gone with
+  the git the record holds removed too (its git calls then take PATH's, with
+  no traceback), `rearm.py` runs and re-arms both hooks and the allow rule in the kernel start form, on the
   recorded start path where that one passes the self-check and on the one
   the chooser finds otherwise, the installed copy's hook scripts named.
 - `test_no_config_ignores_python_version`: started as
@@ -470,6 +471,7 @@ _TRIGGERS = {
     "common-dir-of-another-repository": "recorded",
     "second-guard-entry-beside-it": "recorded",
     "no-recorded-start-path": "found",
+    "start-path-gone-and-the-recorded-git-removed": "found",
 }
 
 
@@ -494,6 +496,12 @@ def _break(fixture, tmp_path: Path, case: str, start: str, common: str) -> None:
     stop = next(item for group in settings["hooks"]["Stop"] for item in group["hooks"] if _STOP_HOOK in item["command"])
     if case == "start-path-gone":
         os.unlink(start)
+    elif case == "start-path-gone-and-the-recorded-git-removed":
+        # The git the record holds removed too, another one further on PATH: the git calls take PATH's.
+        os.unlink(start)
+        real_git = os.path.realpath(fixture.bin / "git")
+        (fixture.bin / "git").unlink()
+        _link(tmp_path / "sample-found-python" / "git", real_git)
     elif case == "self-check-fails-on-the-start-path":
         # A wrapper that starts the same interpreter by its own path: the real path of sys.executable is then not the
         # start path's.
@@ -535,6 +543,7 @@ def test_trigger_cases(case, launch_repository, tmp_path):
     done = _rearm(fixture, env=env, answer=_TYPED)
 
     assert done.returncode == 0, done.stderr
+    assert "Traceback" not in done.stderr, done.stderr
     armed = start if _TRIGGERS[case] == "recorded" else str(found)
     settings = _read(_settings_file(fixture))
     # Both hooks, once each, in the kernel start form on that interpreter, the installed copy's scripts named.

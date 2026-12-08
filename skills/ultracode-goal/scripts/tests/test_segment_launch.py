@@ -19,7 +19,9 @@ records it writes beside the pin.
 - The launch runs only on a report whose blockers are none or only
   `git_branch` and `git_clean`, and there only when no pin witness exists or
   the step log holds a boundary declaration, a pin-break ruling or a
-  broken-state ruling no launch has consumed. On any other report it writes
+  broken-state ruling no launch has consumed. Where none is due, a report
+  holding another blocker gives no `launch` key, and a stray name in the
+  segments folder that no segment id takes is read as no segment. On any other report it writes
   nothing, consumes no entry and names the blockers it waits on under its
   key. A step log that cannot be read holds no entry, and a launch cut off
   before its segment record leaves no witness. Its seeded case shows the check
@@ -29,12 +31,25 @@ records it writes beside the pin.
   keeps each old pin-history copy under a dated name and starts both afresh.
   Its seeded case shows the check reporting an entry appended before its
   carrier holds it.
+- A launch that cannot place its state root (a relative
+  `ULTRACODE_STATE_ROOT`), cannot make it (a base this account cannot write)
+  or cannot read a manifest input refuses in one line on stderr naming the
+  variable, the folder or the path and the way out, prints nothing on stdout
+  and exits 1, with no traceback; one that waits on a blocker prints its
+  report and what it waits on even where the state root cannot be placed.
+- A launch stopped right after a write: after arming, the first launch
+  leaves no witness; after its segment record, after pin copy 1 and after
+  both pin copies, a pin witness and the broken state. A boundary re-pin
+  stopped right after its launch plan-row record leaves a latest segment
+  folder whose record names the start path, so the start-time self-check and
+  the guard still refuse a kernel script started in another form.
 - After a pin-history append stopped between its two writes, the next launch,
   a pin break in the same segment or a boundary re-pin opening a later one,
   leaves the two pin-history copies byte-equal, the stopped line in both, and
   the pin sound.
 - The launch writes the tip record's segment-open entry, with the tips of the
-  Epic branch and of every protected branch, and prints every step-log entry
+  Epic branch and of every protected branch (the list `--workflow-values`
+  carries, else `--protected-branch`), and prints every step-log entry
   since the last pin under its key, storing that listing in the segment's
   folder and its digest in the segment record.
 - A first launch from a headless session writes what an attended one writes.
@@ -140,8 +155,9 @@ def _state_root(fixture) -> Path:
 
 
 def _segments(fixture) -> list[str]:
+    """The names of the segment folders, a name no segment id takes left out."""
     folder = _state_root(fixture) / "segments"
-    return sorted(os.listdir(folder)) if folder.is_dir() else []
+    return sorted(name for name in os.listdir(folder) if _SEGMENT_ID.fullmatch(name)) if folder.is_dir() else []
 
 
 def _segment_record(fixture, segment: str) -> list[dict]:
@@ -360,6 +376,14 @@ def _arrange(case: str, fixture) -> list[str] | None:
     first = _launched(fixture)
     if case == "witness-with-nothing-unconsumed":
         return None
+    if case == "witness-with-nothing-unconsumed-and-a-stray-name-in-the-segments-folder":
+        # A file no segment id names, as a file manager leaves one: no segment, and nothing to read.
+        (_state_root(fixture) / "segments" / ".sample-stray-file").write_text("sample\n", encoding="utf-8")
+        return None
+    if case == "witness-with-nothing-unconsumed-holding-tea-skills-and-branch":
+        # A blocker the launch would wait on, where no launch is due: nothing to wait for.
+        shutil.rmtree(skills / "bmad-testarch-trace")
+        return None
     if case == "witness-with-every-entry-consumed":
         _declare(fixture, "boundary-declaration", segment=first["segment"])
         _launched(fixture)
@@ -387,11 +411,21 @@ def _arrange(case: str, fixture) -> list[str] | None:
 
 
 # The cases where no launch runs, with nothing to wait on.
-_NO_LAUNCH = ("witness-with-nothing-unconsumed", "witness-with-every-entry-consumed", "witness-and-a-step-log-that-cannot-be-read")
+_NO_LAUNCH = (
+    "witness-with-nothing-unconsumed",
+    "witness-with-nothing-unconsumed-and-a-stray-name-in-the-segments-folder",
+    "witness-with-nothing-unconsumed-holding-tea-skills-and-branch",
+    "witness-with-every-entry-consumed",
+    "witness-and-a-step-log-that-cannot-be-read",
+)
+# The blockers beside the launch's own that a case holds where no launch runs.
+_NO_LAUNCH_BLOCKERS = {"witness-with-nothing-unconsumed-holding-tea-skills-and-branch": {"tea_skills"}}
 
 _TRIGGER_CASES = [
     "first-preflight-holding-only-branch-and-clean",
     "witness-with-nothing-unconsumed",
+    "witness-with-nothing-unconsumed-and-a-stray-name-in-the-segments-folder",
+    "witness-with-nothing-unconsumed-holding-tea-skills-and-branch",
     "witness-with-every-entry-consumed",
     "witness-and-a-step-log-that-cannot-be-read",
     "unconsumed-boundary-declaration",
@@ -438,7 +472,7 @@ def test_launch_trigger_rule(case, repository, tmp_path):
         assert report["launch"] == {"waits_on": waits_on}
         assert _changed(before, _tree(*folders)) == [], "a launch that waits wrote something"
         return
-    assert set(blockers) <= _LAUNCH_BLOCKERS, blockers
+    assert set(blockers) - _LAUNCH_BLOCKERS == _NO_LAUNCH_BLOCKERS.get(case, set()), blockers
     if case == "first-preflight-holding-only-branch-and-clean":
         assert set(blockers) == _LAUNCH_BLOCKERS
     if case in _NO_LAUNCH:
@@ -551,6 +585,171 @@ def test_carrier_holds_entry_hash(launch, repository, tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# A launch that cannot place, make or read what it writes refuses in one line
+# ---------------------------------------------------------------------------
+
+# Each case: the words the refusal must hold (none: the launch waits and the report prints).
+_REFUSALS = {
+    "a-relative-state-root-base": ("ULTRACODE_STATE_ROOT is 'sample-relative-base'", "Set ULTRACODE_STATE_ROOT to an absolute path"),
+    "a-state-root-base-this-account-cannot-write": ("could not make its state root", "ULTRACODE_STATE_ROOT"),
+    "a-manifest-input-that-cannot-be-read": ("bmad-testarch-trace/SKILL.md cannot be read", "make it readable again"),
+    "a-relative-state-root-base-while-the-launch-waits-on-a-blocker": None,
+}
+# The cases that take a permission away: an account that bypasses permissions cannot hold them.
+_PERMISSION_REFUSALS = ("a-state-root-base-this-account-cannot-write", "a-manifest-input-that-cannot-be-read")
+
+
+@pytest.mark.parametrize("case", list(_REFUSALS))
+def test_launch_refusal_in_one_line(case, repository, tmp_path):
+    fixture = repository
+    if case in _PERMISSION_REFUSALS and os.geteuid() == 0:
+        pytest.skip("an account that bypasses permissions reads and writes every folder")
+    env = dict(fixture.env)
+    locked = None
+    if "relative-state-root-base" in case:
+        env["ULTRACODE_STATE_ROOT"] = "sample-relative-base"
+    if case == "a-state-root-base-this-account-cannot-write":
+        locked = tmp_path / "sample-locked-folder"
+        locked.mkdir()
+        env["ULTRACODE_STATE_ROOT"] = str(locked / "state-base")
+        locked.chmod(0o555)
+    elif case == "a-manifest-input-that-cannot-be-read":
+        locked = fixture.repo / ".claude" / "skills" / "bmad-testarch-trace" / "SKILL.md"
+        locked.chmod(0o000)
+    elif case.endswith("waits-on-a-blocker"):
+        (fixture.repo / "pytest.ini").unlink()
+    try:
+        done = fixture.run(env=env)
+    finally:
+        if locked is not None:
+            locked.chmod(0o755 if locked.is_dir() else 0o644)
+
+    assert "Traceback" not in done.stderr, done.stderr
+    assert not (fixture.home / "sample-relative-base").exists(), "a relative state root was made"
+    words = _REFUSALS[case]
+    if words is None:
+        report = _report(done)
+        assert report["launch"] == {"waits_on": ["framework_present"]}
+        return
+    assert done.returncode == 1 and done.stdout == "", (done.returncode, done.stdout)
+    lines = done.stderr.strip().splitlines()
+    assert len(lines) == 1, lines
+    assert all(word in lines[0] for word in words), lines[0]
+    assert "then run preflight again" in lines[0], lines[0]
+
+
+# ---------------------------------------------------------------------------
+# A launch stopped right after a write
+# ---------------------------------------------------------------------------
+
+# Written into a copy of preflight_check.py before its main guard: each writer named wrapped so that the process stops
+# (as a killed one does, with no cleanup) right after the write the case names.
+_STOPS = {
+    "arming": """
+_real_arm = launch_steps.arm
+
+
+def _arm_then_stop(*args, **kwargs):
+    done = _real_arm(*args, **kwargs)
+    os._exit(75)
+
+
+launch_steps.arm = _arm_then_stop
+""",
+    "segment-record": """
+_real_record = launch_steps.write_segment_record
+
+
+def _record_then_stop(common_dir, segment_id, entries):
+    _real_record(common_dir, segment_id, entries)
+    if any(entry.get("entry") == "launch" for entry in entries):
+        os._exit(75)
+
+
+launch_steps.write_segment_record = _record_then_stop
+""",
+    "launch-plan-row-record": """
+_real_plan_rows = _write_plan_rows
+
+
+def _write_plan_rows(common_dir, segment, name, point, epic, rows):
+    _real_plan_rows(common_dir, segment, name, point, epic, rows)
+    if name == pin_common.LAUNCH_PLAN_ROWS:
+        os._exit(75)
+""",
+}
+# Stopping after pin copy 1 or after both: record_io.replace wrapped, the process stopped after that many pin copies.
+_PIN_COPY_STOP = """
+_real_replace = record_io.replace
+_pin_copies = []
+
+
+def _replace_then_stop(path, record):
+    _real_replace(path, record)
+    if Path(path).name == "pin.json":
+        _pin_copies.append(path)
+        if len(_pin_copies) == {count}:
+            os._exit(75)
+
+
+record_io.replace = _replace_then_stop
+"""
+# Each case: the launch stopped (a first launch or a boundary re-pin), the write it stops after, whether a pin witness
+# remains, and the opt-in state then read.
+_CUTS = {
+    "first-launch-stopped-right-after-arming": ("first", "arming", False, "never"),
+    "first-launch-stopped-after-its-segment-record": ("first", "segment-record", True, "broken"),
+    "first-launch-stopped-after-pin-copy-1": ("first", _PIN_COPY_STOP.replace("{count}", "1"), True, "broken"),
+    "first-launch-stopped-after-both-pin-copies": ("first", _PIN_COPY_STOP.replace("{count}", "2"), True, "broken"),
+    "boundary-re-pin-stopped-after-its-launch-plan-row-record": ("boundary", "launch-plan-row-record", True, "entries"),
+}
+
+
+@pytest.mark.parametrize("case", list(_CUTS))
+def test_launch_stopped_after_a_write(case, repository, tmp_path):
+    fixture = repository
+    lib = _lib()
+    launch, stop, witness, state = _CUTS[case]
+    insertion = _STOPS.get(stop, stop)
+    script = _seeded_copy(tmp_path, "preflight_check.py", insertion, wraps=(), before=_MAIN_GUARD)
+    first = None
+    if launch == "boundary":
+        first = _launched(fixture)
+        _declare(fixture, "boundary-declaration", segment=first["segment"])
+
+    done = fixture.run(script=script)
+
+    assert done.returncode == 75, f"exit {done.returncode}\n{done.stdout}{done.stderr}"
+    common_dir = _common_dir(fixture)
+    assert lib.pin_common.has_pin(common_dir) is witness
+    assert lib.pin_common.opt_in_state(common_dir).state == state
+    if launch != "boundary":
+        return
+    # The new segment's folder is the latest, and its record names the start path the launch recorded.
+    current = lib.pin_common.current_segment(common_dir)
+    assert current is not None and current > first["segment"]
+    start = first["interpreter"]["start_path"]
+    held = [entry.get("start_path") for entry in _segment_record(fixture, current) if "start_path" in entry]
+    assert held == [start], held
+    # The start-time self-check still refuses preflight started in another form from the repository.
+    refused = fixture.run(cwd=fixture.repo, kernel_form=False)
+    assert refused.returncode == 1 and "refuses to start" in refused.stderr, (refused.returncode, refused.stderr)
+    assert "launch" not in refused.stdout
+    # The guard, as armed, still denies that start with its kernel-form rule.
+    settings = json.loads((fixture.repo / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+    guard = [item["command"] for group in settings["hooks"]["PreToolUse"] for item in group["hooks"]]
+    assert len(guard) == 1, guard
+    command = f"{sys.executable} {_SCRIPTS / 'preflight_check.py'} --project-root . --epic 61"
+    event = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(fixture.repo)}
+    judged = subprocess.run(
+        ["/bin/sh", "-c", guard[0]], cwd=fixture.repo, env=fixture.env, input=json.dumps(event), capture_output=True, text=True, timeout=180
+    )
+    output = json.loads(judged.stdout or "{}").get("hookSpecificOutput", {})
+    assert output.get("permissionDecision") == "deny", (judged.returncode, judged.stdout, judged.stderr)
+    assert "G-kernel-form-02" in output.get("permissionDecisionReason", ""), output
+
+
+# ---------------------------------------------------------------------------
 # An append stopped between its two writes, then the next launch
 # ---------------------------------------------------------------------------
 
@@ -594,7 +793,7 @@ def test_next_launch_mends_a_stopped_append(launch, repository):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["epic-branch-present", "epic-branch-absent"])
+@pytest.mark.parametrize("case", ["epic-branch-present", "epic-branch-absent", "protected-branches-the-workflow-values-carry"])
 def test_segment_open_entry(case, repository):
     fixture = repository
     ucg_git = _git_helper()
@@ -616,6 +815,11 @@ def test_segment_open_entry(case, repository):
         args, prefix = ("--epic-branch-prefix", "sample-default/"), "sample-default/"
     for name in ("main", "sample-release", "sample-absent"):
         args += ("--protected-branch", name)
+    protected = {"main": main_tip, "sample-release": release_tip, "sample-absent": None}
+    if case == "protected-branches-the-workflow-values-carry":
+        # The list the workflow values carry, which the guard reads, in place of --protected-branch.
+        args += ("--workflow-values", json.dumps({"protected_branches": ["sample-release", "sample-other-absent"]}))
+        protected = {"sample-release": release_tip, "sample-other-absent": None}
 
     segment = _report(fixture.run(args=args))["launch"]["segment"]
 
@@ -624,7 +828,7 @@ def test_segment_open_entry(case, repository):
     entry = entries[0]
     assert (entry["entry"], entry["segment"]) == ("segment-open", segment)
     assert entry["epic_branch"] == {"name": f"{prefix}61", "tip": epic_tip}
-    assert entry["protected_branches"] == {"main": main_tip, "sample-release": release_tip, "sample-absent": None}
+    assert entry["protected_branches"] == protected
     assert main_tip != release_tip and epic_tip != main_tip
 
 

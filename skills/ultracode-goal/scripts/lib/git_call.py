@@ -16,9 +16,11 @@ test keeps the two equal.
   pinned repository, the one of the process's working folder when its common
   dir holds pin copy 1, a call starts the ``git`` path the current segment's
   record holds in its latest entry that has one (a null value holds none),
-  found through ``lib/ucg_records.py``, whatever PATH holds first. On a
-  repository with no pin copy 1, from a working folder in no repository, and
-  where no entry holds one, a call starts the ``git`` resolved once per
+  found through ``lib/ucg_records.py``, whatever PATH holds first, while it
+  can start (an absolute path to an executable file). On a repository with no
+  pin copy 1, from a working folder in no repository, where no entry holds
+  one, and where the one it holds is gone or cannot start, a call starts the
+  ``git`` resolved once per
   process among the absolute folders of PATH: an empty or relative entry,
   which names the current folder or a folder below it, is skipped, and so is
   an absolute entry naming the current folder, so a ``git`` planted in the
@@ -142,7 +144,9 @@ _path_git_path = git_path
 
 def _recorded_git() -> str | None:
     """The `git` path the current segment's record holds in its latest entry that has one, on the repository of the
-    process's working folder when its common dir holds pin copy 1; None elsewhere, and where none can be read."""
+    process's working folder when its common dir holds pin copy 1, when it can start: an absolute path to an
+    executable file. None elsewhere, where none can be read, and where the one it holds cannot start (removed or
+    moved since the launch recorded it), as the guard reads it too."""
     try:
         common_dir = ucg_records.find_common_dir()
         if not os.path.lexists(ucg_records.record_path("pin-copy-1", common_dir)):
@@ -153,10 +157,14 @@ def _recorded_git() -> str | None:
         entries = record_io.read_lines(record, schema=pin_common.SEGMENT_SCHEMA)
     except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError, ValueError):
         return None
-    return next((entry["git"] for entry in reversed(entries) if isinstance(entry.get("git"), str)), None)
+    recorded = next((entry["git"] for entry in reversed(entries) if isinstance(entry.get("git"), str)), None)
+    if recorded is None or not os.path.isabs(recorded) or not os.path.isfile(recorded) or not os.access(recorded, os.X_OK):
+        return None
+    return recorded
 
 
 def git_path() -> str:  # noqa: F811  (binds the name the fenced git_call calls again)
-    """The absolute path of the git a call starts: the one the pinned repository's record holds, else PATH's."""
+    """The absolute path of the git a call starts: the one the pinned repository's record holds when it can start,
+    else PATH's, so a launch whose recorded git is gone looks for one on PATH as its step 3 does."""
     recorded = _recorded_git()
     return recorded if recorded is not None else _path_git_path()

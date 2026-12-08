@@ -1480,6 +1480,7 @@ _RECORDED_CASES = [
     "recorded-at-the-launch",
     "later-entry-holding-another-git",
     "later-entry-holding-no-git",
+    "recorded-git-removed-since",
     "repository-with-no-pin-copy-1",
     "working-folder-in-no-repository",
     "repository-holding-only-pin-copy-1",
@@ -1488,15 +1489,19 @@ _RECORDED_CASES = [
     "launched-repository-whose-segment-record-cannot-be-read",
     "seeded-planted-git-started",
 ]
-# The launched repositories where no record can be read, and a call starts PATH's first git.
-_UNREAD_RECORD = ("launched-repository-with-pin-copy-1-gone", "launched-repository-whose-segment-record-cannot-be-read")
+# The launched repositories where no record can be read, or the git it holds is gone, and a call starts PATH's first git.
+_UNREAD_RECORD = (
+    "launched-repository-with-pin-copy-1-gone",
+    "launched-repository-whose-segment-record-cannot-be-read",
+    "recorded-git-removed-since",
+)
 
 
 @pytest.mark.parametrize("case", _RECORDED_CASES)
 def test_uses_recorded_path(case, tmp_path, monkeypatch, request):
     """On a repository the launch pinned, a call starts the `git` the current segment's record holds in its
-    latest entry that has one, a `git` planted first on PATH never; elsewhere, and where that record cannot be
-    read, it starts PATH's first."""
+    latest entry that has one, a `git` planted first on PATH never; elsewhere, where that record cannot be read, and
+    where the git it holds is gone, it starts PATH's first."""
     canary = tmp_path / "planted-ran"
     planted = _plant(tmp_path / "planted-first", canary)
     if case == "seeded-planted-git-started":
@@ -1541,7 +1546,10 @@ def test_uses_recorded_path(case, tmp_path, monkeypatch, request):
             other = _program(tmp_path / "recorded-later", "git", tmp_path / "recorded-ran", f'exec {shlex.quote(_ucg_git().git_path())} "$@"\n')
             record_io.append(record, {"schema": 1, "entry": "tool-paths", "segment": segment, "git": str(other)})
             expected = str(other)
-        if case == "later-entry-holding-no-git":
+        if case == "recorded-git-removed-since":
+            # The git the latest entry holds, removed after the launch recorded it.
+            other.unlink()
+        elif case == "later-entry-holding-no-git":
             record_io.append(record, {"schema": 1, "entry": "tool-paths", "segment": segment, "git": None})
             record_io.append(record, {"schema": 1, "entry": "verdict", "segment": segment, "story": "61-1-sample-story"})
         elif case == "launched-repository-with-pin-copy-1-gone":

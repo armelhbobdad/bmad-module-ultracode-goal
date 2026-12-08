@@ -25,10 +25,15 @@ where its step runs at all.
   holds it (a null value held by none): the interpreter, which the chooser
   keeps while it runs inside the range, and the `git` and `gh` paths, even
   where PATH gives another first. It looks on PATH for a tool whose recorded
-  path is gone, a link to nothing among them, or that was recorded as absent.
-  It prints, under `changes`, each change of the interpreter's start path,
-  real path or version, and of a `git` or `gh` path or real path, with the old
-  and the new value; a first launch prints none. On an interpreter whose start
+  path is gone, a link to nothing among them, or that was recorded as absent;
+  started from the repository, where preflight's own git calls start the
+  recorded git first, a launch whose recorded git is gone still runs them on
+  PATH's git and launches. It prints, under `changes`, each change of the
+  interpreter's start path, real path or version, and of a `git` or `gh` path
+  or real path, with the old and the new value, told against the latest entry
+  that names the field, a null included: a `gh` gone is printed once, not
+  again at each later launch, and a `gh` back after an entry recording it
+  absent is printed; a first launch prints none. On an interpreter whose start
   path and real path stay, a changed version is printed alone.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
@@ -261,9 +266,11 @@ class _Host:
         """A stand-in uv in the folder ahead on PATH, answering every search with `answer`."""
         _script(self.ahead / "uv", f"printf '%s\\n' '{answer}'\n")
 
-    def launch(self, due: str | None = None, *, ahead: bool = False, behind: bool = False) -> dict:
+    def launch(self, due: str | None = None, *, ahead: bool = False, behind: bool = False, kernel: bool = False) -> dict:
         """A launch, made due by a step-log entry of the kind `due` on the segment the last launch printed (none for
-        the first), with the folder ahead and the one behind on PATH as asked; what it printed under its key."""
+        the first), with the folder ahead and the one behind on PATH as asked, started from the repository in the
+        kernel start form where `kernel` asks it (from the fixture's home folder otherwise); what it printed under
+        its key."""
         if due is not None:
             fields = {"segment": self.segment}
             if due == _PIN_BREAK:
@@ -274,7 +281,7 @@ class _Host:
             folders.insert(0, str(self.ahead))
         if behind:
             folders.append(str(self.behind))
-        launch = _launch(self.fixture.run(env=dict(self.fixture.env, PATH=os.pathsep.join(folders))))
+        launch = _launch(self.fixture.run(env=dict(self.fixture.env, PATH=os.pathsep.join(folders)), kernel_form=kernel))
         self.segment = launch["segment"]
         return launch
 
@@ -333,6 +340,18 @@ def _git_path_gone(host):
     (host.fixture.bin / "git").unlink()
     moved = str(host.link(host.ahead / "git", host.real_git))
     later = host.launch(_BOUNDARY, ahead=True)
+    old = first["tool_paths"]
+    return later, first["interpreter"], {**old, "git": moved}, [_change("git", old["git"], moved)]
+
+
+def _git_path_gone_launched_from_the_repository(host):
+    """As above, the later launch started from the repository, where every git call of preflight's checks reads the
+    recorded git first."""
+    host.gh_on_path()
+    first = host.launch()
+    (host.fixture.bin / "git").unlink()
+    moved = str(host.link(host.ahead / "git", host.real_git))
+    later = host.launch(_BOUNDARY, ahead=True, kernel=True)
     old = first["tool_paths"]
     return later, first["interpreter"], {**old, "git": moved}, [_change("git", old["git"], moved)]
 
@@ -420,10 +439,33 @@ def _gh_kept_past_an_entry_holding_it_absent(host):
     (host.fixture.bin / "gh").unlink()
     broke = host.launch(_PIN_BREAK)
     assert broke["tool_paths"]["gh"] is None
-    # The gh back: the latest entry that holds a gh path is the first launch's, the pin break's null holding none.
+    # The gh back: the latest entry that holds a gh path is the first launch's, the pin break's null holding none,
+    # so that path is kept; the change is told against the pin break's null, the latest entry naming gh.
     host.gh_on_path()
     later = host.launch(_BOUNDARY)
-    return later, first["interpreter"], first["tool_paths"], []
+    paths = first["tool_paths"]
+    changes = [_change("gh", None, paths["gh"]), _change("gh_real_path", None, paths["gh_real_path"])]
+    return later, first["interpreter"], paths, changes
+
+
+def _gh_gone_printed_once(due):
+    def case(host):
+        host.gh_on_path()
+        first = host.launch()
+        (host.fixture.bin / "gh").unlink()
+        gone = host.launch(_PIN_BREAK)
+        old = first["tool_paths"]
+        assert gone["changes"] == [_change("gh", old["gh"], None), _change("gh_real_path", old["gh_real_path"], None)]
+        # A later launch with gh still gone: the last entry naming gh holds it absent, so no change. A second pin-break
+        # ruling names another story, so that it is no copy of the first, which the pin break consumed.
+        if due == _PIN_BREAK:
+            _declare(host.fixture, _PIN_BREAK, segment=host.segment, story="61-2-sample-story")
+            later = host.launch()
+        else:
+            later = host.launch(due)
+        return later, first["interpreter"], {**old, "gh": None, "gh_real_path": None}, []
+
+    return case
 
 
 _CHANGE_CASES = {
@@ -433,6 +475,7 @@ _CHANGE_CASES = {
     "interpreter-start-path-gone": _interpreter_start_path_gone,
     "interpreter-real-path-changed": _interpreter_real_path_changed,
     "git-path-gone": _git_path_gone,
+    "git-path-gone-launched-from-the-repository": _git_path_gone_launched_from_the_repository,
     "git-real-path-changed": _git_real_path_changed,
     "gh-path-gone": _gh_path_gone(_BOUNDARY),
     "gh-path-gone-at-a-pin-break": _gh_path_gone(_PIN_BREAK),
@@ -442,6 +485,8 @@ _CHANGE_CASES = {
     "gh-found-where-it-was-absent": _gh_found_where_it_was_absent,
     "gh-kept-from-the-latest-entry-that-holds-it": _gh_kept_from_the_latest_entry,
     "gh-kept-past-a-later-entry-holding-it-absent": _gh_kept_past_an_entry_holding_it_absent,
+    "gh-gone-printed-once-then-a-pin-break": _gh_gone_printed_once(_PIN_BREAK),
+    "gh-gone-printed-once-then-a-boundary-launch": _gh_gone_printed_once(_BOUNDARY),
 }
 
 

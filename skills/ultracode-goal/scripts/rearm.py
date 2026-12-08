@@ -354,6 +354,7 @@ def main(argv: list[str] | None = None) -> int:
         ucg_records.StateRootError,
         launch_steps.ArmingError,
         launch_steps.NoInterpreter,
+        launch_steps.StateRootUnmade,
         pin_common.ManifestError,
         record_io.NewerSchemaError,
     ) as refusal:

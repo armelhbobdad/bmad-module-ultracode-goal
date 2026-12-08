@@ -34,9 +34,12 @@ refusal writes nothing, and raises ``NoInterpreter``.
 ``recorded_fields(common_dir, segment_id)`` reads the fields of step 3 the
 segment record of ``segment_id`` holds, each from the latest entry that holds
 it, a field whose value is null held by none; none where that segment has no
-record (a first launch). ``changed_fields(recorded, found)`` is what a later
-launch prints of step 3's result ``found``: each of those fields whose value
-differs from the one ``recorded`` holds, the interpreter's start path, real
+record (a first launch); with ``nulls=True``, each from the latest entry that
+names it, a null value included, which is what the last launch recorded.
+``changed_fields(recorded, found)`` is what a later launch prints of step 3's
+result ``found``, told against that reading: each of those fields whose value
+differs from the one ``recorded`` holds, so a tool recorded as absent is
+printed once as gone and once as found again, the interpreter's start path, real
 path and version and the ``git`` and ``gh`` paths and real paths, with the old
 and the new value; none where ``recorded`` holds no field.
 
@@ -154,7 +157,7 @@ from pathlib import Path
 from lib import pin_common, record_io
 from lib.git_call import git_call
 from lib.start_check import FIRST_UNTESTED, INSTALL, KERNEL_FLAGS, LOWEST, RANGE
-from lib.ucg_records import record_path, state_root
+from lib.ucg_records import STATE_ROOT_VARIABLE, record_path, state_root
 
 # The search, its preferences in the order they run, and what a candidate reports when it runs.
 _SEARCH = ("python", "find", "--system", "--no-project", "--no-config")
@@ -169,6 +172,10 @@ _MINOR = re.compile(r"(\d+)\.(\d+)")
 
 class NoInterpreter(Exception):
     """No candidate inside the range: the refusal, its words naming the range and the way out."""
+
+
+class StateRootUnmade(Exception):
+    """The state root cannot be made: the refusal, its words naming the folder and the way out."""
 
 
 def _refusal() -> NoInterpreter:
@@ -351,10 +358,17 @@ def interpreter_and_tool_paths(project_root, common_dir, recorded: dict | None =
     """Launch step 3 on the repository at `project_root`, whose git common dir is `common_dir`, keeping what
     `recorded` holds: the chooser keeps its interpreter on its terms when it holds a start path, and each `git` and
     `gh` path it holds is kept while that path still exists. Raises NoInterpreter, having removed each folder it
-    made."""
+    made, and StateRootUnmade where the state root cannot be made."""
     recorded = recorded or {}
     root = state_root(common_dir)
-    made = _make(root)
+    try:
+        made = _make(root)
+    except OSError as error:
+        raise StateRootUnmade(
+            f"UCG could not make its state root {root}: {error.strerror or error} on {error.filename or root}. Make "
+            f"the folder above it one this account can write, or set {STATE_ROOT_VARIABLE} to the absolute path of "
+            "such a folder, then run preflight again."
+        ) from None
     try:
         chosen = choose_interpreter(top_level(project_root), root, recorded if recorded.get("start_path") else None)
     except NoInterpreter:
@@ -377,14 +391,17 @@ def interpreter_and_tool_paths(project_root, common_dir, recorded: dict | None =
 RECORDED_FIELDS = ("start_path", "real_path", "version", "git", "git_real_path", "gh", "gh_real_path")
 
 
-def recorded_fields(common_dir, segment_id: str | None) -> dict:
+def recorded_fields(common_dir, segment_id: str | None, *, nulls: bool = False) -> dict:
     """The fields of step 3 the segment record of `segment_id` holds, each from the latest entry that holds it, a
-    field whose value is null held by none; none where that segment has no record."""
+    field whose value is null held by none; none where that segment has no record. With `nulls`, each from the latest
+    entry that names it, a null value included: what the last launch recorded, which its changes are told against."""
     # With no segment there is no record to read: its path names none, and it is absent.
     path = record_path("segment-record", common_dir, segment_id=str(segment_id), name=pin_common.SEGMENT_RECORD)
     found = {}
     for entry in read_log(path, pin_common.SEGMENT_SCHEMA):
-        found.update((name, entry[name]) for name in RECORDED_FIELDS if isinstance(entry.get(name), str))
+        for name in RECORDED_FIELDS:
+            if isinstance(entry.get(name), str) or (nulls and name in entry and entry[name] is None):
+                found[name] = entry[name]
     return found
 
 
