@@ -26,8 +26,10 @@ kernel start form in the form the allow-rule probe recorded as matching:
   hook books the turn.
 - `test_arming_replaces_an_earlier_arming`: a group that held only 8.0.0's
   guard goes, one that also holds an operator's item (one with no command)
-  keeps it, a rule an earlier arming wrote is replaced, the file keeps its
-  mode, and a launch in the kernel start form leaves the same arming.
+  keeps it, a kernel-form rule for another interpreter, which no segment
+  record of the repository holds (an operator's own), stays where it was, the
+  file keeps its mode, and a launch in the kernel start form leaves the same
+  arming.
 - `test_arming_refuses_settings_it_cannot_rewrite`: a settings file that is a
   folder, no JSON, or whose hooks, an event's list, a group, a hook item,
   `permissions.allow` or a rule in it has another type than the one Claude
@@ -75,6 +77,8 @@ _STORY = "61-1-sample-story"
 # The rule the first launch is started under, and an operator's own rule and hook.
 _UV_RUN_RULE = "Bash(uv run:*)"
 _OWN_RULE = "Bash(sample-tool:*)"
+# An operator's own allow rule of the kernel start form, for an interpreter no launch of the repository recorded.
+_OPERATOR_KERNEL_RULE = "Bash('/sample/operator python/python3' -I -S -B:*)"
 _OWN_HOOK = {"matcher": "Write", "hooks": [{"type": "command", "command": "sample-formatter --check"}]}
 # Each case: the name of the folder that holds the start path, and of the skill root.
 _CASES = {
@@ -199,10 +203,11 @@ def test_arming_replaces_an_earlier_arming(launch_repository):
     env = _without_run_values(fixture.env)
     settings_file = fixture.repo / ".claude" / "settings.local.json"
     earlier = _armed_by_eight_x()
-    # An operator's item beside UCG's in one group, an item with no command, and a rule an earlier arming wrote.
+    # An operator's item beside UCG's in one group, an item with no command, and an operator's own kernel-form rule
+    # for another interpreter, whose start path no segment record of the repository holds.
     prompt = {"type": "prompt", "prompt": "Sample check before a stop."}
     earlier["hooks"]["Stop"][0]["hooks"].insert(0, prompt)
-    earlier["permissions"]["allow"].insert(1, "Bash('/sample/old python/python3' -I -S -B:*)")
+    earlier["permissions"]["allow"].insert(1, _OPERATOR_KERNEL_RULE)
     settings_file.write_text(json.dumps(earlier, indent=2), encoding="utf-8")
     settings_file.chmod(0o640)
 
@@ -218,7 +223,7 @@ def test_arming_replaces_an_earlier_arming(launch_repository):
             "Stop": [{"hooks": [prompt]}, {"hooks": [{"type": "command", "command": commands[_STOP_HOOK]}]}],
             "PostToolUse": [_OWN_HOOK],
         },
-        "permissions": {"allow": [_UV_RUN_RULE, _OWN_RULE, _rule(start)]},
+        "permissions": {"allow": [_UV_RUN_RULE, _OPERATOR_KERNEL_RULE, _OWN_RULE, _rule(start)]},
     }
     assert json.loads(settings_file.read_text(encoding="utf-8")) == expected
     assert stat.S_IMODE(settings_file.stat().st_mode) == 0o640

@@ -35,6 +35,10 @@ where its step runs at all.
   again at each later launch, and a `gh` back after an entry recording it
   absent is printed; a first launch prints none. On an interpreter whose start
   path and real path stay, a changed version is printed alone.
+- `test_allow_rule_replaced_where_a_record_holds_its_start_path`: a later
+  launch on another interpreter replaces the allow rule of the start path the
+  first launch recorded, and keeps an operator's own kernel-form rule for an
+  interpreter no record holds.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`; `git` is the one the shared helper `tests/ucg_git.py` finds,
@@ -52,6 +56,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import shlex
 import sys
 import types
 from pathlib import Path
@@ -501,6 +506,31 @@ def test_change_printed(case, launch_repository, tmp_path, monkeypatch):
     assert printed == {"interpreter": interpreter, "tool_paths": paths, "changes": changes}
     # What it printed is what the current segment's record holds now.
     assert _recorded(launch_repository) == {**launch["interpreter"], **launch["tool_paths"]}
+
+
+# An operator's own allow rule of the kernel start form, for an interpreter no launch of the repository recorded.
+_OPERATOR_KERNEL_RULE = "Bash('/sample/operator python/python3' -I -S -B:*)"
+
+
+def test_allow_rule_replaced_where_a_record_holds_its_start_path(launch_repository, tmp_path, monkeypatch):
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(launch_repository.state_base))
+    host = _Host(launch_repository, tmp_path)
+    settings_file = launch_repository.repo / ".claude" / "settings.local.json"
+    settings_file.parent.mkdir(exist_ok=True)
+    settings_file.write_text(json.dumps({"permissions": {"allow": [_OPERATOR_KERNEL_RULE]}}), encoding="utf-8")
+    host.gh_on_path()
+    first = host.launch()
+    # The recorded start path gone: a later launch chooses another interpreter and arms on it.
+    (host.fixture.python / host.fixture.minor).unlink()
+    other = host.link(host.tmp / "other-python" / host.fixture.minor, host.fixture.interpreter)
+    host.stand_in_uv(other)
+    later = host.launch(_BOUNDARY, ahead=True)
+
+    old, new = first["interpreter"]["start_path"], later["interpreter"]["start_path"]
+    assert new == str(other) != old
+    rules = [rule for rule in json.loads(settings_file.read_text(encoding="utf-8"))["permissions"]["allow"] if rule.endswith(" -I -S -B:*)")]
+    # The first launch's rule, whose start path its record holds, is replaced; the operator's own stays.
+    assert rules == [_OPERATOR_KERNEL_RULE, f"Bash({shlex.quote(new)} -I -S -B:*)"], rules
 
 
 @pytest.mark.parametrize("due", [_BOUNDARY, _PIN_BREAK])

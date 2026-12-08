@@ -91,8 +91,11 @@ no environment assignment, so the hooks read their values from the segment
 record: the guard in a group of its own on the all-tools matcher ``*`` with
 ``"onFailure": "block"``, the Stop hook in a group of its own with no
 ``onFailure``, which Claude Code ignores there. The skill root is the one this
-module lies in. In ``permissions.allow`` it keeps every rule but one of an
-earlier arming, a rule ending in `` -I -S -B:*)``, and appends the rule of the
+module lies in. In ``permissions.allow`` it keeps every rule but those of an
+earlier arming of this repository, the kernel-form rule of each start path an
+entry of any of its segment records holds (``recorded_start_paths``), and
+the rule it writes, so a rule of that form for another interpreter, which no
+record holds, is the operator's own and stays; it appends the rule of the
 kernel start form (``allow_rule``), in the form the allow-rule probe recorded
 as matching: ``Bash(<start path> -I -S -B:*)``, the start path as
 ``shlex.quote`` writes it, bare where that function leaves it bare and else in
@@ -105,9 +108,9 @@ object, or whose ``hooks``, an event's list, a group, a hook item,
 Code reads, is refused with ``ArmingError``, which names the file and the way out:
 ``read_settings(project_root)`` reads it so before a launch writes anything,
 and ``arm`` takes what it read. ``armed_settings(settings, start_path,
-common_dir)`` is what ``arm`` writes, computed and not written, so
+common_dir, skill_root)`` is what ``arm`` writes, computed and not written, so
 ``rearm.py`` can hash the file as a re-arm on the recorded start path would
-leave it.
+leave it, naming this copy's hook scripts or another copy's.
 
 Step 7, ``write_segment_record(common_dir, segment_id, entries)``, is the one
 function that writes the segment record, ``segments/<segment id>/segment.jsonl``
@@ -452,6 +455,28 @@ def allow_rule(start_path: str) -> str:
     return f"Bash({shlex.quote(start_path)}{_RULE_END}"
 
 
+def recorded_start_paths(common_dir) -> frozenset[str]:
+    """Every start path an entry of a segment record of the repository whose git common dir is `common_dir` holds,
+    in any segment: those an arming of this repository wrote an allow rule for. A record that cannot be read adds
+    none."""
+    segments = record_path("segment-record", common_dir, segment_id="any", name=pin_common.SEGMENT_RECORD).parent.parent
+    try:
+        names = os.listdir(segments)
+    except OSError:
+        return frozenset()
+    found: set[str] = set()
+    for name in names:
+        if not pin_common.SEGMENT_ID.fullmatch(name):
+            continue
+        path = record_path("segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD)
+        try:
+            entries = record_io.read_lines(path, schema=pin_common.SEGMENT_SCHEMA)
+        except (OSError, record_io.RecordError):
+            continue
+        found.update(entry["start_path"] for entry in entries if isinstance(entry.get("start_path"), str))
+    return frozenset(found)
+
+
 def _settings_path(project_root) -> Path:
     return Path(project_root) / pin_common.LOCAL_SETTINGS
 
@@ -519,9 +544,9 @@ def _write(settings_file: Path, settings: dict) -> None:
         raise
 
 
-def armed_settings(settings: dict, start_path: str, common_dir) -> dict:
+def armed_settings(settings: dict, start_path: str, common_dir, skill_root: str = SKILL_ROOT) -> dict:
     """What step 4 writes in the local settings file that holds `settings`, as `read_settings` read it: UCG's hooks
-    armed in the kernel start form on `start_path`, and its allow rule."""
+    armed in the kernel start form on `start_path`, naming the hook scripts of `skill_root`, and its allow rule."""
     hooks = {}
     for event, groups in settings.get("hooks", {}).items():
         kept = []
@@ -533,12 +558,15 @@ def armed_settings(settings: dict, start_path: str, common_dir) -> dict:
             elif left:
                 kept.append({**group, "hooks": left})
         hooks[event] = kept
-    guard, stop = (hook_command(start_path, hook, common_dir) for hook in (GUARD_HOOK, STOP_HOOK))
+    guard, stop = (hook_command(start_path, hook, common_dir, skill_root) for hook in (GUARD_HOOK, STOP_HOOK))
     hooks.setdefault("PreToolUse", []).append({"matcher": "*", "hooks": [{"type": "command", "command": guard, "onFailure": "block"}]})
     hooks.setdefault("Stop", []).append({"hooks": [{"type": "command", "command": stop}]})
     permissions = dict(settings.get("permissions", {}))
     rule = allow_rule(start_path)
-    permissions["allow"] = [entry for entry in permissions.get("allow", []) if not entry.endswith(_RULE_END)] + [rule]
+    # An earlier arming's rule is replaced: the rule of a start path a segment record of this repository holds. One of
+    # the same form for another interpreter, which no record holds, is the operator's own and stays.
+    earlier = {allow_rule(path) for path in recorded_start_paths(common_dir)} | {rule}
+    permissions["allow"] = [entry for entry in permissions.get("allow", []) if entry not in earlier] + [rule]
     return {**settings, "hooks": hooks, "permissions": permissions}
 
 

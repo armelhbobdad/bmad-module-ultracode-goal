@@ -19,12 +19,33 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   it was, with hooks armed on plain paths (beside an operator's own
   `PreToolUse` hook) and with hooks armed on quoted paths under folders that
   hold a space; on a repository with no pin witness whose hooks are in
-  8.0.0's `uv run` form, it refuses with exit 1 and writes nothing.
+  8.0.0's `uv run` form, it refuses with exit 1 and writes nothing. In the
+  two sound cases the armed guard command, started through the shell on a
+  sample Read call, exits 0.
 - `test_refuses_when_sound_twin`: a copy of the scripts whose `rearm.py` has
   its soundness test taken out rewrites a sound arming, and one whose
   `rearm.py` has its test for a pin witness taken out rewrites the hook
   entries of the repository with no pin witness; the check above fails for
-  each, where it holds for the copy as it was.
+  each, where it holds for the copy as it was, and the guard and Stop entries
+  it writes are the ones `launch_steps.hook_command` renders on the start
+  path they name (the recorded one, on the sound arming).
+- `test_other_skill_copy`: an install holds two copies of the skill. With
+  the hooks armed, and sound, from the `.claude/skills/` copy, the
+  `_bmad/ucg/` copy's `rearm.py` refuses before the word, the word typed,
+  naming the other copy's command as the operator types it, and writes
+  nothing; with the copy that armed them gone, the other copy re-arms on
+  its own hook scripts and writes no pin, naming both copies.
+- `test_refusal_on_a_broken_pin_pair`: where the pin library reads the pin
+  as broken (pin copy 2 edited, pin copy 1 no JSON or holding no manifest,
+  the pin-history copies disagreeing), it refuses before the word, the word
+  typed, says what differs and names the broken-state ruling as the way
+  out, and writes nothing.
+- `test_refusal_in_a_linked_worktree`: typed in a linked worktree inside the
+  checkout, it refuses, naming the main checkout, and writes nothing.
+- `test_probe_that_never_ends`: with the probe's timeout lowered and a
+  recorded start path whose stand-in interpreter sleeps past it, the probe
+  is stopped and read as one that does not pass: it shows that, and the word
+  typed, re-arms on the interpreter the chooser finds.
 - `test_sound_refusal_says_sound`: the refusal says the hooks are sound; on a
   repository with no pin witness it says that no 9.0.0 launch has pinned the
   repository, and names the way out: run the launch, and where hook entries
@@ -39,7 +60,9 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   the git the record holds removed too (its git calls then take PATH's, with
   no traceback), `rearm.py` runs and re-arms both hooks and the allow rule in the kernel start form, on the
   recorded start path where that one passes the self-check and on the one
-  the chooser finds otherwise, the installed copy's hook scripts named.
+  the chooser finds otherwise, the installed copy's hook scripts named; the
+  earlier allow rule of the kernel start form is replaced, but kept where no
+  segment record holds its start path.
 - `test_no_config_ignores_python_version`: started as
   `uv run --no-config`, the real uv, `rearm.py` runs on the interpreter PATH
   gives, a `.python-version` beside it or at the top of the checkout, and a
@@ -59,7 +82,9 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
 - `test_needs_typed_word`: it shows the word it waits for, `rearm`; on no
   input, an empty line, another word, the word in capitals, after a blank,
   with another word after it or on the second line, it writes nothing and
-  says so, with exit 1.
+  says so, with exit 1. It runs from an installed copy of the skill inside
+  the fixture's checkout, the one that pinned and armed it, started with no
+  `-B`, and writes no compiled module (`__pycache__`) into that copy.
 - `test_new_pin_same_segment`: with differences only in UCG's hook commands
   (and in the allow list, which the pin leaves out), the word typed, it writes
   a new pin and one pin-history entry of class `ruling`, its reason
@@ -83,8 +108,7 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   kernel start form, start and pass their own check on the next tool call,
   and the allow rule is rewritten for the new start path.
 - `test_no_pin_where_the_pin_or_segment_cannot_be_read`: with no segment's
-  folder left, or a pin copy 1 that is no JSON or holds no manifest, it
-  re-arms and writes no pin, naming why.
+  folder left, it re-arms and writes no pin, naming why.
 - `test_refusal_where_a_pinned_input_cannot_be_read`: where an input the pin
   hashes cannot be read, it refuses before it shows the word, naming the file.
 
@@ -128,7 +152,7 @@ _SETTINGS = Path(".claude") / "settings.local.json"
 # An operator's own hook beside UCG's, which every arming keeps.
 _OWN_HOOK = {"matcher": "Write", "hooks": [{"type": "command", "command": "sample-formatter --check"}]}
 # The two tests a twin takes out of a copy of rearm.py, each replaced so the code past it runs.
-_SOUNDNESS_TEST = "if armed == [expected] and started.returncode == 0:"
+_SOUNDNESS_TEST = "if not faults:"
 _NO_WITNESS_TEST = "if not pin_common.has_pin(common_dir):"
 _TAKEN_OUT = "if False:"
 _SEGMENT_FOLDER = re.compile(r"seg-\d{8}T\d{6}Z")
@@ -417,6 +441,12 @@ def test_refuses_when_sound(case, launch_repository, tmp_path):
     script, env = _arrange(fixture, tmp_path, case)
 
     assert _refusal_problems(fixture, script, env) == []
+    if case != _NO_WITNESS:
+        # The hooks are sound indeed: the armed guard command, started through the shell, lets a Read through.
+        guard = _ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD)
+        read = {"hook_event_name": "PreToolUse", "session_id": "sample-session", "tool_name": "Read", "tool_input": {"file_path": str(fixture.repo / "pytest.ini")}, "cwd": str(fixture.repo)}
+        ran = _hook(guard[0], read, fixture, env)
+        assert len(guard) == 1 and ran.returncode == 0 and not ran.stdout.strip(), (guard, ran.returncode, ran.stdout, ran.stderr)
 
 
 @pytest.mark.parametrize("case", ["soundness-test-removed", "no-witness-test-removed"])
@@ -432,6 +462,15 @@ def test_refuses_when_sound_twin(case, launch_repository, tmp_path):
     # Past the test it took out, the copy re-arms: it exits 0 and writes the local settings file anew.
     assert any(problem.startswith("exit 0, not 1") for problem in problems), problems
     assert f"wrote {_settings_file(fixture)}" in problems, problems
+    # What it wrote is what the launch's own rendering gives on the start path the entries name: on the sound arming,
+    # the recorded one.
+    settings = _read(_settings_file(fixture))
+    guard, stop = _ucg_commands(settings, "PreToolUse", _GUARD), _ucg_commands(settings, "Stop", _STOP_HOOK)
+    start = shlex.split(guard[0])[0]
+    if case == "soundness-test-removed":
+        assert start == _recorded_start_path(fixture), (start, _recorded_start_path(fixture))
+    rendered = _kernel_values(scripts, start, os.path.realpath(fixture.repo / ".git"), env)
+    assert (guard, stop) == ([rendered["guard"]], [rendered["stop"]]), (guard, stop, rendered)
 
 
 @pytest.mark.parametrize("case", ["sound-hooks", "no-pin-witness"])
@@ -472,6 +511,9 @@ _TRIGGERS = {
     "second-guard-entry-beside-it": "recorded",
     "no-recorded-start-path": "found",
     "start-path-gone-and-the-recorded-git-removed": "found",
+    "stop-hook-alone-in-the-uv-run-form": "recorded",
+    "stop-hook-alone-naming-a-script-where-no-file-is": "recorded",
+    "second-stop-entry-beside-it": "recorded",
 }
 
 
@@ -512,6 +554,12 @@ def _break(fixture, tmp_path: Path, case: str, start: str, common: str) -> None:
         _script(Path(start), f'exec {shlex.quote(fixture.interpreter)} "$@"\n', mode=0o644)
     elif case == "hook-command-not-in-the-kernel-start-form":
         guard["command"], stop["command"] = _eight_x_command(_GUARD), _eight_x_command(_STOP_HOOK)
+    elif case == "stop-hook-alone-in-the-uv-run-form":
+        stop["command"] = _eight_x_command(_STOP_HOOK)
+    elif case == "stop-hook-alone-naming-a-script-where-no-file-is":
+        stop["command"] = _kernel_form(start, _STOP_HOOK, common, tmp_path / "sample-gone-skill-root" / "scripts")
+    elif case == "second-stop-entry-beside-it":
+        settings["hooks"]["Stop"].append({"hooks": [{"type": "command", "command": _eight_x_command(_STOP_HOOK)}]})
     elif case == "hook-script-file-missing":
         # Armed from a skill root that is no more, while the installed copy holds the scripts.
         gone = tmp_path / "sample-old-skill-root" / "scripts"
@@ -550,8 +598,10 @@ def test_trigger_cases(case, launch_repository, tmp_path):
     assert _ucg_commands(settings, "PreToolUse", _GUARD) == [_kernel_form(armed, _GUARD, common)]
     assert _ucg_commands(settings, "Stop", _STOP_HOOK) == [_kernel_form(armed, _STOP_HOOK, common)]
     assert [item for group in settings["hooks"]["PreToolUse"] for item in group["hooks"] if _GUARD in item["command"]][0]["onFailure"] == "block"
-    # The allow rule of the kernel start form on that interpreter, and no other.
-    assert [rule for rule in settings["permissions"]["allow"] if rule.endswith(" -I -S -B:*)")] == [_rule(armed)]
+    # The allow rule of the kernel start form on that interpreter, and an earlier one only where no segment record
+    # holds its start path: there the rule is no longer one an arming of this repository is known to have written.
+    kept = [_rule(start)] if case == "no-recorded-start-path" else []
+    assert [rule for rule in settings["permissions"]["allow"] if rule.endswith(" -I -S -B:*)")] == [*kept, _rule(armed)]
     assert json.loads(done.stdout)["rearmed"]["guard"] == _kernel_form(armed, _GUARD, common)
 
 
@@ -769,8 +819,10 @@ def test_prints_differences_and_answers(case, launch_repository, tmp_path):
     shown = {match[1]: match for match in _DIFFERENCE.finditer(said)}
     if case == "hook-commands-and-the-project-settings-differ":
         assert sorted(shown) == sorted([_PROJECT_SETTINGS, _LOCAL]), said
+        # Each hash now is the one the manifest gives that input now.
+        now = _kernel_values(_SCRIPTS, start, common, env, fixture.repo, _current_record(fixture).parent.name)["manifest"]["inputs"]
         for name, match in shown.items():
-            assert match[2] == pinned[name] and _HASH.fullmatch(match[3]) and match[3] != pinned[name], (name, match[0])
+            assert match[2] == pinned[name] and match[3] == now[name]["sha256"] != pinned[name], (name, match[0], now.get(name))
         # The local settings file differs only in UCG's hook commands; the project settings file does not.
         assert shown[_LOCAL][4] and not shown[_PROJECT_SETTINGS][4], said
     else:
@@ -811,13 +863,20 @@ _NOT_THE_WORD = {
 def test_needs_typed_word(case, launch_repository, tmp_path):
     fixture = launch_repository
     env = _without_run_values(fixture.env)
-    start, _common = _pin(fixture, env=env)
+    # An installed copy of the skill inside the fixture's checkout, which pins and arms the repository, so the snapshot
+    # covers the copy rearm.py runs from; the launch writes no compiled module into it.
+    installed = _copy_of_scripts(fixture.repo / ".claude" / "skills" / "ultracode-goal")
+    start, _common = _pin(fixture, script=installed / "preflight_check.py", env=dict(env, PYTHONDONTWRITEBYTECODE="1"))
     env, _found = _with_found(fixture, tmp_path, env)
     os.unlink(start)
+    assert not list(installed.rglob("__pycache__"))
     before = _snapshot(fixture)
 
-    done = _rearm(fixture, env=env, answer=_NOT_THE_WORD[case])
+    done = _rearm(fixture, script=installed / "rearm.py", env=env, answer=_NOT_THE_WORD[case])
 
+    # Started with no -B and no PYTHONDONTWRITEBYTECODE, as `uv run --no-config` starts it, it writes no compiled module.
+    assert "PYTHONDONTWRITEBYTECODE" not in env
+    assert not list(installed.rglob("__pycache__")), "rearm.py wrote compiled modules into the skill copy"
     assert _snapshot(fixture) == before, f"rearm.py wrote on {_NOT_THE_WORD[case]!r}"
     said = _words(done.stderr)
     # It showed the word it waits for, then refused in its own words.
@@ -1074,6 +1133,44 @@ def _rearmed_on_another_interpreter(fixture, tmp_path: Path) -> types.SimpleName
     )
 
 
+# What the kernel's own functions render, in a process of their own: the hook commands and the allow rule on a start
+# path, and, given a checkout and a segment, the manifest now.
+_KERNEL_VALUES = (
+    "import json, sys\n"
+    "sys.path.insert(0, sys.argv[1])\n"
+    "from lib import launch_steps, pin_common\n"
+    "start, common, top, segment = sys.argv[2:6]\n"
+    "values = {\n"
+    "    'guard': launch_steps.hook_command(start, launch_steps.GUARD_HOOK, common),\n"
+    "    'stop': launch_steps.hook_command(start, launch_steps.STOP_HOOK, common),\n"
+    "    'allow_rule': launch_steps.allow_rule(start),\n"
+    "}\n"
+    "if segment:\n"
+    "    values['manifest'] = pin_common.manifest(top, segment)\n"
+    "print(json.dumps(values))\n"
+)
+
+
+def _kernel_values(scripts: Path, start: str, common: str, env: dict, top: Path | None = None, segment: str = "") -> dict:
+    """What the kernel functions of the scripts folder `scripts` render on the start path `start` (see _KERNEL_VALUES)."""
+    done = subprocess.run(
+        [sys.executable, "-B", "-c", _KERNEL_VALUES, str(scripts), start, common, str(top or ""), segment],
+        cwd=scripts,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=_TIMEOUT,
+    )
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def _recorded_start_path(fixture) -> str | None:
+    """The start path of the latest entry of the current segment's record that holds one."""
+    held = [entry["start_path"] for entry in _entries(_current_record(fixture)) if isinstance(entry.get("start_path"), str)]
+    return held[-1] if held else None
+
+
 def _hook(command: str, event: dict, fixture, env: dict) -> subprocess.CompletedProcess:
     """The hook command `command` started through the shell, as Claude Code starts one, on the hook input `event`."""
     return subprocess.run(["/bin/sh", "-c", command], cwd=fixture.repo, env=env, input=json.dumps(event), capture_output=True, text=True, timeout=_TIMEOUT)
@@ -1208,7 +1305,8 @@ def test_rearm_writes_kernel_form(case, launch_repository, tmp_path):
     rearmed = json.loads(done.stdout)["rearmed"]
     start = rearmed["interpreter"]["start_path"]
     assert start == str(interpreter), start
-    assert rearmed["allow_rule"] == _rule(start), rearmed
+    rendered = _kernel_values(scripts, start, common, env)
+    assert rearmed["allow_rule"] == rendered["allow_rule"] == _rule(start), (rearmed, rendered)
     if " " in home_name:
         assert " " in start and " " in str(scripts), (start, scripts)
     settings = _read(_settings_file(fixture))
@@ -1224,7 +1322,7 @@ def test_rearm_writes_kernel_form(case, launch_repository, tmp_path):
     for name, command in expected.items():
         assert shlex.split(command) == [start, *_FLAGS, hooks[name], common], command
     # The allow rule rewritten for the new start path, by the launch's rule, the old one gone.
-    assert [rule for rule in settings["permissions"]["allow"] if rule.endswith(" -I -S -B:*)")] == [_rule(start)], settings["permissions"]
+    assert [rule for rule in settings["permissions"]["allow"] if rule.endswith(" -I -S -B:*)")] == [rendered["allow_rule"]], settings["permissions"]
     # On the next tool call each hook starts and passes its own check.
     read = {"hook_event_name": "PreToolUse", "session_id": "sample-session", "tool_name": "Read", "tool_input": {"file_path": str(fixture.repo / "pytest.ini")}, "cwd": str(fixture.repo)}
     for event in (read, _bash_call(_kernel_call(start, scripts / _KERNEL_SCRIPT.name), fixture)):
@@ -1239,25 +1337,15 @@ def test_rearm_writes_kernel_form(case, launch_repository, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["no-segment-folder-left", "pin-copy-1-that-is-no-json", "pin-copy-1-holding-no-manifest"])
+@pytest.mark.parametrize("case", ["no-segment-folder-left"])
 def test_no_pin_where_the_pin_or_segment_cannot_be_read(case, launch_repository, tmp_path):
     fixture = launch_repository
     env = _without_run_values(fixture.env)
     start, common = _pin(fixture, env=env)
     env, found = _with_found(fixture, tmp_path, env)
-    root, record = _state_root(fixture), _current_record(fixture)
-    old_entries, old_pins = _entries(record), _pins(fixture)
-    if case == "no-segment-folder-left":
-        shutil.rmtree(root / "segments")
-    else:
-        os.unlink(start)
-        if case == "pin-copy-1-that-is-no-json":
-            _pin_file(fixture).write_text("{a damaged sample pin\n", encoding="utf-8")
-        else:
-            pin = _read(_pin_file(fixture))
-            del pin["manifest"]
-            _write(_pin_file(fixture), pin)
-        old_pins[str(_pin_file(fixture))] = (os.stat(_pin_file(fixture)).st_ino, _pin_file(fixture).read_bytes())
+    root = _state_root(fixture)
+    old_pins = _pins(fixture)
+    shutil.rmtree(root / "segments")
 
     done = _rearm(fixture, env=env, answer=_TYPED)
 
@@ -1266,17 +1354,163 @@ def test_no_pin_where_the_pin_or_segment_cannot_be_read(case, launch_repository,
     assert _pins(fixture, root) == old_pins, "rearm.py wrote a pin or a pin-history entry"
     closing = _closing(done.stderr)
     assert "wrote no new pin" in closing, closing
-    if case == "no-segment-folder-left":
-        # No segment's folder to append to: none is made, and it says so before and after it writes.
-        assert not os.path.lexists(root / "segments"), sorted(os.listdir(root / "segments"))
-        assert "\n  no segment-record entry, since no segment's folder is left under the state root;\n" in done.stderr, done.stderr
-        assert "the segment None" not in done.stderr, done.stderr
-        assert "appended no segment-record entry" in closing and "`plan-row-record`" in closing, closing
+    # No segment's folder to append to: none is made, and it says so before and after it writes.
+    assert not os.path.lexists(root / "segments"), sorted(os.listdir(root / "segments"))
+    assert "\n  no segment-record entry, since no segment's folder is left under the state root;\n" in done.stderr, done.stderr
+    assert "the segment None" not in done.stderr, done.stderr
+    assert "appended no segment-record entry" in closing and "`plan-row-record`" in closing, closing
+
+
+# Each broken pin pair, and what the refusal says differs.
+_BROKEN_PAIRS = {
+    "pin-copy-2-edited": "the two pin copies differ",
+    "pin-copy-1-that-is-no-json": "the two pin copies differ",
+    "pin-copy-1-holding-no-manifest": "the two pin copies differ",
+    "pin-history-copies-disagreeing": "the two pin-history copies",
+}
+
+
+@pytest.mark.parametrize("case", list(_BROKEN_PAIRS))
+def test_refusal_on_a_broken_pin_pair(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, _common = _pin(fixture, env=env)
+    env, _found = _with_found(fixture, tmp_path, env)
+    os.unlink(start)
+    root = _state_root(fixture)
+    if case == "pin-copy-2-edited":
+        pin = _read(root / "pin" / "pin.json")
+        pin["written_at"] = "2026-01-01T00:00:09Z"
+        _write(root / "pin" / "pin.json", pin)
+    elif case == "pin-copy-1-that-is-no-json":
+        _pin_file(fixture).write_text("{a damaged sample pin\n", encoding="utf-8")
+    elif case == "pin-copy-1-holding-no-manifest":
+        pin = _read(_pin_file(fixture))
+        del pin["manifest"]
+        _write(_pin_file(fixture), pin)
+    else:
+        # A line in the state root's history copy alone, which no segment record carries.
+        _append_line(root / "pin" / "history.jsonl", {"schema": 1, "class": "ruling", "reason": "pin-break", "written_at": "2026-01-01T00:00:09Z"})
+    before = _snapshot(fixture)
+
+    done = _rearm(fixture, env=env, answer=_TYPED)
+
+    assert _snapshot(fixture) == before, "rearm.py wrote on a broken pin pair"
+    said = _words(done.stderr)
+    assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr)
+    assert said.startswith("UltraCode-Goal: rearm.py refuses: the pin library reads this repository's pin as broken"), said
+    assert _BROKEN_PAIRS[case] in said, said
+    assert "The way out: a broken-state ruling in the step log, which the next segment launch consumes" in said, said
+    assert _PROMPT not in said, said
+
+
+def _two_copies(fixture) -> tuple[Path, Path]:
+    """The two copies of the skill an install lays out in the checkout: the `.claude/skills/` copy and the `_bmad/ucg/`
+    one, each a skill root."""
+    first, second = fixture.repo / ".claude" / "skills" / "ultracode-goal", fixture.repo / "_bmad" / "ucg" / "ultracode-goal"
+    _copy_of_scripts(first)
+    _copy_of_scripts(second)
+    return first, second
+
+
+@pytest.mark.parametrize("case", ["two-installed-copies-with-sound-hooks", "the-copy-that-armed-them-gone"])
+def test_other_skill_copy(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    if case == "two-installed-copies-with-sound-hooks":
+        armed_from, other = _two_copies(fixture)
+    else:
+        # Both copies outside the checkout, so taking the first away changes no input of the pin but the hook commands.
+        armed_from, other = tmp_path / "sample-first-skill-copy", tmp_path / "sample-second-skill-copy"
+        _copy_of_scripts(armed_from)
+        _copy_of_scripts(other)
+    start, common = _pin(fixture, script=armed_from / "scripts" / "preflight_check.py", env=dict(env, PYTHONDONTWRITEBYTECODE="1"))
+    assert _ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD) == [_kernel_form(start, _GUARD, common, armed_from / "scripts")]
+    if case == "the-copy-that-armed-them-gone":
+        shutil.rmtree(armed_from)
+    old_pins = _pins(fixture)
+    before = _snapshot(fixture)
+
+    done = _rearm(fixture, script=other / "scripts" / "rearm.py", env=env, answer=_TYPED)
+
+    said = _words(done.stderr)
+    if case == "two-installed-copies-with-sound-hooks":
+        assert _snapshot(fixture) == before, "rearm.py wrote from the other copy"
+        assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr)
+        assert f"name the skill copy at {armed_from}, not this one at {other}" in said, said
+        assert f"The way out: type `uv run --no-config {shlex.quote(str(armed_from))}/scripts/rearm.py` in a terminal outside the session." in said, said
+        assert _PROMPT not in said, said
         return
-    assert "none compared: pin copy 1 cannot be read or holds no manifest" in done.stderr, done.stderr
-    assert f"pin copy 1, {_pin_file(fixture)}, cannot be read or holds no manifest" in closing, closing
-    entries = _entries(record)
-    assert entries[:-1] == old_entries and entries[-1]["start_path"] == str(found) and "pin_digest" not in entries[-1], entries[-1]
+    # Re-armed on this copy's hook scripts, on the recorded start path, and no pin written: the pinned hook commands
+    # name the copy that is gone.
+    assert done.returncode == 0 and "Traceback" not in done.stderr, done.stderr
+    settings = _read(_settings_file(fixture))
+    assert _ucg_commands(settings, "PreToolUse", _GUARD) == [_kernel_form(start, _GUARD, common, other / "scripts")]
+    assert _ucg_commands(settings, "Stop", _STOP_HOOK) == [_kernel_form(start, _STOP_HOOK, common, other / "scripts")]
+    assert _pins(fixture) == old_pins, "rearm.py wrote a pin or a pin-history entry"
+    named = f"the pinned hook commands name the skill copy at {armed_from}, not this one at {other}, and no pin is written over a changed skill copy"
+    assert f"no new pin, since {named}." in said and f"wrote no new pin, since {named}." in said, said
+    assert "other than in UCG's hook commands" not in said, said
+
+
+def test_refusal_in_a_linked_worktree(launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, _common = _pin(fixture, env=env)
+    env, _found = _with_found(fixture, tmp_path, env)
+    os.unlink(start)
+    worktree = fixture.repo / "_bmad-output" / "implementation-artifacts" / ".gate-worktree-61-1"
+    _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
+    before = _snapshot(fixture)
+
+    done = _rearm(fixture, env=env, cwd=worktree, answer=_TYPED)
+
+    assert _snapshot(fixture) == before, "rearm.py wrote from a linked worktree"
+    said = _words(done.stderr)
+    assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr)
+    assert f"it was typed in a linked worktree, {os.path.realpath(worktree)}," in said, said
+    assert f"the main checkout, {os.path.realpath(fixture.repo)}," in said, said
+
+
+# Loads rearm.py with the probe's timeout lowered, then runs it as typed.
+_LOWERED_TIMEOUT = (
+    "import importlib.util, sys\n"
+    "path, seconds = sys.argv[1], int(sys.argv[2])\n"
+    "spec = importlib.util.spec_from_file_location('sample_rearm', path)\n"
+    "module = importlib.util.module_from_spec(spec)\n"
+    "spec.loader.exec_module(module)\n"
+    "module._TIMEOUT = seconds\n"
+    "sys.exit(module.main([]))\n"
+)
+_PROBE_SECONDS = 2
+
+
+def test_probe_that_never_ends(launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, common = _pin(fixture, env=env)
+    env, found = _with_found(fixture, tmp_path, env)
+    # The recorded start path now a stand-in interpreter that sleeps far past the lowered timeout.
+    os.unlink(start)
+    _script(Path(start), f"exec {shlex.quote(shutil.which('sleep'))} 20\n")
+
+    done = subprocess.run(
+        [sys.executable, "-c", _LOWERED_TIMEOUT, str(_REARM), str(_PROBE_SECONDS)],
+        cwd=fixture.repo,
+        env=env,
+        input=_TYPED,
+        capture_output=True,
+        text=True,
+        timeout=_TIMEOUT,
+    )
+
+    assert done.returncode == 0 and "Traceback" not in done.stderr, done.stderr
+    said = _words(done.stderr)
+    assert f"started on a probe call, did not end within {_PROBE_SECONDS} s" in said, said
+    rearmed = json.loads(done.stdout)["rearmed"]
+    assert rearmed["found"]["probe_exit"] is None, rearmed["found"]
+    assert rearmed["interpreter"]["start_path"] == str(found), rearmed["interpreter"]
+    assert _ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD) == [_kernel_form(str(found), _GUARD, common)]
 
 
 def test_refusal_where_a_pinned_input_cannot_be_read(launch_repository, tmp_path):
