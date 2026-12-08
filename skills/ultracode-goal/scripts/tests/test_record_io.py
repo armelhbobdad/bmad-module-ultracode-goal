@@ -1103,7 +1103,7 @@ def _damaged_log(case: str, record_io) -> bytes:
 # The copy of the reader that skips every line that is not a whole entry, and drops every cut-line entry unread.
 _SKIPPING_READER = (
     (
-        'raise RecordError(f"{log}: line {index + 1} is not a whole entry, and no cut-line entry right after it names it")',
+        'raise RecordError(f"line {index + 1} is not a whole entry, and no cut-line entry right after it names it")',
         "index -= 1\n            continue",
     ),
     ("first = _named_run(entry, data, starts, index)", "first = index"),

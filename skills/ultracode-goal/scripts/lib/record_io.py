@@ -6,7 +6,10 @@
 """Writing, reading and hashing UCG's records: the one place each is done.
 
 A shared kernel module, not a command: scripts import it as
-``from lib import record_io``. Hooks import nothing of UCG's and never load it.
+``from lib import record_io``. Hooks import nothing of UCG's and never load it,
+but both hold its fenced block ``log_entries`` line for line, so a hook reads
+a log by the very rule ``read_lines`` keeps (a parity test in
+``tests/test_record_reader.py`` keeps the copies equal).
 
 Every record is UTF-8 JSON without a byte order mark, with LF line ends, and
 every object carries ``schema``, an integer from 1.
@@ -71,8 +74,6 @@ import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_KEY = "schema"
-CUT_LINE_KEY = "cut_line"
 UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 # One write call hands the file at most this many bytes. No file system
@@ -86,17 +87,14 @@ _TAIL_BLOCK = 1 << 16
 _CUT_END = b"#\n"
 
 
+# --- log_entries copy begin: hooks/guard_pretooluse.py and hooks/budget_stop.py hold this block line for line ---
+# The key every record carries its schema under, and the top-level key of an append's cut-line entry.
+SCHEMA_KEY = "schema"
+CUT_LINE_KEY = "cut_line"
+
+
 class RecordError(ValueError):
     """A record that cannot be read or written as a record."""
-
-
-class NewerSchemaError(RecordError):
-    """A record whose ``schema`` is higher than the reader knows."""
-
-
-# ---------------------------------------------------------------------------
-# Encoding
-# ---------------------------------------------------------------------------
 
 
 def _schema_of(record: object) -> int:
@@ -106,6 +104,94 @@ def _schema_of(record: object) -> int:
     if isinstance(schema, bool) or not isinstance(schema, int) or schema < 1:
         raise RecordError("a record carries schema, an integer from 1")
     return schema
+
+
+def _whole_entry(line: bytes) -> dict | None:
+    """The entry `line` holds when it is a whole entry: ended by a line break, a JSON object carrying schema."""
+    if not line.endswith(b"\n"):
+        return None
+    try:
+        entry = json.loads(line.decode("utf-8"))
+        _schema_of(entry)
+    except ValueError:
+        return None
+    return entry
+
+
+def _lines(data: bytes) -> tuple[list[int], list[dict | None]]:
+    """Where each line of a log starts, and the entry each holds when it is a whole entry, else None."""
+    starts, entries = [], []
+    begin = 0
+    while begin < len(data):
+        stop = data.find(b"\n", begin) + 1 or len(data)
+        starts.append(begin)
+        entries.append(_whole_entry(data[begin:stop]))
+        begin = stop
+    return starts, entries
+
+
+def _named_run(entry: dict, data: bytes, starts: list[int], index: int) -> int | None:
+    """The line the run a cut-line entry names starts on, when it names exactly the bytes right before it."""
+    try:
+        named = entry[CUT_LINE_KEY]
+        offset = named["offset"]
+        run = data[offset : starts[index]]
+        first = bisect.bisect_left(starts, offset, 0, index)
+        # A key the entry carries beyond these three is one a later release added: it is not read.
+        if starts[first] == offset and (named["length"], named["sha256"]) == (len(run), hashlib.sha256(run).hexdigest()):
+            return first
+    except (TypeError, KeyError):
+        pass
+    return None
+
+
+def log_entries(data: bytes, check, note) -> list[dict]:
+    """Every entry of a log holding `data`, in order, by the one rule each reader of a log keeps, the kernel's and
+    the hooks': the bytes after the last whole entry left out, a run of lines a cut-line entry right after it names
+    exactly skipped, no cut-line entry handed on. Any other line that is not a whole entry, and a cut-line entry
+    naming other bytes than the run right before it, raise RecordError: the log cannot be read. `check` is called
+    on each entry read, the latest first, and `note` with the words of each piece left out or skipped."""
+    starts, entries = _lines(data)
+    last = max((index for index, entry in enumerate(entries) if entry is not None), default=-1)
+    end = starts[last + 1] if last + 1 < len(starts) else len(data)
+    if end < len(data):
+        note(
+            f"left out the {len(data) - end} bytes after its last whole entry, from offset {end}: "
+            "an append under way or cut off, which the next append names"
+        )
+    kept = []
+    index = last
+    while index >= 0:
+        entry = entries[index]
+        if entry is None:
+            raise RecordError(f"line {index + 1} is not a whole entry, and no cut-line entry right after it names it")
+        check(entry)
+        if CUT_LINE_KEY not in entry:
+            kept.append(entry)
+            index -= 1
+            continue
+        first = _named_run(entry, data, starts, index)
+        if first is None:
+            raise RecordError(f"the cut-line entry on line {index + 1} names other bytes than the run right before it")
+        note(
+            f"skipped the {starts[index] - starts[first]} bytes from offset {starts[first]}: "
+            f"an append cut off there, named by the cut-line entry on line {index + 1}"
+        )
+        index = first - 1
+    kept.reverse()
+    return kept
+
+
+# --- log_entries copy end ---
+
+
+class NewerSchemaError(RecordError):
+    """A record whose ``schema`` is higher than the reader knows."""
+
+
+# ---------------------------------------------------------------------------
+# Encoding
+# ---------------------------------------------------------------------------
 
 
 def encode_record(record: dict) -> bytes:
@@ -160,18 +246,6 @@ def interval(start: dict, end: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Whole entries and cut-line entries
 # ---------------------------------------------------------------------------
-
-
-def _whole_entry(line: bytes) -> dict | None:
-    """The entry `line` holds when it is a whole entry: ended by a line break, a JSON object carrying schema."""
-    if not line.endswith(b"\n"):
-        return None
-    try:
-        entry = json.loads(line.decode("utf-8"))
-        _schema_of(entry)
-    except ValueError:
-        return None
-    return entry
 
 
 def _cut_line_entry(run: bytes, offset: int) -> dict:
@@ -306,66 +380,16 @@ def read(path: str | os.PathLike, *, schema: int) -> dict:
     return _checked(path, _parse(Path(path).read_bytes()), schema)
 
 
-def _lines(data: bytes) -> tuple[list[int], list[dict | None]]:
-    """Where each line of a log starts, and the entry each holds when it is a whole entry, else None."""
-    starts, entries = [], []
-    begin = 0
-    while begin < len(data):
-        stop = data.find(b"\n", begin) + 1 or len(data)
-        starts.append(begin)
-        entries.append(_whole_entry(data[begin:stop]))
-        begin = stop
-    return starts, entries
-
-
-def _named_run(entry: dict, data: bytes, starts: list[int], index: int) -> int | None:
-    """The line the run a cut-line entry names starts on, when it names exactly the bytes right before it."""
-    try:
-        named = entry[CUT_LINE_KEY]
-        offset = named["offset"]
-        run = data[offset : starts[index]]
-        first = bisect.bisect_left(starts, offset, 0, index)
-        # A key the entry carries beyond these three is one a later release added: it is not read.
-        if starts[first] == offset and (named["length"], named["sha256"]) == (len(run), hashlib.sha256(run).hexdigest()):
-            return first
-    except (TypeError, KeyError):
-        pass
-    return None
-
-
 def read_lines(path: str | os.PathLike, *, schema: int) -> list[dict]:
-    """Every entry of the log at `path`, in order: cut-off bytes left out or skipped, no cut-line entry handed on."""
+    """Every entry of the log at `path`, in order: cut-off bytes left out or skipped, no cut-line entry handed on, by
+    the rule the fenced log_entries keeps for every reader, each entry's schema checked against `schema`."""
     log = Path(path)
-    data = log.read_bytes()
-    starts, entries = _lines(data)
-    last = max((index for index, entry in enumerate(entries) if entry is not None), default=-1)
-    end = starts[last + 1] if last + 1 < len(starts) else len(data)
-    if end < len(data):
-        _note(
-            f"{log}: left out the {len(data) - end} bytes after its last whole entry, from offset {end}: "
-            "an append under way or cut off, which the next append names"
-        )
-    kept = []
-    index = last
-    while index >= 0:
-        entry = entries[index]
-        if entry is None:
-            raise RecordError(f"{log}: line {index + 1} is not a whole entry, and no cut-line entry right after it names it")
-        _checked(log, entry, schema)
-        if CUT_LINE_KEY not in entry:
-            kept.append(entry)
-            index -= 1
-            continue
-        first = _named_run(entry, data, starts, index)
-        if first is None:
-            raise RecordError(f"{log}: the cut-line entry on line {index + 1} names other bytes than the run right before it")
-        _note(
-            f"{log}: skipped the {starts[index] - starts[first]} bytes from offset {starts[first]}: "
-            f"an append cut off there, named by the cut-line entry on line {index + 1}"
-        )
-        index = first - 1
-    kept.reverse()
-    return kept
+    try:
+        return log_entries(log.read_bytes(), lambda entry: _checked(log, entry, schema), lambda text: _note(f"{log}: {text}"))
+    except NewerSchemaError:
+        raise
+    except RecordError as error:
+        raise RecordError(f"{log}: {error}") from None
 
 
 # ---------------------------------------------------------------------------

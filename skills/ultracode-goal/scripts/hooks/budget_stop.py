@@ -168,6 +168,7 @@ if tuple(sys.version_info[:2]) < LOWEST:
     )
     sys.exit(0)
 
+import bisect
 import errno
 import hashlib
 import os
@@ -369,6 +370,104 @@ def record_path(kind: str, common_dir: str | os.PathLike, **parts: object) -> Pa
 # --- ucg_records copy end ---
 
 
+# --- log_entries copy begin: lib/record_io.py, line for line ---
+# The key every record carries its schema under, and the top-level key of an append's cut-line entry.
+SCHEMA_KEY = "schema"
+CUT_LINE_KEY = "cut_line"
+
+
+class RecordError(ValueError):
+    """A record that cannot be read or written as a record."""
+
+
+def _schema_of(record: object) -> int:
+    if not isinstance(record, dict):
+        raise RecordError("a record is a JSON object")
+    schema = record.get(SCHEMA_KEY)
+    if isinstance(schema, bool) or not isinstance(schema, int) or schema < 1:
+        raise RecordError("a record carries schema, an integer from 1")
+    return schema
+
+
+def _whole_entry(line: bytes) -> dict | None:
+    """The entry `line` holds when it is a whole entry: ended by a line break, a JSON object carrying schema."""
+    if not line.endswith(b"\n"):
+        return None
+    try:
+        entry = json.loads(line.decode("utf-8"))
+        _schema_of(entry)
+    except ValueError:
+        return None
+    return entry
+
+
+def _lines(data: bytes) -> tuple[list[int], list[dict | None]]:
+    """Where each line of a log starts, and the entry each holds when it is a whole entry, else None."""
+    starts, entries = [], []
+    begin = 0
+    while begin < len(data):
+        stop = data.find(b"\n", begin) + 1 or len(data)
+        starts.append(begin)
+        entries.append(_whole_entry(data[begin:stop]))
+        begin = stop
+    return starts, entries
+
+
+def _named_run(entry: dict, data: bytes, starts: list[int], index: int) -> int | None:
+    """The line the run a cut-line entry names starts on, when it names exactly the bytes right before it."""
+    try:
+        named = entry[CUT_LINE_KEY]
+        offset = named["offset"]
+        run = data[offset : starts[index]]
+        first = bisect.bisect_left(starts, offset, 0, index)
+        # A key the entry carries beyond these three is one a later release added: it is not read.
+        if starts[first] == offset and (named["length"], named["sha256"]) == (len(run), hashlib.sha256(run).hexdigest()):
+            return first
+    except (TypeError, KeyError):
+        pass
+    return None
+
+
+def log_entries(data: bytes, check, note) -> list[dict]:
+    """Every entry of a log holding `data`, in order, by the one rule each reader of a log keeps, the kernel's and
+    the hooks': the bytes after the last whole entry left out, a run of lines a cut-line entry right after it names
+    exactly skipped, no cut-line entry handed on. Any other line that is not a whole entry, and a cut-line entry
+    naming other bytes than the run right before it, raise RecordError: the log cannot be read. `check` is called
+    on each entry read, the latest first, and `note` with the words of each piece left out or skipped."""
+    starts, entries = _lines(data)
+    last = max((index for index, entry in enumerate(entries) if entry is not None), default=-1)
+    end = starts[last + 1] if last + 1 < len(starts) else len(data)
+    if end < len(data):
+        note(
+            f"left out the {len(data) - end} bytes after its last whole entry, from offset {end}: "
+            "an append under way or cut off, which the next append names"
+        )
+    kept = []
+    index = last
+    while index >= 0:
+        entry = entries[index]
+        if entry is None:
+            raise RecordError(f"line {index + 1} is not a whole entry, and no cut-line entry right after it names it")
+        check(entry)
+        if CUT_LINE_KEY not in entry:
+            kept.append(entry)
+            index -= 1
+            continue
+        first = _named_run(entry, data, starts, index)
+        if first is None:
+            raise RecordError(f"the cut-line entry on line {index + 1} names other bytes than the run right before it")
+        note(
+            f"skipped the {starts[index] - starts[first]} bytes from offset {starts[first]}: "
+            f"an append cut off there, named by the cut-line entry on line {index + 1}"
+        )
+        index = first - 1
+    kept.reverse()
+    return kept
+
+
+# --- log_entries copy end ---
+
+
 # The start-time self-check. Armed in the kernel start form, the hook is
 # started as `'<start path>' -I -S -B '<this file>' '<common dir>'`, the common
 # dir of the repository the segment launch armed it for being its one argument,
@@ -377,43 +476,39 @@ def record_path(kind: str, common_dir: str | os.PathLike, **parts: object) -> Pa
 # behaviour and runs no self-check.
 # The name of a segment's folder: the current segment is the latest of them that holds a readable record, as the
 # pin library reads it (lib/pin_common.py, current_segment) and the guard does.
-_START_CHECK_SEGMENT = re.compile(r"seg-\d{8}T\d{6}Z")
+_START_CHECK_SEGMENT = re.compile(r"seg-\d{8}T\d{6}Z", re.ASCII)
 
 
-def _current_record_bytes(common_dir: str) -> bytes | None:
-    """The bytes of the current segment's record on the repository whose git common dir is `common_dir`: the record
-    in the latest segment folder that holds a readable one, a regular file that opens and reads. A folder with no
-    record, or with one that cannot be read, is skipped. None where no folder holds one."""
+def _current_entries(common_dir: str) -> list[dict] | None:
+    """The entries of the current segment's record on the repository whose git common dir is `common_dir`: the record
+    in the latest segment folder that holds one that reads, a regular file that opens and reads as a log by the rule
+    the kernel's reader keeps (the fenced log_entries). A folder with no record, with one that cannot be read or
+    with a line that is not a whole entry before its last whole entry, and a name no record path takes, are skipped,
+    as the pin library and the guard skip them. None where no folder holds one."""
     segments = record_path("segment-record", common_dir, segment_id="any", name="segment").parent.parent
     try:
         names = sorted((name for name in os.listdir(segments) if _START_CHECK_SEGMENT.fullmatch(name)), reverse=True)
     except OSError:
         return None
     for name in names:
-        record = record_path("segment-record", common_dir, segment_id=name, name="segment")
         try:
+            record = record_path("segment-record", common_dir, segment_id=name, name="segment")
             if not stat.S_ISREG(os.stat(record).st_mode):
                 continue
             with open(record, "rb") as handle:
-                return handle.read()
-        except OSError:
+                data = handle.read()
+            return log_entries(data, lambda entry: None, lambda text: None)
+        except (OSError, ValueError):
             continue
     return None
 
 
 def _recorded_start_path(common_dir: str) -> str | None:
     """The start path the current segment's record holds in its latest entry that has one, on the repository whose
-    git common dir is `common_dir`; None where no segment folder holds a readable record, or no entry holds one."""
-    data = _current_record_bytes(common_dir)
-    if data is None:
-        return None
+    git common dir is `common_dir`; None where no segment folder holds a record that reads, or no entry holds one."""
     start = None
-    for line in data.split(b"\n"):
-        try:
-            entry = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(entry, dict) and isinstance(entry.get("start_path"), str):
+    for entry in _current_entries(common_dir) or ():
+        if isinstance(entry.get("start_path"), str):
             start = entry["start_path"]
     return start
 
