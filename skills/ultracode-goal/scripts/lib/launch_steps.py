@@ -101,7 +101,10 @@ object, or whose ``hooks``, an event's list, a group, a hook item,
 ``permissions.allow`` or a rule in it has another type than the one Claude
 Code reads, is refused with ``ArmingError``, which names the file and the way out:
 ``read_settings(project_root)`` reads it so before a launch writes anything,
-and ``arm`` takes what it read.
+and ``arm`` takes what it read. ``armed_settings(settings, start_path,
+common_dir)`` is what ``arm`` writes, computed and not written, so
+``rearm.py`` can hash the file as a re-arm on the recorded start path would
+leave it.
 
 Step 7, ``write_segment_record(common_dir, segment_id, entries)``, is the one
 function that writes the segment record, ``segments/<segment id>/segment.jsonl``
@@ -128,6 +131,9 @@ current one's at a pin break; the first entry when there is none, or when the
 log is now shorter) to the log's end. It appends that listing, its positions
 ``from`` and ``to`` and its entries, to ``segments/<segment id>/step-log-listing.jsonl``
 and returns it with its digest, the sha256 of its line.
+``step_log_since(common_dir, since)`` reads where that listing would start,
+and every entry, and writes nothing: ``rearm.py`` prints the entries since
+the last pin before it writes.
 
 Stdlib only; POSIX only.
 """
@@ -496,12 +502,9 @@ def _write(settings_file: Path, settings: dict) -> None:
         raise
 
 
-def arm(project_root, common_dir, start_path: str, settings: dict | None = None) -> dict:
-    """Launch step 4: arm UCG's hooks in the kernel start form and the allow rule of `start_path` in the local settings
-    file of the checkout at `project_root`, starting from `settings` as `read_settings` read it (read now when None);
-    the hook commands and the rule written. Raises ArmingError."""
-    settings_file = _settings_path(project_root)
-    settings = read_settings(project_root) if settings is None else settings
+def armed_settings(settings: dict, start_path: str, common_dir) -> dict:
+    """What step 4 writes in the local settings file that holds `settings`, as `read_settings` read it: UCG's hooks
+    armed in the kernel start form on `start_path`, and its allow rule."""
     hooks = {}
     for event, groups in settings.get("hooks", {}).items():
         kept = []
@@ -519,11 +522,21 @@ def arm(project_root, common_dir, start_path: str, settings: dict | None = None)
     permissions = dict(settings.get("permissions", {}))
     rule = allow_rule(start_path)
     permissions["allow"] = [entry for entry in permissions.get("allow", []) if not entry.endswith(_RULE_END)] + [rule]
+    return {**settings, "hooks": hooks, "permissions": permissions}
+
+
+def arm(project_root, common_dir, start_path: str, settings: dict | None = None) -> dict:
+    """Launch step 4: arm UCG's hooks in the kernel start form and the allow rule of `start_path` in the local settings
+    file of the checkout at `project_root`, starting from `settings` as `read_settings` read it (read now when None);
+    the hook commands and the rule written. Raises ArmingError."""
+    settings_file = _settings_path(project_root)
+    settings = read_settings(project_root) if settings is None else settings
+    guard, stop = (hook_command(start_path, hook, common_dir) for hook in (GUARD_HOOK, STOP_HOOK))
     try:
-        _write(settings_file, {**settings, "hooks": hooks, "permissions": permissions})
+        _write(settings_file, armed_settings(settings, start_path, common_dir))
     except OSError as error:
         raise _refused(settings_file, f"writing it failed ({type(error).__name__}: {error})") from None
-    return {"settings": str(settings_file), "guard": guard, "stop": stop, "allow_rule": rule}
+    return {"settings": str(settings_file), "guard": guard, "stop": stop, "allow_rule": allow_rule(start_path)}
 
 
 # ---------------------------------------------------------------------------
@@ -575,9 +588,9 @@ def step_log_entries(common_dir) -> list[dict]:
     return read_log(record_path("step-log", common_dir), STEP_LOG_SCHEMA)
 
 
-def list_step_log(common_dir, segment_id: str, *, since: str | None) -> tuple[dict, str]:
-    """Launch step 10: store the listing of every step-log entry since the last pin in the folder of `segment_id`,
-    the last pin being the latest listing of the segment `since`; the listing, and its digest."""
+def step_log_since(common_dir, since: str | None) -> tuple[int, list[dict]]:
+    """Where the step-log entries since the last pin start, the last pin being the latest listing of the segment
+    `since`, and every entry of the step log; it writes nothing."""
     entries = step_log_entries(common_dir)
     start = 0
     # With no segment `since` there is no listing to read: its path names none, and it is absent.
@@ -585,6 +598,13 @@ def list_step_log(common_dir, segment_id: str, *, since: str | None) -> tuple[di
     # A log now shorter than the last listing names no place to start from: every entry is listed.
     if listed and listed[-1]["to"] <= len(entries):
         start = listed[-1]["to"]
+    return start, entries
+
+
+def list_step_log(common_dir, segment_id: str, *, since: str | None) -> tuple[dict, str]:
+    """Launch step 10: store the listing of every step-log entry since the last pin in the folder of `segment_id`,
+    the last pin being the latest listing of the segment `since`; the listing, and its digest."""
+    start, entries = step_log_since(common_dir, since)
     listing = {
         "schema": LISTING_SCHEMA,
         "segment": segment_id,

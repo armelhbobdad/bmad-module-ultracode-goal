@@ -513,9 +513,10 @@ def _without_run_values(env: dict) -> dict:
 
 
 def _start_rearm(fixture, script: Path, env: dict) -> subprocess.CompletedProcess:
-    """`script`, a rearm.py, started from the top of the fixture's checkout, as typed in a terminal."""
+    """`script`, a rearm.py, started from the top of the fixture's checkout, as typed in a terminal, the word it shows
+    typed on its stdin, so it runs on past the word to the chooser."""
     return subprocess.run(
-        [sys.executable, str(script)], cwd=fixture.repo, env=env, input="", capture_output=True, text=True, timeout=180
+        [sys.executable, str(script)], cwd=fixture.repo, env=env, input="rearm\n", capture_output=True, text=True, timeout=180
     )
 
 

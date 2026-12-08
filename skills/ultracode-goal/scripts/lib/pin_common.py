@@ -80,7 +80,8 @@ digest under ``pin_digest`` too.
   walked recorded as ``loop``) or ``other`` (a special file, never opened).
   Names are written byte for byte, a backslash doubled and each byte past ASCII
   as an escape, so no two names read alike. A local settings file that is no
-  JSON object is hashed as raw bytes. A path
+  JSON object is hashed as raw bytes; ``local_settings_hash(content)`` is the
+  hash that input gets when the file holds ``content``. A path
   that cannot be read refuses the manifest with ``ManifestError``. Nothing of
   the interpreter or of uv is hashed, nor any git configuration file, nor a
   per-story marker (``.baseline-<story id>``, ``.tests-ran-<story id>``), nor
@@ -88,6 +89,10 @@ digest under ``pin_digest`` too.
   commands (``.claude/commands/``), the ``.claude/skills/`` folders that are
   neither UCG's nor TEA's, and its instruction files (``CLAUDE.md`` and the
   like).
+- ``read_pin(common_dir)`` is the pin pin copy 1 holds, None where it cannot
+  be read or holds no manifest; ``differences(pinned, current)`` names each
+  input of a manifest whose hash differs from the one the pin holds, with
+  both hashes. ``rearm.py`` prints them before it writes.
 
 Stdlib only; POSIX only (through ``lib/record_io.py``).
 """
@@ -446,8 +451,9 @@ def _file_hash(path: Path) -> tuple[str, str]:
     return "file", record_io.file_hash(path)
 
 
-def _local_settings_hash(path: Path) -> tuple[str, str]:
-    data = path.read_bytes()
+def _settings_kind_and_hash(data: bytes) -> tuple[str, str]:
+    """The kind and the hash of a local settings file's bytes: its JSON object without the allow list, or the raw
+    bytes where they hold no JSON object."""
     try:
         settings = json.loads(data)
         if isinstance(settings, dict):
@@ -455,6 +461,15 @@ def _local_settings_hash(path: Path) -> tuple[str, str]:
     except ValueError:
         pass
     return "file", line_hash(data)
+
+
+def _local_settings_hash(path: Path) -> tuple[str, str]:
+    return _settings_kind_and_hash(path.read_bytes())
+
+
+def local_settings_hash(content: bytes) -> str:
+    """The hash the manifest gives the local settings file input when the file, a plain file, holds `content`."""
+    return record_io.canonical_hash([[".", *_settings_kind_and_hash(content)]])
 
 
 def _shown(name: str) -> str:
@@ -530,3 +545,25 @@ def manifest(project_root, segment_id: str) -> dict:
         "digest": record_io.canonical_hash({name: value["sha256"] for name, value in inputs.items()}),
         "inputs": inputs,
     }
+
+
+def read_pin(common_dir) -> dict | None:
+    """The pin pin copy 1 of the repository whose git common dir is `common_dir` holds, when it can be read and holds
+    a manifest; None otherwise. A pin a newer release wrote raises record_io.NewerSchemaError."""
+    path = record_path("pin-copy-1", common_dir)
+    try:
+        record = _pin_record(path, _read_bytes(path))
+    except _Broken:
+        return None
+    return record if isinstance(record.get("manifest"), dict) else None
+
+
+def differences(pinned: dict, current: dict) -> list[dict]:
+    """Each input of the manifest `current` whose hash differs from the one the pin's manifest `pinned` (the hash of
+    each input by its name) holds for it, in the manifest's order: its name, the hash pinned (None where the pin
+    holds none) and its hash now."""
+    return [
+        {"input": name, "pinned": pinned.get(name), "current": value["sha256"]}
+        for name, value in current["inputs"].items()
+        if value["sha256"] != pinned.get(name)
+    ]

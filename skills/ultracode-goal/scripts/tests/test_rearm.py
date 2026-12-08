@@ -49,6 +49,46 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   with a state root's base that is no absolute path, or on a pinned repository
   whose local settings file is no JSON, `rearm.py` refuses with exit 1 and its
   own words, no traceback.
+- `test_prints_differences_and_answers`: before it writes, `rearm.py` prints
+  the pin check's differences, each input with its pinned hash and its hash
+  now (the local settings file noted where it differs only in UCG's hook
+  commands), or that no input differs, and every step-log entry since the last
+  pin: after the launch that last pinned, and after a re-arm that pinned, the
+  entries since and none before.
+- `test_needs_typed_word`: it shows the word it waits for, `rearm`; on no
+  input, an empty line, another word, the word in capitals, after a blank,
+  with another word after it or on the second line, it writes nothing and
+  says so, with exit 1.
+- `test_new_pin_same_segment`: with differences only in UCG's hook commands
+  (and in the allow list, which the pin leaves out), the word typed, it writes
+  a new pin and one pin-history entry of class `ruling`, its reason
+  `interpreter-gone` where the start path is gone and `hooks-rearmed`
+  otherwise, with both pin hashes, carried by an entry appended to the current
+  segment's record, under the same segment.
+- `test_other_difference_no_pin`: with another manifest input differing, one
+  case per kind of input, or the local settings file differing outside UCG's
+  hook commands and the allow list, it re-arms the hooks and appends its
+  segment-record entry, writes no pin and no pin-history entry, and says so,
+  naming each input that differs.
+- `test_readers_take_latest_entry`: after a re-arm on another interpreter, the
+  guard's kernel-form rule, the kernel scripts' self-check, `lib/git_call.py`
+  and the guard's copy of it each take their value from the re-arm's entry,
+  the latest that holds one, past a later entry that holds neither.
+- `test_assert_armed_takes_latest_start_path`: after that re-arm,
+  `--assert-armed` reads the hooks re-armed on the new start path as armed,
+  and hooks naming the old one as not armed.
+- `test_rearm_writes_kernel_form`: on plain paths, and on a start path and a
+  skill root that hold a space, the hook commands a re-arm writes are in the
+  kernel start form, start and pass their own check on the next tool call,
+  and the allow rule is rewritten for the new start path.
+- `test_no_pin_where_the_pin_or_segment_cannot_be_read`: with no segment's
+  folder left, or a pin copy 1 that is no JSON or holds no manifest, it
+  re-arms and writes no pin, naming why.
+- `test_refusal_where_a_pinned_input_cannot_be_read`: where an input the pin
+  hashes cannot be read, it refuses before it shows the word, naming the file.
+
+`rearm.py` reads the word from its stdin, so every test that takes it past
+the word types the word there, and every other test types nothing.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`. `rearm.py` is started in a process of its own, from the top of
@@ -69,6 +109,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import pytest
@@ -90,6 +131,10 @@ _SOUNDNESS_TEST = "if armed == [expected] and started.returncode == 0:"
 _NO_WITNESS_TEST = "if not pin_common.has_pin(common_dir):"
 _TAKEN_OUT = "if False:"
 _SEGMENT_FOLDER = re.compile(r"seg-\d{8}T\d{6}Z")
+# The word rearm.py shows and waits for before it writes, typed on its stdin as in a terminal, and how it shows it.
+_WORD = "rearm"
+_TYPED = _WORD + "\n"
+_PROMPT = f"type the word {_WORD} and press Enter"
 # The fixtures of the sound-hooks tests.
 _PLAIN = "plain-paths"
 _SPACE = "quoted-paths-under-a-folder-with-a-space"
@@ -194,13 +239,14 @@ def _pin(fixture, script: Path = _PREFLIGHT, env: dict | None = None) -> tuple[s
     return json.loads(done.stdout)["launch"]["interpreter"]["start_path"], os.path.realpath(fixture.repo / ".git")
 
 
-def _rearm(fixture, script: Path = _REARM, env: dict | None = None, cwd: Path | None = None) -> subprocess.CompletedProcess:
-    """`rearm.py` started from the top of the fixture's checkout (or from `cwd`), as typed in a terminal."""
+def _rearm(fixture, script: Path = _REARM, env: dict | None = None, cwd: Path | None = None, answer: str = "") -> subprocess.CompletedProcess:
+    """`rearm.py` started from the top of the fixture's checkout (or from `cwd`), as typed in a terminal, `answer`
+    typed on its stdin."""
     return subprocess.run(
         [sys.executable, str(script)],
         cwd=fixture.repo if cwd is None else cwd,
         env=_without_run_values(fixture.env) if env is None else env,
-        input="",
+        input=answer,
         capture_output=True,
         text=True,
         timeout=_TIMEOUT,
@@ -347,11 +393,11 @@ def _arrange(fixture, tmp_path: Path, case: str, scripts: Path = _SCRIPTS) -> tu
     return scripts / "rearm.py", env
 
 
-def _refusal_problems(fixture, script: Path, env: dict) -> list[str]:
-    """What `script`, started on the fixture, does other than refuse: exit 1, nothing on stdout, no traceback, and
-    nothing written in the work tree, the common dir's own folder or the state root's base."""
+def _refusal_problems(fixture, script: Path, env: dict, answer: str = "") -> list[str]:
+    """What `script`, started on the fixture with `answer` typed, does other than refuse: exit 1, nothing on stdout,
+    no traceback, and nothing written in the work tree, the common dir's own folder or the state root's base."""
     before = _snapshot(fixture)
-    done = _rearm(fixture, script, env)
+    done = _rearm(fixture, script, env, answer=answer)
     after = _snapshot(fixture)
     problems = []
     if done.returncode != 1:
@@ -381,7 +427,7 @@ def test_refuses_when_sound_twin(case, launch_repository, tmp_path):
 
     _edited(script, _SOUNDNESS_TEST if case == "soundness-test-removed" else _NO_WITNESS_TEST, _TAKEN_OUT)
 
-    problems = _refusal_problems(fixture, script, env)
+    problems = _refusal_problems(fixture, script, env, _TYPED)
     # Past the test it took out, the copy re-arms: it exits 0 and writes the local settings file anew.
     assert any(problem.startswith("exit 0, not 1") for problem in problems), problems
     assert f"wrote {_settings_file(fixture)}" in problems, problems
@@ -486,7 +532,7 @@ def test_trigger_cases(case, launch_repository, tmp_path):
     env = dict(env, PATH=os.pathsep.join([str(fixture.bin), str(found.parent), str(fixture.python)]))
     _break(fixture, tmp_path, case, start, common)
 
-    done = _rearm(fixture, env=env)
+    done = _rearm(fixture, env=env, answer=_TYPED)
 
     assert done.returncode == 0, done.stderr
     armed = start if _TRIGGERS[case] == "recorded" else str(found)
@@ -586,3 +632,662 @@ def test_refusal_where_it_cannot_read(case, launch_repository, tmp_path):
     if case == "a-settings-file-that-is-no-json":
         # The way out names this command, never preflight.
         assert "type rearm.py again" in said and "preflight" not in said, said
+
+
+# ---------------------------------------------------------------------------
+# What rearm.py shows before it writes, the word it waits for, and what it writes
+# ---------------------------------------------------------------------------
+
+_LOCAL = ".claude/settings.local.json"
+_PROJECT_SETTINGS = ".claude/settings.json"
+# A line of the pin check's differences as rearm.py prints it: the input, its pinned hash and its hash now, and the
+# note on a local settings file that differs only in UCG's hook commands.
+_DIFFERENCE = re.compile(r"^  (\S+): pinned (\S+), now (\S+?)(, only in UCG's hook commands)?$", re.MULTILINE)
+_HASH = re.compile(r"[0-9a-f]{64}")
+# The first words of the line rearm.py ends on once it wrote.
+_CLOSING = "UltraCode-Goal: rearm.py re-armed"
+# The kernel script a kernel call in the tests starts, and the rule id of the guard's kernel-form rule.
+_KERNEL_SCRIPT = _SCRIPTS / "gate_eval.py"
+_KERNEL_FORM_RULE = "G-kernel-form-02"
+
+
+def _pin_file(fixture) -> Path:
+    return fixture.repo / ".git" / "ucg" / "pin.json"
+
+
+def _current_record(fixture) -> Path:
+    """The current segment's record of the pinned fixture repository."""
+    segments = _state_root(fixture) / "segments"
+    return segments / max(name for name in os.listdir(segments) if _SEGMENT_FOLDER.fullmatch(name)) / "segment.jsonl"
+
+
+def _entries(path: Path) -> list[dict]:
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _append_line(path: Path, entry: dict) -> None:
+    """`entry` appended to the log at `path` as one JSON line."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as stream:
+        stream.write(json.dumps(entry) + "\n")
+
+
+def _step_log(fixture) -> Path:
+    return _state_root(fixture) / "resolve" / "step-log.jsonl"
+
+
+def _answers(fixture, *texts: str) -> list[dict]:
+    """A step-log entry for each text, appended as the operator's surface records an answer."""
+    entries = [
+        {"schema": 1, "entry": "decision", "written_at": "2026-01-01T00:00:00Z", "story": "61-1-sample-story", "answer": text}
+        for text in texts
+    ]
+    for entry in entries:
+        _append_line(_step_log(fixture), entry)
+    return entries
+
+
+def _pins(fixture, root: Path | None = None) -> dict[str, tuple]:
+    """Both pin copies and both pin-history copies, each with its inode and its bytes (None where absent), the state
+    root's under `root`, else under the one pin copy 1 names."""
+    root = _state_root(fixture) if root is None else root
+    paths = (_pin_file(fixture), root / "pin" / "pin.json", fixture.repo / ".git" / "ucg" / "pin-history.jsonl", root / "pin" / "history.jsonl")
+    return {str(path): (os.stat(path).st_ino, path.read_bytes()) if os.path.lexists(path) else None for path in paths}
+
+
+def _with_found(fixture, tmp_path: Path, env: dict) -> tuple[dict, Path]:
+    """`env` with a folder ahead of the recorded one on PATH, and the interpreter there, which the chooser finds."""
+    found = _link(tmp_path / "sample-found-python" / fixture.minor, fixture.interpreter)
+    return dict(env, PATH=os.pathsep.join([str(fixture.bin), str(found.parent), str(fixture.python)])), found
+
+
+def _closing(said: str) -> str:
+    """The line rearm.py ends on once it wrote."""
+    return next(line for line in said.splitlines() if line.startswith(_CLOSING))
+
+
+# ---------------------------------------------------------------------------
+# Before it writes, rearm.py prints the pin check's differences and the step-log entries since the last pin
+# ---------------------------------------------------------------------------
+
+_SHOWN = (
+    "hook-commands-and-the-project-settings-differ",
+    "no-input-differs",
+    "answers-since-a-launch",
+    "answers-since-a-re-arm-that-pinned",
+)
+
+
+@pytest.mark.parametrize("case", _SHOWN)
+def test_prints_differences_and_answers(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, common = _pin(fixture, env=env)
+    env, found = _with_found(fixture, tmp_path, env)
+    listed, since = [], []
+    if case == "answers-since-a-launch":
+        # Answers a launch re-pinning at a boundary lists; the answers after it are the ones since the last pin.
+        segment = _current_record(fixture).parent.name
+        listed = _answers(fixture, "sample answer the boundary launch lists")
+        listed.append({"schema": 1, "entry": "boundary-declaration", "written_at": "2026-01-01T00:00:01Z", "segment": segment})
+        _append_line(_step_log(fixture), listed[-1])
+        start, common = _pin(fixture, env=_without_run_values(fixture.env))
+        assert _current_record(fixture).parent.name != segment, "the boundary launch opened no new segment"
+        since = _answers(fixture, "sample answer after the launch", "sample second answer after the launch")
+    elif case == "answers-since-a-re-arm-that-pinned":
+        # Answers a re-arm that pinned lists; the answers after it are the ones since the last pin.
+        listed = _answers(fixture, "sample answer the re-arm lists")
+        os.unlink(start)
+        first = _rearm(fixture, env=env, answer=_TYPED)
+        assert first.returncode == 0, first.stderr
+        start = str(found)
+        since = _answers(fixture, "sample answer after the re-arm")
+    if case == "hook-commands-and-the-project-settings-differ":
+        _break(fixture, tmp_path, "hook-command-not-in-the-kernel-start-form", start, common)
+        _write(fixture.repo / _PROJECT_SETTINGS, {"env": {"SAMPLE_SETTING": "sample"}})
+    else:
+        os.unlink(start)
+    pinned = _read(_pin_file(fixture))["manifest"]
+    before = _snapshot(fixture)
+
+    # No word typed: what it shows comes before anything is written.
+    done = _rearm(fixture, env=env)
+
+    assert _snapshot(fixture) == before, "rearm.py wrote before the word was typed"
+    said = done.stderr
+    assert _PROMPT in _words(said), said
+    # The pin check's differences, input by input, each with its pinned hash and its hash now.
+    shown = {match[1]: match for match in _DIFFERENCE.finditer(said)}
+    if case == "hook-commands-and-the-project-settings-differ":
+        assert sorted(shown) == sorted([_PROJECT_SETTINGS, _LOCAL]), said
+        for name, match in shown.items():
+            assert match[2] == pinned[name] and _HASH.fullmatch(match[3]) and match[3] != pinned[name], (name, match[0])
+        # The local settings file differs only in UCG's hook commands; the project settings file does not.
+        assert shown[_LOCAL][4] and not shown[_PROJECT_SETTINGS][4], said
+    else:
+        assert shown == {} and "none: every input is as the pin holds it" in said, said
+    # Every step-log entry since the last pin, and none before it.
+    assert f"Every step-log entry since the last pin ({len(since)}):" in said, said
+    for entry in since:
+        assert f"  {json.dumps(entry)}\n" in said, (entry, said)
+    for entry in listed:
+        assert json.dumps(entry) not in said and entry.get("answer", entry["entry"]) not in said, (entry, said)
+    # What it will write once the word is typed: the interpreter, the segment-record entry, and the pin or why none.
+    words = _words(said)
+    assert f"an entry appended to the record of the segment {_current_record(fixture).parent.name}" in words, said
+    if case == "hook-commands-and-the-project-settings-differ":
+        assert f"on the recorded start path {start}, whose interpreter passes the self-check" in words, said
+        assert f"no new pin, since these inputs differ from the pinned ones other than in UCG's hook commands: `{_PROJECT_SETTINGS}`." in words, said
+    else:
+        assert "on the interpreter inside the tested range that launch step 3 chooses" in words, said
+        assert "a new pin under that segment, with one pin-history entry of class ruling, reason interpreter-gone." in words, said
+
+
+# ---------------------------------------------------------------------------
+# Given any input but the word it shows, rearm.py writes nothing
+# ---------------------------------------------------------------------------
+
+_NOT_THE_WORD = {
+    "no-input-at-all": "",
+    "an-empty-line": "\n",
+    "yes": "yes\n",
+    "the-word-in-capitals": _WORD.upper() + "\n",
+    "the-word-after-a-blank": " " + _TYPED,
+    "the-word-and-another-word": _WORD + " now\n",
+    "the-word-on-the-second-line": "\n" + _TYPED,
+}
+
+
+@pytest.mark.parametrize("case", list(_NOT_THE_WORD))
+def test_needs_typed_word(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, _common = _pin(fixture, env=env)
+    env, _found = _with_found(fixture, tmp_path, env)
+    os.unlink(start)
+    before = _snapshot(fixture)
+
+    done = _rearm(fixture, env=env, answer=_NOT_THE_WORD[case])
+
+    assert _snapshot(fixture) == before, f"rearm.py wrote on {_NOT_THE_WORD[case]!r}"
+    said = _words(done.stderr)
+    # It showed the word it waits for, then refused in its own words.
+    assert _PROMPT in said, said
+    assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr)
+    assert f"waits for the word {_WORD}, so it wrote nothing" in said, said
+
+
+# ---------------------------------------------------------------------------
+# Differences only in the hook commands: a new pin and one pin-history entry, under the same segment
+# ---------------------------------------------------------------------------
+
+# Each case of a re-arm that pins, and the reason its pin-history entry gives.
+_PINNING = {
+    "start-path-gone": "interpreter-gone",
+    "self-check-fails-on-the-start-path": "hooks-rearmed",
+    "hook-command-not-in-the-kernel-start-form": "hooks-rearmed",
+    "hook-script-file-missing": "hooks-rearmed",
+    "a-rule-saved-in-the-allow-list-since-the-pin": "hooks-rearmed",
+}
+
+
+@pytest.mark.parametrize("case", list(_PINNING))
+def test_new_pin_same_segment(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, common = _pin(fixture, env=env)
+    env, found = _with_found(fixture, tmp_path, env)
+    trigger = "hook-command-not-in-the-kernel-start-form" if case.startswith("a-rule") else case
+    _break(fixture, tmp_path, trigger, start, common)
+    if case.startswith("a-rule"):
+        # A rule Claude Code saved since the pin: the allow list, which the pin leaves out.
+        settings = _read(_settings_file(fixture))
+        settings["permissions"]["allow"].append("Bash(sample-tool:*)")
+        _write(_settings_file(fixture), settings)
+    old_pin, record = _read(_pin_file(fixture)), _current_record(fixture)
+    old_entries, old_pins = _entries(record), _pins(fixture)
+    segments = sorted(os.listdir(record.parent.parent))
+
+    done = _rearm(fixture, env=env, answer=_TYPED)
+
+    assert done.returncode == 0, done.stderr
+    new_pin, pins = _read(_pin_file(fixture)), _pins(fixture)
+    pin_1, pin_2, history_1, history_2 = old_pins
+    # A new pin, both copies written anew and alike, under the same segment.
+    assert pins[pin_1][0] != old_pins[pin_1][0] and pins[pin_2][0] != old_pins[pin_2][0], "the pin copies were not written"
+    assert pins[pin_1][1] == pins[pin_2][1]
+    assert new_pin["segment"] == old_pin["segment"] == record.parent.name
+    assert sorted(os.listdir(record.parent.parent)) == segments
+    # It holds nothing new but UCG's hook commands.
+    assert set(new_pin["manifest"]) == set(old_pin["manifest"])
+    assert {name for name, value in new_pin["manifest"].items() if value != old_pin["manifest"][name]} <= {_LOCAL}
+    # One pin-history entry, the same line in each copy, of class ruling, with its reason and both pin hashes.
+    added = []
+    for path in (history_1, history_2):
+        old, now = old_pins[path][1], pins[path][1]
+        assert now.startswith(old), path
+        added.append(now[len(old) :])
+    assert added[0] == added[1] and added[0].count(b"\n") == 1 and added[0].endswith(b"\n"), added
+    ruling = json.loads(added[0])
+    assert (ruling["class"], ruling["reason"], ruling["segment"]) == ("ruling", _PINNING[case], old_pin["segment"]), ruling
+    assert (ruling["old_pin_digest"], ruling["new_pin_digest"]) == (old_pin["pin_digest"], new_pin["pin_digest"]), ruling
+    assert (ruling["old_pin_digest"] != ruling["new_pin_digest"]) == (_TRIGGERS[trigger] == "found"), ruling
+    # Carried by an entry appended to the current segment's record, which names the interpreter it re-armed on.
+    entries = _entries(record)
+    assert entries[:-1] == old_entries and len(entries) == len(old_entries) + 1, entries[len(old_entries) - 1 :]
+    carrier = entries[-1]
+    assert carrier["segment"] == old_pin["segment"] and carrier["pin_digest"] == new_pin["pin_digest"], carrier
+    assert carrier["pin_history_hashes"] == [hashlib.sha256(added[0]).hexdigest()], carrier
+    assert carrier["start_path"] == (start if _TRIGGERS[trigger] == "recorded" else str(found)), carrier
+    assert "wrote a new pin" in _closing(done.stderr), done.stderr
+
+
+# ---------------------------------------------------------------------------
+# Another input differing: re-armed, its segment-record entry appended, no pin and no pin-history entry
+# ---------------------------------------------------------------------------
+
+
+def _append_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a", encoding="utf-8") as stream:
+        stream.write(text)
+
+
+def _local_settings_with(fixture, change) -> None:
+    """The fixture's local settings file, with `change` made to what it holds."""
+    settings = _read(_settings_file(fixture))
+    change(settings)
+    _write(_settings_file(fixture), settings)
+
+
+def _plan_row_added(fixture) -> None:
+    """One more line in the current segment's launch plan-row record."""
+    record = _current_record(fixture).parent / "plan-rows-launch.jsonl"
+    assert record.is_file(), record
+    _append_line(record, {"schema": 1, "entry": "plan-rows", "point": "launch", "epic": "61", "segment": record.parent.name, "rows": []})
+
+
+# Each input kind of the manifest, changed after the pin: the inputs rearm.py names, and the change.
+_OTHER_INPUTS = {
+    "an-installed-ucg-skill-folder": (
+        (".claude/skills/ucg-dev-story",),
+        lambda fixture: _append_text(fixture.repo / ".claude" / "skills" / "ucg-dev-story" / "SKILL.md", "\nA sample line.\n"),
+    ),
+    "the-ucg-copy-under-bmad": (("_bmad/ucg",), lambda fixture: _append_text(fixture.repo / "_bmad" / "ucg" / "VERSION", "0.0.1\n")),
+    "a-tea-skill-folder": (
+        (".claude/skills/bmad-testarch-atdd",),
+        lambda fixture: _append_text(fixture.repo / ".claude" / "skills" / "bmad-testarch-atdd" / "SKILL.md", "\nA sample line.\n"),
+    ),
+    "tea-configuration": (("_bmad/tea/config.yaml",), lambda fixture: _append_text(fixture.repo / "_bmad" / "tea" / "config.yaml", "sample_key: true\n")),
+    "a-ucg-configuration-layer": (
+        ("_bmad/custom/ultracode-goal.toml",),
+        lambda fixture: _append_text(fixture.repo / "_bmad" / "custom" / "ultracode-goal.toml", "[workflow]\n"),
+    ),
+    "a-customization-layer-of-a-tea-skill": (
+        ("_bmad/custom/bmad-testarch-trace.user.toml",),
+        lambda fixture: _append_text(fixture.repo / "_bmad" / "custom" / "bmad-testarch-trace.user.toml", "[workflow]\n"),
+    ),
+    "a-bmad-configuration-file": (("_bmad/config.toml",), lambda fixture: _append_text(fixture.repo / "_bmad" / "config.toml", "[core]\n")),
+    "the-project-settings-file": ((_PROJECT_SETTINGS,), lambda fixture: _write(fixture.repo / _PROJECT_SETTINGS, {"env": {"SAMPLE_SETTING": "sample"}})),
+    "the-plan-row-record": (("plan-row-record",), _plan_row_added),
+    "a-key-of-the-local-settings-file": ((_LOCAL,), lambda fixture: _local_settings_with(fixture, lambda s: s.update(env={"SAMPLE_SETTING": "sample"}))),
+    "an-operator-hook-in-the-local-settings-file": (
+        (_LOCAL,),
+        lambda fixture: _local_settings_with(fixture, lambda s: s["hooks"].setdefault("PostToolUse", []).append(_OWN_HOOK)),
+    ),
+    "a-rule-beside-the-allow-list": (
+        (_LOCAL,),
+        lambda fixture: _local_settings_with(fixture, lambda s: s["permissions"].update(deny=["Bash(sample-tool:*)"])),
+    ),
+    "two-inputs": (
+        (_PROJECT_SETTINGS, "_bmad/tea/config.yaml"),
+        lambda fixture: (
+            _write(fixture.repo / _PROJECT_SETTINGS, {"env": {"SAMPLE_SETTING": "sample"}}),
+            _append_text(fixture.repo / "_bmad" / "tea" / "config.yaml", "sample_key: true\n"),
+        ),
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_OTHER_INPUTS))
+def test_other_difference_no_pin(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, common = _pin(fixture, env=env)
+    env, found = _with_found(fixture, tmp_path, env)
+    # UCG's hook commands in 8.0.0's form and the start path gone: the local settings file differs in UCG's hook
+    # commands, and the chooser finds another interpreter.
+    _break(fixture, tmp_path, "hook-command-not-in-the-kernel-start-form", start, common)
+    os.unlink(start)
+    inputs, change = _OTHER_INPUTS[case]
+    change(fixture)
+    record = _current_record(fixture)
+    old_entries, old_pins = _entries(record), _pins(fixture)
+
+    done = _rearm(fixture, env=env, answer=_TYPED)
+
+    assert done.returncode == 0, done.stderr
+    # The hooks re-armed, on the interpreter the chooser found.
+    settings = _read(_settings_file(fixture))
+    assert _ucg_commands(settings, "PreToolUse", _GUARD) == [_kernel_form(str(found), _GUARD, common)]
+    assert _ucg_commands(settings, "Stop", _STOP_HOOK) == [_kernel_form(str(found), _STOP_HOOK, common)]
+    # Its segment-record entry appended, with the new interpreter and no pin.
+    entries = _entries(record)
+    assert entries[:-1] == old_entries and len(entries) == len(old_entries) + 1, entries[len(old_entries) - 1 :]
+    assert entries[-1]["start_path"] == str(found) and entries[-1]["segment"] == record.parent.name, entries[-1]
+    assert "pin_digest" not in entries[-1] and "pin_history_hashes" not in entries[-1], entries[-1]
+    # No pin and no pin-history entry written.
+    assert _pins(fixture) == old_pins, "rearm.py wrote a pin or a pin-history entry"
+    # Before it wrote, it listed each of those inputs as differing, and the local settings file as differing only in
+    # UCG's hook commands where it is not one of them.
+    shown = {match[1]: match for match in _DIFFERENCE.finditer(done.stderr)}
+    assert set(inputs) <= set(shown) and not any(shown[name][4] for name in inputs), sorted(shown)
+    assert _LOCAL in inputs or shown[_LOCAL][4], shown.get(_LOCAL)
+    # It says it wrote no new pin, naming each input that differs other than in UCG's hook commands.
+    closing = _closing(done.stderr)
+    assert "wrote no new pin" in closing, closing
+    assert sorted(re.findall(r"`([^`]+)`", closing)) == sorted(inputs), closing
+
+
+# ---------------------------------------------------------------------------
+# After a re-arm that picked a new interpreter: the readers take the latest entry that holds each value
+# ---------------------------------------------------------------------------
+
+# A process that makes one kernel git call through lib/git_call.py from its working folder, and prints the git path
+# the call starts and what it printed.
+_GIT_CALL_DRIVER = """\
+import json
+import os
+import sys
+
+sys.path.insert(0, sys.argv[1])
+from lib import git_call
+
+done = git_call.git_call(["git", "rev-parse", "--is-inside-work-tree"], cwd=os.getcwd(), write=False, text=True)
+print(json.dumps({"path": git_call.git_path(), "out": done.stdout.strip()}))
+"""
+
+
+def _other_interpreter(folder: Path) -> Path:
+    """A copy of the interpreter the tests run on, in `folder`'s `bin`, beside a link to its standard library: the same
+    version, at another real path."""
+    base = Path(fixture_interpreter := os.path.realpath(getattr(sys, "_base_executable", sys.executable)))
+    (folder / "bin").mkdir(parents=True)
+    copy = folder / "bin" / base.name
+    try:
+        os.link(fixture_interpreter, copy)
+    except OSError:
+        shutil.copy2(fixture_interpreter, copy)
+    os.symlink(base.parent.parent / "lib", folder / "lib")
+    assert os.path.realpath(copy) != fixture_interpreter
+    return copy
+
+
+def _logging_git(path: Path, log: Path, real_git: str) -> Path:
+    """A `git` at `path` that notes each start in `log`, then runs the real git with the same arguments."""
+    return _script(path, f"printf '%s\\n' \"$*\" >> {shlex.quote(str(log))}\nexec {shlex.quote(real_git)} \"$@\"\n")
+
+
+def _rearmed_on_another_interpreter(fixture, tmp_path: Path) -> types.SimpleNamespace:
+    """A pinned fixture whose start path went, re-armed by rearm.py, the word typed, on another interpreter (a copy of
+    the one the tests run on, at another real path) and with the `git` PATH held first, one that notes each start.
+    Then the old start path put back, the `git` the launch recorded replaced by one that notes each start too, and an
+    entry appended to the current segment's record that holds neither a start path nor a `git` path. The environment
+    it returns holds a third such `git` first on PATH."""
+    env = _without_run_values(fixture.env)
+    old_start, common = _pin(fixture, env=env)
+    record = _current_record(fixture)
+    old_git = [entry["git"] for entry in _entries(record) if isinstance(entry.get("git"), str)][-1]
+    real_git = os.path.realpath(old_git)
+    logs = types.SimpleNamespace(recorded=tmp_path / "recorded-git.log", rearmed=tmp_path / "re-armed-git.log", first=tmp_path / "first-on-path-git.log")
+    other = _other_interpreter(tmp_path / "sample-other-python")
+    new_git = _logging_git(tmp_path / "sample-re-armed-git" / "git", logs.rearmed, real_git)
+    os.unlink(old_start)
+    done = _rearm(fixture, env=dict(env, PATH=os.pathsep.join([str(new_git.parent), str(fixture.bin), str(other.parent)])), answer=_TYPED)
+    assert done.returncode == 0, done.stderr
+    new_start = json.loads(done.stdout)["rearmed"]["interpreter"]["start_path"]
+    assert new_start == str(other), new_start
+    _link(Path(old_start), fixture.interpreter)
+    os.unlink(old_git)
+    _logging_git(Path(old_git), logs.recorded, real_git)
+    _append_line(record, {"schema": 1, "entry": "sample-later-entry", "segment": record.parent.name})
+    first = _logging_git(tmp_path / "sample-first-on-path-git" / "git", logs.first, real_git)
+    for log in vars(logs).values():
+        log.unlink(missing_ok=True)
+    return types.SimpleNamespace(
+        old_start=old_start,
+        new_start=new_start,
+        common=common,
+        new_git=str(new_git),
+        logs=logs,
+        guard=_ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD)[0],
+        env=dict(env, PATH=os.pathsep.join([str(first.parent), env["PATH"]])),
+    )
+
+
+def _hook(command: str, event: dict, fixture, env: dict) -> subprocess.CompletedProcess:
+    """The hook command `command` started through the shell, as Claude Code starts one, on the hook input `event`."""
+    return subprocess.run(["/bin/sh", "-c", command], cwd=fixture.repo, env=env, input=json.dumps(event), capture_output=True, text=True, timeout=_TIMEOUT)
+
+
+def _bash_call(command: str, fixture) -> dict:
+    return {"hook_event_name": "PreToolUse", "session_id": "sample-session", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(fixture.repo)}
+
+
+def _kernel_call(start: str, script: Path = _KERNEL_SCRIPT) -> str:
+    """A call of `script` in the kernel start form on the start path `start`, each path as `shlex.quote` writes it."""
+    return f"{shlex.quote(start)} -I -S -B {shlex.quote(str(script))} --help"
+
+
+def _logged(log: Path) -> str:
+    return log.read_text(encoding="utf-8") if log.exists() else ""
+
+
+@pytest.mark.parametrize("reader", ["guard-kernel-form-rule", "kernel-script-self-check", "git-call", "guard-copy-of-git-call"])
+def test_readers_take_latest_entry(reader, launch_repository, tmp_path):
+    fixture = launch_repository
+    after = _rearmed_on_another_interpreter(fixture, tmp_path)
+
+    if reader == "guard-kernel-form-rule":
+        allowed = _hook(after.guard, _bash_call(_kernel_call(after.new_start), fixture), fixture, after.env)
+        denied = _hook(after.guard, _bash_call(_kernel_call(after.old_start), fixture), fixture, after.env)
+        assert allowed.returncode == 0 and not allowed.stdout.strip(), (allowed.returncode, allowed.stdout, allowed.stderr)
+        assert denied.returncode == 2, (denied.returncode, denied.stdout, denied.stderr)
+        decided = json.loads(denied.stdout)["hookSpecificOutput"]
+        assert decided["permissionDecision"] == "deny" and _KERNEL_FORM_RULE in decided["permissionDecisionReason"], decided
+        # The command the deny prints starts on the start path the latest entry that holds one gives.
+        assert f"`{shlex.quote(after.new_start)} -I -S -B " in decided["permissionDecisionReason"], decided
+        return
+    if reader == "kernel-script-self-check":
+        runs = {
+            start: subprocess.run(
+                [start, *_FLAGS, str(_KERNEL_SCRIPT), "--help"], cwd=fixture.repo, env=after.env, capture_output=True, text=True, timeout=_TIMEOUT
+            )
+            for start in (after.new_start, after.old_start)
+        }
+        passed, refused = runs[after.new_start], runs[after.old_start]
+        assert passed.returncode == 0 and "refuses to start" not in passed.stderr and "usage" in passed.stdout.lower(), passed.stderr
+        # Started on the old start path, it refuses, naming the start path the latest entry that holds one gives.
+        assert refused.returncode == 1 and "refuses to start" in refused.stderr, refused.stderr
+        assert f"{shlex.quote(after.new_start)} -I -S -B {shlex.quote(str(_KERNEL_SCRIPT))}" in refused.stderr, refused.stderr
+        return
+    if reader == "git-call":
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", _GIT_CALL_DRIVER, str(_SCRIPTS)], cwd=fixture.repo, env=after.env, capture_output=True, text=True, timeout=_TIMEOUT
+        )
+        assert done.returncode == 0, done.stderr
+        called = json.loads(done.stdout)
+        assert called == {"path": after.new_git, "out": "true"}, called
+    else:
+        done = _hook(after.guard, _bash_call("git push", fixture), fixture, after.env)
+        assert done.returncode in (0, 2) and "raised an error" not in done.stdout, (done.returncode, done.stdout, done.stderr)
+    # The git the re-arm's entry holds ran; neither the git the launch recorded nor the one first on PATH did.
+    assert _logged(after.logs.rearmed), "the git the latest entry that holds one gives did not run"
+    assert _logged(after.logs.recorded) == "" and _logged(after.logs.first) == "", (_logged(after.logs.recorded), _logged(after.logs.first))
+
+
+# ---------------------------------------------------------------------------
+# --assert-armed, and the hook commands a re-arm writes
+# ---------------------------------------------------------------------------
+
+_EPIC_BRANCH = "ultracode/epic-61"
+
+
+def _git_helper():
+    if str(_SCRIPTS / "tests") not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS / "tests"))
+    import ucg_git
+
+    return ucg_git
+
+
+@pytest.mark.parametrize("hooks", ["re-armed-on-the-new-start-path", "naming-the-old-start-path"])
+def test_assert_armed_takes_latest_start_path(hooks, launch_repository, tmp_path):
+    fixture = launch_repository
+    after = _rearmed_on_another_interpreter(fixture, tmp_path)
+    if hooks == "naming-the-old-start-path":
+        settings = _read(_settings_file(fixture))
+        for event, hook in (("PreToolUse", _GUARD), ("Stop", _STOP_HOOK)):
+            for group in settings["hooks"][event]:
+                for item in group["hooks"]:
+                    if hook in item["command"]:
+                        item["command"] = _kernel_form(after.old_start, hook, after.common)
+        _write(_settings_file(fixture), settings)
+    _git_helper().git(fixture.repo, "checkout", "-q", "-b", _EPIC_BRANCH)
+
+    done = fixture.run(env=after.env, args=("--assert-armed",), kernel_form=True)
+
+    assert done.returncode in (0, 1), done.stderr
+    checked = json.loads(done.stdout)["checks"]["hooks"]
+    if hooks == "re-armed-on-the-new-start-path":
+        assert checked["ok"] and checked["kernel_form"] and checked["command_problems"] == [], checked
+    else:
+        assert not checked["ok"] and len(checked["command_problems"]) == 2, checked
+        assert all("not the recorded start path" in problem and after.new_start in problem for problem in checked["command_problems"]), checked
+
+
+# Each case: the folder that holds the interpreter a re-arm picks, and the skill root.
+_FORM_CASES = {
+    "plain-paths": ("sample-home", "sample-skill-root"),
+    "start-path-and-skill-root-with-a-space": ("sample home folder", "sample skill root"),
+}
+
+
+@pytest.mark.parametrize("case", list(_FORM_CASES))
+def test_rearm_writes_kernel_form(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    home_name, root_name = _FORM_CASES[case]
+    scripts = _copy_of_scripts(tmp_path / root_name)
+    old_start, common = _pin(fixture, scripts / "preflight_check.py", _without_run_values(fixture.env))
+    assert _rule(old_start) in _read(_settings_file(fixture))["permissions"]["allow"]
+    os.unlink(old_start)
+    # The interpreter set up as a host gives it: under a home folder, PATH and uv's managed-Python folder being folders
+    # the test made.
+    home = tmp_path / home_name
+    python = home / "sample-python"
+    python.mkdir(parents=True)
+    interpreter = python / fixture.minor
+    os.symlink(fixture.interpreter, interpreter)
+    pythons = home / "sample-uv-pythons"
+    pythons.mkdir()
+    made = {"PATH": os.pathsep.join([str(fixture.bin), str(python)]), "UV_PYTHON_INSTALL_DIR": str(pythons)}
+    env = _without_run_values(dict(_git_helper().kernel_env(home, made), ULTRACODE_STATE_ROOT=str(fixture.state_base)))
+
+    done = _rearm(fixture, scripts / "rearm.py", env, answer=_TYPED)
+
+    assert done.returncode == 0, done.stderr
+    rearmed = json.loads(done.stdout)["rearmed"]
+    start = rearmed["interpreter"]["start_path"]
+    assert start == str(interpreter), start
+    assert rearmed["allow_rule"] == _rule(start), rearmed
+    if " " in home_name:
+        assert " " in start and " " in str(scripts), (start, scripts)
+    settings = _read(_settings_file(fixture))
+    hooks = {name: str(scripts / "hooks" / name) for name in (_GUARD, _STOP_HOOK)}
+    expected = {name: _kernel_form(start, name, common, scripts) for name in hooks}
+    # The guard: one item, on the all-tools matcher, with "onFailure": "block"; the Stop hook: one item, no onFailure.
+    guard = [(group, item) for group in settings["hooks"]["PreToolUse"] for item in group["hooks"] if _GUARD in item["command"]]
+    assert len(guard) == 1 and guard[0][0].get("matcher") == "*", guard
+    assert guard[0][1] == {"type": "command", "command": expected[_GUARD], "onFailure": "block"}, guard
+    stop = [item for group in settings["hooks"]["Stop"] for item in group["hooks"] if _STOP_HOOK in item["command"]]
+    assert stop == [{"type": "command", "command": expected[_STOP_HOOK]}], stop
+    # Each command, read as the shell reads it: the kernel start form's six words, no assignment before them.
+    for name, command in expected.items():
+        assert shlex.split(command) == [start, *_FLAGS, hooks[name], common], command
+    # The allow rule rewritten for the new start path, by the launch's rule, the old one gone.
+    assert [rule for rule in settings["permissions"]["allow"] if rule.endswith(" -I -S -B:*)")] == [_rule(start)], settings["permissions"]
+    # On the next tool call each hook starts and passes its own check.
+    read = {"hook_event_name": "PreToolUse", "session_id": "sample-session", "tool_name": "Read", "tool_input": {"file_path": str(fixture.repo / "pytest.ini")}, "cwd": str(fixture.repo)}
+    for event in (read, _bash_call(_kernel_call(start, scripts / _KERNEL_SCRIPT.name), fixture)):
+        ran = _hook(expected[_GUARD], event, fixture, env)
+        assert ran.returncode == 0 and not ran.stdout.strip() and "kernel start form" not in ran.stderr, (event["tool_name"], ran.returncode, ran.stdout, ran.stderr)
+    stopped = _hook(expected[_STOP_HOOK], {"hook_event_name": "Stop", "session_id": "sample-session", "cwd": str(fixture.repo)}, fixture, env)
+    assert stopped.returncode == 0 and "kernel start form" not in stopped.stderr, (stopped.returncode, stopped.stderr)
+
+
+# ---------------------------------------------------------------------------
+# Where no pin or no segment can be read, and where a pinned input cannot be read
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("case", ["no-segment-folder-left", "pin-copy-1-that-is-no-json", "pin-copy-1-holding-no-manifest"])
+def test_no_pin_where_the_pin_or_segment_cannot_be_read(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, common = _pin(fixture, env=env)
+    env, found = _with_found(fixture, tmp_path, env)
+    root, record = _state_root(fixture), _current_record(fixture)
+    old_entries, old_pins = _entries(record), _pins(fixture)
+    if case == "no-segment-folder-left":
+        shutil.rmtree(root / "segments")
+    else:
+        os.unlink(start)
+        if case == "pin-copy-1-that-is-no-json":
+            _pin_file(fixture).write_text("{a damaged sample pin\n", encoding="utf-8")
+        else:
+            pin = _read(_pin_file(fixture))
+            del pin["manifest"]
+            _write(_pin_file(fixture), pin)
+        old_pins[str(_pin_file(fixture))] = (os.stat(_pin_file(fixture)).st_ino, _pin_file(fixture).read_bytes())
+
+    done = _rearm(fixture, env=env, answer=_TYPED)
+
+    assert done.returncode == 0 and "Traceback" not in done.stderr, done.stderr
+    assert _ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD) == [_kernel_form(str(found), _GUARD, common)]
+    assert _pins(fixture, root) == old_pins, "rearm.py wrote a pin or a pin-history entry"
+    closing = _closing(done.stderr)
+    assert "wrote no new pin" in closing, closing
+    if case == "no-segment-folder-left":
+        # No segment's folder to append to: none is made, and it says so before and after it writes.
+        assert not os.path.lexists(root / "segments"), sorted(os.listdir(root / "segments"))
+        assert "\n  no segment-record entry, since no segment's folder is left under the state root;\n" in done.stderr, done.stderr
+        assert "the segment None" not in done.stderr, done.stderr
+        assert "appended no segment-record entry" in closing and "`plan-row-record`" in closing, closing
+        return
+    assert "none compared: pin copy 1 cannot be read or holds no manifest" in done.stderr, done.stderr
+    assert f"pin copy 1, {_pin_file(fixture)}, cannot be read or holds no manifest" in closing, closing
+    entries = _entries(record)
+    assert entries[:-1] == old_entries and entries[-1]["start_path"] == str(found) and "pin_digest" not in entries[-1], entries[-1]
+
+
+def test_refusal_where_a_pinned_input_cannot_be_read(launch_repository, tmp_path):
+    if os.geteuid() == 0:  # pragma: no cover - the account reads every file
+        pytest.skip("the superuser reads a file whatever its mode")
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, _common = _pin(fixture, env=env)
+    env, _found = _with_found(fixture, tmp_path, env)
+    os.unlink(start)
+    locked = fixture.repo / ".claude" / "skills" / "ucg-dev-story" / "SKILL.md"
+    mode = stat.S_IMODE(os.stat(locked).st_mode)
+    before = _snapshot(fixture)
+    locked.chmod(0)
+    try:
+        done = _rearm(fixture, env=env, answer=_TYPED)
+    finally:
+        locked.chmod(mode)
+
+    assert _snapshot(fixture) == before, "rearm.py wrote though an input the pin hashes cannot be read"
+    assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr)
+    said = _words(done.stderr)
+    assert f"UltraCode-Goal: rearm.py refuses: {locked} cannot be read" in said and "make it readable again" in said, said
