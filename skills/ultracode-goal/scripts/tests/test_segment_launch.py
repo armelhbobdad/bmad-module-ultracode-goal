@@ -41,7 +41,11 @@ records it writes beside the pin.
   or cannot read a manifest input refuses in one line on stderr naming the
   variable, the folder or the path and the way out, prints nothing on stdout
   and exits 1, with no traceback; one that waits on a blocker prints its
-  report and what it waits on even where the state root cannot be placed.
+  report and what it waits on even where the state root cannot be placed. A
+  manifest input it cannot read refuses it before it writes anything: no
+  local settings file, no segment folder. A segments folder this account
+  cannot write at a boundary launch, or cannot read while the launch only
+  waits on a blocker, refuses in one line naming that folder.
 - A personal skills folder that is a file, a dangling link or a folder this
   account cannot search holds no personal copy: the launch goes on, records
   each personal copy as absent and the report names no skill blocker.
@@ -51,20 +55,23 @@ records it writes beside the pin.
   stopped right after its launch plan-row record leaves a latest segment
   folder whose record names the start path, so the start-time self-check and
   the guard still refuse a kernel script started in another form.
-- A launch after one refused for a manifest input it cannot read, or stopped
-  right after its step-log listing, each past its segment record and before
-  its launch entry: a boundary re-pin tells its changes (a gh found since
+- A launch after one stopped right after its segment record's first entries,
+  or right after its step-log listing, each before its launch entry: a boundary re-pin tells its changes (a gh found since
   the last completed launch) and lists the step-log entries it consumes
   against the last completed launch, never against the half-made segment,
-  and a first launch after a refused first launch is still a first launch
-  and prints no change.
+  and a first launch after a first launch stopped that way is still a first
+  launch and prints no change.
 - After a pin-history append stopped between its two writes, the next launch,
   a pin break in the same segment or a boundary re-pin opening a later one,
   leaves the two pin-history copies byte-equal, the stopped line in both, and
   the pin sound.
 - The launch writes the tip record's segment-open entry, with the tips of the
-  Epic branch and of every protected branch (the list `--workflow-values`
-  carries, else `--protected-branch`), and prints every step-log entry
+  Epic branch and of every branch the guard protects, read as the guard reads
+  the new record (the text names of the list `--workflow-values` carries,
+  stripped, else `main` and `master`, never `--protected-branch`): with an
+  empty list, a list holding a non-string item, a padded name or a string,
+  the entry names the branches the armed guard refuses a commit on, and
+  prints every step-log entry
   since the last pin under its key, storing that listing in the segment's
   folder and its digest in the segment record; a pin break, which re-pins
   under the current segment, appends its listing, from where that segment's
@@ -201,6 +208,8 @@ def _declare(fixture, kind: str, **fields) -> dict:
     return entry
 
 
+# A commit, as a session's Bash call types it.
+_COMMIT = "git commit -m 'Sample change'"
 # The Epic branch preflight's story start asserts for the fixture's Epic, under the shipped prefix.
 _EPIC_BRANCH = "ultracode/epic-61"
 
@@ -649,9 +658,20 @@ _REFUSALS = {
     "a-state-root-base-this-account-cannot-write": ("could not make its state root", "ULTRACODE_STATE_ROOT"),
     "a-manifest-input-that-cannot-be-read": ("bmad-testarch-trace/SKILL.md cannot be read", "make it readable again"),
     "a-relative-state-root-base-while-the-launch-waits-on-a-blocker": None,
+    "a-segments-folder-this-account-cannot-write-at-a-boundary-launch": ("/segments", "cannot be read or written", "Permission denied"),
+    "a-segments-folder-this-account-cannot-read-while-the-launch-waits-on-a-blocker": (
+        "/segments",
+        "cannot be read or written",
+        "Permission denied",
+    ),
 }
 # The cases that take a permission away: an account that bypasses permissions cannot hold them.
-_PERMISSION_REFUSALS = ("a-state-root-base-this-account-cannot-write", "a-manifest-input-that-cannot-be-read")
+_PERMISSION_REFUSALS = (
+    "a-state-root-base-this-account-cannot-write",
+    "a-manifest-input-that-cannot-be-read",
+    "a-segments-folder-this-account-cannot-write-at-a-boundary-launch",
+    "a-segments-folder-this-account-cannot-read-while-the-launch-waits-on-a-blocker",
+)
 
 
 @pytest.mark.parametrize("case", list(_REFUSALS))
@@ -671,6 +691,15 @@ def test_launch_refusal_in_one_line(case, repository, tmp_path):
     elif case == "a-manifest-input-that-cannot-be-read":
         locked = fixture.repo / ".claude" / "skills" / "bmad-testarch-trace" / "SKILL.md"
         locked.chmod(0o000)
+    elif case.startswith("a-segments-folder"):
+        first = _launched(fixture)
+        locked = _state_root(fixture) / "segments"
+        if case.endswith("boundary-launch"):
+            _declare(fixture, "boundary-declaration", segment=first["segment"])
+            locked.chmod(0o555)
+        else:
+            (fixture.repo / "pytest.ini").unlink()
+            locked.chmod(0o311)
     elif case.endswith("waits-on-a-blocker"):
         (fixture.repo / "pytest.ini").unlink()
     try:
@@ -691,6 +720,10 @@ def test_launch_refusal_in_one_line(case, repository, tmp_path):
     assert len(lines) == 1, lines
     assert all(word in lines[0] for word in words), lines[0]
     assert "then run preflight again" in lines[0], lines[0]
+    if case == "a-manifest-input-that-cannot-be-read":
+        # Read before the launch writes anything: no hooks armed, no segment folder.
+        assert not (fixture.repo / ".claude" / "settings.local.json").exists(), "the refused launch armed the hooks"
+        assert _segments(fixture) == [], "the refused launch wrote a segment folder"
 
 
 # Each personal skills folder that holds no skill Claude Code on this account can load, and how it is made.
@@ -856,10 +889,24 @@ def _listing_then_stop(*args, **kwargs):
 
 launch_steps.list_step_log = _listing_then_stop
 """
+# Written into a copy of preflight_check.py before its main guard: the new segment record's first entries written,
+# the process stops, before the launch plan-row record and the launch entry.
+_RECORD_STOP = """
+_real_first_record = launch_steps.write_segment_record
+
+
+def _first_record_then_stop(common_dir, segment_id, entries):
+    _real_first_record(common_dir, segment_id, entries)
+    if any(entry.get("entry") == "interpreter" for entry in entries):
+        os._exit(75)
+
+
+launch_steps.write_segment_record = _first_record_then_stop
+"""
 _AFTER_HALF_MADE = [
-    "boundary-re-pin-after-one-refused-past-its-segment-record",
+    "boundary-re-pin-after-one-stopped-past-its-segment-record",
     "boundary-re-pin-after-one-stopped-past-its-step-log-listing",
-    "first-launch-after-one-refused-past-its-segment-record",
+    "first-launch-after-one-stopped-past-its-segment-record",
 ]
 
 
@@ -873,26 +920,14 @@ def _gh_on_path(fixture, tmp_path: Path) -> str:
     return str(fixture.bin / "gh")
 
 
-def _refused_past_its_record(fixture) -> None:
-    """A launch refused for a manifest input it cannot read, once it wrote its segment record."""
-    locked = fixture.repo / ".claude" / "skills" / "bmad-testarch-trace" / "SKILL.md"
-    locked.chmod(0o000)
-    try:
-        done = fixture.run()
-    finally:
-        locked.chmod(0o644)
-    assert done.returncode == 1 and done.stdout == "" and "cannot be read" in done.stderr, (done.returncode, done.stderr)
-
-
 @pytest.mark.parametrize("case", _AFTER_HALF_MADE)
 def test_launch_after_a_half_made_segment(case, repository, tmp_path):
-    """A launch after one refused or stopped past its segment record, before its launch entry, which leaves a
+    """A launch after one stopped past its segment record's first entries, before its launch entry, which leaves a
     half-made segment: its changes and its step-log listing are told against the last completed launch, never
-    against that segment, and a first launch after a refused first launch is still a first launch, with no change."""
+    against that segment, and a first launch after a first launch stopped that way is still a first launch, with no
+    change."""
     fixture = repository
     lib = _lib()
-    if "refused" in case and os.geteuid() == 0:
-        pytest.skip("an account that bypasses permissions reads every manifest input")
     first = None
     if case.startswith("boundary"):
         first = _launched(fixture)
@@ -900,11 +935,9 @@ def test_launch_after_a_half_made_segment(case, repository, tmp_path):
     gh = _gh_on_path(fixture, tmp_path)
     if first is not None:
         declared = _declare(fixture, "boundary-declaration", segment=first["segment"])
-    if case.endswith("refused-past-its-segment-record"):
-        _refused_past_its_record(fixture)
-    else:
-        stopped = fixture.run(script=_seeded_copy(tmp_path, "preflight_check.py", _LISTING_STOP, wraps=(), before=_MAIN_GUARD))
-        assert stopped.returncode == 75, stopped.stderr
+    stop = _RECORD_STOP if case.endswith("stopped-past-its-segment-record") else _LISTING_STOP
+    stopped = fixture.run(script=_seeded_copy(tmp_path, "preflight_check.py", stop, wraps=(), before=_MAIN_GUARD))
+    assert stopped.returncode == 75, stopped.stderr
     half_made = _segments(fixture)[-1]
     assert half_made != (first or {}).get("segment")
     entries = [entry.get("entry") for entry in _segment_record(fixture, half_made)]
@@ -968,7 +1001,19 @@ def test_next_launch_mends_a_stopped_append(launch, repository):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["epic-branch-present", "epic-branch-absent", "protected-branches-the-workflow-values-carry"])
+# Each value the workflow values carry under `protected_branches`, and the branches the guard then protects.
+_PROTECTED_SHAPES = {
+    "an-empty-list": ([], ("main", "master")),
+    "a-list-with-a-non-string-item": (["sample-release", 1], ("sample-release",)),
+    "a-padded-name": ([" sample-release "], ("sample-release",)),
+    "a-string": ("sample-release", ("main", "master")),
+}
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["epic-branch-present", "epic-branch-absent", "protected-branches-the-workflow-values-carry", *_PROTECTED_SHAPES],
+)
 def test_segment_open_entry(case, repository):
     fixture = repository
     ucg_git = _git_helper()
@@ -988,13 +1033,19 @@ def test_segment_open_entry(case, repository):
         args, prefix = ("--workflow-values", json.dumps({"epic_branch_prefix": "sample-epic/"})), "sample-epic/"
     else:
         args, prefix = ("--epic-branch-prefix", "sample-default/"), "sample-default/"
+    # The options the report's check reads, which the guard never reads: the entry names the branches the guard
+    # protects, whatever these name.
     for name in ("main", "sample-release", "sample-absent"):
         args += ("--protected-branch", name)
-    protected = {"main": main_tip, "sample-release": release_tip, "sample-absent": None}
+    tips = {"main": main_tip, "master": None, "sample-release": release_tip, "sample-other-absent": None}
+    guarded = ("main", "master")
     if case == "protected-branches-the-workflow-values-carry":
-        # The list the workflow values carry, which the guard reads, in place of --protected-branch.
         args += ("--workflow-values", json.dumps({"protected_branches": ["sample-release", "sample-other-absent"]}))
-        protected = {"sample-release": release_tip, "sample-other-absent": None}
+        guarded = ("sample-release", "sample-other-absent")
+    elif case in _PROTECTED_SHAPES:
+        carried, guarded = _PROTECTED_SHAPES[case]
+        args += ("--workflow-values", json.dumps({"protected_branches": carried}))
+    protected = {name: tips[name] for name in guarded}
 
     segment = _report(fixture.run(args=args))["launch"]["segment"]
 
@@ -1005,6 +1056,22 @@ def test_segment_open_entry(case, repository):
     assert entry["epic_branch"] == {"name": f"{prefix}61", "tip": epic_tip}
     assert entry["protected_branches"] == protected
     assert main_tip != release_tip and epic_tip != main_tip
+    # The armed guard refuses a commit on main, where the run stands, exactly when the entry names main.
+    assert _guard_refuses_a_commit(fixture) is ("main" in protected), protected
+
+
+def _guard_refuses_a_commit(fixture) -> bool:
+    """Whether the armed guard refuses a commit in the fixture repository as on a protected branch."""
+    settings = json.loads((fixture.repo / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+    guard = [item["command"] for group in settings["hooks"]["PreToolUse"] for item in group["hooks"]]
+    assert len(guard) == 1, guard
+    event = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": _COMMIT}, "cwd": str(fixture.repo)}
+    judged = subprocess.run(
+        ["/bin/sh", "-c", guard[0]], cwd=fixture.repo, env=fixture.env, input=json.dumps(event), capture_output=True, text=True, timeout=180
+    )
+    assert judged.returncode in (0, 2) and "Traceback" not in judged.stderr, (judged.returncode, judged.stderr)
+    output = json.loads(judged.stdout or "{}").get("hookSpecificOutput", {})
+    return output.get("permissionDecision") == "deny" and "Protected-branch guard" in output.get("permissionDecisionReason", "")
 
 
 # ---------------------------------------------------------------------------

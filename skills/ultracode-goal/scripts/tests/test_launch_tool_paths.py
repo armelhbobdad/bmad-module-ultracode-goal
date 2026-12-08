@@ -25,7 +25,9 @@ where its step runs at all.
   holds it (a null value held by none): the interpreter, which the chooser
   keeps while it runs inside the range, and the `git` and `gh` paths, even
   where PATH gives another first. It looks on PATH for a tool whose recorded
-  path is gone, a link to nothing among them, or that was recorded as absent;
+  path is gone, a link to nothing among them, or can no longer start there (a
+  folder or a file that cannot run, which kernel git calls pass over too), or
+  that was recorded as absent;
   started from the repository, where preflight's own git calls start the
   recorded git first, a launch whose recorded git is gone still runs them on
   PATH's git and launches. It prints, under `changes`, each change of the
@@ -361,6 +363,28 @@ def _git_path_gone_launched_from_the_repository(host):
     return later, first["interpreter"], {**old, "git": moved}, [_change("git", old["git"], moved)]
 
 
+def _git_path_that_cannot_start(kind: str, due: str):
+    """The recorded git's path now a folder or a file that cannot run, another git behind on PATH: every kernel git
+    call runs PATH's git, so the launch records that one and prints the change."""
+
+    def case(host):
+        host.gh_on_path()
+        first = host.launch()
+        recorded = host.fixture.bin / "git"
+        recorded.unlink()
+        if kind == "folder":
+            recorded.mkdir()
+        else:
+            recorded.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            recorded.chmod(0o644)
+        moved = str(host.link(host.behind / "git", host.real_git))
+        later = host.launch(due, behind=True)
+        old = first["tool_paths"]
+        return later, first["interpreter"], {**old, "git": moved}, [_change("git", old["git"], moved)]
+
+    return case
+
+
 def _git_real_path_changed(host):
     host.gh_on_path()
     first = host.launch()
@@ -481,6 +505,10 @@ _CHANGE_CASES = {
     "interpreter-real-path-changed": _interpreter_real_path_changed,
     "git-path-gone": _git_path_gone,
     "git-path-gone-launched-from-the-repository": _git_path_gone_launched_from_the_repository,
+    "git-path-now-a-folder": _git_path_that_cannot_start("folder", _BOUNDARY),
+    "git-path-now-a-folder-at-a-pin-break": _git_path_that_cannot_start("folder", _PIN_BREAK),
+    "git-path-now-a-file-that-cannot-run": _git_path_that_cannot_start("file", _BOUNDARY),
+    "git-path-now-a-file-that-cannot-run-at-a-pin-break": _git_path_that_cannot_start("file", _PIN_BREAK),
     "git-real-path-changed": _git_real_path_changed,
     "gh-path-gone": _gh_path_gone(_BOUNDARY),
     "gh-path-gone-at-a-pin-break": _gh_path_gone(_PIN_BREAK),

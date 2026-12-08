@@ -714,6 +714,21 @@ def has_pin(common_dir) -> bool:
         if _has_pin_digest_entry(record):
             return True
     return False
+
+
+# The branches the guard protects on a pinned repository whose current segment's record names none.
+RECORDED_PROTECTED_DEFAULT = ("main", "master")
+
+
+def recorded_protected_branches(values: dict) -> list[str]:
+    """The branches the guard protects on a pinned repository, by the workflow values `values` its current segment's
+    record holds: each name of a `protected_branches` list that is text, stripped, a blank one left out; the default
+    where that leaves none or the value is no list. A segment launch records the tips of these very branches."""
+    branches = values.get("protected_branches")
+    names = [b.strip() for b in branches if isinstance(b, str) and b.strip()] if isinstance(branches, list) else []
+    return names or list(RECORDED_PROTECTED_DEFAULT)
+
+
 # --- has_pin copy end ---
 
 
@@ -1059,10 +1074,9 @@ def _note(message: str) -> None:
 def _protected_branches() -> list[str]:
     recorded = _kernel_values()
     if recorded is not None:
-        # A list of names; any other shape, or a list naming none, names no branch, and the default holds.
-        branches = recorded.get("protected_branches")
-        names = [b.strip() for b in branches if isinstance(b, str) and b.strip()] if isinstance(branches, list) else []
-        return names or DEFAULT_PROTECTED
+        # A list of names; any other shape, or a list naming none, names no branch, and the default holds. The fenced
+        # copy's reading, which the segment launch records the tips of.
+        return recorded_protected_branches(recorded)
     env = os.environ.get("ULTRACODE_PROTECTED_BRANCHES")
     if env:
         return [b.strip() for b in env.split(",") if b.strip()]

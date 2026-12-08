@@ -19,9 +19,12 @@ fields of step 3 (``RECORDED_FIELDS``) the record of the previous segment, or
 at a pin break of the current one, holds (``recorded_fields``), or the start
 path alone, which ``rearm.py`` hands it. The chooser gets its interpreter when
 it holds a start path; each of ``git`` and ``gh`` is the path it holds while
-that path still exists, and otherwise the one PATH gives, so a tool with no
-recorded path, one recorded as absent and one whose recorded path is gone (a
-link to nothing among them) are looked for on PATH again. It returns the
+a program can still start there (an absolute path to an executable file, the
+rule every kernel git call and the guard read the recorded ``git`` by), and
+otherwise the one PATH gives, so a tool with no recorded path, one recorded
+as absent and one whose recorded path is gone or cannot start (a link to
+nothing, a folder or a file that cannot run among them) are looked for on
+PATH again, and the path recorded is the one that runs. It returns the
 chosen interpreter's start path, real path and version (``interpreter``),
 whether the account can write the start path and the real path
 (``account_can_write``), and the ``git`` and ``gh`` paths and real paths with
@@ -158,7 +161,7 @@ import tempfile
 from pathlib import Path
 
 from lib import pin_common, record_io
-from lib.git_call import git_call
+from lib.git_call import can_start, git_call
 from lib.start_check import FIRST_UNTESTED, INSTALL, KERNEL_FLAGS, LOWEST, RANGE
 from lib.ucg_records import STATE_ROOT_VARIABLE, record_path, state_root
 
@@ -320,13 +323,14 @@ def _real(path: str | None) -> str | None:
 
 
 def _kept(path: str | None) -> str | None:
-    """`path`, a recorded path, while it still exists; None otherwise."""
-    return path if path is not None and os.path.exists(path) else None
+    """`path`, a recorded path, while a program can still start there (can_start); None otherwise."""
+    return path if can_start(path) else None
 
 
 def tool_paths(recorded: dict | None = None) -> dict:
     """The `git` and `gh` paths and their real paths, and the real path of git's `--exec-path` folder: each tool at
-    the path `recorded` holds while that path still exists, else the one PATH gives; a tool neither gives, None."""
+    the path `recorded` holds while a program can still start there, else the one PATH gives; a tool neither gives,
+    None."""
     recorded = recorded or {}
     git, gh = (_kept(recorded.get(name)) or on_path(name) for name in ("git", "gh"))
     exec_path = None
@@ -360,7 +364,7 @@ def _make(folder: Path) -> list[Path]:
 def interpreter_and_tool_paths(project_root, common_dir, recorded: dict | None = None) -> dict:
     """Launch step 3 on the repository at `project_root`, whose git common dir is `common_dir`, keeping what
     `recorded` holds: the chooser keeps its interpreter on its terms when it holds a start path, and each `git` and
-    `gh` path it holds is kept while that path still exists. Raises NoInterpreter, having removed each folder it
+    `gh` path it holds is kept while a program can still start there. Raises NoInterpreter, having removed each folder it
     made, and StateRootUnmade where the state root cannot be made."""
     recorded = recorded or {}
     root = state_root(common_dir)

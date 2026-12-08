@@ -204,6 +204,21 @@ def has_pin(common_dir) -> bool:
         if _has_pin_digest_entry(record):
             return True
     return False
+
+
+# The branches the guard protects on a pinned repository whose current segment's record names none.
+RECORDED_PROTECTED_DEFAULT = ("main", "master")
+
+
+def recorded_protected_branches(values: dict) -> list[str]:
+    """The branches the guard protects on a pinned repository, by the workflow values `values` its current segment's
+    record holds: each name of a `protected_branches` list that is text, stripped, a blank one left out; the default
+    where that leaves none or the value is no list. A segment launch records the tips of these very branches."""
+    branches = values.get("protected_branches")
+    names = [b.strip() for b in branches if isinstance(b, str) and b.strip()] if isinstance(branches, list) else []
+    return names or list(RECORDED_PROTECTED_DEFAULT)
+
+
 # --- has_pin copy end ---
 
 
@@ -739,14 +754,27 @@ def _personal_inputs() -> dict:
     return inputs
 
 
-def manifest(project_root, segment_id: str) -> dict:
-    """The manifest of the project at `project_root` for the segment `segment_id`: each input's lines and hash, by
-    its name, and the digest over every input's hash."""
-    root = Path(project_root)
+def _project_inputs(root: Path) -> dict:
+    """Each manifest input but the launch plan-row record, which the launch writes itself, by its name."""
     inputs = {}
     for name in _inputs():
         inputs[name] = _input(root / name, _local_settings_hash if name == LOCAL_SETTINGS else _file_hash)
     inputs.update(_personal_inputs())
+    return inputs
+
+
+def read_inputs(project_root) -> None:
+    """Read every manifest input of the project at `project_root` but the launch plan-row record, raising
+    ManifestError where one cannot be read: a launch runs this before it writes anything, so an input it cannot read
+    refuses it with nothing written."""
+    _project_inputs(Path(project_root))
+
+
+def manifest(project_root, segment_id: str) -> dict:
+    """The manifest of the project at `project_root` for the segment `segment_id`: each input's lines and hash, by
+    its name, and the digest over every input's hash."""
+    root = Path(project_root)
+    inputs = _project_inputs(root)
     plan_rows = record_path("segment-record", find_common_dir(root), segment_id=segment_id, name=LAUNCH_PLAN_ROWS)
     inputs[PLAN_ROW_INPUT] = _input(plan_rows, _file_hash)
     return {

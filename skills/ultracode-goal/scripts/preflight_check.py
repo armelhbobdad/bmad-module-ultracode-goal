@@ -84,8 +84,9 @@ neither does `--rollup` or `--assert-armed`.
     the state root, chooses the interpreter and takes the `git` and `gh`
     paths (step 3, `lib/launch_steps.py`), keeping what the previous
     segment's record holds: the chooser gets its interpreter, and each `git`
-    and `gh` path it holds is kept while it still exists, a tool with none,
-    one recorded as absent and one whose path is gone looked for on PATH;
+    and `gh` path it holds is kept while a program can still start there, a
+    tool with none, one recorded as absent and one whose path is gone or
+    cannot start (a folder, a file that cannot run) looked for on PATH;
     arms UCG's two hooks in the kernel
     start form, the recorded start path then `-I -S -B`, the hook and the
     common dir as its one argument, in place of every UCG hook entry an
@@ -103,9 +104,11 @@ neither does `--rollup` or `--assert-armed`.
     it, the minimum length in gated stories, the step-log listing's digest and
     the hashes of the step-log entries it consumes and of the pin-history
     entries it is about to append; writes the tip record's segment-open entry with the tips
-    of the Epic branch and of every protected branch, the list
-    `--workflow-values` carries under `protected_branches`, else
-    `--protected-branch` (step 8); writes both pin
+    of the Epic branch and of every branch the guard protects, read from the
+    new segment's record as the guard reads it
+    (`pin_common.recorded_protected_branches`: the text names of the list
+    `--workflow-values` carries under `protected_branches`, stripped, else
+    `main` and `master`), never from `--protected-branch` (step 8); writes both pin
     copies, then appends the pin-history entry of class `launch`, reason
     `first-launch` or `boundary-re-pin` (step 9), after, for a broken-state
     ruling, keeping each old pin-history copy under a dated name and
@@ -133,9 +136,15 @@ neither does `--rollup` or `--assert-armed`.
     account with no home), one step 3 cannot make, and a manifest input that
     cannot be read each end the launch the same way: one line on stderr
     naming the variable, the folder or the path and the way out, nothing on
-    stdout, exit 1. A launch that waits on a blocker reads nothing under the
-    state root, so where it cannot be placed the report still prints, its
-    `launch` key naming what the launch waits on.
+    stdout, exit 1. A manifest input is read before the launch writes
+    anything, so that refusal leaves nothing written. Any other file under the
+    state root the launch cannot read or write past its making (a segments
+    folder this account cannot read or write, say) ends it the same way, in
+    one line naming the file, also a launch that only waits on a blocker,
+    which reads the pin witness and the step log there to tell whether a
+    launch is due; what it wrote before stays written. Where the state root
+    cannot be placed, a launch that waits reads nothing under it, and the
+    report still prints, its `launch` key naming what the launch waits on.
   - A local settings file step 4 cannot rewrite (no JSON object, or a hooks
     or allow list of another type than Claude Code reads) is refused before
     the launch writes anything: the refusal names the file and the way out
@@ -2800,9 +2809,11 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     as the source of the start path and the run values. Its step 3 keeps what the current segment's record holds,
     the one the hooks were last armed from; its changes and its step-log listing are told against the last completed
     launch (pin_common.last_launch_segment), never against a segment a cut or refused launch left half-made, and a
-    first launch tells no change. A pin-history pair an earlier append left one line apart is brought level before
-    the new segment's record, while the segment whose record carries that line is current."""
+    first launch tells no change. Every manifest input it does not write itself is read before it writes anything, so
+    one it cannot read refuses it with nothing written; a pin-history pair an earlier append left one line apart is
+    brought level before the new segment's record, while the segment whose record carries that line is current."""
     settings = launch_steps.read_settings(project_root)
+    pin_common.read_inputs(project_root)
     previous = pin_common.current_segment(common_dir)
     if previous is not None:
         _write_missing_end_record(project_root, common_dir, previous, options.impl_artifacts, options.epic)
@@ -2882,8 +2893,10 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
 
 def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list, options: argparse.Namespace) -> dict:
     """A launch that consumes a pin-break ruling: steps 3, 4, 6, 9 and 10 under the current segment, one entry
-    appended to its record in the place of step 7."""
+    appended to its record in the place of step 7. Every manifest input but the launch plan-row record, which this
+    segment's launch wrote, is read before it writes anything."""
     settings = launch_steps.read_settings(project_root)
+    pin_common.read_inputs(project_root)
     recorded = launch_steps.recorded_fields(common_dir, segment)
     # What the last launch recorded, a null included, read before this one's entry: the changes are told against it.
     last = launch_steps.recorded_fields(common_dir, segment, nulls=True)
@@ -2937,9 +2950,11 @@ def _segment_launch(project_root: Path, report: dict, options: argparse.Namespac
     None when `project_root` lies in no git repository, or when its repository holds a pin witness and its step log
     no entry a launch consumes that no launch has consumed. On a report holding a blocker other than `git_branch`
     and `git_clean`, it writes nothing and names those blockers under `waits_on`, also where the state root cannot
-    be placed, since a launch that waits reads nothing under it. Raises launch_steps.NoInterpreter,
-    launch_steps.ArmingError, launch_steps.StateRootUnmade, ucg_records.StateRootError and pin_common.ManifestError,
-    each a refusal whose words name the way out."""
+    be placed, where it reads no pin witness or step log; where it can, it reads them to tell whether a launch is
+    due. Raises launch_steps.NoInterpreter, launch_steps.ArmingError, launch_steps.StateRootUnmade,
+    ucg_records.StateRootError and pin_common.ManifestError, each a refusal whose words name the way out, and the
+    OSError of a file under the state root it cannot read or write, a launch that only waits included, which main
+    ends in one line too."""
     try:
         common_dir = ucg_records.find_common_dir(project_root)
     except ucg_records.GitLayoutError:
@@ -2963,6 +2978,14 @@ def _segment_launch(project_root: Path, report: dict, options: argparse.Namespac
     if kinds & {launch_steps.BOUNDARY_DECLARATION, launch_steps.BROKEN_STATE_RULING} or current is None:
         return _launch_segment(project_root, common_dir, BOUNDARY_RE_PIN, pending, options)
     return _pin_break(project_root, common_dir, current, pending, options)
+
+
+def _unusable(error: OSError) -> str:
+    """The words of a launch refusal for `error`, an OSError on a file the launch reads or writes past the state
+    root's making: the file, the system's reason and the way out, on one line."""
+    path = error.filename if error.filename is not None else "a file under the state root"
+    reason = error.strerror or type(error).__name__
+    return f"{path} cannot be read or written ({reason}); make it readable and writable for this account again".replace("\n", " ")
 
 
 def json_object(text: str) -> dict:
@@ -3118,19 +3141,14 @@ def main(argv: list[str] | None = None) -> int:
         profile=args.profile,
     )
     # The Epic branch's prefix: the one the workflow values carry, else --epic-branch-prefix. The protected branches
-    # the launch records the tips of: the list the workflow values carry, which the guard reads from the segment
-    # record, else --protected-branch.
+    # the launch records the tips of: the ones the guard protects, which it reads from the new segment's record, where
+    # these workflow values are the only ones; --protected-branch, which only the report's check reads, never.
     values = args.workflow_values or {}
     prefix = values.get("epic_branch_prefix", args.epic_branch_prefix)
-    carried = values.get("protected_branches")
-    if isinstance(carried, list) and all(isinstance(name, str) for name in carried):
-        launch_protected = tuple(carried)
-    else:
-        launch_protected = protected
     options = argparse.Namespace(
         epic=args.epic,
         impl_artifacts=impl_artifacts,
-        protected=launch_protected,
+        protected=tuple(pin_common.recorded_protected_branches(values)),
         epic_branch=f"{prefix}{args.epic}",
         workflow_values=args.workflow_values,
     )
@@ -3141,6 +3159,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except (ucg_records.StateRootError, pin_common.ManifestError) as refusal:
         print(f"UCG could not launch the segment: {refusal}, then run preflight again.", file=sys.stderr)
+        return 1
+    except OSError as error:
+        print(f"UCG could not launch the segment: {_unusable(error)}, then run preflight again.", file=sys.stderr)
         return 1
     if launch is not None:
         report["launch"] = launch

@@ -142,6 +142,12 @@ def git_call(
 _path_git_path = git_path
 
 
+def can_start(path) -> bool:
+    """Whether `path` names a program this process can start as recorded: an absolute path to an executable file.
+    The rule every kernel git call, step 3 of a launch and the guard read a recorded tool path by."""
+    return isinstance(path, str) and os.path.isabs(path) and os.path.isfile(path) and os.access(path, os.X_OK)
+
+
 def _recorded_git() -> str | None:
     """The `git` path the current segment's record holds in its latest entry that has one, on the repository of the
     process's working folder when its common dir holds pin copy 1, when it can start: an absolute path to an
@@ -158,9 +164,7 @@ def _recorded_git() -> str | None:
     except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError, ValueError):
         return None
     recorded = next((entry["git"] for entry in reversed(entries) if isinstance(entry.get("git"), str)), None)
-    if recorded is None or not os.path.isabs(recorded) or not os.path.isfile(recorded) or not os.access(recorded, os.X_OK):
-        return None
-    return recorded
+    return recorded if can_start(recorded) else None
 
 
 def git_path() -> str:  # noqa: F811  (binds the name the fenced git_call calls again)
