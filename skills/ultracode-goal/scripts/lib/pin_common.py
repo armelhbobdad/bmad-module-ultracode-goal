@@ -449,7 +449,7 @@ def _held(path: Path) -> bytes | None:
 def _make_empty(path: Path) -> None:
     """Make the pin-history copy at `path` exist, holding no byte; one already there is left as it is."""
     try:
-        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+        handle = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
     except FileExistsError:
         return
     os.close(handle)
