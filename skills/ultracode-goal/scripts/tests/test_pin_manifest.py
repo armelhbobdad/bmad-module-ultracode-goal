@@ -11,18 +11,25 @@ folders, TEA's configuration, both UCG configuration layers, the
 customization layers `_bmad/custom/<skill>.toml` and `.user.toml` of each
 UCG and TEA skill a run invokes, the BMAD configuration files those skills
 read, `.claude/settings.json`, `.claude/settings.local.json` outside its
-`permissions.allow` list, and the launch's plan-row record. Each line of an
+`permissions.allow` list, the same-named folder of each of those UCG and TEA
+skills in the personal skills folder (`$CLAUDE_CONFIG_DIR/skills`, else
+`~/.claude/skills`), which Claude Code runs in place of the project's copy,
+and the launch's plan-row record. Each line of an
 input names its relative path and its kind; an absent path is recorded as
 absent, a link by its target and what it leads to, and a file that cannot be
 read refuses the manifest.
 
 What the manifest leaves out: a `__pycache__` folder of an installed folder,
-with the compiled files in it; everything of the interpreter and of uv, and
+with the compiled files in it, and a link or a file of that name, while a
+name that only starts or ends with it is hashed; everything of the interpreter and of uv, and
 every git configuration file; the per-story markers (`.baseline-<story id>`,
 `.tests-ran-<story id>`); the project's agent and command definitions, the
 `.claude/skills/` folders that are neither UCG's nor TEA's, and its
 instruction files. Every other key of the local settings file, each sibling
-of the allow list among them, changes the digest. Where a test checks that the
+of the allow list among them, changes the digest, and so do a kept key
+removed and a `permissions` value that is no object; the file is hashed with
+no Unicode normalization, so a hook command's path written again in another
+normal form changes it too. Where a test checks that the
 manifest stays as it is, a case whose id starts with `seeded` shows that the
 same check reports a violation: an edit made where the manifest does read, or
 a copy of the pin library, built in the test's own folder, that hashes or
@@ -32,8 +39,8 @@ Every case builds a project in a temporary folder, a real repository the
 shared helper `tests/ucg_git.py` makes with no global or system git
 configuration, computes the manifest, changes one thing and computes it again.
 The module is loaded inside each test's body, never at import time. The state
-root's base is moved into the test's own folder; every name and value is
-invented.
+root's base, the home folder and Claude Code's configuration folder are moved
+into the test's own folder; every name and value is invented.
 
 Stdlib + pytest only.
 """
@@ -95,6 +102,7 @@ _INPUTS = (
     *_BMAD_CONFIGURATION,
     ".claude/settings.json",
     _LOCAL_SETTINGS,
+    *(f"personal-skills/{skill}" for skill in (*_UCG_SKILLS, *_TEA_SKILLS)),
     _PLAN_ROWS,
 )
 
@@ -121,7 +129,11 @@ def _records():
 
 @pytest.fixture(autouse=True)
 def _base_moved_off_the_account_home(tmp_path, monkeypatch):
-    """No test here resolves under the account home."""
+    """No test here resolves under the account home: a stand-in home, Claude Code's configuration folder below it
+    (where the personal skills folder lies) and the state root's base, each in the test's own folder."""
+    home = tmp_path / "stand-in-home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(home / ".claude"))
     monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(tmp_path / "moved-base"))
 
 
@@ -261,6 +273,68 @@ def test_each_input_changes_digest(case, tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# A pinned skill's copy in the personal skills folder
+# ---------------------------------------------------------------------------
+
+# The line of the manifest that adds the personal skills folder's inputs.
+_PERSONAL_ANCHOR = "    inputs.update(_personal_inputs())\n"
+# Each case: the skill whose personal copy it touches, what it does (added, edited, removed), where the personal
+# skills folder lies (under CLAUDE_CONFIG_DIR, or under the home folder when that variable is unset), and the
+# anchors a copy of the pin library replaces.
+_PERSONAL = {
+    "a-personal-copy-of-a-ucg-skill-added": ("ultracode-goal", "added", "config", ()),
+    "a-personal-copy-of-a-ucg-skill-edited": ("ucg-dev-story", "edited", "config", ()),
+    "a-personal-copy-of-a-ucg-skill-removed": ("ucg-status", "removed", "config", ()),
+    "a-personal-copy-of-a-tea-skill-added": ("bmad-testarch-trace", "added", "config", ()),
+    "a-personal-copy-of-a-tea-skill-edited": ("bmad-testarch-atdd", "edited", "config", ()),
+    "a-personal-copy-of-a-tea-skill-removed": ("bmad-testarch-nfr", "removed", "config", ()),
+    "a-personal-copy-added-under-the-home-folder-with-no-configuration-folder-set": (
+        "ultracode-goal",
+        "added",
+        "home",
+        (),
+    ),
+    "seeded-a-copy-that-hashes-no-personal-copy": ("ultracode-goal", "added", "config", ((_PERSONAL_ANCHOR, ""),)),
+}
+
+
+@pytest.mark.parametrize("case", list(_PERSONAL))
+def test_personal_skill_copy_changes_digest(case, tmp_path, monkeypatch):
+    """A pinned skill's same-named folder in the personal skills folder, which Claude Code runs in place of the
+    project's copy, added, edited or removed: the digest changes, through that one input. Where there is no copy, the
+    input is recorded as absent."""
+    skill, change, where, replacements = _PERSONAL[case]
+    pin = _copy(tmp_path, replacements) if replacements else _pin()
+    project = _project(tmp_path)
+    home = Path(os.environ["HOME"])
+    if where == "home":
+        monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+        personal = home / ".claude" / "skills"
+    else:
+        personal = Path(os.environ["CLAUDE_CONFIG_DIR"]) / "skills"
+    copy = personal / skill
+    if change != "added":
+        _write(copy / "SKILL.md", f"# {skill}, a personal copy\n")
+    before = pin.manifest(project, _SEGMENT)
+    name = f"personal-skills/{skill}"
+    if change == "added":
+        _write(copy / "SKILL.md", f"# {skill}, a personal copy\n")
+    elif change == "edited":
+        _append(copy / "SKILL.md")
+    else:
+        shutil.rmtree(copy)
+    after = pin.manifest(project, _SEGMENT)
+    _judged(case, _digest_problems(before, after, kept=False, through=name))
+    if case.startswith("seeded-"):
+        return
+    absent = [[".", "absent", ""]]
+    if change != "edited":
+        assert (before if change == "added" else after)["inputs"][name]["entries"] == absent
+    others = [f"personal-skills/{other}" for other in (*_UCG_SKILLS, *_TEA_SKILLS) if other != skill]
+    assert all(after["inputs"][other]["entries"] == absent for other in others)
+
+
+# ---------------------------------------------------------------------------
 # The local settings file's allow list
 # ---------------------------------------------------------------------------
 
@@ -270,10 +344,16 @@ _ALLOW_LIST = {
     "the-first-allow-entry-where-the-file-had-no-permissions": False,
     "the-file-written-again-in-another-layout": False,
     "an-edited-hook-entry": True,
+    "a-hook-command-path-written-again-in-another-unicode-form": True,
     "an-edited-sibling-of-the-allow-list": True,
     "a-file-that-is-no-json-object-edited": True,
     "a-file-that-is-no-json-edited": True,
 }
+
+
+# A hook command naming a path in normal form C, and the same path in normal form D.
+_COMPOSED_COMMAND = "python3 /sample/caf\u00e9/sample-guard.py"
+_DECOMPOSED_COMMAND = "python3 /sample/cafe\u0301/sample-guard.py"
 
 
 @pytest.mark.parametrize("case", list(_ALLOW_LIST))
@@ -288,6 +368,9 @@ def test_permissions_allow_left_out(case, tmp_path):
         _write(local, '["sample", "not an object"]\n')
     elif case == "a-file-that-is-no-json-edited":
         _write(local, "{this is no json\n")
+    elif case == "a-hook-command-path-written-again-in-another-unicode-form":
+        settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = _COMPOSED_COMMAND
+        _write(local, json.dumps(settings, indent=2) + "\n")
     before = _manifest(project)
     if case in ("an-entry-added-to-the-allow-list", "the-first-allow-entry-where-the-file-had-no-permissions"):
         settings.setdefault("permissions", {}).setdefault("allow", []).append("Bash(sample-command:*)")
@@ -300,6 +383,10 @@ def test_permissions_allow_left_out(case, tmp_path):
     elif case == "an-edited-hook-entry":
         settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = "sample-other-guard"
         _write(local, json.dumps(settings, indent=2) + "\n")
+    elif case == "a-hook-command-path-written-again-in-another-unicode-form":
+        # The same path in normal form D: on Linux another file, which the hook would run.
+        settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"] = _DECOMPOSED_COMMAND
+        _write(local, json.dumps(settings, ensure_ascii=False, indent=2) + "\n")
     elif case == "an-edited-sibling-of-the-allow-list":
         settings["permissions"]["deny"].append("Bash(sample-other-deny)")
         _write(local, json.dumps(settings, indent=2) + "\n")
@@ -488,6 +575,18 @@ def test_input_lines_name_each_path_below_the_input(tmp_path):
     ]
 
 
+def test_file_renamed_with_its_bytes_changes_digest(tmp_path):
+    """A file of a UCG skill folder renamed to a new name, its bytes as they were: the digest changes, through that
+    folder alone."""
+    project = _project(tmp_path)
+    folder = project / ".claude/skills/ultracode-goal/references"
+    before = _manifest(project)
+    (folder / "sample-stage.md").rename(folder / "sample-renamed-stage.md")
+    after = _manifest(project)
+    assert after["digest"] != before["digest"]
+    assert _changed(before, after) == {".claude/skills/ultracode-goal"}
+
+
 def test_sibling_lines_in_name_order(tmp_path):
     """The lines of a folder's names follow the names' order, whatever order the files were written in."""
     project = _project(tmp_path)
@@ -532,6 +631,8 @@ _COPIES = itertools.count()
 _INPUTS_ANCHOR = "    inputs += [PROJECT_SETTINGS, LOCAL_SETTINGS]\n"
 # The line of the walk that lists a folder's names.
 _LISTING_ANCHOR = "names = sorted(os.listdir(path))"
+# The walk's test of a name it leaves out.
+_SKIP_ANCHOR = "if name == _COMPILED_FOLDER:"
 # The lines of the local settings file's hash that keep its keys: the top-level ones, and the allow list's siblings.
 _TOP_LEVEL_ANCHOR = 'kept = {key: value for key, value in settings.items() if key != "permissions"}'
 _SIBLINGS_ANCHOR = 'rest = {key: value for key, value in permissions.items() if key != "allow"}'
@@ -558,12 +659,20 @@ def _copy(tmp_path: Path, replacements: tuple = (), hashing: tuple = ()):
     return module
 
 
+class _Link(str):
+    """An edit's value that makes a symbolic link to this target."""
+
+
 def _edited(project: Path, edits: dict) -> None:
-    """Write each path below the project with its text or bytes; a path whose value is None is removed."""
+    """Write each path below the project with its text or bytes, or make it a link to a _Link's target; a path whose
+    value is None is removed."""
     for relative, content in edits.items():
         path = project / relative
         if content is None:
             path.unlink()
+        elif isinstance(content, _Link):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            os.symlink(str(content), path)
         elif isinstance(content, bytes):
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(content)
@@ -661,6 +770,50 @@ _COMPILED_FILES = {
         {".claude/skills/ultracode-goal/scripts/sample-__pycache__-notes/notes.md": "# notes\n"},
         False,
         ((_LISTING_ANCHOR, 'names = sorted(name for name in os.listdir(path) if "__pycache__" not in name)'),),
+    ),
+    # Whatever stands under the name, CPython reads it as its compiled cache: a link and a file of that name too.
+    "a-link-named-pycache-made-in-a-ucg-skill-folder": (
+        {},
+        {".claude/skills/ultracode-goal/scripts/__pycache__": _Link("../references")},
+        True,
+        (),
+    ),
+    "a-file-named-pycache-made-in-a-ucg-skill-folder": (
+        {},
+        {".claude/skills/ultracode-goal/scripts/__pycache__": b"sample bytes under the compiled folder's name"},
+        True,
+        (),
+    ),
+    "a-file-named-pycache-rewritten": (
+        {".claude/skills/ultracode-goal/scripts/__pycache__": b"sample bytes"},
+        {".claude/skills/ultracode-goal/scripts/__pycache__": b"sample bytes written again"},
+        True,
+        (),
+    ),
+    # Only the whole name is left out: a name that starts or ends with it is walked.
+    "a-file-in-a-folder-whose-name-starts-with-pycache": (
+        {},
+        {".claude/skills/ultracode-goal/scripts/__pycache__-sample-notes/notes.md": "# notes\n"},
+        False,
+        (),
+    ),
+    "seeded-a-copy-that-leaves-out-every-name-starting-with-pycache": (
+        {},
+        {".claude/skills/ultracode-goal/scripts/__pycache__-sample-notes/notes.md": "# notes\n"},
+        False,
+        ((_SKIP_ANCHOR, "if name.startswith(_COMPILED_FOLDER):"),),
+    ),
+    "a-file-in-a-folder-whose-name-ends-with-pycache": (
+        {},
+        {".claude/skills/ultracode-goal/scripts/sample-notes-__pycache__/notes.md": "# notes\n"},
+        False,
+        (),
+    ),
+    "seeded-a-copy-that-leaves-out-every-name-ending-with-pycache": (
+        {},
+        {".claude/skills/ultracode-goal/scripts/sample-notes-__pycache__/notes.md": "# notes\n"},
+        False,
+        ((_SKIP_ANCHOR, "if name.endswith(_COMPILED_FOLDER):"),),
     ),
 }
 
@@ -873,6 +1026,15 @@ _KEPT_KEYS = {
     "worktree": ({"sparsePaths": [".claude"]}, {"sparsePaths": [".claude", "docs"]}),
     "sampleUndocumentedKey": ("sample", "changed"),
 }
+# Each case: an edit no row above makes, as the key it edits, that key's value before the edit and after it.
+_KEPT_KEY_EDITS = {
+    "env-removed": ("env", {"SAMPLE_VARIABLE": "sample"}, _NOT_IN_THE_FILE),
+    "permissions-turned-into-a-list": (
+        "permissions",
+        {"allow": ["Bash(npm test)"], "deny": ["Bash(sample-deny)"]},
+        ["Bash(npm test)", "Bash(sample-deny)"],
+    ),
+}
 # Each case: the key it edits, the anchors a copy of the pin library replaces, and the paths that copy hashes too.
 _KEPT_KEY_COPIES = {
     "seeded-permissions.deny-on-a-copy-that-leaves-out-every-sibling-of-the-allow-list": (
@@ -897,10 +1059,14 @@ def _set(settings: dict, key: str, value) -> None:
         holder[last] = value
 
 
-@pytest.mark.parametrize("case", [*_KEPT_KEYS, *_KEPT_KEY_COPIES])
+@pytest.mark.parametrize("case", [*_KEPT_KEYS, *_KEPT_KEY_EDITS, *_KEPT_KEY_COPIES])
 def test_only_permissions_allow_left_out(case, tmp_path):
-    key, replacements, hashing = _KEPT_KEY_COPIES.get(case, (case, (), ()))
-    first, second = _KEPT_KEYS[key]
+    if case in _KEPT_KEY_EDITS:
+        key, first, second = _KEPT_KEY_EDITS[case]
+        replacements, hashing = (), ()
+    else:
+        key, replacements, hashing = _KEPT_KEY_COPIES.get(case, (case, (), ()))
+        first, second = _KEPT_KEYS[key]
     pin = _copy(tmp_path, replacements, hashing) if replacements or hashing else _pin()
     project = _project(tmp_path)
     local = project / _LOCAL_SETTINGS

@@ -29,6 +29,10 @@ records it writes beside the pin.
   keeps each old pin-history copy under a dated name and starts both afresh.
   Its seeded case shows the check reporting an entry appended before its
   carrier holds it.
+- After a pin-history append stopped between its two writes, the next launch,
+  a pin break in the same segment or a boundary re-pin opening a later one,
+  leaves the two pin-history copies byte-equal, the stopped line in both, and
+  the pin sound.
 - The launch writes the tip record's segment-open entry, with the tips of the
   Epic branch and of every protected branch, and prints every step-log entry
   since the last pin under its key, storing that listing in the segment's
@@ -544,6 +548,45 @@ def test_carrier_holds_entry_hash(launch, repository, tmp_path):
         hashes = {kind: hashlib.sha256(data).hexdigest() for kind, data in old.items()}
         assert appended[0]["old_copy_hashes"] == {kind: hashes.get(kind) for kind in dated}
         assert appended[0]["entries"] == (["sample-entry"] if launch == "broken-state-ruling" else [])
+
+
+# ---------------------------------------------------------------------------
+# An append stopped between its two writes, then the next launch
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("launch", ["pin-break", "boundary-re-pin"])
+def test_next_launch_mends_a_stopped_append(launch, repository):
+    fixture = repository
+    lib = _lib()
+    first = _launched(fixture)
+    common_dir = _common_dir(fixture)
+    # A pin-history append stopped between its two writes: its hash in the segment's record, its line in the
+    # common-dir copy alone.
+    stopped = {"schema": 1, "class": "ruling", "reason": "pin-break", "segment": first["segment"], "written_at": lib.record_io.utc_time()}
+    record = _path(fixture, "segment-record", segment_id=first["segment"], name="segment")
+    lib.record_io.append(record, {"schema": 1, "entry": "sample-carrier", "segment": first["segment"], "pin_history_hashes": [_entry_hash(stopped)]})
+    lib.record_io.append(_path(fixture, "pin-history-copy"), stopped)
+    assert lib.pin_common.opt_in_state(common_dir).state == "entries"
+    if launch == "pin-break":
+        _change_pinned_input(fixture)
+        _declare(fixture, "pin-break-ruling", segment=first["segment"], story=_STORY)
+    else:
+        _declare(fixture, "boundary-declaration", segment=first["segment"])
+
+    printed = _launched(fixture)
+
+    assert printed["reason"] == launch
+    assert (printed["segment"] == first["segment"]) is (launch == "pin-break")
+    common, state = (_path(fixture, kind).read_bytes() for kind in ("pin-history-copy", "pin-history"))
+    assert common == state, "the next launch left the two pin-history copies apart"
+    following = ("ruling", "pin-break") if launch == "pin-break" else ("launch", "boundary-re-pin")
+    assert [(entry["class"], entry["reason"]) for entry in _history(fixture, "pin-history")] == [
+        ("launch", "first-launch"),
+        ("ruling", "pin-break"),
+        following,
+    ]
+    assert tuple(lib.pin_common.opt_in_state(common_dir)) == ("entries", ())
 
 
 # ---------------------------------------------------------------------------

@@ -9,7 +9,8 @@ opt-in state read from them, and the pin and pin-history writer.
 - `has_pin` is true when any one witness exists: pin copy 1 or its pin-history
   copy in the common dir's `ucg/` folder, pin copy 2 or the pin history under
   the state root, or an entry carrying a pin digest in the run-history chain or
-  in a segment record. The dated old pin-history copies are no witness.
+  in a segment record. The dated old pin-history copies are no witness. A
+  pin file in a folder that cannot be searched counts as one.
 - `opt_in_state` reads `never` only when no witness exists; `broken` when
   either pair (the two pin copies, the two pin-history copies) is not both
   present, readable and agreeing, when pin copy 1 cannot be read, and when pin
@@ -20,7 +21,12 @@ opt-in state read from them, and the pin and pin-history writer.
   other plus one final complete line whose hash the current segment's record
   holds, the carrier written before the append.
 - Every pin-history append writes the common-dir copy first, then the
-  state-root copy.
+  state-root copy. From no history copies, it makes the state-root copy exist
+  empty before the first entry, so an append stopped after each write leaves
+  copies that read as they did before it began or that agree. An append that
+  stopped between its two writes is mended by the next one, in the same
+  segment or in a later one, which leaves the copies byte-equal; an absent
+  copy beside one holding entries is left absent and reads broken.
 
 The module is loaded inside each test's body, never at import time. Every
 repository here is a real one the shared helper `tests/ucg_git.py` makes in a
@@ -35,6 +41,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sys
 from pathlib import Path
@@ -193,6 +200,10 @@ def _seed_witness(common_dir: Path, case: str) -> None:
         _segment_record(common_dir, _SEGMENT).mkdir(parents=True)
     elif case == "segments-folder-that-cannot-be-listed":
         _write(_segment_record(common_dir, _SEGMENT).parent.parent, b"not a folder\n")
+    elif case == "pin-folder-that-cannot-be-searched":
+        # The state root's pin folder, holding pin copy 2, with no search permission: its files cannot be looked up.
+        _write(paths["pin-copy-2"], pin_record)
+        paths["pin-copy-2"].parent.chmod(0o600)
     elif case == "nothing":
         pass
     elif case == "run-history-entries-carrying-no-pin-digest":
@@ -223,6 +234,7 @@ _WITNESSES = {
     "run-history-that-cannot-be-read": True,
     "segment-record-that-cannot-be-read": True,
     "segments-folder-that-cannot-be-listed": True,
+    "pin-folder-that-cannot-be-searched": True,
     "nothing": False,
     "run-history-entries-carrying-no-pin-digest": False,
     "segment-record-entries-carrying-no-pin-digest": False,
@@ -232,15 +244,35 @@ _WITNESSES = {
 }
 
 
+# The cases that take a folder's search permission away: an account that bypasses permissions cannot hold them.
+_PERMISSION_CASES = ("pin-folder-that-cannot-be-searched",)
+
+
+@pytest.fixture
+def _searchable_again(tmp_path):
+    """Give every folder below the test's folder its search permission back once the test ends."""
+    yield
+    for current, dirs, _files in os.walk(tmp_path):
+        for name in dirs:
+            os.chmod(os.path.join(current, name), 0o700)
+
+
+def _skip_without_permissions(case: str) -> None:
+    if case in _PERMISSION_CASES and os.geteuid() == 0:
+        pytest.skip("an account that bypasses permissions searches every folder")
+
+
 @pytest.mark.parametrize("case", list(_WITNESSES))
-def test_has_pin_any_witness(case, tmp_path):
+def test_has_pin_any_witness(case, tmp_path, _searchable_again):
+    _skip_without_permissions(case)
     common_dir = _repository(tmp_path / "repository")
     _seed_witness(common_dir, case)
     assert _pin().has_pin(common_dir) is _WITNESSES[case], case
 
 
 @pytest.mark.parametrize("case", [*_WITNESSES, "sound-pin"])
-def test_never_only_without_witness(case, tmp_path):
+def test_never_only_without_witness(case, tmp_path, _searchable_again):
+    _skip_without_permissions(case)
     common_dir = _repository(tmp_path / "repository")
     if case == "sound-pin":
         _sound_pin(common_dir, [_launch()])
@@ -283,6 +315,9 @@ _BROKEN = [
     "pin-copies-differ",
     "pin-copy-1-unreadable",
     "pin-copy-1-a-folder",
+    "pin-copy-2-a-folder",
+    "pin-history-copy-a-folder",
+    "pin-history-a-folder",
     "pin-copy-1-no-json-object",
     "pin-copy-1-without-a-state-root",
     "pin-copy-1-naming-a-state-root-that-is-not-absolute",
@@ -324,9 +359,11 @@ def test_broken_cases(case, tmp_path):
         # Both copies hold the same bytes, so the pair agrees: pin copy 1 alone cannot be read.
         for kind in ("pin-copy-1", "pin-copy-2"):
             paths[kind].write_bytes(b"{this is no record\n")
-    elif case == "pin-copy-1-a-folder":
-        paths["pin-copy-1"].unlink()
-        paths["pin-copy-1"].mkdir()
+    elif case in ("pin-copy-1-a-folder", "pin-copy-2-a-folder", "pin-history-copy-a-folder", "pin-history-a-folder"):
+        # A folder in the file's place: reading it fails whatever the account's permissions.
+        kind = case[: -len("-a-folder")]
+        paths[kind].unlink()
+        paths[kind].mkdir()
     elif case in _PIN_COPY_1_FORMS:
         form = _PIN_COPY_1_FORMS[case](json.loads(paths["pin-copy-1"].read_text(encoding="utf-8")))
         for kind in ("pin-copy-1", "pin-copy-2"):
@@ -610,6 +647,113 @@ def test_append_order(case, tmp_path, monkeypatch):
     assert common == state + _line(entry)
     expected = ("entries", ("sample-entry-on",)) if case.endswith("the-carrier-written") else ("broken", ())
     assert _state(common_dir) == expected
+
+
+class _Stopped(Exception):
+    """The process stopped right after a write."""
+
+
+# Each write an append from no history copies makes, in order: the empty state-root copy, then the entry's line in
+# the common-dir copy, then in the state-root copy.
+_FIRST_WRITES = ("empty-state-root-copy", "common-dir-copy", "state-root-copy")
+
+
+def _append_stopped(monkeypatch, common_dir: Path, entry: dict, stop: int | None) -> list[str]:
+    """Append `entry`, counting each write the append makes and stopping the process right after write number `stop`
+    (None: never); the writes made. Only the two writers are wrapped, and only for this one append."""
+    pin, record_io = _pin(), _record_io()
+    made: list[str] = []
+    real_empty, real_append = pin._make_empty, record_io.append
+
+    def counted(name: str, write, *args):
+        write(*args)
+        made.append(name)
+        if len(made) == stop:
+            raise _Stopped(name)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(pin, "_make_empty", lambda path: counted("empty", real_empty, path))
+        patch.setattr(record_io, "append", lambda path, record: counted(Path(path).parent.name, real_append, path, record))
+        if stop is None:
+            pin.append_history(common_dir, entry)
+        else:
+            with pytest.raises(_Stopped):
+                pin.append_history(common_dir, entry)
+    return made
+
+
+@pytest.mark.parametrize("stop", [*_FIRST_WRITES, "never"])
+def test_first_append_stopped_after_each_write(stop, tmp_path, monkeypatch):
+    """From no history copies, as a first launch and a broken-state launch append: the carrier, the pin, then the
+    first entry, stopped right after each write. Stopped before the entry's first line, the copies read as before the
+    append began (a pin with no pin history: broken); after it, they agree."""
+    pin = _pin()
+    common_dir = _repository(tmp_path / "repository")
+    paths = _paths(common_dir)
+    entry = _opt_in(["sample-entry-on"])
+    _carry(common_dir, _SEGMENT, [pin.entry_hash(entry)])
+    pin.write_pin(common_dir, _MANIFEST, segment_id=_SEGMENT, ucg_version="9.0.0")
+    before = _state(common_dir)
+    assert before == ("broken", ())
+    number = None if stop == "never" else _FIRST_WRITES.index(stop) + 1
+    made = _append_stopped(monkeypatch, common_dir, entry, number)
+    assert len(made) == (number or len(_FIRST_WRITES)), made
+    held = {kind: paths[kind].read_bytes() if paths[kind].exists() else None for kind in ("pin-history-copy", "pin-history")}
+    if stop == "empty-state-root-copy":
+        assert held == {"pin-history-copy": None, "pin-history": b""}
+        assert _state(common_dir) == before
+        return
+    assert held["pin-history-copy"] == _line(entry)
+    assert held["pin-history"] == (b"" if stop == "common-dir-copy" else _line(entry))
+    assert _state(common_dir) == ("entries", ("sample-entry-on",))
+
+
+# What runs after an append stopped between its two writes, and the entries the copies then fold.
+_AFTER_A_STOP = {
+    "pin-break-in-the-same-segment": ("sample-entry-on",),
+    "boundary-launch-in-a-later-segment": ("sample-entry-on",),
+    "a-history-copy-gone": None,
+}
+
+
+@pytest.mark.parametrize("after", list(_AFTER_A_STOP))
+def test_stopped_append_mended_by_next(after, tmp_path, monkeypatch):
+    """An append stopped between its two writes, then the next append, as a pin break (same segment) or a boundary
+    launch (a later segment's record carrying the next entry) runs it: the copies end byte-equal and read sound.
+    An absent copy beside one holding entries is not made again, and reads broken."""
+    pin = _pin()
+    common_dir = _repository(tmp_path / "repository")
+    _sound_pin(common_dir, [_launch()])
+    paths = _paths(common_dir)
+    stopped = _opt_in(["sample-entry-on"])
+    _carry(common_dir, _SEGMENT, [pin.entry_hash(stopped)])
+    # Stopped between its two writes: the common-dir copy one line longer.
+    assert _append_stopped(monkeypatch, common_dir, stopped, 1) == ["ucg"]
+    assert paths["pin-history-copy"].read_bytes() == paths["pin-history"].read_bytes() + _line(stopped)
+    if after == "pin-break-in-the-same-segment":
+        following = _ruling(segment=_SEGMENT)
+        _carry(common_dir, _SEGMENT, [pin.entry_hash(following)])
+    elif after == "boundary-launch-in-a-later-segment":
+        following = _launch("boundary-re-pin", segment=_LATER_SEGMENT)
+        _carry(common_dir, _LATER_SEGMENT, [pin.entry_hash(following)])
+        # The later segment's record no longer carries the stopped line: by the reading rule alone, the copies disagree.
+        assert _state(common_dir) == ("broken", ())
+        pin.write_pin(common_dir, _MANIFEST, segment_id=_LATER_SEGMENT, ucg_version="9.0.0")
+    else:
+        paths["pin-history"].unlink()
+        following = _ruling(segment=_SEGMENT)
+        _carry(common_dir, _SEGMENT, [pin.entry_hash(following)])
+
+    pin.append_history(common_dir, following)
+
+    if _AFTER_A_STOP[after] is None:
+        assert paths["pin-history"].read_bytes() == _line(following), "the absent copy holds only the new entry"
+        assert _state(common_dir) == ("broken", ())
+        return
+    history = paths["pin-history-copy"].read_bytes()
+    assert history == paths["pin-history"].read_bytes()
+    assert history == _line(_launch()) + _line(stopped) + _line(following)
+    assert _state(common_dir) == ("entries", _AFTER_A_STOP[after])
 
 
 # ---------------------------------------------------------------------------

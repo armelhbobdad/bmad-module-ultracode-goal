@@ -662,15 +662,26 @@ def _has_pin_digest_entry(path) -> bool:
     return False
 
 
+def _has_pin_file(path) -> bool:
+    """Whether a pin file stands at `path`; one in a folder that cannot be searched counts as one."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def has_pin(common_dir) -> bool:
     """Whether any witness of a pin exists for the repository whose git common dir is `common_dir`."""
     for kind in _HAS_PIN_COMMON_DIR_FILES:
-        if os.path.lexists(record_path(kind, common_dir)):
+        if _has_pin_file(record_path(kind, common_dir)):
             return True
     if _has_pin_digest_entry(record_path("run-history", common_dir)):
         return True
     for kind in _HAS_PIN_STATE_ROOT_FILES:
-        if os.path.lexists(record_path(kind, common_dir)):
+        if _has_pin_file(record_path(kind, common_dir)):
             return True
     segments = record_path("segment-record", common_dir, segment_id=_HAS_PIN_ANY_SEGMENT, name=SEGMENT_RECORD).parent.parent
     try:

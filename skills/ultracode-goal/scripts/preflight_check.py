@@ -748,17 +748,14 @@ def _skill_roots(project_root: Path) -> tuple[Path, ...]:
     and the personal skills dir, under $CLAUDE_CONFIG_DIR when that relocates
     Claude Code's home-directory files, else ~/.claude."""
     roots = [project_root / ".claude" / "skills"]
-    config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
-    if config_dir:
-        # Taken as given, the way Claude Code takes it: no ~ expansion, which
-        # would also raise on a ~user this machine does not have.
-        roots.append(Path(config_dir) / "skills")
-    else:
-        try:
-            roots.append(Path.home() / ".claude" / "skills")
-        except RuntimeError:
-            # No resolvable home directory: the project root is the only place.
-            pass
+    # The pin's manifest hashes each pinned skill's folder in this same
+    # personal folder. $CLAUDE_CONFIG_DIR is taken as given, the way Claude
+    # Code takes it: no ~ expansion, which would also raise on a ~user this
+    # machine does not have. With no resolvable home directory, the project
+    # root is the only place.
+    personal = pin_common.personal_skills_folder()
+    if personal is not None:
+        roots.append(personal)
     return tuple(roots)
 
 

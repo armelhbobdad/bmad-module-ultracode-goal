@@ -30,7 +30,14 @@ A pin-history entry is one line of each history copy, an object carrying
 line as the copies hold it, line break included (``entry_hash``). Every
 append writes the common-dir copy first, then the state-root copy
 (``append_history``), one entry at a time, so a failure between the two
-leaves the common-dir copy one line longer.
+leaves the common-dir copy one line longer. Before the first entry of a pair
+(neither copy holding a byte) it makes the state-root copy exist empty, so
+that failure leaves two copies the agreement rule accepts there too; and
+where the copies agree only by that rule, an earlier append having stopped
+between its two writes, it first appends the missing line to the shorter
+copy, the line a segment's record carries, so the next append leaves the
+copies byte-equal whatever segment carries it. An absent copy beside one
+holding entries is left absent, and reads broken.
 
 A segment's folder, ``segments/<segment id>/`` under the state root, holds its
 records by name: the segment record (``segment``), whose entries carry the pin
@@ -68,14 +75,19 @@ digest under ``pin_digest`` too.
   skill a run invokes, the BMAD configuration files those skills read,
   ``.claude/settings.json``, ``.claude/settings.local.json`` but its
   ``permissions.allow`` list (every other key of that file is hashed, each
-  sibling of the allow list included), and the segment's launch plan-row
-  record. Every file of an installed folder is hashed but what a
+  sibling of the allow list included), the same-named folder of each of those
+  UCG and TEA skills in the personal skills folder (``personal_skills_folder``,
+  where preflight's skill check looks too: Claude Code runs a personal copy in
+  place of the project's), each named ``personal-skills/<skill>`` and recorded
+  as absent where there is none, and the segment's launch plan-row record. Every file of an installed folder is hashed but what a
   ``__pycache__`` folder below it holds: the walk leaves out each name
   ``__pycache__``, a link or a file of that name too, with all it holds.
   Each line of an input names its path below the input (``.`` for the input
   itself) and its kind: ``absent``, ``dir``, ``file`` (raw-byte sha256),
-  ``settings`` (the local settings file as canonical JSON without its allow
-  list, an empty ``permissions`` object read as none), ``link`` (its target as
+  ``settings`` (the local settings file without its allow list, an empty
+  ``permissions`` object read as none, as JSON with sorted keys and each
+  character past ASCII escaped: no Unicode normalization, so two normal forms
+  of one path, which name two files, hash apart), ``link`` (its target as
   written, then what it leads to, a folder that leads back into one being
   walked recorded as ``loop``) or ``other`` (a special file, never opened).
   Names are written byte for byte, a backslash doubled and each byte past ASCII
@@ -141,15 +153,26 @@ def _has_pin_digest_entry(path) -> bool:
     return False
 
 
+def _has_pin_file(path) -> bool:
+    """Whether a pin file stands at `path`; one in a folder that cannot be searched counts as one."""
+    try:
+        os.lstat(path)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return True
+
+
 def has_pin(common_dir) -> bool:
     """Whether any witness of a pin exists for the repository whose git common dir is `common_dir`."""
     for kind in _HAS_PIN_COMMON_DIR_FILES:
-        if os.path.lexists(record_path(kind, common_dir)):
+        if _has_pin_file(record_path(kind, common_dir)):
             return True
     if _has_pin_digest_entry(record_path("run-history", common_dir)):
         return True
     for kind in _HAS_PIN_STATE_ROOT_FILES:
-        if os.path.lexists(record_path(kind, common_dir)):
+        if _has_pin_file(record_path(kind, common_dir)):
             return True
     segments = record_path("segment-record", common_dir, segment_id=_HAS_PIN_ANY_SEGMENT, name=SEGMENT_RECORD).parent.parent
     try:
@@ -224,6 +247,8 @@ PROJECT_SETTINGS = ".claude/settings.json"
 LOCAL_SETTINGS = ".claude/settings.local.json"
 # The plan-row record's name among the manifest's inputs.
 PLAN_ROW_INPUT = "plan-row-record"
+# What the name of each input from the personal skills folder starts with, the skill's name following.
+PERSONAL_SKILLS_INPUT = "personal-skills"
 # The folder CPython writes compiled files in: a name below an input the walk leaves out, with all it holds.
 _COMPILED_FOLDER = "__pycache__"
 # The name of a special file's type, by its mode.
@@ -280,6 +305,11 @@ def carried_hashes(common_dir) -> frozenset[str]:
     segment = current_segment(common_dir)
     if segment is None:
         return frozenset()
+    return _carried_by(common_dir, segment)
+
+
+def _carried_by(common_dir, segment: str) -> frozenset[str]:
+    """The pin-history entry hashes the record of the segment `segment` carries; none where it cannot be read."""
     record = record_path("segment-record", common_dir, segment_id=segment, name=SEGMENT_RECORD)
     try:
         entries = record_io.read_lines(record, schema=SEGMENT_SCHEMA)
@@ -408,12 +438,75 @@ def write_pin(common_dir, manifest: dict, *, segment_id: str, ucg_version: str) 
     return record
 
 
+def _held(path: Path) -> bytes | None:
+    """The bytes of a pin-history copy, None where it is absent."""
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _make_empty(path: Path) -> None:
+    """Make the pin-history copy at `path` exist, holding no byte; one already there is left as it is."""
+    try:
+        handle = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600)
+    except FileExistsError:
+        return
+    os.close(handle)
+
+
+def _carried_by_any(common_dir) -> frozenset[str]:
+    """The pin-history entry hashes the record of any segment carries."""
+    segments = record_path("segment-record", common_dir, segment_id=_HAS_PIN_ANY_SEGMENT, name=SEGMENT_RECORD).parent.parent
+    try:
+        names = os.listdir(segments)
+    except OSError:
+        return frozenset()
+    carried: set[str] = set()
+    for name in names:
+        if SEGMENT_ID.fullmatch(name):
+            carried |= _carried_by(common_dir, name)
+    return frozenset(carried)
+
+
+def _ready_for_append(copies: tuple[Path, Path], common_dir) -> None:
+    """Before an append: where neither pin-history copy holds a byte, make the state-root copy, the one the second
+    write appends to, exist empty; where the two agree only by one final line the shorter lacks, a line a segment's
+    record carries, append that line to the shorter. Any other pair is left as it is, for the reader to judge."""
+    try:
+        held = [_held(path) for path in copies]
+    except OSError:
+        return
+    if not any(held):
+        if held[1] is None:
+            _make_empty(copies[1])
+        return
+    first, second = held
+    if first is None or second is None or first == second:
+        return
+    if not histories_agree(first, second, _carried_by_any(common_dir)):
+        return
+    shorter = 0 if len(first) < len(second) else 1
+    extra = held[1 - shorter][len(held[shorter]) :]
+    try:
+        entry = json.loads(extra)
+        if record_io.encode_line(entry) != extra:
+            return
+    except ValueError:
+        return
+    record_io.append(copies[shorter], entry)
+
+
 def append_history(common_dir, entry: dict) -> str:
     """Append `entry` to both pin-history copies, the common dir's first, then the state root's; its hash.
 
-    Each copy lies in the folder of its pin copy, which `write_pin` makes: no entry is appended before the pin."""
-    for kind in ("pin-history-copy", "pin-history"):
-        record_io.append(record_path(kind, common_dir), entry)
+    Each copy lies in the folder of its pin copy, which `write_pin` makes: no entry is appended before the pin.
+    Before the first entry of a pair the state-root copy is made to exist empty, and a pair an earlier append left
+    one carried line apart is brought level first, so a stop after any entry's write leaves copies that agree."""
+    copies = (record_path("pin-history-copy", common_dir), record_path("pin-history", common_dir))
+    _ready_for_append(copies, common_dir)
+    for path in copies:
+        record_io.append(path, entry)
     return entry_hash(entry)
 
 
@@ -451,13 +544,19 @@ def _file_hash(path: Path) -> tuple[str, str]:
     return "file", record_io.file_hash(path)
 
 
+def _settings_json(settings: dict) -> bytes:
+    """The local settings as JSON with sorted keys and each character past ASCII escaped: no Unicode normalization,
+    since two normal forms of a path in a hook command or a rule name two files."""
+    return json.dumps(settings, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False).encode("ascii")
+
+
 def _settings_kind_and_hash(data: bytes) -> tuple[str, str]:
     """The kind and the hash of a local settings file's bytes: its JSON object without the allow list, or the raw
     bytes where they hold no JSON object."""
     try:
         settings = json.loads(data)
         if isinstance(settings, dict):
-            return "settings", record_io.canonical_hash(_without_allow_list(settings))
+            return "settings", line_hash(_settings_json(_without_allow_list(settings)))
     except ValueError:
         pass
     return "file", line_hash(data)
@@ -532,6 +631,34 @@ def _input(path: Path, hash_file) -> dict:
     return {"sha256": record_io.canonical_hash(lines), "entries": lines}
 
 
+def personal_skills_folder() -> Path | None:
+    """The personal skills folder Claude Code loads a skill from, ahead of the project's copy of the same name:
+    `$CLAUDE_CONFIG_DIR/skills` when that variable relocates Claude Code's home-directory files, taken as given (no
+    `~` expansion, as Claude Code takes it), else `~/.claude/skills`; None where no home folder can be resolved."""
+    config_dir = os.environ.get("CLAUDE_CONFIG_DIR")
+    if config_dir:
+        return Path(config_dir) / "skills"
+    try:
+        return Path.home() / ".claude" / "skills"
+    except RuntimeError:
+        return None
+
+
+def _personal_inputs() -> dict:
+    """The same-named folder in the personal skills folder of each UCG and TEA skill the manifest pins, by its input
+    name; each recorded as absent where there is no personal skills folder."""
+    folder = personal_skills_folder()
+    inputs = {}
+    for skill in (*UCG_SKILLS, *TEA_SKILLS):
+        name = f"{PERSONAL_SKILLS_INPUT}/{skill}"
+        if folder is None:
+            lines = [[".", "absent", ""]]
+            inputs[name] = {"sha256": record_io.canonical_hash(lines), "entries": lines}
+        else:
+            inputs[name] = _input(folder / skill, _file_hash)
+    return inputs
+
+
 def manifest(project_root, segment_id: str) -> dict:
     """The manifest of the project at `project_root` for the segment `segment_id`: each input's lines and hash, by
     its name, and the digest over every input's hash."""
@@ -539,6 +666,7 @@ def manifest(project_root, segment_id: str) -> dict:
     inputs = {}
     for name in _inputs():
         inputs[name] = _input(root / name, _local_settings_hash if name == LOCAL_SETTINGS else _file_hash)
+    inputs.update(_personal_inputs())
     plan_rows = record_path("segment-record", find_common_dir(root), segment_id=segment_id, name=LAUNCH_PLAN_ROWS)
     inputs[PLAN_ROW_INPUT] = _input(plan_rows, _file_hash)
     return {

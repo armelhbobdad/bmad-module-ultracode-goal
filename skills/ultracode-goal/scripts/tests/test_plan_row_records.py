@@ -55,6 +55,9 @@ def repository(launch_repository, monkeypatch):
     """The shared launch fixture, with this process's state-root base set to the fixture's, starting preflight in the
     kernel start form once a launch has pinned the repository, as the start-time self-check accepts there."""
     monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(launch_repository.state_base))
+    # The launches' stand-in home and Claude Code configuration folder, for what this process resolves itself.
+    for variable in ("HOME", "CLAUDE_CONFIG_DIR"):
+        monkeypatch.setenv(variable, launch_repository.env[variable])
     launch_repository.run = functools.partial(launch_repository.run, kernel_form=True)
     return launch_repository
 
