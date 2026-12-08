@@ -159,7 +159,12 @@ gives, and it refuses, exit 2, with a rule id of the kernel-form class:
     whose words are the recorded start path, `-I -S -B` and the script's path
     in this skill's scripts folder, then its arguments (_exact_kernel_call),
     with no environment assignment, other statement, pipeline, subshell,
-    function or rebinding text (G-kernel-form-02); the deny prints the
+    function or rebinding text (G-kernel-form-02). The command is read as
+    bash reads it, or refused (_exact_words): each backslash-newline pair is
+    taken out where bash takes it out, only bash's blanks are trimmed around
+    it, and a line break or carriage return left, a `#` that starts a word
+    outside quotes, or a `$` or backquote outside single quotes refuses it,
+    so every word is literal text bash runs with as the guard read it; the deny prints the
     accepted command, the start path and the script's path as `shlex.quote`
     writes them. A script given by a relative path, by its bare name or after
     a `cd`, and one in the `_bmad/ucg/ultracode-goal/scripts/` copy, are
@@ -4937,80 +4942,79 @@ def _kernel_paths() -> frozenset[str]:
     return frozenset(os.path.join(folder, name) for folder in folders for name in KERNEL_SCRIPTS)
 
 
-# One word of the exact form as the shell reads it with no expansion: bare characters `shlex.quote` leaves bare,
-# single-quoted text, double-quoted text with no `$`, backquote or backslash, and backslash escapes.
-# A word of the exact form, written with no expansion: bare characters no shell treats as special (ASCII letters,
-# digits and `_@%+=:,./-`, and any character past ASCII, which the shell splits and expands on none of), a
-# single-quoted span, a double-quoted one holding no `$`, backquote or backslash, or one escaped character.
-_EXACT_WORD = re.compile(r"""(?:[A-Za-z0-9_@%+=:,./\x80-\U0010ffff-]|'[^']*'|"[^"$`\\]*"|\\[^\n])+""")
-_EXACT_BLANKS = re.compile(r"[ \t]*")
+# One word of the exact form as bash reads it with no expansion: bare characters no shell treats as special (ASCII
+# letters, digits and `_@%+=:,./-`, and any character past ASCII but a lone surrogate, on none of which bash splits a
+# word or expands it), a single-quoted span, a double-quoted one holding no `$`, backquote or backslash, or one
+# escaped character. None of them holds a line break or a carriage return, a `#` outside quotes, or a `$` or a
+# backquote outside single quotes, so a word the exact form reads is one bash reads alike.
+_EXACT_WORD = re.compile(r"""(?:[A-Za-z0-9_@%+=:,./\x80-\ud7ff\ue000-\U0010ffff-]|'[^'\n\r]*'|"[^"$`\\\n\r]*"|\\[^\n\r$`#])+""")
+_EXACT_BLANKS = re.compile(r"[ \t]+")
+# What bash reads as blanks around a command line: a space, a tab, and a line break that ends an empty line or the
+# last one. `str.strip` removes more (a vertical tab, a form feed, the separators \x1c to \x1f, U+0085, a no-break
+# space, the other Unicode spaces), each of which bash reads as text of a word.
+_LINE_BLANKS = " \t\n"
 
 
-def _quoted_inert(text: str) -> str:
-    """`text` with every character of a single-quoted span, and of a double-quoted one that holds no `$`, backquote
-    or backslash, written as `x`, the quotes kept: the shell expands, splits and runs nothing there, so a scan of what
-    it would run reads none of it. Any other double-quoted span is kept as it is, since the shell expands inside it.
-    A text holding an ANSI-C quote (`$'`), whose escapes a plain scan misreads, and one whose quotes do not balance
-    are left as they are, for the quote-blind scan to judge."""
-    if "$'" in text:
-        return text
+def _joined_lines(text: str) -> str:
+    """`text` with each backslash-newline pair taken out where bash takes it out before it splits words: outside
+    quotes and inside double quotes, never inside single quotes. Quotes are read as plain quoting; from a `$`, a
+    backquote or a `#` on, where bash may read them otherwise (an ANSI-C quote, a comment), the exact form refuses the
+    command whatever this gives."""
     out: list[str] = []
-    index = 0
-    size = len(text)
+    quote = ""
+    index, size = 0, len(text)
     while index < size:
         char = text[index]
-        if char == "\\" and index + 1 < size:
-            out.append(text[index : index + 2])
+        if char == "\\" and quote != "'":
+            pair = text[index : index + 2]
+            if pair != "\\\n":
+                out.append(pair)
             index += 2
-        elif char == "'":
-            end = text.find("'", index + 1)
-            if end == -1:
-                return text
-            out.append("'" + "x" * (end - index - 1) + "'")
-            index = end + 1
-        elif char == '"':
-            end = index + 1
-            while end < size and text[end] != '"':
-                end += 2 if text[end] == "\\" and end + 1 < size else 1
-            if end >= size:
-                return text
-            body = text[index + 1 : end]
-            out.append(f'"{body}"' if any(c in body for c in "$`\\") else '"' + "x" * len(body) + '"')
-            index = end + 1
-        else:
-            out.append(char)
-            index += 1
+            continue
+        if char in "'\"" and quote in ("", char):
+            quote = "" if quote else char
+        out.append(char)
+        index += 1
     return "".join(out)
 
 
-def _exact_kernel_call(command: str, start: str) -> bool:
-    """Whether the whole command is one simple command in the kernel start form: the recorded start path, `-I -S
-    -B` and the path of a top-level kernel script in this skill's scripts folder, each written with no expansion,
-    then its arguments, with no operator, substitution or rebinding anywhere in it. What a quoted argument the shell
-    expands nothing of holds is text it runs nothing of: a `;`, `&&` or `|` followed by a keyword, or `((`, there is
-    no rebinding (`_quoted_inert`)."""
-    text = command.strip()
-    if _substitution_bodies(text) or _command_rebinds(_quoted_inert(text)):
-        return False
-    lexer = _Lexer(_mask_quoted(text), posix=True, punctuation_chars=_PUNCTUATION)
-    lexer.whitespace = " \t"
-    lexer.whitespace_split = True
-    lexer.commenters = ""
-    try:
-        tokens = list(lexer)
-    except ValueError:
-        return False
-    if any(_operators(token) is not None for token in tokens):
-        return False
+def _exact_words(command: str) -> list[str] | None:
+    """The words bash runs `command` with when it reads it as one simple command with no expansion; None where it
+    may read it otherwise. The command is read as bash reads it, or refused: each backslash-newline pair bash takes
+    out before it splits words is taken out (_joined_lines), and the blanks bash reads around the line are trimmed,
+    those alone; then a line break or a carriage return left anywhere, a `#` that starts a word outside quotes, a `$`
+    or a backquote outside single quotes, and any other character no word of _EXACT_WORD holds outside quotes (an
+    operator, a redirection, a glob, a brace, a tilde) refuse it. What is left is words of _EXACT_WORD between
+    spaces and tabs, each read as bash reads it: a single-quoted span, and a double-quoted one with no `$`,
+    backquote or backslash, are text."""
+    text = _joined_lines(command).strip(_LINE_BLANKS)
     words: list[str] = []
     index = 0
-    for _ in range(5):
+    while True:
         match = _EXACT_WORD.match(text, index)
-        if match is None or text[match.end() : match.end() + 1] not in ("", " ", "\t"):
-            return False
+        if match is None:
+            return None
         words += _tokenize(match.group())
-        index = _EXACT_BLANKS.match(text, match.end()).end()
-    return words[0] == start and tuple(words[1:4]) == _KERNEL_START_FLAGS and words[4] in _kernel_paths()
+        if match.end() == len(text):
+            return words
+        blanks = _EXACT_BLANKS.match(text, match.end())
+        if blanks is None:
+            return None
+        index = blanks.end()
+
+
+def _exact_kernel_call(command: str, start: str) -> bool:
+    """Whether bash runs the whole command as one simple command in the kernel start form, as _exact_words reads it:
+    the recorded start path, `-I -S -B` and the path of a top-level kernel script in this skill's scripts folder,
+    then its arguments, each a word bash expands nothing of."""
+    words = _exact_words(command)
+    return (
+        words is not None
+        and len(words) >= 5
+        and words[0] == start
+        and tuple(words[1:4]) == _KERNEL_START_FLAGS
+        and words[4] in _kernel_paths()
+    )
 
 
 def _accepted_command(start: str, name: str) -> str:

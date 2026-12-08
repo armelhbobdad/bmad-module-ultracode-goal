@@ -16,8 +16,12 @@ runs one in any other form, and a call that runs a script under
   is refused: the script path alone, another interpreter word or path, `uv
   run`, an environment assignment, a pipeline, a subshell, a second
   statement, a function definition, rebinding text, an exec wrapper (`env`,
-  `exec`, `command`, `nohup`, `timeout`, `xargs`) and a `sh -c`, `bash -c`,
-  `eval` or `source` payload, each with the script under a plain folder and
+  `exec`, `command`, `nohup`, `timeout`, `xargs`), a `sh -c`, `bash -c`,
+  `eval` or `source` payload, and the kernel start form followed by text bash
+  reads as a second statement or an expansion (a statement behind a quote or
+  a line continuation inside a `#` comment, behind an ANSI-C quote, behind a
+  file separator on a line of its own, an assignment double-quoted in a
+  `${...}` substring offset), each with the script under a plain folder and
   under a folder that holds a space (in single quotes and with a backslash
   before the space), both for the skill's own scripts and for the
   `_bmad/ucg/ultracode-goal/scripts/` copy; and the script given by a
@@ -66,13 +70,23 @@ runs one in any other form, and a call that runs a script under
   heredoc written to a file, an install-time script).
 - `test_exact_form_reading`: what the exact form admits (blanks between its
   words, quoted paths, an escaped space, a quoted argument the shell expands
-  nothing of holding `; for`, `&& let`, `| read` or `((`) and what it does
-  not (a substitution, rebinding text where the shell reads it, an operator,
-  a redirection, an unbalanced quote, another start path, other flags, a
-  script outside the scripts folder, an install-time script).
+  nothing of holding `; for`, `&& let`, `| read` or `((`, a single-quoted
+  `$`, a line continuation outside single quotes) and what it does not (a
+  substitution, rebinding text where the shell reads it, an operator, a
+  redirection, an unbalanced quote, another start path, other flags, a
+  script outside the scripts folder, an install-time script, and text bash
+  reads otherwise than the reading of the exact form would: an assignment
+  double-quoted in a `${...}` substring offset or subscript, a statement
+  behind a quote or a line continuation in a `#` comment, an ANSI-C quote,
+  one split by a line continuation, a here-string feeding `rearm.py` its
+  word, an escaped `$`, and a file separator or a no-break space at either
+  end, which `str.strip` takes for blanks and bash reads as a word).
 - `test_exact_form_on_a_skill_root_with_a_non_ascii_name`: a script path
-  holding a character past ASCII is one word written bare or quoted; a glob
-  character beside it is refused.
+  holding a character past ASCII is one word written bare or quoted; under
+  a skill root whose folder name also holds a glob character, the path
+  written bare is refused and single-quoted it is read. Its case whose id
+  starts with `seeded` reads a copy of the guard that admits glob
+  characters bare, and the check reports it.
 - `test_paths_through_a_link`: the guard reached through a link also takes
   the scripts and hook scripts of the folder the link leads to.
 - `test_8_0_0_armed_first_launch_zero_denies`: on a fixture whose hooks 8.0.0
@@ -303,6 +317,12 @@ _FORMS = {
     "bash-c-payload": lambda start, path: f"bash -c {shlex.quote(f'{start} -I -S -B {path} --help')}",
     "eval-payload": lambda start, path: f"eval {shlex.quote(f'{start} -I -S -B {path} --help')}",
     "source-payload": lambda start, path: f"source {path}",
+    # The kernel start form, then text bash reads as a second statement or an expansion.
+    "statement-behind-a-quote-in-a-comment": lambda start, path: f"{start} -I -S -B {path} #'\npython3 {path} #'",
+    "statement-behind-a-line-continuation-in-a-comment": lambda start, path: f"{start} -I -S -B {path} #\\\npython3 {path}",
+    "statement-behind-an-ansi-c-quote": lambda start, path: f"{start} -I -S -B {path} $'\\'' ; python3 {path} #'",
+    "assignment-in-a-substring-offset": lambda start, path: f'{start} -I -S -B {path} ${{PWD:"PATH=1"}}',
+    "command-behind-a-file-separator": lambda start, path: f"{start} -I -S -B {path} --help\n\x1c",
 }
 _SPELLINGS = ("plain", "single-quoted", "backslash-space")
 _COPIES = ("skill-copy", "bmad-copy")
@@ -789,6 +809,27 @@ def _exact_reading(case: str, scripts: str) -> tuple[str, str, bool]:
         "other-flags": (_START, f"{_START} -I -S -E {script}", False),
         "a-script-outside-the-scripts-folder": (_START, f"{_START} -I -S -B /opt/sample/{_SAMPLE_SCRIPT}", False),
         "an-install-time-script": (_START, f"{_START} -I -S -B {scripts}/{_INSTALL_TIME[0]}", False),
+        # Read as bash reads the line: a line continuation is taken out where bash takes it out.
+        "a-line-continuation-between-two-arguments": (_START, f"{exact} --story \\\n61-1", True),
+        "a-line-continuation-inside-a-double-quoted-argument": (_START, f'{exact} --sample "sample\\\ntext"', True),
+        "a-single-quoted-dollar": (_START, f"{exact} --sample '$SAMPLE'", True),
+        # Text bash reads otherwise than as one simple command with no expansion: refused.
+        "a-double-quoted-assignment-in-a-substring-offset": (_START, f'{exact} ${{PWD:"PATH=1"}}', False),
+        "a-double-quoted-assignment-in-a-subscript": (_START, f'{exact} ${{BASH_VERSINFO["PATH=1"]}}', False),
+        "a-split-double-quoted-assignment-in-a-substring-offset": (_START, f'{exact} ${{PWD:P"ATH=1"}}', False),
+        "a-locale-quoted-assignment-in-a-substring-offset": (_START, f'{exact} ${{PWD:$"PATH=1"}}', False),
+        "a-quote-in-a-comment-hiding-a-second-statement": (_START, f"{exact} #'\npython3 {script} #'", False),
+        "a-quote-in-a-comment-hiding-a-rebinding": (_START, f"{exact} --sample #'\nexport PATH=/sample; python3 {script} #'", False),
+        "a-double-quote-in-a-comment-hiding-a-loop": (_START, f'{exact} --sample #"\nfor x in 1; do python3 {script}; done #"', False),
+        "a-line-continuation-in-a-comment": (_START, f"{exact} #\\\npython3 {script}", False),
+        "an-ansi-c-quote-hiding-a-second-statement": (_START, f"{exact} $'\\'' ; python3 {script} #'", False),
+        "an-ansi-c-quote-split-by-a-line-continuation": (_START, f"{exact} $\\\n'\\'' ; export PATH=/sample ; python3 {script} #'", False),
+        "a-here-string-feeding-the-word-to-rearm": (_START, f"{exact} --help #'\n{_START} -I -S -B {scripts}/rearm.py <<< rearm #'", False),
+        "an-escaped-dollar": (_START, f"{exact} --sample \\$SAMPLE", False),
+        "a-file-separator-glued-to-the-script-path": (_START, f"{exact}\x1c", False),
+        "a-line-break-then-a-file-separator": (_START, f"{exact} --help\n\x1c", False),
+        "a-file-separator-then-a-line-break": (_START, f"\x1c\n{exact} --help", False),
+        "a-no-break-space-before-it": (_START, f"\u00a0{exact} --help", False),
     }[case]
 
 
@@ -820,6 +861,25 @@ _EXACT_READINGS = (
     "other-flags",
     "a-script-outside-the-scripts-folder",
     "an-install-time-script",
+    "a-line-continuation-between-two-arguments",
+    "a-line-continuation-inside-a-double-quoted-argument",
+    "a-single-quoted-dollar",
+    "a-double-quoted-assignment-in-a-substring-offset",
+    "a-double-quoted-assignment-in-a-subscript",
+    "a-split-double-quoted-assignment-in-a-substring-offset",
+    "a-locale-quoted-assignment-in-a-substring-offset",
+    "a-quote-in-a-comment-hiding-a-second-statement",
+    "a-quote-in-a-comment-hiding-a-rebinding",
+    "a-double-quote-in-a-comment-hiding-a-loop",
+    "a-line-continuation-in-a-comment",
+    "an-ansi-c-quote-hiding-a-second-statement",
+    "an-ansi-c-quote-split-by-a-line-continuation",
+    "a-here-string-feeding-the-word-to-rearm",
+    "an-escaped-dollar",
+    "a-file-separator-glued-to-the-script-path",
+    "a-line-break-then-a-file-separator",
+    "a-file-separator-then-a-line-break",
+    "a-no-break-space-before-it",
 )
 
 
@@ -830,20 +890,42 @@ def test_exact_form_reading(case, guard):
     assert guard._exact_kernel_call(command, start) is expected, command
 
 
-@pytest.mark.parametrize("case", ["a-bare-path", "a-single-quoted-path", "a-bare-path-holding-a-glob-character"])
+# The bare characters of the exact form's word, and what a seeded copy admits bare in their place: glob characters
+# too.
+_BARE_CLASS = "[A-Za-z0-9_@%+=:,./"
+_BARE_CLASS_WITH_GLOBS = r"[A-Za-z0-9_@%+=:,./*?\[\]"
+# Each case: whether the skill root's folder name holds a glob character, whether the script path is single-quoted,
+# and whether the exact form reads the call.
+_NON_ASCII_ROOTS = {
+    "a-bare-path": (False, False, True),
+    "a-single-quoted-path": (False, True, True),
+    "a-bare-path-holding-a-glob-character": (True, False, False),
+    "a-single-quoted-path-holding-a-glob-character": (True, True, True),
+    "seeded-guard-copy-that-admits-glob-characters-bare": (True, False, False),
+}
+
+
+@pytest.mark.parametrize("case", list(_NON_ASCII_ROOTS))
 def test_exact_form_on_a_skill_root_with_a_non_ascii_name(case, tmp_path):
     """A skill root whose folder name holds a character past ASCII: written bare, the script path is still one word
-    the shell expands nothing of, and the exact form reads it as written; a glob character beside it is refused."""
-    root = _skill_root(tmp_path / "sample-skill-root\u00e9")
-    accented = _load_guard(root / "scripts" / "hooks" / _GUARD)
+    the shell expands nothing of, and the exact form reads it as written. Where the folder name also holds a glob
+    character, which the shell would expand, the path written bare is refused, and single-quoted it is read. The
+    seeded case reads a copy of the guard that admits glob characters bare, and the check reports it."""
+    globbed, quoted, expected = _NON_ASCII_ROOTS[case]
+    root = _skill_root(tmp_path / ("sample-skill-root\u00e9[1]" if globbed else "sample-skill-root\u00e9"))
+    copy = root / "scripts" / "hooks" / _GUARD
+    if case.startswith("seeded"):
+        source = copy.read_text(encoding="utf-8")
+        assert source.count(_BARE_CLASS) == 1, "the guard no longer holds its bare class once"
+        copy.write_text(source.replace(_BARE_CLASS, _BARE_CLASS_WITH_GLOBS), encoding="utf-8")
+    accented = _load_guard(copy)
     script = str(root / "scripts" / _SAMPLE_SCRIPT)
-    written = {
-        "a-bare-path": script,
-        "a-single-quoted-path": f"'{script}'",
-        "a-bare-path-holding-a-glob-character": script.replace("gate_eval", "gate_eva?"),
-    }[case]
-    command = f"{_START} -I -S -B {written} --help"
-    assert accented._exact_kernel_call(command, _START) is (case != "a-bare-path-holding-a-glob-character"), command
+    command = f"{_START} -I -S -B {shlex.quote(script) if quoted else script} --help"
+    reads = accented._exact_kernel_call(command, _START)
+    if case.startswith("seeded"):
+        assert reads is not expected, "the check reported nothing"
+        return
+    assert reads is expected, command
 
 
 @pytest.mark.parametrize("case", ["kernel-script-in-the-resolved-scripts-folder", "hook-script-in-the-resolved-hooks-folder"])
