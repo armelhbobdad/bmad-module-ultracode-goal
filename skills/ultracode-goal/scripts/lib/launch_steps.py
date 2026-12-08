@@ -135,9 +135,10 @@ carrier.
 
 Step 10, ``list_step_log(common_dir, segment_id, since=...)``, lists every
 step-log entry since the last pin: from where the latest listing of the
-segment ``since`` names (the previous segment's at a new segment's launch, the
-current one's at a pin break; the first entry when there is none, or when the
-log is now shorter) to the log's end. It appends that listing, its positions
+segment ``since`` that says where it ended, by an integer ``to``, names (the
+previous segment's at a new segment's launch, the current one's at a pin
+break; the first entry when there is none, or when the log is now shorter) to
+the log's end. It appends that listing, its positions
 ``from`` and ``to`` and its entries, to ``segments/<segment id>/step-log-listing.jsonl``
 and returns it with its digest, the sha256 of its line.
 ``step_log_since(common_dir, since)`` reads where that listing would start,
@@ -651,14 +652,16 @@ def step_log_entries(common_dir) -> list[dict]:
 
 def step_log_since(common_dir, since: str | None) -> tuple[int, list[dict]]:
     """Where the step-log entries since the last pin start, the last pin being the latest listing of the segment
-    `since`, and every entry of the step log; it writes nothing."""
+    `since` that says where it ended (an integer `to`), and every entry of the step log; it writes nothing. With no
+    such listing, every entry is listed."""
     entries = step_log_entries(common_dir)
     start = 0
     # With no segment `since` there is no listing to read: its path names none, and it is absent.
     listed = read_log(record_path("segment-record", common_dir, segment_id=str(since), name=STEP_LOG_LISTING), LISTING_SCHEMA)
+    ends = [entry["to"] for entry in listed if isinstance(entry.get("to"), int) and not isinstance(entry["to"], bool)]
     # A log now shorter than the last listing names no place to start from: every entry is listed.
-    if listed and listed[-1]["to"] <= len(entries):
-        start = listed[-1]["to"]
+    if ends and 0 <= ends[-1] <= len(entries):
+        start = ends[-1]
     return start, entries
 
 

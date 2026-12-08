@@ -65,6 +65,10 @@ records it writes beside the pin.
   a pin break in the same segment or a boundary re-pin opening a later one,
   leaves the two pin-history copies byte-equal, the stopped line in both, and
   the pin sound.
+- The next launch reads the last step-log listing from its latest line that
+  holds an integer end (`to`), and from the step log's first entry where no
+  line does: a last line with no end or one written as text ends it in no
+  traceback.
 - The launch writes the tip record's segment-open entry, with the tips of the
   Epic branch and of every branch the guard protects, read as the guard reads
   the new record (the text names of the list `--workflow-values` carries,
@@ -994,6 +998,28 @@ def test_next_launch_mends_a_stopped_append(launch, repository):
         following,
     ]
     assert tuple(lib.pin_common.opt_in_state(common_dir)) == ("entries", ())
+
+
+@pytest.mark.parametrize("listing", ["a-last-line-with-no-end", "a-last-line-whose-end-is-text", "no-line-with-an-integer-end"])
+def test_listing_read_past_a_line_with_no_integer_end(listing, repository):
+    """The next launch reads the last listing from its latest line that holds an integer end (`to`), and from the
+    step log's first entry where no line does, with no traceback."""
+    fixture = repository
+    lib = _lib()
+    first = _launched(fixture)
+    declared = _declare(fixture, "boundary-declaration", segment=first["segment"])
+    path = _path(fixture, "segment-record", segment_id=first["segment"], name="step-log-listing")
+    bad = {"schema": 1, "segment": first["segment"], "listed_at": lib.record_io.utc_time(), "from": 0, "entries": []}
+    if listing == "a-last-line-whose-end-is-text":
+        bad["to"] = "5"
+    if listing == "no-line-with-an-integer-end":
+        path.unlink()
+    lib.record_io.append(path, bad)
+
+    later = _launched(fixture)
+
+    assert [entry.get("entry") for entry in later["step_log_listing"]["entries"]] == ["boundary-declaration"], later
+    assert later["step_log_listing"]["from"] == 0 and later["consumed"] == [_entry_hash(declared)]
 
 
 # ---------------------------------------------------------------------------

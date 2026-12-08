@@ -6,6 +6,10 @@
 """Tests for `rearm.py`, the one recovery command for UCG's armed hooks, typed
 by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.py`.
 
+- `test_listing_line_with_no_integer_end`: a step-log listing line of the
+  current segment with no `to`, or one written as text, is passed over:
+  `rearm.py` lists the entries since the latest line that names an integer
+  end and re-arms, with no traceback.
 - `test_missing_interpreter_hook_fails_naming_file`: with the recorded start
   path removed, the guard command a launch armed, started through the shell
   as Claude Code starts a hook command, exits non-zero with stderr naming the
@@ -711,6 +715,29 @@ def test_entry_past_a_later_folder_with_no_record(launch_repository, tmp_path):
     assert json.loads(done.stdout)["rearmed"]["segment"] == launched
     assert _entries(segments / launched / "segment.jsonl")[-1]["entry"] == "rearm"
     assert os.listdir(later) == []
+
+
+@pytest.mark.parametrize("line", ["no-end", "an-end-written-as-text"])
+def test_listing_line_with_no_integer_end(line, launch_repository, tmp_path):
+    """A step-log listing line of the current segment that says no integer end (`to`): rearm.py lists the step-log
+    entries since the latest listing line that does, and re-arms, with no traceback."""
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, common = _pin(fixture, env=env)
+    segments = _state_root(fixture) / "segments"
+    launched = max(name for name in os.listdir(segments) if _SEGMENT_FOLDER.fullmatch(name))
+    listing = segments / launched / "step-log-listing.jsonl"
+    bad = {"schema": 1, "segment": launched, "listed_at": "2026-12-09T00:00:00Z", "from": 0, "entries": []}
+    if line == "an-end-written-as-text":
+        bad["to"] = "1"
+    _append_line(listing, bad)
+    _append_line(_step_log(fixture), {"schema": 1, "entry": "decision", "story": "61-1-sample-story", "answer": "accept"})
+    _break(fixture, tmp_path, "stop-hook-alone-in-the-uv-run-form", start, common)
+
+    done = _rearm(fixture, env=env, answer=_TYPED)
+
+    assert done.returncode == 0 and "Traceback" not in done.stderr, done.stderr
+    assert "61-1-sample-story" in done.stderr, done.stderr
 
 
 # ---------------------------------------------------------------------------
