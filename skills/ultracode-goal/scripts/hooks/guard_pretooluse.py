@@ -194,15 +194,36 @@ larger than that is refused, and a larger file is read as one that cannot
 be read, each failing closed, so an input of any size still ends in a
 decision inside the hook's timeout.
 
-Config resolution (all optional, env wins so the conductor can inject per run):
+Config resolution, in one of two forms (see _kernel_values):
+  Armed in the kernel start form, the guard takes the protected branches, the
+  implementation-artifacts folder, TEA's test-artifacts root and the Epic
+  branch prefix from the segment record of the repository its common-dir
+  argument names, each from the latest entry whose `workflow_values` object
+  holds it (the values a segment launch records from preflight's
+  `--workflow-values`). It reads none of them from its environment or from
+  the hook input's working folder, so its hook command carries no environment
+  assignment. A value the record lacks, or holds in another shape, reads as
+  the default for the protected branches ("main,master") and the Epic branch
+  prefix ("ultracode/epic-"), and as no folder for the two folders, which
+  must be absolute paths: with no test-artifacts root the un-skip proof is
+  out of scope (a note names the record), and with no implementation-
+  artifacts folder the recall gate refuses a claude-mem call (naming the
+  record) and the tests-ran check finds no marker.
+  Armed in 8.0.0's form (no common-dir argument), or on a repository with no
+  pin witness, it reads 8.0.0's values from its environment, all optional:
   ULTRACODE_PROTECTED_BRANCHES  comma-separated; default "main,master"
-  ULTRACODE_IMPL_ARTIFACTS      dir holding run state (story id + markers)
-  ULTRACODE_STORY_ID            current story id (blank counts as unset);
-                                else read from <impl_artifacts>/.current-story
+  ULTRACODE_IMPL_ARTIFACTS      dir holding run state (story id + markers);
+                                else <cwd>/_bmad-output/implementation-artifacts
   ULTRACODE_TEST_ARTIFACTS      TEA test-artifacts root; arms the un-skip proof.
                                 No default is derived here on purpose (see
                                 _test_artifacts): unset means the check is out
                                 of scope, never a deny.
+  ULTRACODE_EPIC_BRANCH_PREFIX  the prefix the protected-branch deny names;
+                                default "ultracode/epic-"
+  In both forms the story id is read as 8.0.0 reads it, 8.0.0 arming no value
+  for it:
+  ULTRACODE_STORY_ID            current story id (blank counts as unset);
+                                else read from <impl_artifacts>/.current-story
   Marker file checked: <impl_artifacts>/.tests-ran-<story_id>
   Baseline read:       <impl_artifacts>/.baseline-<story_id>, the SHA the story
                   recorded before any implementation. Compared as a verbatim,
@@ -274,6 +295,7 @@ from types import MappingProxyType
 from typing import NamedTuple, NoReturn
 
 DEFAULT_PROTECTED = ["main", "master"]
+DEFAULT_EPIC_BRANCH_PREFIX = "ultracode/epic-"
 
 # --- vocabulary copy begin: lib/vocab.py, value for value ---------------------
 # This hook imports nothing from lib/ (module docstring), so it keeps its own
@@ -678,27 +700,50 @@ def has_pin(common_dir) -> bool:
 _START_CHECK_SEGMENT = re.compile(r"seg-\d{8}T\d{6}Z")
 
 
-@functools.lru_cache(maxsize=8)
-def _recorded_value(common_dir: str, key: str) -> str | None:
-    """The string the current segment's record holds under `key` in its latest entry that has one, on the repository
-    whose git common dir is `common_dir`; None where no segment, no record or no such entry can be read. A line that
-    is no JSON object is skipped. Read once per process for each key."""
+@functools.lru_cache(maxsize=2)
+def _current_record(common_dir: str) -> Path | None:
+    """The current segment's record, the record in the latest segment's folder, on the repository whose git common
+    dir is `common_dir`; None where no segment's folder can be found."""
     segments = record_path("segment-record", common_dir, segment_id="any", name="segment").parent.parent
     try:
         current = max((name for name in os.listdir(segments) if _START_CHECK_SEGMENT.fullmatch(name)), default=None)
-        if current is None:
-            return None
-        with open(record_path("segment-record", common_dir, segment_id=current, name="segment"), "rb") as handle:
-            data = handle.read()
     except OSError:
         return None
-    value = None
+    if current is None:
+        return None
+    return record_path("segment-record", common_dir, segment_id=current, name="segment")
+
+
+@functools.lru_cache(maxsize=2)
+def _record_entries(common_dir: str) -> tuple[dict, ...]:
+    """Each entry of the current segment's record that is a JSON object, in order, on the repository whose git common
+    dir is `common_dir`; none where no segment or no record can be read. A line that is no JSON object is skipped.
+    Read once per process."""
+    record = _current_record(common_dir)
+    if record is None:
+        return ()
+    try:
+        with open(record, "rb") as handle:
+            data = handle.read()
+    except OSError:
+        return ()
+    entries = []
     for line in data.split(b"\n"):
         try:
             entry = json.loads(line)
         except ValueError:
             continue
-        if isinstance(entry, dict) and isinstance(entry.get(key), str):
+        if isinstance(entry, dict):
+            entries.append(entry)
+    return tuple(entries)
+
+
+def _recorded_value(common_dir: str, key: str) -> str | None:
+    """The string the current segment's record holds under `key` in its latest entry that has one, on the repository
+    whose git common dir is `common_dir`; None where no segment, no record or no such entry can be read."""
+    value = None
+    for entry in _record_entries(common_dir):
+        if isinstance(entry.get(key), str):
             value = entry[key]
     return value
 
@@ -776,6 +821,48 @@ def _kernel_start() -> str | None:
     if common_dir is None:
         return None
     return _recorded_start_path(common_dir)
+
+
+# --- Where the guard takes its values ---------------------------------------------
+# Armed in the kernel start form (_kernel_start), the guard takes the protected
+# branches, the implementation-artifacts folder, TEA's test-artifacts root and
+# the Epic branch prefix from the segment record of the repository its armed
+# scalar names, read through the fenced resolver copy: each from the latest
+# entry of the current segment's record whose `workflow_values` object holds it,
+# the object a segment launch writes from preflight's `--workflow-values`. There
+# it reads none of them from its environment or from the hook input's working
+# folder, so its hook command carries no environment. Elsewhere (8.0.0's
+# command form, or a repository with no pin witness or no recorded start path)
+# each reader below reads 8.0.0's value from its environment, as 8.0.0 does.
+_WORKFLOW_VALUES = "workflow_values"
+
+
+@functools.lru_cache(maxsize=1)
+def _kernel_values() -> dict | None:
+    """The values the guard reads while the kernel start form is in force: for each key of a `workflow_values` object
+    in the armed repository's current segment record, the value the latest entry whose object holds it gives. None
+    elsewhere, where the guard reads 8.0.0's values from its environment."""
+    if _kernel_start() is None:
+        return None
+    values: dict = {}
+    for entry in _record_entries(_pinned_common_dir()):
+        held = entry.get(_WORKFLOW_VALUES)
+        if isinstance(held, dict):
+            values.update(held)
+    return values
+
+
+def _recorded_folder(values: dict, key: str) -> Path | None:
+    """The folder `values` holds under `key` when it is an absolute path; None for no value or one of another shape,
+    so a relative path is never read against a working folder."""
+    folder = values.get(key)
+    return Path(folder) if isinstance(folder, str) and os.path.isabs(folder) else None
+
+
+def _values_record() -> str:
+    """The armed repository's current segment record, which a refusal or a note names where it holds no folder the
+    guard needs."""
+    return str(_current_record(_pinned_common_dir()))
 
 
 # The fenced PATH resolution, which `git_path` below falls back on.
@@ -905,10 +992,26 @@ def _note(message: str) -> None:
 
 
 def _protected_branches() -> list[str]:
+    recorded = _kernel_values()
+    if recorded is not None:
+        # A list of names; any other shape, or a list naming none, names no branch, and the default holds.
+        branches = recorded.get("protected_branches")
+        names = [b.strip() for b in branches if isinstance(b, str) and b.strip()] if isinstance(branches, list) else []
+        return names or DEFAULT_PROTECTED
     env = os.environ.get("ULTRACODE_PROTECTED_BRANCHES")
     if env:
         return [b.strip() for b in env.split(",") if b.strip()]
     return DEFAULT_PROTECTED
+
+
+def _epic_branch_prefix() -> str:
+    """The Epic branch prefix the protected-branch deny names: the recorded one in the kernel start form (the default
+    where the record holds no text), else ULTRACODE_EPIC_BRANCH_PREFIX while it is set, as 8.0.0 reads it."""
+    recorded = _kernel_values()
+    if recorded is not None:
+        prefix = recorded.get("epic_branch_prefix")
+        return prefix if isinstance(prefix, str) else DEFAULT_EPIC_BRANCH_PREFIX
+    return os.environ.get("ULTRACODE_EPIC_BRANCH_PREFIX", DEFAULT_EPIC_BRANCH_PREFIX)
 
 
 def _current_branch(cwd: str | None) -> str | None:
@@ -1024,6 +1127,9 @@ def _intent_to_add_entries(cwd: str | None) -> list[str] | None:
 
 
 def _impl_artifacts(cwd: str | None) -> Path | None:
+    recorded = _kernel_values()
+    if recorded is not None:
+        return _recorded_folder(recorded, "implementation_artifacts")
     env = os.environ.get("ULTRACODE_IMPL_ARTIFACTS")
     if env:
         return Path(env)
@@ -1033,15 +1139,21 @@ def _impl_artifacts(cwd: str | None) -> Path | None:
 
 
 def _test_artifacts() -> Path | None:
-    """TEA test-artifacts root, from env ONLY.
+    """TEA test-artifacts root: the recorded one in the kernel start form,
+    else from env ONLY.
 
     Mirrors _impl_artifacts above but deliberately WITHOUT its cwd-derived
     fallback. Hooks armed by a run that predates the un-skip proof inject no
     ULTRACODE_TEST_ARTIFACTS; synthesizing a path here would pull every such
     session into scope and brick its commits on a checklist it never wrote.
     Unset means out of scope (an advisory note, never a deny); fail-closed
-    behavior applies only *within* scope, once the var is set.
+    behavior applies only *within* scope, once the var is set. In the kernel
+    start form a segment record that holds no root is out of scope the same
+    way.
     """
+    recorded = _kernel_values()
+    if recorded is not None:
+        return _recorded_folder(recorded, "test_artifacts")
     env = os.environ.get("ULTRACODE_TEST_ARTIFACTS")
     if env:
         return Path(env)
@@ -2321,6 +2433,17 @@ def _unskip_gate(cwd: str | None, story: str | None) -> None:
     touched it: the checklist, not the diff, says what the story must deliver.
     """
     tests_root = _test_artifacts()
+    if tests_root is None and _kernel_values() is not None:
+        _note(
+            f"Un-skip proof: the segment record {_values_record()}, which the "
+            "guard armed in the kernel start form takes TEA's test-artifacts "
+            "root from, holds none, so the staged acceptance-test check is out "
+            "of scope for this commit and made no decision. A segment launch "
+            "records the root from preflight's `--workflow-values` "
+            "(`test_artifacts`). Add no environment assignment to the guard's "
+            "hook command: in the kernel start form the guard reads none."
+        )
+        return
     if tests_root is None:
         _note(
             "Un-skip proof: ULTRACODE_TEST_ARTIFACTS is unset, so the staged "
@@ -4584,6 +4707,19 @@ def _mem_gate(event: dict, impl: Path | None) -> None:
         # Cannot locate impl-artifacts (no cwd in the event, env unset): the
         # run state is UNKNOWABLE, not provably absent. Uncertain implies deny
         # for claude-mem calls; everything else passes through untouched.
+        if _is_claude_mem_tool(event.get("tool_name")) and _kernel_values() is not None:
+            _deny(
+                "Cross-Session Recall guard: cannot locate impl-artifacts, "
+                f"because the segment record {_values_record()}, which the "
+                "guard armed in the kernel start form takes the "
+                "implementation-artifacts folder from, holds none, so whether a "
+                "run latch is present cannot be told, and this claude-mem MCP "
+                "call is refused (failing closed). A segment launch records the "
+                "folder from preflight's `--workflow-values` "
+                "(`implementation_artifacts`). Add no environment assignment to "
+                "the guard's hook command: in the kernel start form the guard "
+                "reads none."
+            )
         if _is_claude_mem_tool(event.get("tool_name")):
             _deny(
                 "Cross-Session Recall guard: cannot locate impl-artifacts "
@@ -4983,7 +5119,7 @@ def _git_write_gates(cwd: str | None, verbs: set[str], unknown: list[str]) -> No
         _deny(
             f"Protected-branch guard: refusing `git {'/'.join(sorted(verbs))}` "
             f"on '{branch}'. UltraCode-Goal commits one green story per commit "
-            f"on an epic branch ('{os.environ.get('ULTRACODE_EPIC_BRANCH_PREFIX', 'ultracode/epic-')}<id>'), "
+            f"on an epic branch ('{_epic_branch_prefix()}<id>'), "
             f"never on {protected}. Switch to the epic branch first.",
             hint,
         )

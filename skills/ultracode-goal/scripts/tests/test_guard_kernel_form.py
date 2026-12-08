@@ -69,13 +69,36 @@ runs one in any other form, and a call that runs a script under
   folder, an install-time script).
 - `test_paths_through_a_link`: the guard reached through a link also takes
   the scripts and hook scripts of the folder the link leads to.
+- `test_8_0_0_armed_first_launch_zero_denies`: on a fixture whose hooks 8.0.0
+  armed (the hook command the 8.x install record holds, which starts the
+  guard under `_bmad/ucg/ultracode-goal/scripts/hooks/` with `uv run`; once
+  as the installer wrote it and once with the run's values assigned before
+  it), the first 9.0.0 launch, started with `uv run`, is let through by that
+  guard, runs and pins the repository, and the hooks it arms in the kernel
+  start form start on the next tool call and let it through: no deny. Its
+  case whose id starts with `seeded` arms a copy of the guard that denies a
+  `uv run` call of a kernel script on every repository and in either form,
+  and the check reports the deny.
+- `test_no_pin_first_launch_zero_denies`: on a repository with no pin
+  witness, the first launch, started with `uv run`, is let through by the
+  guard in 8.0.0's command form and in the kernel start form, runs, and the
+  hooks it arms start on the next tool call: no deny; once on the plain
+  fixture, and once under a project folder that holds a space with its
+  interpreter under a home folder that holds a space, PATH and uv's
+  managed-Python folder being folders the test made, where the recorded start
+  path holds the space. Its case whose id starts with `seeded` judges the
+  launch with the copy of the guard the case above uses, and the check
+  reports the deny.
 
 A copy of the skill root holds a copy of the guard and links to the kernel
 scripts; a mutated copy is built in a temporary folder. Every launch runs on
-the shared launch fixture, `launch_repository` in `conftest.py`. The guard is
-loaded in this process only for the three tests of its readings, never
-started as the hook there, and no other script of the kernel is loaded in
-it. Every name, key and value is invented.
+the shared launch fixture, `launch_repository` in `conftest.py`. Armed in the
+kernel form, the guard takes the implementation-artifacts folder from the
+segment record, so a test that needs it (the store deny, the recall calls)
+launches with `--workflow-values` holding it. The guard is loaded in this
+process only for the three tests of its readings, never started as the hook
+there, and no other script of the kernel is loaded in it. Every name, key and
+value is invented.
 
 Stdlib + pytest only.
 """
@@ -123,9 +146,16 @@ def _without_run_values(env: dict) -> dict:
     return {name: value for name, value in env.items() if not name.startswith("ULTRACODE_") or name == "ULTRACODE_STATE_ROOT"}
 
 
-def _pin(fixture, env: dict | None = None) -> tuple[str, str]:
-    """Launch on the fixture repository: the start path the launch recorded and the repository's common dir."""
-    done = fixture.run(env=env)
+def _impl_values(fixture) -> dict:
+    """The workflow values a launch records for the guard to take the implementation-artifacts folder from: the
+    folder under the top of the fixture's checkout."""
+    return {"implementation_artifacts": str(fixture.repo / "_bmad-output" / "implementation-artifacts")}
+
+
+def _pin(fixture, env: dict | None = None, values: dict | None = None) -> tuple[str, str]:
+    """Launch on the fixture repository, recording `values` as its workflow values when given: the start path the
+    launch recorded and the repository's common dir."""
+    done = fixture.run(env=env, args=("--workflow-values", json.dumps(values)) if values is not None else ())
     assert done.returncode == 0, done.stderr
     launch = json.loads(done.stdout)["launch"]
     return launch["interpreter"]["start_path"], os.path.realpath(fixture.repo / ".git")
@@ -390,7 +420,7 @@ def test_deny_prints_accepted_command(case, launch_repository, tmp_path):
     fixture = launch_repository
     spaced = case != "kernel-form-deny-with-plain-paths"
     env = _python_folder(fixture, "sample python folder" if spaced else "sample-python")
-    start, common = _pin(fixture, env)
+    start, common = _pin(fixture, env, _impl_values(fixture))
     assert (" " in start) == spaced, start
     env = _without_run_values(env)
     root = _skill_root(tmp_path / ("sample skill root" if spaced else "sample-skill-root"))
@@ -443,7 +473,7 @@ def _exact_problems(case: str, fixture, tmp_path: Path, hooks: Path | None = Non
     it through."""
     spaced = case == "paths-that-hold-a-space"
     env = _python_folder(fixture, "sample python folder" if spaced else "sample-python")
-    start, common = _pin(fixture, env)
+    start, common = _pin(fixture, env, _impl_values(fixture))
     env = _without_run_values(env)
     if case in _RECALL_CASES:
         impl, store = fixture.repo / "_bmad-output" / "implementation-artifacts", tmp_path / "sample-store"
@@ -764,3 +794,211 @@ def test_paths_through_a_link(case, tmp_path):
     os.symlink(_SCRIPTS / "hooks" / _GUARD, tmp_path / "sample-hooks" / _GUARD)
     linked = _load_guard(tmp_path / "sample-hooks" / _GUARD)
     assert linked._scripts_run(f"python3 {_STOP_HOOK}", linked._hook_names(), "hooks") == [_STOP_HOOK]
+
+
+# ---------------------------------------------------------------------------
+# The first launch: on hooks 8.0.0 armed, and on a repository with no pin witness
+# ---------------------------------------------------------------------------
+
+_INSTALL_8X = _SCRIPTS.parents[2] / "test" / "fixtures" / "native-windows" / "install-8x.json"
+_SETTINGS = ".claude/settings.local.json"
+_PREFLIGHT = _SCRIPTS / "preflight_check.py"
+# What a hook's start-time self-check names when it refuses its start.
+_START_FORM = "kernel start form"
+# The condition of the copy of the guard both seeded cases arm: it denies a `uv run` call of a kernel script on every
+# repository and in either form, the deny added right after the guard reads the command (_with_seeded_deny).
+_DENIES_UV_RUN_OF_A_KERNEL_SCRIPT = "'uv run' in command and any(name in command for name in KERNEL_SCRIPTS)"
+_SEEDED_UV_RUN_DENIER = "seeded-guard-copy-that-denies-a-uv-run-kernel-call-in-either-form"
+
+
+def _eight_x_settings_text() -> str:
+    """The local settings file the 8.x install record holds, as its text."""
+    return json.loads(_INSTALL_8X.read_text(encoding="utf-8"))["files"][_SETTINGS]
+
+
+def _eight_x_guard_path(command: str) -> str:
+    """The guard's path, from the top of the checkout, that 8.0.0's hook command `command` starts with `uv run`."""
+    words = shlex.split(command)
+    assert "uv" in words and words[words.index("uv") + 1] == "run" and words[-1].endswith(_GUARD), command
+    return words[-1]
+
+
+def _run_values(project: Path) -> dict:
+    """The values 8.0.0's arming assigns before the hook command, for the checkout `project`."""
+    return {
+        "ULTRACODE_PROTECTED_BRANCHES": "main,master",
+        "ULTRACODE_IMPL_ARTIFACTS": str(project / "_bmad-output" / "implementation-artifacts"),
+        "ULTRACODE_MAX_TURNS": "25",
+        "ULTRACODE_EPIC_BRANCH_PREFIX": "ultracode/epic-",
+        "ULTRACODE_TEST_ARTIFACTS": str(project / "_bmad-output" / "test-artifacts"),
+    }
+
+
+def _arm_as_eight_x(project: Path, guard: Path, assigned: dict | None) -> None:
+    """Hooks 8.0.0 armed on the checkout `project`: the local settings file of the 8.x install record, as its text or,
+    with `assigned`, with those assignments before each guard command, and the guard `guard` copied where that command
+    starts it, as an update to 9.0.0 leaves it."""
+    text = _eight_x_settings_text()
+    settings = json.loads(text)
+    items = [item for group in settings["hooks"]["PreToolUse"] for item in group["hooks"]]
+    assert items, text
+    for item in items:
+        target = project / _eight_x_guard_path(item["command"])
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(guard, target)
+        if assigned:
+            item["command"] = " ".join(f"{name}={shlex.quote(value)}" for name, value in assigned.items()) + " " + item["command"]
+    (project / ".claude").mkdir(exist_ok=True)
+    (project / _SETTINGS).write_text(json.dumps(settings, indent=2) + "\n" if assigned else text, encoding="utf-8")
+
+
+def _armed(project: Path, event: str) -> list[str]:
+    """The commands of the hooks the local settings file of the checkout `project` arms for `event`."""
+    settings = json.loads((project / _SETTINGS).read_text(encoding="utf-8"))
+    return [item["command"] for group in settings.get("hooks", {}).get(event, []) for item in group.get("hooks", [])]
+
+
+def _hook(command: str, event: dict, cwd: Path, env: dict) -> subprocess.CompletedProcess:
+    """The hook command `command` started through the shell, as Claude Code starts one, on the hook input `event`."""
+    return subprocess.run(["/bin/sh", "-c", command], cwd=cwd, env=env, input=json.dumps(event), capture_output=True, text=True, timeout=_TIMEOUT)
+
+
+def _bash_call(command: str, cwd: Path) -> dict:
+    return {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(cwd)}
+
+
+def _launch_call(project: Path) -> str:
+    """The first launch's tool call on the checkout `project`: preflight started with `uv run`, with the workflow
+    values the stage text passes."""
+    output = project / "_bmad-output"
+    values = {
+        "protected_branches": ["main", "master"],
+        "implementation_artifacts": str(output / "implementation-artifacts"),
+        "max_turns_per_story": 40,
+        "epic_branch_prefix": "ultracode/epic-",
+        "trace_output_dir": str(output / "test-artifacts" / "traces"),
+        "test_artifacts": str(output / "test-artifacts"),
+    }
+    words = [
+        "uv",
+        "run",
+        str(_PREFLIGHT),
+        "--project-root",
+        str(project),
+        "--epic",
+        "61",
+        "--tea-config",
+        "{project-root}/_bmad/tea/config.yaml",
+        "--impl-artifacts",
+        "{project-root}/_bmad-output/implementation-artifacts",
+        "--workflow-values",
+        json.dumps(values),
+    ]
+    return " ".join(shlex.quote(word) for word in words)
+
+
+def _recorded_start(project: Path) -> str | None:
+    """The start path the current segment's record of the checkout `project` holds in its latest entry that has one."""
+    root = Path(json.loads((project / ".git" / "ucg" / "pin.json").read_text(encoding="utf-8"))["state_root"])
+    current = max(name for name in os.listdir(root / "segments") if re.fullmatch(r"seg-\d{8}T\d{6}Z", name))
+    entries = [json.loads(line) for line in (root / "segments" / current / "segment.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    starts = [entry["start_path"] for entry in entries if isinstance(entry.get("start_path"), str)]
+    return starts[-1] if starts else None
+
+
+def _first_launch(project: Path, env: dict, judges: list[str]) -> tuple[bool, list[str]]:
+    """Whether the first launch on the checkout `project` ran and pinned it, and every deny or other problem on its
+    way: its tool call, preflight started with `uv run`, judged by each guard command in `judges`; the launch, run as
+    that call where no guard denied it; then the next tool calls (a Read, and a kernel call in the kernel start form),
+    judged by each guard command the launch armed, and each Stop hook it armed started once. A deny is reported as
+    `deny: ...`."""
+    launch = _launch_call(project)
+    denies = []
+    for judge in judges:
+        done = _hook(judge, _bash_call(launch, project), project, env)
+        if done.returncode != 0 or done.stdout.strip():
+            denies.append(f"deny: the launch call, judged by {judge}: exit {done.returncode}: {done.stdout[:400]!r} {done.stderr[-300:]!r}")
+    if denies:
+        # A call a guard denies does not run.
+        return False, denies
+    ran = subprocess.run(["/bin/sh", "-c", launch], cwd=project, env=env, capture_output=True, text=True, timeout=_TIMEOUT)
+    if ran.returncode != 0 or not os.path.lexists(project / ".git" / "ucg" / "pin.json"):
+        return False, [f"no launch: exit {ran.returncode}: {ran.stdout[-300:]!r} {ran.stderr[-600:]!r}"]
+    start = json.loads(ran.stdout)["launch"]["interpreter"]["start_path"]
+    problems = []
+    guards, stops = _armed(project, "PreToolUse"), _armed(project, "Stop")
+    if not guards or not stops:
+        problems.append(f"the launch armed guard commands {guards} and Stop commands {stops}")
+    kernel_call = f"{shlex.quote(start)} -I -S -B {shlex.quote(str(_SCRIPTS / 'formalize_check.py'))} --help"
+    read = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": str(project / "pytest.ini")}, "cwd": str(project)}
+    for command in guards:
+        for call in (read, _bash_call(kernel_call, project)):
+            done = _hook(command, call, project, env)
+            if done.returncode != 0 or done.stdout.strip() or _START_FORM in done.stderr:
+                problems.append(f"deny: the next {call['tool_name']} call, judged by {command}: exit {done.returncode}: {done.stdout[:400]!r} {done.stderr[-300:]!r}")
+    for command in stops:
+        done = _hook(command, {"hook_event_name": "Stop", "session_id": "sample-session", "cwd": str(project)}, project, env)
+        if done.returncode != 0 or _START_FORM in done.stderr:
+            problems.append(f"the Stop hook {command} did not start as armed: exit {done.returncode}: {done.stderr[-300:]!r}")
+    return True, problems
+
+
+# Each case on hooks 8.0.0 armed: whether the run's values are assigned before the guard command.
+_EIGHT_X_ARMINGS = {"hooks-as-the-installer-wrote-them": False, "hooks-with-the-run-values-assigned": True}
+
+
+@pytest.mark.parametrize("case", [*_EIGHT_X_ARMINGS, _SEEDED_UV_RUN_DENIER])
+def test_8_0_0_armed_first_launch_zero_denies(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    seeded = case.startswith("seeded")
+    hooks = _with_seeded_deny(tmp_path / "sample-skill-root", _DENIES_UV_RUN_OF_A_KERNEL_SCRIPT) / "scripts" / "hooks" if seeded else _SCRIPTS / "hooks"
+    _arm_as_eight_x(fixture.repo, hooks / _GUARD, _run_values(fixture.repo) if _EIGHT_X_ARMINGS.get(case) else None)
+    assert not os.path.lexists(fixture.repo / ".git" / "ucg"), "no launch has pinned the repository yet"
+    judges = _armed(fixture.repo, "PreToolUse")
+    assert judges and all(_GUARD in judge for judge in judges), judges
+
+    launched, problems = _first_launch(fixture.repo, _without_run_values(fixture.env), judges)
+
+    if seeded:
+        assert not launched and any(problem.startswith("deny:") for problem in problems), problems
+        return
+    assert launched, problems
+    assert problems == []
+
+
+_SPACED = "a-project-folder-and-an-interpreter-home-that-hold-a-space"
+
+
+@pytest.mark.parametrize("case", ["a-plain-fixture", _SPACED, _SEEDED_UV_RUN_DENIER])
+def test_no_pin_first_launch_zero_denies(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    project, env, interpreter = fixture.repo, _without_run_values(fixture.env), fixture.python / fixture.minor
+    if case == _SPACED:
+        project = tmp_path / "sample project folder" / "repository"
+        shutil.copytree(fixture.repo, project, symlinks=True)
+        home = tmp_path / "sample home folder"
+        python = home / "sample-python"
+        python.mkdir(parents=True)
+        interpreter = python / fixture.minor
+        os.symlink(fixture.interpreter, interpreter)
+        pythons = home / "sample-uv-pythons"
+        pythons.mkdir()
+        made = {"PATH": os.pathsep.join([str(fixture.bin), str(python)]), "UV_PYTHON_INSTALL_DIR": str(pythons)}
+        env = _without_run_values(_git_helper().kernel_env(home, made))
+    hooks = _with_seeded_deny(tmp_path / "sample-skill-root", _DENIES_UV_RUN_OF_A_KERNEL_SCRIPT) / "scripts" / "hooks" if case.startswith("seeded") else _SCRIPTS / "hooks"
+    guard = shlex.quote(str(hooks / _GUARD))
+    # The guard as a hook may start it there: in 8.0.0's command form, and in the kernel start form with the
+    # repository's common dir as its one argument, on the interpreter PATH gives.
+    judges = [f"uv run {guard}", f"{shlex.quote(str(interpreter))} -I -S -B {guard} {shlex.quote(os.path.realpath(project / '.git'))}"]
+    assert not os.path.lexists(project / ".git" / "ucg"), "no launch has pinned the repository yet"
+
+    launched, problems = _first_launch(project, env, judges)
+
+    if case.startswith("seeded"):
+        assert not launched and any(problem.startswith("deny:") for problem in problems), problems
+        return
+    assert launched, problems
+    if case == _SPACED:
+        start = _recorded_start(project)
+        assert start == str(interpreter) and " " in start, (start, str(interpreter))
+    assert problems == []

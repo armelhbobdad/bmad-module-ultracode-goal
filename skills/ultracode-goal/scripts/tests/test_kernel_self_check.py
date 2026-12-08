@@ -63,13 +63,23 @@ refuses on a Python outside the tested range, with no exception.
 - `test_stop_hook_books_where_the_state_root_cannot_be_placed`: the Stop hook
   in the kernel form, on a repository with no pin copy 1 and a relative
   ULTRACODE_STATE_ROOT, books the turn as in 8.0.0's form.
+- `test_no_pin_first_launch_form_runs`: on a repository with no pin witness,
+  each top-level kernel script, as `lib/vocab.py` lists them, started with
+  `uv run` from the top of the checkout, passes its start-time self-check: its
+  own code runs (given `--help`, it prints its usage), and `rearm.py`, given
+  nothing, then refuses for want of a pin witness; one case per script. Its
+  case whose id starts with `seeded` reads a copy of the scripts whose
+  `gate_eval.py` has a self-check with no exception for a repository with no
+  pin witness, and the check reports it.
 
-Another interpreter is a copy of the one the tests run on, in a folder of its
-own: the same version, so only the comparison of the real paths fails. A
-version is seeded through a launcher that sets `sys.version_info` before it
-runs the script. Every launch runs on the shared launch fixture,
-`launch_repository` in `conftest.py`; the kernel's modules are never loaded in
-this process. Every name, key and value is invented.
+The guard armed in the kernel form takes its run values from the segment
+record, so it is given none through its environment here; the Stop hook still
+reads its own from there. Another interpreter is a copy of the one the tests
+run on, in a folder of its own: the same version, so only the comparison of
+the real paths fails. A version is seeded through a launcher that sets
+`sys.version_info` before it runs the script. Every launch runs on the shared
+launch fixture, `launch_repository` in `conftest.py`; the kernel's modules are
+never loaded in this process. Every name, key and value is invented.
 
 Stdlib + pytest only.
 """
@@ -432,9 +442,18 @@ def _hook_heads(start: str, other: Path) -> dict[str, tuple[list, list[str]]]:
     }
 
 
+def _hook_env(fixture, hook: str, impl: Path) -> dict:
+    """The environment a hook starts with: the Stop hook's carries the implementation-artifacts folder and the story;
+    the guard's carries no run value, since armed in the kernel form it takes its own from the segment record."""
+    env = _without_run_values(fixture.env)
+    if hook == _GUARD:
+        return env
+    return dict(env, ULTRACODE_IMPL_ARTIFACTS=str(impl), ULTRACODE_STORY_ID=_STORY)
+
+
 def _hook_problems(fixture, hooks: Path, hook: str, head: list, common: str, words: list[str], impl: Path) -> list[str]:
     """What the hook in `hooks`, started with `head` on the pinned fixture repository, does other than refuse."""
-    env = dict(_without_run_values(fixture.env), ULTRACODE_IMPL_ARTIFACTS=str(impl), ULTRACODE_STORY_ID=_STORY)
+    env = _hook_env(fixture, hook, impl)
     if hook == _GUARD:
         event = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": str(fixture.repo / "pytest.ini")}, "cwd": str(fixture.repo)}
     else:
@@ -571,7 +590,7 @@ def _runs(fixture, head: list, common: str, tmp_path: Path, label: str, hooks: t
     for hook in hooks:
         impl = tmp_path / f"impl-{label}-{hook}"
         impl.mkdir()
-        env = dict(_without_run_values(fixture.env), ULTRACODE_IMPL_ARTIFACTS=str(impl), ULTRACODE_STORY_ID=_STORY)
+        env = _hook_env(fixture, hook, impl)
         if hook == _GUARD:
             event = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": str(fixture.repo / "pytest.ini")}, "cwd": str(fixture.repo)}
         else:
@@ -660,3 +679,59 @@ def test_stop_hook_books_where_the_state_root_cannot_be_placed(launch_repository
 
     assert done.returncode == 0 and "Traceback" not in done.stderr, done.stderr
     assert sorted(path.name for path in impl.iterdir()) == [f".budget-{_STORY}.json"]
+
+
+# ---------------------------------------------------------------------------
+# The first-launch form on a repository with no pin witness
+# ---------------------------------------------------------------------------
+
+# What rearm.py says where no launch has pinned the repository.
+_NO_WITNESS = "no 9.0.0 launch has pinned this repository"
+# What a self-check says when it refuses a start.
+_REFUSES_TO_START = "refuses to start"
+# The self-check line of an authority script, and the one the seeded copy writes in its place: the same comparisons
+# with no exception for a repository with no pin witness, compared with the interpreter the script runs on.
+_SELF_CHECK_CALL = "start_check.self_check(1, __file__)"
+_SEEDED_SELF_CHECK = (
+    "_sample_failed = start_check.comparisons(sys.executable)\n"
+    "if _sample_failed:\n"
+    "    print('UltraCode-Goal: gate_eval.py refuses to start: a kernel script runs only in the kernel start form, and '"
+    " + '; '.join(_sample_failed), file=sys.stderr)\n"
+    "    sys.exit(1)\n"
+)
+_SEEDED_SCRIPT = "gate_eval.py"
+
+
+def _first_launch_form_problems(fixture, scripts: Path, name: str) -> list[str]:
+    """What the script `name` in `scripts`, started with `uv run` from the top of the fixture's checkout, a repository
+    with no pin witness, does other than pass its start-time self-check: past it the script's own code runs, printing
+    its usage for `--help`, and `rearm.py`, given nothing, refuses for want of a pin witness."""
+    args = [] if name == _LEFT_OUT else ["--help"]
+    done = _start([fixture.bin / "uv", "run", scripts / name, *args], fixture.repo, fixture.env)
+    problems = []
+    if _REFUSES_TO_START in done.stderr or _START_FORM in done.stderr:
+        problems.append(f"{name}: its start-time check refused it: {done.stderr[-600:]!r}")
+    if name == _LEFT_OUT:
+        if done.returncode != 1 or _NO_WITNESS not in done.stderr:
+            problems.append(f"{name}: exit {done.returncode}, no refusal for want of a pin witness: {done.stderr[-600:]!r}")
+    elif done.returncode != 0 or not done.stdout.strip():
+        problems.append(f"{name}: exit {done.returncode}, stdout {done.stdout[:200]!r}: {done.stderr[-600:]!r}")
+    return problems
+
+
+@pytest.mark.parametrize("case", [*_KERNEL_SCRIPTS, "seeded-script-copy-whose-self-check-has-no-exception-without-a-pin-witness"])
+def test_no_pin_first_launch_form_runs(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    # No launch has run: the repository holds no pin witness and no state root exists.
+    assert not os.path.lexists(fixture.repo / ".git" / "ucg")
+    assert not os.path.lexists(fixture.state_base)
+    if not case.startswith("seeded"):
+        assert _first_launch_form_problems(fixture, _SCRIPTS, case) == []
+        return
+    scripts = _copy_of_scripts(tmp_path / "sample-skill-root")
+    script = scripts / _SEEDED_SCRIPT
+    source = script.read_text(encoding="utf-8")
+    assert source.count(_SELF_CHECK_CALL + "\n") == 1, f"{_SEEDED_SCRIPT} holds its self-check on one line no more"
+    script.write_text(source.replace(_SELF_CHECK_CALL + "\n", _SEEDED_SELF_CHECK), encoding="utf-8")
+    problems = _first_launch_form_problems(fixture, scripts, _SEEDED_SCRIPT)
+    assert any(problem.startswith(f"{_SEEDED_SCRIPT}: its start-time check refused it") for problem in problems), problems

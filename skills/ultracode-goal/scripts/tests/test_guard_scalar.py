@@ -35,10 +35,43 @@ pinned is its one argument, the armed scalar.
   for line; one case per copy, and the cases whose ids start with `seeded`
   read a copy of a hook, written to a temporary folder, whose fenced copy
   differs from the library in one line, which the check reports.
+- `test_value_sources_per_form`: where the guard takes the protected
+  branches, the implementation-artifacts folder, TEA's test-artifacts root
+  and the Epic branch prefix. Armed in the kernel form on a fixture a launch
+  pinned with `--workflow-values` holding a value other than the default for
+  each, its environment holding 8.0.0's values set to others, one case per
+  value: a commit on the recorded protected branch is denied by the
+  protected-branch rule, and that deny names the recorded Epic branch prefix;
+  a commit whose tests-ran marker lies in the recorded implementation-
+  artifacts folder is let through; a staged `test.skip(` in an
+  acceptance-test file the checklist under the recorded test-artifacts root
+  lists is denied. With the default folder recorded and the hook input's
+  working folder a subfolder of the repository, a commit whose marker lies in
+  the recorded folder is let through; with a later entry, appended through
+  the segment record's writing function, holding another protected branch, a
+  commit on that branch is denied and one on the earlier branch is not denied
+  for it. In 8.0.0's command form on a pinned fixture whose record holds
+  other values, and in the kernel form on a repository with no pin witness,
+  the guard takes all four from its environment (controls). Its case whose id
+  starts with `seeded` runs both controls on a copy of the guard that removes
+  8.0.0's values from its environment before it reads them, and each reports
+  it.
+- `test_values_the_record_lacks`: armed in the kernel form, where the segment
+  record holds none of the values, or one in another shape, the protected
+  branches and the Epic branch prefix take their defaults, a claude-mem call
+  is refused by the recall gate with a reason that names the segment record
+  and advises no environment assignment on the hook command, and a commit
+  finds no tests-ran marker; where it holds no test-artifacts root, the
+  un-skip proof's note says the same and the commit is let through. The
+  environment's values are never read. Where the current segment's record
+  holds no start path, or the current segment holds no record, the kernel
+  start form is not in force: the guard keeps 8.0.0's rules and takes all
+  four values from its environment.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
-`conftest.py`; the kernel's modules are never loaded in this process. Every
-name, key and value is invented.
+`conftest.py`; the kernel's modules are never loaded in this process: an entry
+the segment record's writing function appends is written by a process of its
+own. Every name, key and value is invented.
 
 Stdlib + pytest only.
 """
@@ -54,6 +87,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -86,11 +120,19 @@ def _without_run_values(env: dict) -> dict:
     return {name: value for name, value in env.items() if not name.startswith("ULTRACODE_") or name == "ULTRACODE_STATE_ROOT"}
 
 
-def _pin(fixture) -> tuple[str, str]:
-    """Launch on the fixture repository: the start path the launch recorded and the repository's common dir."""
-    done = fixture.run()
+def _launch(fixture, values: dict | None = None) -> dict:
+    """Launch on the fixture repository, recording `values` as its workflow values when given: what the launch
+    printed under `launch`, once its pin witness is there."""
+    done = fixture.run(args=("--workflow-values", json.dumps(values)) if values is not None else ())
     assert done.returncode == 0, done.stderr
     launch = json.loads(done.stdout)["launch"]
+    assert os.path.lexists(fixture.repo / ".git" / "ucg" / "pin.json"), "the launch wrote no pin witness"
+    return launch
+
+
+def _pin(fixture, values: dict | None = None) -> tuple[str, str]:
+    """Launch on the fixture repository: the start path the launch recorded and the repository's common dir."""
+    launch = _launch(fixture, values)
     return launch["interpreter"]["start_path"], os.path.realpath(fixture.repo / ".git")
 
 
@@ -431,3 +473,329 @@ def test_resolver_and_has_pin_parity(case, tmp_path):
     guard, stop_hook = (changed, _STOP_HOOK) if hook == _GUARD else (_GUARD, changed)
     problems = _parity_problems(guard, stop_hook, which)
     assert any(new in problem or "otherwise" in problem for problem in problems), problems
+
+
+# ---------------------------------------------------------------------------
+# Where the guard takes its values
+# ---------------------------------------------------------------------------
+
+_STORY = "61-1-sample-story"
+_FEATURE = "sample-feature"
+_ACCEPTANCE = "tests/acceptance/sample.spec.ts"
+_COMMIT = "git commit -m 'Sample change'"
+_CLAUDE_MEM_TOOL = "mcp__plugin_claude-mem_mcp-search__search"
+# How each deny the checks read starts.
+_PROTECTED_DENY = "Protected-branch guard"
+_TESTS_RAN_DENY = "Tests-ran guard"
+_UNSKIP = "Un-skip proof"
+_RECALL_DENY = "Cross-Session Recall guard"
+# What the guard says, armed in the kernel form, where the segment record holds no folder it needs.
+_HOLDS_NONE = "holds none"
+_NO_ASSIGNMENT = "Add no environment assignment to the guard's hook command"
+# The default protected branches and Epic branch prefix.
+_DEFAULT_PROTECTED = ["main", "master"]
+_DEFAULT_PREFIX = "ultracode/epic-"
+# 8.0.0's names for the four values, which the seeded copy removes from its environment before it reads them.
+_EIGHT_X_NAMES = ("ULTRACODE_PROTECTED_BRANCHES", "ULTRACODE_IMPL_ARTIFACTS", "ULTRACODE_TEST_ARTIFACTS", "ULTRACODE_EPIC_BRANCH_PREFIX")
+_DECIDE = "def _decide() -> None:\n"
+_REMOVE_EIGHT_X_VALUES = f"    for _sample_name in {_EIGHT_X_NAMES!r}:\n        os.environ.pop(_sample_name, None)\n"
+# Appends one entry, given as JSON, to a segment's record through the segment record's writing function.
+_WRITE_ENTRY = (
+    "import json, sys\n"
+    "sys.path.insert(0, sys.argv[1])\n"
+    "from lib import launch_steps\n"
+    "launch_steps.write_segment_record(sys.argv[2], sys.argv[3], [json.loads(sys.argv[4])])\n"
+)
+
+
+class _Values(NamedTuple):
+    """The four values the guard reads: one protected branch, the Epic branch prefix and the two folders."""
+
+    protected: str
+    prefix: str
+    impl: Path
+    tests_root: Path
+
+    def workflow_values(self) -> dict:
+        return {
+            "protected_branches": [self.protected],
+            "epic_branch_prefix": self.prefix,
+            "implementation_artifacts": str(self.impl),
+            "test_artifacts": str(self.tests_root),
+        }
+
+    def environment(self, env: dict) -> dict:
+        """`env` with these values where 8.0.0's hook command puts them, and no other value a run injects."""
+        return dict(
+            _without_run_values(env),
+            ULTRACODE_PROTECTED_BRANCHES=self.protected,
+            ULTRACODE_EPIC_BRANCH_PREFIX=self.prefix,
+            ULTRACODE_IMPL_ARTIFACTS=str(self.impl),
+            ULTRACODE_TEST_ARTIFACTS=str(self.tests_root),
+        )
+
+
+def _recorded_values(tmp_path: Path) -> _Values:
+    """Values other than the defaults, which a launch records."""
+    return _Values("sample-recorded-protected", "sample-recorded/epic-", tmp_path / "sample-recorded-impl", tmp_path / "sample-recorded-tests")
+
+
+def _environment_values(tmp_path: Path) -> _Values:
+    """Other values again, which the guard's environment holds where 8.0.0's hook command puts them."""
+    return _Values("sample-environment-protected", "sample-environment/epic-", tmp_path / "sample-environment-impl", tmp_path / "sample-environment-tests")
+
+
+def _judge(head: list, guard: Path, scalar: str | None, env: dict):
+    """The guard at `guard`, started with the words `head` before its path, then the armed scalar `scalar` (none in
+    8.0.0's command form), on a call whose hook input names the folder it starts in as its working folder."""
+
+    def judge(command: str, cwd: Path, tool: str = "Bash") -> subprocess.CompletedProcess:
+        event = {"hook_event_name": "PreToolUse", "tool_name": tool, "tool_input": {"command": command} if tool == "Bash" else {}, "cwd": str(cwd)}
+        argv = [str(word) for word in head] + [str(guard), *([scalar] if scalar is not None else [])]
+        return subprocess.run(argv, cwd=cwd, env=env, input=json.dumps(event), capture_output=True, text=True, timeout=_TIMEOUT)
+
+    return judge
+
+
+def _ready_commit(repo: Path, branch: str, impl: Path, tests_root: Path | None = None) -> None:
+    """The checkout `repo` on `branch` with a change staged, and the story current in the folder `impl`, its tests-ran
+    marker carrying the baseline the story recorded; with `tests_root`, an acceptance-test file staged that still
+    holds `test.skip(`, which the story's acceptance checklist under `tests_root` lists."""
+    ucg_git = _git_helper()
+    ucg_git.git(repo, "checkout", "-q", "-B", branch)
+    (repo / "sample-change.txt").write_text(f"A sample change on {branch}\n", encoding="utf-8")
+    ucg_git.git(repo, "add", "--", "sample-change.txt")
+    base = ucg_git.git(repo, "rev-parse", "HEAD").strip()
+    impl.mkdir(parents=True, exist_ok=True)
+    (impl / ".current-story").write_text(f"{_STORY}\n", encoding="utf-8")
+    (impl / f".tests-ran-{_STORY}").write_text(f"baseline={base}\n", encoding="utf-8")
+    (impl / f".baseline-{_STORY}").write_text(f"{base}\n", encoding="utf-8")
+    if tests_root is None:
+        return
+    acceptance = repo / _ACCEPTANCE
+    acceptance.parent.mkdir(parents=True, exist_ok=True)
+    acceptance.write_text('test.skip("signs the sample user in", () => {});\n', encoding="utf-8")
+    ucg_git.git(repo, "add", "--", _ACCEPTANCE)
+    tests_root.mkdir(parents=True, exist_ok=True)
+    checklist = f"# Acceptance checklist for {_STORY}\n\n- criterion 1 -> `{_ACCEPTANCE}` (red-phase, must be green)\n"
+    (tests_root / f"atdd-checklist-{_STORY}.md").write_text(checklist, encoding="utf-8")
+
+
+def _decision(done: subprocess.CompletedProcess) -> tuple[str | None, str]:
+    try:
+        output = json.loads(done.stdout)["hookSpecificOutput"]
+        return output["permissionDecision"], output["permissionDecisionReason"]
+    except (ValueError, KeyError, TypeError):
+        return None, ""
+
+
+def _said(done: subprocess.CompletedProcess) -> str:
+    return f"exit {done.returncode}: {done.stdout[:500]!r} {done.stderr[-400:]!r}"
+
+
+def _protected_deny(done: subprocess.CompletedProcess) -> str | None:
+    """The reason of a deny by the protected-branch rule, or None."""
+    decision, reason = _decision(done)
+    return reason if done.returncode == 2 and decision == "deny" and reason.startswith(_PROTECTED_DENY) else None
+
+
+_VALUES = ("protected-branches", "epic-branch-prefix", "implementation-artifacts", "test-artifacts-root")
+
+
+def _value_problems(value: str, judge, repo: Path, values: _Values, cwd: Path | None = None) -> list[str]:
+    """What the guard `judge` does on a commit in the checkout `repo` (the hook input naming `cwd`, else the top of
+    the checkout, as its working folder) other than take the value `value` from `values`."""
+    where = repo if cwd is None else cwd
+    if value in ("protected-branches", "epic-branch-prefix"):
+        _ready_commit(repo, values.protected, values.impl)
+        done = judge(_COMMIT, where)
+        reason = _protected_deny(done)
+        if reason is None:
+            return [f"{value}: a commit on {values.protected} is not denied by the protected-branch rule: {_said(done)}"]
+        if value == "epic-branch-prefix" and f"('{values.prefix}<id>')" not in reason:
+            return [f"{value}: the deny names no Epic branch {values.prefix}<id>: {reason!r}"]
+        return []
+    if value == "implementation-artifacts":
+        _ready_commit(repo, _FEATURE, values.impl)
+        done = judge(_COMMIT, where)
+        if done.returncode != 0 or done.stdout.strip():
+            return [f"{value}: a commit whose tests-ran marker lies in {values.impl} is not let through: {_said(done)}"]
+        return []
+    _ready_commit(repo, _FEATURE, values.impl, values.tests_root)
+    done = judge(_COMMIT, where)
+    decision, reason = _decision(done)
+    if done.returncode != 2 or decision != "deny" or not reason.startswith(_UNSKIP):
+        return [f"{value}: a staged skip the checklist under {values.tests_root} lists is not denied: {_said(done)}"]
+    return []
+
+
+def _write_entry(fixture, common: str, segment: str, entry: dict) -> None:
+    """Append `entry` to the record of the segment `segment` through the segment record's writing function, in a
+    process of its own."""
+    done = subprocess.run(
+        [sys.executable, "-c", _WRITE_ENTRY, str(_SCRIPTS), common, segment, json.dumps(entry)],
+        cwd=fixture.home,
+        env=fixture.env,
+        capture_output=True,
+        text=True,
+        timeout=_TIMEOUT,
+    )
+    assert done.returncode == 0, done.stderr
+
+
+_KERNEL_FORM_CASES = {f"kernel-form-{value}-from-the-segment-record": value for value in _VALUES}
+_SUBFOLDER = "kernel-form-default-folder-recorded-from-a-subfolder-after-a-cd"
+_LATER_ENTRY = "kernel-form-later-entry-holding-another-protected-branch"
+_EIGHT_X_FORM = "eight-x-form-on-a-pinned-repository-whose-record-holds-other-values"
+_NO_WITNESS = "a-repository-with-no-pin-witness"
+_SEEDED_REMOVER = "seeded-guard-copy-that-removes-the-eight-x-values-from-its-environment"
+
+
+def _control_problems(case: str, fixture, tmp_path: Path, guard: Path) -> list[str]:
+    """What the guard at `guard` does, in the control `case`, other than take all four values from its environment:
+    started in 8.0.0's command form on the fixture a launch pinned with other values, or in the kernel form on the
+    fixture with no pin witness."""
+    environment = _environment_values(tmp_path)
+    env = environment.environment(fixture.env)
+    if case == _EIGHT_X_FORM:
+        _launch(fixture, _recorded_values(tmp_path).workflow_values())
+        judge = _judge([sys.executable], guard, None, env)
+    else:
+        assert not os.path.lexists(fixture.repo / ".git" / "ucg") and not os.path.lexists(fixture.state_base), "a pin witness"
+        judge = _judge([fixture.interpreter, *_KERNEL_FLAGS], guard, os.path.realpath(fixture.repo / ".git"), env)
+    return [problem for value in _VALUES for problem in _value_problems(value, judge, fixture.repo, environment)]
+
+
+@pytest.mark.parametrize("case", [*_KERNEL_FORM_CASES, _SUBFOLDER, _LATER_ENTRY, _EIGHT_X_FORM, _NO_WITNESS, _SEEDED_REMOVER])
+def test_value_sources_per_form(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    recorded = _recorded_values(tmp_path)
+    env = _environment_values(tmp_path).environment(fixture.env)
+    if case in _KERNEL_FORM_CASES:
+        start, common = _pin(fixture, recorded.workflow_values())
+        judge = _judge([start, *_KERNEL_FLAGS], _GUARD, common, env)
+        assert _value_problems(_KERNEL_FORM_CASES[case], judge, fixture.repo, recorded) == []
+        return
+    if case == _SUBFOLDER:
+        output = fixture.repo / "_bmad-output"
+        default = _Values("main", _DEFAULT_PREFIX, output / "implementation-artifacts", output / "test-artifacts")
+        start, common = _pin(fixture, {**default.workflow_values(), "protected_branches": _DEFAULT_PROTECTED})
+        subfolder = fixture.repo / "sample-subfolder"
+        subfolder.mkdir()
+        judge = _judge([start, *_KERNEL_FLAGS], _GUARD, common, env)
+        assert _value_problems("implementation-artifacts", judge, fixture.repo, default, cwd=subfolder) == []
+        return
+    if case == _LATER_ENTRY:
+        launch = _launch(fixture, recorded.workflow_values())
+        start, common = launch["interpreter"]["start_path"], os.path.realpath(fixture.repo / ".git")
+        later = recorded._replace(protected="sample-later-protected")
+        _write_entry(fixture, common, launch["segment"], {"entry": "workflow-values", "workflow_values": {"protected_branches": [later.protected]}})
+        judge = _judge([start, *_KERNEL_FLAGS], _GUARD, common, env)
+        assert _value_problems("protected-branches", judge, fixture.repo, later) == []
+        # The earlier entry's branch is protected no more: a commit on it is not denied by that rule.
+        _ready_commit(fixture.repo, recorded.protected, recorded.impl)
+        done = judge(_COMMIT, fixture.repo)
+        assert _protected_deny(done) is None, _said(done)
+        return
+    if not case.startswith("seeded"):
+        assert _control_problems(case, fixture, tmp_path, _GUARD) == []
+        return
+    source = _GUARD.read_text(encoding="utf-8")
+    assert source.count(_DECIDE) == 1, "the guard no longer decides in one _decide"
+    seeded = tmp_path / "sample-seeded-guard" / _GUARD.name
+    seeded.parent.mkdir()
+    seeded.write_text(source.replace(_DECIDE, _DECIDE + _REMOVE_EIGHT_X_VALUES), encoding="utf-8")
+    # The control with no pin witness first, then the one a launch pins.
+    without_witness = _control_problems(_NO_WITNESS, fixture, tmp_path, seeded)
+    eight_x_form = _control_problems(_EIGHT_X_FORM, fixture, tmp_path, seeded)
+    assert without_witness and eight_x_form, (without_witness, eight_x_form)
+
+
+def _current_record(fixture) -> Path:
+    """The current segment's record of the pinned fixture repository."""
+    segments = _state_root(fixture) / "segments"
+    return segments / max(name for name in os.listdir(segments) if _SEGMENT_FOLDER.fullmatch(name)) / "segment.jsonl"
+
+
+def _names_the_record(text: str, record: Path) -> bool:
+    return str(record) in text and _HOLDS_NONE in text and _NO_ASSIGNMENT in text
+
+
+_NO_START_PATH = "a-record-with-no-start-path"
+_NO_RECORD = "a-current-segment-with-no-record"
+
+
+@pytest.mark.parametrize("case", ["a-launch-with-no-workflow-values", "a-record-with-no-test-artifacts-root", "values-of-another-shape", _NO_START_PATH, _NO_RECORD])
+def test_values_the_record_lacks(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    recorded, environment = _recorded_values(tmp_path), _environment_values(tmp_path)
+    env = environment.environment(fixture.env)
+    repo = fixture.repo
+    if case in (_NO_START_PATH, _NO_RECORD):
+        start, common = _pin(fixture, recorded.workflow_values())
+        record = _current_record(fixture)
+        entries = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines() if line.strip()]
+        assert any("start_path" in entry for entry in entries) and any("workflow_values" in entry for entry in entries)
+        if case == _NO_START_PATH:
+            # The record keeps the values the launch recorded, and holds no start path.
+            kept = [{key: value for key, value in entry.items() if key != "start_path"} for entry in entries]
+            record.write_text("".join(json.dumps(entry) + "\n" for entry in kept), encoding="utf-8")
+        else:
+            # A later segment, the current one, whose folder holds no record.
+            (record.parent.parent / "seg-99991231T235959Z").mkdir()
+        judge = _judge([start, *_KERNEL_FLAGS], _GUARD, common, env)
+        assert [problem for value in _VALUES for problem in _value_problems(value, judge, repo, environment)] == []
+        return
+    if case == "a-launch-with-no-workflow-values":
+        start, common = _pin(fixture)
+        judge = _judge([start, *_KERNEL_FLAGS], _GUARD, common, env)
+        # The protected branches and the prefix take their defaults, never the environment's.
+        _ready_commit(repo, "main", environment.impl)
+        done = judge(_COMMIT, repo)
+        reason = _protected_deny(done)
+        assert reason is not None and f"('{_DEFAULT_PREFIX}<id>')" in reason, _said(done)
+        _ready_commit(repo, environment.protected, environment.impl)
+        done = judge(_COMMIT, repo)
+        # No folder holds the story's marker: the environment's, which does, is not read.
+        assert _decision(done)[1].startswith(_TESTS_RAN_DENY), _said(done)
+        done = judge("", repo, tool=_CLAUDE_MEM_TOOL)
+        decision, reason = _decision(done)
+        assert done.returncode == 2 and decision == "deny" and reason.startswith(_RECALL_DENY), _said(done)
+        assert _names_the_record(reason, _current_record(fixture)), reason
+        return
+    if case == "a-record-with-no-test-artifacts-root":
+        start, common = _pin(fixture, {"implementation_artifacts": str(recorded.impl)})
+        judge = _judge([start, *_KERNEL_FLAGS], _GUARD, common, env)
+        # The environment's test-artifacts root holds a checklist that lists a staged skip: it is not read.
+        _ready_commit(repo, _FEATURE, recorded.impl, environment.tests_root)
+        done = judge(_COMMIT, repo)
+        assert done.returncode == 0 and not done.stdout.strip(), _said(done)
+        assert _UNSKIP in done.stderr and _names_the_record(" ".join(done.stderr.split()), _current_record(fixture)), done.stderr
+        return
+    # Values of another shape read as none: a protected branch that is no list, a prefix that is no text, a folder
+    # that is no text and one that is no absolute path.
+    launch = _launch(fixture, {"protected_branches": recorded.protected, "epic_branch_prefix": 5, "implementation_artifacts": 5, "test_artifacts": 5})
+    start, common, segment = launch["interpreter"]["start_path"], os.path.realpath(repo / ".git"), launch["segment"]
+    judge = _judge([start, *_KERNEL_FLAGS], _GUARD, common, env)
+    _write_entry(fixture, common, segment, {"entry": "sample-entry", "workflow_values": "sample-no-object"})
+    read = judge("", repo, tool="Read")
+    assert read.returncode == 0 and not read.stdout.strip(), _said(read)
+    _ready_commit(repo, "main", recorded.impl)
+    done = judge(_COMMIT, repo)
+    reason = _protected_deny(done)
+    assert reason is not None and f"('{_DEFAULT_PREFIX}<id>')" in reason, _said(done)
+    _ready_commit(repo, recorded.protected, recorded.impl)
+    assert _protected_deny(judge(_COMMIT, repo)) is None
+    relative = Path("sample-relative") / "implementation-artifacts"
+    _write_entry(fixture, common, segment, {"entry": "workflow-values", "workflow_values": {"implementation_artifacts": str(relative)}})
+    _ready_commit(repo, _FEATURE, repo / relative)
+    done = judge(_COMMIT, repo)
+    assert _decision(done)[1].startswith(_TESTS_RAN_DENY), _said(done)
+    # In a list, an entry that is no text or holds only blanks names no branch, and the rest are read stripped.
+    _write_entry(fixture, common, segment, {"entry": "workflow-values", "workflow_values": {"protected_branches": [5, " ", f" {recorded.protected} "]}})
+    _ready_commit(repo, recorded.protected, recorded.impl)
+    assert _protected_deny(judge(_COMMIT, repo)) is not None
+    # A list that names no branch takes the default.
+    _write_entry(fixture, common, segment, {"entry": "workflow-values", "workflow_values": {"protected_branches": [" "]}})
+    _ready_commit(repo, "main", recorded.impl)
+    assert _protected_deny(judge(_COMMIT, repo)) is not None
