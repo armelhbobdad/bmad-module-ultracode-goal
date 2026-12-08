@@ -39,10 +39,15 @@ scripts hold the stop.
 
 - This skill ships no `scripts/` or `customize.toml` of its own: the renderer
   (`status_render.py`), `customize.toml`, and `references/` all live in the **parent
-  `ultracode-goal` module**. `{ucg-root}` names that module directory:
-  `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
-  `{project-root}/skills/ultracode-goal` in a source checkout of the module itself.
-  Resolve it once (first of those two that exists) and qualify every script path with
+  `ultracode-goal` module**. `{ucg-root}` names that module directory.
+  Where UCG's guard hook command in `{project-root}/.claude/settings.local.json` (the
+  `command` that names `guard_pretooluse.py`) is in the kernel start form (a start path,
+  then `-I -S -B`), `{ucg-root}` is the folder whose `scripts/hooks/guard_pretooluse.py`
+  that command names, its single quotes removed as a shell splits words: the armed guard
+  lets a kernel call run from that copy alone, and an installed project holds two.
+  Elsewhere it is `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
+  `{project-root}/skills/ultracode-goal` in a source checkout of the module itself, the
+  first of those two that exists. Resolve it once and qualify every script path with
   it, so `{ucg-root}/scripts/…` and `{ucg-root}/customize.toml` resolve from any cwd.
   It is deliberately **not** `{skill-root}`: this is a top-level skill, so `{skill-root}`
   would resolve to this skill's own directory, which holds none of those files.
@@ -69,8 +74,12 @@ scripts hold the stop.
   the first-launch form, `uv run {ucg-root}/scripts/<name>.py`. Where a script refuses the
   first-launch form because a launch pinned the repository, take the start path from the
   command its refusal prints and use the kernel start form; UCG's hooks are then not
-  armed, and `uv run --no-config {ucg-root}/scripts/rearm.py`, typed by the operator in a
-  terminal outside the session, puts them back.
+  armed, and the `rearm.py` of the copy the pinned hook commands name, typed by the
+  operator in a terminal outside the session, puts them back:
+  `uv run --no-config {project-root}/.claude/skills/ultracode-goal/scripts/rearm.py` in
+  an installed project, whose launch arms the hooks from that copy (the `_bmad/ucg/`
+  copy's `rearm.py` refuses and names that command), or
+  `uv run --no-config {ucg-root}/scripts/rearm.py` in a source checkout.
 
 ## On Activation
 

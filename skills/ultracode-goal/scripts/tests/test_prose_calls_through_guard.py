@@ -23,6 +23,15 @@ input it takes, never stdin.
   is refused. Its seeded cases put back one stdin-fed call each (the health
   check's fingerprint call through a redirection, `ucg-formalize`'s scan
   through `-`), and the check reports it.
+- The same, in an installed project's layout: both copies of the skill, under
+  `.claude/skills/` and `_bmad/ucg/`, the launch run from the first, which
+  arms the hooks. `{skill-root}` is that copy, and `{ucg-root}` is the folder
+  whose `scripts/hooks/guard_pretooluse.py` the armed guard command names, as
+  each helper skill's Conventions read it: every call is let through. Its
+  seeded case takes `{ucg-root}` as the `_bmad/ucg/` copy, the helper skills'
+  order where no hook is armed, and the check reports every helper call.
+  Each helper skill states that rule and names the `.claude/skills/` copy's
+  `rearm.py` as the way back in an installed project.
 - `test_stdin_free_call_lines`: the calls the health check, `ucg-formalize`,
   preflight's id layer and the headless blocked emits prescribe name a file
   written first, as written here.
@@ -38,8 +47,10 @@ Stdlib + pytest only.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shlex
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -149,8 +160,10 @@ def _filled(call: str, values: dict[str, str]) -> str:
 
     def brace(match: re.Match) -> str:
         inner = match.group(1)
-        if inner in ("skill-root", "ucg-root"):
-            return str(_SKILL_ROOT)
+        if inner == "skill-root":
+            return values["skill_root"]
+        if inner == "ucg-root":
+            return values["ucg_root"]
         if inner == "project-root":
             return values["project"]
         if inner == "workflow.implementation_artifacts":
@@ -183,16 +196,52 @@ def _guard_command(repo: Path) -> str:
     return command
 
 
-def _guard_problems(fixture, texts: dict[str, str]) -> list[str]:
-    """Each kernel call of `texts` the armed guard does not let through, filled and started on the fixture."""
+def _armed_root(guard: str) -> str:
+    """The skill root the armed guard command names: the folder whose `scripts/hooks/guard_pretooluse.py` it names,
+    its words split as a shell splits them, as each helper skill's Conventions read `{ucg-root}`."""
+    tail = "/scripts/hooks/" + _GUARD
+    [named] = [word for word in shlex.split(guard) if word.endswith(tail)]
+    return named[: -len(tail)]
+
+
+# The two copies of the skill an install lays out, each a skill root below the checkout.
+_INSTALLED = (".claude/skills/ultracode-goal", "_bmad/ucg/ultracode-goal")
+
+
+def _installed_copies(repo: Path) -> tuple[Path, Path]:
+    """Both copies of the skill an install lays out in the checkout, its tests and caches left out."""
+    copies = tuple(repo / place for place in _INSTALLED)
+    for copy in copies:
+        shutil.copytree(_SKILL_ROOT, copy, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    return copies
+
+
+def _guard_problems(fixture, texts: dict[str, str], layout: str = "source-checkout") -> list[str]:
+    """Each kernel call of `texts` the armed guard does not let through, filled and started on the fixture. In the
+    `installed` layout both copies of the skill stand in the checkout and the launch runs from the `.claude/skills/`
+    one; `{ucg-root}` is read from the armed guard command, or, for `installed-bmad-copy`, taken as the `_bmad/ucg/`
+    copy."""
     repo = fixture.repo
     impl = repo / "_bmad-output" / "implementation-artifacts"
     values = {"implementation_artifacts": str(impl), "test_artifacts": str(repo / "_bmad-output" / "test-artifacts")}
-    done = fixture.run(args=("--workflow-values", json.dumps(values)))
+    run = {"args": ("--workflow-values", json.dumps(values))}
+    skill_root = ucg_root = str(_SKILL_ROOT)
+    if layout != "source-checkout":
+        armed, other = _installed_copies(repo)
+        run.update(script=armed / "scripts" / "preflight_check.py", env=dict(fixture.env, PYTHONDONTWRITEBYTECODE="1"))
+        skill_root = str(armed)
+    done = fixture.run(**run)
     assert done.returncode == 0, done.stderr
     start = json.loads(done.stdout)["launch"]["interpreter"]["start_path"]
     guard = _guard_command(repo)
+    if layout == "installed":
+        ucg_root = _armed_root(guard)
+        assert os.path.realpath(ucg_root) == os.path.realpath(skill_root), (ucg_root, skill_root)
+    elif layout == "installed-bmad-copy":
+        ucg_root = str(other)
     filling = {
+        "skill_root": skill_root,
+        "ucg_root": ucg_root,
         "start": shlex.quote(start),
         "project": str(repo),
         "impl": str(impl),
@@ -240,9 +289,35 @@ _SEEDS = {
 }
 
 
-@pytest.mark.parametrize("case", ["stage-prose-and-helper-skills", *_SEEDS])
+# The words each helper skill's Conventions take `{ucg-root}` by, and name the way back in an installed project by.
+_ROOT_RULE = "`{ucg-root}` is the folder whose `scripts/hooks/guard_pretooluse.py` that command names"
+_WAY_BACK = "`uv run --no-config {project-root}/.claude/skills/ultracode-goal/scripts/rearm.py` in an installed project"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "stage-prose-and-helper-skills",
+        "stage-prose-and-helper-skills-in-an-installed-project",
+        "seeded-helper-skills-on-the-bmad-copy-in-an-installed-project",
+        *_SEEDS,
+    ],
+)
 def test_prose_kernel_calls_pass_the_armed_guard(case, launch_repository, tmp_path):
     texts = _texts()
+    if case.endswith("in-an-installed-project"):
+        helpers = {name: text for name, text in texts.items() if name.split("/")[1] in _HELPER_SKILLS}
+        assert len(helpers) == len(_HELPER_SKILLS)
+        for name, text in helpers.items():
+            words = " ".join(text.split())
+            assert _ROOT_RULE in words and _WAY_BACK in words, name
+        if case.startswith("seeded-"):
+            problems = _guard_problems(launch_repository, helpers, "installed-bmad-copy")
+            refused = {name for name in helpers if any(problem.startswith(f"{name}:") and "G-kernel-form-02" in problem for problem in problems)}
+            assert refused == set(helpers), problems
+            return
+        assert _guard_problems(launch_repository, texts, "installed") == []
+        return
     if case in _SEEDS:
         name, old, new, script = _SEEDS[case]
         assert texts[name].count(old) == 1, old

@@ -2930,8 +2930,10 @@ _HOOK_REJECTION_SENTENCES = {
         # hook's rejection of the evidence commit.
         ("Where every tool call is refused, UCG's hook entries in the local settin", "edfe701bff11"),
         # Reviewed: a kernel script's refusal on a pinned repository, as in
-        # SKILL.md; nothing of a hook's rejection of the evidence commit.
-        ("Where a script refuses the first-launch form because a launch pinned the", "e70cd009ee38"),
+        # SKILL.md, and the way back through the rearm.py of the skill copy the
+        # pinned hook commands name; nothing of a hook's rejection of the
+        # evidence commit.
+        ("Where a script refuses the first-launch form because a launch pinned the", "918ea31493f0"),
     ),
     # Reviewed: the table's stories row runs into the sentence before the table,
     # and the hunk paragraph's evidence commit into the sentence before its
@@ -2946,8 +2948,10 @@ _HOOK_REJECTION_SENTENCES = {
         # hook's rejection of the evidence commit.
         ("Where every tool call is refused, UCG's hook entries in the local settin", "edfe701bff11"),
         # Reviewed: a kernel script's refusal on a pinned repository, as in
-        # SKILL.md; nothing of a hook's rejection of the evidence commit.
-        ("Where a script refuses the first-launch form because a launch pinned the", "a62f859af87a"),
+        # SKILL.md, and the way back through the rearm.py of the skill copy the
+        # pinned hook commands name; nothing of a hook's rejection of the
+        # evidence commit.
+        ("Where a script refuses the first-launch form because a launch pinned the", "66c77e1b81dd"),
     ),
     "backfill fragment": (
         ("A repo commit hook that rejects the advance route's evidence commit is a", "a26bde51243e"),
