@@ -2977,6 +2977,70 @@ def test_a_second_invocation_keeps_the_first_trail(case, tmp_path):
 
 
 @pytest.mark.parametrize(
+    "fails",
+    ["the-write-of-the-new-trail", "the-rename-onto-the-trail", "seeded-a-write-after-the-earlier-trail-moved"],
+)
+def test_a_write_that_fails_keeps_the_earlier_trail(fails, tmp_path, monkeypatch, capsys):
+    """Past argument checking and rendering, a write that fails leaves the
+    run folder as it was: the earlier `gate-trail.md` where it was, no
+    `gate-trail-1.md`, no temporary file; the script prints one line on stderr,
+    no traceback, nothing on stdout, and exits 1. The write fails as a full
+    disk fails it, every file opened for writing in the run folder refused, or
+    at the rename that puts the new trail in place. `main` runs in this
+    process, `render` answering a sample trail. Its seeded case, the earlier
+    trail moved aside before the new one is written, as the script once did,
+    is reported."""
+    import builtins
+    import errno
+    import io
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    earlier = b"# Gate trail: an earlier sample\n"
+    (run_dir / "gate-trail.md").write_bytes(earlier)
+    monkeypatch.setattr(gate_trail, "render", lambda *args, **kwargs: "# Gate trail: a later sample\n")
+    if fails == "the-rename-onto-the-trail":
+
+        def replace(source, target):
+            raise OSError(errno.EXDEV, "the sample rename is refused")
+
+        monkeypatch.setattr(gate_trail.os, "replace", replace)
+    else:
+        real = io.open
+
+        def refusing(file, mode="r", *args, **kwargs):
+            if isinstance(file, (str, Path)) and Path(file).parent == run_dir and any(flag in mode for flag in "wax+"):
+                raise OSError(errno.ENOSPC, "No space left on device (sample)")
+            return real(file, mode, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "open", refusing)
+        monkeypatch.setattr(io, "open", refusing)
+        if fails.startswith("seeded-"):
+            monkeypatch.setattr(
+                gate_trail,
+                "_write_trail",
+                lambda out, text: (gate_trail._keep_earlier_trail(out), out.write_text(text, encoding="utf-8")),
+            )
+
+    code = gate_trail.main(
+        ["--run-dir", str(run_dir), "--profile", "light", "--epic", "61", "--story", "61-1-sample-story", "--repo", str(tmp_path)]
+    )
+    said = capsys.readouterr()
+    found = {path.name: path.read_bytes() for path in run_dir.iterdir()}
+    problems = []
+    if found != {"gate-trail.md": earlier}:
+        problems.append(f"the run folder holds {sorted(found)}, not the earlier trail alone")
+    if code != 1 or said.out or "Traceback" in said.err or len(said.err.strip().splitlines()) != 1:
+        problems.append(f"exit {code}, stdout {said.out!r}, stderr {said.err!r}")
+    elif "could not write the gate trail" not in said.err:
+        problems.append(f"stderr does not say the trail could not be written: {said.err!r}")
+    if fails.startswith("seeded-"):
+        assert problems, fails
+    else:
+        assert problems == []
+
+
+@pytest.mark.parametrize(
     "case",
     [
         "a-header-with-a-suffix",

@@ -115,12 +115,14 @@ lane `--run-dir` and `--profile` already occupy, and costs a re-issued command
 rather than a run.
 
 A run folder can already hold the trail an earlier invocation wrote. Once the
-new trail is built, and before it writes `gate-trail.md`, the script moves the
-one there to `gate-trail-<n>.md` in the same folder, `<n>` one past the highest
-number such a file there carries, from 1, so no invocation's trail is written
-over; it prints only the path it wrote. An invocation refused before that
-moves nothing and writes nothing, and one that cannot move the earlier trail
-stops with the error before it writes.
+new trail is built and written to a temporary file in the run folder, and
+before that file is renamed to `gate-trail.md`, the script moves the one there
+to `gate-trail-<n>.md` in the same folder, `<n>` one past the highest number
+such a file there carries, from 1, so no invocation's trail is written over;
+it prints only the path it wrote. An invocation refused before that moves
+nothing and writes nothing. One that cannot write the new trail, move the
+earlier one or rename the new one into place leaves the earlier trail where it
+was, removes its temporary file, prints one line on stderr and exits 1.
 
 Gate-artifact resolution is imported from `gate_eval.py` rather than
 re-implemented, so the trail always describes the same file that decided.
@@ -1430,12 +1432,38 @@ def main(argv: list[str] | None = None) -> int:
         repo=Path(args.repo),
     )
 
-    run_dir.mkdir(parents=True, exist_ok=True)
     out = run_dir / OUTPUT_NAME
-    _keep_earlier_trail(out)
-    out.write_text(text, encoding="utf-8")
+    try:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        _write_trail(out, text)
+    except OSError as error:
+        print(
+            f"gate_trail.py could not write the gate trail at {out} ({error}); an earlier trail there is where it "
+            "was. Free the run folder (its space, its permissions) and run gate_trail.py again.",
+            file=sys.stderr,
+        )
+        return 1
     print(str(out))
     return 0
+
+
+def _write_trail(out: Path, text: str) -> None:
+    """Write the trail `text` at `out`: first to a temporary file beside it, then the earlier trail moved aside, then
+    the temporary file renamed onto `out`. A write that fails leaves the earlier trail where it was, and a rename
+    that fails puts it back; either raises the OSError, and the temporary file is gone."""
+    temporary = out.with_name(f".{out.name}.{os.getpid()}.tmp")
+    kept = None
+    try:
+        with open(temporary, "x", encoding="utf-8") as handle:
+            handle.write(text)
+        kept = _keep_earlier_trail(out)
+        os.replace(temporary, out)
+    except OSError:
+        if kept is not None and not out.exists():
+            kept.rename(out)
+        if temporary.exists():
+            temporary.unlink()
+        raise
 
 
 def _keep_earlier_trail(out: Path) -> Path | None:

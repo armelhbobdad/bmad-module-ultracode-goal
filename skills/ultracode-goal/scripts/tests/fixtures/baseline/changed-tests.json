@@ -720,6 +720,14 @@
       ],
       "outside": "85545e147249c9bdc4de1e5dd2061f0a204bace144b4cbd19996f814d2cedf27",
       "words": "the helper that runs the script's source from a fake path puts the real scripts folder first on sys.path before it runs, so the script's lib imports resolve when the shallow-script test runs alone in its process"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_trail.py",
+      "done": [
+        "extended"
+      ],
+      "outside": "3202aabab6ed209b475308ac7d71ea7a0fe21f0b27cff7ce63b181646bf2480b",
+      "words": "a test function for a trail write that fails past rendering: the earlier trail stays where it was, no kept copy and no temporary file are left, and the script prints one line and exits 1"
     }
   ]
 }
