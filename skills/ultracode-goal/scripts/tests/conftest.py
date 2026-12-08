@@ -14,6 +14,15 @@ compare. This file loads nothing of the kernel's own modules: the comparison
 runs the same on any tree. `account_home_guard` hands the same comparison to a test,
 which runs it on a stand-in home folder.
 
+A second session fixture keeps the suite out of the folder of UCG's copies in
+the git common dir of the checkout the suite runs from, `<common dir>/ucg/`,
+where a launch writes pin copy 1 and the pin history. It reads that common
+dir from the `.git` above this file as git lays it out, with no git run (a
+`.git` folder, or a `.git` file naming the git dir whose `commondir` file
+names the common dir), snapshots the folder when the session starts and
+compares it when the session ends, the same way. Outside a checkout there is
+nothing to compare. `checkout_guard` hands that comparison to a test.
+
 The shared launch fixture, `launch_repository`, is what a test that needs the
 segment launch asks for by name. It builds a repository whose preflight report
 holds no blocker but `git_branch` and `git_clean`: UCG's story skills and the
@@ -95,7 +104,11 @@ def _entry(path: Path, info: os.stat_result) -> str:
 
 def snapshot(home: Path) -> dict[str, str]:
     """Every entry under the owned folder of `home`, by its path below it ("." for the folder)."""
-    folder = owned_folder(home)
+    return snapshot_folder(owned_folder(home))
+
+
+def snapshot_folder(folder: Path) -> dict[str, str]:
+    """Every entry under `folder`, by its path below it ("." for the folder); empty where it does not exist."""
     try:
         info = os.lstat(folder)
     except FileNotFoundError:
@@ -129,6 +142,75 @@ def report(home: Path, before: dict[str, str]) -> str | None:
         f"the test run changed {names}, under {folder}, the folder the record resolver owns "
         "under the account home; another session on this machine may have written it. "
         "A test that resolves a record path moves the state root's base with ULTRACODE_STATE_ROOT."
+    )
+
+
+def checkout_common_dir(start: Path) -> Path | None:
+    """The git common dir of the checkout that holds `start`, read from the first `.git` at or above it as git lays
+    it out, with no git run: a `.git` folder, or a `.git` file whose `gitdir:` line names the git dir; a `commondir`
+    file in the git dir names the common dir, relative to it, else the git dir is the common dir. None where no
+    `.git` lies at or above `start`, or where it cannot be read."""
+    for folder in (start, *start.parents):
+        dot_git = folder / ".git"
+        try:
+            if dot_git.is_dir():
+                git_dir = dot_git
+            elif dot_git.is_file():
+                line = dot_git.read_text(encoding="utf-8").strip()
+                if not line.startswith("gitdir:"):
+                    return None
+                git_dir = folder / line[len("gitdir:"):].strip()
+            else:
+                continue
+            commondir = git_dir / "commondir"
+            if commondir.is_file():
+                return (git_dir / commondir.read_text(encoding="utf-8").strip()).resolve()
+            return git_dir.resolve()
+        except (OSError, UnicodeDecodeError):
+            return None
+    return None
+
+
+def checkout_folder(common_dir: Path) -> Path:
+    """The folder of UCG's copies in the git common dir `common_dir`."""
+    return Path(common_dir) / "ucg"
+
+
+def checkout_report(common_dir: Path, before: dict[str, str]) -> str | None:
+    """None when the folder of UCG's copies in `common_dir` is as `before` holds it, else the failure's words."""
+    folder = checkout_folder(common_dir)
+    paths = changed(before, snapshot_folder(folder))
+    if not paths:
+        return None
+    names = ", ".join(str(folder if path == "." else folder / path) for path in paths)
+    return (
+        f"the test run changed {names}, under {folder}, the folder of UCG's copies in the git common dir of the "
+        "checkout the suite runs from; another session on this machine may have written it. A test that launches "
+        "a segment does so in a repository of its own."
+    )
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _checkout_common_dir_untouched():
+    common_dir = checkout_common_dir(Path(__file__).resolve().parent)
+    if common_dir is None:
+        yield
+        return
+    before = snapshot_folder(checkout_folder(common_dir))
+    yield
+    message = checkout_report(common_dir, before)
+    if message is not None:
+        pytest.fail(message, pytrace=False)
+
+
+@pytest.fixture
+def checkout_guard():
+    """The comparison the checkout's session fixture runs, for a test to run on a repository of its own."""
+    return types.SimpleNamespace(
+        common_dir=checkout_common_dir,
+        folder=checkout_folder,
+        snapshot=snapshot_folder,
+        report=checkout_report,
     )
 
 

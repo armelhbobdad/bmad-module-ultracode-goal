@@ -19,10 +19,13 @@ never creates a folder. The layout refusal is also
 shown to fail on copies of the resolver with one rule changed, each written
 and loaded in a temporary folder.
 
-Two tests here check that something stays as it is, and so run on a tree that
-does not hold the resolver: the account-home guard of conftest.py (its
+Three tests here check that something stays as it is, and so run on a tree
+that does not hold the resolver: the account-home guard of conftest.py (its
 comparison on a stand-in home, and a child pytest session running conftest.py
-itself with the account record's home a stand-in folder), and the
+itself with the account record's home a stand-in folder), its guard of the
+folder of UCG's copies in the git common dir of the checkout the suite runs
+from (the common dir it reads for each layout, and a child session in a
+repository of its own), and the
 source scan that finds a record path built outside the resolver, whose
 patterns stand in this file; a name in a path stands for every value the file
 binds it to. The scan leaves out the resolver's own file and, in each hook,
@@ -732,6 +735,89 @@ def test_session_guard_fails_a_run_that_writes_under_the_account_home(case, tmp_
         assert str(written) in output and "another session on this machine may have written it" in output, output
     else:
         # No record: no account home to compare, so the run passes whatever it writes.
+        result.assert_outcomes(passed=1)
+        assert result.ret == 0, output
+
+
+# ---------------------------------------------------------------------------
+# The checkout's guard of conftest.py
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        "linked-worktree",
+        "worktree-with-an-absolute-commondir",
+        "worktree-with-a-relative-gitdir",
+        "repository-reached-through-a-symlink",
+        "from-a-subfolder-of-the-worktree",
+    ],
+)
+def test_checkout_guard_reads_the_common_dir(layout, tmp_path, checkout_guard):
+    """The guard reads the common dir git reads, from the main checkout and from each linked worktree's folder."""
+    common_dir, starts = _linked_worktree(tmp_path, layout)
+    for start in starts:
+        git_reads = os.path.realpath(_git(start, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+        assert os.path.realpath(common_dir) == git_reads, start
+        assert os.path.realpath(checkout_guard.common_dir(start)) == git_reads, start
+    outside = tmp_path / "not-a-checkout"
+    outside.mkdir()
+    assert checkout_guard.common_dir(outside) is None
+
+
+# A test the child session runs: it writes under the common dir's `ucg/` folder, beside it, or nothing.
+_CHECKOUT_CHILD_TEST = """
+from pathlib import Path
+
+COMMON = Path({common!r})
+
+
+def test_sample():
+    if {write!r} == "a-pin-copy":
+        (COMMON / "ucg").mkdir(exist_ok=True)
+        (COMMON / "ucg" / "pin.json").write_text("{{}}\\n", encoding="utf-8")
+    elif {write!r} == "an-append":
+        with (COMMON / "ucg" / "pin-history.jsonl").open("a", encoding="utf-8") as history:
+            history.write('{{"schema":1,"note":"appended"}}\\n')
+    elif {write!r} == "beside-the-ucg-folder":
+        (COMMON / "sample-beside.txt").write_text("sample\\n", encoding="utf-8")
+"""
+
+# Each case: what the child's test writes, and whether its folder is a checkout.
+_CHECKOUT_SESSION_CASES = {
+    "child-session-writing-nothing": ("nothing", True),
+    "child-session-writing-beside-the-ucg-folder": ("beside-the-ucg-folder", True),
+    "child-session-outside-a-checkout": ("a-pin-copy", False),
+    "seeded-child-session-writing-a-pin-copy": ("a-pin-copy", True),
+    "seeded-child-session-appending-to-the-pin-history": ("an-append", True),
+}
+
+
+@pytest.mark.parametrize("case", list(_CHECKOUT_SESSION_CASES))
+def test_session_guard_fails_a_run_that_writes_under_the_checkouts_common_dir(case, tmp_path, monkeypatch, pytester):
+    """The real conftest.py, in a child session whose folder is a repository of its own, or no checkout."""
+    write, checkout = _CHECKOUT_SESSION_CASES[case]
+    home = tmp_path / "stand-in-home"
+    home.mkdir()
+    _stand_in_account(monkeypatch, home)
+    if checkout:
+        _git(pytester.path, "init", "-q")
+        common = pytester.path / ".git"
+        (common / "ucg").mkdir()
+        (common / "ucg" / "pin-history.jsonl").write_text('{"schema":1}\n', encoding="utf-8")
+    else:
+        common = pytester.path / "a-folder-of-no-checkout"
+        common.mkdir()
+    pytester.makeconftest((Path(__file__).resolve().parent / "conftest.py").read_text(encoding="utf-8"))
+    pytester.makepyfile(test_sample=_CHECKOUT_CHILD_TEST.format(common=str(common), write=write))
+    result = pytester.runpytest_inprocess("-p", "no:cacheprovider")
+    output = result.stdout.str()
+    if case.startswith("seeded-"):
+        written = common / "ucg" / ("pin.json" if write == "a-pin-copy" else "pin-history.jsonl")
+        result.assert_outcomes(passed=1, errors=1)
+        assert str(written) in output and "another session on this machine may have written it" in output, output
+    else:
         result.assert_outcomes(passed=1)
         assert result.ret == 0, output
 
