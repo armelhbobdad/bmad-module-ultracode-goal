@@ -18,10 +18,14 @@ names: 4 MiB, 4,194,304 bytes, the bound its module docstring states.
   a larger input reads as one that cannot be read, so the call is refused
   where that input decides it (each but the run latch, which decides only a
   call that names it or the store).
-- `test_one_token_checklist_scanned_in_linear_time`: an acceptance-test
-  checklist of one token near the bound, with no test file in it, costs the
-  guard a few CPU seconds at most (the child's user and system time), not
-  the hours a scan that restarts at each character of the token would take.
+- `test_checklist_scanned_in_linear_time`: an acceptance-test checklist near
+  the bound costs the guard a few CPU seconds at most (the child's user and
+  system time), not the minutes or hours a quadratic scan would take: one
+  token with no test file in it, which a scan restarting at each of its
+  characters reads quadratically; distinct test-file names with no
+  frontmatter, which a deduplication against a list reads quadratically; a
+  `generatedTestFiles` entry whose quote stays open over many short lines,
+  which joining each line onto the entry reads quadratically.
 - `test_line_endings_read_as_before`: the files the guard reads within the
   bound are read as `Path.read_text` reads them, a CRLF or a CR ending a line
   as a line feed does: the call that passes every check with line feeds
@@ -209,18 +213,54 @@ def test_worker_named_input_bounded(oversized, tmp_path):
     assert "4,194,304 bytes" in " ".join(_GUARD.read_text(encoding="utf-8").split()), "the guard's docstring states no bound"
 
 
-# What the guard may spend, in CPU seconds, on a checklist of one token near the bound: a scan linear in the token's
-# length takes a fraction of a second, one that restarts at each of its characters far longer than the wall limit.
+# What the guard may spend, in CPU seconds, on a checklist near the bound: a scan linear in its length takes a
+# fraction of a second, one quadratic in it far longer than the wall limit.
 _CPU_BUDGET = 10
 _WALL_LIMIT = 60
 
 
-@pytest.mark.skipif(resource is None, reason="the system gives no CPU time of a child process")
-def test_one_token_checklist_scanned_in_linear_time(tmp_path):
-    world = _World(tmp_path, None)
+def _one_token() -> str:
+    """A checklist of one token near the bound, which a scan restarting at each of its characters reads in quadratic
+    time."""
     token = "sample/" * ((_BOUND - 4096) // len("sample/"))
+    return f"# Acceptance checklist for {_STORY}\n\n{token}\n"
+
+
+def _many_test_files() -> str:
+    """A checklist with no frontmatter naming distinct test files up to near the bound, which a deduplication against
+    a list reads in quadratic time."""
+    names, size, number = [], 0, 0
+    while size < _BOUND - 4096 - 64:
+        name = f"tests/acceptance/s{number}.test.js"
+        names.append(name)
+        size += len(name) + 1
+        number += 1
+    return f"# Acceptance checklist for {_STORY}\n\n" + "\n".join(names) + "\n"
+
+
+def _carried_entry() -> str:
+    """A checklist whose `generatedTestFiles` entry opens a quote and runs on over many short lines up to near the
+    bound, which joining one line at a time onto the entry reads in quadratic time."""
+    lines = ["---", "generatedTestFiles:", "  - 'tests/acceptance/sample.test.js"]
+    lines += ["    x"] * ((_BOUND - 4096) // len("    x\n"))
+    return "\n".join(lines) + "\n---\n"
+
+
+_LONG_CHECKLISTS = {
+    "one-token": _one_token,
+    "many-distinct-test-files": _many_test_files,
+    "a-quoted-entry-carried-over-many-lines": _carried_entry,
+}
+
+
+@pytest.mark.skipif(resource is None, reason="the system gives no CPU time of a child process")
+@pytest.mark.parametrize("shape", list(_LONG_CHECKLISTS))
+def test_checklist_scanned_in_linear_time(shape, tmp_path):
+    world = _World(tmp_path, None)
     checklist = world.tests_root / f"atdd-checklist-{_STORY}.md"
-    checklist.write_text(f"# Acceptance checklist for {_STORY}\n\n{token}\n", encoding="utf-8")
+    text = _LONG_CHECKLISTS[shape]()
+    assert _BOUND - 8192 < len(text.encode("utf-8")) <= _BOUND, len(text)
+    checklist.write_text(text, encoding="utf-8")
     before = resource.getrusage(resource.RUSAGE_CHILDREN)
     with open(world.stdin, "rb") as stdin:
         try:
@@ -228,12 +268,12 @@ def test_one_token_checklist_scanned_in_linear_time(tmp_path):
                 [sys.executable, str(_GUARD)], cwd=world.repo, env=world.env, stdin=stdin, capture_output=True, timeout=_WALL_LIMIT
             )
         except subprocess.TimeoutExpired:
-            pytest.fail(f"the guard took more than {_WALL_LIMIT} s on a checklist of one {len(token)}-character token")
+            pytest.fail(f"the guard took more than {_WALL_LIMIT} s on the {shape} checklist of {len(text)} characters")
     after = resource.getrusage(resource.RUSAGE_CHILDREN)
     spent = (after.ru_utime + after.ru_stime) - (before.ru_utime + before.ru_stime)
 
     assert done.returncode in (0, 2), (done.returncode, done.stdout[-600:], done.stderr[-600:])
-    assert spent < _CPU_BUDGET, f"the guard spent {spent:.1f} CPU seconds on a checklist of one {len(token)}-character token"
+    assert spent < _CPU_BUDGET, f"the guard spent {spent:.1f} CPU seconds on the {shape} checklist of {len(text)} characters"
 
 
 @pytest.mark.skipif(not os.access(_IO_COUNTS, os.R_OK), reason="the system keeps no count of the bytes a process reads")

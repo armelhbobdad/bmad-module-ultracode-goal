@@ -2318,11 +2318,13 @@ _TEST_FILE = re.compile(
 
 
 def _checklist_test_files(text: str) -> list[str]:
-    """Every acceptance-test path the checklist names, in order, deduplicated."""
+    """Every acceptance-test path the checklist names, in order, deduplicated, in time linear in their count."""
     found: list[str] = []
+    seen: set[str] = set()
     for match in _TEST_FILE.finditer(text):
         token = match.group(0)
-        if token not in found:
+        if token not in seen:
+            seen.add(token)
             found.append(token)
     return found
 
@@ -2416,19 +2418,22 @@ def _listed_test_files(text: str) -> list[str] | None:
         raise ValueError("the key appears more than once")
     key_line, quote, depth, start = _strip_comment(block[keys[0]])
     inline = _LISTED_KEY.match(key_line).group(1).strip()
-    items: list[str] = []
+    # Each entry as the parts of the lines it runs over, joined once at the end: a quoted entry carried over many
+    # lines costs time linear in its length.
+    parts: list[list[str]] = []
     for line in block[keys[0] + 1:]:
         carried, nested = quote, depth
         item, quote, depth, start = _strip_comment(line, quote, depth, start)
         item = item.strip()
         if not item:
             continue
-        if carried and items:
-            items[-1] += " " + item  # the quoted entry the line before left open
+        if carried and parts:
+            parts[-1].append(item)  # the quoted entry the line before left open
             continue
         if not line[0].isspace() and not nested and not item.startswith(("-", "]")):
             break  # the next key; a `- ` item, a `]` or a line in an open list may sit at column 0
-        items.append(item)
+        parts.append([item])
+    items = [" ".join(entry) for entry in parts]
     if inline or (items and items[0].startswith("[")):
         flow = " ".join([inline, *items]).strip()
         if not flow.startswith("["):
