@@ -41,10 +41,11 @@ input it takes, never stdin.
 - `test_stdin_free_call_lines`: the calls the health check, `ucg-formalize`,
   preflight's id layer and the headless blocked emits prescribe name a file
   written first, as written here, and no call of those files, as written with
-  its placeholders, reads stdin through a `-` or `--stdin` argument or a
-  redirection: any word starting with `<`, glued to its target or not, a
-  here-string and a heredoc among them. Its seeded cases add one call of each
-  shape to a file and see the check report it.
+  its placeholders, reads stdin through a `-` argument, one given as an
+  option's value (`--scan=-`), a `--stdin` argument or a redirection: any word
+  holding `<`, standing apart, glued to its target or glued after the word
+  before it, a here-string and a heredoc among them. Its seeded cases add one
+  call of each shape to a file and see the check report it.
 
 The launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`, with `--workflow-values` holding the implementation-artifacts
@@ -200,25 +201,33 @@ def _filled(call: str, values: dict[str, str]) -> str:
 _PLACEHOLDER = re.compile(r"<[^<>\s][^<>\n]*>")
 
 
+def _redirected(words: list[str]) -> bool:
+    """Whether a word of `words` holds `<`, a redirection that feeds stdin: standing apart, glued to its target
+    (`<scan.json`) or glued after the word before it (`-<scan.json`)."""
+    return any("<" in word for word in words)
+
+
 def _reads_stdin(call: str) -> bool:
-    """Whether the call takes input on stdin: a `-` argument or `--stdin`, with no redirection that feeds it. The
-    call may be filled or as the prose writes it: each placeholder is read as one word, not as a redirection."""
+    """Whether the call takes input on stdin: a `-` argument, one given as an option's value (`--scan=-`, which
+    argparse reads as the value `-`), or `--stdin`, with no redirection that feeds it. The call may be filled or as
+    the prose writes it: each placeholder is read as one word, not as a redirection."""
     try:
         words = shlex.split(_PLACEHOLDER.sub("placeholder", call).replace("\\\n", " "))
     except ValueError:
         return False
-    return ("-" in words or "--stdin" in words) and not any(word.startswith("<") for word in words)
+    reads = "-" in words or "--stdin" in words or any(word.endswith("=-") for word in words)
+    return reads and not _redirected(words)
 
 
 def _feeds_stdin(call: str) -> bool:
-    """Whether the call, as written, feeds stdin through a redirection: a word starting with `<`, standing apart or
-    glued to its target, quoted or not, a here-string and a heredoc among them. Each placeholder is read as one word."""
+    """Whether the call, as written, feeds stdin through a redirection: a word holding `<` (_redirected), quoted or
+    not, a here-string and a heredoc among them. Each placeholder is read as one word."""
     text = _PLACEHOLDER.sub("placeholder", call).replace("\\\n", " ")
     try:
         words = shlex.split(text)
     except ValueError:
         words = text.split()
-    return "<<<" in text or any(word.startswith("<") for word in words)
+    return "<<<" in text or _redirected(words)
 
 
 def _guard_command(repo: Path) -> str:
@@ -486,6 +495,14 @@ _STDIN_SEEDS = {
         "skills/ultracode-goal/references/finalize.md",
         "<start path> -I -S -B {skill-root}/scripts/headless_envelope.py blocked --decision-log <path> --blockers -",
     ),
+    "seeded-a-scan-read-from-a-dash-given-as-the-options-value": (
+        "skills/ucg-formalize/SKILL.md",
+        "<start path> -I -S -B {ucg-root}/scripts/red_ids.py --scan=- --impl-artifacts {workflow.implementation_artifacts}",
+    ),
+    "seeded-a-blocker-list-read-from-a-quoted-dash-given-as-the-options-value": (
+        "skills/ultracode-goal/references/finalize.md",
+        "<start path> -I -S -B {skill-root}/scripts/headless_envelope.py blocked --decision-log <path> --blockers='-'",
+    ),
     "seeded-a-scan-fed-by-a-redirection": (
         "skills/ultracode-goal/references/preflight.md",
         '<start path> -I -S -B {skill-root}/scripts/red_ids.py --scan - < "<run folder>/scan.json"',
@@ -493,6 +510,10 @@ _STDIN_SEEDS = {
     "seeded-a-scan-fed-by-a-glued-redirection": (
         "skills/ultracode-goal/references/preflight.md",
         "<start path> -I -S -B {skill-root}/scripts/red_ids.py --scan - <scan.json",
+    ),
+    "seeded-a-scan-fed-by-a-redirection-glued-after-the-dash": (
+        "skills/ultracode-goal/references/preflight.md",
+        "<start path> -I -S -B {skill-root}/scripts/red_ids.py --scan -<scan.json",
     ),
     "seeded-a-scan-fed-by-a-glued-quoted-target": (
         "skills/ultracode-goal/references/preflight.md",
