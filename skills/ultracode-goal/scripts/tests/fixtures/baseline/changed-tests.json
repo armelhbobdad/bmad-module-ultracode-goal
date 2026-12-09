@@ -744,6 +744,18 @@
       ],
       "outside": "e0538e24a310370c4a1817ad7ff5db18823a25607fa0827b9d16cb163ce6862e",
       "words": "a failed write also covers a trail text UTF-8 cannot encode and a copy that removes its temporary file after an OSError alone, with the descriptor of the temporary file refused as a full disk refuses it; two test functions for a write stopped by an interrupt or another error, which leaves no temporary file, and for a leftover temporary trail, which neither blocks the next invocation nor is read by it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_escalation_sidecar.py",
+      "done": [
+        "changed",
+        "reviewed list extended"
+      ],
+      "test_functions": {
+        "test_budget_stop_emits_no_typed_sidecar_and_fires_nothing": "9b6f95bec40b25a2c8b6c74535bca347d13a98c15d431444906a5badd54d956d"
+      },
+      "outside": "ce78b153caf5500c14d1c4e663cce5451473ff4744f10a2706f5228053fbeec6",
+      "words": "the Stop hook's reviewed imports gain bisect, which its fenced copy of the log reader needs to read the segment record as the kernel scripts read it"
     }
   ]
 }

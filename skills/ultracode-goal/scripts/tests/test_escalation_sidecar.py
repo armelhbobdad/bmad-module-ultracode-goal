@@ -441,8 +441,9 @@ def test_budget_stop_emits_no_typed_sidecar_and_fires_nothing():
     # `hashlib`, `pwd`, `re` and `types` serve the hook's fenced copy of the
     # record resolver, which finds the state root (the repository key, the
     # account home) through which the start-time self-check reads the start
-    # path the segment record holds.
-    allowed = {"errno", "json", "os", "stat", "sys", "pathlib", "typing", "hashlib", "pwd", "re", "types"}
+    # path the segment record holds. `bisect` serves its fenced copy of the
+    # log reader, which reads that record as UCG's kernel scripts read it.
+    allowed = {"errno", "json", "os", "stat", "sys", "pathlib", "typing", "hashlib", "pwd", "re", "types", "bisect"}
     assert roots <= allowed, f"the Stop hook grew an import it has no business holding: {sorted(roots - allowed)}"
 
     for node in ast.walk(tree):
