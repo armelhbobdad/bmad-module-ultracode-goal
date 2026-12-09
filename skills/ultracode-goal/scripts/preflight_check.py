@@ -3357,10 +3357,14 @@ def _launch_due_here() -> bool:
         return True
 
 
+# The recovery command's script, which the operator types under `uv run --no-config`.
+_REARM = "rearm.py"
+
+
 def _gone_refusal(gone: str) -> str:
     """The one line preflight refuses in where no file stands at the recorded start path `gone` any more and no
     segment launch is due, or a mode that launches nothing was asked for."""
-    rearm = f"uv run --no-config {start_check.quoted(launch_steps.SKILL_ROOT)}/scripts/rearm.py"
+    rearm = f"uv run --no-config {start_check.quoted(launch_steps.SKILL_ROOT)}/scripts/{_REARM}"
     return (
         f"UltraCode-Goal: preflight_check.py refuses: the recorded start path {gone}, the interpreter this repository's "
         "kernel scripts start on, is gone, and only a due segment launch records a new one, which this run does not "
