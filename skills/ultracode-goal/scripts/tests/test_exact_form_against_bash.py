@@ -32,7 +32,10 @@ that reading against bash itself.
   escaped paths, quoted arguments holding operators and keywords, line
   continuations outside single quotes, characters past ASCII, empty
   arguments); a backslash after a character past ASCII, an escape and a
-  line continuation, which the exact form refuses; every shell
+  line continuation, which the exact form refuses; an ASCII digit after a
+  character past ASCII followed by a quote, a backslash or a blank, which
+  bash in a GB18030 locale takes into that character and the exact form
+  refuses; every shell
   metacharacter, expansion and operator as an argument; the characters the
   guard front's sweep spelled (U+0301 after `a`, U+2028, U+202F) beside the
   ones first written in their place; and two sets generated from fixed seeds, one of commands
@@ -46,23 +49,49 @@ that reading against bash itself.
   characters bare, allowing a `*` bash expands to the folder's files; and,
   under the double-byte locale, one that reads a backslash after a
   character past ASCII as an escape, allowing an escaped `;` bash there
-  reads as the end of the command. The check reports each.
+  reads as the end of the command; and, under a GB18030 locale, one that
+  reads an ASCII digit after a character past ASCII as text, allowing a
+  quote after it that bash there takes into the character, so that the `;`
+  after it ends the command. The check reports each.
+- `test_every_ascii_byte_after_a_character_past_ascii`: for each byte from
+  0x80 to 0xBF, three characters past ASCII whose UTF-8 form ends in it (a
+  2-byte, a 3-byte and a 4-byte one, the 2-byte and 4-byte ones after
+  U+4E2D, so that a double-byte reading comes to that byte at the start of
+  a character), followed by each ASCII byte but NUL, in each quoting
+  context (bare, followed by a blank, a quote, an escape and the end of the
+  command; inside single quotes and inside double quotes, the quote closing
+  right after them), the command the exact form allows runs through `eval`
+  with extglob on and xtrace on, and traces exactly one simple command,
+  the start path alone with the words the guard read as its argv, writing
+  no file. It runs under each GB18030, GBK, Big5 and Big5-HKSCS locale
+  `locale -a` lists, skipped where none is installed, saying so. One bash
+  runs a chunk of thousands of commands, its start path a function that
+  logs its argv, and the guard's reading runs in several processes side by
+  side, so the tens of thousands of commands take seconds. Its case whose
+  id starts with `seeded` reads a copy of the guard that takes an ASCII
+  digit after a character past ASCII for text, sweeps the digits alone
+  under a GB18030 locale, and the check reports it; the guard allows none
+  of those commands.
 
 Linux with bash only: skipped elsewhere. The guard is loaded in this process
-for its reading, never started as the hook; a seeded copy is written to a
-temporary folder. Every name and value is invented.
+for its reading, never started as the hook, and so is it in the sweep's
+readers; a seeded copy is written to a temporary folder. Every name and
+value is invented.
 
 Stdlib + pytest only.
 """
 
 from __future__ import annotations
 
+import functools
 import importlib.util
+import json
 import os
 import random
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 
@@ -104,6 +133,8 @@ _SANDBOX_FILES = {"a": "sample a\n", "x": "sample x\n", "sample": "sample\n"}
 _LOCALES = ("c-utf-8", "a-double-byte-locale")
 # The charmaps of the double-byte locales the case runs in, in the order it takes the first installed.
 _DOUBLE_BYTE_CHARMAPS = ("GB18030", "BIG5", "BIG5-HKSCS")
+# The double-byte charmaps whose trail bytes take in ASCII bytes, each a locale a case may ask for by its charmap.
+_CHARMAPS = ("GB18030", "GBK", "BIG5", "BIG5-HKSCS")
 
 
 class _World(NamedTuple):
@@ -114,32 +145,51 @@ class _World(NamedTuple):
     locale: str
 
 
-def _double_byte_locale() -> str | None:
-    """The first locale `locale -a` lists whose charmap is GB18030 or Big5 (Big5-HKSCS after them); None where there
-    is none."""
+@functools.lru_cache(maxsize=None)
+def _installed_locales() -> dict[str, str]:
+    """Each charmap of _CHARMAPS that a locale `locale -a` lists has, with the first such locale; read once."""
     try:
         listed = subprocess.run(["locale", "-a"], capture_output=True, text=True, timeout=_TIMEOUT).stdout.split()
     except (OSError, subprocess.SubprocessError):
-        return None
-    found = {}
+        return {}
+    found: dict[str, str] = {}
     for name in listed:
         charmap = subprocess.run(
             ["locale", "charmap"], env={"LC_ALL": name, "PATH": os.environ.get("PATH", "")}, capture_output=True, text=True, timeout=_TIMEOUT
         ).stdout.strip().upper()
-        if charmap in _DOUBLE_BYTE_CHARMAPS and charmap not in found:
+        if charmap in _CHARMAPS and charmap not in found:
             found[charmap] = name
+    return found
+
+
+def _double_byte_locale() -> str | None:
+    """The first locale `locale -a` lists whose charmap is GB18030 or Big5 (Big5-HKSCS after them); None where there
+    is none."""
+    found = _installed_locales()
     return next((found[charmap] for charmap in _DOUBLE_BYTE_CHARMAPS if charmap in found), None)
+
+
+def _locale_named(locale: str) -> str:
+    """The locale bash runs in for `locale`: C.UTF-8, the first double-byte one installed, or the first one installed
+    of the charmap it names; the case is skipped, saying so, where none is installed."""
+    if locale == "c-utf-8":
+        return "C.UTF-8"
+    if locale == "a-double-byte-locale":
+        name = _double_byte_locale()
+        if name is None:
+            pytest.skip("no GB18030 or Big5 locale is installed: `locale -a` lists none, so bash runs in none here")
+        return name
+    name = _installed_locales().get(locale)
+    if name is None:
+        pytest.skip(f"no {locale} locale is installed: `locale -a` lists none whose charmap is {locale}, so bash runs in none here")
+    return name
 
 
 def _world(tmp_path: Path, locale: str = "c-utf-8") -> _World:
     """A stub start path, a folder of stub commands and a working folder holding the files the corpus's globs match,
     each under `tmp_path`, and the locale bash runs in; the case is skipped, saying so, where the double-byte locale
     it asks for is not installed."""
-    name = "C.UTF-8"
-    if locale == "a-double-byte-locale":
-        name = _double_byte_locale()
-        if name is None:
-            pytest.skip("no GB18030 or Big5 locale is installed: `locale -a` lists none, so bash runs in none here")
+    name = _locale_named(locale)
     start = tmp_path / "sample-python" / "bin" / "python3"
     stubs = tmp_path / "sample-stubs"
     for path in (start, *(stubs / name for name in _STUB_NAMES)):
@@ -186,6 +236,11 @@ def _calls(log: Path) -> list[list[str]]:
         data = log.read_bytes()
     except FileNotFoundError:
         return []
+    return _logged_calls(data)
+
+
+def _logged_calls(data: bytes) -> list[list[str]]:
+    """Each program a stub logged in `data`, as its argv, in order."""
     calls, current = [], None
     for part in data.split(b"\0")[:-1]:
         text = os.fsdecode(part)
@@ -396,6 +451,18 @@ _ARGUMENTS = [
     "'\u6f22\\'",
     "\u6f22'x'",
     "\u6f22\"x\"",
+    # An ASCII digit after a character past ASCII, which bash in a GB18030 locale reads as the start of a four-byte
+    # character that takes in the byte after the digit, whatever it is (a quote, a backslash, a blank): refused,
+    # inside quotes or out; a digit before one, or after a letter after one, read alike in every locale.
+    "--help \u4e015'; python3 {K} --help; \u4e015'",
+    "--help \u4e015\\;id",
+    '--help \u4e015"; id; \u4e015"',
+    "--story \u4e015 61-1",
+    "'x\u4e015'\"; id; 'y\"",
+    "\"x\u4e015\"'; id; \"y'",
+    "\\\u4e015 x",
+    "--story 61-1\u4e01",
+    "--story \u4e01a5 61-1",
     # Escapes the exact form reads as one character.
     "a\\ b",
     "\\;",
@@ -635,6 +702,13 @@ def _backslash_after_wide(text):
     return False
 """
 
+# A reading that takes an ASCII digit after a character past ASCII for text, as bash does in a UTF-8 locale.
+_WIDE_DIGIT_AS_TEXT = """
+
+def _digit_after_wide(text):
+    return False
+"""
+
 # Each seeded case: the reading appended to a copy of the guard, the locale bash runs in, a command the reading
 # allows, and what the check reports for it.
 _SEEDED = {
@@ -651,6 +725,12 @@ _SEEDED = {
         "a-double-byte-locale",
         _HEAD + " \u6f22\\;python3 {K} --help",
         "bash runs 2 traced commands",
+    ),
+    "seeded-a-reading-that-takes-a-digit-after-a-wide-character-for-text": (
+        _WIDE_DIGIT_AS_TEXT,
+        "GB18030",
+        _HEAD + " --help \u4e015'; python3 {K} --help; id \u4e015'",
+        "bash runs 3 traced commands",
     ),
 }
 _CASES = [
@@ -682,4 +762,185 @@ def test_allowed_commands_run_as_one_kernel_call(case, locale, tmp_path):
     # The corpus reaches the reading: commands the exact form allows, from the fixed list and from each generated set.
     assert len(allowed) >= 300, len(allowed)
     problems = [problem for command in allowed for problem in _problems(guard, command, world)]
+    assert problems == [], problems[:10]
+
+
+# ---------------------------------------------------------------------------
+# The sweep: each ASCII byte after a character past ASCII, in each quoting context, under each double-byte locale
+# ---------------------------------------------------------------------------
+
+# The start path of the sweep's commands, which the sweep's bash answers with a function of that name, so that no
+# program starts for a command bash reads as the guard does.
+_SWEEP_START = "/opt/sample-python/bin/python3"
+# Each ASCII byte but NUL, which no argument can hold.
+_SWEEP_BYTES = tuple(chr(code) for code in range(1, 0x80))
+# Where the sweep places a character past ASCII, `{c}`, and an ASCII byte right after it, `{a}`, in each quoting
+# context: bare, followed by a blank, a single quote, a double quote, an escape and the end of the command; inside
+# single quotes and inside double quotes, the quote closing right after them, followed by a blank and by the end of
+# the command.
+_SWEEP_CONTEXTS = {
+    "bare": "{c}{a} z {c}{a}'z' {c}{a}\"z\" {c}{a}\\ z {c}{a}",
+    "single-quoted": "'{c}{a}' z '{c}{a}'",
+    "double-quoted": '"{c}{a}" z "{c}{a}"',
+}
+# How many commands one bash runs.
+_SWEEP_CHUNK = 2000
+# What the sweep's bash writes: the trace mark of a command run outside any function, the end of a command's trace,
+# and the start of a command's entries in the log.
+_SWEEP_MARK = b"\x01T0\x02"
+_SWEEP_END = b"\x03SAMPLE-END\n"
+_SWEEP_CASE = b"\x01SAMPLE-CASE\x02\0"
+# The script one bash runs: each command it is given, in turn, through `eval` with extglob on, as Claude Code runs a
+# command, xtrace on around that `eval` alone. The start path is a function that writes its argv to the log as the
+# stubs do; any other command name runs a stub of the stub PATH, or the stub `command_not_found_handle`. Before each
+# command it writes a mark to the log, and after it a mark to the trace.
+_SWEEP_DRIVER = r"""
+exec 3>>"$SAMPLE_STUB_LOG"
+eval "function $SAMPLE_START { { set +x; } 2>/dev/null; printf '%s\\0' CALL \"\$FUNCNAME\" \"\$@\" END >&3; set -x; }"
+shopt -s extglob
+PS4=$'\x01T${#FUNCNAME[@]}\x02'
+for sample_command; do
+  printf '\x01SAMPLE-CASE\x02\0' >&3
+  set -x
+  eval "$sample_command"
+  { set +x; } 2>/dev/null
+  printf '\x03SAMPLE-END\n' >&2
+done
+"""
+
+
+def _sweep_characters() -> list[str]:
+    """For each byte from 0x80 to 0xBF, three texts past ASCII whose UTF-8 form ends in it: a 3-byte character
+    (U+4E00 to U+4E3F), and a 2-byte one (U+0080 to U+00BF) and a 4-byte one (U+1F600 to U+1F63F), each after U+4E2D,
+    so that a double-byte reading takes the bytes before that last one in pairs and comes to it at the start of a
+    character, where a lead byte takes in the byte after it."""
+    texts = []
+    for last in range(0x80, 0xC0):
+        offset = last - 0x80
+        texts += [chr(0x4E00 + offset), "\u4e2d" + chr(0x80 + offset), "\u4e2d" + chr(0x1F600 + offset)]
+    return texts
+
+
+# Loads the guard at the path given first, never started as the hook, and reads each command given on its standard
+# input as a JSON line: it prints the words the exact form reads where it allows the command on the start path given
+# second, and null where it refuses it. The sweep's reading runs in several of these side by side.
+_SWEEP_READER = r"""
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("sample_guard_reader", sys.argv[1])
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+for line in sys.stdin:
+    command = json.loads(line)
+    print(json.dumps(guard._exact_words(command) if guard._exact_kernel_call(command, sys.argv[2]) else None))
+"""
+# The sweep's commands each guard file allows, by the file and the bytes swept, with the words it reads: worked out
+# once in a process, whatever locale a case then runs them in.
+_SWEEP_READINGS: dict[tuple[str, tuple[str, ...]], tuple[int, list[tuple[str, list[str]]]]] = {}
+
+
+def _sweep_read(path: Path, commands: list[str]) -> list[list[str] | None]:
+    """What the guard at `path` reads of each of `commands`, in readers run side by side."""
+    share = -(-len(commands) // (os.cpu_count() or 4))
+    slices = [commands[start : start + share] for start in range(0, len(commands), share)]
+
+    def read(part: list[str]) -> list[list[str] | None]:
+        done = subprocess.run(
+            [sys.executable, "-I", "-c", _SWEEP_READER, str(path), _SWEEP_START],
+            input="".join(json.dumps(command) + "\n" for command in part),
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=_TIMEOUT * 15,
+        )
+        return [json.loads(line) for line in done.stdout.split("\n")[:-1]]
+
+    with ThreadPoolExecutor(max_workers=len(slices)) as pool:
+        return [words for read_part in pool.map(read, slices) for words in read_part]
+
+
+def _sweep_allowed(guard, path: Path, codes: tuple[str, ...]) -> tuple[int, list[tuple[str, list[str]]]]:
+    """How many commands the sweep builds over `codes`, and each the guard loaded from `path` allows, with the words
+    it reads."""
+    key = (str(path), codes)
+    if key not in _SWEEP_READINGS:
+        head = f"{_SWEEP_START} -I -S -B {os.path.join(guard._scripts_dir(), 'gate_eval.py')}"
+        commands = [
+            f"{head} {context.format(c=char, a=byte)}" for context in _SWEEP_CONTEXTS.values() for char in _sweep_characters() for byte in codes
+        ]
+        read = _sweep_read(path, commands)
+        assert len(read) == len(commands), (len(read), len(commands))
+        _SWEEP_READINGS[key] = (len(commands), [(command, words) for command, words in zip(commands, read) if words is not None])
+    return _SWEEP_READINGS[key]
+
+
+def _sweep_chunk(allowed: list[tuple[str, list[str]]], world: _World, folder: Path) -> list[str]:
+    """What one bash, in a working folder of its own under `folder`, runs for each command of `allowed` other than the
+    one kernel call with the words the guard read."""
+    sandbox = folder / "sample-sandbox"
+    sandbox.mkdir(parents=True)
+    _put_back(sandbox)
+    log, trace = folder / "sample-stub.log", folder / "sample-trace"
+    env = {
+        "PATH": str(world.stubs),
+        "HOME": str(sandbox),
+        "LANG": world.locale,
+        "LC_ALL": world.locale,
+        "SAMPLE_START": _SWEEP_START,
+        "SAMPLE_STUB_LOG": str(log),
+        "BASH_FUNC_command_not_found_handle%%": _NOT_FOUND,
+    }
+    argv = [_BASH, "--norc", "--noprofile", "-c", _SWEEP_DRIVER, "sample", *(command for command, _words in allowed)]
+    with trace.open("wb") as out:
+        subprocess.run(argv, cwd=sandbox, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=out, timeout=_TIMEOUT * 6)
+    traces = trace.read_bytes().split(_SWEEP_END)[:-1]
+    entries = log.read_bytes().split(_SWEEP_CASE)[1:] if log.exists() else []
+    if len(traces) != len(allowed) or len(entries) != len(allowed):
+        return [f"bash ran {len(traces)} of {len(allowed)} commands, from {allowed[0][0]!r} on"]
+    problems = []
+    for (command, read), segment, entry in zip(allowed, traces, entries):
+        # The driver's own `eval` is one traced command.
+        traced, calls = segment.count(_SWEEP_MARK) - 1, _logged_calls(entry)
+        if traced != 1 or len(calls) != 1:
+            problems.append(f"eval-with-extglob: bash runs {traced} traced commands, programs {calls!r}, for {command!r}")
+        elif calls[0] != read:
+            problems.append(f"eval-with-extglob: bash runs {calls[0]!r}, where the guard read {read!r}, for {command!r}")
+    written = _put_back(sandbox)
+    if written:
+        problems.append(f"eval-with-extglob: bash writes {written!r} for one of the commands from {allowed[0][0]!r} to {allowed[-1][0]!r}")
+    return problems
+
+
+def _sweep(allowed: list[tuple[str, list[str]]], world: _World, tmp_path: Path) -> list[str]:
+    """What bash runs for each command of `allowed`, in chunks run side by side, other than the one kernel call with
+    the words the guard read."""
+    chunks = [allowed[start : start + _SWEEP_CHUNK] for start in range(0, len(allowed), _SWEEP_CHUNK)]
+    with ThreadPoolExecutor(max_workers=os.cpu_count() or 4) as pool:
+        found = pool.map(lambda index: _sweep_chunk(chunks[index], world, tmp_path / f"sample-chunk-{index}"), range(len(chunks)))
+        return [problem for problems in found for problem in problems]
+
+
+@pytest.mark.parametrize("case", ["the-guard", "seeded-a-reading-that-takes-a-digit-after-a-wide-character-for-text"])
+def test_every_ascii_byte_after_a_character_past_ascii(case, tmp_path):
+    if case.startswith("seeded"):
+        world = _world(tmp_path, "GB18030")
+        copy = tmp_path / "sample-skill" / "scripts" / "hooks" / _GUARD.name
+        copy.parent.mkdir(parents=True)
+        copy.write_text(_GUARD.read_text(encoding="utf-8") + _WIDE_DIGIT_AS_TEXT, encoding="utf-8")
+        digits = tuple("0123456789")
+        _total, allowed = _sweep_allowed(_load(copy), copy, digits)
+        problems = _sweep(allowed, world, tmp_path)
+        assert any("traced commands" in problem or "where the guard read" in problem for problem in problems), problems[:10]
+        # The guard allows none of the same commands.
+        assert _sweep_allowed(_load(_GUARD), _GUARD, digits)[1] == []
+        return
+    installed = [charmap for charmap in _CHARMAPS if charmap in _installed_locales()]
+    if not installed:
+        pytest.skip(f"no locale of the charmaps {', '.join(_CHARMAPS)} is installed: `locale -a` lists none, so bash runs in none here")
+    total, allowed = _sweep_allowed(_load(_GUARD), _GUARD, _SWEEP_BYTES)
+    # The sweep reaches the reading: the exact form allows most of its commands.
+    assert total == len(_SWEEP_CONTEXTS) * 64 * 3 * len(_SWEEP_BYTES) and len(allowed) >= 30000, (total, len(allowed))
+    problems = []
+    for charmap in installed:
+        world = _world(tmp_path / charmap, charmap)
+        problems += [f"{world.locale}: {problem}" for problem in _sweep(allowed, world, tmp_path / charmap)]
     assert problems == [], problems[:10]

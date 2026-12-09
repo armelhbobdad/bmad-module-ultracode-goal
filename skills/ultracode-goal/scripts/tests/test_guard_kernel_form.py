@@ -79,8 +79,11 @@ runs one in any other form, and a call that runs a script under
   double-quoted in a `${...}` substring offset or subscript, a statement
   behind a quote or a line continuation in a `#` comment, an ANSI-C quote,
   one split by a line continuation, a here-string feeding `rearm.py` its
-  word, an escaped `$`, and a file separator or a no-break space at either
-  end, which `str.strip` takes for blanks and bash reads as a word).
+  word, an escaped `$`, a backslash right after a character past ASCII
+  outside single quotes and an ASCII digit right after one, inside quotes or
+  out, which bash in a double-byte locale reads into that character, and a
+  file separator or a no-break space at either end, which `str.strip` takes
+  for blanks and bash reads as a word).
 - `test_exact_form_on_a_skill_root_with_a_non_ascii_name`: a script path
   holding a character past ASCII is one word written bare or quoted; under
   a skill root whose folder name also holds a glob character, the path
@@ -844,6 +847,18 @@ def _exact_reading(case: str, scripts: str) -> tuple[str, str, bool]:
         "an-escaped-character-past-ascii": (_START, f"{exact} --sample \\\u6f22", True),
         "a-backslash-after-a-character-past-ascii-in-single-quotes": (_START, f"{exact} --sample '\u6f22\\'", True),
         "a-quote-after-a-character-past-ascii": (_START, f"{exact} --sample \u6f22'x'", True),
+        # An ASCII digit right after a character past ASCII, which bash in a GB18030 locale reads as the start of a
+        # four-byte character that takes in the byte after the digit, whatever it is: refused inside quotes and out; a
+        # digit before one, or after a letter after one, reads alike in every locale.
+        "a-quote-after-a-digit-after-a-character-past-ascii": (_START, f"{exact} --help \u4e015'; python3 {script} --help; \u4e015'", False),
+        "an-escaped-semicolon-after-a-digit-after-a-character-past-ascii": (_START, f"{exact} --help \u4e015\\;id", False),
+        "a-double-quote-after-a-digit-after-a-character-past-ascii": (_START, f'{exact} --help \u4e015"; id; \u4e015"', False),
+        "a-blank-after-a-digit-after-a-character-past-ascii": (_START, f"{exact} --story \u4e015 61-1", False),
+        "a-digit-after-a-character-past-ascii-in-single-quotes": (_START, f"{exact} --sample '\u4e015'", False),
+        "a-digit-after-a-character-past-ascii-in-double-quotes": (_START, f'{exact} --sample "\u4e015"', False),
+        "a-digit-after-an-escaped-character-past-ascii": (_START, f"{exact} --sample \\\u4e015", False),
+        "a-digit-before-a-character-past-ascii": (_START, f"{exact} --story 61-1\u4e01", True),
+        "a-digit-after-a-letter-after-a-character-past-ascii": (_START, f"{exact} --sample \u4e01a5", True),
     }[case]
 
 
@@ -902,6 +917,15 @@ _EXACT_READINGS = (
     "an-escaped-character-past-ascii",
     "a-backslash-after-a-character-past-ascii-in-single-quotes",
     "a-quote-after-a-character-past-ascii",
+    "a-quote-after-a-digit-after-a-character-past-ascii",
+    "an-escaped-semicolon-after-a-digit-after-a-character-past-ascii",
+    "a-double-quote-after-a-digit-after-a-character-past-ascii",
+    "a-blank-after-a-digit-after-a-character-past-ascii",
+    "a-digit-after-a-character-past-ascii-in-single-quotes",
+    "a-digit-after-a-character-past-ascii-in-double-quotes",
+    "a-digit-after-an-escaped-character-past-ascii",
+    "a-digit-before-a-character-past-ascii",
+    "a-digit-after-a-letter-after-a-character-past-ascii",
 )
 
 
