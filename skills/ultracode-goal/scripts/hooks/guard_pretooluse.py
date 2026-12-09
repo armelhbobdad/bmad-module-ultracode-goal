@@ -5550,7 +5550,11 @@ _REPOSITORY_KEY = re.compile(r"[0-9a-f]{16}")
 # run-history chain, names no project file is likely to carry, and pin copy 1 with the two folders it stands in where
 # the common dir is a main checkout's `.git`, since a project's own files and texts carry `pin.json` (a fixture, a
 # test's data) and even `<git common dir>/ucg/pin.json` (a note on UCG's records), but not `.git/ucg/pin.json`.
-_COMMON_DIR_NAMES = ("pin-history.jsonl", "run-history.jsonl", ".git/ucg/pin.json")
+_COMMON_DIR_NAMES = (
+    RECORD_KINDS["pin-history-copy"][1],
+    RECORD_KINDS["run-history"][1],
+    str(common_dir_home(".git") / RECORD_KINDS["pin-copy-1"][1]),
+)
 
 
 @functools.lru_cache(maxsize=1)
