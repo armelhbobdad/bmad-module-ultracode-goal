@@ -2993,7 +2993,7 @@ def test_a_write_that_fails_keeps_the_earlier_trail(fails, tmp_path, monkeypatch
     `gate-trail-1.md`, no temporary file; the script prints one line on stderr,
     no traceback, nothing on stdout, and exits 1. The write fails as a full
     disk fails it, every file opened for writing in the run folder refused, at
-    the rename that puts the new trail in place, or on a trail text UTF-8
+    the move that puts the new trail in place, or on a trail text UTF-8
     cannot encode (a value argv decoded from a byte that is no UTF-8). `main`
     runs in this process, `render` answering a sample trail. Its seeded cases,
     the earlier trail moved aside before the new one is written, as the script
@@ -3027,10 +3027,18 @@ def test_a_write_that_fails_keeps_the_earlier_trail(fails, tmp_path, monkeypatch
     elif fails == "a-trail-text-utf-8-cannot-encode":
         pass
     elif fails == "the-rename-onto-the-trail":
+        real_link = os.link
+
+        def link(source, target, *args, **kwargs):
+            # The temporary trail's hard link refused, so the move into place falls back to a rename, refused too.
+            if Path(source).name.endswith(".tmp"):
+                raise OSError(errno.EXDEV, "the sample link is refused")
+            return real_link(source, target, *args, **kwargs)
 
         def replace(source, target):
             raise OSError(errno.EXDEV, "the sample rename is refused")
 
+        monkeypatch.setattr(gate_trail.os, "link", link)
         monkeypatch.setattr(gate_trail.os, "replace", replace)
     else:
         real = io.open
@@ -3116,6 +3124,136 @@ def test_a_stopped_write_leaves_no_temporary_file(stopped_by, tmp_path, monkeypa
         )
 
     assert {path.name: path.read_bytes() for path in run_dir.iterdir()} == {"gate-trail.md": earlier}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the mode bits a umask sets are POSIX ones")
+@pytest.mark.parametrize(("umask", "mode"), [pytest.param(0o022, 0o644, id="umask-022"), pytest.param(0o027, 0o640, id="umask-027")])
+def test_the_trail_takes_the_mode_the_umask_gives_a_new_file(umask, mode, tmp_path, monkeypatch, capsys):
+    """The trail an invocation writes over an earlier one takes the mode the
+    umask gives a file `open` creates, `0o666` less the umask, not the
+    owner-only mode of the temporary file it is first written to; the earlier
+    trail, kept beside it, keeps its own mode. `main` runs in this process,
+    `render` answering a sample trail."""
+    import stat
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    earlier = run_dir / "gate-trail.md"
+    earlier.write_bytes(b"# Gate trail: an earlier sample\n")
+    earlier.chmod(0o604)
+    monkeypatch.setattr(gate_trail, "render", lambda *args, **kwargs: "# Gate trail: a later sample\n")
+    previous = os.umask(umask)
+    try:
+        code = gate_trail.main(
+            ["--run-dir", str(run_dir), "--profile", "light", "--epic", "61", "--story", "61-1-sample-story", "--repo", str(tmp_path)]
+        )
+    finally:
+        os.umask(previous)
+    assert code == 0, capsys.readouterr().err
+    modes = {path.name: stat.S_IMODE(path.stat().st_mode) for path in run_dir.iterdir()}
+    assert modes == {"gate-trail.md": mode, "gate-trail-1.md": 0o604}, {name: oct(found) for name, found in modes.items()}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "another-invocation-keeps-its-trail-under-the-same-number-first",
+        "another-invocation-puts-its-trail-in-place-first",
+        "a-file-system-with-no-hard-links",
+        "seeded-a-copy-that-moves-by-replacing-under-the-same-number",
+        "seeded-a-copy-that-moves-by-replacing-in-place",
+    ],
+)
+def test_invocations_at_once_write_over_no_trail(case, tmp_path, monkeypatch, capsys):
+    """Two invocations at once on one run folder write over neither's trail.
+    Where another invocation, which listed the folder at the same moment,
+    keeps its earlier trail under the number this one picked before this one
+    claims it, this one takes the next number; where another puts its trail
+    at `gate-trail.md` after this one moved the earlier trail aside, this one
+    keeps that trail aside too before it puts its own in place. On a file
+    system that makes no hard link it does the same through a rename onto an
+    empty file it created. `main` runs in this process, `render` answering a
+    sample trail, and the other invocation's move is seeded at that moment.
+    Its seeded cases, a copy whose moves replace a file there, as the script's
+    once did, are reported."""
+    import errno
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    earlier = b"# Gate trail: an earlier sample\n"
+    other = b"# Gate trail: another invocation's sample\n"
+    later = "# Gate trail: a later sample\n"
+    (run_dir / "gate-trail.md").write_bytes(earlier)
+    monkeypatch.setattr(gate_trail, "render", lambda *args, **kwargs: later)
+    if case.startswith("seeded-"):
+        monkeypatch.setattr(gate_trail, "_claim", lambda source, target: os.replace(source, target))
+    if case == "a-file-system-with-no-hard-links":
+
+        def link(source, target, *args, **kwargs):
+            raise OSError(errno.EPERM, "the sample file system makes no hard link")
+
+        monkeypatch.setattr(gate_trail.os, "link", link)
+    if case.endswith("in-place-first") or case.endswith("in-place"):
+        real_keep = gate_trail._keep_earlier_trail
+        seeded = []
+
+        def keep(out):
+            kept = real_keep(out)
+            if not seeded:
+                # The other invocation puts its trail in place now, after this one moved the earlier trail aside.
+                seeded.append(out.write_bytes(other))
+            return kept
+
+        monkeypatch.setattr(gate_trail, "_keep_earlier_trail", keep)
+        expected = {"gate-trail-1.md": earlier, "gate-trail-2.md": other, "gate-trail.md": later.encode("utf-8")}
+    else:
+        real_listdir = os.listdir
+        seeded = []
+
+        def listdir(path="."):
+            names = real_listdir(path)
+            if Path(path) == run_dir and not seeded:
+                # The other invocation, which listed the folder at the same moment, keeps its earlier trail under the
+                # same number now.
+                seeded.append((run_dir / "gate-trail-1.md").write_bytes(other))
+            return names
+
+        monkeypatch.setattr(gate_trail.os, "listdir", listdir)
+        expected = {"gate-trail-1.md": other, "gate-trail-2.md": earlier, "gate-trail.md": later.encode("utf-8")}
+
+    code = gate_trail.main(
+        ["--run-dir", str(run_dir), "--profile", "light", "--epic", "61", "--story", "61-1-sample-story", "--repo", str(tmp_path)]
+    )
+
+    said = capsys.readouterr()
+    found = {path.name: path.read_bytes() for path in run_dir.iterdir()}
+    problems = []
+    if code != 0 or said.out != f"{run_dir / 'gate-trail.md'}\n" or said.err:
+        problems.append(f"exit {code}, stdout {said.out!r}, stderr {said.err!r}")
+    if found != expected:
+        problems.append(f"the run folder holds {sorted(found)}, with these bytes, not {sorted(expected)}")
+    if case.startswith("seeded-"):
+        assert problems, case
+    else:
+        assert problems == [], (problems, found)
+
+
+def test_a_folder_at_the_trail_name_ends_the_write_cleanly(tmp_path, monkeypatch, capsys):
+    """A folder standing at `gate-trail.md`, which is no trail and so is not
+    kept aside, ends the write after a bounded number of tries to put the
+    trail in place: the script prints one line on stderr, nothing on stdout,
+    exits 1, and leaves the folder as it was and no temporary file."""
+    run_dir = tmp_path / "run"
+    (run_dir / "gate-trail.md").mkdir(parents=True)
+    monkeypatch.setattr(gate_trail, "render", lambda *args, **kwargs: "# Gate trail: a later sample\n")
+
+    code = gate_trail.main(
+        ["--run-dir", str(run_dir), "--profile", "light", "--epic", "61", "--story", "61-1-sample-story", "--repo", str(tmp_path)]
+    )
+
+    said = capsys.readouterr()
+    assert code == 1 and said.out == "" and len(said.err.strip().splitlines()) == 1, (code, said.out, said.err)
+    assert [path.name for path in run_dir.iterdir()] == ["gate-trail.md"] and (run_dir / "gate-trail.md").is_dir()
 
 
 # Each leftover temporary trail an invocation killed before its clean-up could leave: its name, beside the trail.

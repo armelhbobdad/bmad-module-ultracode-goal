@@ -116,12 +116,21 @@ rather than a run.
 
 A run folder can already hold the trail an earlier invocation wrote. Once the
 new trail is built and written to a temporary file in the run folder, and
-before that file is renamed to `gate-trail.md`, the script moves the one there
-to `gate-trail-<n>.md` in the same folder, `<n>` one past the highest number
-such a file there carries, from 1, so no invocation's trail is written over;
-it prints only the path it wrote. An invocation refused before that moves
-nothing and writes nothing. One that cannot write the new trail, move the
-earlier one or rename the new one into place, a trail text UTF-8 cannot encode
+before that file is put in place as `gate-trail.md`, the script moves the one
+there to `gate-trail-<n>.md` in the same folder, `<n>` one past the highest
+number such a file there carries, from 1, or the next number free where
+another invocation running at once took that one first; it prints only the
+path it wrote. Both moves claim their name without replacing a file (_claim:
+a hard link, then the old name removed, or, where the file system makes no
+hard link, a rename onto an empty file the script itself created there), and
+a trail another invocation put in place meanwhile is kept aside the same way
+before the new one goes in, so no invocation's trail is written over; where
+something that is no trail stands there (a folder, a dangling link) it fails
+after a bounded number of tries. The new
+trail takes the mode the umask gives a new file (`0o666` less the umask), not
+the owner-only mode of the temporary file. An invocation refused before that
+moves nothing and writes nothing. One that cannot write the new trail, move
+the earlier one or put the new one in place, a trail text UTF-8 cannot encode
 among them, leaves the earlier trail where it was, removes its temporary file,
 prints one line on stderr and exits 1; an invocation stopped by any other
 error or an interrupt removes its temporary file too. The temporary file takes
@@ -1455,9 +1464,10 @@ def main(argv: list[str] | None = None) -> int:
 
 def _write_trail(out: Path, text: str) -> None:
     """Write the trail `text` at `out`: first to a temporary file beside it, under a name no other invocation holds,
-    then the earlier trail moved aside, then the temporary file renamed onto `out`. A write that fails leaves the
-    earlier trail where it was, and a rename that fails puts it back; whatever stops it, an error of any kind or an
-    interrupt, raises again once the temporary file is gone."""
+    given the mode the umask gives a new file, then the earlier trail moved aside, then the temporary file put in
+    place at `out`, a trail another invocation put there meanwhile moved aside first; no move replaces a file. A write
+    that fails leaves the earlier trail where it was, and a move into place that fails puts it back; whatever stops
+    it, an error of any kind or an interrupt, raises again once the temporary file is gone."""
     descriptor, name = tempfile.mkstemp(prefix=f".{out.name}.", suffix=".tmp", dir=out.parent)
     temporary = Path(name)
     kept = None
@@ -1469,8 +1479,18 @@ def _write_trail(out: Path, text: str) -> None:
             raise
         with handle:
             handle.write(text)
+        # mkstemp makes the file for its owner alone; the trail takes the mode a file `open` creates.
+        os.chmod(temporary, _new_file_mode())
         kept = _keep_earlier_trail(out)
-        os.replace(temporary, out)
+        for _attempt in range(_PLACEMENT_TRIES):
+            try:
+                _claim(temporary, out)
+                break
+            except FileExistsError:
+                # Another invocation put its trail in place since: keep that one aside too.
+                _keep_earlier_trail(out)
+        else:
+            raise FileExistsError(f"{out} was taken at each of {_PLACEMENT_TRIES} tries to put the trail in place")
     except BaseException:
         if kept is not None and not out.exists():
             kept.rename(out)
@@ -1479,15 +1499,57 @@ def _write_trail(out: Path, text: str) -> None:
         raise
 
 
+# How many times the new trail is offered its place before the invocation gives up: each try after the first follows
+# a trail another invocation put there, or something there that is no trail and so stays (a folder, a dangling link).
+_PLACEMENT_TRIES = 100
+
+
+def _new_file_mode() -> int:
+    """The mode the umask gives a file `open` creates: `0o666` less the umask."""
+    mask = os.umask(0o022)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
+def _claim(source: Path, target: Path) -> None:
+    """Give the file at `source` the name `target` without replacing a file there: a hard link, then `source`
+    removed; where the file system makes no hard link, a rename onto an empty file created at `target` by this call
+    alone. A file at `target` raises FileExistsError, and `source` gone FileNotFoundError, each with both names left
+    as they were."""
+    try:
+        os.link(source, target)
+    except (FileExistsError, FileNotFoundError):
+        raise
+    except OSError:
+        os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+        try:
+            os.replace(source, target)
+        except BaseException:
+            os.unlink(target)
+            raise
+        return
+    os.unlink(source)
+
+
 def _keep_earlier_trail(out: Path) -> Path | None:
     """Move the trail an earlier invocation wrote at `out` to `gate-trail-<n>.md` beside it, `<n>` one past the
-    highest number such a file there carries, from 1; return where it went, or None when `out` holds no trail."""
+    highest number such a file there carries, from 1, or the next number free where another invocation took that one
+    first; return where it went, or None when `out` holds no trail, another invocation having moved it first
+    included."""
     if not out.is_file():
         return None
     numbers = [int(kept.group(1)) for kept in map(_KEPT_TRAIL.fullmatch, os.listdir(out.parent)) if kept]
-    target = out.with_name(f"gate-trail-{max(numbers, default=0) + 1}.md")
-    out.rename(target)
-    return target
+    number = max(numbers, default=0) + 1
+    while True:
+        target = out.with_name(f"gate-trail-{number}.md")
+        try:
+            _claim(out, target)
+        except FileExistsError:
+            number += 1
+            continue
+        except FileNotFoundError:
+            return None
+        return target
 
 
 if __name__ == "__main__":

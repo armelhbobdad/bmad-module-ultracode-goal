@@ -764,6 +764,14 @@
       ],
       "outside": "59feaef4bd185f797da51a969260c91639445fd1258f9fcd76c088bde6cc905f",
       "words": "the reviewed sentence on a kernel script that refuses the first-launch form on a pinned repository, in the ucg-resolve and ucg-status skills, now names the re-arm script of the skill copy rearm.py chooses, the one UCG's hook commands name, else the one the last arming recorded, so its entries hold their new hashes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_trail.py",
+      "done": [
+        "extended"
+      ],
+      "outside": "e0538e24a310370c4a1817ad7ff5db18823a25607fa0827b9d16cb163ce6862e",
+      "words": "a failed write now refuses the hard link that puts the new trail in place as well as the rename it falls back to; three test functions: the trail takes the mode the umask gives a new file, two invocations at once write over neither trail, with a file system that makes no hard link and seeded copies whose moves replace a file, and a folder at the trail name ends the write cleanly"
     }
   ]
 }
