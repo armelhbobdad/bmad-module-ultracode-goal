@@ -18,7 +18,11 @@ that reading against bash itself.
   `command_not_found_handle`), once with `bash -c` and once through `eval`
   with extglob on, as Claude Code runs a command, traces exactly one simple
   command, starts the stub start path alone, with the words the guard read
-  as its argv, and writes no file. The corpus holds: commands that hide a
+  as its argv, and writes no file. Bash runs in a working folder holding
+  files the corpus's globs match (`a`, `x`, `sample`), so a glob read as text
+  that bash expands shows, and the case runs twice: under C.UTF-8, and under
+  a GB18030 or Big5 locale (the first `locale -a` lists, its charmap read
+  with `locale charmap`), skipped where none is installed, saying so. The corpus holds: commands that hide a
   second statement, a rebinding or an expansion from a reading that is not
   bash's (a quote or a line continuation inside a `#` comment, an ANSI-C
   quote, one split by a line continuation, double-quoted text inside a
@@ -27,15 +31,22 @@ that reading against bash itself.
   inside the first five words); the forms the exact form admits (quoted and
   escaped paths, quoted arguments holding operators and keywords, line
   continuations outside single quotes, characters past ASCII, empty
-  arguments); every shell metacharacter, expansion and operator as an
-  argument; and two sets generated from fixed seeds, one of commands
+  arguments); a backslash after a character past ASCII, an escape and a
+  line continuation, which the exact form refuses; every shell
+  metacharacter, expansion and operator as an argument; the characters the
+  guard front's sweep spelled (U+0301 after `a`, U+2028, U+202F) beside the
+  ones first written in their place; and two sets generated from fixed seeds, one of commands
   spelled in random pieces with random tails of special characters, one of
   commands built from words the exact form admits. The case also asserts the
   corpus holds commands the exact form allows, so the check is not empty.
-  Its cases whose ids start with `seeded` read two earlier readings of the
-  exact form, one that read no `#` comment as bash does, and one that also
-  read a quote opened inside a comment as opening quoted text; the check
-  reports a command each allows that bash runs as two simple commands.
+  Its cases whose ids start with `seeded` read earlier readings of the
+  exact form: one that read no `#` comment as bash does, and one that also
+  read a quote opened inside a comment as opening quoted text, each allowing
+  a command bash runs as two simple commands; one that admits glob
+  characters bare, allowing a `*` bash expands to the folder's files; and,
+  under the double-byte locale, one that reads a backslash after a
+  character past ASCII as an escape, allowing an escaped `;` bash there
+  reads as the end of the command. The check reports each.
 
 Linux with bash only: skipped elsewhere. The guard is loaded in this process
 for its reading, never started as the hook; a seeded copy is written to a
@@ -87,15 +98,48 @@ def _load(path: Path):
     return module
 
 
+# The files of bash's working folder, which the corpus's globs (`*`, `?`, `[a]`, `@(a)`) match, and what each holds.
+_SANDBOX_FILES = {"a": "sample a\n", "x": "sample x\n", "sample": "sample\n"}
+# The two locales bash runs in: C.UTF-8, and a double-byte one where `locale -a` lists one.
+_LOCALES = ("c-utf-8", "a-double-byte-locale")
+# The charmaps of the double-byte locales the case runs in, in the order it takes the first installed.
+_DOUBLE_BYTE_CHARMAPS = ("GB18030", "BIG5", "BIG5-HKSCS")
+
+
 class _World(NamedTuple):
     start: str
     stubs: Path
     sandbox: Path
     log: Path
+    locale: str
 
 
-def _world(tmp_path: Path) -> _World:
-    """A stub start path, a folder of stub commands and an empty working folder, each under `tmp_path`."""
+def _double_byte_locale() -> str | None:
+    """The first locale `locale -a` lists whose charmap is GB18030 or Big5 (Big5-HKSCS after them); None where there
+    is none."""
+    try:
+        listed = subprocess.run(["locale", "-a"], capture_output=True, text=True, timeout=_TIMEOUT).stdout.split()
+    except (OSError, subprocess.SubprocessError):
+        return None
+    found = {}
+    for name in listed:
+        charmap = subprocess.run(
+            ["locale", "charmap"], env={"LC_ALL": name, "PATH": os.environ.get("PATH", "")}, capture_output=True, text=True, timeout=_TIMEOUT
+        ).stdout.strip().upper()
+        if charmap in _DOUBLE_BYTE_CHARMAPS and charmap not in found:
+            found[charmap] = name
+    return next((found[charmap] for charmap in _DOUBLE_BYTE_CHARMAPS if charmap in found), None)
+
+
+def _world(tmp_path: Path, locale: str = "c-utf-8") -> _World:
+    """A stub start path, a folder of stub commands and a working folder holding the files the corpus's globs match,
+    each under `tmp_path`, and the locale bash runs in; the case is skipped, saying so, where the double-byte locale
+    it asks for is not installed."""
+    name = "C.UTF-8"
+    if locale == "a-double-byte-locale":
+        name = _double_byte_locale()
+        if name is None:
+            pytest.skip("no GB18030 or Big5 locale is installed: `locale -a` lists none, so bash runs in none here")
     start = tmp_path / "sample-python" / "bin" / "python3"
     stubs = tmp_path / "sample-stubs"
     for path in (start, *(stubs / name for name in _STUB_NAMES)):
@@ -104,7 +148,30 @@ def _world(tmp_path: Path) -> _World:
         path.chmod(0o755)
     sandbox = tmp_path / "sample-sandbox"
     sandbox.mkdir()
-    return _World(str(start), stubs, sandbox, tmp_path / "sample-stub.log")
+    _put_back(sandbox)
+    return _World(str(start), stubs, sandbox, tmp_path / "sample-stub.log", name)
+
+
+def _put_back(sandbox: Path) -> list[str]:
+    """The names in `sandbox` a run wrote, made, changed or took away, each then put back as _SANDBOX_FILES holds
+    it, anything else removed."""
+    touched = []
+    for name in sorted(os.listdir(sandbox)):
+        path = sandbox / name
+        kept = name in _SANDBOX_FILES and path.is_file() and not path.is_symlink()
+        if kept and path.read_text(encoding="utf-8", errors="replace") == _SANDBOX_FILES[name]:
+            continue
+        touched.append(name)
+        if path.is_dir() and not path.is_symlink():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    for name, text in _SANDBOX_FILES.items():
+        if not (sandbox / name).exists():
+            if name not in touched:
+                touched.append(name)
+            (sandbox / name).write_text(text, encoding="utf-8")
+    return touched
 
 
 class _Run(NamedTuple):
@@ -140,8 +207,8 @@ def _bash_run(command: str, mode: str, world: _World) -> _Run:
     env = {
         "PATH": str(world.stubs),
         "HOME": str(world.sandbox),
-        "LANG": "C.UTF-8",
-        "LC_ALL": "C.UTF-8",
+        "LANG": world.locale,
+        "LC_ALL": world.locale,
         "PS4": _MARK,
         "SAMPLE_STUB_LOG": str(world.log),
         "BASH_FUNC_command_not_found_handle%%": _NOT_FOUND,
@@ -153,14 +220,9 @@ def _bash_run(command: str, mode: str, world: _World) -> _Run:
         argv = [_BASH, "--norc", "--noprofile", "-c", 'shopt -s extglob; set -x; eval "$SAMPLE_COMMAND"']
     done = subprocess.run(argv, cwd=world.sandbox, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=_TIMEOUT)
     traces = os.fsdecode(done.stderr).count(_MARK) - (mode != "bash-c")
-    files = sorted(os.listdir(world.sandbox))
-    for name in files:
-        path = world.sandbox / name
-        if path.is_dir() and not path.is_symlink():
-            shutil.rmtree(path)
-        else:
-            path.unlink()
-    return _Run(traces, _calls(world.log), files)
+    # The files of the working folder are the globs' matches and must stay: one a run wrote, changed or took away is
+    # one it wrote.
+    return _Run(traces, _calls(world.log), _put_back(world.sandbox))
 
 
 def _problems(guard, command: str, world: _World) -> list[str]:
@@ -309,14 +371,31 @@ _ARGUMENTS = [
     "a\u2028b",
     "a\uff1bid",
     "\u00e1b",
+    "a\u0301b",
     "\u00a0;id",
     "a\ud800b",
     "\u3000id",
+    "\u2028id",
     "a\u0085b",
     "a\x0bb",
     "a\x0cb",
     "a\x1cb",
     "na\u00efve \u00e9 \u00fc \u6f22\u5b57",
+    # A backslash after a character past ASCII, which bash in a GB18030, GBK, Big5 or Big5-HKSCS locale reads as part
+    # of that character: an escape and a line continuation, refused; a backslash before one, or inside single quotes.
+    "\u6f22\\;python3 {K} --help",
+    "\u6f22\\;PYTHONPATH=/x python3 {K} --help",
+    "\u6f22\\\npython3 {K} --help",
+    "\u3041\\;id",
+    "\u6f22\\>out",
+    "\u6f22\\|id",
+    "\u00e9\\ x",
+    '"\u6f22\\\nx"',
+    "\\\u6f22",
+    "\\\u6f22\\;id",
+    "'\u6f22\\'",
+    "\u6f22'x'",
+    "\u6f22\"x\"",
     # Escapes the exact form reads as one character.
     "a\\ b",
     "\\;",
@@ -327,9 +406,26 @@ _ARGUMENTS = [
 
 # Characters before and after the whole exact form.
 _PREFIXES = ["", " ", "\t", "\u00a0", "\u2028", "\x0b", "\x0c", "\x1c", "\x1f", "\x85", "\u3000", "\ufeff", "\n"]
-_SUFFIXES = ["", " ", "\n", "\u00a0", "\u2028", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x1f", "\x85", "\u3000", "\u2000", "\u200a"]
+_SUFFIXES = [
+    "",
+    " ",
+    "\n",
+    "\u00a0",
+    "\u2028",
+    "\x0b",
+    "\x0c",
+    "\x1c",
+    "\x1d",
+    "\x1e",
+    "\x1f",
+    "\x85",
+    "\u3000",
+    "\u2000",
+    "\u200a",
+    "\u202f",
+]
 # Characters inside the first five words.
-_INSIDE = [" ", "\u00a0", "\x0b", "\x0c", "\x1c", "\x85", "\u3000", "\uff1b", "\u0301", "\ud800"]
+_INSIDE = [" ", "\u00a0", "\x0b", "\x0c", "\x1c", "\x85", "\u3000", "\uff1b", "\u0301", "\ud800", "\u2028"]
 # The commands of the cases above whose words are written another way.
 _WHOLE = [
     "\x1c\n" + _HEAD + " --help",
@@ -360,7 +456,7 @@ _TAIL_ALPHABET = [
     *"ab =:,./-_@%+",
     *("${PWD:", "}", "${BASH_VERSINFO[", "]}", "PATH=1"),
     *"'\"\\$`#;&|<>(){}[]*?~!^\n\t\r",
-    *("$'", '$"', "((", "${", "$[", "\u00a0", "\u2028", "\uff1b", "\u0301", "\x0b", "\x1c", "\\\n"),
+    *("$'", '$"', "((", "${", "$[", "\u00a0", "\u2028", "\uff1b", "\u0301", "\x0b", "\x1c", "\\\n", "\u6f22", "\u3041"),
 ]
 
 
@@ -525,25 +621,60 @@ _QUOTED_AS_TEXT = _COMMENT_BLIND.replace(
 ''',
 )
 
-# Each seeded case: the reading appended to a copy of the guard, and a command it allows that bash runs as two.
+# A reading whose bare characters include the glob characters: a `*` it reads as text bash expands to the working
+# folder's files.
+_GLOBS_BARE = """
+
+_EXACT_WORD = re.compile(_EXACT_WORD.pattern.replace("[A-Za-z0-9_@%+=:,./", r"[A-Za-z0-9_@%+=:,./*?\\[\\]", 1))
+"""
+
+# A reading that takes a backslash after a character past ASCII for an escape, as bash does in a UTF-8 locale.
+_WIDE_BACKSLASH_AS_ESCAPE = """
+
+def _backslash_after_wide(text):
+    return False
+"""
+
+# Each seeded case: the reading appended to a copy of the guard, the locale bash runs in, a command the reading
+# allows, and what the check reports for it.
 _SEEDED = {
-    "seeded-a-reading-blind-to-comments": (_COMMENT_BLIND, _HEAD + " #'\npython3 {K} #'"),
-    "seeded-a-reading-that-takes-a-quote-in-a-comment-for-text": (_QUOTED_AS_TEXT, _HEAD + " --x #'\n((x=1)) #'"),
+    "seeded-a-reading-blind-to-comments": (_COMMENT_BLIND, "c-utf-8", _HEAD + " #'\npython3 {K} #'", "bash runs 2 traced commands"),
+    "seeded-a-reading-that-takes-a-quote-in-a-comment-for-text": (
+        _QUOTED_AS_TEXT,
+        "c-utf-8",
+        _HEAD + " --x #'\n((x=1)) #'",
+        "bash runs 2 traced commands",
+    ),
+    "seeded-a-reading-that-admits-glob-characters-bare": (_GLOBS_BARE, "c-utf-8", _HEAD + " *", "where the guard read"),
+    "seeded-a-reading-that-takes-a-backslash-after-a-wide-character-for-an-escape": (
+        _WIDE_BACKSLASH_AS_ESCAPE,
+        "a-double-byte-locale",
+        _HEAD + " \u6f22\\;python3 {K} --help",
+        "bash runs 2 traced commands",
+    ),
 }
+_CASES = [
+    pytest.param("the-guard", "c-utf-8", id="the-guard"),
+    pytest.param("the-guard", "a-double-byte-locale", id="the-guard-in-a-double-byte-locale"),
+    *(pytest.param(case, locale, id=case) for case, (_reading, locale, _command, _said) in _SEEDED.items()),
+]
 
 
-@pytest.mark.parametrize("case", ["the-guard", *_SEEDED])
-def test_allowed_commands_run_as_one_kernel_call(case, tmp_path):
-    world = _world(tmp_path)
+@pytest.mark.parametrize(("case", "locale"), _CASES)
+def test_allowed_commands_run_as_one_kernel_call(case, locale, tmp_path):
+    world = _world(tmp_path, locale)
     if case in _SEEDED:
-        reading, command = _SEEDED[case]
+        reading, _locale, command, said = _SEEDED[case]
         copy = tmp_path / "sample-skill" / "scripts" / "hooks" / _GUARD.name
         copy.parent.mkdir(parents=True)
         copy.write_text(_GUARD.read_text(encoding="utf-8") + reading, encoding="utf-8")
         seeded = _load(copy)
         kernel = os.path.join(seeded._scripts_dir(), "gate_eval.py")
         problems = _problems(seeded, command.replace("{S}", world.start).replace("{K}", kernel), world)
-        assert any("bash runs 2 traced commands" in problem for problem in problems), problems
+        assert any(said in problem for problem in problems), problems
+        # The guard refuses the same command.
+        guard = _load(_GUARD)
+        assert not guard._exact_kernel_call(command.replace("{S}", world.start).replace("{K}", os.path.join(guard._scripts_dir(), "gate_eval.py")), world.start)
         return
     guard = _load(_GUARD)
     corpus = _corpus(guard, world)

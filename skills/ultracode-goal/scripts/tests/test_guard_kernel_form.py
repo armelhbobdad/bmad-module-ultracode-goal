@@ -833,6 +833,17 @@ def _exact_reading(case: str, scripts: str) -> tuple[str, str, bool]:
         "a-line-break-then-a-file-separator": (_START, f"{exact} --help\n\x1c", False),
         "a-file-separator-then-a-line-break": (_START, f"\x1c\n{exact} --help", False),
         "a-no-break-space-before-it": (_START, f"\u00a0{exact} --help", False),
+        # A backslash right after a character past ASCII, which bash in a GB18030, GBK, Big5 or Big5-HKSCS locale reads
+        # as part of that character: refused outside single quotes; a backslash before one, or one inside single
+        # quotes, and a quote after one, read alike in every locale.
+        "an-escaped-semicolon-after-a-character-past-ascii": (_START, f"{exact} \u6f22\\;python3 {script} --help", False),
+        "a-line-continuation-after-a-character-past-ascii": (_START, f"{exact} \u6f22\\\npython3 {script}", False),
+        "an-escaped-space-after-a-character-past-ascii": (_START, f"{exact} --sample \u00e9\\ x", False),
+        "a-line-continuation-after-a-character-past-ascii-in-double-quotes": (_START, f'{exact} "\u6f22\\\nx"', False),
+        "a-backslash-after-an-escaped-character-past-ascii": (_START, f"{exact} \\\u6f22\\;", False),
+        "an-escaped-character-past-ascii": (_START, f"{exact} --sample \\\u6f22", True),
+        "a-backslash-after-a-character-past-ascii-in-single-quotes": (_START, f"{exact} --sample '\u6f22\\'", True),
+        "a-quote-after-a-character-past-ascii": (_START, f"{exact} --sample \u6f22'x'", True),
     }[case]
 
 
@@ -883,6 +894,14 @@ _EXACT_READINGS = (
     "a-line-break-then-a-file-separator",
     "a-file-separator-then-a-line-break",
     "a-no-break-space-before-it",
+    "an-escaped-semicolon-after-a-character-past-ascii",
+    "a-line-continuation-after-a-character-past-ascii",
+    "an-escaped-space-after-a-character-past-ascii",
+    "a-line-continuation-after-a-character-past-ascii-in-double-quotes",
+    "a-backslash-after-an-escaped-character-past-ascii",
+    "an-escaped-character-past-ascii",
+    "a-backslash-after-a-character-past-ascii-in-single-quotes",
+    "a-quote-after-a-character-past-ascii",
 )
 
 

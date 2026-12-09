@@ -5248,13 +5248,40 @@ def _kernel_paths() -> frozenset[str]:
 # letters, digits and `_@%+=:,./-`, and any character past ASCII but a lone surrogate, on none of which bash splits a
 # word or expands it), a single-quoted span, a double-quoted one holding no `$`, backquote or backslash, or one
 # escaped character. None of them holds a line break or a carriage return, a `#` outside quotes, or a `$` or a
-# backquote outside single quotes, so a word the exact form reads is one bash reads alike.
+# backquote outside single quotes, so a word the exact form reads is one bash reads alike, once a backslash right
+# after a character past ASCII is refused (_backslash_after_wide).
 _EXACT_WORD = re.compile(r"""(?:[A-Za-z0-9_@%+=:,./\x80-\ud7ff\ue000-\U0010ffff-]|'[^'\n\r]*'|"[^"$`\\\n\r]*"|\\[^\n\r$`#])+""")
 _EXACT_BLANKS = re.compile(r"[ \t]+")
 # What bash reads as blanks around a command line: a space, a tab, and a line break that ends an empty line or the
 # last one. `str.strip` removes more (a vertical tab, a form feed, the separators \x1c to \x1f, U+0085, a no-break
 # space, the other Unicode spaces), each of which bash reads as text of a word.
 _LINE_BLANKS = " \t\n"
+
+
+def _backslash_after_wide(text: str) -> bool:
+    """Whether `text` holds, outside single quotes, a backslash right after a character past ASCII, an escaped one
+    included. Claude Code sends the command as UTF-8, where such a character ends in a byte from 0x80 to 0xBF; in a
+    GB18030, GBK, Big5 or Big5-HKSCS locale bash reads that byte as the lead byte of a two-byte character and the
+    backslash (0x5C) as its trail byte, so the backslash escapes nothing and an escaped `;` or a line continuation
+    ends the command there. It is the one byte the exact form admits after such a character that those encodings fold
+    into it and that bash gives a meaning to: blanks, quotes, `#`, `$` and the other ASCII bytes it admits bare
+    (`%+,-./:=`) are no trail byte in any of them, and the letters, digits, `@` and `_` they do fold mean nothing to
+    bash in a word with no `$`, so the word's bytes stay the same."""
+    quote, previous = "", ""
+    index, size = 0, len(text)
+    while index < size:
+        char = text[index]
+        if char == "\\" and quote != "'":
+            if previous > "\x7f":
+                return True
+            previous = text[index + 1 : index + 2]
+            index += 2
+            continue
+        if char in "'\"" and quote in ("", char):
+            quote = "" if quote else char
+        previous = char
+        index += 1
+    return False
 
 
 def _joined_lines(text: str) -> str:
@@ -5282,13 +5309,17 @@ def _joined_lines(text: str) -> str:
 
 def _exact_words(command: str) -> list[str] | None:
     """The words bash runs `command` with when it reads it as one simple command with no expansion; None where it
-    may read it otherwise. The command is read as bash reads it, or refused: each backslash-newline pair bash takes
-    out before it splits words is taken out (_joined_lines), and the blanks bash reads around the line are trimmed,
-    those alone; then a line break or a carriage return left anywhere, a `#` that starts a word outside quotes, a `$`
-    or a backquote outside single quotes, and any other character no word of _EXACT_WORD holds outside quotes (an
-    operator, a redirection, a glob, a brace, a tilde) refuse it. What is left is words of _EXACT_WORD between
-    spaces and tabs, each read as bash reads it: a single-quoted span, and a double-quoted one with no `$`,
-    backquote or backslash, are text."""
+    may read it otherwise. The command is read as bash reads it, in a UTF-8 locale and in a GB18030, GBK, Big5 or
+    Big5-HKSCS one alike, or refused: a backslash right after a character past ASCII outside single quotes, which
+    bash in those double-byte locales reads as part of that character (_backslash_after_wide), refuses it; each
+    backslash-newline pair bash takes out before it splits words is taken out (_joined_lines), and the blanks bash
+    reads around the line are trimmed, those alone; then a line break or a carriage return left anywhere, a `#` that
+    starts a word outside quotes, a `$` or a backquote outside single quotes, and any other character no word of
+    _EXACT_WORD holds outside quotes (an operator, a redirection, a glob, a brace, a tilde) refuse it. What is left is
+    words of _EXACT_WORD between spaces and tabs, each read as bash reads it: a single-quoted span, and a
+    double-quoted one with no `$`, backquote or backslash, are text."""
+    if _backslash_after_wide(command):
+        return None
     text = _joined_lines(command).strip(_LINE_BLANKS)
     words: list[str] = []
     index = 0
