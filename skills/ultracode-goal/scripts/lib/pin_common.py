@@ -401,7 +401,7 @@ LAUNCH_ENTRY = "launch"
 PIN_WRITE_ENTRY = "pin-write"
 
 
-def _segments_latest_first(common_dir) -> list[str]:
+def segments_latest_first(common_dir) -> list[str]:
     """The segment ids that name a folder in the state root's segments folder, the latest first; none where that
     folder cannot be listed."""
     segments = record_path("segment-record", common_dir, segment_id=_HAS_PIN_ANY_SEGMENT, name=SEGMENT_RECORD).parent.parent
@@ -432,7 +432,7 @@ def current_segment(common_dir) -> str | None:
     """The latest of the segment ids whose folder in the state root's segments folder holds a record that reads
     (segment_entries); None when no folder holds one. A folder with no record, or with one that does not read, is
     skipped, by the guard and the Stop hook alike."""
-    for segment in _segments_latest_first(common_dir):
+    for segment in segments_latest_first(common_dir):
         if segment_entries(common_dir, segment) is not None:
             return segment
     return None
@@ -442,7 +442,7 @@ def last_launch_segment(common_dir) -> str | None:
     """The segment of the last completed launch: the latest segment whose record reads and holds a `launch` entry;
     None when no record holds one, as before a first launch completes. A half-made segment, cut or refused before
     its launch entry, is skipped."""
-    for segment in _segments_latest_first(common_dir):
+    for segment in segments_latest_first(common_dir):
         if any(entry.get("entry") == LAUNCH_ENTRY for entry in segment_entries(common_dir, segment) or ()):
             return segment
     return None

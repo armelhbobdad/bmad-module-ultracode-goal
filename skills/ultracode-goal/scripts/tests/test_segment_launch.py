@@ -80,6 +80,9 @@ records it writes beside the pin.
   pending launches and consumes it. Where the pin pair is broken by another
   cause, the guard's deny and preflight name the broken-pin way out, and the
   broken-state ruling it names lets the next preflight launch.
+- A launch due on a latest segment with no completed launch, its clock
+  reading the same second as the launch that left it, names its segment a
+  second past every segment folder and completes.
 - After a pin-history append stopped between its two writes, the next launch,
   a pin break in the same segment or a boundary re-pin opening a later one,
   leaves the two pin-history copies byte-equal, the stopped line in both, and
@@ -1229,10 +1232,11 @@ def _guard_decides(fixture, command: str) -> tuple[str, str]:
     return output.get("permissionDecision", "allow"), output.get("permissionDecisionReason", "")
 
 
-def _kernel_call(fixture) -> str:
-    """A kernel call in the kernel start form on the start path the current segment's record holds."""
+def _kernel_call(fixture, scripts: Path = _SCRIPTS) -> str:
+    """A kernel call in the kernel start form on the start path the current segment's record holds, of the copy of
+    the skill whose scripts folder is `scripts`."""
     start = _report_start_path(fixture)
-    return f"{shlex.quote(start)} -I -S -B {shlex.quote(str(_SCRIPTS / 'gate_eval.py'))} --help"
+    return f"{shlex.quote(start)} -I -S -B {shlex.quote(str(scripts / 'gate_eval.py'))} --help"
 
 
 def _report_start_path(fixture) -> str:
@@ -1244,9 +1248,10 @@ def _report_start_path(fixture) -> str:
     return start
 
 
-def _completed(fixture, printed: dict) -> list[str]:
+def _completed(fixture, printed: dict, scripts: Path = _SCRIPTS) -> list[str]:
     """What is wrong with a launch preflight completed: its segment current and holding a `launch` entry, the pin sound
-    and naming that segment, and the armed guard letting a kernel call through."""
+    and naming that segment, and the armed guard letting through a kernel call of the copy whose scripts folder is
+    `scripts`, the one the launch armed from."""
     lib = _lib()
     common = _common_dir(fixture)
     problems = []
@@ -1258,7 +1263,7 @@ def _completed(fixture, printed: dict) -> list[str]:
         problems.append(f"the pin reads {lib.pin_common.opt_in_state(common).state}")
     if json.loads(_path(fixture, "pin-copy-1").read_bytes())["segment"] != printed["segment"]:
         problems.append("pin copy 1 names another segment")
-    decision, reason = _guard_decides(fixture, _kernel_call(fixture))
+    decision, reason = _guard_decides(fixture, _kernel_call(fixture, scripts))
     if decision != "allow":
         problems.append(f"the guard refuses a kernel call: {reason[:300]}")
     return problems
@@ -1387,6 +1392,45 @@ def test_launch_due_on_an_unfinished_segment(state, inputs, repository):
     assert _completed(fixture, printed) == []
     if inputs.endswith("pin-break-ruling"):
         assert printed["consumed"] == [_entry_hash(ruling)], printed["consumed"]
+
+
+# Written into a copy of preflight_check.py before its main guard: a clock that reads the same second at every
+# launch, as two launches a second apart can.
+_SAME_SECOND = """
+_real_segment_id = ids.segment_id
+
+
+def _segment_id_in_one_second(moment=None):
+    return _real_segment_id(moment) if moment is not None else "seg-20260101T000000Z"
+
+
+ids.segment_id = _segment_id_in_one_second
+"""
+
+
+@pytest.mark.parametrize("state", _UNFINISHED)
+def test_relaunch_in_the_same_second(state, repository, tmp_path):
+    """A launch due on a latest segment with no completed launch, in the same second as the launch that left it: the
+    new segment is named past every segment folder, the one whose record does not read included, and never writes
+    into it."""
+    fixture = repository
+    script = _seeded_copy(tmp_path, "preflight_check.py", _SAME_SECOND, wraps=(), before=_MAIN_GUARD)
+    done = fixture.run(script=script)
+    assert done.returncode == 0, done.stderr
+    first = json.loads(done.stdout)["launch"]
+    assert first["segment"] == "seg-20260101T000000Z"
+    _unfinish(fixture, state, first["segment"])
+    left = _path(fixture, "segment-record", segment_id=first["segment"], name="segment")
+    try:
+        done = fixture.run(script=script)
+    finally:
+        if state == "record-unreadable":
+            left.chmod(0o644)
+
+    assert done.returncode == 0 and "Traceback" not in done.stderr, done.stderr
+    again = json.loads(done.stdout)["launch"]
+    assert again["segment"] == "seg-20260101T000001Z", again["segment"]
+    assert _completed(fixture, again, script.parent) == []
 
 
 @pytest.mark.parametrize("pending", ["nothing-pending", "a-pin-break-ruling-pending"])

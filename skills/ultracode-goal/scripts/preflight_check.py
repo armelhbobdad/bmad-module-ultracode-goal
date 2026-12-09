@@ -2842,7 +2842,10 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
     launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
     pin_common.level_histories(common_dir)
-    segment = new_segment_id(previous)
+    # Past every segment folder, not only the current segment: a folder a stopped launch left, whose record does not
+    # read, is no segment's, and a new segment never writes into it.
+    folders = pin_common.segments_latest_first(common_dir)
+    segment = new_segment_id(folders[0] if folders else previous)
     launch_steps.write_segment_record(common_dir, segment, _segment_fields(project_root, found, options.workflow_values))
     rows = _plan_rows(project_root, options.impl_artifacts, options.epic)
     _write_plan_rows(common_dir, segment, pin_common.LAUNCH_PLAN_ROWS, "launch", options.epic, rows)
