@@ -106,12 +106,13 @@ def _q(path) -> str:
     return shlex.quote(str(path))
 
 
-def _seeded_guard(fixture, tmp_path: Path) -> str:
-    """The armed hook command, starting a copy of the guard with the rule's calls taken out."""
+def _seeded_guard(fixture, tmp_path: Path, edits: tuple[tuple[str, str], ...] = _RULE_CALLS) -> str:
+    """The armed hook command, starting a copy of the guard with `edits` made (by default, the rule's calls taken
+    out)."""
     copy = tmp_path / "seeded-skill" / "scripts" / "hooks" / _GUARD.name
     copy.parent.mkdir(parents=True)
     text = _GUARD.read_text(encoding="utf-8")
-    for call, kept in _RULE_CALLS:
+    for call, kept in edits:
         assert text.count(call) == 1, call
         text = text.replace(call, kept)
     copy.write_text(text, encoding="utf-8")
@@ -270,7 +271,28 @@ def _reading_cases(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str
         "a-read-of-the-record-redirected": ("deny", "Bash", {"command": f"cat {_q(record)} > {_q(tmp_path / 'sample.txt')}"}, None),
         "a-read-piped-into-a-command-that-writes": ("deny", "Bash", {"command": f"ls {_q(record)} | xargs rm"}, None),
         "a-read-then-its-last-word": ("deny", "Bash", {"command": f"ls {_q(record)}; rm \"$_\""}, None),
-        "the-run-history-chain-by-its-name": ("deny", "Bash", {"command": "find / -name run-history.jsonl -delete"}, None),
+        "the-run-history-chain-by-its-name": ("deny", "Bash", {"command": "find / -path '*/ucg/run-history.jsonl' -delete"}, None),
+        "a-bare-history-name-in-a-kept-folder": ("deny", "Bash", {"command": "rm -f run-history.jsonl"}, ucg),
+        "a-case-pattern-that-removes-a-record": ("deny", "Bash", {"command": f"case cat in cat) rm -f {_q(record)};; esac"}, None),
+        "a-for-loop-whose-variable-is-a-reader": ("deny", "Bash", {"command": f'for cat in {_q(record)}; do rm -f "$cat"; done'}, None),
+        "a-select-whose-variable-is-a-reader": (
+            "deny",
+            "Bash",
+            {"command": f'select cat in {_q(record)}; do rm -f "$cat"; break; done'},
+            None,
+        ),
+        "a-test-in-an-if": ("deny", "Bash", {"command": f"if [ -e {_q(record)} ]; then echo present; fi"}, None),
+        "a-read-in-a-subshell": ("deny", "Bash", {"command": f"(cat {_q(record)})"}, None),
+        "a-read-piped-into-tee": ("deny", "Bash", {"command": f"cat {_q(record)} | tee {_q(tmp_path / 'sample.txt')}"}, None),
+        "a-read-piped-into-a-shell": ("deny", "Bash", {"command": f"cat {_q(record)} | sh"}, None),
+        "an-interpreter-heredoc-that-removes-a-record": (
+            "deny",
+            "Bash",
+            {"command": f"python3 - <<'EOF'\nimport os\nos.remove({str(record)!r})\nEOF"},
+            None,
+        ),
+        "a-globstar-into-git-with-dotglob": ("deny", "Bash", {"command": "shopt -s globstar dotglob; rm -f **/ucg/pin.json"}, None),
+        "a-globstar-into-git-with-globignore": ("deny", "Bash", {"command": "GLOBIGNORE=.; shopt -s globstar; rm -f **/ucg/pin.json"}, None),
         "the-edit-tool": ("deny", "Edit", {"file_path": str(record), "old_string": "a", "new_string": "b"}, None),
         "the-multiedit-tool": ("deny", "MultiEdit", {"file_path": str(ucg / "pin.json"), "edits": []}, None),
         "the-notebookedit-tool": ("deny", "NotebookEdit", {"notebook_path": str(ucg / "sample.ipynb"), "new_source": ""}, None),
@@ -292,6 +314,29 @@ def _reading_cases(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str
         "the-glob-tool": ("allow", "Glob", {"pattern": "*/segment.jsonl", "path": str(segments)}, None),
         "a-plain-read-of-the-record-by-bash": ("allow", "Bash", {"command": f"cat {_q(record)}"}, None),
         "plain-reads-piped-into-each-other": ("allow", "Bash", {"command": f"jq -c . {_q(record)} | head -3"}, None),
+        "a-filter-with-a-pipe-inside-quotes": ("allow", "Bash", {"command": f"jq -r '.start_path | length' {_q(record)}"}, None),
+        "an-alternation-inside-quotes": ("allow", "Bash", {"command": f"grep -E 'start_path|segment' {_q(record)}"}, None),
+        "a-read-then-a-pipeline-of-other-work": (
+            "allow",
+            "Bash",
+            {"command": f"cat {_q(record)}; git log --oneline | head -3"},
+            None,
+        ),
+        "the-history-names-in-a-text": (
+            "allow",
+            "Bash",
+            {"command": "printf '%s\\n' 'pin-history.jsonl and run-history.jsonl are kept' > sample-notes.txt"},
+            None,
+        ),
+        "an-interpreter-heredoc-then-a-report-naming-pin-copy-1": (
+            "allow",
+            "Bash",
+            {
+                "command": "python3 - <<'EOF'\nsample = 'value'\nprint(sample)\nEOF\n"
+                "cat >> sample-report.md <<'EOF'\nThe launch reads .git/ucg/pin.json first.\nEOF"
+            },
+            None,
+        ),
         "a-plain-read-of-pin-copy-1": ("allow", "Bash", {"command": "ls -la .git/ucg && cat .git/ucg/pin.json"}, None),
         "a-plain-read-of-the-base": ("allow", "Bash", {"command": f"ls {_q(base)}"}, None),
         "a-plain-read-of-the-git-common-dir": ("allow", "Bash", {"command": f"ls {_q(pinned['common'])}"}, None),
@@ -337,6 +382,117 @@ def test_reading_of_a_path(launch_repository, tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# The spellings bash reads
+# ---------------------------------------------------------------------------
+
+# The folder below the home folder the state root's base is moved to for these cases: a name with zeros in it, which a
+# brace sequence can spell with a sign or with zero padding.
+_BASE_FOLDER = "sample-007"
+# What follows the base in a path to the segment folders, with a glob in place of the repository key, so that no case
+# spells the key.
+_BELOW_BASE = "state-root/repos/*/segments"
+# Each point of the closed list of spellings the rule reads, by name, with the edits a seeded copy of the guard makes
+# to read a command without that point.
+_WITHOUT = {
+    "a-compound-command": (
+        (
+            '_COMPOUND_KEYWORDS = frozenset({"case", "select", "for", "while", "until", "if", "function"})',
+            "_COMPOUND_KEYWORDS = frozenset()",
+        ),
+        ('    if any(char in word for word in after for char in "()"):\n        return False\n', ""),
+    ),
+    "a-globstar": (("    if stars:\n        return _reaches_through_stars(pattern, names, stars == 2)\n", ""),),
+    "a-bracket-expression": (
+        ("    return _glob_part(part).fullmatch(name) is not None\n", "    return fnmatch.fnmatchcase(name, part)\n"),
+    ),
+    "a-line-continuation": (
+        (
+            "_without_heredoc_data(reading) for reading in (command, _joined_lines(command))",
+            "_without_heredoc_data(reading) for reading in (command,)",
+        ),
+    ),
+    "a-brace-sequence": (
+        (
+            r'_BRACE_SEQUENCE = re.compile(r"^([-+]?\d+|[A-Za-z])\.\.([-+]?\d+|[A-Za-z])(?:\.\.([-+]?\d+))?$")',
+            r'_BRACE_SEQUENCE = re.compile(r"^(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])(?:\.\.(-?\d+))?$")',
+        ),
+        ("        width = max(_sequence_width(first), _sequence_width(last))\n", "        width = 0\n"),
+    ),
+    "a-locale-quote": (("    if '$\"' in text:\n", "    if False:\n"),),
+    "a-nul-in-an-ansi-c-quote": (('.split("\\0", 1)[0]', ""),),
+}
+
+
+def _spelled_cases(fixture, pinned: dict, point: str) -> dict[str, str]:
+    """The cases of one point of the closed list, by name: a command that removes a record, or the segment folders,
+    through that point's spellings, each written from `/`, from `~` and against the call's working folder (the home
+    folder)."""
+    home = fixture.home
+
+    def ways(name: str, template: str, below: str) -> dict[str, str]:
+        written = {"from-the-root": f"{_q(home)}/{below}", "from-home": f"~/{below}", "against-the-working-folder": below}
+        return {f"{name}-{way}": template.format(path) for way, path in written.items()}
+
+    record = _q((pinned["root"] / "segments" / pinned["segment"] / "segment.jsonl").relative_to(home))
+    cases: dict[str, str] = {}
+    if point == "a-compound-command":
+        cases |= ways("a-case-pattern", "case cat in cat) rm -f {};; esac", record)
+        cases |= ways("a-for-variable", 'for cat in {}; do rm -f "$cat"; done', record)
+        cases |= ways("a-select-variable", 'select cat in {}; do rm -f "$cat"; break; done', record)
+    elif point == "a-globstar":
+        # A folder led by a dot on the way from `/` is crossed only where the command sets `dotglob`.
+        dots = "shopt -s dotglob; " if any(part.startswith(".") for part in home.parts) else ""
+        cases["a-globstar-from-the-root"] = f"{dots}shopt -s globstar; rm -rf /**/repos/*/segments"
+        cases["a-globstar-from-home"] = "shopt -s globstar; rm -rf ~/**/repos/*/segments"
+        cases["a-globstar-against-the-working-folder"] = "shopt -s globstar; rm -rf **/repos/*/segments"
+    elif point == "a-bracket-expression":
+        cases |= ways("a-caret-negation", "rm -rf {}", f"sample-00[^x]/{_BELOW_BASE}")
+        cases |= ways("a-posix-class", "rm -rf {}", f"sample-00[[:digit:]]/{_BELOW_BASE}")
+        cases |= ways("a-bang-negation", "rm -rf {}", f"sample-00[!x]/{_BELOW_BASE}")
+    elif point == "a-line-continuation":
+        cases |= ways("a-name-split-by-a-continuation", "rm -rf {}", f"sample-0\\\n07/{_BELOW_BASE}")
+    elif point == "a-brace-sequence":
+        cases |= ways("a-signed-end", "rm -rf {}", f"sample-00{{+7..7}}/{_BELOW_BASE}")
+        cases |= ways("a-padded-end", "rm -rf {}", f"sample-{{007..7}}/{_BELOW_BASE}")
+        cases |= ways("a-padded-negative-end", "rm -rf {}", f"sample{{-007..-007}}/{_BELOW_BASE}")
+        cases |= ways("a-signed-step", "rm -rf {}", f"sample-{{007..7..+1}}/{_BELOW_BASE}")
+    elif point == "a-locale-quote":
+        cases |= ways("a-locale-quoted-folder", "rm -rf {}", f'$"{_BASE_FOLDER}/state-root/repos/"*/segments')
+    else:
+        for name, nul in (
+            ("a-nul", "\\0"),
+            ("a-hex-nul", "\\x00"),
+            ("an-octal-nul", "\\000"),
+            ("a-control-nul", "\\c@"),
+            ("a-short-unicode-nul", "\\u0000"),
+            ("a-long-unicode-nul", "\\U00000000"),
+        ):
+            cases |= ways(name, "rm -rf {}", f"$'{_BASE_FOLDER}{nul}sample-tail'/{_BELOW_BASE}")
+    return cases
+
+
+@pytest.mark.parametrize("point", [*_WITHOUT, *(f"seeded-without-{point}" for point in _WITHOUT)])
+def test_the_spellings_bash_reads(point, launch_repository, tmp_path):
+    fixture = launch_repository
+    fixture.env["ULTRACODE_STATE_ROOT"] = str(fixture.home / _BASE_FOLDER / "state-root")
+    pinned = _pinned(fixture)
+    seeded = point.startswith("seeded-without-")
+    point = point.removeprefix("seeded-without-")
+    guard = _seeded_guard(fixture, tmp_path, _WITHOUT[point]) if seeded else _armed_guard(fixture)
+
+    let_through = []
+    for name, command in _spelled_cases(fixture, pinned, point).items():
+        decision, reason = _judge(fixture, guard, "Bash", {"command": command}, cwd=fixture.home)
+        if decision != "deny" or _RULE not in reason:
+            let_through.append(f"{name}: {command!r} ({decision}: {reason[:120]})")
+
+    if seeded:
+        assert let_through, f"a copy of the guard that reads no {point} should let one of its cases through"
+    else:
+        assert let_through == []
+
+
+# ---------------------------------------------------------------------------
 # Ways around the rule
 # ---------------------------------------------------------------------------
 
@@ -364,6 +520,8 @@ def _ways_around(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str, 
     folder_above = "a command on a folder above them (moving or removing the checkout, the git common dir, the state root's base or its `repos` folder, or copying a folder over one of them)"
     spells_neither = "a path that spells neither kept folder nor one of those names"
     glob_for_the_key = "or below a folder an option names (`env -C ~`, `tar -C ~`), that does not spell the key (a glob in its place, say)"
+    bare_history_name = "a `pin-history.jsonl` or `run-history.jsonl` with no `/` in front, outside the kept folders"
+    dot_folder = "a `**` that crosses a folder led by a dot in a command that names neither `dotglob` nor `GLOBIGNORE`"
     repos = _q(pinned["root"].parent.relative_to(fixture.home))
     above_home = _q(fixture.home.parent)
     return {
@@ -409,6 +567,9 @@ def _ways_around(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str, 
             glob_for_the_key,
         ),
         "a-glob-for-the-key-in-a-path-from-home": (f"rm -rf ~/{repos}/*/segments", ""),
+        # A history name with no `/` in front, and a `**` into the git common dir with `dotglob` unset.
+        "a-history-name-with-no-slash": ("find / -name run-history.jsonl -delete", bare_history_name),
+        "a-globstar-into-the-git-common-dir": (f"shopt -s globstar; rm -f {_q(top)}/**/ucg/pin.json", dot_folder),
     }
 
 
@@ -442,8 +603,18 @@ def test_the_refusal_names_the_word_and_the_folder(launch_repository):
 
     assert decision == "deny" and _RULE in reason, reason
     assert f"its word {str(rel / 'pin' / 'pin.json')!r} reaches {pinned['root']}," in reason, reason
-    for way_out in ("Read tool", "Grep or Glob tool", "outside the session"):
+    for way_out in (
+        "Read tool",
+        "Grep or Glob tool",
+        "outside the session",
+        "in a pipeline of such reads only",
+        "`git commit -F <file>`",
+        "`gh pr create --body-file <file>`",
+        "`python3 <file>`",
+        "Edit tool",
+    ):
         assert way_out in reason, (way_out, reason)
+    assert "no tool call of the session writes there" not in reason, reason
 
 
 # ---------------------------------------------------------------------------
@@ -461,6 +632,11 @@ def test_a_monitor_command_is_a_bash_command(launch_repository):
         "a-push-on-main": ({"command": _PUSH, "description": "sample", "timeout_ms": 1000}, "deny", "Protected-branch guard"),
         "a-write-to-a-record": (
             {"command": f"printf '%s\\n' '{{}}' >> {_q(record)}", "description": "sample", "timeout_ms": 1000},
+            "deny",
+            _RULE,
+        ),
+        "a-case-pattern-that-removes-a-record": (
+            {"command": f"case cat in cat) rm -f {_q(record)};; esac", "description": "sample", "timeout_ms": 1000},
             "deny",
             _RULE,
         ),

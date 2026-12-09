@@ -789,6 +789,21 @@
       ],
       "outside": "6f90a85307fe8ccfdfa32d250e4eccfe1cc8bc8454c0ee468de3c0ca9454b732",
       "words": "the reviewed list of sentences on a hook rejection gains the preflight sentence on the baseline check of a launch due on an unfinished segment, which now names UCG's own hook commands beside its refusal of a launch"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_csr_latch_path_deny_reason_states_the_rule": "fdc0136aa5aaf8cf695d6d943c8d4dd86b1748ea0f9a8965197be92901bb65cd",
+        "test_csr_bash_read_of_the_latch_allowed": "34c574bfd7b6f6095e276ceda8b006b359d45296fc8370c845c8ff216b32ba34",
+        "test_csr_latch_read_the_guard_cannot_vouch_for_is_denied": "dd8c024219c9fef25e601f14784f3dbebf7286de301d8dd7d1a67545036670b3"
+      },
+      "outside": "df1c02a4c452883d209ad89339a061ff7a615ee405c85b3bf66d7fe1f168c884",
+      "words": "the latch rule reads a command as bash reads it: a `|` inside quotes cuts no pipeline, so a grep whose pattern holds one is now a read, and a test inside an `if` is no plain read, so both cases leave the read lists for a test function of their own, which also covers a `case`, `for` and `select` that hand the latch on, a subshell, a read piped into `tee`, the latch and the store split by a line continuation, and a heredoc body an interpreter runs; the latch deny's sentence on a pipe now says a `|` inside quotes cuts nothing"
     }
   ]
 }

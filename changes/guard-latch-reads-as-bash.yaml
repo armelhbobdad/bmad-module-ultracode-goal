@@ -1,0 +1,6 @@
+type: breaking
+scope: ultracode-goal
+summary: |
+  While a run latch is present, the `PreToolUse` guard now reads a Bash command as bash reads it before it lets a segment that names the latch (by its path or as `.mem-state.json`) through as a read, or decides whether a command names the recall store. A `|` inside quotes cuts no pipeline, so `grep -E 'a|b'` of the latch is a read, and a read counts as one in a pipeline of reads only, whatever another pipeline of the command holds. A segment led by a compound command's keyword (`case`, `for`, `select`, `if`, `while`, `until`, `function`), or holding a `(` or `)`, is no read, so `if [ -e <latch> ]; then ...; fi` is now refused. A command is read as written and with each line continuation taken out, and a `$"..."` word, a `$'...'` word that holds a NUL, a brace sequence with a sign or zero padding, and a bracket expression with `^` or a POSIX class are read as bash reads them. A heredoc body a known interpreter other than a shell runs (`python3 - <<'EOF'`) no longer makes the guard read the body of a later `cat` or `tee` heredoc as commands.
+migration: |
+  Test for the latch with a plain command (`test -e <latch>`, or `[ -e <latch> ] && ...`) or read it with the Read tool, not inside an `if`, `while`, `until`, `case`, `for` or `select`, or in a subshell.

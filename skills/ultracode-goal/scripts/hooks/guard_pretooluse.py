@@ -57,14 +57,17 @@ Enforces invariants that must NOT live in memory (context, not enforcement):
      - The latch file, whatever the latch holds: a Write, Edit, MultiEdit or
        NotebookEdit call that names the latch path is denied, and so is a Bash
        segment that names it, by path or by its file name on its own
-       (_names_file_name), and is not a plain read (_read_segment). Read,
-       Grep and Glob are left alone, since Finalize reads the latch.
+       (_names_file_name), and is not a plain read (_segment_reads: a
+       reader, in a pipeline of readers only, with no compound command or
+       `(`, as for UCG's records below). Read, Grep and Glob are left
+       alone, since Finalize reads the latch.
      - The store, when the latch names a usable store path: a Read, Grep,
        Glob, Write, Edit, MultiEdit, NotebookEdit or Bash call that names that
        path is denied.
-     Both read a Bash command without each heredoc body the guard can tell
-     bash only hands to a `cat` or `tee` that leads its simple command, as
-     data (_without_heredoc_data, whose section comment lists the
+     Both read a Bash command as written and with its line continuations
+     taken out (_joined_lines), each without each heredoc body the guard can
+     tell bash only hands to a `cat` or `tee` that leads its simple command,
+     as data (_without_heredoc_data, whose section comment lists the
      conditions); every other body is read as commands.
      A Bash segment is exempt from both only when it runs this skill's own
      scripts/mem_recall.py or scripts/mem_observation.py, by path, as
@@ -223,32 +226,55 @@ working folder, `~`, the home and working-folder spellings and brace
 expansion read as the store rule reads them, its links resolved where they
 exist when the call is checked; and a name on its own counts, as the
 latch's file name does (_record_names: the repository key, the state
-root's own folder name, and `pin-history.jsonl`, `run-history.jsonl` and
-`.git/ucg/pin.json`). It refuses:
+root's own folder name, `.git/ucg/pin.json`, and `pin-history.jsonl` and
+`run-history.jsonl` after a `/`). It reads a word in the spellings of a
+closed list only: plain text, single and double quotes, backslash
+escapes, `$'...'` (its escapes decoded, its text ending at a NUL) and
+`$"..."`, line continuations (a command is read as written and with each
+one taken out, _joined_lines), the `~` forms, brace lists and sequences
+(a sign on either end and on the step, zero padding, as bash reads them),
+and the globs `*`, `?`, `**` (as bash's `globstar` reads it, crossing a
+folder led by a dot only in a command that names `dotglob` or
+`GLOBIGNORE`) and bracket expressions (`[!...]`, `[^...]`, the POSIX
+classes). Every other spelling counts as a path built at run time:
+extglob patterns, parameter, arithmetic, command and process
+substitution, aliases and functions, and history expansion. It refuses:
   - a Write, Edit, MultiEdit or NotebookEdit call whose path lies under
     either folder or holds one of those names;
   - a Bash command, other than one kernel call in the kernel start form
     (_exact_kernel_call), with a segment that names a path under either
     folder or holds one of those names and is not a plain read
-    (_read_segment, _command_allows_reads): a `cat`, `head`, `ls`, `grep`
-    or `jq` of a record passes, a redirection, a pipe into a command that
-    is no read, or a `$_` does not.
+    (_segment_reads): a command led by `cat`, `head`, `tail`, `wc`, `ls`,
+    `stat`, `test`, `grep` or `jq` of a record passes, in a pipeline of
+    such reads only, whatever another pipeline of the command holds (a `|`
+    inside quotes cuts nothing); a redirection, a pipe into a command that
+    is no read, a `$_`, a compound command (`case`, `for`, `select`, `if`,
+    `while`, `until`, a function) or a `(` does not. A heredoc body a known
+    interpreter other than a shell runs is read for the paths it names, not
+    for a change of what the commands after it run.
   The deny names the word that matched and the folder it reached, and the
-  way out: read a record with the Read tool or a plain read, search with
-  Grep or Glob; only UCG's kernel scripts, or the operator outside the
-  session, write there.
+  ways out: read a record with the Read tool or a plain read, search with
+  Grep or Glob; carry text that names them in a file the Write tool wrote
+  (`git commit -F <file>`, `gh pr create --body-file <file>`, `python3
+  <file>`), or change a source file with the Edit tool; UCG's kernel
+  scripts, and the operator outside the session, write there.
   Stated limits, as for the recall store: a path a program builds at run
   time (from a variable, from what it reads, from an archive's members,
-  from the contents of a folder it copies whole); a path that spells
-  neither kept folder nor one of those names (a relative path after a `cd`
-  into a folder above them, or below a folder an option names (`env -C ~`,
-  `tar -C ~`), that does not spell the key (a glob in its place, say); a
-  `..` or a glob after a link that leads into them), though a path from `/`
-  or `~` with a glob in place of the key still counts; a command on a
-  folder above them (moving or removing the checkout, the git common dir,
-  the state root's base or its `repos` folder, or copying a folder over
-  one of them); and any tool other than the ones this guard reads (Bash,
-  Monitor and the four file tools above).
+  from the contents of a folder it copies whole), and a path spelled in a
+  way outside the closed list above, which counts as one; a path that
+  spells neither kept folder nor one of those names (a relative path after
+  a `cd` into a folder above them, or below a folder an option names (`env
+  -C ~`, `tar -C ~`), that does not spell the key (a glob in its place,
+  say); a `..` or a glob after a link that leads into them; a
+  `pin-history.jsonl` or `run-history.jsonl` with no `/` in front, outside
+  the kept folders (`find / -name run-history.jsonl -delete`); a `**` that
+  crosses a folder led by a dot in a command that names neither `dotglob`
+  nor `GLOBIGNORE`, though a shell profile can set `dotglob`), though a
+  path from `/` or `~` with a glob in place of the key still counts; a
+  command on a folder above them (moving or removing the checkout, the git
+  common dir, the state root's base or its `repos` folder, or copying a
+  folder over one of them); and any tool other than the ones this guard
+  reads (Bash, Monitor and the four file tools above).
   A path that takes more than _MAX_LONG_LOOKUPS lookups to resolve is
   refused as too long to check.
 
@@ -3215,7 +3241,7 @@ _GLOB_CHARS = re.compile(r"[*?\[]")
 _BRACE_LIMIT = 64
 _BRACE_STEPS = 256
 _BRACE_WORD_CAP = 1024
-_BRACE_SEQUENCE = re.compile(r"^(-?\d+|[A-Za-z])\.\.(-?\d+|[A-Za-z])(?:\.\.(-?\d+))?$")
+_BRACE_SEQUENCE = re.compile(r"^([-+]?\d+|[A-Za-z])\.\.([-+]?\d+|[A-Za-z])(?:\.\.([-+]?\d+))?$")
 
 # The scripts the exemption admits, under <skill-root>/scripts/.
 _RECALL_SCRIPTS = ("mem_recall.py", "mem_observation.py")
@@ -3704,18 +3730,36 @@ def _ansi_c_char(match: re.Match) -> str:
 
 
 def _decode_ansi_c(text: str) -> str:
-    """Each $'...' word decoded and quoted again, so shlex reads it as one word."""
+    """Each $'...' word decoded and quoted again, so shlex reads it as one word.
+    As in bash, a decoded body ends at its first NUL (`\\0`, `\\x00`, `\\c@` and
+    the other spellings of it): the text after it inside the quotes is dropped."""
     return _ANSI_C.sub(
-        lambda match: shlex.quote(_ANSI_C_ESCAPE.sub(_ansi_c_char, match.group(1))),
+        lambda match: shlex.quote(_ANSI_C_ESCAPE.sub(_ansi_c_char, match.group(1)).split("\0", 1)[0]),
         text,
     )
+
+
+# Bash's locale quoting, $"...": outside a locale with a message catalogue for
+# the text, the text as a double-quoted word. A `$"` is read as a `"` as well.
+_LOCALE_QUOTE = re.compile(r'\$"')
+
+
+def _quote_readings(text: str) -> list[str]:
+    """The text as written, then read with each $'...' word decoded
+    (_decode_ansi_c), then with each `$"` read as `"`, in every combination."""
+    out = [text]
+    if "$'" in text:
+        out.append(_decode_ansi_c(text))
+    if '$"' in text:
+        out.extend([_LOCALE_QUOTE.sub('"', reading) for reading in out])
+    return list(dict.fromkeys(out))
 
 
 def _mentions_claude_mem(value: str) -> bool:
     """True when `.claude-mem` sits anywhere in the value, read with its quotes
     and backslashes taken out and its $'...' words decoded."""
     target = _fold(".claude-mem")
-    texts = [value, _decode_ansi_c(value)] if "$'" in value else [value]
+    texts = _quote_readings(value)
     return any(target in _fold(_QUOTING.sub("", text)) for text in texts)
 
 
@@ -3735,18 +3779,30 @@ def _spellings(text: str, homes: list[str], cwd: str) -> list[str]:
     return out
 
 
+def _sequence_width(end: str) -> int:
+    """The width bash pads a numeric sequence to for one of its ends: the end's
+    length where it has a leading zero (`05`, `-05`), else none."""
+    digits = end.lstrip("-+")
+    return len(end) if end[:1] != "+" and len(digits) > 1 and digits[0] == "0" else 0
+
+
 def _brace_sequence(body: str) -> list[str] | None:
-    """The words of a `{a..b}` or `{a..b..step}` sequence, or None."""
+    """The words of a `{a..b}` or `{a..b..step}` sequence, or None. As in bash,
+    each end and the step may carry a sign, the step's is ignored, and an end
+    with a leading zero pads every number to the wider end's length."""
     match = _BRACE_SEQUENCE.match(body)
     if not match:
         return None
     first, last, step_text = match.groups()
     step = abs(int(step_text)) if step_text else 1
     step = step or 1
-    numeric = [part.lstrip("-").isdigit() for part in (first, last)]
+    numeric = [part.lstrip("-+").isdigit() for part in (first, last)]
     if all(numeric):
         start, end = int(first), int(last)
-        to_text = str
+        width = max(_sequence_width(first), _sequence_width(last))
+
+        def to_text(number: int) -> str:
+            return f"{number:0{width}d}"
     elif not any(numeric):
         start, end = ord(first), ord(last)
         to_text = chr
@@ -3852,10 +3908,144 @@ def _components(path: str) -> list[str]:
     return [part for part in path.split(os.sep) if part]
 
 
-def _under(path: str, root: str) -> bool:
+# The POSIX character classes a bracket expression names, `[[:digit:]]` and the
+# others, by their ASCII members. Outside ASCII a class's members follow the
+# locale, so a class is read as holding every character past ASCII too, and a
+# negated bracket expression as matching them all: a wider match, never a
+# narrower one.
+_GLOB_CLASSES = {
+    "alnum": "0-9A-Za-z",
+    "alpha": "A-Za-z",
+    "ascii": "\\x00-\\x7f",
+    "blank": " \\t",
+    "cntrl": "\\x00-\\x1f\\x7f",
+    "digit": "0-9",
+    "graph": "!-~",
+    "lower": "a-z",
+    "print": " -~",
+    "punct": "!-/:-@\\[-`{-~",
+    "space": "\\t-\\r ",
+    "upper": "A-Z",
+    "word": "0-9A-Za-z_",
+    "xdigit": "0-9A-Fa-f",
+}
+
+
+def _bracket(part: str, index: int) -> tuple[str, int] | None:
+    """The bracket expression opening at part[index] as a regular expression,
+    read as bash reads it, and the index past it; None where no `]` closes it,
+    so its `[` is a plain character. `!` or `^` first negates it, a `]` first
+    is a member, `[:class:]`, `[=c=]` and `[.c.]` name members, a backslash
+    escapes the character after it, and `a-z` is a range."""
+    size = len(part)
+    pos = index + 1
+    negated = pos < size and part[pos] in "!^"
+    if negated:
+        pos += 1
+    members: list[str] = []
+    wide = False
+    first = True
+    while pos < size:
+        char = part[pos]
+        if char == "]" and not first:
+            body = "".join(members) + ("\\x80-\\U0010ffff" if wide and not negated else "")
+            if not body:
+                return None
+            return f"[{'^' if negated else ''}{body}]", pos + 1
+        first = False
+        if char == "[" and part[pos + 1 : pos + 2] in (":", "=", "."):
+            kind = part[pos + 1]
+            close = part.find(kind + "]", pos + 2)
+            if close != -1:
+                name = part[pos + 2 : close]
+                if kind == ":":
+                    members.append(_GLOB_CLASSES.get(name, "\\x00-\\U0010ffff"))
+                    wide = True
+                else:
+                    members.extend(re.escape(c) for c in name)
+                pos = close + 2
+                continue
+        if char == "\\" and pos + 1 < size:
+            pos += 1
+            char = part[pos]
+        if part[pos + 1 : pos + 2] == "-" and pos + 2 < size and part[pos + 2] != "]":
+            last = part[pos + 2]
+            members.append(f"{re.escape(char)}-{re.escape(last)}" if char <= last else re.escape(char))
+            pos += 3
+            continue
+        members.append(re.escape(char))
+        pos += 1
+    return None
+
+
+@functools.lru_cache(maxsize=4096)
+def _glob_part(part: str) -> re.Pattern[str]:
+    """One name's glob as a regular expression, read as bash reads it: `*` any
+    run of characters, `?` any one, a bracket expression as _bracket reads it,
+    a backslash escaping the character after it. Each matches a name led by a
+    dot too, as bash does with `dotglob` set: a wider match, never a narrower
+    one."""
+    out: list[str] = []
+    index, size = 0, len(part)
+    while index < size:
+        char = part[index]
+        if char == "*":
+            out.append(".*")
+        elif char == "?":
+            out.append(".")
+        elif char == "[" and (bracket := _bracket(part, index)) is not None:
+            out.append(bracket[0])
+            index = bracket[1]
+            continue
+        elif char == "\\" and index + 1 < size:
+            index += 1
+            out.append(re.escape(part[index]))
+        else:
+            out.append(re.escape(char))
+        index += 1
+    return re.compile("".join(out), re.DOTALL)
+
+
+def _glob_matches_name(name: str, part: str) -> bool:
+    """Whether one name's glob (_glob_part) matches the name."""
+    return _glob_part(part).fullmatch(name) is not None
+
+
+def _reaches_through_stars(pattern: list[str], names: list[str], dots: bool) -> bool:
+    """Whether the glob's parts can match the root's names whole, a `**` part
+    matching any run of names, as bash's `globstar` reads it: none led by a
+    dot, as bash reads it with `dotglob` unset, unless `dots`. Its parts past
+    the root's depth match what lies under it."""
+    reached = {0}
+    for name in names:
+        reach = set(reached)
+        for index in reached:
+            while index < len(pattern) and pattern[index] == "**":
+                index += 1
+                reach.add(index)
+        following: set[int] = set()
+        for index in reach:
+            if index == len(pattern):
+                continue
+            part = pattern[index]
+            if part == "**":
+                if dots or not name.startswith("."):
+                    following.add(index)
+            elif _glob_matches_name(name, part):
+                following.add(index + 1)
+        if not following:
+            return False
+        reached = following
+    return True
+
+
+def _under(path: str, root: str, stars: int = 0) -> bool:
     """True when `path` is the root, lies under it, or is a glob that can match
-    it or a path under it (both folded). A `**` above the root's depth is a
-    search from an ancestor, the accepted residual, so it is not a match."""
+    it or a path under it (both folded), each name's glob read by
+    _glob_matches_name. With `stars` 0 (the store and the latch), a `**` above
+    the root's depth is a search from an ancestor, the accepted residual, so
+    it is not a match. With `stars` 1 or 2 (UCG's records), a `**` matches any
+    run of names (_reaches_through_stars), with 2 those led by a dot too."""
     if path == root:
         return True
     if path.startswith(root if root.endswith(os.sep) else root + os.sep):
@@ -3863,10 +4053,12 @@ def _under(path: str, root: str) -> bool:
     if not _GLOB_CHARS.search(path):
         return False
     pattern, names = _components(path), _components(root)
+    if stars:
+        return _reaches_through_stars(pattern, names, stars == 2)
     if len(pattern) < len(names):
         return False
     for part, name in zip(pattern, names):
-        if part == "**" or not fnmatch.fnmatchcase(name, part):
+        if part == "**" or not _glob_matches_name(name, part):
             return False
     return True
 
@@ -3920,10 +4112,12 @@ def _names_store(
     cwd: str,
     *,
     whole: bool,
+    stars: int = 0,
 ) -> bool:
     """True when the text names a root: holding it anywhere, as a whole
     (`whole`), or through any path-like piece of it, in any home or cwd
-    spelling and any brace expansion, against any base."""
+    spelling and any brace expansion, against any base. A glob's `**` is
+    read as _under reads it for `stars`."""
     for spelling in _spellings(text, homes, cwd):
         for variant in _brace_variants(spelling):
             folded = _fold(variant)
@@ -3934,18 +4128,18 @@ def _names_store(
             for candidate in candidates:
                 for base in bases:
                     forms = _abs_forms(candidate, base, homes, cwd)
-                    if any(_under(path, root) for path in forms for root in roots):
+                    if any(_under(path, root, stars) for path in forms for root in roots):
                         return True
     return False
 
 
 @functools.lru_cache(maxsize=None)
 def _word_names(
-    word: str, roots: tuple[str, ...], cwd: str, homes: tuple[str, ...], whole: bool
+    word: str, roots: tuple[str, ...], cwd: str, homes: tuple[str, ...], whole: bool, stars: int = 0
 ) -> bool:
     """_names_store for one shell word or raw chunk against the cwd, memoized:
     a long command repeats its words across segments and separator sets."""
-    return _names_store(word, roots, [cwd], list(homes), cwd, whole=whole)
+    return _names_store(word, roots, [cwd], list(homes), cwd, whole=whole, stars=stars)
 
 
 @functools.lru_cache(maxsize=None)
@@ -3958,24 +4152,27 @@ def _words(text: str) -> tuple[str, ...]:
 
 
 @functools.lru_cache(maxsize=None)
-def _bash_names(segment: str, roots: tuple[str, ...], cwd: str, homes: tuple[str, ...]) -> bool:
+def _bash_names(
+    segment: str, roots: tuple[str, ...], cwd: str, homes: tuple[str, ...], stars: int = 0
+) -> bool:
     """True when one shell segment names a root.
 
     The whole text is searched for a root; each shell word counts whole and by
     its pieces; each whitespace-separated chunk of the raw text counts by its
     pieces too, since it keeps what shlex drops (an unquoted Windows backslash
     path) and still reads a segment whose quoting does not parse. A segment
-    with a $'...' word is read decoded as well.
+    with a $'...' word or a `$"` is read in each of its _quote_readings. A
+    glob's `**` is read as _under reads it for `stars`.
     """
-    texts = [segment, _decode_ansi_c(segment)] if "$'" in segment else [segment]
+    texts = _quote_readings(segment)
     for text in texts:
         for spelling in _spellings(text, list(homes), cwd):
             folded = _fold(spelling)
             if any(_holds_root(folded, root) for root in roots):
                 return True
-        if any(_word_names(word, roots, cwd, homes, True) for word in _words(text)):
+        if any(_word_names(word, roots, cwd, homes, True, stars) for word in _words(text)):
             return True
-        if any(_word_names(chunk, roots, cwd, homes, False) for chunk in text.split()):
+        if any(_word_names(chunk, roots, cwd, homes, False, stars) for chunk in text.split()):
             return True
     return False
 
@@ -4161,9 +4358,17 @@ _READ_REFUSED = (">", "`", "$(", "<(", "=~")
 _LAST_WORD = re.compile(r"\$\{?_(?![A-Za-z0-9_])")
 
 # A pipe, `|` or `|&`, but not `||`. A read piped into another command can
-# hand the path on (`ls <latch> | xargs rm`), so in a command holding one,
-# every segment must be a read for any of them to count as one.
+# hand the path on (`ls <latch> | xargs rm`), so a read counts as one only
+# where its pipeline holds reads alone (_segment_reads).
 _PIPE = re.compile(r"(?<!\|)\|(?!\|)")
+
+# The keywords that lead a compound command, and the one that defines a
+# function. A segment they lead is no plain read: a `case` runs the command
+# after a pattern's `)`, which no separator cuts off, a `for` or `select`
+# takes the word after it for a variable's name, so `for cat in <latch>`
+# reads as `cat`, and `if`, `while` and `until` open a compound that a pipe
+# after its closing word hands on whole.
+_COMPOUND_KEYWORDS = frozenset({"case", "select", "for", "while", "until", "if", "function"})
 
 
 def _read_segment(segment: str) -> bool:
@@ -4171,15 +4376,25 @@ def _read_segment(segment: str) -> bool:
     keyword and group-opener strip, it is led by one of _LATCH_READERS, by
     bare name, with nothing of _READ_REFUSED in it and no leading assignment
     that changes command lookup or what the command loads. A segment that
-    runs nothing (a bare `fi`, a closing brace) counts as one too."""
+    runs nothing (a bare `fi`, a closing brace) counts as one too. A segment
+    led by a compound command's keyword (_COMPOUND_KEYWORDS), or holding,
+    after the words that lead it, a `(` or `)` outside quotes (a `case`
+    pattern's, a function definition's, a subshell's), is none."""
     if any(marker in segment for marker in _READ_REFUSED):
         return False
     try:
         words = _tokenize(segment)
+        masked = _tokenize(_mask_quoted(segment))
     except ValueError:
         return False
     rest = _strip_leading_noise(words)
-    if any(_EXEMPT_UNSAFE_ASSIGNMENT.match(w) for w in words[: len(words) - len(rest)]):
+    lead = words[: len(words) - len(rest)]
+    if any(_EXEMPT_UNSAFE_ASSIGNMENT.match(w) for w in lead):
+        return False
+    if any(w.lstrip(_GROUP_OPENERS).lower() in _COMPOUND_KEYWORDS for w in lead):
+        return False
+    after = [word.lstrip(_GROUP_OPENERS) for word in masked[len(lead) : len(lead) + 1]] + masked[len(lead) + 1 :]
+    if any(char in word for word in after for char in "()"):
         return False
     return not rest or rest[0] in _LATCH_READERS
 
@@ -4199,6 +4414,141 @@ def _command_allows_reads(command: str) -> bool:
         for separators in _STORE_SEPARATOR_SETS
         for segment in re.split(separators, command)
     )
+
+
+# What makes the cut into pipelines (_flat_pipelines) unsure: a substitution, a
+# process substitution or a parameter expansion, any of which may hold a `|`
+# or a quote bash reads otherwise.
+_FLAT_UNSURE = ("$(", "`", "<(", ">(", "${", "$[")
+
+
+@functools.lru_cache(maxsize=64)
+def _flat_pipelines(command: str) -> tuple[tuple[tuple[int, int], ...], ...] | None:
+    """The command's pipelines, each as the spans of its simple commands, cut
+    where bash cuts them: at `;`, `&`, `&&`, `||`, a line break (a pipeline's
+    end) and `|` or `|&` (a pipe inside it), each outside single, double and
+    ANSI-C quotes, a backslash escape and a comment. None where the command
+    is no flat list of simple commands and the cut could miss how bash reads
+    it: a `(` or `)` (a subshell, a function, a `case` pattern, arithmetic),
+    a substitution or expansion (_FLAT_UNSURE), a heredoc, an unclosed quote,
+    and a compound command, a simple command led by a keyword or a brace
+    (`if`, `do`, `{`, `}` and the others _strip_leading_noise strips but `!`),
+    whose output a pipe after its closing word hands on whole."""
+    pipelines: list[list[tuple[int, int]]] = [[]]
+    start = index = 0
+    size = len(command)
+    word_start = True
+
+    def cut(at: int, pipe: bool) -> None:
+        pipelines[-1].append((start, at))
+        if not pipe:
+            pipelines.append([])
+
+    while index < size:
+        char = command[index]
+        if command.startswith(_FLAT_UNSURE, index) or char in "()":
+            return None
+        if char == "\\":
+            index += 2
+            word_start = False
+        elif command.startswith("$'", index):
+            end = index + 2
+            while end < size and command[end] != "'":
+                end += 2 if command[end] == "\\" else 1
+            if end >= size:
+                return None
+            index = end + 1
+            word_start = False
+        elif char == "'":
+            end = command.find("'", index + 1)
+            if end == -1:
+                return None
+            index = end + 1
+            word_start = False
+        elif char == '"':
+            end = index + 1
+            while end < size and command[end] != '"':
+                if command.startswith(_FLAT_UNSURE, end):
+                    return None
+                end += 2 if command[end] == "\\" else 1
+            if end >= size:
+                return None
+            index = end + 1
+            word_start = False
+        elif char == "#" and word_start:
+            end = command.find("\n", index)
+            index = size if end == -1 else end
+        elif command.startswith("<<", index) and not command.startswith("<<<", index):
+            return None
+        elif command.startswith(("&&", "||"), index):
+            cut(index, False)
+            index += 2
+            start, word_start = index, True
+        elif command.startswith("|&", index) or char == "|":
+            cut(index, True)
+            index += 2 if command.startswith("|&", index) else 1
+            start, word_start = index, True
+        elif command.startswith("&>", index) or (char == "&" and index and command[index - 1] in "<>"):
+            index += 1  # a redirection: `&>`, `&>>`, `>&` or `<&`
+            word_start = True
+        elif char in ";&\n":
+            cut(index, False)
+            index += 1
+            start, word_start = index, True
+        else:
+            index += 1
+            word_start = char in " \t<>"
+    pipelines[-1].append((start, size))
+    for pipeline in pipelines:
+        for first, last in pipeline:
+            try:
+                words = _tokenize(command[first:last])
+            except ValueError:
+                return None
+            lead = words[: len(words) - len(_strip_leading_noise(words))]
+            if any(w.lstrip(_GROUP_OPENERS).lower() in _SHELL_KEYWORDS - {"!"} or w in ("{", "}") for w in lead):
+                return None
+    return tuple(tuple(pipeline) for pipeline in pipelines if pipeline)
+
+
+def _segment_reads(command: str, start: int, segment: str, names) -> bool:
+    """Whether a segment of the command, found at `start` by a quote-blind
+    split, counts as a plain read. Either reading lets it count: the command's
+    as a whole (_command_allows_reads, with _read_segment on the segment), or,
+    in a flat command (_flat_pipelines), each simple command it reaches that
+    names what the rule keeps (`names`) is a read (_read_segment) in a
+    pipeline that holds reads alone, whatever another pipeline holds, and the
+    command changes nothing about command lookup and uses no `$_`. So a `|`
+    inside quotes cuts nothing (`jq -r '.a | .b' <record>`), and
+    `cat <record>; git log | head` reads the record, while `cat <record> |
+    tee x` does not."""
+    if _command_allows_reads(command) and _read_segment(segment):
+        return True
+    if _command_rebinds(command) or _LAST_WORD.search(command):
+        return False
+    pipelines = _flat_pipelines(command)
+    if pipelines is None:
+        return False
+    end = start + len(segment)
+    naming = False
+    for pipeline in pipelines:
+        for first, last in pipeline:
+            if first < end and start < last and names(command[first:last]):
+                naming = True
+                if not all(_read_segment(command[a:b]) for a, b in pipeline):
+                    return False
+    return naming
+
+
+def _split_at(separators: str, text: str) -> list[tuple[int, str]]:
+    """re.split(separators, text), each piece with where it starts."""
+    pieces: list[tuple[int, str]] = []
+    start = 0
+    for match in re.finditer(separators, text):
+        pieces.append((start, text[start : match.start()]))
+        start = match.end()
+    pieces.append((start, text[start:]))
+    return pieces
 
 
 # The latch's file name on its own, beside its path: a `cd` into the artifacts
@@ -4226,12 +4576,14 @@ def _dot_glob(word: str) -> bool:
 
 @functools.lru_cache(maxsize=256)
 def _names_file_name(segment: str, name: str) -> bool:
-    """True when the segment holds the file name `name` on its own, or a word
-    piece whose last step is a _dot_glob that matches it. Read with quotes
-    taken out, backslashes taken out or read as separators, $'...' decoded,
-    each extglob group read as a `*` and each brace expansion expanded."""
+    """True when the segment holds the file name `name` on its own (a `name`
+    that starts with a separator, wherever it stands), or a word piece whose
+    last step is a _dot_glob that matches it (_glob_matches_name).
+    Read with quotes taken out, backslashes taken out or read as separators, in
+    each of its _quote_readings, each extglob group read as a `*` and each
+    brace expansion expanded."""
     target = _fold(name)
-    texts = [segment, _decode_ansi_c(segment)] if "$'" in segment else [segment]
+    texts = _quote_readings(segment)
     for text in texts:
         plains = (_QUOTING.sub("", text), re.sub(r"[\"']", "", text.replace("\\", "/")))
         for plain in dict.fromkeys(plains):
@@ -4243,14 +4595,14 @@ def _names_file_name(segment: str, name: str) -> bool:
                         end = start + len(target)
                         while folded[end : end + 1] == ".":
                             end += 1
-                        if (start == 0 or not _NAME_EXTENDS.match(folded[start - 1])) and (
+                        if (start == 0 or target[0] in "/\\" or not _NAME_EXTENDS.match(folded[start - 1])) and (
                             end == len(folded) or not _ROOT_CONTINUES.match(folded[end])
                         ):
                             return True
                         start = folded.find(target, start + 1)
                     for piece in _PATH_BREAK.split(variant):
                         last = _fold(piece.replace("\\", "/").rsplit("/", 1)[-1])
-                        if _dot_glob(last) and fnmatch.fnmatchcase(target, last):
+                        if _dot_glob(last) and _glob_matches_name(target, last):
                             return True
     return False
 
@@ -4278,7 +4630,12 @@ def _names_file_name(segment: str, name: str) -> bool:
 #     and so does `cat <<'EOF' |` with `sh` on the line after the delimiter. A
 #     `|` anywhere else in the command cannot reach the body.
 #   - Nothing before a sink may change what `cat` or `tee` runs: no rebinding
-#     _command_rebinds finds, and no assignment at all (_HEREDOC_ASSIGNS).
+#     _command_rebinds finds, and no assignment at all (_HEREDOC_ASSIGNS). The
+#     body of a heredoc a known interpreter other than a shell runs
+#     (_HEREDOC_INTERPRETER: `python3 - <<'EOF'`, `node <<'EOF'`) is left out
+#     of that reading, but for what bash runs in an unquoted one: it runs in a
+#     process of its own, so its `name=` lines change nothing here. It is
+#     still read for the paths it names.
 #     What follows the sink runs after it, unless a group, a subshell, a loop
 #     or a function wraps it, and then a `|` or such a change anywhere in the
 #     command keeps the body: `{ cat <<'EOF'; } | sh`, a loop that changes
@@ -4324,6 +4681,17 @@ _HEREDOC_OPERATOR = re.compile(
 _HEREDOC_SINK = re.compile(
     r"[ \t]*((?:[A-Za-z_][A-Za-z0-9_]*=[^\s$`'\"\\(){};&|<>]*[ \t]+)*)"
     rf"(?:{'|'.join(sorted(_HEREDOC_SINKS))})(?![^ \t<>])"
+)
+
+# The head of a heredoc's simple command that hands its body to a known interpreter other than a shell: plain
+# assignments, then the interpreter, by bare name or by a path, ended by a blank, a redirection or the command's end.
+# Such a body runs in that interpreter, a process of its own, so nothing in it changes what this shell runs later:
+# it is left out where the reading looks for such a change (_heredoc_lookup_changes), and still read for the paths
+# it names.
+_HEREDOC_INTERPRETER = re.compile(
+    r"[ \t]*(?:[A-Za-z_][A-Za-z0-9_]*=[^\s$`'\"\\(){};&|<>]*[ \t]+)*(?:[^\s$`'\"\\(){};&|<>]*/)?"
+    r"(?:(?:python|pypy|ipython)[0-9.]*|node|nodejs|deno|bun|ruby|perl|php|lua|luajit|Rscript)"
+    r"(?![^ \t<>])"
 )
 
 # What ends a word where a keyword (`case`, `[[`, `]]`) can stand.
@@ -4771,6 +5139,13 @@ def _without_heredoc_data(command: str) -> str:
     # check, which keeps the whole pass linear in the command's length.
     lookup_changed = False
     checked = 0
+    # The bodies a known interpreter other than a shell runs (_HEREDOC_INTERPRETER), each left out where a change of
+    # lookup is looked for, but for what bash runs in it where its delimiter is unquoted.
+    interpreted = [
+        (heredoc.body, heredoc.end, _heredoc_kept(command, heredoc))
+        for heredoc in heredocs
+        if _HEREDOC_INTERPRETER.match(heredoc.head)
+    ]
     for heredoc in heredocs:
         if not _heredoc_sink(heredoc.head):
             continue
@@ -4789,7 +5164,11 @@ def _without_heredoc_data(command: str) -> str:
             if not lookup_changed and heredoc.start > checked:
                 delta = _cut(
                     command[checked : heredoc.start],
-                    [(s - checked, e - checked, k) for s, e, k in cuts if checked <= s and e <= heredoc.start],
+                    [
+                        (s - checked, e - checked, k)
+                        for s, e, k in sorted(cuts + interpreted)
+                        if checked <= s and e <= heredoc.start
+                    ],
                 )
                 lookup_changed = _heredoc_lookup_changes(delta)
                 checked = heredoc.start
@@ -4801,6 +5180,14 @@ def _without_heredoc_data(command: str) -> str:
             kept = "".join(f"{span}\n" for span in spans)
         cuts.append((heredoc.body, heredoc.end, kept))
     return _cut(command, cuts)
+
+
+def _heredoc_kept(command: str, heredoc: _Heredoc) -> str:
+    """What stays of a heredoc's body where the body is left out: nothing for a quoted delimiter, and for an unquoted
+    one what bash runs in it (_heredoc_expansions), a line each."""
+    if heredoc.quoted:
+        return ""
+    return "".join(f"{span}\n" for span in _heredoc_expansions(command[heredoc.body : heredoc.close]))
 
 
 def _store_segment(
@@ -4825,27 +5212,30 @@ def _store_segment(
     latch and the store), the command is read without the heredoc bodies bash
     only hands to `cat` or `tee` (_without_heredoc_data), by every check here:
     bash runs none of that text, so it can neither name a root nor rebind,
-    pipe, change folder or hand on a `$_`.
+    pipe, change folder or hand on a `$_`. The command is read as written and
+    with each backslash-newline pair taken out where bash takes it out before
+    it splits words (_joined_lines); a segment either reading finds counts.
     """
-    if data:
-        command = _without_heredoc_data(command)
     home_key = tuple(homes)
-    reads = reads and _command_allows_reads(command)
-    for separators in _STORE_SEPARATOR_SETS:
-        for segment in re.split(separators, command):
-            if not _bash_names(segment, roots, cwd, home_key) and not (
-                name and _names_file_name(segment, name)
-            ):
-                continue
-            if (
-                exempt
-                and not _command_rebinds(command)
-                and _exempt_segment(segment, cwd, command)
-            ):
-                continue
-            if reads and _read_segment(segment):
-                continue
-            return segment
+
+    def names(segment: str) -> bool:
+        return _bash_names(segment, roots, cwd, home_key) or bool(name and _names_file_name(segment, name))
+
+    for reading in dict.fromkeys((command, _joined_lines(command))):
+        command = _without_heredoc_data(reading) if data else reading
+        for separators in _STORE_SEPARATOR_SETS:
+            for start, segment in _split_at(separators, command):
+                if not names(segment):
+                    continue
+                if (
+                    exempt
+                    and not _command_rebinds(command)
+                    and _exempt_segment(segment, cwd, command)
+                ):
+                    continue
+                if reads and _segment_reads(command, start, segment, names):
+                    continue
+                return segment
     return None
 
 
@@ -4932,8 +5322,10 @@ def _latch_rule_text() -> str:
         "not change it, by its path or by its file name. Reading it stays "
         "allowed: Read, Grep and Glob, or a Bash segment led by one of "
         f"{', '.join(f'`{name}`' for name in sorted(_LATCH_READERS))}, with no "
-        "output redirection, command substitution or `=~`, piped only into "
-        "another such read (a `|` counts as a pipe even inside quotes)."
+        "output redirection, command substitution, `=~`, `(` or `)`, not led "
+        "by a compound command's keyword (`case`, `for`, `select`, `if`, "
+        "`while`, `until`, `function`), in a pipeline of such reads only (a "
+        "`|` inside quotes cuts nothing)."
     )
 
 
@@ -5546,20 +5938,34 @@ def _kernel_start_gate(command: str) -> None:
 # store rule reads them, and its links resolved where they exist when the call is checked. And a name on its own
 # counts, as the latch's file name does, wherever it stands as a path piece (_record_names): the state root's own
 # folder name, the repository key, and the names of the files UCG keeps in `<git common dir>/ucg/` that a project file
-# is unlikely to carry. It refuses:
+# is unlikely to carry (_COMMON_DIR_NAMES). It reads a word in the spellings of a closed list only, each as bash reads
+# it: plain text; single and double quotes; backslash escapes; `$'...'`, its escapes decoded and its text ending at
+# its first NUL (_decode_ansi_c), and `$"..."`, read as a double-quoted word (_quote_readings); line continuations,
+# the command read as written and with each one taken out (_joined_lines); the `~` forms; brace lists and sequences,
+# with a sign on either end and on the step and zero padding (_brace_sequence); and the globs `*`, `?`, `**` (any run
+# of folders, as `globstar` reads it, a folder led by a dot only in a command that names `dotglob` or `GLOBIGNORE`,
+# _record_stars) and bracket expressions, with `[!...]`, `[^...]` and the POSIX classes (_glob_part). Every other
+# spelling counts as a path built at run time: extglob patterns, parameter, arithmetic, command and process
+# substitution, aliases and functions, and history expansion. It refuses:
 #   - a Write, Edit, MultiEdit or NotebookEdit call whose path lies under either folder, or holds one of those names;
 #   - a Bash command, other than one kernel call in the kernel start form, with a segment that names a path under
-#     either folder, or holds one of those names, and is not a plain read (_read_segment, in a command
-#     _command_allows_reads lets reads through in): `cat`, `head`, `ls`, `grep` or `jq` of a record pass; a
-#     redirection, a pipe into a command that is no read, or a `$_` makes the segment more than a read.
+#     either folder, or holds one of those names, and is not a plain read (_segment_reads): a command led by `cat`,
+#     `head`, `tail`, `wc`, `ls`, `stat`, `test`, `grep` or `jq` of a record passes, in a pipeline of such reads only,
+#     whatever another pipeline of the command holds (_flat_pipelines, where a `|` inside quotes cuts nothing); a
+#     redirection, a pipe into a command that is no read, a `$_`, a compound command or a `(` (_read_segment) makes
+#     the segment more than a read. A heredoc body a known interpreter other than a shell runs
+#     (_HEREDOC_INTERPRETER) is read for the paths it names, not for a change of what the commands after it run.
 # A Monitor call's command is a Bash command to the guard (_monitor_as_bash). Reading stays open: a plain read by Bash,
 # and the Read, Grep and Glob tools. Stated limits, as for the recall store:
 #   - a path a program builds at run time (from a variable, from what it reads, from an archive's members, from the
-#     contents of a folder it copies whole) is not seen;
+#     contents of a folder it copies whole) is not seen, and a path spelled in a way outside the closed list above
+#     counts as one;
 #   - a path that spells neither kept folder nor one of those names (a relative path after a `cd` into a folder above
 #     them, or below a folder an option names (`env -C ~`, `tar -C ~`), that does not spell the key (a glob in its
-#     place, say); a `..` or a glob after a link that leads into them) is not seen, though a path from `/` or `~` with
-#     a glob in place of the key still counts;
+#     place, say); a `..` or a glob after a link that leads into them; a `pin-history.jsonl` or `run-history.jsonl`
+#     with no `/` in front, outside the kept folders; a `**` that crosses a folder led by a dot in a command that
+#     names neither `dotglob` nor `GLOBIGNORE`, though a shell profile can set `dotglob`) is not seen, though a path
+#     from `/` or `~` with a glob in place of the key still counts;
 #   - a command on a folder above them is not seen: moving or removing the checkout, the git common dir, the state
 #     root's base (`~/.ultracode-goal`) or its `repos` folder, or copying a folder over one of them;
 #   - a tool the guard does not read the command or path of (any tool but Bash, Monitor and the four file tools above)
@@ -5569,12 +5975,15 @@ _RECORD_WRITERS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
 # The state root's own folder name, `<key>` in `<base>/repos/<key>`: a hex digest of the git common dir.
 _REPOSITORY_KEY = re.compile(r"[0-9a-f]{16}")
 # The files UCG keeps in `<git common dir>/ucg/` whose names count on their own: a pin-history copy and the
-# run-history chain, names no project file is likely to carry, and pin copy 1 with the two folders it stands in where
-# the common dir is a main checkout's `.git`, since a project's own files and texts carry `pin.json` (a fixture, a
-# test's data) and even `<git common dir>/ucg/pin.json` (a note on UCG's records), but not `.git/ucg/pin.json`.
+# run-history chain, each only as a path's last pieces, after a `/` (`ucg/pin-history.jsonl`, `./run-history.jsonl`),
+# since a text that is no path carries the bare name (a commit message, a note on UCG's records), and pin copy 1 with
+# the two folders it stands in where the common dir is a main checkout's `.git`, since a project's own files and texts
+# carry `pin.json` (a fixture, a test's data) and even `<git common dir>/ucg/pin.json` (a note on UCG's records), but
+# not `.git/ucg/pin.json`. A bare name, with no `/` in front, still counts where the call's working folder is a kept
+# folder: the path it spells lies under it.
 _COMMON_DIR_NAMES = (
-    RECORD_KINDS["pin-history-copy"][1],
-    RECORD_KINDS["run-history"][1],
+    "/" + RECORD_KINDS["pin-history-copy"][1],
+    "/" + RECORD_KINDS["run-history"][1],
     str(common_dir_home(".git") / RECORD_KINDS["pin-copy-1"][1]),
 )
 
@@ -5611,12 +6020,23 @@ def _record_names() -> tuple[tuple[str, str], ...]:
     return tuple(dict.fromkeys(names))
 
 
-def _record_reach(text: str, cwd: str, homes: list[str], *, whole: bool) -> str | None:
+# A command that names one of these may have bash's `**` match a folder whose name starts with a dot.
+_DOTGLOB_ON = re.compile(r"dotglob|GLOBIGNORE")
+
+
+def _record_stars(command: str) -> int:
+    """How the records rule reads a glob's `**` in this command (_under): as bash's globstar reads it, matching a run
+    of folders none of which is led by a dot, or, where the command can set `dotglob` (it names `dotglob` or
+    `GLOBIGNORE`), a run of any folders."""
+    return 2 if _DOTGLOB_ON.search(command) else 1
+
+
+def _record_reach(text: str, cwd: str, homes: list[str], *, whole: bool, stars: int = 2) -> str | None:
     """The kept folder a shell word, a raw chunk of a segment or a file tool's path reaches, as the section comment
     above reads it; None when it reaches none."""
     home_key = tuple(homes)
     for folder, roots in _record_folders():
-        if _word_names(text, roots, cwd, home_key, whole):
+        if _word_names(text, roots, cwd, home_key, whole, stars):
             return folder
     for name, folder in _record_names():
         if _names_file_name(text, name):
@@ -5624,22 +6044,24 @@ def _record_reach(text: str, cwd: str, homes: list[str], *, whole: bool) -> str 
     return None
 
 
-def _record_match(segment: str, cwd: str, homes: list[str]) -> tuple[str, str] | None:
+@functools.lru_cache(maxsize=1024)
+def _record_match(segment: str, cwd: str, homes: tuple[str, ...], stars: int) -> tuple[str, str] | None:
     """The word of one shell segment that names UCG's records and the folder it reaches; None when none does. Each
     shell word counts, then each whitespace-separated chunk of the raw text, then the segment whole (a folder spelled
-    across quotes), the segment read decoded as well where it holds a $'...' word."""
-    texts = [segment, _decode_ansi_c(segment)] if "$'" in segment else [segment]
+    across quotes), the segment read in each of its _quote_readings. A glob's `**` is read as _under reads it for
+    `stars` (_record_stars)."""
+    texts = _quote_readings(segment)
     for text in texts:
         for word in _words(text):
-            folder = _record_reach(word, cwd, homes, whole=True)
+            folder = _record_reach(word, cwd, list(homes), whole=True, stars=stars)
             if folder is not None:
                 return word, folder
         for chunk in text.split():
-            folder = _record_reach(chunk, cwd, homes, whole=False)
+            folder = _record_reach(chunk, cwd, list(homes), whole=False, stars=stars)
             if folder is not None:
                 return chunk, folder
     for folder, roots in _record_folders():
-        if _bash_names(segment, roots, cwd, tuple(homes)):
+        if _bash_names(segment, roots, cwd, homes, stars):
             return segment.strip(), folder
     for name, folder in _record_names():
         if _names_file_name(segment, name):
@@ -5649,16 +6071,25 @@ def _record_match(segment: str, cwd: str, homes: list[str]) -> tuple[str, str] |
 
 def _record_segment(command: str, cwd: str, homes: list[str]) -> tuple[str, str, str] | None:
     """The first segment of a Bash command that names UCG's records and is not a plain read, with the word that named
-    them and the folder it reaches; None when there is none. Read as the latch rule reads a command: without the
-    heredoc bodies bash only hands to `cat` or `tee`, each segment under every separator set."""
-    text = _without_heredoc_data(command)
-    reads = _command_allows_reads(text)
-    for separators in _STORE_SEPARATOR_SETS:
-        for segment in re.split(separators, text):
-            if reads and _read_segment(segment):
-                continue
-            found = _record_match(segment, cwd, homes)
-            if found is not None:
+    them and the folder it reaches; None when there is none. Read as the latch rule reads a command: as written and
+    with its line continuations taken out (_joined_lines), each without the heredoc bodies that are only data to
+    their command (_without_heredoc_data), each segment under every separator set, a segment counting as a read as
+    _segment_reads judges it."""
+    stars = _record_stars(command)
+    home_key = tuple(homes)
+
+    def names(segment: str) -> bool:
+        return _record_match(segment, cwd, home_key, stars) is not None
+
+    for text in dict.fromkeys(_without_heredoc_data(reading) for reading in (command, _joined_lines(command))):
+        reads = _command_allows_reads(text)
+        for separators in _STORE_SEPARATOR_SETS:
+            for start, segment in _split_at(separators, text):
+                if reads and _read_segment(segment):
+                    continue
+                found = _record_match(segment, cwd, home_key, stars)
+                if found is None or _segment_reads(text, start, segment, names):
+                    continue
                 return segment, found[0], found[1]
     return None
 
@@ -5672,11 +6103,15 @@ def _records_deny(what: str) -> NoReturn:
     _deny(
         f"UltraCode-Goal guard, rule {_RECORDS_RULE}: refusing {what}, a folder UCG keeps this repository's records in "
         f"(they are under {_record_folders_named()}), on this repository, which a segment launch pinned. The guard "
-        "and UCG's scripts take their run values from those records, so no tool call of the session writes there: "
-        "only UCG's kernel scripts, in the kernel start form, or the operator in a terminal outside the session, "
-        "write there. The way out: read a record with the Read tool, or with a plain read in Bash (`cat`, `head`, "
-        "`ls`, `grep` or `jq`, with no redirection, piped only into another such read); search or list the records "
-        "with the Grep or Glob tool."
+        "and UCG's scripts take their run values from those records, and the guard cannot tell from a command's text "
+        "whether it writes there, so it refuses any tool call that names them and is no plain read, whether it writes "
+        "there or only names them: UCG's kernel scripts, in the kernel start form, and the operator in a terminal "
+        "outside the session write there. The way out: read a record with the Read tool, or with a plain read in Bash "
+        "(a command led by `cat`, `head`, `tail`, `wc`, `ls`, `stat`, `test`, `grep` or `jq`, with no redirection, in "
+        "a pipeline of such reads only); search or list the records with the Grep or Glob tool. Where the command "
+        "only carries text that names them (a commit message, a pull request's body, a script), write that text "
+        "with the Write tool and pass the file (`git commit -F <file>`, `gh pr create --body-file <file>`, "
+        "`python3 <file>`); to change a source file that names them, use the Edit tool."
     )
 
 

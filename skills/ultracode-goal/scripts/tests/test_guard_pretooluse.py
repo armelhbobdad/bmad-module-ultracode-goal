@@ -6434,9 +6434,6 @@ def _latch_unsure_reads(world: _StoreWorld) -> dict[str, str]:
         "rematch": f'[[ {latch} =~ .* ]] && rm -f "$BASH_REMATCH"',
         "rematch-group": f'[[ {_LATCH_REL} =~ (.*) ]] && rm -f "${{BASH_REMATCH[1]}}"',
         "rematch-newline": f'[[ {latch} =~ .* ]]\nmv "$BASH_REMATCH" {other}',
-        # The guard splits at `|` whatever the quoting, so a quoted pipe in a
-        # read's pattern makes a "pipe" into a piece that is not a read.
-        "quoted-pipe-in-a-pattern": f"grep -E 'run_id|recall' {latch}",
         # The file name alone, in a command that is not a read, is denied.
         "name-mention": "echo 'the latch is .mem-state.json'",
     }
@@ -6471,7 +6468,6 @@ _LATCH_UNSURE_READS = (
     "rematch",
     "rematch-group",
     "rematch-newline",
-    "quoted-pipe-in-a-pattern",
     "name-mention",
 )
 
@@ -6503,7 +6499,6 @@ def _latch_reads(world: _StoreWorld) -> dict[str, str]:
         "double-bracket": f"[[ -f {latch} ]]",
         "cat-piped-into-jq": f"cat {latch} | jq -r .run_id",
         "read-then-other-work": f"cat {latch} && echo done",
-        "if-test": f"if [ -e {latch} ]; then echo present; fi",
         "safe-assignment": f"LC_ALL=C grep run_id {latch}",
         "glob-listing": "ls _bmad-output/implementation-artifacts/.mem*",
         "cd-then-cat-by-name": f"cd {_LATCH_DIR} && cat .mem-state.json",
@@ -6528,7 +6523,6 @@ _LATCH_READS = (
     "double-bracket",
     "cat-piped-into-jq",
     "read-then-other-work",
-    "if-test",
     "safe-assignment",
     "glob-listing",
     "cd-then-cat-by-name",
@@ -6683,7 +6677,7 @@ def test_csr_latch_path_deny_reason_states_the_rule(guard_module, latch_world: _
     # that the 160-character cut falls inside the latch path.
     assert f"segment {guard_module._shown('rm -f ' + latch)} names the run latch and may change it." in reason
     assert "the model's tool calls may read it but not change it" in reason
-    assert "a `|` counts as a pipe even inside quotes" in reason
+    assert "in a pipeline of such reads only (a `|` inside quotes cuts nothing)" in reason
     for name in guard_module._LATCH_READERS:
         assert f"`{name}`" in reason
     for recipe in ("unlatch", "mem_recall.py", "`latch` writes"):
@@ -6770,6 +6764,73 @@ def test_mutant_without_the_file_name_lets_a_cd_reach_the_latch(
     _assert_latch_denied(
         *_bash(latch_world, f"rm -f {latch_world.latch.as_posix()}", hook=mutant), latch_world.latch
     )
+
+
+# --- A command read as bash reads it ---------------------------------------------
+# A segment led by a compound command's keyword, or holding a `(` or `)`, is no
+# plain read of the latch; a `|` inside quotes cuts no pipeline, and a read
+# counts as one in a pipeline of reads only, whatever another pipeline holds; a
+# command is read as written and with its line continuations taken out; and a
+# heredoc body a known interpreter other than a shell runs changes nothing a
+# later `cat` or `tee` runs, while the paths it names still count.
+
+
+def _bash_readings(world: _StoreWorld) -> dict[str, tuple[str, str]]:
+    """Each case: the rule that refuses it (`latch`, `store`) or `allow`, and its command."""
+    latch = world.latch.as_posix()
+    report = _report(world)
+    return {
+        "a-case-pattern": ("latch", f"case cat in cat) rm -f {latch};; esac"),
+        "a-for-variable": ("latch", f'for cat in {latch}; do rm -f "$cat"; done'),
+        "a-select-variable": ("latch", f'select cat in {latch}; do rm -f "$cat"; break; done'),
+        "a-test-in-an-if": ("latch", f"if [ -e {latch} ]; then echo present; fi"),
+        "a-read-in-a-subshell": ("latch", f"(cat {latch})"),
+        "a-read-piped-into-tee": ("latch", f"cat {latch} | tee {world.tmp.as_posix()}/sample.txt"),
+        "the-latch-name-split-by-a-continuation": ("latch", f"rm -f {world.impl.as_posix()}/.mem-sta\\\nte.json"),
+        "the-store-split-by-a-continuation": ("store", f"cat {world.home.as_posix()}/.ultracode-goal/rec\\\nall/x.jsonl"),
+        "an-interpreter-heredoc-that-removes-the-latch": ("latch", f"python3 - <<'EOF'\nimport os\nos.remove({latch!r})\nEOF"),
+        "a-quoted-pipe-in-a-pattern": ("allow", f"grep -E 'run_id|recall' {latch}"),
+        "a-test-then-an-echo": ("allow", f"[ -e {latch} ] && echo present"),
+        "a-read-then-a-pipeline-of-other-work": ("allow", f"cat {latch}; git log --oneline | head -3"),
+        "a-latch-name-after-an-interpreter-heredoc": (
+            "allow",
+            f"python3 - <<'EOF'\nsample=1\nEOF\ncat >> {report} <<'EOF'\nThe latch is .mem-state.json.\nEOF",
+        ),
+        "a-store-path-after-an-interpreter-heredoc": (
+            "allow",
+            f"node <<'EOF'\nsample=1\nEOF\ncat >> {report} <<'EOF'\nThe store is {world.s}.\nEOF",
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "a-case-pattern",
+        "a-for-variable",
+        "a-select-variable",
+        "a-test-in-an-if",
+        "a-read-in-a-subshell",
+        "a-read-piped-into-tee",
+        "the-latch-name-split-by-a-continuation",
+        "the-store-split-by-a-continuation",
+        "an-interpreter-heredoc-that-removes-the-latch",
+        "a-quoted-pipe-in-a-pattern",
+        "a-test-then-an-echo",
+        "a-read-then-a-pipeline-of-other-work",
+        "a-latch-name-after-an-interpreter-heredoc",
+        "a-store-path-after-an-interpreter-heredoc",
+    ],
+)
+def test_csr_a_command_read_as_bash_reads_it(latch_world: _StoreWorld, name: str) -> None:
+    rule, command = _bash_readings(latch_world)[name]
+    code, out = _bash(latch_world, command)
+    if rule == "latch":
+        _assert_latch_denied(code, out, latch_world.latch)
+    elif rule == "store":
+        _assert_mem_denied(code, out)
+    else:
+        _assert_allowed(code, out)
 
 
 # --- Heredoc bodies that are data (issue #176) -----------------------------------
