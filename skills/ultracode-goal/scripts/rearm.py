@@ -102,7 +102,10 @@ the re-arm's. Then:
   UCG's hook commands, or pin copy 1 where it cannot be read or holds no
   manifest.
 
-Where no segment's folder is left it appends no entry. It prints what it found
+Where no segment folder holds a record that reads it appends no entry, and it
+says that preflight's segment launch is the next step: the guard refuses every
+kernel call but preflight until a launch writes a segment record. It prints
+what it found
 and what it wrote as one JSON object on stdout, and one closing line on
 stderr, and exits 0.
 
@@ -230,6 +233,14 @@ def _linked_worktree(top: str, common_dir) -> str:
     )
 
 
+# Said where no segment folder holds a record that reads: there is nothing to append to, and the guard refuses every
+# kernel call but preflight until a launch writes a segment record.
+_NEXT_STEP = (
+    "The next step is preflight's segment launch, due on a pinned repository whose latest segment holds no completed "
+    "launch: it writes a new segment record, which the guard needs before it lets a kernel call through."
+)
+
+
 def _broken_pin(common_dir) -> str:
     """The refusal on a pin pair the pin library reads as broken, naming what differs."""
     copies = [ucg_records.record_path(name, common_dir) for name in ("pin-copy-1", "pin-copy-2")]
@@ -249,8 +260,7 @@ def _broken_pin(common_dir) -> str:
         )
     return (
         f"the pin library reads this repository's pin as broken, since {what}. A re-arm would write both pin copies "
-        "from pin copy 1 alone and hide that, so it re-arms nothing and writes nothing. The way out: a broken-state "
-        "ruling in the step log, which the next segment launch consumes, opening a new segment and writing a new pin."
+        f"from pin copy 1 alone and hide that, so it re-arms nothing and writes nothing. The way out: {pin_common.BROKEN_PIN_WAY_OUT}."
     )
 
 
@@ -470,7 +480,7 @@ def _shown(seen: dict) -> str:
         f"  UCG's hooks and the allow rule, in the kernel start form, on {interpreter};",
     ]
     if seen["segment"] is None:
-        lines.append("  no segment-record entry, since no segment's folder is left under the state root;")
+        lines.append("  no segment-record entry, since no segment folder under the state root holds a record that reads;")
     else:
         lines.append(f"  an entry appended to the record of the segment {seen['segment']}, naming that interpreter;")
     if seen["no_pin"] is None:
@@ -611,7 +621,7 @@ def rearm(here: str) -> int:
         pin_common.append_history(common_dir, ruling)
     rearmed = found["interpreter"]["start_path"]
     if segment is None:
-        appended = ", appended no segment-record entry, since no segment's folder is left under the state root,"
+        appended = ", appended no segment-record entry, since no segment folder under the state root holds a record that reads,"
     else:
         appended = f", appended an entry naming it to the record of the segment {segment}"
     if ruling is not None:
@@ -622,6 +632,8 @@ def rearm(here: str) -> int:
         )
     else:
         closing = f"{_SAID} re-armed UCG's hooks on {rearmed}{appended} and wrote no new pin, since {no_pin}."
+    if segment is None:
+        closing += " " + _NEXT_STEP
     shown = {
         "found": {
             "recorded_start_path": recorded,

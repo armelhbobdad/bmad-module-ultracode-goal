@@ -137,10 +137,12 @@ def test_fields_present(repository):
     segment = _launch(fixture, "--workflow-values", json.dumps(_VALUES))
 
     entries = _segment_record(fixture, segment)
-    assert [entry["entry"] for entry in entries] == ["interpreter", "tool-paths", "workflow-values", "launch"]
+    assert [entry["entry"] for entry in entries] == ["interpreter", "tool-paths", "workflow-values", "pin-write", "launch"]
     assert all(entry["schema"] == 1 and entry["segment"] == segment for entry in entries)
-    interpreter, tools, values, launch = entries
+    interpreter, tools, values, written, launch = entries
     pin = json.loads(_path(fixture, "pin-copy-1").read_bytes())
+    # The pin the launch wrote, its digest and carried hashes, before the launch entry that ends it.
+    assert (written["pin_digest"], written["pin_history_hashes"]) == (pin["pin_digest"], launch["pin_history_hashes"])
     assert _UTC.fullmatch(launch["launched_at"]), launch["launched_at"]
     assert launch["pin_digest"] == pin["pin_digest"]
     assert (launch["remote_name"], launch["remote_address"], launch["remote_get_url"]) == ("origin", _ADDRESS, _ADDRESS)
@@ -266,8 +268,17 @@ def test_matches_seeded_shape(repository):
     assert _launch(fixture, *args) == segment
 
     written = _segment_record(fixture, segment)
-    assert [entry["entry"] for entry in written] == ["interpreter", "tool-paths", "workflow-values", "launch", "pin-break"]
-    assert written[3]["permissions_allow"] == [_kernel_rule(written[0]["start_path"])]
+    assert [entry["entry"] for entry in written] == [
+        "interpreter",
+        "tool-paths",
+        "workflow-values",
+        "pin-write",
+        "launch",
+        "pin-break",
+        "pin-write",
+        "pin-break-consumed",
+    ]
+    assert written[4]["permissions_allow"] == [_kernel_rule(written[0]["start_path"])]
     shapes = _latest_keys(seeded)
     for entry in written:
         assert set(entry) == shapes.get(entry["entry"]), entry["entry"]

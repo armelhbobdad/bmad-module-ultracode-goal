@@ -2613,6 +2613,8 @@ MINIMUM_GATED_STORIES = 3
 FIRST_LAUNCH = "first-launch"
 BOUNDARY_RE_PIN = "boundary-re-pin"
 PIN_BREAK = "pin-break"
+# The segment-record entry a pin break appends last, carrying the hashes of the step-log entries it consumed.
+PIN_BREAK_CONSUMED = "pin-break-consumed"
 # UCG's own root, three folders above this script's: a checkout's or a plugin's root, or for the installed copy under
 # `.claude/skills/`, the project's.
 _UCG_ROOT = Path(__file__).resolve().parents[3]
@@ -2802,16 +2804,30 @@ def _keep_old_histories(common_dir: Path, segment: str) -> None:
             os.unlink(old)
 
 
+def _pin_write(reason: str, now: str, digest: str, carried: list[str]) -> dict:
+    """The segment-record entry a launch or a pin break appends before it writes the pin: the pin's digest and the
+    hashes of the pin-history entries it appends, carried before either is written."""
+    return {"entry": pin_common.PIN_WRITE_ENTRY, "reason": reason, "written_at": now, "pin_digest": digest, pin_common.CARRIED_KEY: carried}
+
+
 def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: list, options: argparse.Namespace) -> dict:
     """A launch that opens a new segment: steps 2 to 10, the local settings file read for step 4 before step 2, and
     the segment record's entries of step 3's result written before anything else lands in the new segment's folder:
-    every reader takes the latest segment folder that holds a readable record as the current segment and its record
+    every reader takes the latest segment folder that holds a record that reads as the current segment and its record
     as the source of the start path and the run values. Its step 3 keeps what the current segment's record holds,
     the one the hooks were last armed from; its changes and its step-log listing are told against the last completed
     launch (pin_common.last_launch_segment), never against a segment a cut or refused launch left half-made, and a
     first launch tells no change. Every manifest input it does not write itself is read before it writes anything, so
     one it cannot read refuses it with nothing written; a pin-history pair an earlier append left one line apart is
-    brought level before the new segment's record, while the segment whose record carries that line is current."""
+    brought level before the new segment's record, while the segment whose record carries that line is current.
+
+    Its writes, in order: the segment record's first entries, the launch plan-row record, the step-log listing, the
+    `pin-write` entry (the pin's digest and the hashes of the pin-history entries it appends), the tip record's
+    segment-open entry, pin copy 1, pin copy 2, the pin-history entries, and last the `launch` entry, which carries the
+    hashes of the step-log entries it consumes. A launch stopped after any write leaves a segment with no `launch`
+    entry and every trigger it consumes still pending, so the next preflight launches again (_segment_launch); one
+    stopped between its two pin copies leaves pin copy 1 naming its segment and the digest its `pin-write` entry
+    holds, which tells that pin pair apart from one broken any other way (pin_common.half_written_by)."""
     settings = launch_steps.read_settings(project_root)
     pin_common.read_inputs(project_root)
     previous = pin_common.current_segment(common_dir)
@@ -2860,6 +2876,14 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         }
     )
     consumed = [digest for _, digest in pending]
+    carried = [pin_common.entry_hash(entry) for entry in history]
+    launch_steps.write_segment_record(common_dir, segment, [_pin_write(reason, now, manifest["digest"], carried)])
+    _write_segment_open(project_root, common_dir, segment, options.epic_branch, options.protected)
+    pin_common.write_pin(common_dir, manifest, segment_id=segment, ucg_version=version)
+    if rulings:
+        _keep_old_histories(common_dir, segment)
+    for entry in history:
+        pin_common.append_history(common_dir, entry)
     launch = {
         "entry": pin_common.LAUNCH_ENTRY,
         "reason": reason,
@@ -2871,15 +2895,9 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         "minimum_gated_stories": MINIMUM_GATED_STORIES,
         launch_steps.LISTING_DIGEST_KEY: listing_digest,
         launch_steps.CONSUMED_KEY: consumed,
-        pin_common.CARRIED_KEY: [pin_common.entry_hash(entry) for entry in history],
+        pin_common.CARRIED_KEY: carried,
     }
     launch_steps.write_segment_record(common_dir, segment, [launch])
-    _write_segment_open(project_root, common_dir, segment, options.epic_branch, options.protected)
-    pin_common.write_pin(common_dir, manifest, segment_id=segment, ucg_version=version)
-    if rulings:
-        _keep_old_histories(common_dir, segment)
-    for entry in history:
-        pin_common.append_history(common_dir, entry)
     return {
         **found,
         "changes": launch_steps.changed_fields(last, found),
@@ -2892,9 +2910,13 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
 
 
 def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list, options: argparse.Namespace) -> dict:
-    """A launch that consumes a pin-break ruling: steps 3, 4, 6, 9 and 10 under the current segment, one entry
+    """A launch that consumes a pin-break ruling: steps 3, 4, 6, 9 and 10 under the current segment, its entries
     appended to its record in the place of step 7. Every manifest input, the launch plan-row record this segment's
-    launch wrote included, is read before it writes anything, so one it cannot read refuses it with nothing written."""
+    launch wrote included, is read before it writes anything, so one it cannot read refuses it with nothing written.
+    Its writes, in order: the `pin-break` entry (what it armed, its listing's digest and the pin's), the `pin-write`
+    entry, pin copy 1, pin copy 2, the pin-history entry, and last the `pin-break-consumed` entry, which carries the
+    hashes of the step-log entries it consumes: a pin break stopped after any write leaves the ruling pending, and the
+    next preflight runs it again."""
     settings = launch_steps.read_settings(project_root)
     pin_common.read_inputs(project_root, segment)
     recorded = launch_steps.recorded_fields(common_dir, segment)
@@ -2904,7 +2926,7 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
     launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
     manifest = pin_common.manifest(project_root, segment)
     listing, listing_digest = launch_steps.list_step_log(common_dir, segment, since=segment)
-    pinned = [entry["pin_digest"] for entry in _segment_record(common_dir, segment) if pin_common.PIN_DIGEST_KEY in entry]
+    pinned = _completed_pins(_segment_record(common_dir, segment))
     version, now = _ucg_version(project_root), record_io.utc_time()
     ruling = {
         "schema": pin_common.HISTORY_SCHEMA,
@@ -2917,6 +2939,7 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
         "written_at": now,
     }
     consumed = [digest for _, digest in pending]
+    carried = [pin_common.entry_hash(ruling)]
     entry = {
         "entry": PIN_BREAK,
         "written_at": now,
@@ -2925,14 +2948,15 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
         **found["tool_paths"],
         **launch_steps.armed_fields(project_root),
         launch_steps.LISTING_DIGEST_KEY: listing_digest,
-        launch_steps.CONSUMED_KEY: consumed,
-        pin_common.CARRIED_KEY: [pin_common.entry_hash(ruling)],
+        pin_common.CARRIED_KEY: carried,
     }
     if options.workflow_values is not None:
         entry["workflow_values"] = options.workflow_values
-    launch_steps.write_segment_record(common_dir, segment, [entry])
+    launch_steps.write_segment_record(common_dir, segment, [entry, _pin_write(PIN_BREAK, now, manifest["digest"], carried)])
     pin_common.write_pin(common_dir, manifest, segment_id=segment, ucg_version=version)
     pin_common.append_history(common_dir, ruling)
+    closing = {"entry": PIN_BREAK_CONSUMED, "written_at": now, launch_steps.CONSUMED_KEY: consumed, pin_common.CARRIED_KEY: carried}
+    launch_steps.write_segment_record(common_dir, segment, [closing])
     return {
         **found,
         "changes": launch_steps.changed_fields(last, found),
@@ -2944,17 +2968,103 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
     }
 
 
+def _completed_pins(entries: list[dict]) -> list:
+    """The pin digests of the writes the segment record `entries` shows completed, in order: its `launch` entry's, and
+    each pin break's whose `pin-break-consumed` entry follows its `pin-write` entry. A pin break stopped before that
+    entry wrote a pin it runs again, and that pin is no earlier one."""
+    completed, written = [], None
+    for entry in entries:
+        if entry.get("entry") == pin_common.LAUNCH_ENTRY and pin_common.PIN_DIGEST_KEY in entry:
+            completed.append(entry[pin_common.PIN_DIGEST_KEY])
+        elif entry.get("entry") == pin_common.PIN_WRITE_ENTRY:
+            written = entry.get(pin_common.PIN_DIGEST_KEY)
+        elif entry.get("entry") == PIN_BREAK_CONSUMED and written is not None:
+            completed.append(written)
+            written = None
+    return completed
+
+
+class LaunchRefused(Exception):
+    """A launch that is due and may not run as things stand: its words name what stops it and the way out."""
+
+
+def _unfinished(common_dir: Path, current: str | None) -> bool:
+    """Whether the latest segment holds no completed launch: no segment folder holds a record that reads, the current
+    segment's record holds no start path (the guard then refuses every kernel call but preflight), or it holds no
+    `launch` entry (a launch stopped or refused past its first write)."""
+    if current is None:
+        return True
+    entries = pin_common.segment_entries(common_dir, current) or []
+    if not any(isinstance(entry.get("start_path"), str) for entry in entries):
+        return True
+    return not any(entry.get("entry") == pin_common.LAUNCH_ENTRY for entry in entries)
+
+
+def _baseline_kept(project_root: Path, common_dir: Path, current: str | None) -> None:
+    """Before a launch with no step-log entry to consume opens a new segment on a pinned repository whose latest segment
+    holds no completed launch: raise LaunchRefused where the pin library reads the pin pair as broken, unless the
+    half-made launch of the segment `current` itself left it half-written (pin_common.half_written_by), since a new pin
+    would hide it; and unless the files the pin hashes still hash to a digest the repository holds, the one pin copy 1
+    or pin copy 2 holds for the segment it names, or the one a half-made launch's `pin-write` entry holds for its own
+    segment, so no changed input becomes the new baseline without a step-log entry that accepts it. A pending ruling
+    or declaration is such an entry, and a launch that consumes one writes its pin as a pin break does."""
+    if pin_common.opt_in_state(common_dir).state == pin_common.BROKEN and not (
+        current is not None and pin_common.half_written_by(common_dir, current)
+    ):
+        raise LaunchRefused(
+            "UCG could not launch the segment: this repository's latest segment holds no completed launch, so a launch "
+            "is due, but the pin library reads its pin pair (pin copy 1, "
+            f"{ucg_records.record_path('pin-copy-1', common_dir)}, and pin copy 2, "
+            f"{ucg_records.record_path('pin-copy-2', common_dir)}, with their pin histories) as broken, and a new pin "
+            f"would hide that. The way out: {pin_common.BROKEN_PIN_WAY_OUT}; then run preflight again."
+        )
+    held: list[tuple[str, str]] = []
+    for kind in ("pin-copy-1", "pin-copy-2"):
+        try:
+            pin = pin_common.pin_held(ucg_records.record_path(kind, common_dir).read_bytes(), common_dir)
+        except OSError:
+            pin = None
+        if pin is not None and isinstance(pin.get("segment"), str) and isinstance(pin.get("pin_digest"), str):
+            held.append((pin["segment"], pin["pin_digest"]))
+    written = None if current is None else pin_common.pin_written(common_dir, current)
+    if written is not None:
+        held.append((current, written))
+    manifests: dict[str, dict] = {}
+    for segment, digest in held:
+        if not ids.SEGMENT_ID.fullmatch(segment):
+            continue
+        if segment not in manifests:
+            manifests[segment] = pin_common.manifest(project_root, segment)
+        if manifests[segment]["digest"] == digest:
+            return
+    pinned = pin_common.read_pin(common_dir)
+    named = ""
+    if pinned is not None and isinstance(pinned.get("segment"), str) and ids.SEGMENT_ID.fullmatch(pinned["segment"]):
+        current_manifest = manifests.get(pinned["segment"]) or pin_common.manifest(project_root, pinned["segment"])
+        changed = [difference["input"] for difference in pin_common.differences(pinned["manifest"], current_manifest)]
+        named = f" ({', '.join(f'`{name}`' for name in changed)})" if changed else ""
+    raise LaunchRefused(
+        "UCG could not launch the segment: this repository's latest segment holds no completed launch, so a launch is "
+        f"due, but files the pin hashes{named} no longer hash to the digest the pin holds, and a launch takes changed "
+        "files as its baseline only where a step-log entry accepts them. The way out: a pin-break ruling in the step "
+        "log, which the next segment launch consumes, or the files put back as the pin hashed them; then run preflight "
+        "again."
+    )
+
+
 def _segment_launch(project_root: Path, report: dict, options: argparse.Namespace) -> dict | None:
     """The segment launch on the repository at `project_root`, once `report` is built: what it prints under its key.
 
-    None when `project_root` lies in no git repository, or when its repository holds a pin witness and its step log
-    no entry a launch consumes that no launch has consumed. On a report holding a blocker other than `git_branch`
-    and `git_clean`, it writes nothing and names those blockers under `waits_on`, also where the state root cannot
-    be placed, where it reads no pin witness or step log; where it can, it reads them to tell whether a launch is
-    due. Raises launch_steps.NoInterpreter, launch_steps.ArmingError, launch_steps.StateRootUnmade,
-    ucg_records.StateRootError and pin_common.ManifestError, each a refusal whose words name the way out, and the
-    OSError of a file under the state root it cannot read or write, a launch that only waits included, which main
-    ends in one line too."""
+    None when `project_root` lies in no git repository, or when its repository holds a pin witness, its step log no
+    entry a launch consumes that no launch has consumed, and its latest segment a completed launch. On a report
+    holding a blocker other than `git_branch` and `git_clean`, it writes nothing and names those blockers under
+    `waits_on`, also where the state root cannot be placed, where it reads no pin witness or step log; where it can,
+    it reads them to tell whether a launch is due. Where the latest segment holds no completed launch (_unfinished),
+    a launch is due with or without a trigger: it opens a new segment, consuming a pending trigger, and with none
+    keeps the baseline, never over a broken pin pair (_baseline_kept). Raises launch_steps.NoInterpreter, launch_steps.ArmingError,
+    launch_steps.StateRootUnmade, ucg_records.StateRootError, pin_common.ManifestError and LaunchRefused, each a
+    refusal whose words name the way out, and the OSError of a file under the state root it cannot read or write, a
+    launch that only waits included, which main ends in one line too."""
     try:
         common_dir = ucg_records.find_common_dir(project_root)
     except ucg_records.GitLayoutError:
@@ -2967,16 +3077,23 @@ def _segment_launch(project_root: Path, report: dict, options: argparse.Namespac
         if waits_on:
             return {"waits_on": waits_on}
         raise
-    if witness and not pending:
+    current = pin_common.current_segment(common_dir) if witness else None
+    unfinished = witness and _unfinished(common_dir, current)
+    if witness and not pending and not unfinished:
         return None
     if waits_on:
         return {"waits_on": waits_on}
     kinds = {entry["entry"] for entry, _ in pending}
-    current = pin_common.current_segment(common_dir)
     if not witness:
         return _launch_segment(project_root, common_dir, FIRST_LAUNCH, pending, options)
-    if kinds & {launch_steps.BOUNDARY_DECLARATION, launch_steps.BROKEN_STATE_RULING} or current is None:
+    if kinds & {launch_steps.BOUNDARY_DECLARATION, launch_steps.BROKEN_STATE_RULING}:
         return _launch_segment(project_root, common_dir, BOUNDARY_RE_PIN, pending, options)
+    if unfinished:
+        # No completed launch to re-pin under: a new segment, a first launch where none ever completed.
+        reason = FIRST_LAUNCH if pin_common.last_launch_segment(common_dir) is None else BOUNDARY_RE_PIN
+        if not pending:
+            _baseline_kept(project_root, common_dir, current)
+        return _launch_segment(project_root, common_dir, reason, pending, options)
     return _pin_break(project_root, common_dir, current, pending, options)
 
 
@@ -3154,7 +3271,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         launch = _segment_launch(project_root, report, options)
-    except (launch_steps.NoInterpreter, launch_steps.ArmingError, launch_steps.StateRootUnmade) as refusal:
+    except (launch_steps.NoInterpreter, launch_steps.ArmingError, launch_steps.StateRootUnmade, LaunchRefused) as refusal:
         print(refusal, file=sys.stderr)
         return 1
     except (ucg_records.StateRootError, pin_common.ManifestError) as refusal:

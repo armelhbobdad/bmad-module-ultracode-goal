@@ -52,8 +52,9 @@ records it writes beside the pin.
   account cannot search holds no personal copy: the launch goes on, records
   each personal copy as absent and the report names no skill blocker.
 - A launch stopped right after a write: after arming, the first launch
-  leaves no witness; after its segment record, after pin copy 1 and after
-  both pin copies, a pin witness and the broken state. A boundary re-pin
+  leaves no witness; after its `pin-write` entry, after pin copy 1 and after
+  both pin copies, a pin witness and the broken state; after its pin-history
+  entry, before its `launch` entry, a sound pin. A boundary re-pin
   stopped right after its launch plan-row record leaves a latest segment
   folder whose record names the start path, so the start-time self-check and
   the guard still refuse a kernel script started in another form.
@@ -63,6 +64,22 @@ records it writes beside the pin.
   against the last completed launch, never against the half-made segment,
   and a first launch after a first launch stopped that way is still a first
   launch and prints no change.
+- A launch whose write fails (its segment record's first entries, the launch
+  plan-row record, the step-log listing, the `pin-write` entry, the tip
+  record, pin copy 1, pin copy 2, either pin-history copy or the `launch`
+  entry), a first launch and a boundary re-pin alike, refuses in one line;
+  preflight run again completes it: a new current segment holding a
+  `launch` entry, a sound pin naming it, the guard letting a kernel call
+  through, and nothing due after it.
+- On a pinned repository whose latest segment holds no completed launch (its
+  record deleted, unreadable, a folder, or holding no start path), the guard
+  fails closed and lets preflight through in the kernel start form on its own
+  hook command's start path; that preflight launches where the pinned files
+  hash as pinned, refuses in one line naming a pin-break ruling in the step
+  log and the file that changed where one changed, and with such a ruling
+  pending launches and consumes it. Where the pin pair is broken by another
+  cause, the guard's deny and preflight name the broken-pin way out, and the
+  broken-state ruling it names lets the next preflight launch.
 - After a pin-history append stopped between its two writes, the next launch,
   a pin break in the same segment or a boundary re-pin opening a later one,
   leaves the two pin-history copies byte-equal, the stopped line in both, and
@@ -128,6 +145,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import subprocess
@@ -803,17 +821,28 @@ def _arm_then_stop(*args, **kwargs):
 
 launch_steps.arm = _arm_then_stop
 """,
-    "segment-record": """
+    "pin-write-entry": """
 _real_record = launch_steps.write_segment_record
 
 
 def _record_then_stop(common_dir, segment_id, entries):
     _real_record(common_dir, segment_id, entries)
-    if any(entry.get("entry") == "launch" for entry in entries):
+    if any(entry.get("entry") == "pin-write" for entry in entries):
         os._exit(75)
 
 
 launch_steps.write_segment_record = _record_then_stop
+""",
+    "pin-history": """
+_real_append_history = pin_common.append_history
+
+
+def _append_history_then_stop(common_dir, entry):
+    done = _real_append_history(common_dir, entry)
+    os._exit(75)
+
+
+pin_common.append_history = _append_history_then_stop
 """,
     "launch-plan-row-record": """
 _real_plan_rows = _write_plan_rows
@@ -845,9 +874,10 @@ record_io.replace = _replace_then_stop
 # remains, and the opt-in state then read.
 _CUTS = {
     "first-launch-stopped-right-after-arming": ("first", "arming", False, "never"),
-    "first-launch-stopped-after-its-segment-record": ("first", "segment-record", True, "broken"),
+    "first-launch-stopped-after-its-pin-write-entry": ("first", "pin-write-entry", True, "broken"),
     "first-launch-stopped-after-pin-copy-1": ("first", _PIN_COPY_STOP.replace("{count}", "1"), True, "broken"),
     "first-launch-stopped-after-both-pin-copies": ("first", _PIN_COPY_STOP.replace("{count}", "2"), True, "broken"),
+    "first-launch-stopped-after-its-pin-history-entry": ("first", "pin-history", True, "entries"),
     "boundary-re-pin-stopped-after-its-launch-plan-row-record": ("boundary", "launch-plan-row-record", True, "entries"),
 }
 
@@ -1042,6 +1072,355 @@ def test_listing_read_past_a_line_with_no_integer_end(listing, repository):
 
 
 # ---------------------------------------------------------------------------
+# A launch whose write failed, then preflight again
+# ---------------------------------------------------------------------------
+
+# Written into a copy of preflight_check.py before its main guard: the write the case names fails, as a write to a
+# file this account cannot write fails, before it lands; every other write goes ahead.
+_FAILURE = """
+import errno as _errno
+
+
+def _seeded_failure(path):
+    raise OSError(_errno.EACCES, "Permission denied (seeded)", str(path))
+
+
+"""
+_FAILS = {
+    "segment-record": """
+_real_record = launch_steps.write_segment_record
+
+
+def _record_or_fail(common_dir, segment_id, entries):
+    if any(entry.get("entry") == "interpreter" for entry in entries):
+        _seeded_failure(segment_id)
+    _real_record(common_dir, segment_id, entries)
+
+
+launch_steps.write_segment_record = _record_or_fail
+""",
+    "launch-plan-row-record": """
+_real_plan_rows = _write_plan_rows
+
+
+def _write_plan_rows(common_dir, segment, name, point, epic, rows):
+    if name == pin_common.LAUNCH_PLAN_ROWS:
+        _seeded_failure(name)
+    _real_plan_rows(common_dir, segment, name, point, epic, rows)
+""",
+    "step-log-listing": """
+def _listing_fails(common_dir, segment_id, since):
+    _seeded_failure(segment_id)
+
+
+launch_steps.list_step_log = _listing_fails
+""",
+    "pin-write-entry": """
+_real_record = launch_steps.write_segment_record
+
+
+def _record_or_fail(common_dir, segment_id, entries):
+    if any(entry.get("entry") == "pin-write" for entry in entries):
+        _seeded_failure(segment_id)
+    _real_record(common_dir, segment_id, entries)
+
+
+launch_steps.write_segment_record = _record_or_fail
+""",
+    "tip-record": """
+def _write_segment_open(project_root, common_dir, segment, epic_branch, protected):
+    _seeded_failure(segment)
+""",
+    "pin-copy-1": """
+_real_replace = record_io.replace
+
+
+def _replace_or_fail(path, record):
+    if Path(path).name == "pin.json" and Path(path).parent.name == "ucg":
+        _seeded_failure(path)
+    _real_replace(path, record)
+
+
+record_io.replace = _replace_or_fail
+""",
+    "pin-copy-2": """
+_real_replace = record_io.replace
+
+
+def _replace_or_fail(path, record):
+    if Path(path).name == "pin.json" and Path(path).parent.name == "pin":
+        _seeded_failure(path)
+    _real_replace(path, record)
+
+
+record_io.replace = _replace_or_fail
+""",
+    "pin-history-copy": """
+_real_append = record_io.append
+
+
+def _append_or_fail(path, record):
+    if Path(path).name == "pin-history.jsonl":
+        _seeded_failure(path)
+    _real_append(path, record)
+
+
+record_io.append = _append_or_fail
+""",
+    "pin-history": """
+_real_append = record_io.append
+
+
+def _append_or_fail(path, record):
+    if Path(path).name == "history.jsonl" and Path(path).parent.name == "pin":
+        _seeded_failure(path)
+    _real_append(path, record)
+
+
+record_io.append = _append_or_fail
+""",
+    "launch-entry": """
+_real_record = launch_steps.write_segment_record
+
+
+def _record_or_fail(common_dir, segment_id, entries):
+    if any(entry.get("entry") == "launch" for entry in entries):
+        _seeded_failure(segment_id)
+    _real_record(common_dir, segment_id, entries)
+
+
+launch_steps.write_segment_record = _record_or_fail
+""",
+    "pin-break-consumed-entry": """
+_real_record = launch_steps.write_segment_record
+
+
+def _record_or_fail(common_dir, segment_id, entries):
+    if any(entry.get("entry") == "pin-break-consumed" for entry in entries):
+        _seeded_failure(segment_id)
+    _real_record(common_dir, segment_id, entries)
+
+
+launch_steps.write_segment_record = _record_or_fail
+""",
+}
+# The writes of each kind of launch: a pin break writes no segment record's first entries, plan rows, tip record or
+# launch entry, and only a pin break writes a pin-break-consumed entry.
+_LAUNCH_WRITES = [name for name in _FAILS if name != "pin-break-consumed-entry"]
+_PIN_BREAK_WRITES = ["step-log-listing", "pin-write-entry", "pin-copy-1", "pin-copy-2", "pin-history-copy", "pin-history", "pin-break-consumed-entry"]
+
+
+def _armed_guard(fixture) -> str:
+    settings = json.loads((fixture.repo / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+    guard = [item["command"] for group in settings["hooks"]["PreToolUse"] for item in group["hooks"]]
+    assert len(guard) == 1, guard
+    return guard[0]
+
+
+def _guard_decides(fixture, command: str) -> tuple[str, str]:
+    """The armed guard's decision on a Bash call of `command`, started as Claude Code starts it: allow or deny, and
+    the reason."""
+    event = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": command}, "cwd": str(fixture.repo)}
+    judged = subprocess.run(
+        ["/bin/sh", "-c", _armed_guard(fixture)], cwd=fixture.repo, env=fixture.env, input=json.dumps(event), capture_output=True, text=True, timeout=180
+    )
+    assert judged.returncode in (0, 2) and "Traceback" not in judged.stderr, (judged.returncode, judged.stderr)
+    output = json.loads(judged.stdout or "{}").get("hookSpecificOutput", {})
+    return output.get("permissionDecision", "allow"), output.get("permissionDecisionReason", "")
+
+
+def _kernel_call(fixture) -> str:
+    """A kernel call in the kernel start form on the start path the current segment's record holds."""
+    start = _report_start_path(fixture)
+    return f"{shlex.quote(start)} -I -S -B {shlex.quote(str(_SCRIPTS / 'gate_eval.py'))} --help"
+
+
+def _report_start_path(fixture) -> str:
+    sys.path.insert(0, str(_SCRIPTS)) if str(_SCRIPTS) not in sys.path else None
+    from lib import start_check
+
+    start = start_check.recorded_start_path(_common_dir(fixture))
+    assert start is not None, "no segment record holds a start path"
+    return start
+
+
+def _completed(fixture, printed: dict) -> list[str]:
+    """What is wrong with a launch preflight completed: its segment current and holding a `launch` entry, the pin sound
+    and naming that segment, and the armed guard letting a kernel call through."""
+    lib = _lib()
+    common = _common_dir(fixture)
+    problems = []
+    if lib.pin_common.current_segment(common) != printed["segment"]:
+        problems.append(f"the current segment is {lib.pin_common.current_segment(common)}, not {printed['segment']}")
+    if "launch" not in [entry.get("entry") for entry in _segment_record(fixture, printed["segment"])]:
+        problems.append("the launch's segment holds no launch entry")
+    if lib.pin_common.opt_in_state(common).state != "entries":
+        problems.append(f"the pin reads {lib.pin_common.opt_in_state(common).state}")
+    if json.loads(_path(fixture, "pin-copy-1").read_bytes())["segment"] != printed["segment"]:
+        problems.append("pin copy 1 names another segment")
+    decision, reason = _guard_decides(fixture, _kernel_call(fixture))
+    if decision != "allow":
+        problems.append(f"the guard refuses a kernel call: {reason[:300]}")
+    return problems
+
+
+@pytest.mark.parametrize(
+    ("launch", "write"),
+    [
+        *[("first-launch", write) for write in _LAUNCH_WRITES],
+        *[("boundary-re-pin", write) for write in _LAUNCH_WRITES],
+        *[("pin-break", write) for write in _PIN_BREAK_WRITES],
+    ],
+)
+def test_launch_again_after_a_failed_write(launch, write, repository, tmp_path):
+    fixture = repository
+    lib = _lib()
+    first = None
+    if launch == "boundary-re-pin":
+        first = _launched(fixture)
+        declared = _declare(fixture, "boundary-declaration", segment=first["segment"])
+    if launch == "pin-break":
+        first = _launched(fixture)
+        old_digest = first["pin_digest"]
+        _change_pinned_input(fixture)
+        declared = _declare(fixture, "pin-break-ruling", segment=first["segment"], story=_STORY)
+    script = _seeded_copy(tmp_path, "preflight_check.py", _FAILURE + _FAILS[write], wraps=(), before=_MAIN_GUARD)
+
+    failed = fixture.run(script=script)
+
+    assert failed.returncode == 1 and "Traceback" not in failed.stderr, (failed.returncode, failed.stderr)
+    assert "Permission denied (seeded)" in failed.stderr and "then run preflight again" in failed.stderr, failed.stderr
+
+    again = _launched(fixture)
+
+    assert _completed(fixture, again) == []
+    assert again["reason"] == launch, again["reason"]
+    if first is not None:
+        assert again["consumed"] == [_entry_hash(declared)], again["consumed"]
+    if launch == "boundary-re-pin":
+        assert lib.pin_common.last_launch_segment(_common_dir(fixture)) == again["segment"] != first["segment"]
+    if launch == "pin-break":
+        # The pin break ran again under the same segment, its ruling naming the pin the launch wrote as the old one.
+        assert again["segment"] == first["segment"]
+        rulings = [entry for entry in _history(fixture, "pin-history") if entry["class"] == "ruling"]
+        assert [(entry["old_pin_digest"], entry["new_pin_digest"]) for entry in rulings][-1] == (old_digest, again["pin_digest"]), rulings
+    # Nothing due once it completed.
+    assert "launch" not in _report(fixture.run())
+
+
+# ---------------------------------------------------------------------------
+# A launch due on a pinned repository whose latest segment holds no completed launch
+# ---------------------------------------------------------------------------
+
+
+def _unfinish(fixture, state: str, segment: str) -> None:
+    """Leave the launched segment's record as `state` says."""
+    record = _path(fixture, "segment-record", segment_id=segment, name="segment")
+    if state == "record-deleted":
+        record.unlink()
+    elif state == "record-unreadable":
+        record.chmod(0)
+    elif state == "record-a-folder":
+        record.rename(record.with_name("sample-moved-aside.jsonl"))
+        record.mkdir()
+    elif state == "record-with-no-start-path":
+        entries = _lib().record_io.read_lines(record, schema=1)
+        record.write_bytes(b"".join(_lib().record_io.encode_line({k: v for k, v in e.items() if k != "start_path"}) for e in entries))
+    else:
+        raise AssertionError(state)
+
+
+_UNFINISHED = ["record-deleted", "record-unreadable", "record-a-folder", "record-with-no-start-path"]
+
+
+def _preflight_the_guard_allows(fixture) -> tuple[list[str], str]:
+    """Preflight's arguments, and the command in the form the armed guard lets through where no record holds a start
+    path: the kernel start form on the start path the guard's own hook command names."""
+    own = shlex.split(_armed_guard(fixture))[0]
+    args = [
+        "--project-root",
+        str(fixture.repo),
+        "--epic",
+        "61",
+        "--tea-config",
+        "{project-root}/_bmad/tea/config.yaml",
+        "--impl-artifacts",
+        "{project-root}/_bmad-output/implementation-artifacts",
+    ]
+    command = " ".join([shlex.quote(own), "-I", "-S", "-B", shlex.quote(str(_SCRIPTS / "preflight_check.py")), *map(shlex.quote, args)])
+    return [own, "-I", "-S", "-B", str(_SCRIPTS / "preflight_check.py"), *args], command
+
+
+@pytest.mark.parametrize("inputs", ["inputs-as-pinned", "a-pinned-input-changed", "a-pinned-input-changed-and-a-pin-break-ruling"])
+@pytest.mark.parametrize("state", _UNFINISHED)
+def test_launch_due_on_an_unfinished_segment(state, inputs, repository):
+    fixture = repository
+    first = _launched(fixture)
+    _unfinish(fixture, state, first["segment"])
+    if inputs != "inputs-as-pinned":
+        _change_pinned_input(fixture)
+    if inputs.endswith("pin-break-ruling"):
+        ruling = _declare(fixture, "pin-break-ruling", segment=first["segment"], story=_STORY)
+    argv, command = _preflight_the_guard_allows(fixture)
+    try:
+        # The guard fails closed, and names that very call as the way out.
+        decision, reason = _guard_decides(fixture, f"{shlex.quote(argv[0])} -I -S -B {shlex.quote(str(_SCRIPTS / 'gate_eval.py'))} --help")
+        assert decision == "deny" and "preflight_check.py" in reason, reason
+        assert _guard_decides(fixture, command)[0] == "allow"
+
+        done = subprocess.run(argv, cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180)
+    finally:
+        record = _path(fixture, "segment-record", segment_id=first["segment"], name="segment")
+        if state == "record-unreadable":
+            record.chmod(0o644)
+
+    if inputs == "a-pinned-input-changed":
+        assert done.returncode == 1 and done.stdout == "", (done.returncode, done.stdout, done.stderr)
+        # One line of refusal; beside it, a note for each segment record the launch could not read.
+        lines = [line for line in done.stderr.strip().splitlines() if not line.startswith("UCG could not read ")]
+        assert len(lines) == 1 and "pin-break ruling in the step log" in lines[0], lines
+        assert "_bmad/custom/ultracode-goal.toml" in lines[0], lines[0]
+        return
+    assert done.returncode == 0, done.stderr
+    printed = json.loads(done.stdout)["launch"]
+    assert printed["segment"] != first["segment"]
+    assert _completed(fixture, printed) == []
+    if inputs.endswith("pin-break-ruling"):
+        assert printed["consumed"] == [_entry_hash(ruling)], printed["consumed"]
+
+
+@pytest.mark.parametrize("pending", ["nothing-pending", "a-pin-break-ruling-pending"])
+def test_broken_pin_names_its_way_out(pending, repository):
+    """A pin pair broken by a cause no launch leaves, with no segment record that reads: the guard's fail-closed deny
+    names the way out the pin library gives for a broken pin, not a launch; preflight, with nothing to consume,
+    refuses naming it too, and the broken-state ruling it names lets the next one launch. A pending pin-break ruling
+    lets preflight launch at once and consumes it, as a pin break writes its pin whatever the pair reads."""
+    fixture = repository
+    lib = _lib()
+    first = _launched(fixture)
+    _unfinish(fixture, "record-deleted", first["segment"])
+    _path(fixture, "pin-copy-2").unlink()
+    if pending == "a-pin-break-ruling-pending":
+        _declare(fixture, "pin-break-ruling", segment=first["segment"], story=_STORY)
+    argv, _command = _preflight_the_guard_allows(fixture)
+
+    decision, reason = _guard_decides(fixture, f"{shlex.quote(argv[0])} -I -S -B {shlex.quote(str(_SCRIPTS / 'gate_eval.py'))} --help")
+    done = subprocess.run(argv, cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180)
+
+    assert decision == "deny" and lib.pin_common.BROKEN_PIN_WAY_OUT in " ".join(reason.split()), reason
+    if pending == "a-pin-break-ruling-pending":
+        assert done.returncode == 0, done.stderr
+        assert _completed(fixture, json.loads(done.stdout)["launch"]) == []
+        return
+    assert done.returncode == 1 and lib.pin_common.BROKEN_PIN_WAY_OUT in done.stderr, done.stderr
+    # The ruling it names, then preflight: a new segment and a sound pin.
+    _declare(fixture, "broken-state-ruling", entries=[], standing="pin-history-copy")
+    done = subprocess.run(argv, cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180)
+    assert done.returncode == 0, done.stderr
+    assert _completed(fixture, json.loads(done.stdout)["launch"]) == []
+
+
+# ---------------------------------------------------------------------------
 # The tip record's segment-open entry
 # ---------------------------------------------------------------------------
 
@@ -1198,7 +1577,7 @@ def test_first_launch_headless(session, repository):
 
     copies = [_path(fixture, kind) for kind in ("pin-copy-1", "pin-copy-2")]
     assert all(path.is_file() for path in copies) and copies[0].read_bytes() == copies[1].read_bytes()
-    assert [entry["entry"] for entry in _segment_record(fixture, launch["segment"])] == ["interpreter", "tool-paths", "launch"]
+    assert [entry["entry"] for entry in _segment_record(fixture, launch["segment"])] == ["interpreter", "tool-paths", "pin-write", "launch"]
     for kind in ("pin-history-copy", "pin-history"):
         assert [(entry["class"], entry["reason"]) for entry in _history(fixture, kind)] == [("launch", "first-launch")]
 

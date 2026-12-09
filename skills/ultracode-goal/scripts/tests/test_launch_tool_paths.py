@@ -15,9 +15,13 @@ where its step runs at all.
   `git`, preflight's own git checks report a blocker the launch waits on, and
   the step, run on its own, records `git` and its `--exec-path` folder as
   absent.
-- The step runs at a first launch only: on a repository that holds a pin
-  witness, and on a project root inside no repository, no launch step runs,
-  no key of its own stands in the report and no state root is made. Its
+- The step runs only where a launch is due: on a repository whose latest
+  segment holds a completed launch and whose step log holds nothing to
+  consume, no key of its own stands in the report; on a project root inside
+  no repository, no launch step runs, no key stands in the report and no
+  state root is made. On a repository holding a pin witness and no segment,
+  a launch is due, and a pin pair that reads broken refuses it in one line
+  naming the broken-pin way out, with no segment and no pin written. Its
   seeded case shows that check reporting a report that carries the key and a
   state root that was made.
 - A later launch, one that opens a new segment or a pin break, keeps each
@@ -175,8 +179,16 @@ def _launch_step_ran(done, state_base: Path) -> list[str]:
     return shown
 
 
-@pytest.mark.parametrize("where", ["repository-holding-a-pin-witness", "project-root-in-no-repository", "seeded-launch-step-ran"])
-def test_launch_step_runs_at_a_first_launch_only(where, launch_repository, tmp_path):
+@pytest.mark.parametrize(
+    "where",
+    [
+        "repository-holding-a-completed-launch",
+        "repository-holding-a-pin-witness-and-no-segment",
+        "project-root-in-no-repository",
+        "seeded-launch-step-ran",
+    ],
+)
+def test_launch_step_runs_where_a_launch_is_due(where, launch_repository, tmp_path):
     fixture = launch_repository
     if where == "seeded-launch-step-ran":
         # A report carrying the key, and a state root made: the check reports both.
@@ -184,11 +196,23 @@ def test_launch_step_runs_at_a_first_launch_only(where, launch_repository, tmp_p
         report = types.SimpleNamespace(returncode=0, stdout=json.dumps({"checks": {}, "launch": {}}))
         assert len(_launch_step_ran(report, fixture.state_base)) == 2
         return
-    if where == "repository-holding-a-pin-witness":
+    if where == "repository-holding-a-completed-launch":
+        assert "launch" in json.loads(fixture.run().stdout)
+        done = fixture.run()
+        assert done.returncode == 0 and "launch" not in json.loads(done.stdout), (done.stdout, done.stderr)
+        return
+    if where == "repository-holding-a-pin-witness-and-no-segment":
         witness = _records().find_common_dir(fixture.repo) / "ucg" / "pin.json"
         witness.parent.mkdir()
         witness.write_text("{}\n", encoding="utf-8")
         done = fixture.run()
+        assert done.returncode == 1 and done.stdout == "", (done.returncode, done.stdout, done.stderr)
+        assert len(done.stderr.strip().splitlines()) == 1, done.stderr
+        assert "a broken-state ruling in the step log, which the next segment launch consumes" in done.stderr, done.stderr
+        assert witness.read_text(encoding="utf-8") == "{}\n"
+        made = sorted(str(path.relative_to(fixture.state_base)) for path in fixture.state_base.rglob("*")) if fixture.state_base.exists() else []
+        assert not [path for path in made if "segments/" in path or path.endswith("pin.json")], made
+        return
     else:
         plain = tmp_path / "plain-folder"
         plain.mkdir()

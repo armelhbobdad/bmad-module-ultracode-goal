@@ -31,8 +31,9 @@ pinned is its one argument, the armed scalar.
 - `test_resolver_and_has_pin_parity`: the fenced copies of the record
   resolver in the guard and in the Stop hook hold lib/ucg_records.py's lines,
   in its order, each top-level statement as the library writes it, and the
-  guard's fenced copy of `has_pin` holds lib/pin_common.py's fenced block line
-  for line; one case per copy, and the cases whose ids start with `seeded`
+  guard's fenced copies of `has_pin` and of the pin-state block (the pin
+  pair's soundness and the broken-pin way out) hold lib/pin_common.py's
+  fenced blocks line for line; one case per copy, and the cases whose ids start with `seeded`
   read a copy of a hook, written to a temporary folder, whose fenced copy
   differs from the library in one line, which the check reports.
 - `test_value_sources_per_form`: where the guard takes the protected
@@ -119,6 +120,7 @@ _SEGMENT_FOLDER = re.compile(r"seg-\d{8}T\d{6}Z")
 # The fence lines of each copy a hook holds.
 _RESOLVER_FENCE = ("# --- ucg_records copy begin", "# --- ucg_records copy end")
 _HAS_PIN_FENCE = ("# --- has_pin copy begin", "# --- has_pin copy end")
+_PIN_STATE_FENCE = ("# --- pin_state copy begin", "# --- pin_state copy end")
 
 
 def _git_helper():
@@ -420,10 +422,11 @@ def _resolver_problems(where: str, copy: list[str] | None, library: str) -> list
     return problems
 
 
-def _has_pin_problems(where: str, copy: list[str] | None, library: list[str] | None) -> list[str]:
-    """How the guard's fenced copy of `has_pin` differs from the fenced block of lib/pin_common.py, line for line."""
+def _has_pin_problems(where: str, copy: list[str] | None, library: list[str] | None, block: str = "has_pin") -> list[str]:
+    """How the guard's fenced copy of `block` (has_pin, or pin_state) differs from the fenced block of
+    lib/pin_common.py, line for line."""
     if copy is None or library is None:
-        return [f"{where}: no fenced copy of has_pin" if copy is None else "lib/pin_common.py holds no fenced block"]
+        return [f"{where}: no fenced copy of {block}" if copy is None else f"lib/pin_common.py holds no fenced {block} block"]
     problems = [
         f"{where}: line {number} reads {mine!r}, lib/pin_common.py {theirs!r}"
         for number, (mine, theirs) in enumerate(zip(copy, library), start=1)
@@ -443,6 +446,12 @@ _SEEDED_COPIES = {
         _HAS_PIN_FENCE,
         '_HAS_PIN_ANY_SEGMENT = "any"',
         '_HAS_PIN_ANY_SEGMENT = "all"',
+    ),
+    "seeded-guard-pin-state-copy-with-one-line-changed": (
+        _GUARD,
+        _PIN_STATE_FENCE,
+        "    if pins[0] != pins[1] or pin_held(pins[0], common_dir) is None:",
+        "    if pin_held(pins[0], common_dir) is None:",
     ),
 }
 
@@ -466,6 +475,13 @@ def _parity_problems(guard: Path, stop_hook: Path, which: str) -> list[str]:
         return _resolver_problems(guard.name, _fenced(guard.read_text(encoding="utf-8"), _RESOLVER_FENCE), library)
     if which == "stop-hook-resolver-copy":
         return _resolver_problems(stop_hook.name, _fenced(stop_hook.read_text(encoding="utf-8"), _RESOLVER_FENCE), library)
+    if which == "guard-pin-state-copy":
+        return _has_pin_problems(
+            guard.name,
+            _fenced(guard.read_text(encoding="utf-8"), _PIN_STATE_FENCE),
+            _fenced(_PIN_COMMON.read_text(encoding="utf-8"), _PIN_STATE_FENCE),
+            "pin_state",
+        )
     return _has_pin_problems(
         guard.name,
         _fenced(guard.read_text(encoding="utf-8"), _HAS_PIN_FENCE),
@@ -475,7 +491,7 @@ def _parity_problems(guard: Path, stop_hook: Path, which: str) -> list[str]:
 
 @pytest.mark.parametrize(
     "case",
-    ["guard-resolver-copy", "stop-hook-resolver-copy", "guard-has-pin-copy", *_SEEDED_COPIES],
+    ["guard-resolver-copy", "stop-hook-resolver-copy", "guard-has-pin-copy", "guard-pin-state-copy", *_SEEDED_COPIES],
 )
 def test_resolver_and_has_pin_parity(case, tmp_path):
     if case not in _SEEDED_COPIES:
@@ -483,7 +499,8 @@ def test_resolver_and_has_pin_parity(case, tmp_path):
         return
     hook, fence, old, new = _SEEDED_COPIES[case]
     changed = _with_line_changed(hook, fence, old, new, tmp_path)
-    which = ("guard-has-pin-copy" if fence == _HAS_PIN_FENCE else "guard-resolver-copy") if hook == _GUARD else "stop-hook-resolver-copy"
+    fenced = {_HAS_PIN_FENCE: "guard-has-pin-copy", _PIN_STATE_FENCE: "guard-pin-state-copy"}
+    which = fenced.get(fence, "guard-resolver-copy") if hook == _GUARD else "stop-hook-resolver-copy"
     guard, stop_hook = (changed, _STOP_HOOK) if hook == _GUARD else (_GUARD, changed)
     problems = _parity_problems(guard, stop_hook, which)
     assert any(new in problem or "otherwise" in problem for problem in problems), problems

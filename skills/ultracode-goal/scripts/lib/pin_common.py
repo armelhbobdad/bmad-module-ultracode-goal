@@ -60,8 +60,11 @@ or anyone with access to the state root can leave, is no segment's yet, and
 every reader of the current segment (``current_segment``, the guard, the Stop
 hook, ``rearm.py``, a later launch) skips it alike. The
 last completed launch is the latest segment whose readable record holds the
-``launch`` entry a launch appends once its manifest and its step-log listing
-are written (``last_launch_segment``). An entry of the run-history chain
+``launch`` entry a launch appends last, once its pin and its pin-history
+entries are written (``last_launch_segment``); before the pin, the launch
+appends a ``pin-write`` entry naming the digest it writes (``pin_written``),
+so a pin pair it left half-written tells itself apart from one broken any
+other way (``half_written_by``). An entry of the run-history chain
 carries the pin digest under ``pin_digest`` too.
 
 - ``has_pin(common_dir)`` is true when any one witness exists: either pin copy,
@@ -72,6 +75,11 @@ carries the pin digest under ``pin_digest`` too.
   resolver by the bare names ``lib/ucg_records.py`` defines and nothing but
   the standard library, so the guard can hold it line for line beside its own
   copy of the resolver.
+- ``pin_pair_sound(common_dir, carried)`` tells whether the pin pair reads
+  sound: both pin copies readable, byte-equal and a pin a reader takes, both
+  pin-history copies readable and agreeing. It stands between two fence
+  lines with ``BROKEN_PIN_WAY_OUT``, the way out every refusal on a broken
+  pin names, so the guard holds both line for line.
 - ``opt_in_state(common_dir)`` reads ``never`` only when no witness exists. It
   reads ``broken`` when either pair (the two pin copies, the two pin-history
   copies) is not both present, readable and agreeing, when pin copy 1 cannot
@@ -226,14 +234,80 @@ def recorded_protected_branches(values: dict) -> list[str]:
 # --- has_pin copy end ---
 
 
+# --- pin_state copy begin: the standard library and the resolver's bare names only, so the guard can hold this block line for line ---
+# The schema of the pin this release writes and reads.
 PIN_SCHEMA = 1
+# The key a segment-record entry carries the hashes of the pin-history entries it carries under.
+CARRIED_KEY = "pin_history_hashes"
+# The way out of a pin pair the pin library reads as broken, as each refusal on one names it.
+BROKEN_PIN_WAY_OUT = (
+    "a broken-state ruling in the step log, which the next segment launch consumes, opening a new segment and "
+    "writing a new pin"
+)
+
+
+def line_hash(line: bytes) -> str:
+    """The hash of one pin-history line, its line break included."""
+    return hashlib.sha256(line).hexdigest()
+
+
+def histories_agree(first: bytes, second: bytes, carried) -> bool:
+    """Whether two pin-history copies agree: byte-equal, or one the other plus one final complete line whose hash
+    is among `carried`."""
+    if first == second:
+        return True
+    shorter, longer = sorted((first, second), key=len)
+    if not longer.startswith(shorter):
+        return False
+    if shorter and not shorter.endswith(b"\n"):
+        return False
+    extra = longer[len(shorter) :]
+    if not extra.endswith(b"\n") or extra.count(b"\n") != 1:
+        return False
+    return line_hash(extra) in carried
+
+
+def pin_held(data: bytes, common_dir) -> dict | None:
+    """The pin the bytes `data` of a pin copy hold, when a reader takes it: a JSON object of a schema from 1 to
+    PIN_SCHEMA, serving the common dir `common_dir`, with an absolute state root; None otherwise."""
+    try:
+        record = json.loads(data)
+    except ValueError:
+        return None
+    if not isinstance(record, dict):
+        return None
+    schema = record.get("schema")
+    if isinstance(schema, bool) or not isinstance(schema, int) or not 1 <= schema <= PIN_SCHEMA:
+        return None
+    root, served = record.get("state_root"), record.get("common_dir")
+    if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
+        return None
+    return record if same_common_dir(served, common_dir) else None
+
+
+def pin_pair_sound(common_dir, carried) -> bool:
+    """Whether the pin pair of the repository whose git common dir is `common_dir` reads sound: both pin copies
+    readable and holding the same bytes, a pin a reader takes (pin_held), and both pin-history copies readable and
+    agreeing (histories_agree) by the hashes `carried`, those the current segment's record carries. Anything else
+    reads broken."""
+    try:
+        pins = [Path(record_path(kind, common_dir)).read_bytes() for kind in ("pin-copy-1", "pin-copy-2")]
+        histories = [Path(record_path(kind, common_dir)).read_bytes() for kind in ("pin-history-copy", "pin-history")]
+    except OSError:
+        return False
+    if pins[0] != pins[1] or pin_held(pins[0], common_dir) is None:
+        return False
+    return histories_agree(histories[0], histories[1], carried)
+
+
+# --- pin_state copy end ---
+
+
 HISTORY_SCHEMA = 1
 SEGMENT_SCHEMA = 1
 
 # The launch plan-row record's name in its segment's folder.
 LAUNCH_PLAN_ROWS = "plan-rows-launch"
-# The key a segment-record entry carries the hashes of the pin-history entries it carries under.
-CARRIED_KEY = "pin_history_hashes"
 # A pin-history entry's class, the class the opt-in set folds from, and the key its names stand under.
 CLASS_KEY = "class"
 OPT_IN_CLASS = "opt-in"
@@ -314,18 +388,17 @@ class _Broken(Exception):
 # ---------------------------------------------------------------------------
 
 
-def line_hash(line: bytes) -> str:
-    """The hash of one pin-history line, its line break included."""
-    return hashlib.sha256(line).hexdigest()
-
-
 def entry_hash(entry: dict) -> str:
     """The hash a carrier holds for `entry`: that of its line as the pin-history copies hold it."""
     return line_hash(record_io.encode_line(entry))
 
 
-# The segment-record entry a launch appends once its manifest and its step-log listing are written.
+# The segment-record entry a launch appends last, once its pin and its pin-history entries are written: a segment
+# whose record holds none is half-made.
 LAUNCH_ENTRY = "launch"
+# The segment-record entry a launch or a pin break appends before it writes the pin: the pin's digest, and the hashes
+# of the pin-history entries it will append. A pin copy that names the segment and that digest is the one it wrote.
+PIN_WRITE_ENTRY = "pin-write"
 
 
 def _segments_latest_first(common_dir) -> list[str]:
@@ -339,7 +412,7 @@ def _segments_latest_first(common_dir) -> list[str]:
     return sorted((name for name in names if SEGMENT_ID.fullmatch(name)), reverse=True)
 
 
-def _record_entries(common_dir, segment: str) -> list[dict] | None:
+def segment_entries(common_dir, segment: str) -> list[dict] | None:
     """The entries of the record of the segment `segment` when it reads: a regular file that opens and reads, as a
     log by the rule every reader of a log keeps (record_io.log_entries), whatever schema its entries carry; None
     otherwise (absent, a folder, a link to nothing, a pipe, one this account cannot read, or one with a line that is
@@ -357,10 +430,10 @@ def _record_entries(common_dir, segment: str) -> list[dict] | None:
 
 def current_segment(common_dir) -> str | None:
     """The latest of the segment ids whose folder in the state root's segments folder holds a record that reads
-    (_record_entries); None when no folder holds one. A folder with no record, or with one that does not read, is
+    (segment_entries); None when no folder holds one. A folder with no record, or with one that does not read, is
     skipped, by the guard and the Stop hook alike."""
     for segment in _segments_latest_first(common_dir):
-        if _record_entries(common_dir, segment) is not None:
+        if segment_entries(common_dir, segment) is not None:
             return segment
     return None
 
@@ -370,7 +443,7 @@ def last_launch_segment(common_dir) -> str | None:
     None when no record holds one, as before a first launch completes. A half-made segment, cut or refused before
     its launch entry, is skipped."""
     for segment in _segments_latest_first(common_dir):
-        if any(entry.get("entry") == LAUNCH_ENTRY for entry in _record_entries(common_dir, segment) or ()):
+        if any(entry.get("entry") == LAUNCH_ENTRY for entry in segment_entries(common_dir, segment) or ()):
             return segment
     return None
 
@@ -396,22 +469,6 @@ def _carried_by(common_dir, segment: str) -> frozenset[str]:
         if isinstance(hashes, list):
             carried.update(value for value in hashes if isinstance(value, str))
     return frozenset(carried)
-
-
-def histories_agree(first: bytes, second: bytes, carried) -> bool:
-    """Whether two pin-history copies agree: byte-equal, or one the other plus one final complete line whose hash
-    is among `carried`."""
-    if first == second:
-        return True
-    shorter, longer = sorted((first, second), key=len)
-    if not longer.startswith(shorter):
-        return False
-    if shorter and not shorter.endswith(b"\n"):
-        return False
-    extra = longer[len(shorter) :]
-    if not extra.endswith(b"\n") or extra.count(b"\n") != 1:
-        return False
-    return line_hash(extra) in carried
 
 
 def fold(history: list[dict]) -> tuple[str, ...]:
@@ -457,18 +514,13 @@ def _pin_record(path: Path, data: bytes) -> dict:
 
 
 def _pinned_entries(common_dir) -> tuple[str, ...]:
-    """The entries the pin folds, or _Broken."""
+    """The entries the pin folds, or _Broken. A pin a newer release wrote is refused before the pair is read."""
     copy_1 = record_path("pin-copy-1", common_dir)
-    pin_1 = _read_bytes(copy_1)
-    pinned = _pin_record(copy_1, pin_1)
-    if not same_common_dir(pinned["common_dir"], common_dir):
-        raise _Broken
-    if _read_bytes(record_path("pin-copy-2", common_dir)) != pin_1:
+    _pin_record(copy_1, _read_bytes(copy_1))
+    if not pin_pair_sound(common_dir, carried_hashes(common_dir)):
         raise _Broken
     copies = (record_path("pin-history-copy", common_dir), record_path("pin-history", common_dir))
     first, second = _read_bytes(copies[0]), _read_bytes(copies[1])
-    if not histories_agree(first, second, carried_hashes(common_dir)):
-        raise _Broken
     longer = copies[0] if len(first) >= len(second) else copies[1]
     try:
         return fold(record_io.read_lines(longer, schema=HISTORY_SCHEMA))
@@ -486,6 +538,51 @@ def opt_in_state(common_dir) -> OptInState:
         return OptInState(ENTRIES, _pinned_entries(common_dir))
     except _Broken:
         return OptInState(BROKEN)
+
+
+def pin_written(common_dir, segment: str) -> str | None:
+    """The digest of the pin the record of the segment `segment` says its launch or pin break wrote last (its latest
+    `pin-write` entry); None where it says none or does not read."""
+    digests = [entry.get(PIN_DIGEST_KEY) for entry in segment_entries(common_dir, segment) or () if entry.get("entry") == PIN_WRITE_ENTRY]
+    return digests[-1] if digests and isinstance(digests[-1], str) else None
+
+
+def half_written_by(common_dir, segment: str) -> bool:
+    """Whether the pin pair reads broken only as the launch of the segment `segment`, which wrote no `launch` entry,
+    leaves it when stopped while it writes the pin in its order (pin copy 1, pin copy 2, then the pin-history
+    entries), over a sound pin or over none: the pin-history copies hold no entry yet (absent or empty, a first pin)
+    or agree by the hashes that segment's record carries, and pin copy 1 is the pin the record says it wrote
+    (pin_written), with pin copy 2 absent, that same pin or, over an earlier pin, another pin a reader takes; or, a
+    first pin, neither pin copy written yet. A pin pair broken any other way, a copy removed, damaged or written by
+    hand, is not."""
+    digest = pin_written(common_dir, segment)
+    entries = segment_entries(common_dir, segment)
+    if digest is None or entries is None or any(entry.get("entry") == LAUNCH_ENTRY for entry in entries):
+        return False
+    held = []
+    for kind in ("pin-copy-1", "pin-copy-2", "pin-history-copy", "pin-history"):
+        try:
+            held.append(record_path(kind, common_dir).read_bytes())
+        except FileNotFoundError:
+            held.append(None)
+        except OSError:
+            return False
+    first, second, histories = held[0], held[1], held[2:]
+    fresh = not any(histories)
+    if not fresh and (None in histories or not histories_agree(histories[0], histories[1], _carried_by(common_dir, segment))):
+        return False
+
+    def written(data: bytes | None) -> bool:
+        pin = None if data is None else pin_held(data, common_dir)
+        return pin is not None and (pin.get("segment"), pin.get(PIN_DIGEST_KEY)) == (segment, digest)
+
+    if fresh and first is None and second is None:
+        return True
+    if not written(first):
+        return False
+    if second is None or second == first:
+        return True
+    return not fresh and pin_held(second, common_dir) is not None
 
 
 # ---------------------------------------------------------------------------

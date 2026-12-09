@@ -1514,11 +1514,13 @@ def test_no_pin_where_the_pin_or_segment_cannot_be_read(case, launch_repository,
         assert "\n  none compared: pin copy 1 cannot be read or holds no manifest\n" in done.stderr, done.stderr
         assert f"pin copy 1, {_pin_file(fixture)}, cannot be read or holds no manifest" in _words(closing), closing
         return
-    # No segment's folder to append to: none is made, and it says so before and after it writes.
+    # No segment's folder to append to: none is made, and it says so before and after it writes, naming preflight's
+    # segment launch as the next step.
     assert not os.path.lexists(root / "segments"), sorted(os.listdir(root / "segments"))
-    assert "\n  no segment-record entry, since no segment's folder is left under the state root;\n" in done.stderr, done.stderr
+    assert "\n  no segment-record entry, since no segment folder under the state root holds a record that reads;\n" in done.stderr, done.stderr
     assert "the segment None" not in done.stderr, done.stderr
     assert "appended no segment-record entry" in closing and "`plan-row-record`" in closing, closing
+    assert "The next step is preflight's segment launch" in _words(closing), closing
 
 
 # Each broken pin pair, and what the refusal says differs.

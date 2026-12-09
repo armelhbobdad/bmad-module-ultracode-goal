@@ -184,8 +184,11 @@ kernel-form class:
   kernel-form rule fails closed: it refuses every Bash command that runs a
   top-level kernel script but preflight in the kernel start form on the
   start path the guard's own hook command names (_no_start_gate), whose
-  segment launch writes a record, and names that call as the way out; it
-  never falls back to 8.0.0's rules on a pinned repository.
+  segment launch, due there, writes a record, and names that call as the way
+  out; where the pin library reads the pin pair as broken (the fenced copy
+  of pin_pair_sound), it names instead the way out the pin library gives for
+  a broken pin (BROKEN_PIN_WAY_OUT), which that launch consumes. It never
+  falls back to 8.0.0's rules on a pinned repository.
   The three install-time scripts (merge_config.py, merge_customization.py,
   merge_help_csv.py) are no kernel scripts and still start with `uv run`.
   What "runs" means is read toward the deny (_scripts_run, whose section
@@ -810,6 +813,75 @@ def recorded_protected_branches(values: dict) -> list[str]:
 
 
 # --- has_pin copy end ---
+
+
+# --- pin_state copy begin: lib/pin_common.py, line for line ---
+# The schema of the pin this release writes and reads.
+PIN_SCHEMA = 1
+# The key a segment-record entry carries the hashes of the pin-history entries it carries under.
+CARRIED_KEY = "pin_history_hashes"
+# The way out of a pin pair the pin library reads as broken, as each refusal on one names it.
+BROKEN_PIN_WAY_OUT = (
+    "a broken-state ruling in the step log, which the next segment launch consumes, opening a new segment and "
+    "writing a new pin"
+)
+
+
+def line_hash(line: bytes) -> str:
+    """The hash of one pin-history line, its line break included."""
+    return hashlib.sha256(line).hexdigest()
+
+
+def histories_agree(first: bytes, second: bytes, carried) -> bool:
+    """Whether two pin-history copies agree: byte-equal, or one the other plus one final complete line whose hash
+    is among `carried`."""
+    if first == second:
+        return True
+    shorter, longer = sorted((first, second), key=len)
+    if not longer.startswith(shorter):
+        return False
+    if shorter and not shorter.endswith(b"\n"):
+        return False
+    extra = longer[len(shorter) :]
+    if not extra.endswith(b"\n") or extra.count(b"\n") != 1:
+        return False
+    return line_hash(extra) in carried
+
+
+def pin_held(data: bytes, common_dir) -> dict | None:
+    """The pin the bytes `data` of a pin copy hold, when a reader takes it: a JSON object of a schema from 1 to
+    PIN_SCHEMA, serving the common dir `common_dir`, with an absolute state root; None otherwise."""
+    try:
+        record = json.loads(data)
+    except ValueError:
+        return None
+    if not isinstance(record, dict):
+        return None
+    schema = record.get("schema")
+    if isinstance(schema, bool) or not isinstance(schema, int) or not 1 <= schema <= PIN_SCHEMA:
+        return None
+    root, served = record.get("state_root"), record.get("common_dir")
+    if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
+        return None
+    return record if same_common_dir(served, common_dir) else None
+
+
+def pin_pair_sound(common_dir, carried) -> bool:
+    """Whether the pin pair of the repository whose git common dir is `common_dir` reads sound: both pin copies
+    readable and holding the same bytes, a pin a reader takes (pin_held), and both pin-history copies readable and
+    agreeing (histories_agree) by the hashes `carried`, those the current segment's record carries. Anything else
+    reads broken."""
+    try:
+        pins = [Path(record_path(kind, common_dir)).read_bytes() for kind in ("pin-copy-1", "pin-copy-2")]
+        histories = [Path(record_path(kind, common_dir)).read_bytes() for kind in ("pin-history-copy", "pin-history")]
+    except OSError:
+        return False
+    if pins[0] != pins[1] or pin_held(pins[0], common_dir) is None:
+        return False
+    return histories_agree(histories[0], histories[1], carried)
+
+
+# --- pin_state copy end ---
 
 
 # --- log_entries copy begin: lib/record_io.py, line for line ---
@@ -5272,11 +5344,24 @@ def _hook_script_gate(command: str) -> None:
 _PREFLIGHT = "preflight_check.py"
 
 
+def _pin_reads_broken(common_dir: str) -> bool:
+    """Whether the pin library reads the pin pair of the repository whose git common dir is `common_dir` as broken
+    (the fenced pin_pair_sound), by the pin-history hashes the current segment's record carries."""
+    carried = set()
+    for entry in _record_entries(common_dir):
+        hashes = entry.get(CARRIED_KEY)
+        if isinstance(hashes, list):
+            carried.update(value for value in hashes if isinstance(value, str))
+    return not pin_pair_sound(common_dir, carried)
+
+
 def _no_start_gate(command: str) -> None:
     """On a pinned repository where no segment folder holds a readable record with a start path, refuse a Bash
     command that runs a top-level kernel script, failing closed rather than keeping 8.0.0's rules: all but preflight
     in the kernel start form on the start path the guard's own hook command names, whose segment launch writes a
-    record."""
+    record. The deny names that preflight as the way out where the pin library reads the pin pair as sound, and the
+    way out it gives for a broken pin where it does not, since a launch does not write a pin over a broken pair
+    without a broken-state ruling."""
     own = _own_start()
     if own is not None and _exact_kernel_call(command, own) and os.path.basename(_exact_words(command)[4]) == _PREFLIGHT:
         return
@@ -5287,14 +5372,23 @@ def _no_start_gate(command: str) -> None:
         preflight = f"`{_accepted_command(own, _PREFLIGHT)}`, followed by its arguments, the start path being the one UCG's guard hook command names"
     else:
         preflight = f"preflight ({_PREFLIGHT}), typed in a terminal outside the session"
+    if _pin_reads_broken(_pinned_common_dir()):
+        way_out = (
+            "the pin library reads this repository's pin pair (its two pin copies and their pin histories) as "
+            f"broken, so no launch writes a new pin over it as it stands. The way out: {BROKEN_PIN_WAY_OUT}; that "
+            f"launch is {preflight}."
+        )
+    else:
+        way_out = (
+            f"The way out: run {preflight}, whose segment launch, due while no segment record holds a completed "
+            "launch, writes a new segment record; or put back the segment record that was removed or made unreadable."
+        )
     _deny(
         f"UltraCode-Goal guard, rule {_KERNEL_FORM_RULE}: refusing this Bash command, because it runs the kernel script "
         f"{', '.join(names)} on this repository, which a segment launch pinned, and no segment folder under "
         f"{_segments_folder(_pinned_common_dir())} holds a readable segment record with a start path, so the guard "
         "cannot tell the kernel start form its kernel calls run in, and it refuses them rather than keep 8.0.0's "
-        "rules. A folder with no record, or with one that cannot be read, is no segment's. The way out: run "
-        f"{preflight}, whose segment launch, where one is due, writes a new segment record; or put back the segment "
-        "record that was removed or made unreadable."
+        "rules. A folder with no record, or with one that cannot be read, is no segment's. " + way_out[0].upper() + way_out[1:]
     )
 
 
