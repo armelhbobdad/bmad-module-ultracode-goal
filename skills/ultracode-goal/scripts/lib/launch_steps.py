@@ -587,15 +587,16 @@ def armed_fields(project_root, skill_root: str = SKILL_ROOT) -> dict:
     return {ARMED_CHECKOUT_KEY: os.path.realpath(project_root), SKILL_ROOT_KEY: skill_root}
 
 
-def arm(project_root, common_dir, start_path: str, settings: dict | None = None) -> dict:
+def arm(project_root, common_dir, start_path: str, settings: dict | None = None, skill_root: str = SKILL_ROOT) -> dict:
     """Launch step 4: arm UCG's hooks in the kernel start form and the allow rule of `start_path` in the local settings
-    file of the checkout at `project_root`, starting from `settings` as `read_settings` read it (read now when None);
-    the hook commands and the rule written. Raises ArmingError."""
+    file of the checkout at `project_root`, starting from `settings` as `read_settings` read it (read now when None),
+    the hook commands naming the hook scripts of the skill copy at `skill_root` (this copy unless given); the hook
+    commands and the rule written. Raises ArmingError."""
     settings_file = _settings_path(project_root)
     settings = read_settings(project_root) if settings is None else settings
-    guard, stop = (hook_command(start_path, hook, common_dir) for hook in (GUARD_HOOK, STOP_HOOK))
+    guard, stop = (hook_command(start_path, hook, common_dir, skill_root) for hook in (GUARD_HOOK, STOP_HOOK))
     try:
-        _write(settings_file, armed_settings(settings, start_path, common_dir))
+        _write(settings_file, armed_settings(settings, start_path, common_dir, skill_root))
     except OSError as error:
         raise _refused(settings_file, f"writing it failed ({type(error).__name__}: {error})") from None
     return {"settings": str(settings_file), "guard": guard, "stop": stop, "allow_rule": allow_rule(start_path)}

@@ -55,11 +55,28 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   typed, says what differs and names the broken-state ruling as the way
   out, and writes nothing.
 - `test_checkout_the_records_name`: typed in a linked worktree nested in
-  the checkout a launch armed (the gate's), or in the main checkout where a
-  launch armed a linked worktree, it refuses, naming the checkout the
-  current segment's record names as armed, and writes nothing; typed in a
-  linked worktree a launch armed itself, it re-arms that worktree's local
-  settings file and writes none in the main checkout.
+  the checkout a launch armed (the gate's), or in the main checkout where
+  only a launch in a linked worktree armed anything, it refuses, since no
+  folder from there up to its checkout's top is one a segment record names
+  as armed or one whose settings hold UCG's hooks, names the checkout the
+  records name as armed, and writes nothing; typed in a linked worktree a
+  launch armed itself, it re-arms that worktree's local settings file and
+  writes none in the main checkout.
+- `test_main_checkout_after_a_later_launch_in_a_worktree`: a first launch
+  armed the main checkout and a later one a linked worktree; typed in the
+  main checkout, `rearm.py` re-arms the main checkout's local settings file,
+  which an earlier segment's record names as armed, and leaves the
+  worktree's as it is, also with the worktree removed; typed then in a
+  linked worktree no launch armed, it refuses, naming the main checkout and
+  never the removed worktree.
+- `test_project_root_below_the_checkout_top`: a launch armed a project root
+  below the top of its checkout; typed in that project root or in a folder
+  below it, `rearm.py` re-arms the project root's local settings file;
+  typed at the checkout's top, where no settings file holds UCG's hooks, it
+  refuses, naming the project root, and writes nothing.
+- `test_copy_with_hook_scripts_and_no_rearm`: UCG's hook commands name a
+  skill copy holding its hook scripts and no `rearm.py`; typed from another
+  copy, `rearm.py` re-arms on the copy the hooks name, so they still name it.
 - `test_probe_that_never_ends`: with the probe's timeout lowered and a
   recorded start path whose stand-in interpreter sleeps past it, the probe
   is stopped and read as one that does not pass: it shows that, and the word
@@ -188,6 +205,7 @@ _OWN_HOOK = {"matcher": "Write", "hooks": [{"type": "command", "command": "sampl
 _SOUNDNESS_TEST = "if not faults:"
 _NO_WITNESS_TEST = "if not pin_common.has_pin(common_dir):"
 _TAKEN_OUT = "if False:"
+_FOLDER_CHOICE = "    folder = _chosen_folder(here, top, armed, common_dir)\n"
 _SEGMENT_FOLDER = re.compile(r"seg-\d{8}T\d{6}Z")
 # The word rearm.py shows and waits for before it writes, typed on its stdin as in a terminal, and how it shows it.
 _WORD = "rearm"
@@ -510,6 +528,11 @@ def test_refuses_when_sound_twin(case, launch_repository, tmp_path):
     assert _refusal_problems(fixture, script, env) == []
 
     _edited(script, _SOUNDNESS_TEST if case == "soundness-test-removed" else _NO_WITNESS_TEST, _TAKEN_OUT)
+    if case == "no-witness-test-removed":
+        # With no witness no record names an armed checkout, and 8.0.0's commands name no common dir: the folder a
+        # re-arm works on is taken as the top of the checkout, so the copy goes on as far as the witness test alone
+        # stops it.
+        _edited(script, _FOLDER_CHOICE, "    folder = top\n")
 
     problems = _refusal_problems(fixture, script, env, _TYPED)
     # Past the test it took out, the copy re-arms: it exits 0 and writes the local settings file anew.
@@ -1715,7 +1738,139 @@ def test_checkout_the_records_name(case, launch_repository, tmp_path):
         return
     assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr)
     assert _snapshot(fixture) == before and (worktree_settings.read_bytes() if worktree_settings.exists() else None) == worktree_before
-    assert f"it was typed in {os.path.realpath(typed_in)}, and UCG's hooks run from the local settings file of {os.path.realpath(armed)}, the checkout a segment launch armed" in said, said
+    assert f"it was typed in {os.path.realpath(typed_in)}, and no folder from there up to the top of its checkout" in said, said
+    assert f"UCG's hooks run from the local settings file of {os.path.realpath(armed)}, the checkout a segment launch armed" in said, said
+
+
+def _boundary(fixture) -> None:
+    """A boundary declaration in the step log, naming the current segment, so the next launch opens a new one."""
+    segment = _current_record(fixture).parent.name
+    _append_line(_step_log(fixture), {"schema": 1, "entry": "boundary-declaration", "written_at": "2026-01-01T00:00:01Z", "segment": segment})
+
+
+def _rearmed_problems(done: subprocess.CompletedProcess, settings_file: Path, start: str, common: str, scripts: Path = _SCRIPTS) -> list[str]:
+    """What a re-arm that should have rewritten `settings_file` on `start`, naming the hook scripts of `scripts`, did
+    otherwise."""
+    if done.returncode != 0 or "Traceback" in done.stderr:
+        return [f"exit {done.returncode}: {_words(done.stderr)[-800:]!r}"]
+    settings = _read(settings_file)
+    problems = []
+    if _ucg_commands(settings, "PreToolUse", _GUARD) != [_kernel_form(start, _GUARD, common, scripts)]:
+        problems.append(f"guard commands in {settings_file}: {_ucg_commands(settings, 'PreToolUse', _GUARD)}")
+    if _ucg_commands(settings, "Stop", _STOP_HOOK) != [_kernel_form(start, _STOP_HOOK, common, scripts)]:
+        problems.append(f"Stop hook commands in {settings_file}: {_ucg_commands(settings, 'Stop', _STOP_HOOK)}")
+    return problems
+
+
+def _later_launch_in_a_worktree(fixture, tmp_path: Path, env: dict) -> tuple[str, str, Path]:
+    """A launch in the main checkout, then a later one, after a boundary declaration, in a linked worktree: the start
+    path, the common dir and the worktree."""
+    start, common = _pin(fixture, env=env)
+    worktree = tmp_path / "sample-linked-worktree"
+    _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
+    _boundary(fixture)
+    done = fixture.run(env=env, project_root=worktree)
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["launch"]["reason"] == "boundary-re-pin"
+    assert _entries(_current_record(fixture))[0]["armed_checkout"] == os.path.realpath(worktree)
+    return start, common, worktree
+
+
+@pytest.mark.parametrize("case", ["worktree-kept", "worktree-removed"])
+def test_main_checkout_after_a_later_launch_in_a_worktree(case, launch_repository, tmp_path):
+    """The main checkout a first launch armed, then a later launch armed a linked worktree: typed in the main checkout,
+    it re-arms the main checkout's local settings file, whose path an arming entry of an earlier segment's record
+    names, and leaves the worktree's hooks as they are; the same with the worktree removed. Typed in another linked
+    worktree no launch armed, it refuses, naming the main checkout and never the worktree that is gone."""
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, common, worktree = _later_launch_in_a_worktree(fixture, tmp_path, env)
+    worktree_settings = worktree / _SETTINGS
+    worktree_before = worktree_settings.read_bytes()
+    if case == "worktree-removed":
+        _git_helper().git(fixture.repo, "worktree", "remove", "--force", str(worktree))
+        assert not worktree.exists()
+    env, found = _with_found(fixture, tmp_path, env)
+    os.unlink(start)
+
+    done = _rearm(fixture, env=env, cwd=fixture.repo, answer=_TYPED)
+
+    assert _rearmed_problems(done, _settings_file(fixture), str(found), common) == []
+    if case == "worktree-kept":
+        assert worktree_settings.read_bytes() == worktree_before, "rearm.py wrote the worktree's local settings file"
+        return
+    assert not worktree.exists(), "rearm.py made the removed worktree again"
+    other = tmp_path / "sample-unarmed-worktree"
+    _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(other), "HEAD")
+    refused = _rearm(fixture, env=env, cwd=other, answer=_TYPED)
+    said = _words(refused.stderr)
+    assert refused.returncode == 1 and "Traceback" not in refused.stderr, refused.stderr
+    assert f"UCG's hooks run from the local settings file of {os.path.realpath(fixture.repo)}, the checkout" in said, said
+    assert str(worktree) not in said and os.path.realpath(worktree) not in said, said
+    assert not (other / _SETTINGS).exists()
+
+
+def _project_below_the_top(fixture) -> Path:
+    """A project root one folder below the top of the fixture's checkout, holding what the launch reads."""
+    project = fixture.repo / "sample-project"
+    for name in (".claude/skills", "_bmad"):
+        shutil.copytree(fixture.repo / name, project / name)
+    (project / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    _git_helper().commit(fixture.repo, "Sample project below the top")
+    return project
+
+
+@pytest.mark.parametrize("typed_in", ["the-project-root", "a-folder-below-it", "the-checkout-top"])
+def test_project_root_below_the_checkout_top(typed_in, launch_repository, tmp_path):
+    """A launch on a project root below the top of its checkout armed that root's local settings file. Typed in the
+    project root or a folder below it, `rearm.py` re-arms that file; typed at the checkout's top, where no local
+    settings file holds UCG's hooks, it refuses, naming the project root, and writes nothing."""
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    project = _project_below_the_top(fixture)
+    done = fixture.run(env=env, project_root=project)
+    assert done.returncode == 0, done.stderr
+    start, common = json.loads(done.stdout)["launch"]["interpreter"]["start_path"], os.path.realpath(fixture.repo / ".git")
+    env, found = _with_found(fixture, tmp_path, env)
+    os.unlink(start)
+    below = project / "_bmad" / "tea"
+    where = {"the-project-root": project, "a-folder-below-it": below, "the-checkout-top": fixture.repo}[typed_in]
+    before = _snapshot(fixture)
+
+    done = _rearm(fixture, env=env, cwd=where, answer=_TYPED)
+
+    if typed_in != "the-checkout-top":
+        assert _rearmed_problems(done, project / _SETTINGS, str(found), common) == []
+        assert not (fixture.repo / _SETTINGS).exists() and not (below / _SETTINGS).exists()
+        return
+    said = _words(done.stderr)
+    assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stderr)
+    assert f"UCG's hooks run from the local settings file of {os.path.realpath(project)}, the checkout" in said, said
+    assert _snapshot(fixture) == before
+
+
+def test_copy_with_hook_scripts_and_no_rearm(launch_repository, tmp_path):
+    """UCG's hook commands name a skill copy that holds its hook scripts and no `rearm.py`: typed from another copy,
+    `rearm.py` re-arms on the copy the hooks name, so they still name it, as the segment-record entry records."""
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, common = _pin(fixture, env=env)
+    copy = tmp_path / "sample-hooks-only-copy"
+    shutil.copytree(_SCRIPTS / "hooks", copy / "scripts" / "hooks", ignore=shutil.ignore_patterns("__pycache__"))
+    settings = _read(_settings_file(fixture))
+    for groups in settings["hooks"].values():
+        for group in groups:
+            for item in group["hooks"]:
+                item["command"] = item["command"].replace(f"{_SCRIPTS}/hooks/", f"{copy}/scripts/hooks/")
+    _write(_settings_file(fixture), settings)
+    assert _ucg_commands(settings, "PreToolUse", _GUARD) == [_kernel_form(start, _GUARD, common, copy / "scripts")]
+    env, found = _with_found(fixture, tmp_path, env)
+    os.unlink(start)
+
+    done = _rearm(fixture, env=env, answer=_TYPED)
+
+    assert _rearmed_problems(done, _settings_file(fixture), str(found), common, copy / "scripts") == []
+    assert _entries(_current_record(fixture))[-1]["skill_root"] == str(copy)
 
 
 # Loads rearm.py with the probe's timeout lowered, then runs it as typed.

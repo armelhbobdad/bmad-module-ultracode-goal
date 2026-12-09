@@ -8,10 +8,19 @@ terminal, outside the session:
 
     uv run --no-config <skill-root>/scripts/rearm.py
 
-from the top of the checkout a segment launch armed (the main checkout, or a
-linked worktree a launch ran in), or from any folder below it that lies in
-no other checkout. `--no-config` keeps a `.python-version` or a `uv.toml` of the project from
-choosing the interpreter uv starts it on. It takes no argument.
+from the folder whose local settings file a segment launch armed (the
+project root of the main checkout or of a linked worktree a launch ran in),
+or from any folder below it that lies in no other checkout. `--no-config`
+keeps a `.python-version` or a `uv.toml` of the project from choosing the
+interpreter uv starts it on. It takes no argument.
+
+It works on the nearest folder at or above the one it is typed in, and no
+higher than the top of that folder's checkout, whose local settings file an
+arming entry of any segment record names (``armed_checkout``) or holds UCG's
+hook commands for this repository's git common dir. Where there is none, it
+refuses, writes nothing and names each checkout the segment records name as
+armed that still exists, never one that is gone; where none exists, it
+names preflight's segment launch as the way out.
 
 It runs where UCG's armed hooks cannot start or refuse their own start: the
 recorded start path gone or not executable, an interpreter there that fails
@@ -47,17 +56,14 @@ Where that root is another copy that holds its own `rearm.py`, it refuses
 before the word and names that copy's command as the operator types it,
 since a re-arm from this copy would point the hooks at scripts the session's
 kernel calls do not name; both copies choose alike, so neither sends the
-operator to the other. Otherwise it re-arms on this copy, and where the
-records name another copy for the hook commands the pin holds (one gone
-since), it writes no pin, naming both copies. A hook item of UCG's hooks
-whose command is no string is refused, naming the file.
+operator to the other. Otherwise it re-arms on the root it chose, this copy
+or one that holds the hook scripts and no `rearm.py` (``launch_steps.arm``
+takes that root), and where the records name another copy for the hook
+commands the pin holds (one gone since), it writes no pin, naming both
+copies. A hook item of UCG's hooks whose command is no string is refused,
+naming the file.
 
-Typed in a checkout other than the one the current segment's record names
-as armed (a linked worktree nested in the armed checkout, such as the gate's,
-or the main checkout where a launch armed a linked worktree), which shares
-the repository's common dir but not the local settings file UCG's hooks run
-from, it refuses and names the armed checkout; where the record names none,
-it refuses in a linked worktree and names the main checkout. On a pin the pin library reads as broken (``opt_in_state``), the
+On a pin the pin library reads as broken (``opt_in_state``), the
 two pin copies differing among them, it refuses, says what differs and names
 the way out, a broken-state ruling in the step log, which the next segment
 launch consumes. On a repository with no pin witness, which no 9.0.0 launch has
@@ -83,7 +89,8 @@ Given the word, it re-arms the hooks: launch step 3 keeps the recorded start
 path when the probe passed, the interpreter there then passing the
 self-check, and chooses one inside the tested range otherwise; launch step 4
 rewrites both hook commands and the allow rule in the kernel start form,
-naming this copy's hook scripts. It appends one entry, ``rearm``, to the
+naming the hook scripts of the root it chose, in the local settings file of
+the folder it works on. It appends one entry, ``rearm``, to the
 current segment's record, holding step 3's result, so every reader that takes
 the start path or the ``git`` path from the latest entry that holds one takes
 the re-arm's. Then:
@@ -160,6 +167,7 @@ import json
 import os
 import shlex
 import subprocess
+from pathlib import Path
 
 from lib import launch_steps, pin_common, record_io, ucg_records
 
@@ -210,26 +218,71 @@ def _sound(settings_file: str, recorded: str) -> str:
     )
 
 
-def _git_dir(top: str) -> str:
-    """The real path of the git dir of the checkout at `top`: its `.git` folder, or the folder its `.git` file names."""
-    dot_git = os.path.join(top, ".git")
-    if os.path.isdir(dot_git):
-        return os.path.realpath(dot_git)
+def _armed_checkouts(common_dir) -> list[str]:
+    """The real path of each checkout an arming entry of any segment record that reads names (`armed_checkout`), the
+    latest segment's first, each once."""
+    named: list[str] = []
+    for segment in pin_common.segments_latest_first(common_dir):
+        for entry in reversed(pin_common.segment_entries(common_dir, segment) or []):
+            checkout = entry.get(launch_steps.ARMED_CHECKOUT_KEY)
+            if isinstance(checkout, str) and os.path.realpath(checkout) not in named:
+                named.append(os.path.realpath(checkout))
+    return named
+
+
+def _holds_ucg_hooks(folder: str, common_dir) -> bool:
+    """Whether the local settings file of `folder` holds a hook command of UCG's that names this repository's git
+    common dir as one of its words, as each command an arming writes does."""
     try:
-        with open(dot_git, encoding="utf-8") as handle:
-            named = handle.readline().strip().removeprefix("gitdir:").strip()
-    except (OSError, UnicodeDecodeError):
-        return os.path.realpath(dot_git)
-    return os.path.realpath(os.path.join(top, named))
+        settings = json.loads(Path(folder, pin_common.LOCAL_SETTINGS).read_text(encoding="utf-8"))
+        commands = [
+            command
+            for event, hook in (("PreToolUse", launch_steps.GUARD_HOOK), ("Stop", launch_steps.STOP_HOOK))
+            for command in _commands(settings, event, hook)
+        ]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+    for command in commands:
+        try:
+            words = shlex.split(command) if isinstance(command, str) else []
+        except ValueError:
+            continue
+        if any(os.path.isabs(word) and ucg_records.same_common_dir(word, common_dir) for word in words):
+            return True
+    return False
 
 
-def _linked_worktree(top: str, common_dir) -> str:
-    main = os.path.dirname(str(common_dir)) if os.path.basename(str(common_dir)) == ".git" else None
-    checkout = f"the main checkout, {main}" if main else f"the main checkout of the repository whose git common dir is {common_dir}"
+def _chosen_folder(here: str, top: str, armed: list[str], common_dir) -> str | None:
+    """The folder a re-arm works on: the nearest folder at or above `here` and no higher than the top of its checkout,
+    `top`, whose local settings file an arming entry of a segment record names (`armed`) or holds UCG's hook commands
+    for this repository's git common dir; None where none does."""
+    folder = Path(os.path.realpath(here))
+    for candidate in (folder, *folder.parents):
+        if str(candidate) in armed or _holds_ucg_hooks(str(candidate), common_dir):
+            return str(candidate)
+        if candidate == Path(top):
+            break
+    return None
+
+
+def _no_armed_folder(here: str, top: str, armed: list[str]) -> str:
+    """The refusal where no folder from `here` up to its checkout's top is one a re-arm works on, naming each checkout
+    the segment records name as armed that still exists, never one that is gone."""
+    said = (
+        f"it was typed in {os.path.realpath(here)}, and no folder from there up to the top of its checkout, {top}, "
+        "holds a local settings file a segment launch armed, as the segment records name them, or one holding UCG's "
+        "hook commands for this repository. It re-arms nothing and writes nothing."
+    )
+    existing = [checkout for checkout in armed if os.path.isdir(checkout)]
+    if existing:
+        return (
+            f"{said} UCG's hooks run from the local settings file of {', or of '.join(existing)}, the checkout a "
+            "segment launch armed, as the segment records name it. The way out: type rearm.py again from that folder, "
+            "or from a folder below it that lies in no other checkout."
+        )
     return (
-        f"it was typed in a linked worktree, {top}, and UCG's hooks run from the local settings file of {checkout}, "
-        "the one a segment launch armed. It re-arms nothing and writes nothing. The way out: type rearm.py again from "
-        "the top of that checkout, or from a folder below it that lies in no linked worktree."
+        f"{said} No checkout the segment records name as armed still exists. The way out: preflight's segment launch "
+        "from the project root, which arms UCG's hooks there."
     )
 
 
@@ -360,14 +413,6 @@ def _other_copy(root: str, where: str, this_root: str) -> str:
     )
 
 
-def _other_checkout(top: str, armed: str) -> str:
-    return (
-        f"it was typed in {top}, and UCG's hooks run from the local settings file of {armed}, the checkout a segment "
-        "launch armed, as the current segment's record names it. It re-arms nothing and writes nothing. The way out: "
-        "type rearm.py again from the top of that checkout, or from a folder below it that lies in no other checkout."
-    )
-
-
 def _not_a_string(settings: dict, settings_file: str) -> str | None:
     """The refusal for a hook item of UCG's hooks whose command is no string, which Claude Code cannot run; None
     where there is none."""
@@ -392,19 +437,20 @@ def _no_witness(settings_file: str) -> str:
     )
 
 
-def _probe(command: str, top: str, settings_file: str) -> subprocess.CompletedProcess:
-    """The guard command `command` started through the shell, as Claude Code starts a hook command, from the top of
-    the checkout, on a Read of the local settings file: exit 0 when the guard starts and passes its own check."""
+def _probe(command: str, folder: str, settings_file: str) -> subprocess.CompletedProcess:
+    """The guard command `command` started through the shell, as Claude Code starts a hook command, from the folder
+    `folder` a re-arm works on, on a Read of its local settings file: exit 0 when the guard starts and passes its own
+    check."""
     call = {
         "hook_event_name": "PreToolUse",
         "session_id": _PROBE_SESSION,
         "tool_name": "Read",
         "tool_input": {"file_path": settings_file},
-        "cwd": top,
+        "cwd": folder,
     }
     try:
         return subprocess.run(
-            ["/bin/sh", "-c", command], cwd=top, input=json.dumps(call), capture_output=True, text=True, timeout=_TIMEOUT
+            ["/bin/sh", "-c", command], cwd=folder, input=json.dumps(call), capture_output=True, text=True, timeout=_TIMEOUT
         )
     except subprocess.TimeoutExpired:
         # A guard that never ends blocks every call as one that cannot start does: it does not pass. No exit status.
@@ -496,25 +542,23 @@ def _shown(seen: dict) -> str:
 
 
 def rearm(here: str) -> int:
-    """Re-arm UCG's hooks in the checkout that holds the folder `here`, or refuse; the exit status. Raises the
-    errors `main` turns into a refusal."""
+    """Re-arm UCG's hooks in the folder a re-arm works on at or above the folder `here` (_chosen_folder), or refuse;
+    the exit status. Raises the errors `main` turns into a refusal."""
     common_dir = ucg_records.find_common_dir(here)
     top = launch_steps.top_level(here)
-    settings_file = os.path.join(top, pin_common.LOCAL_SETTINGS)
     if not pin_common.has_pin(common_dir):
-        return _refuse(_no_witness(settings_file))
+        return _refuse(_no_witness(os.path.join(top, pin_common.LOCAL_SETTINGS)))
     segment = pin_common.current_segment(common_dir)
     entries = _record_entries(common_dir, segment)
-    # The checkout whose local settings file the last arming wrote, as the current segment's record names it: the main
-    # checkout or a linked worktree a launch ran in. Where the record names none, the main checkout: a linked worktree
-    # shares the common dir, but not the local settings file UCG's hooks run from.
-    armed_checkout = _latest(entries, launch_steps.ARMED_CHECKOUT_KEY)
-    if armed_checkout is None:
-        if _git_dir(top) != os.path.realpath(common_dir):
-            return _refuse(_linked_worktree(top, common_dir))
-    elif os.path.realpath(top) != os.path.realpath(armed_checkout):
-        return _refuse(_other_checkout(top, armed_checkout))
-    settings = launch_steps.read_settings(top)
+    # The folder whose local settings file UCG's hooks run from, nearest to where it was typed: one an arming entry of
+    # any segment record names (the main checkout, a linked worktree a launch ran in, or a project root below either's
+    # top), or one whose local settings file holds UCG's hook commands for this common dir.
+    armed = _armed_checkouts(common_dir)
+    folder = _chosen_folder(here, top, armed, common_dir)
+    if folder is None:
+        return _refuse(_no_armed_folder(here, top, armed))
+    settings_file = os.path.join(folder, pin_common.LOCAL_SETTINGS)
+    settings = launch_steps.read_settings(folder)
     not_a_string = _not_a_string(settings, settings_file)
     if not_a_string is not None:
         return _refuse(not_a_string)
@@ -526,12 +570,12 @@ def rearm(here: str) -> int:
     chosen, where = _chosen_root(settings, settings_file, entries, segment)
     if where is not None and not _same_root(chosen, this_root) and os.path.isfile(os.path.join(chosen, "scripts", _NAME)):
         return _refuse(_other_copy(chosen, where, this_root))
-    # The copy the pinned hook commands name, as the records name it, where it is not this one.
+    # The copy the pinned hook commands name, as the records name it, where it is not the one the re-arm names.
     pinned_root = _pinned_root(common_dir, pin)
-    pinned_elsewhere = pinned_root if pinned_root is not None and not _same_root(pinned_root, this_root) else None
-    expected = launch_steps.hook_command(recorded or "", launch_steps.GUARD_HOOK, common_dir)
-    expected_stop = launch_steps.hook_command(recorded or "", launch_steps.STOP_HOOK, common_dir)
-    started = _probe(expected, top, settings_file)
+    pinned_elsewhere = pinned_root if pinned_root is not None and not _same_root(pinned_root, chosen) else None
+    expected = launch_steps.hook_command(recorded or "", launch_steps.GUARD_HOOK, common_dir, chosen)
+    expected_stop = launch_steps.hook_command(recorded or "", launch_steps.STOP_HOOK, common_dir, chosen)
+    started = _probe(expected, folder, settings_file)
     armed = _guard_commands(settings)
     faults = _faults(armed, expected, started, _commands(settings, "Stop", launch_steps.STOP_HOOK), expected_stop)
     if not faults:
@@ -540,10 +584,10 @@ def rearm(here: str) -> int:
         return _refuse(_broken_pin(common_dir))
     pin_file = ucg_records.record_path("pin-copy-1", common_dir)
     # With no segment there is no plan-row record: its path names none, and it is absent.
-    differences = None if pin is None else pin_common.differences(pin["manifest"], pin_common.manifest(top, str(segment)))
+    differences = None if pin is None else pin_common.differences(pin["manifest"], pin_common.manifest(folder, str(segment)))
     # The local settings file as a re-arm on the recorded start path would leave it, hashed as the manifest hashes it:
     # the pinned hash when the file differs from the pinned one only in UCG's hook commands.
-    rearmed_hash = pin_common.local_settings_hash(json.dumps(launch_steps.armed_settings(settings, recorded or "", common_dir)).encode())
+    rearmed_hash = pin_common.local_settings_hash(json.dumps(launch_steps.armed_settings(settings, recorded or "", common_dir, chosen)).encode())
     hooks_only = pin is not None and pin["manifest"].get(pin_common.LOCAL_SETTINGS) == rearmed_hash
     others = [d["input"] for d in differences or () if not (hooks_only and d["input"] == pin_common.LOCAL_SETTINGS)]
     if pin is None:
@@ -551,9 +595,10 @@ def rearm(here: str) -> int:
     elif pinned_elsewhere is not None:
         # The pinned hook commands name another skill copy: re-armed on this one, the file differs from the pinned one
         # in those commands, and no pin is written over a changed skill copy.
+        named = f"this one at {this_root}" if _same_root(chosen, this_root) else f"the one at {chosen} the re-arm names"
         no_pin = (
-            f"the pinned hook commands name the skill copy at {pinned_elsewhere}, not this one at {this_root}, and no pin "
-            "is written over a changed skill copy"
+            f"the pinned hook commands name the skill copy at {pinned_elsewhere}, not {named}, and no pin is written over "
+            "a changed skill copy"
         )
         rest = [name for name in others if name != pin_common.LOCAL_SETTINGS]
         if rest:
@@ -589,13 +634,13 @@ def rearm(here: str) -> int:
             f"it read {json.dumps(typed)} where it waits for the word {WORD}, so it wrote nothing; type rearm.py again, "
             f"and the word {WORD}, to re-arm UCG's hooks"
         )
-    found = launch_steps.interpreter_and_tool_paths(top, common_dir, {"start_path": recorded} if started.returncode == 0 else None)
-    written = launch_steps.arm(top, common_dir, found["interpreter"]["start_path"], settings)
+    found = launch_steps.interpreter_and_tool_paths(folder, common_dir, {"start_path": recorded} if started.returncode == 0 else None)
+    written = launch_steps.arm(folder, common_dir, found["interpreter"]["start_path"], settings, chosen)
     now = record_io.utc_time()
-    entry = {"entry": _ENTRY, "written_at": now, **found["interpreter"], **found["tool_paths"], **launch_steps.armed_fields(top)}
+    entry = {"entry": _ENTRY, "written_at": now, **found["interpreter"], **found["tool_paths"], **launch_steps.armed_fields(folder, chosen)}
     ruling = new = None
     if no_pin is None:
-        new = pin_common.manifest(top, segment)
+        new = pin_common.manifest(folder, segment)
         _listing, listing_digest = launch_steps.list_step_log(common_dir, segment, since=segment)
         ruling = {
             "schema": pin_common.HISTORY_SCHEMA,
