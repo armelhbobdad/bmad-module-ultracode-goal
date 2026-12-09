@@ -42,10 +42,15 @@ input it takes, never stdin.
   preflight's id layer and the headless blocked emits prescribe name a file
   written first, as written here, and no call of those files, as written with
   its placeholders, reads stdin through a `-` argument, one given as an
-  option's value (`--scan=-`), a `--stdin` argument or a redirection: any word
-  holding `<`, standing apart, glued to its target or glued after the word
-  before it, a here-string and a heredoc among them. Its seeded cases add one
-  call of each shape to a file and see the check report it.
+  option's value (`--scan=-`), a `--stdin` argument or an abbreviation of it
+  argparse takes (`--std`, a prefix longer than `--` no other option of a
+  parser of the named script that defines `--stdin` starts with), the path
+  `/dev/stdin`, `/dev/fd/0` or `/proc/self/fd/0` as an argument or an
+  option's value, or a redirection: any word holding `<`, standing apart,
+  glued to its target or glued after the word before it, a here-string and a
+  heredoc among them. Its seeded cases add one call of each shape to a file
+  and see the check report it; an abbreviation two options of the parser
+  share (`--st`) is not reported, since argparse refuses it.
 
 The launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`, with `--workflow-values` holding the implementation-artifacts
@@ -57,6 +62,7 @@ Stdlib + pytest only.
 
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -207,15 +213,82 @@ def _redirected(words: list[str]) -> bool:
     return any("<" in word for word in words)
 
 
+# The paths that name the process's own stdin, read as a file.
+_STDIN_PATHS = ("/dev/stdin", "/dev/fd/0", "/proc/self/fd/0")
+
+
+def _parser_options(script: Path) -> list[set[str]]:
+    """The long options of each argparse parser `script` builds, read from its source: each name bound to
+    `ArgumentParser(...)` or `add_parser(...)` is a parser, and one bound to `add_argument_group(...)` or
+    `add_mutually_exclusive_group(...)` adds its options to the parser it was called on."""
+    tree = ast.parse(script.read_text(encoding="utf-8"))
+    owner: dict[str, str] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and len(node.targets) == 1:
+            target, made = node.targets[0], node.value.func
+            if not isinstance(target, ast.Name):
+                continue
+            name = made.attr if isinstance(made, ast.Attribute) else getattr(made, "id", "")
+            if name in ("ArgumentParser", "add_parser"):
+                owner[target.id] = target.id
+            elif name in ("add_argument_group", "add_mutually_exclusive_group") and isinstance(made.value, ast.Name):
+                owner[target.id] = made.value.id
+    options: dict[str, set[str]] = {}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "add_argument":
+            receiver = node.func.value
+            if isinstance(receiver, ast.Name):
+                parser = receiver.id
+                while owner.get(parser, parser) != parser:
+                    parser = owner[parser]
+                options.setdefault(parser, set()).update(
+                    arg.value for arg in node.args if isinstance(arg, ast.Constant) and str(arg.value).startswith("--")
+                )
+    return list(options.values())
+
+
+def _named_script(words: list[str]) -> Path | None:
+    """The script of the repository's skills the call's first word ending in `.py` names, by its file name."""
+    named = next((word for word in words if word.endswith(".py")), None)
+    if named is None:
+        return None
+    found = sorted((_REPO / "skills").glob(f"*/scripts/{Path(named).name}"))
+    return found[0] if found else None
+
+
+def _abbreviates_stdin(word: str, words: list[str]) -> bool:
+    """Whether argparse reads `word` as `--stdin`: the option itself, or a prefix of it longer than `--` that no other
+    option of a parser of the named script defining `--stdin` starts with. Where the call names no script found in
+    the repository, any such prefix counts."""
+    if word == "--stdin":
+        return True
+    if len(word) <= 2 or not "--stdin".startswith(word):
+        return False
+    script = _named_script(words)
+    if script is None:
+        return True
+    return any(
+        "--stdin" in options and not any(option.startswith(word) for option in options - {"--stdin"})
+        for options in _parser_options(script)
+    )
+
+
 def _reads_stdin(call: str) -> bool:
     """Whether the call takes input on stdin: a `-` argument, one given as an option's value (`--scan=-`, which
-    argparse reads as the value `-`), or `--stdin`, with no redirection that feeds it. The call may be filled or as
-    the prose writes it: each placeholder is read as one word, not as a redirection."""
+    argparse reads as the value `-`), `--stdin` or an abbreviation of it argparse takes (_abbreviates_stdin), or a
+    path naming stdin (`/dev/stdin`, `/dev/fd/0`, `/proc/self/fd/0`) as an argument or an option's value
+    (`--scan=/dev/stdin`), with no redirection that feeds it. The call may be filled or as the prose writes it: each
+    placeholder is read as one word, not as a redirection."""
     try:
         words = shlex.split(_PLACEHOLDER.sub("placeholder", call).replace("\\\n", " "))
     except ValueError:
         return False
-    reads = "-" in words or "--stdin" in words or any(word.endswith("=-") for word in words)
+    reads = (
+        "-" in words
+        or any(word.endswith("=-") for word in words)
+        or any(_abbreviates_stdin(word, words) for word in words)
+        or any(word == path or word.endswith("=" + path) for word in words for path in _STDIN_PATHS)
+    )
     return reads and not _redirected(words)
 
 
@@ -527,6 +600,38 @@ _STDIN_SEEDS = {
         "skills/ucg-formalize/SKILL.md",
         "<start path> -I -S -B {ucg-root}/scripts/red_ids.py --scan - <<<'{}'",
     ),
+    "seeded-a-fingerprint-call-reading-stdin-through-an-abbreviation": (
+        "skills/ultracode-goal/references/health-check.md",
+        "<start path> -I -S -B {skill-root}/scripts/health_check_fp.py fingerprint --severity bug --stage gate --std",
+    ),
+    "seeded-a-fingerprint-call-reading-stdin-through-a-longer-abbreviation": (
+        "skills/ultracode-goal/references/health-check.md",
+        "<start path> -I -S -B {skill-root}/scripts/health_check_fp.py fingerprint --severity bug --stage gate --stdi",
+    ),
+    "seeded-a-scan-read-from-dev-stdin": (
+        "skills/ucg-formalize/SKILL.md",
+        "<start path> -I -S -B {ucg-root}/scripts/red_ids.py --scan /dev/stdin --impl-artifacts {workflow.implementation_artifacts}",
+    ),
+    "seeded-a-scan-read-from-dev-stdin-given-as-the-options-value": (
+        "skills/ucg-formalize/SKILL.md",
+        "<start path> -I -S -B {ucg-root}/scripts/red_ids.py --scan=/dev/stdin --impl-artifacts {workflow.implementation_artifacts}",
+    ),
+    "seeded-a-scan-read-from-dev-fd-0": (
+        "skills/ultracode-goal/references/preflight.md",
+        "<start path> -I -S -B {skill-root}/scripts/red_ids.py --scan /dev/fd/0",
+    ),
+    "seeded-a-scan-read-from-dev-fd-0-given-as-the-options-value": (
+        "skills/ultracode-goal/references/preflight.md",
+        "<start path> -I -S -B {skill-root}/scripts/red_ids.py --scan=/dev/fd/0",
+    ),
+    "seeded-a-blocker-list-read-from-proc-self-fd-0": (
+        "skills/ultracode-goal/references/finalize.md",
+        "<start path> -I -S -B {skill-root}/scripts/headless_envelope.py blocked --decision-log <path> --blockers /proc/self/fd/0",
+    ),
+    "seeded-a-blocker-list-read-from-proc-self-fd-0-given-as-the-options-value": (
+        "skills/ultracode-goal/references/finalize.md",
+        "<start path> -I -S -B {skill-root}/scripts/headless_envelope.py blocked --decision-log <path> --blockers=/proc/self/fd/0",
+    ),
     "seeded-a-blocker-list-fed-by-a-heredoc": (
         "skills/ultracode-goal/references/finalize.md",
         "<start path> -I -S -B {skill-root}/scripts/headless_envelope.py blocked --decision-log <path> --blockers - <<'JSON'",
@@ -544,4 +649,13 @@ def test_stdin_free_call_lines(name):
     text = (_REPO / name).read_text(encoding="utf-8")
     missing = [line for line in _CALL_LINES[name] if line not in text]
     assert missing == []
+    assert _stdin_calls(text) == []
+
+
+# Abbreviations of `--stdin` argparse refuses on the fingerprint parser, which also defines `--severity`, `--stage`
+# and `--section-slug`: no stdin read.
+@pytest.mark.parametrize("word", ["--s", "--st"])
+def test_an_abbreviation_two_options_share_reads_no_stdin(word):
+    call = f"<start path> -I -S -B {{skill-root}}/scripts/health_check_fp.py fingerprint --severity bug --stage gate {word}"
+    text = (_REPO / "skills/ultracode-goal/references/health-check.md").read_text(encoding="utf-8") + f"\n`{call}`\n"
     assert _stdin_calls(text) == []
