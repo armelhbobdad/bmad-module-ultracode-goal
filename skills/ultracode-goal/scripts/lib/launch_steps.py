@@ -366,19 +366,69 @@ def top_level(project_root) -> str:
 
 
 def _make(folder: Path) -> list[Path]:
-    """Make `folder` and each missing folder above it; the folders made, the topmost first."""
+    """Make `folder` and each missing folder above it; the folders made, the topmost first. One that another process
+    made between finding it absent and making it (two first launches started together, say), a folder and no link
+    where `mkdir` finds it there, counts as made, by that process, not this one."""
     missing = []
     while not os.path.lexists(folder):
         missing.append(folder)
         folder = folder.parent
-    for made in reversed(missing):
-        made.mkdir()
-    return missing[::-1]
+    made = []
+    for path in reversed(missing):
+        try:
+            path.mkdir()
+        except FileExistsError:
+            if path.is_symlink() or not path.is_dir():
+                raise
+            continue
+        made.append(path)
+    return made
 
 
 def make_folders(folder) -> list:
     """Make `folder` and each folder above it that is absent; the folders made, the topmost first."""
     return _make(Path(folder))
+
+
+# The file a launch holds a lock on under the state root, from its first reading of the segment folders to its last
+# write: two preflights started together on one repository launch one after the other, the second reading what the
+# first wrote, and a re-arm takes it after the operator's word, before it reads the records again and writes.
+LAUNCH_LOCK = "launch.lock"
+
+
+@contextlib.contextmanager
+def launch_lock(common_dir):
+    """Hold the launch lock of the repository whose git common dir is `common_dir`: an exclusive lock on LAUNCH_LOCK
+    under its state root (record_io.held_lock), the state root made where it is absent. Where this made the state
+    root and the work under the lock then ends in an error, the lock file and each folder this made that is left
+    empty are removed again, as a first launch refused before it writes leaves no state root; a process that waited
+    on that file then takes the lock on the one at its name. Raises StateRootUnmade where the state root cannot be
+    made."""
+    root = state_root(common_dir)
+    lock = root / LAUNCH_LOCK
+    while True:
+        try:
+            made = make_folders(root)
+        except OSError as error:
+            raise StateRootUnmade(unmade(root, error)) from None
+        with record_io.held_lock(lock) as held:
+            try:
+                taken = os.path.samestat(os.fstat(held), os.stat(lock))
+            except FileNotFoundError:
+                taken = False
+            if not taken:
+                continue
+            try:
+                yield
+            except BaseException:
+                if made:
+                    with contextlib.suppress(OSError):
+                        lock.unlink()
+                    for folder in reversed(made):
+                        with contextlib.suppress(OSError):
+                            os.rmdir(folder)
+                raise
+            return
 
 
 def unmade(root, error: OSError) -> str:

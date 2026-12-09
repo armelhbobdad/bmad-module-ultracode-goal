@@ -35,7 +35,17 @@ for an authority script and 0 for a reporter::
   repository, or in one with no pin witness, and where no record of the
   repository holds a start path (so there is nothing to compare with, and the
   launch that records one must still run), it returns and changes nothing.
+  Where no file stands at the recorded start path any more, nothing can
+  start on it: preflight alone (``PREFLIGHT``) then starts in the kernel
+  form, isolated with no site, on the interpreter it runs on, and its
+  launch, where one is due, records a new start path, while preflight
+  refuses where none is due (``gone_start_path``); started in another form
+  it is refused with the kernel form on the interpreter it ran on as the
+  accepted command. No other kernel script gets this exception.
   ``rearm.py`` never calls it.
+- ``gone_start_path(where)``: the start path ``pinned_start_path`` gives,
+  where no file stands there any more (a link that leads nowhere
+  included); None otherwise.
 - ``pinned_start_path(where)``: the start path the self-check compares with,
   on the repository of ``where`` (the working folder when it is None), or None
   where the self-check returns before comparing. Preflight prints it.
@@ -85,6 +95,9 @@ INSTALL = f"uv python install {INSIDE}"
 # --- start_check copy end ---
 # The options of the kernel start form.
 KERNEL_FLAGS = ("-I", "-S", "-B")
+# The kernel script whose segment launch records a start path: the one the self-check lets start on the interpreter it
+# runs on where the recorded start path is gone.
+PREFLIGHT = "preflight_check.py"
 
 
 def _name(script: str) -> str:
@@ -169,6 +182,15 @@ def pinned_start_path(where=None) -> str | None:
         return None
 
 
+def gone_start_path(where=None) -> str | None:
+    """The recorded start path of the repository of `where`, the working folder when it is None (pinned_start_path),
+    where no file stands there any more, a link that leads nowhere included; None otherwise."""
+    import os
+
+    start = pinned_start_path(where)
+    return start if start is not None and not os.path.exists(start) else None
+
+
 def printed_command(script: str, name: str) -> str:
     """The command that starts the kernel script `name`, in the folder of the script `script`, as a kernel script
     prints it for the operator: its kernel start form on the pinned start path of the working folder's repository,
@@ -185,17 +207,31 @@ def printed_command(script: str, name: str) -> str:
 def self_check(status: int, script: str) -> None:
     """On a pinned repository, refuse a start other than the kernel start form: print the failed comparisons and the
     accepted command on stderr, and exit with ``status``. Anywhere else, return and change nothing."""
+    import os
+
     start = pinned_start_path()
     if start is None:
         return
     failed = comparisons(start)
     if not failed:
         return
+    accepted = accepted_command(start, script)
+    if _name(script) == PREFLIGHT and not os.path.exists(start):
+        # Nothing can start on a start path that is gone: preflight starts in the kernel form on the interpreter it
+        # runs on, and refuses unless a launch is due, which records a new start path.
+        if sys.flags.isolated and sys.flags.no_site:
+            return
+        failed.append(
+            "no file stands at the recorded start path any more, so preflight starts in the kernel form on the "
+            "interpreter it runs on, inside the tested range, and its segment launch, where one is due, records a new "
+            "start path"
+        )
+        accepted = accepted_command(os.path.realpath(sys.executable), script)
     print(
         f"UltraCode-Goal: {_name(script)} refuses to start: on this repository, which a segment launch pinned, a "
         "kernel script runs only in the kernel start form, isolated with no site on the recorded interpreter, and "
         f"{'; '.join(failed)}. Start it in the kernel start form, followed by its arguments:\n"
-        f"{accepted_command(start, script)}",
+        f"{accepted}",
         file=sys.stderr,
     )
     sys.exit(status)

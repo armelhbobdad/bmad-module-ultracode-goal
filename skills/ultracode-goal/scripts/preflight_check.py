@@ -74,6 +74,12 @@ past ASCII, prints one line on stderr naming each such path and the spelling
 a kernel call must give it: the guard refuses a kernel call holding such a
 pair written together, which bash in a GB18030 locale may read as the start
 of one character, and lets the spelled word through.
+Where no file stands at the recorded start path any more, the start-time
+self-check lets preflight start in the kernel form on the interpreter it
+runs on (`lib/start_check.py`): a due segment launch then records a new
+start path, and where none is due, or with `--rollup` or `--assert-armed`,
+preflight refuses in one line on stderr naming `rearm.py` as the next step,
+exit 1.
 
 The segment launch: once `build_report` has returned, the default mode runs
 the launch on the repository `--project-root` lies in, never on the one of
@@ -141,10 +147,15 @@ neither does `--rollup` or `--assert-armed`.
     completed too (`launch_steps.completed_listings`).
   - A launch holds an exclusive lock on `launch.lock` under the state root
     from its first reading of the segment folders to its last write
-    (`_launch_lock`), so two preflights started together launch one after
+    (`launch_steps.launch_lock`), so two preflights started together launch one after
     the other, the second reading what the first wrote; a first launch
     refused before it writes removes the state root it made, the lock file
-    included.
+    included. Under the lock, before it writes anything, every launch (a
+    first launch, a boundary re-pin, a pin break and one on an unfinished
+    segment) reads both pin copies and both pin-history copies with the
+    schema check (`pin_common.refuse_newer_records`): a record a newer UCG
+    release wrote ends preflight in one line on stderr naming the file, that
+    release and the way out, exit 1, with nothing written.
   - With no interpreter inside the tested range, step 3 removes the folders
     it made, prints the refusal on stderr and nothing on stdout, and exits 1.
   - A state root that cannot be placed (a relative `ULTRACODE_STATE_ROOT`, an
@@ -3104,6 +3115,8 @@ def _segment_launch(project_root: Path, report: dict, options: argparse.Namespac
     if waits_on:
         return {"waits_on": waits_on}
     with _launch_lock(common_dir):
+        # A pin copy or a pin-history line a newer release wrote ends every launch before it writes anything.
+        pin_common.refuse_newer_records(common_dir)
         # Read again under the lock: a launch another preflight ran meanwhile may have done what was due.
         witness = pin_common.has_pin(common_dir)
         pending = launch_steps.pending_entries(common_dir)
@@ -3125,44 +3138,11 @@ def _segment_launch(project_root: Path, report: dict, options: argparse.Namespac
         return _pin_break(project_root, common_dir, current, pending, options)
 
 
-# The file a launch holds a lock on under the state root, from its first reading of the segment folders to its last
-# write: two preflights started together on one repository launch one after the other, the second reading what the
-# first wrote.
-LAUNCH_LOCK = "launch.lock"
-
-
 @contextlib.contextmanager
 def _launch_lock(common_dir: Path):
-    """Hold the launch lock of the repository whose git common dir is `common_dir`: an exclusive lock on LAUNCH_LOCK
-    under its state root (record_io.held_lock), the state root made where it is absent. Where this made the state
-    root and the launch then ends in an error, the lock file and each folder this made that is left empty are removed
-    again, as a first launch refused before it writes leaves no state root; a preflight that waited on that file then
-    takes the lock on the one at its name."""
-    root = ucg_records.state_root(common_dir)
-    lock = root / LAUNCH_LOCK
-    while True:
-        try:
-            made = launch_steps.make_folders(root)
-        except OSError as error:
-            raise launch_steps.StateRootUnmade(launch_steps.unmade(root, error)) from None
-        with record_io.held_lock(lock) as held:
-            try:
-                taken = os.path.samestat(os.fstat(held), os.stat(lock))
-            except FileNotFoundError:
-                taken = False
-            if not taken:
-                continue
-            try:
-                yield
-            except BaseException:
-                if made:
-                    with contextlib.suppress(OSError):
-                        lock.unlink()
-                    for folder in reversed(made):
-                        with contextlib.suppress(OSError):
-                            os.rmdir(folder)
-                raise
-            return
+    """Hold the launch lock of the repository whose git common dir is `common_dir` (launch_steps.launch_lock)."""
+    with launch_steps.launch_lock(common_dir):
+        yield
 
 
 def _unusable(error: OSError) -> str:
@@ -3281,6 +3261,13 @@ def main(argv: list[str] | None = None) -> int:
                 "the following arguments are required: %s" % ", ".join(missing)
             )
 
+    # The self-check let preflight start on the interpreter it runs on, the recorded start path being gone: only a due
+    # segment launch records a new one.
+    gone = start_check.gone_start_path()
+    if gone is not None and (args.rollup or args.assert_armed or not _launch_due_here()):
+        print(_gone_refusal(gone), file=sys.stderr)
+        return 1
+
     project_root = Path(args.project_root).expanduser()
     if not project_root.is_dir():
         print(
@@ -3359,6 +3346,28 @@ def main(argv: list[str] | None = None) -> int:
         print(spelling, file=sys.stderr)
     print(json.dumps(report, indent=2))
     return 0
+
+
+def _launch_due_here() -> bool:
+    """Whether a segment launch is due on the repository of the working folder (launch_steps.launch_due); true where
+    the records cannot be read, so the launch reads them and names what it cannot."""
+    try:
+        return launch_steps.launch_due(ucg_records.find_common_dir())
+    except (ucg_records.GitLayoutError, ucg_records.StateRootError, record_io.RecordError, OSError):
+        return True
+
+
+def _gone_refusal(gone: str) -> str:
+    """The one line preflight refuses in where no file stands at the recorded start path `gone` any more and no
+    segment launch is due, or a mode that launches nothing was asked for."""
+    rearm = f"uv run --no-config {start_check.quoted(launch_steps.SKILL_ROOT)}/scripts/rearm.py"
+    return (
+        f"UltraCode-Goal: preflight_check.py refuses: the recorded start path {gone}, the interpreter this repository's "
+        "kernel scripts start on, is gone, and only a due segment launch records a new one, which this run does not "
+        "make (no launch is due, or --rollup or --assert-armed was given). The next step: rearm.py, typed in a "
+        f"terminal outside the session, `{rearm}`, which arms UCG's hooks again on an interpreter it finds and records "
+        "its start path."
+    )
 
 
 def _spelling_line(project_root: Path, start: str | None) -> str | None:

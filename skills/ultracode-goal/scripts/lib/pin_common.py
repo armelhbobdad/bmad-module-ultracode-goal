@@ -65,8 +65,13 @@ entries are written (``last_launch_segment``); before the pin, the launch
 appends a ``pin-write`` entry naming the digest it writes (``pin_written``),
 so a pin pair it left half-written tells itself apart from one broken any
 other way (``half_written_by``), also where two or more launches stopped in a
-row since the last completed one (``half_made_since_launch``). An entry of the run-history chain
-carries the pin digest under ``pin_digest`` too.
+row since the last completed one (``half_made_since_launch``): pin copy 2 absent
+only before a first pin, and the pin-history copies holding no entry only where
+no record holds a ``launch`` entry. An entry of the run-history chain
+carries the pin digest under ``pin_digest`` too. ``refuse_newer_records``
+raises ``record_io.NewerSchemaError``, naming the file, where either pin copy
+or either pin-history copy holds a record a newer release wrote: every launch
+asks it under the launch lock before it writes anything.
 
 - ``has_pin(common_dir)`` is true when any one witness exists: either pin copy,
   either pin-history copy, or an entry carrying a pin digest in the run-history
@@ -547,6 +552,27 @@ def _pinned_entries(common_dir) -> tuple[str, ...]:
         raise _Broken from None
 
 
+def refuse_newer_records(common_dir) -> None:
+    """Raise record_io.NewerSchemaError, naming the file, where either pin copy or either pin-history copy of the
+    repository whose git common dir is `common_dir` holds a record a newer UCG release wrote. A copy that is absent,
+    cannot be read or holds no record is left to the reading of the pin pair."""
+    for kind in ("pin-copy-1", "pin-copy-2"):
+        path = record_path(kind, common_dir)
+        try:
+            record_io.check(json.loads(path.read_bytes()), schema=PIN_SCHEMA)
+        except record_io.NewerSchemaError as error:
+            raise record_io.NewerSchemaError(f"{path}: {error}") from None
+        except (OSError, ValueError, RecordError):
+            continue
+    for kind in ("pin-history-copy", "pin-history"):
+        try:
+            record_io.read_lines(record_path(kind, common_dir), schema=HISTORY_SCHEMA)
+        except record_io.NewerSchemaError:
+            raise
+        except (OSError, RecordError):
+            continue
+
+
 def opt_in_state(common_dir) -> OptInState:
     """The opt-in state of the repository whose git common dir is `common_dir`, read from its witnesses alone."""
     if not has_pin(common_dir):
@@ -599,10 +625,12 @@ def half_written_by(common_dir, segment: str) -> bool:
     or agree by the hashes that segment's record carries, and pin copy 1 is the pin the record says it wrote
     (pin_written), with pin copy 2 absent, that same pin or, over an earlier pin, another pin a reader takes, or, over
     none, the pin a launch stopped before it since the last completed one wrote (half_made_since_launch, pin_written);
-    or, a first pin, neither pin copy written yet. Each pin-history copy is read by the log rule first
-    (record_io.whole_part, histories_agree), so the piece a pin-history append cut off part-way left at its end (a
-    full disk, say) is left out, as the next append names it. A pin pair broken any other way, a copy removed, damaged
-    or written by hand, is not."""
+    or, a first pin, neither pin copy written yet. Pin copy 2 may be absent only over none, and the pin-history copies
+    may hold no entry only where no segment record holds a `launch` entry (last_launch_segment): over a completed pin a
+    stopped launch leaves pin copy 2 holding that pin and the pin-history copies holding its entries. Each pin-history
+    copy is read by the log rule first (record_io.whole_part, histories_agree), so the piece a pin-history append cut
+    off part-way left at its end (a full disk, say) is left out, as the next append names it. A pin pair broken any
+    other way, a copy removed, damaged or written by hand, is not."""
     digest = pin_written(common_dir, segment)
     entries = segment_entries(common_dir, segment)
     if digest is None or entries is None or any(entry.get("entry") == LAUNCH_ENTRY for entry in entries):
@@ -618,6 +646,8 @@ def half_written_by(common_dir, segment: str) -> bool:
     first, second = held[0], held[1]
     histories = [None if data is None else record_io.whole_part(data) for data in held[2:]]
     fresh = not any(histories)
+    if fresh and last_launch_segment(common_dir) is not None:
+        return False
     if not fresh and (None in histories or not histories_agree(histories[0], histories[1], _carried_by(common_dir, segment))):
         return False
 
@@ -629,7 +659,9 @@ def half_written_by(common_dir, segment: str) -> bool:
         return True
     if not written(first):
         return False
-    if second is None or second == first:
+    if second is None:
+        return fresh
+    if second == first:
         return True
     if not fresh:
         return pin_held(second, common_dir) is not None

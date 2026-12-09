@@ -147,6 +147,30 @@ records it writes beside the pin.
   deny prints, followed by the arguments so spelled, is allowed and runs;
   and so is the command the kernel script's start-time self-check prints
   where it is started in another form.
+- A pin copy or a pin-history line a newer UCG release wrote, in both copies,
+  ends every launch path in one line on stderr naming the file and that
+  release, exit 1, with no pin copy, pin-history copy or segment folder
+  written: a boundary re-pin with a boundary declaration or a broken-state
+  ruling pending, a pin break with a pin-break ruling pending, a launch on
+  an unfinished segment with a pin-break ruling pending and with none, and
+  one after a first launch stopped before its pin.
+- After a completed launch, a segment made unfinished and one or two
+  relaunches stopped (before the second pin-history copy, then before pin
+  copy 2), a pin pair broken by removing pin copy 2 or both pin-history
+  copies refuses the launch with the broken-pin way out: pin copy 2 absent
+  passes only before a first pin, and pin-history copies with no entry only
+  where no launch has completed.
+- Two first launches started together on a repository with no state root,
+  the time between finding a folder absent and making it widened to a
+  second in a seeded copy of the launch steps, both exit 0, one launching
+  and the other finding nothing due.
+- A first launch stopped after pin copy 1, on an interpreter that is then
+  removed: preflight from the project root, in the kernel start form on
+  another interpreter, starts, completes the launch and records that start
+  path; there with nothing due it refuses in one line naming `rearm.py`, and
+  so does `--rollup`; started in another form it is refused naming the
+  kernel form on the interpreter it ran on; another kernel script started
+  so is refused.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`, started in the kernel start form once a launch has pinned the
@@ -2605,3 +2629,211 @@ def test_a_project_under_a_folder_with_a_digit_after_a_wide_character(folder, la
     assert printed == start_check.accepted_command(start, str(script)), refused.stderr
     assert _guard_decides(fixture, f"{printed} --help") == ("allow", "")
     assert "usage:" in _runs_once(fixture, f"{printed} --help").stdout
+
+
+# ---------------------------------------------------------------------------
+# A record a newer release wrote ends every launch path
+# ---------------------------------------------------------------------------
+
+_NEWER_RECORDS = ["newer-pin-copies", "newer-pin-history-lines"]
+_NEWER_PATHS = [
+    "boundary-declaration",
+    "broken-state-ruling",
+    "pin-break-ruling",
+    "unfinished-segment-with-a-pin-break-ruling",
+    "unfinished-segment-with-no-trigger",
+    "a-first-launch-stopped-before-its-pin",
+]
+_RECORD_KINDS = ("pin-copy-1", "pin-copy-2", "pin-history-copy", "pin-history")
+
+
+def _held(fixture) -> dict:
+    """The bytes of each pin copy and pin-history copy, None for one that is absent."""
+    return {kind: _path(fixture, kind).read_bytes() if _path(fixture, kind).exists() else None for kind in _RECORD_KINDS}
+
+
+@pytest.mark.parametrize("record", _NEWER_RECORDS)
+@pytest.mark.parametrize("path", _NEWER_PATHS)
+def test_a_record_a_newer_release_wrote_ends_every_launch(path, record, repository, tmp_path):
+    fixture = repository
+    lib = _lib()
+    if path == "a-first-launch-stopped-before-its-pin":
+        script = _seeded_copy(tmp_path, "preflight_check.py", _FAILURE + _FAILS["pin-copy-1"], wraps=(), before=_MAIN_GUARD)
+        assert fixture.run(script=script).returncode == 1
+        segment = _segments(fixture)[-1]
+    else:
+        segment = _launched(fixture)["segment"]
+    if path.startswith("unfinished-segment"):
+        _unfinish(fixture, "record-deleted", segment)
+    if path == "pin-break-ruling":
+        _change_pinned_input(fixture)
+    if path.endswith("pin-break-ruling"):
+        _declare(fixture, "pin-break-ruling", segment=segment, story=_STORY)
+    elif path in ("boundary-declaration", "broken-state-ruling"):
+        _declare(fixture, path, segment=segment)
+    if record == "newer-pin-copies":
+        pin = json.loads(_path(fixture, "pin-copy-1").read_bytes()) if _path(fixture, "pin-copy-1").exists() else {}
+        for kind in ("pin-copy-1", "pin-copy-2"):
+            _path(fixture, kind).parent.mkdir(parents=True, exist_ok=True)
+            _path(fixture, kind).write_text(json.dumps({**pin, "schema": 2}) + "\n", encoding="utf-8")
+        newer = _path(fixture, "pin-copy-1")
+    else:
+        for kind in ("pin-history-copy", "pin-history"):
+            _path(fixture, kind).parent.mkdir(parents=True, exist_ok=True)
+            lib.record_io.append(_path(fixture, kind), {**_OTHER_LAUNCH, "schema": 2})
+        newer = _path(fixture, "pin-history-copy")
+    before, folders = _held(fixture), _segments(fixture)
+
+    done = fixture.run()
+    assert done.returncode == 1 and done.stdout == "", (done.returncode, done.stdout, done.stderr)
+    assert len(done.stderr.strip().splitlines()) == 1, done.stderr
+    assert f"{newer}: a newer UCG release wrote this record (schema 2" in done.stderr, done.stderr
+    assert (_held(fixture), _segments(fixture)) == (before, folders)
+
+
+# ---------------------------------------------------------------------------
+# A pin pair broken by a removed copy after stopped launches
+# ---------------------------------------------------------------------------
+
+# What removing a copy breaks: pin copy 2 over a completed pin, and both pin-history copies after a completed launch.
+_REMOVED = {"pin-copy-2-removed": ("pin-copy-2",), "both-pin-history-copies-removed": ("pin-history-copy", "pin-history")}
+# The relaunches stopped before that: before the second pin-history copy, then before pin copy 2.
+_STOPPED = {"one-stopped-relaunch": ("pin-history",), "two-stopped-relaunches": ("pin-history", "pin-copy-2")}
+
+
+@pytest.mark.parametrize("stopped", list(_STOPPED))
+@pytest.mark.parametrize("removed", list(_REMOVED))
+def test_a_removed_copy_after_stopped_launches_is_a_broken_pair(removed, stopped, repository, tmp_path):
+    fixture = repository
+    lib = _lib()
+    first = _launched(fixture)
+    _unfinish(fixture, "record-with-no-start-path", first["segment"])
+    for stop in _STOPPED[stopped]:
+        script = _seeded_copy(tmp_path / stop, "preflight_check.py", _FAILURE + _FAILS[stop], wraps=(), before=_MAIN_GUARD)
+        assert fixture.run(script=script).returncode == 1
+    for kind in _REMOVED[removed]:
+        _path(fixture, kind).unlink()
+    common = _common_dir(fixture)
+    assert not any(lib.pin_common.half_written_by(common, segment) for segment in lib.pin_common.half_made_since_launch(common))
+    folders = _segments(fixture)
+
+    done = fixture.run()
+    assert done.returncode == 1 and lib.pin_common.BROKEN_PIN_WAY_OUT in done.stderr, (done.returncode, done.stderr)
+    assert _segments(fixture) == folders
+
+
+# ---------------------------------------------------------------------------
+# Two first launches started together on a repository with no state root
+# ---------------------------------------------------------------------------
+
+# The first folder a process makes, made a second after it was asked for, so two first launches started together both
+# find the state root absent before either makes it.
+_SLOW_FIRST_FOLDER = """
+
+import time as _sample_time
+
+_sample_mkdir = Path.mkdir
+_sample_slept = []
+
+
+def _sample_slow_mkdir(self, *args, **kwargs):
+    if not _sample_slept:
+        _sample_slept.append(self)
+        _sample_time.sleep(1.0)
+    return _sample_mkdir(self, *args, **kwargs)
+
+
+Path.mkdir = _sample_slow_mkdir
+"""
+
+
+def test_two_first_launches_started_together(repository, tmp_path):
+    fixture = repository
+    assert not fixture.state_base.exists()
+    script = _seeded_copy(tmp_path, "lib/launch_steps.py", _SLOW_FIRST_FOLDER, wraps=("_make",))
+    started = [_preflight_started(fixture, script, fixture.env) for _ in range(2)]
+    done = [(process.wait(timeout=180), *process.communicate()) for process in started]
+    assert [code for code, _out, _err in done] == [0, 0], done
+    launched = [json.loads(out).get("launch") for _code, out, _err in done]
+    assert sorted(bool(launch and "segment" in launch) for launch in launched) == [False, True], launched
+    assert len(_segments(fixture)) == 1
+
+
+# ---------------------------------------------------------------------------
+# A recorded start path that is gone
+# ---------------------------------------------------------------------------
+
+_PREFLIGHT_ARGUMENTS = (
+    "--epic",
+    "61",
+    "--tea-config",
+    "{project-root}/_bmad/tea/config.yaml",
+    "--impl-artifacts",
+    "{project-root}/_bmad-output/implementation-artifacts",
+)
+
+
+def _started_in_the_root(fixture, head: list[str], script: Path, env: dict, *args: str) -> subprocess.CompletedProcess:
+    """`script` started with `head` from the project root, on it, with preflight's arguments and `args`."""
+    argv = [*head, str(script), "--project-root", str(fixture.repo), *_PREFLIGHT_ARGUMENTS, *args]
+    return subprocess.run(argv, cwd=fixture.repo, env=env, capture_output=True, text=True, timeout=180)
+
+
+def test_a_stopped_first_launch_whose_interpreter_is_gone(repository, tmp_path):
+    fixture = repository
+    _lib()
+    from lib import start_check
+
+    chosen = tmp_path / "sample-first-python" / fixture.minor
+    chosen.parent.mkdir()
+    os.symlink(fixture.interpreter, chosen)
+    env = dict(fixture.env, PATH=os.pathsep.join([str(fixture.bin), str(chosen.parent), str(fixture.python)]))
+    script = _seeded_copy(tmp_path, "preflight_check.py", _FAILURE + _FAILS["pin-copy-2"], wraps=(), before=_MAIN_GUARD)
+    assert fixture.run(script=script, env=env).returncode == 1
+    common = _common_dir(fixture)
+    assert start_check.recorded_start_path(common) == str(chosen)
+    os.unlink(chosen)
+    env = fixture.env
+    other = str(fixture.python / fixture.minor)
+    kernel = [other, "-I", "-S", "-B"]
+    pins = _held(fixture)
+
+    # Started in another form, preflight is refused naming the kernel form on the interpreter it ran on.
+    refused = _started_in_the_root(fixture, [other], _SCRIPTS / "preflight_check.py", env)
+    assert refused.returncode == 1 and refused.stderr.strip().splitlines()[-1] == start_check.accepted_command(
+        os.path.realpath(other), str(_SCRIPTS / "preflight_check.py")
+    ), refused.stderr
+    # Another kernel script gets no such start.
+    gate = _started_in_the_root(fixture, kernel, _SCRIPTS / "gate_eval.py", env, "--rollup")
+    assert gate.returncode == 1 and str(chosen) in gate.stderr, gate.stderr
+    assert _held(fixture) == pins
+
+    # In the kernel start form on another interpreter, preflight completes the launch and records that start path.
+    done = _started_in_the_root(fixture, kernel, _SCRIPTS / "preflight_check.py", env)
+    report = _report(done)
+    assert report["launch"].get("reason") == "first-launch", report["launch"]
+    assert start_check.recorded_start_path(common) == report["start_path"] != str(chosen)
+    assert os.path.exists(report["start_path"])
+
+
+@pytest.mark.parametrize("mode", ["no-launch-due", "rollup"])
+def test_a_gone_start_path_with_no_launch_due_names_rearm(mode, repository, tmp_path):
+    fixture = repository
+    _lib()
+    from lib import start_check
+
+    chosen = tmp_path / "sample-first-python" / fixture.minor
+    chosen.parent.mkdir()
+    os.symlink(fixture.interpreter, chosen)
+    _launched(fixture, env=dict(fixture.env, PATH=os.pathsep.join([str(fixture.bin), str(chosen.parent), str(fixture.python)])))
+    common = _common_dir(fixture)
+    assert start_check.recorded_start_path(common) == str(chosen)
+    os.unlink(chosen)
+    pins, folders = _held(fixture), _segments(fixture)
+    args = ("--rollup",) if mode == "rollup" else ()
+
+    done = _started_in_the_root(fixture, [str(fixture.python / fixture.minor), "-I", "-S", "-B"], _SCRIPTS / "preflight_check.py", fixture.env, *args)
+    assert done.returncode == 1 and done.stdout == "", (done.returncode, done.stdout, done.stderr)
+    lines = done.stderr.strip().splitlines()
+    assert len(lines) == 1 and str(chosen) in lines[0] and "/scripts/rearm.py" in lines[0], done.stderr
+    assert (_held(fixture), _segments(fixture)) == (pins, folders)
