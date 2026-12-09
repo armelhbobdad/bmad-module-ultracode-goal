@@ -108,7 +108,12 @@ below the tested range, `>=3.11,<3.16` as its fenced copy of
 lib/start_check.py's range holds it, which cannot evaluate this file's
 annotations, it lets the stop go ahead uncounted, exit 0, with one line on
 stderr naming the version and the range, before it reads anything (on native
-Windows it lets the stop go ahead before that).
+Windows it lets the stop go ahead before that). That holds from Python 3.8:
+the file holds an assignment expression, new in 3.8, so below that it cannot
+compile and the check never runs; it then ends with Python's own error, exit
+1, which Claude Code reads as a non-blocking error, so the stop goes ahead
+uncounted, while the guard, whose `onFailure` block refuses every call there
+with Python's own error, says nothing of the version either.
 
 State file: <impl>/.budget-<story>.json  {turns:int}
 Turn-ceiling marker: <impl>/.escalation-<story>.md
@@ -157,7 +162,9 @@ INSTALL = f"uv python install {INSIDE}"
 # On a Python below the tested range, which cannot evaluate this file's
 # annotations, the stop goes ahead uncounted, before anything else is read,
 # with one line on stderr: the guard, started there too, refuses every tool
-# call and says how to arm the hooks on a Python inside the range.
+# call and says how to arm the hooks on a Python inside the range. That holds
+# from Python 3.8: below that neither file, each holding an assignment
+# expression, can compile.
 if tuple(sys.version_info[:2]) < LOWEST:
     print(
         "budget_stop: it runs on Python "

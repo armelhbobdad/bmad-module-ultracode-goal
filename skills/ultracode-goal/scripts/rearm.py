@@ -83,7 +83,13 @@ nothing written. It reads the word only from a terminal, outside a Claude
 Code session: where its standard input is not a terminal, or where
 ``CLAUDECODE`` is set in its environment (Claude Code sets it in every
 process a session starts), it refuses before it shows the word, writes
-nothing, and says to type it in a terminal outside the session.
+nothing, and says to type it in a terminal outside the session. These two
+checks stop a session's undisguised call, not a disguised one: a call that
+unsets ``CLAUDECODE`` and supplies a pseudo-terminal, through a wrapper whose
+payload splits the script's name with quotes or a script the session wrote,
+reaches the word. That stays within the limits the guard states, which leave
+out a name the command does not hold whole and a program that starts a
+kernel script from a command it reads elsewhere.
 
 Given the word, it re-arms the hooks: launch step 3 keeps the recorded start
 path when the probe passed, the interpreter there then passing the
@@ -180,7 +186,9 @@ _LAUNCH_AGAIN = "then run preflight again"
 _REARM_AGAIN = "then type rearm.py again"
 # The word it shows and waits for on stdin before it writes anything.
 WORD = "rearm"
-# The variable Claude Code sets in the environment of every process a session starts.
+# The variable Claude Code sets in the environment of every process a session starts. With the terminal check it
+# stops a session's undisguised call, not a disguised one that unsets it and supplies a pseudo-terminal (a name split by
+# quotes in a wrapper's payload, a script the session wrote), which stays within the guard's stated limits.
 _SESSION_VARIABLE = "CLAUDECODE"
 # The segment-record entry it appends, and the reasons of the pin-history entry a re-arm that pins writes.
 _ENTRY = "rearm"

@@ -156,7 +156,10 @@ On a Python below the tested range, `>=3.11,<3.16` as its fenced copy of
 lib/start_check.py's range holds it, which cannot evaluate this file's
 annotations, it refuses every call, exit 2, right after that, before it reads
 anything: its reason names the version, the range, `rearm.py` as above, and
-the command that installs a Python inside the range.
+the command that installs a Python inside the range. That holds from Python
+3.8: the file holds an assignment expression, new in 3.8, so below that it
+cannot compile and the check never runs; Claude Code's `onFailure` block then
+refuses every call with Python's own error.
 
 Kernel start form: armed so on a repository that holds a pin witness, the
 guard judges by the repository its armed scalar names, whatever working
@@ -346,8 +349,11 @@ INSTALL = f"uv python install {INSIDE}"
 
 # On a Python below the tested range, which cannot evaluate this file's
 # annotations, the guard refuses every tool call, exit 2, before anything else
-# is read, as every kernel script refuses to start there; a traceback, exit 1,
-# would let the call through.
+# is read, as every kernel script refuses to start there, and says why: a
+# traceback, exit 1, which the armed item's `onFailure` block turns into a
+# refusal, would name no cause. That holds from Python 3.8: below that the file,
+# which holds an assignment expression, cannot compile, and that block refuses
+# every call with Python's own error.
 if tuple(sys.version_info[:2]) < LOWEST:
     import os
     import shlex
