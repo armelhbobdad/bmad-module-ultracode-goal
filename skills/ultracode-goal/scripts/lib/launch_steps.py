@@ -131,7 +131,13 @@ of the kinds ``boundary-declaration``, ``pin-break-ruling`` and
 ``broken-state-ruling`` (``TRIGGER_KINDS``, by the key ``entry``) are the ones
 a launch consumes, by writing the sha256 of each entry's line, as the record
 writer writes it, under ``consumed_step_log_entries`` (``CONSUMED_KEY``) in its
-carrier.
+carrier. No kernel script writes the step log: the operator appends each entry
+in a terminal outside the session, as the line a refusal names
+(``pin_common.operator_appends``). ``pending_entries(common_dir)`` gives the
+entries no carrier holds the hash of, ``unfinished(common_dir, current)``
+whether the latest segment holds no completed launch, and
+``launch_due(common_dir)`` whether preflight's segment launch is due, as
+preflight and ``rearm.py`` both tell it.
 
 Step 10, ``list_step_log(common_dir, segment_id, since=...)``, lists every
 step-log entry since the last pin: from where the latest listing of the
@@ -162,6 +168,7 @@ import tempfile
 from pathlib import Path
 
 from lib import pin_common, record_io
+from lib.ids import SEGMENT_ID
 from lib.git_call import can_start, git_call
 from lib.start_check import FIRST_UNTESTED, INSTALL, KERNEL_FLAGS, LOWEST, RANGE
 from lib.ucg_records import STATE_ROOT_VARIABLE, record_path, state_root
@@ -664,6 +671,49 @@ def step_log_since(common_dir, since: str | None) -> tuple[int, list[dict]]:
     if ends and 0 <= ends[-1] <= len(entries):
         start = ends[-1]
     return start, entries
+
+
+def pending_entries(common_dir) -> list[tuple[dict, str]]:
+    """The step-log entries a launch consumes that no carrier holds the hash of, each with its hash."""
+    consumed: set[str] = set()
+    # The folder every segment's folder lies in, found through a segment id that stands for any.
+    segments = record_path("segment-record", common_dir, segment_id="any", name="any").parent.parent
+    for name in os.listdir(segments) if segments.is_dir() else ():
+        # Only a folder named as a segment is one: a stray name there (a dot-file a file manager leaves, say) is none.
+        if not SEGMENT_ID.fullmatch(name):
+            continue
+        for carrier in read_log(record_path("segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD), pin_common.SEGMENT_SCHEMA):
+            hashes = carrier.get(CONSUMED_KEY)
+            if isinstance(hashes, list):
+                consumed.update(hashes)
+    pending = []
+    for entry in step_log_entries(common_dir):
+        if entry.get("entry") in TRIGGER_KINDS:
+            digest = pin_common.entry_hash(entry)
+            if digest not in consumed:
+                pending.append((entry, digest))
+    return pending
+
+
+def unfinished(common_dir, current: str | None) -> bool:
+    """Whether the latest segment holds no completed launch: no segment folder holds a record that reads, the current
+    segment's record holds no start path (the guard then refuses every kernel call but preflight), or it holds no
+    `launch` entry (a launch stopped or refused past its first write)."""
+    if current is None:
+        return True
+    entries = pin_common.segment_entries(common_dir, current) or []
+    if not any(isinstance(entry.get("start_path"), str) for entry in entries):
+        return True
+    return not any(entry.get("entry") == pin_common.LAUNCH_ENTRY for entry in entries)
+
+
+def launch_due(common_dir) -> bool:
+    """Whether preflight's segment launch is due on the repository whose git common dir is `common_dir`, as preflight
+    tells it: the repository holds no pin witness, its step log holds an entry a launch consumes that no launch has
+    consumed, or its latest segment holds no completed launch."""
+    if not pin_common.has_pin(common_dir):
+        return True
+    return bool(pending_entries(common_dir)) or unfinished(common_dir, pin_common.current_segment(common_dir))
 
 
 def list_step_log(common_dir, segment_id: str, *, since: str | None) -> tuple[dict, str]:

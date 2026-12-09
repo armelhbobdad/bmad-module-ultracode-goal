@@ -2746,28 +2746,6 @@ def _segment_record(common_dir: Path, segment: str) -> list[dict]:
     return launch_steps.read_log(path, pin_common.SEGMENT_SCHEMA)
 
 
-def _pending(common_dir: Path) -> list[tuple[dict, str]]:
-    """The step-log entries a launch consumes that no carrier holds the hash of, each with its hash."""
-    consumed: set[str] = set()
-    # The folder every segment's folder lies in, found through a segment id that stands for any.
-    segments = ucg_records.record_path("segment-record", common_dir, segment_id="any", name="any").parent.parent
-    for name in os.listdir(segments) if segments.is_dir() else ():
-        # Only a folder named as a segment is one: a stray name there (a dot-file a file manager leaves, say) is none.
-        if not ids.SEGMENT_ID.fullmatch(name):
-            continue
-        for carrier in _segment_record(common_dir, name):
-            hashes = carrier.get(launch_steps.CONSUMED_KEY)
-            if isinstance(hashes, list):
-                consumed.update(hashes)
-    pending = []
-    for entry in launch_steps.step_log_entries(common_dir):
-        if entry.get("entry") in launch_steps.TRIGGER_KINDS:
-            digest = pin_common.entry_hash(entry)
-            if digest not in consumed:
-                pending.append((entry, digest))
-    return pending
-
-
 def _segment_fields(project_root: Path, found: dict, workflow_values: dict | None) -> list[dict]:
     """The segment-record entries of step 3's result, the first naming the checkout step 4 armed and the skill root
     its hook commands name, and of the `--workflow-values` option."""
@@ -2991,18 +2969,6 @@ class LaunchRefused(Exception):
     """A launch that is due and may not run as things stand: its words name what stops it and the way out."""
 
 
-def _unfinished(common_dir: Path, current: str | None) -> bool:
-    """Whether the latest segment holds no completed launch: no segment folder holds a record that reads, the current
-    segment's record holds no start path (the guard then refuses every kernel call but preflight), or it holds no
-    `launch` entry (a launch stopped or refused past its first write)."""
-    if current is None:
-        return True
-    entries = pin_common.segment_entries(common_dir, current) or []
-    if not any(isinstance(entry.get("start_path"), str) for entry in entries):
-        return True
-    return not any(entry.get("entry") == pin_common.LAUNCH_ENTRY for entry in entries)
-
-
 def _baseline_kept(project_root: Path, common_dir: Path, current: str | None) -> None:
     """Before a launch with no step-log entry to consume opens a new segment on a pinned repository whose latest segment
     holds no completed launch: raise LaunchRefused where the pin library reads the pin pair as broken, unless the
@@ -3019,7 +2985,8 @@ def _baseline_kept(project_root: Path, common_dir: Path, current: str | None) ->
             "is due, but the pin library reads its pin pair (pin copy 1, "
             f"{ucg_records.record_path('pin-copy-1', common_dir)}, and pin copy 2, "
             f"{ucg_records.record_path('pin-copy-2', common_dir)}, with their pin histories) as broken, and a new pin "
-            f"would hide that. The way out: {pin_common.BROKEN_PIN_WAY_OUT}; then run preflight again."
+            f"would hide that. The way out: {pin_common.BROKEN_PIN_WAY_OUT}: "
+            f"{pin_common.operator_appends(launch_steps.BROKEN_STATE_RULING, common_dir)}; then run preflight again."
         )
     held: list[tuple[str, str]] = []
     for kind in ("pin-copy-1", "pin-copy-2"):
@@ -3050,8 +3017,8 @@ def _baseline_kept(project_root: Path, common_dir: Path, current: str | None) ->
         "UCG could not launch the segment: this repository's latest segment holds no completed launch, so a launch is "
         f"due, but files the pin hashes{named} no longer hash to the digest the pin holds, and a launch takes changed "
         "files as its baseline only where a step-log entry accepts them. The way out: a pin-break ruling in the step "
-        "log, which the next segment launch consumes, or the files put back as the pin hashed them; then run preflight "
-        "again."
+        f"log, which the next segment launch consumes: {pin_common.operator_appends(launch_steps.PIN_BREAK_RULING, common_dir)}; "
+        "or the files put back as the pin hashed them; then run preflight again."
     )
 
 
@@ -3062,7 +3029,7 @@ def _segment_launch(project_root: Path, report: dict, options: argparse.Namespac
     entry a launch consumes that no launch has consumed, and its latest segment a completed launch. On a report
     holding a blocker other than `git_branch` and `git_clean`, it writes nothing and names those blockers under
     `waits_on`, also where the state root cannot be placed, where it reads no pin witness or step log; where it can,
-    it reads them to tell whether a launch is due. Where the latest segment holds no completed launch (_unfinished),
+    it reads them to tell whether a launch is due. Where the latest segment holds no completed launch (launch_steps.unfinished),
     a launch is due with or without a trigger: it opens a new segment, consuming a pending trigger, and with none
     keeps the baseline, never over a broken pin pair (_baseline_kept). Raises launch_steps.NoInterpreter, launch_steps.ArmingError,
     launch_steps.StateRootUnmade, ucg_records.StateRootError, pin_common.ManifestError and LaunchRefused, each a
@@ -3075,13 +3042,13 @@ def _segment_launch(project_root: Path, report: dict, options: argparse.Namespac
     waits_on = [blocker["id"] for blocker in report["blockers"] if blocker["id"] not in LAUNCH_BLOCKERS]
     try:
         witness = pin_common.has_pin(common_dir)
-        pending = _pending(common_dir)
+        pending = launch_steps.pending_entries(common_dir)
     except ucg_records.StateRootError:
         if waits_on:
             return {"waits_on": waits_on}
         raise
     current = pin_common.current_segment(common_dir) if witness else None
-    unfinished = witness and _unfinished(common_dir, current)
+    unfinished = witness and launch_steps.unfinished(common_dir, current)
     if witness and not pending and not unfinished:
         return None
     if waits_on:

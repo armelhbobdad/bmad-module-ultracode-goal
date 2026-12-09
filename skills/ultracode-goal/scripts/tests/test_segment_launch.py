@@ -76,10 +76,13 @@ records it writes beside the pin.
   fails closed and lets preflight through in the kernel start form on its own
   hook command's start path; that preflight launches where the pinned files
   hash as pinned, refuses in one line naming a pin-break ruling in the step
-  log and the file that changed where one changed, and with such a ruling
-  pending launches and consumes it. Where the pin pair is broken by another
-  cause, the guard's deny and preflight name the broken-pin way out, and the
-  broken-state ruling it names lets the next preflight launch.
+  log, the line the operator appends outside the session and the file that
+  changed where one changed, and with such a ruling pending, or that line
+  appended as given, launches and consumes it. Where the pin pair is broken by
+  another cause, the guard's deny and preflight name the broken-pin way out,
+  the guard's saying that a pending pin-break ruling lets the launch run too,
+  and the broken-state ruling's line each names, appended as given, lets the
+  next preflight launch.
 - A launch due on a latest segment with no completed launch, its clock
   reading the same second as the launch that left it, names its segment a
   second past every segment folder and completes.
@@ -1318,6 +1321,22 @@ def test_launch_again_after_a_failed_write(launch, write, repository, tmp_path):
 # ---------------------------------------------------------------------------
 
 
+# A step-log entry a refusal names as its way out: the line, and the step log it goes to, as the operator reads them.
+_NAMED_LINE = re.compile(r"the line (\{.*?\}) to the step log, (\S+) \(its folder made where it is absent\)")
+
+
+def _append_the_named_line(text: str) -> dict:
+    """Append the step-log line `text` names, as given, to the file it names, as the operator does in a terminal outside
+    the session; the entry."""
+    found = _NAMED_LINE.search(" ".join(text.split()))
+    assert found is not None, f"no step-log line named in: {text}"
+    log = Path(found.group(2))
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8") as handle:
+        handle.write(found.group(1) + "\n")
+    return json.loads(found.group(1))
+
+
 def _unfinish(fixture, state: str, segment: str) -> None:
     """Leave the launched segment's record as `state` says."""
     record = _path(fixture, "segment-record", segment_id=segment, name="segment")
@@ -1385,6 +1404,15 @@ def test_launch_due_on_an_unfinished_segment(state, inputs, repository):
         lines = [line for line in done.stderr.strip().splitlines() if not line.startswith("UCG could not read ")]
         assert len(lines) == 1 and "pin-break ruling in the step log" in lines[0], lines
         assert "_bmad/custom/ultracode-goal.toml" in lines[0], lines[0]
+        assert "the operator appends, in a terminal outside the session" in lines[0], lines[0]
+        # The line it names, appended as given: the next preflight launches and consumes it.
+        ruling = _append_the_named_line(lines[0])
+        assert ruling["entry"] == "pin-break-ruling", ruling
+        done = subprocess.run(argv, cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180)
+        assert done.returncode == 0, done.stderr
+        printed = json.loads(done.stdout)["launch"]
+        assert _completed(fixture, printed) == []
+        assert printed["consumed"] == [_entry_hash(ruling)], printed["consumed"]
         return
     assert done.returncode == 0, done.stderr
     printed = json.loads(done.stdout)["launch"]
@@ -1433,12 +1461,14 @@ def test_relaunch_in_the_same_second(state, repository, tmp_path):
     assert _completed(fixture, again, script.parent) == []
 
 
-@pytest.mark.parametrize("pending", ["nothing-pending", "a-pin-break-ruling-pending"])
+@pytest.mark.parametrize("pending", ["the-guards-line-appended", "preflights-line-appended", "a-pin-break-ruling-pending"])
 def test_broken_pin_names_its_way_out(pending, repository):
     """A pin pair broken by a cause no launch leaves, with no segment record that reads: the guard's fail-closed deny
-    names the way out the pin library gives for a broken pin, not a launch; preflight, with nothing to consume,
-    refuses naming it too, and the broken-state ruling it names lets the next one launch. A pending pin-break ruling
-    lets preflight launch at once and consumes it, as a pin break writes its pin whatever the pair reads."""
+    names the way out the pin library gives for a broken pin, not a launch, and that a pending pin-break ruling or
+    boundary declaration lets the launch run too; preflight, with nothing to consume, refuses naming it too. Each
+    names the broken-state ruling's line, which the operator appends outside the session, and that line, appended as
+    given, lets the next preflight launch. A pending pin-break ruling lets preflight launch at once and consumes it,
+    as a pin break writes its pin whatever the pair reads."""
     fixture = repository
     lib = _lib()
     first = _launched(fixture)
@@ -1451,17 +1481,22 @@ def test_broken_pin_names_its_way_out(pending, repository):
     decision, reason = _guard_decides(fixture, f"{shlex.quote(argv[0])} -I -S -B {shlex.quote(str(_SCRIPTS / 'gate_eval.py'))} --help")
     done = subprocess.run(argv, cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180)
 
-    assert decision == "deny" and lib.pin_common.BROKEN_PIN_WAY_OUT in " ".join(reason.split()), reason
+    said = " ".join(reason.split())
+    assert decision == "deny" and lib.pin_common.BROKEN_PIN_WAY_OUT in said, reason
+    assert "a pin-break ruling or a boundary declaration already there, which lets the launch run too" in said, said
     if pending == "a-pin-break-ruling-pending":
         assert done.returncode == 0, done.stderr
         assert _completed(fixture, json.loads(done.stdout)["launch"]) == []
         return
     assert done.returncode == 1 and lib.pin_common.BROKEN_PIN_WAY_OUT in done.stderr, done.stderr
-    # The ruling it names, then preflight: a new segment and a sound pin.
-    _declare(fixture, "broken-state-ruling", entries=[], standing="pin-history-copy")
+    # The line the guard or preflight names, appended as given, then preflight: a new segment and a sound pin.
+    ruling = _append_the_named_line(reason if pending == "the-guards-line-appended" else done.stderr)
+    assert ruling["entry"] == "broken-state-ruling", ruling
     done = subprocess.run(argv, cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180)
     assert done.returncode == 0, done.stderr
-    assert _completed(fixture, json.loads(done.stdout)["launch"]) == []
+    printed = json.loads(done.stdout)["launch"]
+    assert _completed(fixture, printed) == []
+    assert printed["consumed"] == [_entry_hash(ruling)], printed["consumed"]
 
 
 # ---------------------------------------------------------------------------
@@ -1941,7 +1976,7 @@ _launch_step = _segment_launch
 
 def _segment_launch(project_root, report, options):
     common_dir = ucg_records.find_common_dir(project_root)
-    if pin_common.has_pin(common_dir) and not _pending(common_dir):
+    if pin_common.has_pin(common_dir) and not launch_steps.pending_entries(common_dir):
         start = start_check.recorded_start_path(common_dir)
         launch_steps.arm(project_root, common_dir, start, launch_steps.read_settings(project_root))
     return _launch_step(project_root, report, options)

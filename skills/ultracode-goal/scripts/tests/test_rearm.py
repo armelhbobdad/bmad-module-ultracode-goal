@@ -1586,6 +1586,7 @@ def test_refusal_on_a_broken_pin_pair(case, launch_repository, tmp_path):
     assert said.startswith("UltraCode-Goal: rearm.py refuses: the pin library reads this repository's pin as broken"), said
     assert _BROKEN_PAIRS[case] in said, said
     assert "The way out: a broken-state ruling in the step log, which the next segment launch consumes" in said, said
+    assert "the operator appends, in a terminal outside the session" in said, said
     assert _PROMPT not in said, said
 
 
@@ -1742,6 +1743,22 @@ def test_checkout_the_records_name(case, launch_repository, tmp_path):
     assert f"UCG's hooks run from the local settings file of {os.path.realpath(armed)}, the checkout a segment launch armed" in said, said
 
 
+# A step-log entry a refusal names as its way out: the line, and the step log it goes to, as the operator reads them.
+_NAMED_LINE = re.compile(r"the line (\{.*?\}) to the step log, (\S+) \(its folder made where it is absent\)")
+
+
+def _append_the_named_line(text: str) -> dict:
+    """Append the step-log line `text` names, as given, to the file it names, as the operator does in a terminal outside
+    the session; the entry."""
+    found = _NAMED_LINE.search(" ".join(text.split()))
+    assert found is not None, f"no step-log line named in: {text}"
+    log = Path(found.group(2))
+    log.parent.mkdir(parents=True, exist_ok=True)
+    with open(log, "a", encoding="utf-8") as handle:
+        handle.write(found.group(1) + "\n")
+    return json.loads(found.group(1))
+
+
 def _boundary(fixture) -> None:
     """A boundary declaration in the step log, naming the current segment, so the next launch opens a new one."""
     segment = _current_record(fixture).parent.name
@@ -1808,6 +1825,50 @@ def test_main_checkout_after_a_later_launch_in_a_worktree(case, launch_repositor
     assert f"UCG's hooks run from the local settings file of {os.path.realpath(fixture.repo)}, the checkout" in said, said
     assert str(worktree) not in said and os.path.realpath(worktree) not in said, said
     assert not (other / _SETTINGS).exists()
+
+
+@pytest.mark.parametrize("case", ["only-a-removed-worktree-was-armed", "the-main-checkout-moved"])
+def test_no_armed_checkout_left(case, launch_repository, tmp_path):
+    """Where no checkout the segment records name as armed still exists, `rearm.py` refuses, writes nothing and names
+    the way out that works: with only a removed linked worktree armed and no launch due, a boundary declaration's
+    line, which the operator appends outside the session, then preflight from the project root; with the main checkout
+    moved, the pin pair reads broken and it names the broken-state ruling's line. Each line, appended as given, lets
+    the next preflight launch and arm UCG's hooks in the checkout it was typed in."""
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    if case == "only-a-removed-worktree-was-armed":
+        worktree = tmp_path / "sample-linked-worktree"
+        _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
+        done = fixture.run(env=env, project_root=worktree)
+        assert done.returncode == 0, done.stderr
+        _git_helper().git(fixture.repo, "worktree", "remove", "--force", str(worktree))
+        typed_in, kind = fixture.repo, "boundary-declaration"
+        # No launch is due: preflight alone arms nothing.
+        assert "launch" not in json.loads(fixture.run(env=env).stdout)
+    else:
+        _pin(fixture, env=env)
+        typed_in = tmp_path / "sample-moved-checkout"
+        fixture.repo.rename(typed_in)
+        kind = "broken-state-ruling"
+
+    done = _rearm(fixture, env=env, cwd=typed_in, answer=_TYPED)
+
+    said = _words(done.stderr)
+    assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr)
+    assert "No checkout the segment records name as armed still exists" in said, said
+    assert "the operator appends, in a terminal outside the session" in said, said
+    assert not (typed_in / _SETTINGS).exists() or case == "the-main-checkout-moved"
+    entry = _append_the_named_line(said)
+    assert entry["entry"] == kind, entry
+
+    # In the kernel start form where a segment record still names a start path, as preflight then needs.
+    launched = fixture.run(env=env, project_root=typed_in, cwd=typed_in, kernel_form=case.startswith("only"))
+
+    assert launched.returncode == 0, launched.stderr
+    printed = json.loads(launched.stdout)["launch"]
+    assert printed["reason"] == "boundary-re-pin", printed
+    common = os.path.realpath(typed_in / ".git")
+    assert _ucg_commands(_read(typed_in / _SETTINGS), "PreToolUse", _GUARD) == [_kernel_form(printed["interpreter"]["start_path"], _GUARD, common)]
 
 
 def _project_below_the_top(fixture) -> Path:

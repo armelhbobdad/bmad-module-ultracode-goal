@@ -190,8 +190,10 @@ kernel-form class:
   segment launch, due there, writes a record, and names that call as the way
   out; where the pin library reads the pin pair as broken (the fenced copy
   of pin_pair_sound), it names instead the way out the pin library gives for
-  a broken pin (BROKEN_PIN_WAY_OUT), which that launch consumes. It never
-  falls back to 8.0.0's rules on a pinned repository.
+  a broken pin (BROKEN_PIN_WAY_OUT), which that launch consumes: the line the
+  operator appends to the step log in a terminal outside the session
+  (operator_appends), since the records rule refuses the session's write
+  there. It never falls back to 8.0.0's rules on a pinned repository.
   The three install-time scripts (merge_config.py, merge_customization.py,
   merge_help_csv.py) are no kernel scripts and still start with `uv run`.
   What "runs" means is read toward the deny (_scripts_run, whose section
@@ -408,6 +410,7 @@ import re
 import shlex
 import stat
 import subprocess
+import time
 import unicodedata
 from pathlib import Path
 from types import MappingProxyType
@@ -847,6 +850,21 @@ BROKEN_PIN_WAY_OUT = (
     "a broken-state ruling in the step log, which the next segment launch consumes, opening a new segment and "
     "writing a new pin"
 )
+
+
+def step_log_line(kind: str) -> str:
+    """A step-log entry of `kind` (`boundary-declaration`, `pin-break-ruling` or `broken-state-ruling`) as the operator
+    appends it: one JSON line whose time, now, makes it one no launch has consumed yet."""
+    return json.dumps({"schema": 1, "entry": kind, "written_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+
+
+def operator_appends(kind: str, common_dir) -> str:
+    """The words of a refusal whose way out is a step-log entry of `kind`: the operator appends it, in a terminal
+    outside the session, since the guard refuses a session's write under the state root; the line, and the file."""
+    return (
+        f"the operator appends, in a terminal outside the session, the line {step_log_line(kind)} to the step log, "
+        f"{record_path('step-log', common_dir)} (its folder made where it is absent)"
+    )
 
 
 def line_hash(line: bytes) -> str:
@@ -5413,8 +5431,8 @@ def _no_start_gate(command: str) -> None:
     command that runs a top-level kernel script, failing closed rather than keeping 8.0.0's rules: all but preflight
     in the kernel start form on the start path the guard's own hook command names, whose segment launch writes a
     record. The deny names that preflight as the way out where the pin library reads the pin pair as sound, and the
-    way out it gives for a broken pin where it does not, since a launch does not write a pin over a broken pair
-    without a broken-state ruling."""
+    way out it gives for a broken pin where it does not, the line the operator appends outside the session, since a
+    launch writes a pin over a broken pair only where the step log holds an entry no launch has consumed."""
     own = _own_start()
     if own is not None and _exact_kernel_call(command, own) and os.path.basename(_exact_words(command)[4]) == _PREFLIGHT:
         return
@@ -5428,13 +5446,15 @@ def _no_start_gate(command: str) -> None:
     if _pin_reads_broken(_pinned_common_dir()):
         way_out = (
             "the pin library reads this repository's pin pair (its two pin copies and their pin histories) as "
-            f"broken, so no launch writes a new pin over it as it stands. The way out: {BROKEN_PIN_WAY_OUT}; that "
-            f"launch is {preflight}."
+            "broken, so a launch writes a new pin over it only where the step log holds an entry no launch has "
+            "consumed: a broken-state ruling, or a pin-break ruling or a boundary declaration already there, which "
+            f"lets the launch run too. The way out: {BROKEN_PIN_WAY_OUT}: "
+            f"{operator_appends('broken-state-ruling', _pinned_common_dir())}; then run {preflight}."
         )
     else:
         way_out = (
             f"The way out: run {preflight}, whose segment launch, due while no segment record holds a completed "
-            "launch, writes a new segment record; or put back the segment record that was removed or made unreadable."
+            "launch, writes a new segment record."
         )
     _deny(
         f"UltraCode-Goal guard, rule {_KERNEL_FORM_RULE}: refusing this Bash command, because it runs the kernel script "

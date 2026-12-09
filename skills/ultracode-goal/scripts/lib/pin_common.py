@@ -142,6 +142,7 @@ import hashlib
 import json
 import os
 import stat
+import time
 from pathlib import Path
 from typing import NamedTuple
 
@@ -244,6 +245,21 @@ BROKEN_PIN_WAY_OUT = (
     "a broken-state ruling in the step log, which the next segment launch consumes, opening a new segment and "
     "writing a new pin"
 )
+
+
+def step_log_line(kind: str) -> str:
+    """A step-log entry of `kind` (`boundary-declaration`, `pin-break-ruling` or `broken-state-ruling`) as the operator
+    appends it: one JSON line whose time, now, makes it one no launch has consumed yet."""
+    return json.dumps({"schema": 1, "entry": kind, "written_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())})
+
+
+def operator_appends(kind: str, common_dir) -> str:
+    """The words of a refusal whose way out is a step-log entry of `kind`: the operator appends it, in a terminal
+    outside the session, since the guard refuses a session's write under the state root; the line, and the file."""
+    return (
+        f"the operator appends, in a terminal outside the session, the line {step_log_line(kind)} to the step log, "
+        f"{record_path('step-log', common_dir)} (its folder made where it is absent)"
+    )
 
 
 def line_hash(line: bytes) -> str:

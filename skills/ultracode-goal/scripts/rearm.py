@@ -66,7 +66,11 @@ naming the file.
 On a pin the pin library reads as broken (``opt_in_state``), the
 two pin copies differing among them, it refuses, says what differs and names
 the way out, a broken-state ruling in the step log, which the next segment
-launch consumes. On a repository with no pin witness, which no 9.0.0 launch has
+launch consumes: the line the operator appends there in a terminal outside
+the session (``operator_appends``). Where no checkout the segment records
+name as armed still exists, it names preflight's segment launch from the
+project root, after that broken-state ruling on a broken pin, and after a
+boundary declaration where no launch is due. On a repository with no pin witness, which no 9.0.0 launch has
 pinned, there is no recorded interpreter: it refuses with exit 1, writes
 nothing and names the way out.
 
@@ -273,9 +277,12 @@ def _chosen_folder(here: str, top: str, armed: list[str], common_dir) -> str | N
     return None
 
 
-def _no_armed_folder(here: str, top: str, armed: list[str]) -> str:
+def _no_armed_folder(here: str, top: str, armed: list[str], common_dir) -> str:
     """The refusal where no folder from `here` up to its checkout's top is one a re-arm works on, naming each checkout
-    the segment records name as armed that still exists, never one that is gone."""
+    the segment records name as armed that still exists, never one that is gone. Where none still exists, the way out
+    is preflight's segment launch from the project root, which arms UCG's hooks there: with the way out for a broken
+    pin before it where the pin library reads the pin pair as broken, and, where no launch is due
+    (launch_steps.launch_due), with a boundary declaration before it, which makes one due."""
     said = (
         f"it was typed in {os.path.realpath(here)}, and no folder from there up to the top of its checkout, {top}, "
         "holds a local settings file a segment launch armed, as the segment records name them, or one holding UCG's "
@@ -288,9 +295,21 @@ def _no_armed_folder(here: str, top: str, armed: list[str]) -> str:
             "segment launch armed, as the segment records name it. The way out: type rearm.py again from that folder, "
             "or from a folder below it that lies in no other checkout."
         )
+    gone = f"{said} No checkout the segment records name as armed still exists."
+    if pin_common.opt_in_state(common_dir).state == pin_common.BROKEN:
+        return (
+            f"{gone} The pin library reads this repository's pin pair as broken, so a launch writes a new pin over it "
+            f"only where the step log holds an entry no launch has consumed. The way out: {pin_common.BROKEN_PIN_WAY_OUT}: "
+            f"{pin_common.operator_appends(launch_steps.BROKEN_STATE_RULING, common_dir)}; then preflight's segment launch "
+            "from the project root, which consumes it and arms UCG's hooks there."
+        )
+    if launch_steps.launch_due(common_dir):
+        return f"{gone} The way out: preflight's segment launch from the project root, which is due and arms UCG's hooks there."
     return (
-        f"{said} No checkout the segment records name as armed still exists. The way out: preflight's segment launch "
-        "from the project root, which arms UCG's hooks there."
+        f"{gone} No segment launch is due, since the latest segment holds a completed launch and the step log no entry "
+        "a launch consumes, so preflight alone arms nothing. The way out: a boundary declaration in the step log, which "
+        f"the next segment launch consumes: {pin_common.operator_appends(launch_steps.BOUNDARY_DECLARATION, common_dir)}; "
+        "then preflight's segment launch from the project root, which consumes it and arms UCG's hooks there."
     )
 
 
@@ -321,7 +340,9 @@ def _broken_pin(common_dir) -> str:
         )
     return (
         f"the pin library reads this repository's pin as broken, since {what}. A re-arm would write both pin copies "
-        f"from pin copy 1 alone and hide that, so it re-arms nothing and writes nothing. The way out: {pin_common.BROKEN_PIN_WAY_OUT}."
+        f"from pin copy 1 alone and hide that, so it re-arms nothing and writes nothing. The way out: {pin_common.BROKEN_PIN_WAY_OUT}: "
+        f"{pin_common.operator_appends(launch_steps.BROKEN_STATE_RULING, common_dir)}; then preflight's segment launch from the "
+        "project root, which consumes it and arms UCG's hooks there."
     )
 
 
@@ -564,7 +585,7 @@ def rearm(here: str) -> int:
     armed = _armed_checkouts(common_dir)
     folder = _chosen_folder(here, top, armed, common_dir)
     if folder is None:
-        return _refuse(_no_armed_folder(here, top, armed))
+        return _refuse(_no_armed_folder(here, top, armed, common_dir))
     settings_file = os.path.join(folder, pin_common.LOCAL_SETTINGS)
     settings = launch_steps.read_settings(folder)
     not_a_string = _not_a_string(settings, settings_file)
