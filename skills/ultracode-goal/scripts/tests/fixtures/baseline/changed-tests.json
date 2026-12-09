@@ -756,6 +756,14 @@
       },
       "outside": "ce78b153caf5500c14d1c4e663cce5451473ff4744f10a2706f5228053fbeec6",
       "words": "the Stop hook's reviewed imports gain bisect, which its fenced copy of the log reader needs to read the segment record as the kernel scripts read it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "59feaef4bd185f797da51a969260c91639445fd1258f9fcd76c088bde6cc905f",
+      "words": "the reviewed sentence on a kernel script that refuses the first-launch form on a pinned repository, in the ucg-resolve and ucg-status skills, now names the re-arm script of the skill copy rearm.py chooses, the one UCG's hook commands name, else the one the last arming recorded, so its entries hold their new hashes"
     }
   ]
 }

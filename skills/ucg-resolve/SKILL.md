@@ -76,12 +76,15 @@ scripts hold the stop.
   the first-launch form, `uv run {ucg-root}/scripts/<name>.py`. Where a script refuses the
   first-launch form because a launch pinned the repository, take the start path from the
   command its refusal prints and use the kernel start form; UCG's hooks are then not
-  armed, and the `rearm.py` of the copy the pinned hook commands name, typed by the
-  operator in a terminal outside the session, puts them back:
+  armed, and `rearm.py`, typed by the operator in a terminal outside the session, puts
+  them back from the copy it chooses: the copy UCG's hook commands name, where any left
+  names one, else the copy the last arming recorded, which is the copy the launch ran
+  from unless a later re-arm ran from another. After a launch that is
   `uv run --no-config {project-root}/.claude/skills/ultracode-goal/scripts/rearm.py` in
-  an installed project, whose launch arms the hooks from that copy (the `_bmad/ucg/`
-  copy's `rearm.py` refuses and names that command), or
-  `uv run --no-config {ucg-root}/scripts/rearm.py` in a source checkout.
+  an installed project, whose launch arms the hooks from that copy, or
+  `uv run --no-config {ucg-root}/scripts/rearm.py` in a source checkout. Typed from
+  another copy, `rearm.py` refuses and names the command of the copy it chose: type that
+  one.
 
 ## On Activation
 
@@ -157,12 +160,16 @@ at four fields and cannot carry one, so its id is derived rather than read:
 For a sidecar the three arguments are its own `kind`, `source` and `decision_needed`
 fields, each passed verbatim: `<artifact path>` is the sidecar's `source` field, its
 `:line` suffix and all (the id layer strips it), never the path of the sidecar file
-itself. The resume also reads a close keyed by the sidecar file's own path as closed,
+itself. Pass `<decision_needed>` as one shell word, with each run of whitespace in it,
+line breaks included, written as one space: the guard refuses a kernel call that holds
+a line break, even inside quotes, and the id layer folds each such run to one space
+before it digests, so the id is the same. The resume also reads a close keyed by the sidecar file's own path as closed,
 since earlier passes keyed some that way, but never key an answer by an id minted from
 that path: section 2 mints those ids only to recognize an entry already recorded.
 
 It prints the id and touches nothing. **A ledger `decision:` row is keyed by the same
-call** (kind `decision`, the ledger path, and the row's reason) because the row's own
+call** (kind `decision`, the ledger path, and the row's reason, its whitespace written
+as for `<decision_needed>`) because the row's own
 `id` column is unique only within its Epic heading, so `d1` under one Epic and `d1` under
 another would key to a single entry in a project-wide `.decisions.json` and one answer
 would silently suppress a decision the operator was never shown.
@@ -212,7 +219,7 @@ more for each spelling of the sidecar file's own path the resume reads a close b
 `{project-root}`, its absolute path, that absolute path with its folder's symlinks
 resolved, and the resolved path relative to `{project-root}`, each written with forward
 slashes and, on Windows, with backslashes too. Ask the id layer for each of those with the
-sidecar's own `kind` and `decision_needed`. Mint them only to recognize an entry already
+sidecar's own `kind` and `decision_needed`, its whitespace written as section 1 says. Mint them only to recognize an entry already
 recorded, never to key an answer: an entry keyed by any of them belongs to that sidecar's
 item.
 

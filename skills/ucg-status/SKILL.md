@@ -74,12 +74,15 @@ scripts hold the stop.
   the first-launch form, `uv run {ucg-root}/scripts/<name>.py`. Where a script refuses the
   first-launch form because a launch pinned the repository, take the start path from the
   command its refusal prints and use the kernel start form; UCG's hooks are then not
-  armed, and the `rearm.py` of the copy the pinned hook commands name, typed by the
-  operator in a terminal outside the session, puts them back:
+  armed, and `rearm.py`, typed by the operator in a terminal outside the session, puts
+  them back from the copy it chooses: the copy UCG's hook commands name, where any left
+  names one, else the copy the last arming recorded, which is the copy the launch ran
+  from unless a later re-arm ran from another. After a launch that is
   `uv run --no-config {project-root}/.claude/skills/ultracode-goal/scripts/rearm.py` in
-  an installed project, whose launch arms the hooks from that copy (the `_bmad/ucg/`
-  copy's `rearm.py` refuses and names that command), or
-  `uv run --no-config {ucg-root}/scripts/rearm.py` in a source checkout.
+  an installed project, whose launch arms the hooks from that copy, or
+  `uv run --no-config {ucg-root}/scripts/rearm.py` in a source checkout. Typed from
+  another copy, `rearm.py` refuses and names the command of the copy it chose: type that
+  one.
 
 ## On Activation
 

@@ -20,24 +20,31 @@ input it takes, never stdin.
   command the launch armed, on a Bash call from the top of the pinned
   checkout: each is let through. A call that reads stdin (a `-` argument or
   `--stdin`) is fed the way a session would feed it, through a heredoc, and so
-  is refused. Its seeded cases put back one stdin-fed call each (the health
-  check's fingerprint call through a redirection, `ucg-formalize`'s scan
-  through `-`), and the check reports it.
+  is refused. `{ucg-root}` is taken, for each helper skill, by applying its
+  Conventions as written (`_conventions_root`). `<decision_needed>` takes a
+  text across lines, written as `ucg-resolve` says to pass it: each run of
+  whitespace as one space where it says so, else verbatim. Its seeded cases
+  put back one stdin-fed call each (the health check's fingerprint call
+  through a redirection, `ucg-formalize`'s scan through `-`), and the decision
+  passed verbatim, and the check reports it.
 - The same, in an installed project's layout: both copies of the skill, under
   `.claude/skills/` and `_bmad/ucg/`, the launch run from the first, which
-  arms the hooks. `{skill-root}` is that copy, and `{ucg-root}` is the folder
-  whose `scripts/hooks/guard_pretooluse.py` the armed guard command names, as
-  each helper skill's Conventions read it: every call is let through. Its
-  seeded case takes `{ucg-root}` as the `_bmad/ucg/` copy, the helper skills'
-  order where no hook is armed, and the check reports every helper call.
-  Each helper skill states that rule and names the `.claude/skills/` copy's
-  `rearm.py` as the way back in an installed project.
+  arms the hooks. `{skill-root}` is that copy, and `{ucg-root}` is again what
+  each helper skill's Conventions give in that layout: every call is let
+  through. Its seeded case rewrites the Conventions to send an installed
+  project to the `_bmad/ucg/` copy first, and the check reports every helper
+  call. Each helper skill names the copy `rearm.py` chooses as the way back,
+  and says that typed from another copy it refuses and names the right one.
+- `test_one_space_for_each_whitespace_run_keeps_the_minted_id`: the id layer
+  mints the same id from a decision across lines and from the same text with
+  each run of whitespace written as one space.
 - `test_stdin_free_call_lines`: the calls the health check, `ucg-formalize`,
   preflight's id layer and the headless blocked emits prescribe name a file
   written first, as written here, and no call of those files, as written with
   its placeholders, reads stdin through a `-` or `--stdin` argument or a
-  redirection. Its seeded cases add one call of each shape to a file and see
-  the check report it.
+  redirection: any word starting with `<`, glued to its target or not, a
+  here-string and a heredoc among them. Its seeded cases add one call of each
+  shape to a file and see the check report it.
 
 The launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`, with `--workflow-values` holding the implementation-artifacts
@@ -55,6 +62,7 @@ import re
 import shlex
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -73,6 +81,10 @@ _FENCE_MARK = re.compile(r"^\s*(`{3,}|~{3,})")
 # The invented values the placeholders take, by the text inside their brackets.
 _RUN_ID = "epic-61-20260101T000000Z"
 _STORY = "61-1-sample-story"
+# A decision a sidecar or a ledger row may hold, across lines, and the words that tell the session to write each
+# run of whitespace in it as one space.
+_DECISION = "Pick one of:\n- keep the sample check's scope\n-   move it to the next story\n"
+_ONE_SPACE = "with each run of whitespace in it, line breaks included, written as one space"
 
 
 def _texts() -> dict[str, str]:
@@ -157,6 +169,8 @@ def _filled(call: str, values: dict[str, str]) -> str:
         inner = match.group(1)
         if inner == "start path":
             return values["start"]
+        if inner == "decision_needed":
+            return values["decision_needed"]
         if "|" in inner:
             return inner.split("|")[0]
         return named.get(inner, "sample-" + _slug(inner))
@@ -196,6 +210,17 @@ def _reads_stdin(call: str) -> bool:
     return ("-" in words or "--stdin" in words) and not any(word.startswith("<") for word in words)
 
 
+def _feeds_stdin(call: str) -> bool:
+    """Whether the call, as written, feeds stdin through a redirection: a word starting with `<`, standing apart or
+    glued to its target, quoted or not, a here-string and a heredoc among them. Each placeholder is read as one word."""
+    text = _PLACEHOLDER.sub("placeholder", call).replace("\\\n", " ")
+    try:
+        words = shlex.split(text)
+    except ValueError:
+        words = text.split()
+    return "<<<" in text or any(word.startswith("<") for word in words)
+
+
 def _guard_command(repo: Path) -> str:
     """The PreToolUse command the launch armed that starts the guard."""
     settings = json.loads((repo / _SETTINGS).read_text(encoding="utf-8"))
@@ -210,6 +235,41 @@ def _armed_root(guard: str) -> str:
     tail = "/scripts/hooks/" + _GUARD
     [named] = [word for word in shlex.split(guard) if word.endswith(tail)]
     return named[: -len(tail)]
+
+
+# The clause of a helper skill's Conventions that gives `{ucg-root}` as the folder the guard hook command names, and
+# one that gives a folder under `{project-root}` for one layout.
+_ARMED_CLAUSE = "`{ucg-root}` is the folder whose `scripts/hooks/guard_pretooluse.py` that command names"
+_FOLDER_CLAUSE = re.compile(r"`\{project-root\}/([^`]+)` in (an installed project|a source checkout)")
+_LAYOUT_WORDS = {"installed": "in an installed project", "source-checkout": "in a source checkout"}
+
+
+def _conventions_root(text: str, guard: str, layout: str, project: Path) -> str:
+    """`{ucg-root}` as a helper skill's Conventions give it, applied as written: the clauses of the first bullet that
+    names `{ucg-root}`, in their order, the first that holds in this layout giving the folder. The clause naming the
+    folder whose `scripts/hooks/guard_pretooluse.py` the guard command names holds where the guard command is in the
+    kernel start form, when its sentence names that form, and in the layouts its sentence names, when it names any; a
+    folder under `{project-root}` holds in the layout named beside it and, where its sentence takes the first that
+    exists, only if it exists."""
+    section = text.split("\n## Conventions\n", 1)[1].split("\n## ", 1)[0]
+    rule = " ".join(next(item for item in re.split(r"\n(?=- )", section) if "`{ucg-root}`" in item).split())
+    kernel_form = shlex.split(guard)[1:4] == ["-I", "-S", "-B"]
+    for sentence in re.split(r"(?<=\.) (?=[A-Z`])", rule):
+        folders = list(_FOLDER_CLAUSE.finditer(sentence))
+        bare = _FOLDER_CLAUSE.sub("", sentence)
+        clauses = [(match.start(), match) for match in folders]
+        if _ARMED_CLAUSE in sentence:
+            clauses.append((sentence.index(_ARMED_CLAUSE), None))
+        for _at, match in sorted(clauses, key=lambda clause: clause[0]):
+            if match is None:
+                named = [place for place, words in _LAYOUT_WORDS.items() if words in bare]
+                if ("kernel start form" not in sentence or kernel_form) and (not named or layout in named):
+                    return _armed_root(guard)
+                continue
+            folder = project / match.group(1)
+            if _LAYOUT_WORDS[layout] == "in " + match.group(2) and ("that exists" not in sentence or folder.exists()):
+                return str(folder)
+    raise AssertionError(f"the Conventions give `{{ucg-root}}` no folder in the {layout} layout: {rule}")
 
 
 # The two copies of the skill an install lays out, each a skill root below the checkout.
@@ -227,38 +287,36 @@ def _installed_copies(repo: Path) -> tuple[Path, Path]:
 def _guard_problems(fixture, texts: dict[str, str], layout: str = "source-checkout") -> list[str]:
     """Each kernel call of `texts` the armed guard does not let through, filled and started on the fixture. In the
     `installed` layout both copies of the skill stand in the checkout and the launch runs from the `.claude/skills/`
-    one; `{ucg-root}` is read from the armed guard command, or, for `installed-bmad-copy`, taken as the `_bmad/ucg/`
-    copy."""
+    one. `{ucg-root}` is what each text's Conventions give in that layout, and `<decision_needed>` a text across
+    lines, each run of whitespace written as one space where the text says so."""
     repo = fixture.repo
     impl = repo / "_bmad-output" / "implementation-artifacts"
     values = {"implementation_artifacts": str(impl), "test_artifacts": str(repo / "_bmad-output" / "test-artifacts")}
     run = {"args": ("--workflow-values", json.dumps(values))}
-    skill_root = ucg_root = str(_SKILL_ROOT)
+    skill_root = str(_SKILL_ROOT)
     if layout != "source-checkout":
-        armed, other = _installed_copies(repo)
+        armed, _other = _installed_copies(repo)
         run.update(script=armed / "scripts" / "preflight_check.py", env=dict(fixture.env, PYTHONDONTWRITEBYTECODE="1"))
         skill_root = str(armed)
     done = fixture.run(**run)
     assert done.returncode == 0, done.stderr
     start = json.loads(done.stdout)["launch"]["interpreter"]["start_path"]
     guard = _guard_command(repo)
-    if layout == "installed":
-        ucg_root = _armed_root(guard)
-        assert os.path.realpath(ucg_root) == os.path.realpath(skill_root), (ucg_root, skill_root)
-    elif layout == "installed-bmad-copy":
-        ucg_root = str(other)
-    filling = {
-        "skill_root": skill_root,
-        "ucg_root": ucg_root,
-        "start": shlex.quote(start),
-        "project": str(repo),
-        "impl": str(impl),
-        "run_folder": str(repo / "_bmad-output" / "ultracode-goal" / _RUN_ID),
-    }
     problems = []
     count = 0
     for name, text in texts.items():
-        for call in _calls(text):
+        calls = _calls(text)
+        flat = " ".join(text.split())
+        filling = {
+            "skill_root": skill_root,
+            "ucg_root": _conventions_root(text, guard, layout, repo) if "{ucg-root}" in "".join(calls) else skill_root,
+            "start": shlex.quote(start),
+            "project": str(repo),
+            "impl": str(impl),
+            "run_folder": str(repo / "_bmad-output" / "ultracode-goal" / _RUN_ID),
+            "decision_needed": shlex.quote(" ".join(_DECISION.split()) if _ONE_SPACE in flat else _DECISION),
+        }
+        for call in calls:
             count += 1
             command = _filled(call, filling)
             if _reads_stdin(command):
@@ -294,12 +352,26 @@ _SEEDS = {
         "--scan - --impl-artifacts",
         "red_ids.py",
     ),
+    "seeded-the-decision-passed-across-lines": (
+        "skills/ucg-resolve/SKILL.md",
+        "Pass `<decision_needed>` as one shell word, with each run of whitespace in it,\nline breaks included, written as one space:",
+        "Pass `<decision_needed>` as one shell word:",
+        "red_ids.py",
+    ),
 }
 
 
-# The words each helper skill's Conventions take `{ucg-root}` by, and name the way back in an installed project by.
-_ROOT_RULE = "`{ucg-root}` is the folder whose `scripts/hooks/guard_pretooluse.py` that command names"
-_WAY_BACK = "`uv run --no-config {project-root}/.claude/skills/ultracode-goal/scripts/rearm.py` in an installed project"
+# The words each helper skill names the way back by: the copy `rearm.py` chooses, and its refusal from another.
+_WAY_BACK = (
+    "puts them back from the copy it chooses: the copy UCG's hook commands name, where any left names one, else the "
+    "copy the last arming recorded",
+    "Typed from another copy, `rearm.py` refuses and names the command of the copy it chose",
+)
+# The seeded Conventions: an installed project sent to the `_bmad/ucg/` copy before the clause on the armed guard.
+_BMAD_FIRST = (
+    "`{ucg-root}` names that module directory.",
+    "`{ucg-root}` names that module directory: `{project-root}/_bmad/ucg/ultracode-goal` in an installed project.",
+)
 
 
 @pytest.mark.parametrize(
@@ -307,20 +379,23 @@ _WAY_BACK = "`uv run --no-config {project-root}/.claude/skills/ultracode-goal/sc
     [
         "stage-prose-and-helper-skills",
         "stage-prose-and-helper-skills-in-an-installed-project",
-        "seeded-helper-skills-on-the-bmad-copy-in-an-installed-project",
+        "seeded-helper-conventions-that-send-an-installed-project-to-the-bmad-copy",
         *_SEEDS,
     ],
 )
 def test_prose_kernel_calls_pass_the_armed_guard(case, launch_repository, tmp_path):
     texts = _texts()
-    if case.endswith("in-an-installed-project"):
+    if case.endswith("in-an-installed-project") or case.endswith("to-the-bmad-copy"):
         helpers = {name: text for name, text in texts.items() if name.split("/")[1] in _HELPER_SKILLS}
         assert len(helpers) == len(_HELPER_SKILLS)
         for name, text in helpers.items():
             words = " ".join(text.split())
-            assert _ROOT_RULE in words and _WAY_BACK in words, name
+            assert all(part in words for part in _WAY_BACK), name
         if case.startswith("seeded-"):
-            problems = _guard_problems(launch_repository, helpers, "installed-bmad-copy")
+            old, new = _BMAD_FIRST
+            assert all(text.count(old) == 1 for text in helpers.values()), old
+            seeded = {name: text.replace(old, new) for name, text in helpers.items()}
+            problems = _guard_problems(launch_repository, seeded, "installed")
             refused = {name for name in helpers if any(problem.startswith(f"{name}:") and "G-kernel-form-02" in problem for problem in problems)}
             assert refused == set(helpers), problems
             return
@@ -335,6 +410,33 @@ def test_prose_kernel_calls_pass_the_armed_guard(case, launch_repository, tmp_pa
         assert any(script in problem and "G-kernel-form-02" in problem for problem in problems), problems
         return
     assert _guard_problems(launch_repository, texts) == []
+
+
+@pytest.mark.parametrize(
+    "decision",
+    [
+        pytest.param(_DECISION, id="line-breaks"),
+        pytest.param("Pick one of:\r\n- keep it\r\n- move it", id="carriage-returns"),
+        pytest.param("  Pick one of:\t keep it  or move it  ", id="tabs-and-runs-of-spaces"),
+    ],
+)
+def test_one_space_for_each_whitespace_run_keeps_the_minted_id(decision, tmp_path):
+    home = tmp_path / "home"
+    home.mkdir()
+    env = dict(os.environ, HOME=str(home), CLAUDE_CONFIG_DIR=str(home / ".claude"), ULTRACODE_STATE_ROOT=str(home / "state"))
+    minted = []
+    for text in (decision, " ".join(decision.split())):
+        done = subprocess.run(
+            [sys.executable, "-I", "-S", "-B", str(_SCRIPTS / "red_ids.py"), "--mint-one", "escalation", "docs/sample.md:7", text],
+            cwd=tmp_path,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=_TIMEOUT,
+        )
+        assert done.returncode == 0, done.stderr
+        minted.append(done.stdout.strip())
+    assert minted[0] == minted[1] and minted[0].startswith("escalation:docs/sample.md:"), minted
 
 
 # The call lines each file prescribes, as written.
@@ -367,7 +469,7 @@ _CALL_LINES = {
 
 def _stdin_calls(text: str) -> list[str]:
     """The kernel calls of `text`, as written, that read stdin: a `-` or `--stdin` argument, or a redirection."""
-    return [call for call in _calls(text) if _reads_stdin(call) or re.search(r"\s<\s", call)]
+    return [call for call in _calls(text) if _reads_stdin(call) or _feeds_stdin(call)]
 
 
 # Each seeded case: the file it adds a call to, and that call, as the prose would write it.
@@ -387,6 +489,26 @@ _STDIN_SEEDS = {
     "seeded-a-scan-fed-by-a-redirection": (
         "skills/ultracode-goal/references/preflight.md",
         '<start path> -I -S -B {skill-root}/scripts/red_ids.py --scan - < "<run folder>/scan.json"',
+    ),
+    "seeded-a-scan-fed-by-a-glued-redirection": (
+        "skills/ultracode-goal/references/preflight.md",
+        "<start path> -I -S -B {skill-root}/scripts/red_ids.py --scan - <scan.json",
+    ),
+    "seeded-a-scan-fed-by-a-glued-quoted-target": (
+        "skills/ultracode-goal/references/preflight.md",
+        '<start path> -I -S -B {skill-root}/scripts/red_ids.py --scan - <"<run folder>/scan.json"',
+    ),
+    "seeded-a-scan-fed-by-a-here-string": (
+        "skills/ucg-formalize/SKILL.md",
+        "<start path> -I -S -B {ucg-root}/scripts/red_ids.py --scan - <<< '{}'",
+    ),
+    "seeded-a-scan-fed-by-a-glued-here-string": (
+        "skills/ucg-formalize/SKILL.md",
+        "<start path> -I -S -B {ucg-root}/scripts/red_ids.py --scan - <<<'{}'",
+    ),
+    "seeded-a-blocker-list-fed-by-a-heredoc": (
+        "skills/ultracode-goal/references/finalize.md",
+        "<start path> -I -S -B {skill-root}/scripts/headless_envelope.py blocked --decision-log <path> --blockers - <<'JSON'",
     ),
 }
 
