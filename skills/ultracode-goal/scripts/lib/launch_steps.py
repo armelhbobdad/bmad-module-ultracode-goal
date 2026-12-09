@@ -102,7 +102,9 @@ record holds, is the operator's own and stays; it appends the rule of the
 kernel start form (``allow_rule``), in the form the allow-rule probe recorded
 as matching: ``Bash(<start path> -I -S -B:*)``, the start path as
 ``shlex.quote`` writes it, bare where that function leaves it bare and else in
-single quotes; the ``uv run`` rule the first launch is started under stays
+single quotes, with an empty quote pair between a character past ASCII and an
+ASCII digit right after it (``start_check.quoted``), as a kernel call writes
+it; the ``uv run`` rule the first launch is started under stays
 beside it. Every other key stays as it was. It writes the file whole, through
 a new file in its folder renamed onto it, with the mode of the file it
 replaces (a new file is readable by its owner alone). A file that is no JSON
@@ -175,7 +177,7 @@ from pathlib import Path
 from lib import pin_common, record_io
 from lib.ids import SEGMENT_ID
 from lib.git_call import can_start, git_call
-from lib.start_check import FIRST_UNTESTED, INSTALL, KERNEL_FLAGS, LOWEST, RANGE
+from lib.start_check import FIRST_UNTESTED, INSTALL, KERNEL_FLAGS, LOWEST, RANGE, quoted
 from lib.ucg_records import STATE_ROOT_VARIABLE, record_path, state_root
 
 # The search, its preferences in the order they run, and what a candidate reports when it runs.
@@ -478,8 +480,9 @@ def hook_command(start_path: str, hook: str, common_dir, skill_root: str = SKILL
 
 
 def allow_rule(start_path: str) -> str:
-    """The allow rule for every call in the kernel start form on the start path `start_path`."""
-    return f"Bash({shlex.quote(start_path)}{_RULE_END}"
+    """The allow rule for every call in the kernel start form on the start path `start_path`, written as a kernel call
+    writes it (`quoted`)."""
+    return f"Bash({quoted(start_path)}{_RULE_END}"
 
 
 def allowed_start_paths(settings: dict) -> list[str]:

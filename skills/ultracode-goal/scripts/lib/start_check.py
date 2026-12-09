@@ -30,7 +30,7 @@ for an authority script and 0 for a reporter::
   real path of the start path the current segment's record holds in its
   latest entry that has one (``recorded_start_path``). Otherwise it prints on
   stderr each comparison that failed and the accepted command, the recorded
-  start path and the script's path each as ``shlex.quote`` writes it, then
+  start path and the script's path each as ``quoted`` writes it, then
   ``-I -S -B``, and exits with ``status``. Where the working folder lies in no
   repository, or in one with no pin witness, and where no record of the
   repository holds a start path (so there is nothing to compare with, and the
@@ -43,7 +43,15 @@ for an authority script and 0 for a reporter::
   the operator to start the kernel script ``name`` beside ``script``: the
   accepted command where the working folder's repository has a pinned start
   path, else ``uv run`` and the script's path, the form of a first launch,
-  each path as ``shlex.quote`` writes it.
+  each path as ``quoted`` writes it.
+- ``quoted(word)``: ``word`` as ``shlex.quote`` writes it, with an empty
+  quote pair (``''``) between each character past ASCII and an ASCII digit
+  right after it: the guard refuses a kernel call holding such a pair
+  written together (bash in a GB18030 locale may read the two as the start
+  of one character), and bash reads the spelled word as the same text in
+  every locale (``项目2`` is written ``'项目''2'``). Every command a kernel
+  script prints for a session to run, and the start path preflight prints,
+  is written so.
 
 The check catches a wrong start made by mistake (plain ``uv run``, another
 interpreter, a version file); it proves nothing about the interpreter, which
@@ -128,12 +136,22 @@ def comparisons(start: str) -> list[str]:
     return failed
 
 
-def accepted_command(start: str, script: str) -> str:
-    """The kernel start form of `script` on the recorded start path `start`, as typed in a shell."""
-    import os
+def quoted(word: str) -> str:
+    """`word` as `shlex.quote` writes it, an empty quote pair between each character past ASCII and an ASCII digit
+    right after it. `shlex.quote` puts any word holding a character past ASCII in single quotes, so the pair closes
+    and opens them there."""
+    import re
     import shlex
 
-    return " ".join([shlex.quote(start), *KERNEL_FLAGS, shlex.quote(os.path.abspath(script))])
+    return re.sub("([^\\x00-\\x7f])(?=[0-9])", "\\1''", shlex.quote(word))
+
+
+def accepted_command(start: str, script: str) -> str:
+    """The kernel start form of `script` on the recorded start path `start`, as typed in a shell, each path as
+    `quoted` writes it."""
+    import os
+
+    return " ".join([quoted(start), *KERNEL_FLAGS, quoted(os.path.abspath(script))])
 
 
 def pinned_start_path(where=None) -> str | None:
@@ -154,14 +172,13 @@ def pinned_start_path(where=None) -> str | None:
 def printed_command(script: str, name: str) -> str:
     """The command that starts the kernel script `name`, in the folder of the script `script`, as a kernel script
     prints it for the operator: its kernel start form on the pinned start path of the working folder's repository,
-    else `uv run` and its path, the form of a first launch. Each path as `shlex.quote` writes it."""
+    else `uv run` and its path, the form of a first launch. Each path as `quoted` writes it."""
     import os
-    import shlex
 
     path = os.path.join(os.path.dirname(os.path.abspath(script)), name)
     start = pinned_start_path()
     if start is None:
-        return f"uv run {shlex.quote(path)}"
+        return f"uv run {quoted(path)}"
     return accepted_command(start, path)
 
 

@@ -152,7 +152,7 @@ current segment is the latest segment folder that holds a readable record
 with no record, or with one that cannot be read, is skipped. Its
 reason names each comparison that failed and the way out,
 `uv run --no-config <skill-root>/scripts/rearm.py` typed in a terminal, the
-skill root as `shlex.quote` writes it. Started in 8.0.0's command form, with
+skill root as `shlex.quote` writes it, spelled as below (_quoted). Started in 8.0.0's command form, with
 no argument, and where no segment record holds a start path, it runs no
 self-check. On native Windows it lets the call through before all of this.
 On a Python below the tested range, `>=3.11,<3.16` as its fenced copy of
@@ -178,9 +178,15 @@ kernel-form class:
     taken out where bash takes it out, only bash's blanks are trimmed around
     it, and a line break or carriage return left, a `#` that starts a word
     outside quotes, or a `$` or backquote outside single quotes refuses it,
-    so every word is literal text bash runs with as the guard read it; the deny prints the
-    accepted command, the start path and the script's path as `shlex.quote`
-    writes them. A script given by a relative path, by its bare name or after
+    so every word is literal text bash runs with as the guard read it. An
+    ASCII digit right after a character past ASCII, inside quotes or out,
+    refuses it too (_digit_after_wide); the word passes spelled with an empty
+    quote pair between the two (`项目''2`, _spelled), which bash reads as the
+    same text in every locale, and the deny names each word that holds such a
+    pair, the character, the digit and the spelled word (_digit_pairs_text).
+    The deny prints the accepted command, the start path and the script's
+    path as `shlex.quote` writes them, each such pair spelled so (_quoted), as
+    every command the guard prints for a session or the operator is. A script given by a relative path, by its bare name or after
     a `cd`, and one in the `_bmad/ucg/ultracode-goal/scripts/` copy, are
     found by their file names, so they are refused too;
   - a Bash command that runs a script under scripts/hooks/, in any form
@@ -402,14 +408,21 @@ INSTALL = f"uv python install {INSIDE}"
 # every call with Python's own error.
 if tuple(sys.version_info[:2]) < LOWEST:
     import os
+    import re
     import shlex
 
+    # The skill root as `shlex.quote` writes it, an empty quote pair between a character past ASCII and an ASCII
+    # digit right after it, as _spelled below writes every command the guard prints.
     BELOW_RANGE = (
         "UltraCode-Goal guard: refusing this tool call, because the guard runs on Python "
         + "%d.%d.%d" % tuple(sys.version_info[:3])
         + f", outside the tested range {RANGE}, below it, where it cannot check a call. Arm UCG's hooks on a "
         + "Python inside the range: on a repository a segment launch armed, `uv run --no-config "
-        + shlex.quote(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
+        + re.sub(
+            "([^\\x00-\\x7f])(?=[0-9])",
+            "\\1''",
+            shlex.quote(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))),
+        )
         + "/scripts/rearm.py`, typed in a terminal outside the session, arms them again on one; where none is "
         + f"installed, `{INSTALL}`, typed in a terminal, installs Python {INSIDE}."
     )
@@ -1174,7 +1187,7 @@ _REARM = "rearm.py"
 def _rearm_command() -> str:
     """The command the operator types in a terminal outside the session to arm UCG's hooks again: `rearm.py` of
     this skill, under `uv run --no-config`, never in the kernel start form."""
-    return f"uv run --no-config {shlex.quote(os.path.dirname(_scripts_dir()))}/scripts/{_REARM}"
+    return f"uv run --no-config {_quoted(os.path.dirname(_scripts_dir()))}/scripts/{_REARM}"
 
 
 # --- The armed scalar, and the git the guard's git calls start ------------------
@@ -5332,15 +5345,16 @@ def _latch_rule_text() -> str:
 def _store_rule_text() -> str:
     """The one rule a store deny states: what may reach the store. On a
     repository where the kernel start form is in force, that form, with the
-    start path and the two scripts' paths as `shlex.quote` writes them."""
+    start path and the two scripts' paths as `shlex.quote` writes them, each ASCII digit right after a character
+    past ASCII spelled (_quoted)."""
     start = _kernel_start()
     if start is not None:
         return (
             "While a run latch is present, only this skill's recall scripts "
             "reach the store, in the kernel start form: "
-            f"{shlex.quote(start)} -I -S -B followed directly by "
-            f"{shlex.quote(os.path.join(_scripts_dir(), _RECALL_SCRIPTS[0]))} or "
-            f"{shlex.quote(os.path.join(_scripts_dir(), _RECALL_SCRIPTS[1]))}, "
+            f"{_quoted(start)} -I -S -B followed directly by "
+            f"{_quoted(os.path.join(_scripts_dir(), _RECALL_SCRIPTS[0]))} or "
+            f"{_quoted(os.path.join(_scripts_dir(), _RECALL_SCRIPTS[1]))}, "
             "as a shell segment of its own, with no redirection, command "
             "substitution or wrapper, in a command that changes nothing about "
             "the environment or about what a command name resolves to."
@@ -5746,6 +5760,79 @@ def _digit_after_wide(text: str) -> bool:
     return _DIGIT_AFTER_WIDE.search(text) is not None
 
 
+def _spelled(text: str) -> str:
+    """`text`, shell words as written, with an empty quote pair between each character past ASCII and an ASCII digit
+    right after it, in the quoting that stands there: `''` outside quotes and inside single quotes, `""` inside double
+    quotes. A quote is no byte bash in any of the double-byte locales takes into a character (_backslash_after_wide),
+    so bash reads the words alike in each of them and in a UTF-8 one, and the exact form, which refuses a digit right
+    after such a character (_digit_after_wide), admits them: `项目2` is written `项目''2`, `'项目2'` is written
+    `'项目''2'`. Every command the guard prints for a session to run, and every word its deny names, is written so."""
+    out: list[str] = []
+    quote = ""
+    index, size = 0, len(text)
+    while index < size:
+        char = text[index]
+        step = 2 if char == "\\" and quote != "'" else 1
+        piece = text[index : index + step]
+        if char in "'\"" and quote in ("", char):
+            quote = "" if quote else char
+        out.append(piece)
+        index += step
+        if index < size and piece[-1] > "\x7f" and text[index] in "0123456789":
+            out.append('""' if quote == '"' else "''")
+    return "".join(out)
+
+
+def _quoted(word: str) -> str:
+    """`word` as `shlex.quote` writes it, each ASCII digit right after a character past ASCII spelled (_spelled)."""
+    return _spelled(shlex.quote(word))
+
+
+def _shell_words(text: str) -> list[str]:
+    """The words of `text` as written, quotes and escapes kept, split at each blank or line break outside quotes."""
+    words: list[str] = []
+    current: list[str] = []
+    quote = ""
+    index, size = 0, len(text)
+    while index < size:
+        char = text[index]
+        if char in " \t\n" and not quote:
+            if current:
+                words.append("".join(current))
+                current = []
+            index += 1
+            continue
+        step = 2 if char == "\\" and quote != "'" else 1
+        if char in "'\"" and quote in ("", char):
+            quote = "" if quote else char
+        current.append(text[index : index + step])
+        index += step
+    if current:
+        words.append("".join(current))
+    return words
+
+
+def _digit_pairs_text(command: str) -> str:
+    """Where `command` holds an ASCII digit right after a character past ASCII, the sentence a kernel-form deny adds:
+    each word that holds one, as written, the character and the digit, and the word spelled as the guard admits it
+    (_spelled); empty where it holds none."""
+    named = []
+    for word in dict.fromkeys(_shell_words(command)):
+        pairs = list(dict.fromkeys(match.group() for match in _DIGIT_AFTER_WIDE.finditer(word)))
+        if not pairs:
+            continue
+        where = ", and ".join(f"the digit {pair[1]} right after the character {pair[0]}" for pair in pairs)
+        named.append(f"`{word}` ({where}), written `{_spelled(word)}`")
+    if not named:
+        return ""
+    return (
+        "The command holds an ASCII digit right after a character past ASCII, which bash in a GB18030 locale may read "
+        "as the start of one character that takes in the byte after the digit, so the guard refuses it wherever it "
+        "stands, inside quotes or out: write each such word with an empty quote pair between the character and the "
+        "digit, which bash reads as the same text in every locale: " + "; ".join(named) + ". "
+    )
+
+
 def _joined_lines(text: str) -> str:
     """`text` with each backslash-newline pair taken out where bash takes it out before it splits words: outside
     quotes and inside double quotes, never inside single quotes. Quotes are read as plain quoting; from a `$`, a
@@ -5815,8 +5902,9 @@ def _exact_kernel_call(command: str, start: str) -> bool:
 
 
 def _accepted_command(start: str, name: str) -> str:
-    """The kernel start form of the script `name`, each path as `shlex.quote` writes it."""
-    return " ".join([shlex.quote(start), *_KERNEL_START_FLAGS, shlex.quote(os.path.join(_scripts_dir(), name))])
+    """The kernel start form of the script `name`, each path as `shlex.quote` writes it, each ASCII digit right after
+    a character past ASCII spelled (_quoted), so the exact form admits it."""
+    return " ".join([_quoted(start), *_KERNEL_START_FLAGS, _quoted(os.path.join(_scripts_dir(), name))])
 
 
 def _hook_script_gate(command: str) -> None:
@@ -5885,7 +5973,10 @@ def _no_start_gate(command: str) -> None:
         f"{', '.join(names)} on this repository, which a segment launch pinned, and no segment folder under "
         f"{_segments_folder(_pinned_common_dir())} holds a readable segment record with a start path, so the guard "
         "cannot tell the kernel start form its kernel calls run in, and it refuses them rather than keep 8.0.0's "
-        "rules. A folder with no record, or with one that cannot be read, is no segment's. " + way_out[0].upper() + way_out[1:]
+        "rules. A folder with no record, or with one that cannot be read, is no segment's. "
+        + _digit_pairs_text(command)
+        + way_out[0].upper()
+        + way_out[1:]
     )
 
 
@@ -5920,7 +6011,7 @@ def _kernel_start_gate(command: str) -> None:
             "a segment launch pinned. Here a kernel script runs only as a command of its own, one simple command: "
             "the recorded start path, then -I -S -B, then the script's path in this skill's scripts folder, then "
             "its arguments, with nothing before or after it (no assignment, wrapper, pipe, redirection, other "
-            f"statement or substitution). The way out: {'; and '.join(ways)}."
+            "statement or substitution). " + _digit_pairs_text(command) + f"The way out: {'; and '.join(ways)}."
         )
 
 

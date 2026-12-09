@@ -63,9 +63,17 @@ The start path: on every run of the default mode, once the launch step has
 run, the JSON holds `start_path`, the interpreter start path the current
 segment's record holds for the repository `--project-root` lies in, when that
 repository holds a pin witness, and `start_path_quoted`, the same path as
-`shlex.quote` writes it: the path a kernel-script call names in the kernel
+`shlex.quote` writes it, with an empty quote pair (`''`) between each
+character past ASCII and an ASCII digit right after it
+(`start_check.quoted`): the path a kernel-script call names in the kernel
 start form. Both are null where no start path is recorded: a project root in
 no repository, or in one no launch has pinned, a launch that waits included.
+A launch that writes a segment, where its project root, the skill root it
+arms from or the start path holds an ASCII digit right after a character
+past ASCII, prints one line on stderr naming each such path and the spelling
+a kernel call must give it: the guard refuses a kernel call holding such a
+pair written together, which bash in a GB18030 locale may read as the start
+of one character, and lets the spelled word through.
 
 The segment launch: once `build_report` has returned, the default mode runs
 the launch on the repository `--project-root` lies in, never on the one of
@@ -239,7 +247,6 @@ import contextlib
 import json
 import os
 import re
-import shlex
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -3346,9 +3353,32 @@ def main(argv: list[str] | None = None) -> int:
         report["launch"] = launch
     start = start_check.pinned_start_path(project_root)
     report["start_path"] = start
-    report["start_path_quoted"] = None if start is None else shlex.quote(start)
+    report["start_path_quoted"] = None if start is None else start_check.quoted(start)
+    spelling = _spelling_line(project_root, start) if launch is not None and "segment" in launch else None
+    if spelling is not None:
+        print(spelling, file=sys.stderr)
     print(json.dumps(report, indent=2))
     return 0
+
+
+def _spelling_line(project_root: Path, start: str | None) -> str | None:
+    """The line a launch prints where its project root, the skill root it arms from or the start path holds an ASCII
+    digit right after a character past ASCII: each such path, and the spelling a kernel call must give it and every
+    path under it (`start_check.quoted`); None where none does."""
+    paths = (("the project root", str(project_root)), ("the skill root", launch_steps.SKILL_ROOT), ("the start path", start))
+    named = [
+        f"{label} {path} as {start_check.quoted(path)}"
+        for label, path in paths
+        if path is not None and re.search("[^\\x00-\\x7f][0-9]", path)
+    ]
+    if not named:
+        return None
+    return (
+        "UCG: in every kernel call, write " + "; ".join(named) + ", and every path under them so, with an empty quote "
+        "pair between a character past ASCII and the ASCII digit right after it: UCG's guard refuses a kernel call that "
+        "holds the two together, which bash in a GB18030 locale may read as the start of one character, and bash reads "
+        "the spelled path as the same path in every locale."
+    )
 
 
 if __name__ == "__main__":

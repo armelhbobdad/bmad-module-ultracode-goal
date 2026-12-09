@@ -72,6 +72,23 @@ that reading against bash itself.
   digit after a character past ASCII for text, sweeps the digits alone
   under a GB18030 locale, and the check reports it; the guard allows none
   of those commands.
+- `test_printed_commands_run_as_the_guard_reads_them`: for paths under
+  folders whose names hold an ASCII digit right after a character past
+  ASCII (after a 2-byte, a 3-byte and a 4-byte character, two digits, two
+  pairs and a blank, a quote beside one), each command printed for a
+  session to run: the way out the guard's deny prints (`_accepted_command`,
+  from a copy of the guard under such a folder), the accepted command the
+  kernel scripts' start-time self-check prints (`start_check.accepted_command`),
+  each followed by a project root as each writes a path, and a session's
+  call with each word, in single quotes, in double quotes and bare, spelled
+  as the deny names it (`_spelled`). The exact form allows each, reads the
+  start path, the script's path and the project root, and bash runs it as
+  one simple command with those words, under C.UTF-8 and under each
+  GB18030, GBK, Big5 and Big5-HKSCS locale `locale -a` lists, each skipped
+  where none is installed, saying so. Its cases whose ids start with
+  `seeded` read a copy of the guard, and a copy of the library, that print
+  each path as `shlex.quote` writes it, and the check reports that the
+  exact form refuses the command each prints.
 
 Linux with bash only: skipped elsewhere. The guard is loaded in this process
 for its reading, never started as the hook, and so is it in the sweep's
@@ -944,3 +961,105 @@ def test_every_ascii_byte_after_a_character_past_ascii(case, tmp_path):
         world = _world(tmp_path / charmap, charmap)
         problems += [f"{world.locale}: {problem}" for problem in _sweep(allowed, world, tmp_path / charmap)]
     assert problems == [], problems[:10]
+
+
+# ---------------------------------------------------------------------------
+# The commands printed for a session, on paths that hold an ASCII digit right after a character past ASCII
+# ---------------------------------------------------------------------------
+
+_LIBRARY = _SCRIPTS / "lib" / "start_check.py"
+# Folder names that hold an ASCII digit right after a character past ASCII: after a 2-byte, a 3-byte and a 4-byte
+# character, two digits, two pairs and a blank, and a single and a double quote beside one; each under a folder named
+# by its id.
+_PAIR_FOLDERS = {
+    "a-cjk-folder": "\u9879\u76ee2",
+    "a-cyrillic-folder": "\u041f\u0440\u043e\u0435\u043a\u04422",
+    "a-latin-folder": "sample\u00e91",
+    "a-four-byte-character": "\U00020000" + "7",
+    "two-pairs-and-a-blank": "\u7b2c3\u7248 \u9805\u76ee12",
+    "a-quote-beside-a-pair": "\u9879'2\"\u76ee3",
+}
+# The locales bash runs the printed commands in: C.UTF-8, and each double-byte charmap of the sweep.
+_PRINTED_LOCALES = ("c-utf-8", *_CHARMAPS)
+# A guard, and a library, that print each path as `shlex.quote` writes it.
+_UNSPELLED_GUARD = """
+
+def _quoted(word):
+    return shlex.quote(word)
+"""
+_UNSPELLED_LIBRARY = """
+
+def quoted(word):
+    import shlex
+
+    return shlex.quote(word)
+"""
+_PRINTED_SEEDED = {
+    "seeded-a-guard-that-prints-a-path-unspelled": (_UNSPELLED_GUARD, ""),
+    "seeded-a-library-that-prints-a-path-unspelled": ("", _UNSPELLED_LIBRARY),
+}
+
+
+def _copies_under(folder: Path, guard_reading: str, library_reading: str):
+    """A copy of the guard in a skill's scripts folder under `folder`, and a copy of the library beside it, each
+    loaded, with `guard_reading` and `library_reading` appended."""
+    hooks = folder / "sample-skill" / "scripts" / "hooks"
+    hooks.mkdir(parents=True)
+    (hooks / _GUARD.name).write_text(_GUARD.read_text(encoding="utf-8") + guard_reading, encoding="utf-8")
+    library = folder / "sample-skill" / "scripts" / "lib" / _LIBRARY.name
+    library.parent.mkdir()
+    library.write_text(_LIBRARY.read_text(encoding="utf-8") + library_reading, encoding="utf-8")
+    return _load(hooks / _GUARD.name), _load(library)
+
+
+def _session_words(guard, path: str) -> list[str]:
+    """`path` as a session writes it, in single quotes, in double quotes and bare where it can, each spelled as the
+    guard's deny names it (_spelled)."""
+    import shlex
+
+    words = [shlex.quote(path) if shlex.quote(path).startswith("'") else f"'{path}'"]
+    if not any(char in path for char in '"$`\\'):
+        words.append(f'"{path}"')
+    if not any(char in path for char in " \t'\"\\$`"):
+        words.append(path)
+    return [guard._spelled(word) for word in words]
+
+
+def _printed_problems(guard, library, world: _World, folder: Path) -> list[str]:
+    """What is wrong with each command printed for a session on the paths under `folder`: one the exact form refuses,
+    one it reads otherwise than as the start path, `-I -S -B`, the script's path and a project root, and one bash
+    runs otherwise than as the guard read it."""
+    kernel = os.path.join(guard._scripts_dir(), "gate_eval.py")
+    project = str(folder / "sample-project")
+    words = [world.start, *_FLAGS, kernel, "--project-root", project]
+    commands = [
+        f"{guard._accepted_command(world.start, 'gate_eval.py')} --project-root {guard._quoted(project)}",
+        f"{library.accepted_command(world.start, kernel)} --project-root {library.quoted(project)}",
+    ]
+    for start, script, root in zip(*(_session_words(guard, path) for path in (world.start, kernel, project))):
+        commands.append(f"{start} -I -S -B {script} --project-root {root}")
+    problems = []
+    for command in commands:
+        if not guard._exact_kernel_call(command, world.start):
+            problems.append(f"the exact form refuses the printed command {command!r}")
+        elif guard._exact_words(command) != words:
+            problems.append(f"the exact form reads {guard._exact_words(command)!r} for {command!r}")
+        else:
+            problems += _problems(guard, command, world)
+    return problems
+
+
+@pytest.mark.parametrize("case", [*_PRINTED_LOCALES, *_PRINTED_SEEDED])
+def test_printed_commands_run_as_the_guard_reads_them(case, tmp_path):
+    guard_reading, library_reading = _PRINTED_SEEDED.get(case, ("", ""))
+    locale = "c-utf-8" if case in _PRINTED_SEEDED else case
+    problems = []
+    for name, folder_name in _PAIR_FOLDERS.items():
+        folder = tmp_path / name / folder_name
+        world = _world(folder, locale)
+        guard, library = _copies_under(folder, guard_reading, library_reading)
+        problems += [f"{name}: {problem}" for problem in _printed_problems(guard, library, world, folder)]
+    if case in _PRINTED_SEEDED:
+        assert len(problems) == len(_PAIR_FOLDERS) and all("refuses the printed command" in problem for problem in problems), problems
+    else:
+        assert problems == [], problems[:10]

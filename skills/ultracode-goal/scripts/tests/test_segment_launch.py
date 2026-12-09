@@ -133,6 +133,20 @@ records it writes beside the pin.
   a copy of `preflight_check.py` that runs the launch's arming step at a
   preflight inside the segment and one that writes the project settings file
   again with another layout, are each reported, naming the file rewritten.
+- A project under a folder whose name holds an ASCII digit right after a
+  character past ASCII (`项目2`, `Проект2`), with the skill installed in it,
+  so the start path, the skill root and the project root all hold that
+  pair: its first launch pins it and prints one line on stderr naming each
+  path and its spelling, an empty quote pair between the character and the
+  digit; preflight prints the start path so spelled, and the allow rule of
+  the kernel start form is written so. A kernel call as the stage prose
+  writes it, each path written as it is, is refused, and the deny names
+  each word that holds such a pair, the character, the digit and the
+  spelled word; that call with each word spelled as the deny gives it is
+  allowed, and bash runs it as one call of the script; the way out the
+  deny prints, followed by the arguments so spelled, is allowed and runs;
+  and so is the command the kernel script's start-time self-check prints
+  where it is started in another form.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`, started in the kernel start form once a launch has pinned the
@@ -2505,3 +2519,89 @@ def test_no_settings_rewrite_inside_segment(preflight, repository, tmp_path):
         assert rewritten == [_SEEDED_SETTINGS_WRITERS[preflight][1]]
     else:
         assert rewritten == []
+
+
+# ---------------------------------------------------------------------------
+# A project under a folder whose name holds an ASCII digit right after a character past ASCII
+# ---------------------------------------------------------------------------
+
+# Folder names that hold such a pair, a CJK and a Cyrillic one.
+_PAIR_FOLDERS = {"a-cjk-folder": "\u9879\u76ee2", "a-cyrillic-folder": "\u041f\u0440\u043e\u0435\u043a\u04422"}
+# What xtrace prints before each traced command: no command of these cases writes it.
+_TRACE_MARK = "\x01T\x02"
+# One spelled word as the kernel-form deny names it: the word as written, then the spelling that passes.
+_SPELLED_WORD = re.compile(r"`([^`]*)` \(the digit [0-9] right after the character [^)]*\), written `([^`]*)`")
+
+
+def _runs_once(fixture, command: str) -> subprocess.CompletedProcess:
+    """`command`, run by bash with xtrace on in the repository, as Claude Code runs a Bash call; the case fails unless
+    bash traces exactly one command and it exits 0."""
+    done = subprocess.run(
+        [shutil.which("bash") or "/bin/bash", "--norc", "--noprofile", "-x", "-c", command],
+        cwd=fixture.repo,
+        env=dict(fixture.env, PS4=_TRACE_MARK),
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    assert done.returncode == 0 and done.stderr.count(_TRACE_MARK) == 1, (command, done.returncode, done.stderr)
+    return done
+
+
+@pytest.mark.parametrize("folder", list(_PAIR_FOLDERS))
+def test_a_project_under_a_folder_with_a_digit_after_a_wide_character(folder, launch_repository_under, monkeypatch):
+    fixture = launch_repository_under(_PAIR_FOLDERS[folder])
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(fixture.state_base))
+    _lib()
+    from lib import start_check
+
+    preflight = _installed_copy(fixture)
+    scripts = preflight.parent
+    done = fixture.run(script=preflight)
+    report = _report(done)
+    assert "segment" in report["launch"], report["launch"]
+    start = report["start_path"]
+    roots = {"the project root": str(fixture.repo), "the skill root": str(scripts.parent), "the start path": start}
+    for label, path in roots.items():
+        assert re.search("[^\\x00-\\x7f][0-9]", path), (label, path)
+    # The launch names each path and its spelling, in one line.
+    lines = [line for line in done.stderr.splitlines() if line.startswith("UCG: in every kernel call, write ")]
+    assert len(lines) == 1, done.stderr
+    for label, path in roots.items():
+        assert f"{label} {path} as {start_check.quoted(path)}" in lines[0], lines[0]
+    assert report["start_path_quoted"] == start_check.quoted(start) and "''" in report["start_path_quoted"]
+    settings = json.loads((fixture.repo / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+    rule = f"Bash({report['start_path_quoted']} -I -S -B:*)"
+    assert rule in settings["permissions"]["allow"], settings["permissions"]["allow"]
+
+    # A kernel call as the stage prose writes it, the start path as preflight printed it and each other path as it is.
+    script = scripts / "gate_eval.py"
+    arguments = f"--project-root {fixture.repo} --help"
+    head = f"{report['start_path_quoted']} -I -S -B"
+    decision, reason = _guard_decides(fixture, f"{head} {script} {arguments}")
+    assert decision == "deny" and "G-kernel-form-02" in reason, reason
+    spelled = dict(_SPELLED_WORD.findall(reason))
+    assert spelled == {str(script): start_check.quoted(str(script))[1:-1], str(fixture.repo): start_check.quoted(str(fixture.repo))[1:-1]}, reason
+
+    # The same call, each word spelled as the deny gives it: allowed, and bash runs it as one call of the script.
+    command = f"{head} {spelled[str(script)]} --project-root {spelled[str(fixture.repo)]} --help"
+    assert command.startswith(rule[len("Bash(") : -len(":*)")])
+    assert _guard_decides(fixture, command) == ("allow", "")
+    assert "usage:" in _runs_once(fixture, command).stdout
+
+    # The way out the deny prints, followed by the arguments as spelled: allowed, and run.
+    way_out = re.search(r"The way out: run `([^`]*)`, followed by its arguments", reason)
+    assert way_out is not None, reason
+    fed_back = f"{way_out.group(1)} --project-root {spelled[str(fixture.repo)]} --help"
+    assert _guard_decides(fixture, fed_back) == ("allow", "")
+    assert "usage:" in _runs_once(fixture, fed_back).stdout
+
+    # The command the start-time self-check prints for a script started in another form: allowed, and run.
+    refused = subprocess.run(
+        [fixture.interpreter, str(script), "--help"], cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180
+    )
+    assert refused.returncode == 1, (refused.returncode, refused.stderr)
+    printed = refused.stderr.strip().splitlines()[-1]
+    assert printed == start_check.accepted_command(start, str(script)), refused.stderr
+    assert _guard_decides(fixture, f"{printed} --help") == ("allow", "")
+    assert "usage:" in _runs_once(fixture, f"{printed} --help").stdout

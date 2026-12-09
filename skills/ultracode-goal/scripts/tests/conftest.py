@@ -360,7 +360,20 @@ def _stand_in(path: Path, body: str) -> Path:
 
 @pytest.fixture
 def launch_repository(tmp_path):
-    """A repository the segment launch runs on, and the environment it runs in.
+    """The launch fixture (_launch_repository) under `tmp_path`."""
+    return _launch_repository(tmp_path / "launch")
+
+
+@pytest.fixture
+def launch_repository_under(tmp_path):
+    """A function that sets up the launch fixture (_launch_repository) under the folder of `tmp_path` it names, and
+    returns it: every path it holds, the repository, the start path and a skill copied into the repository, lies
+    below that folder."""
+    return lambda name: _launch_repository(tmp_path / name)
+
+
+def _launch_repository(base: Path):
+    """A repository the segment launch runs on, and the environment it runs in, each under `base`.
 
     The namespace it returns holds `repo`, `home` (the working folder `run`
     starts preflight in, outside the repository), `state_base` (the state root's
@@ -379,7 +392,6 @@ def launch_repository(tmp_path):
         sys.path.insert(0, str(_TESTS))
     import ucg_git
 
-    base = tmp_path / "launch"
     repo = ucg_git.init(base / "repository")
     skills = repo / ".claude" / "skills"
     for skill in STORY_SKILLS:

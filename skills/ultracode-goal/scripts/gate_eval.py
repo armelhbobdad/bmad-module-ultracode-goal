@@ -94,7 +94,6 @@ start_check.self_check(1, __file__)
 import argparse
 import json
 import re
-import shlex
 from pathlib import Path
 
 GATE_VERDICT = {
@@ -1370,13 +1369,13 @@ def rollup_gate(
             above = _rows_extending_above(stories, key)
             if above:
                 record = start_check.printed_command(__file__, "story_sizing.py")
-                children = " ".join(f"--child {shlex.quote(row + '=' + SPLIT_CHILD_IDS)}" for row in above)
+                children = " ".join(f"--child {start_check.quoted(row + '=' + SPLIT_CHILD_IDS)}" for row in above)
                 reasons.append(
                     f"story {key}: rows above it extend its id ({', '.join(above)}) "
                     "and no split record is beside sprint-status.yaml; if it was "
-                    f"decomposed, record the split with {record} --parent {shlex.quote(key)} "
-                    f"--parent-acs {shlex.quote(SPLIT_PARENT_IDS)} {children} "
-                    f"--record {shlex.quote(str(sprint_status.parent))}, each `<...>` filled in "
+                    f"decomposed, record the split with {record} --parent {start_check.quoted(key)} "
+                    f"--parent-acs {start_check.quoted(SPLIT_PARENT_IDS)} {children} "
+                    f"--record {start_check.quoted(str(sprint_status.parent))}, each `<...>` filled in "
                     "and a --child left out for a row that is no child of it, and re-run the roll-up"
                 )
         if status not in _ROLLUP_SEVERITY:
