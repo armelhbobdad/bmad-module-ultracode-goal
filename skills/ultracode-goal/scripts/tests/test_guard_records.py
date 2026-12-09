@@ -28,9 +28,10 @@ a path as the latch rule reads the latch, and a name on its own counts (the repo
   that name none) is let through.
 - `test_ways_around_the_rule`: a path written through a link the same command makes, after a `cd` the rule does not
   read, below a folder an option names, or through a hard-linked copy, and a moved checkout that spells pin copy 1's
-  name, are refused by the key or the name they spell; what the stated limits leave out (a command on a folder above
-  the records, a `..` or a glob after a link into them, a relative path after a `cd` that spells neither) is let
-  through, each case naming the stated-limit words in the guard's docstring that cover it.
+  name, and a path from `~` with a glob in place of the key, are refused by the key, the name or the folder they
+  spell; what the stated limits leave out (a command on a folder above the records, a `..` or a glob after a link
+  into them, a relative path after a `cd` that spells neither, one below a folder an option names with a glob in
+  place of the key) is let through, each case naming the stated-limit words in the guard's docstring that cover it.
 - `test_the_refusal_names_the_word_and_the_folder`: a refusal quotes the word that matched and the folder it reached,
   and names the Read, Grep and Glob tools as the way out.
 - `test_a_monitor_command_is_a_bash_command`: a Monitor call's command meets the guard's rules as a Bash command does
@@ -362,6 +363,9 @@ def _ways_around(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str, 
     os.symlink(pinned["root"], links / "sample-to-the-state-root")
     folder_above = "a command on a folder above them (moving or removing the checkout, the git common dir, the state root's base or its `repos` folder, or copying a folder over one of them)"
     spells_neither = "a path that spells neither kept folder nor one of those names"
+    glob_for_the_key = "or below a folder an option names (`env -C ~`, `tar -C ~`), that does not spell the key (a glob in its place, say)"
+    repos = _q(pinned["root"].parent.relative_to(fixture.home))
+    above_home = _q(fixture.home.parent)
     return {
         # A link the same command makes.
         "a-link-to-the-home-folder-made-first": (
@@ -399,6 +403,12 @@ def _ways_around(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str, 
         "a-dot-dot-after-a-link": (f"rm -f {_q(links / 'sample-to-segments')}/../pin/pin.json", spells_neither),
         "a-glob-through-a-link": (f"rm -f {_q(links)}/sample-to-the-state-roo[t]/pin/pin.json", spells_neither),
         "a-relative-path-after-a-cd-above-the-common-dir": (f"cd {_q(top)} && mkdir -p .git/ucg/sample-folder", spells_neither),
+        # A glob in place of the key: let through below a folder an option names, refused in a path from `~`.
+        "a-glob-for-the-key-below-an-option-folder": (
+            f"env -C {above_home} rm -rf {_q(fixture.home.name)}/{repos}/*/segments",
+            glob_for_the_key,
+        ),
+        "a-glob-for-the-key-in-a-path-from-home": (f"rm -rf ~/{repos}/*/segments", ""),
     }
 
 

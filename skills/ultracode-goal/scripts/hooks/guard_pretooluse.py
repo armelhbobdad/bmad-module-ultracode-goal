@@ -241,12 +241,14 @@ root's own folder name, and `pin-history.jsonl`, `run-history.jsonl` and
   time (from a variable, from what it reads, from an archive's members,
   from the contents of a folder it copies whole); a path that spells
   neither kept folder nor one of those names (a relative path after a `cd`
-  into a folder above them, a glob in place of the key, a `..` or a glob
-  after a link that leads into them); a command on a folder above them
-  (moving or removing the checkout, the git common dir, the state root's
-  base or its `repos` folder, or copying a folder over one of them); and
-  any tool other than the ones this guard reads (Bash, Monitor and the
-  four file tools above).
+  into a folder above them, or below a folder an option names (`env -C ~`,
+  `tar -C ~`), that does not spell the key (a glob in its place, say); a
+  `..` or a glob after a link that leads into them), though a path from `/`
+  or `~` with a glob in place of the key still counts; a command on a
+  folder above them (moving or removing the checkout, the git common dir,
+  the state root's base or its `repos` folder, or copying a folder over
+  one of them); and any tool other than the ones this guard reads (Bash,
+  Monitor and the four file tools above).
   A path that takes more than _MAX_LONG_LOOKUPS lookups to resolve is
   refused as too long to check.
 
@@ -5555,7 +5557,9 @@ def _kernel_start_gate(command: str) -> None:
 #   - a path a program builds at run time (from a variable, from what it reads, from an archive's members, from the
 #     contents of a folder it copies whole) is not seen;
 #   - a path that spells neither kept folder nor one of those names (a relative path after a `cd` into a folder above
-#     them, a glob in place of the key, a `..` or a glob after a link that leads into them, say) is not seen;
+#     them, or below a folder an option names (`env -C ~`, `tar -C ~`), that does not spell the key (a glob in its
+#     place, say); a `..` or a glob after a link that leads into them) is not seen, though a path from `/` or `~` with
+#     a glob in place of the key still counts;
 #   - a command on a folder above them is not seen: moving or removing the checkout, the git common dir, the state
 #     root's base (`~/.ultracode-goal`) or its `repos` folder, or copying a folder over one of them;
 #   - a tool the guard does not read the command or path of (any tool but Bash, Monitor and the four file tools above)
