@@ -2839,6 +2839,12 @@ _HOOK_REJECTION_SENTENCES = {
         # Reviewed: the recall latch's exemption, now naming the kernel start
         # form beside `uv run` and python; nothing of the evidence commit.
         ("While a latch is present, whatever its version or colour, it denies ever", "cb79a7656221"),
+        # Reviewed: the baseline check of a launch due on an unfinished
+        # segment, which reads the local settings file with UCG's own hook
+        # commands left out and refuses the launch where another pinned file
+        # changed; it refuses a launch, not a commit, and says nothing of the
+        # evidence commit or of a hook's rejection of one.
+        ("A launch due on a latest segment with no completed launch and no step-lo", "b4ec8815afc6"),
     ),
     "SKILL.md": (
         ("An Epic whose stories all read `done` while a story's `.evidence-owed-<s", "a5bb6b9a9f94"),

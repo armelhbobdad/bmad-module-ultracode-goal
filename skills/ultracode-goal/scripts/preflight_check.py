@@ -2987,6 +2987,15 @@ class LaunchRefused(Exception):
     """A launch that is due and may not run as things stand: its words name what stops it and the way out."""
 
 
+def _rearmed_hashes(project_root: Path, common_dir: Path) -> frozenset[str]:
+    """The hashes the local settings file of `project_root` takes armed again on each start path and from each skill
+    copy an arming may have pinned it with (launch_steps.rearmed_hashes); none where the arming cannot read it."""
+    try:
+        return launch_steps.rearmed_hashes(launch_steps.read_settings(project_root), common_dir)
+    except launch_steps.ArmingError:
+        return frozenset()
+
+
 def _baseline_kept(project_root: Path, common_dir: Path) -> None:
     """Before a launch with no step-log entry to consume opens a new segment on a pinned repository whose latest segment
     holds no completed launch: raise LaunchRefused where the pin library reads the pin pair as broken, unless a
@@ -2994,8 +3003,11 @@ def _baseline_kept(project_root: Path, common_dir: Path) -> None:
     two or more stopped in a row, left it half-written (pin_common.half_written_by), since a new pin would hide it; and
     unless the files the pin hashes still hash to a digest the repository holds, the one pin copy 1 or pin copy 2
     holds for the segment it names, or the one a half-made launch's `pin-write` entry holds for its own segment, so no
-    changed input becomes the new baseline without a step-log entry that accepts it. A pending ruling or declaration
-    is such an entry, and a launch that consumes one writes its pin as a pin break does."""
+    changed input becomes the new baseline without a step-log entry that accepts it. The local settings file is read
+    there with UCG's hook commands left out, as `rearm.py` reads it: one that differs from the pinned one only in those
+    commands, which an arming since rewrote (a stopped launch's on another interpreter, or a re-arm's) and this launch
+    rewrites again, keeps the baseline (launch_steps.rearmed_hashes). A pending ruling or declaration is such an entry,
+    and a launch that consumes one writes its pin as a pin break does."""
     half_made = pin_common.half_made_since_launch(common_dir)
     if pin_common.opt_in_state(common_dir).state == pin_common.BROKEN and not any(
         pin_common.half_written_by(common_dir, segment) for segment in half_made
@@ -3028,11 +3040,21 @@ def _baseline_kept(project_root: Path, common_dir: Path) -> None:
             manifests[segment] = pin_common.manifest(project_root, segment)
         if manifests[segment]["digest"] == digest:
             return
+    rearmed = _rearmed_hashes(project_root, common_dir)
+    for segment, digest in held:
+        if segment in manifests and any(
+            pin_common.digest_with(manifests[segment], pin_common.LOCAL_SETTINGS, settings) == digest for settings in rearmed
+        ):
+            return
     pinned = pin_common.read_pin(common_dir)
     named = ""
     if pinned is not None and isinstance(pinned.get("segment"), str) and ids.SEGMENT_ID.fullmatch(pinned["segment"]):
         current_manifest = manifests.get(pinned["segment"]) or pin_common.manifest(project_root, pinned["segment"])
-        changed = [difference["input"] for difference in pin_common.differences(pinned["manifest"], current_manifest)]
+        changed = [
+            difference["input"]
+            for difference in pin_common.differences(pinned["manifest"], current_manifest)
+            if not (difference["input"] == pin_common.LOCAL_SETTINGS and difference["pinned"] in rearmed)
+        ]
         named = f" ({', '.join(f'`{name}`' for name in changed)})" if changed else ""
     raise LaunchRefused(
         "UCG could not launch the segment: this repository's latest segment holds no completed launch, so a launch is "

@@ -41,8 +41,15 @@ from sound hooks by three readings:
   for byte, and the script it names is there: judged by its written form, the
   Stop hook is never started, since it books a turn while a story is current.
 
+The start path those readings take is the recorded one; where no segment
+record that reads holds one, it is the start path the armed guard command
+names, its first word where that is an absolute path, never an empty one, and
+where it names none either there is none to probe and the hooks read as
+needing a re-arm.
+
 When all three hold, the hooks are sound: it refuses with exit 1 and writes
-nothing.
+nothing; where no segment record that reads holds a start path, it names the
+next step there, as below.
 
 Each entry of a segment record that arms the hooks (a launch's first entry,
 a pin break's, a re-arm's) records the real path of the checkout whose local
@@ -60,8 +67,10 @@ operator to the other. Otherwise it re-arms on the root it chose, this copy
 or one that holds the hook scripts and no `rearm.py` (``launch_steps.arm``
 takes that root), and where the records name another copy for the hook
 commands the pin holds (one gone since), it writes no pin, naming both
-copies. A hook item of UCG's hooks whose command is no string is refused,
-naming the file.
+copies. A hook item of UCG's hooks whose command is no string, or holds a NUL
+character, is refused, naming the file; a local settings file on the way up
+whose hook command holds one is read as one that holds no hook command of
+UCG's for this repository.
 
 On a pin the pin library reads as broken (``opt_in_state``), the
 two pin copies differing among them, it refuses, says what differs and names
@@ -72,13 +81,16 @@ name as armed still exists, it names preflight's segment launch from the
 project root, after that broken-state ruling on a broken pin, and after a
 boundary declaration where no launch is due. On a repository with no pin witness, which no 9.0.0 launch has
 pinned, there is no recorded interpreter: it refuses with exit 1, writes
-nothing and names the way out.
+nothing and names the way out, with the local settings file that holds hook
+entries of UCG's, an 8.x release's among them, the nearest at or above the
+folder it was typed in and no higher than the top of its checkout.
 
 Otherwise, before it writes anything, it prints on stderr the pin check's
 differences: the manifest now (``pin_common.manifest``) against the one pin
 copy 1 holds, each input that differs with its pinned hash and its hash now,
 the local settings file noted where it differs only in UCG's hook commands
-(where the file, re-armed on the recorded start path, would hash as pinned);
+(where the file, re-armed on the start path the probe took, would hash as
+pinned);
 then every step-log entry since the last pin (from the latest step-log
 listing of the current segment, as launch step 10 reads it), and what it
 will write. Then it waits for the word it shows, ``rearm``, typed on stdin and
@@ -95,8 +107,8 @@ reaches the word. That stays within the limits the guard states, which leave
 out a name the command does not hold whole and a program that starts a
 kernel script from a command it reads elsewhere.
 
-Given the word, it re-arms the hooks: launch step 3 keeps the recorded start
-path when the probe passed, the interpreter there then passing the
+Given the word, it re-arms the hooks: launch step 3 keeps the start path the
+probe took when the probe passed, the interpreter there then passing the
 self-check, and chooses one inside the tested range otherwise; launch step 4
 rewrites both hook commands and the allow rule in the kernel start form,
 naming the hook scripts of the root it chose, in the local settings file of
@@ -119,9 +131,16 @@ the re-arm's. Then:
   UCG's hook commands, or pin copy 1 where it cannot be read or holds no
   manifest.
 
-Where no segment folder holds a record that reads it appends no entry, and it
-says that preflight's segment launch is the next step: the guard refuses every
-kernel call but preflight until a launch writes a segment record. It prints
+Where no segment folder holds a record that reads it appends no entry and
+writes no pin, since no record is there to carry one, and it hashes the pin's
+plan-row record input from the segment pin copy 1 names. It says which next
+step works: preflight's segment launch, due there, which takes the re-armed
+local settings file as the pinned one where it differs from it only in UCG's
+hook commands, since every arming rewrites them; a pin-break ruling first,
+whose line the operator appends, where another input differs; and a
+broken-state ruling first where the pin pair reads as broken. The guard
+refuses every kernel call but preflight until a launch writes a segment
+record. It prints
 what it found
 and what it wrote as one JSON object on stdout, and one closing line on
 stderr, and exits 0.
@@ -222,12 +241,25 @@ def _not_typed() -> str | None:
     )
 
 
-def _sound(settings_file: str, recorded: str) -> str:
+def _sound(settings_file: str, start: str, named: str) -> str:
     return (
-        f"the hooks are sound: UCG's guard and Stop hook commands in {settings_file} are the kernel start form on the "
-        f"recorded start path {recorded}, once each, the Stop hook's script is there, and the guard, started through "
-        "the shell on a probe call, starts and passes its own check. It re-arms nothing and writes nothing."
+        f"the hooks are sound: UCG's guard and Stop hook commands in {settings_file} are the kernel start form on "
+        f"{named} {start}, once each, the Stop hook's script is there, and the guard, started through the shell on a "
+        "probe call, starts and passes its own check. It re-arms nothing and writes nothing."
     )
+
+
+def _armed_start(settings: dict) -> str | None:
+    """The start path the first of UCG's guard commands in `settings` that names one names: its first word, where that
+    is an absolute path. None where none does."""
+    for command in _guard_commands(settings):
+        try:
+            words = shlex.split(command)
+        except ValueError:
+            continue
+        if words and os.path.isabs(words[0]):
+            return words[0]
+    return None
 
 
 def _armed_checkouts(common_dir) -> list[str]:
@@ -259,7 +291,7 @@ def _holds_ucg_hooks(folder: str, common_dir) -> bool:
             words = shlex.split(command) if isinstance(command, str) else []
         except ValueError:
             continue
-        if any(os.path.isabs(word) and ucg_records.same_common_dir(word, common_dir) for word in words):
+        if any(os.path.isabs(word) and "\0" not in word and ucg_records.same_common_dir(word, common_dir) for word in words):
             return True
     return False
 
@@ -313,12 +345,41 @@ def _no_armed_folder(here: str, top: str, armed: list[str], common_dir) -> str:
     )
 
 
-# Said where no segment folder holds a record that reads: there is nothing to append to, and the guard refuses every
-# kernel call but preflight until a launch writes a segment record.
+# Said where no segment record that reads holds a start path: the guard refuses every kernel call but preflight until
+# a launch writes a segment record, and that launch is due.
 _NEXT_STEP = (
     "The next step is preflight's segment launch, due on a pinned repository whose latest segment holds no completed "
-    "launch: it writes a new segment record, which the guard needs before it lets a kernel call through."
+    "launch: it writes a new segment record, which the guard needs before it lets a kernel call through"
 )
+
+
+def _launch_next(common_dir, others: list[str]) -> str:
+    """The next step that works where no segment record that reads holds a start path: preflight's segment launch,
+    which keeps the baseline where every input is as the pin holds it but UCG's hook commands, which every arming
+    rewrites; after a pin-break ruling where the inputs `others` differ from the pinned ones other than in those
+    commands; after a broken-state ruling where the pin library reads the pin pair as broken."""
+    if pin_common.opt_in_state(common_dir).state == pin_common.BROKEN:
+        return (
+            f"The pin library reads this repository's pin pair as broken, so a launch writes a new pin over it only "
+            f"where the step log holds an entry no launch has consumed. The next step: {pin_common.BROKEN_PIN_WAY_OUT}: "
+            f"{pin_common.operator_appends(launch_steps.BROKEN_STATE_RULING, common_dir)}; then preflight's segment "
+            "launch, which consumes it and writes a new segment record, which the guard needs before it lets a kernel "
+            "call through."
+        )
+    if others:
+        return (
+            "These inputs differ from the pinned ones other than in UCG's hook commands: "
+            + ", ".join(f"`{name}`" for name in others)
+            + ", and the segment launch takes changed files as its baseline only where a step-log entry accepts them. "
+            "The next step: a pin-break ruling in the step log, which that launch consumes: "
+            f"{pin_common.operator_appends(launch_steps.PIN_BREAK_RULING, common_dir)}; then preflight's segment launch, "
+            "due on a pinned repository whose latest segment holds no completed launch, which writes a new segment "
+            "record, which the guard needs before it lets a kernel call through."
+        )
+    return (
+        f"{_NEXT_STEP}; it takes the local settings file as the pinned one where it differs from it only in UCG's hook "
+        "commands, which every arming rewrites."
+    )
 
 
 def _broken_pin(common_dir) -> str:
@@ -362,17 +423,8 @@ def _unique(roots) -> list[str]:
 def _armed_roots(settings: dict) -> list[str]:
     """The skill root each of UCG's hook commands in `settings` names by an absolute path to its hook script
     (`<root>/scripts/hooks/<hook>`), in file order, the guard's first, each once. A relative path, 8.0.0's form, names
-    none."""
-    roots: list[str] = []
-    for event, hook in (("PreToolUse", launch_steps.GUARD_HOOK), ("Stop", launch_steps.STOP_HOOK)):
-        tail = "/scripts/hooks/" + hook
-        for command in _commands(settings, event, hook):
-            try:
-                words = shlex.split(command)
-            except ValueError:
-                continue
-            roots += [word[: -len(tail)] for word in words if os.path.isabs(word) and word.endswith(tail)]
-    return _unique(roots)
+    none (launch_steps.hook_roots)."""
+    return _unique(launch_steps.hook_roots(settings))
 
 
 def _has_hook_scripts(root: str) -> bool:
@@ -443,26 +495,62 @@ def _other_copy(root: str, where: str, this_root: str) -> str:
 
 
 def _not_a_string(settings: dict, settings_file: str) -> str | None:
-    """The refusal for a hook item of UCG's hooks whose command is no string, which Claude Code cannot run; None
-    where there is none."""
+    """The refusal for a hook item of UCG's hooks whose command is no string, which Claude Code cannot run, or holds a
+    NUL character, which no path holds; None where there is none."""
+    way_out = (
+        "It re-arms nothing and writes nothing. The way out: mend that item by hand, or remove it, outside the session, "
+        "then type rearm.py again."
+    )
     for event, hook in (("PreToolUse", launch_steps.GUARD_HOOK), ("Stop", launch_steps.STOP_HOOK)):
         for command in _commands(settings, event, hook):
             if not isinstance(command, str):
                 return (
                     f"a {event} hook item in {settings_file} names {hook} in a command that is no string but a JSON "
-                    f"{type(command).__name__}, which Claude Code cannot run and a re-arm cannot read. It re-arms "
-                    "nothing and writes nothing. The way out: mend that item by hand, or remove it, outside the "
-                    "session, then type rearm.py again."
+                    f"{type(command).__name__}, which Claude Code cannot run and a re-arm cannot read. {way_out}"
+                )
+            if "\0" in command:
+                return (
+                    f"a {event} hook item in {settings_file} names {hook} in a command that holds a NUL character, "
+                    f"which no path holds and a re-arm cannot read. {way_out}"
                 )
     return None
 
 
-def _no_witness(settings_file: str) -> str:
+def _names_ucg_hooks(path: Path) -> bool:
+    """Whether the local settings file at `path` holds a hook item whose command names one of UCG's hook scripts, in
+    any form: the kernel start form, or the `uv run` one an 8.x release armed."""
+    try:
+        settings = json.loads(path.read_text(encoding="utf-8"))
+        events = settings.get("hooks", {}).values()
+        commands = [item.get("command") for groups in events for group in groups for item in group.get("hooks", [])]
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
+    return any(isinstance(command, str) and hook in command for command in commands for hook in (launch_steps.GUARD_HOOK, launch_steps.STOP_HOOK))
+
+
+def _no_witness(here: str, top: str) -> str:
+    """The refusal on a repository with no pin witness, naming the local settings file that holds UCG's hook entries,
+    the nearest at or above `here` and no higher than the top of its checkout, `top`."""
+    held = None
+    folder = Path(os.path.realpath(here))
+    for candidate in (folder, *folder.parents):
+        if _names_ucg_hooks(candidate / pin_common.LOCAL_SETTINGS):
+            held = str(candidate / pin_common.LOCAL_SETTINGS)
+            break
+        if candidate == Path(top):
+            break
+    if held is None:
+        where = (
+            f"the local settings file that holds them, outside the session (none from {folder} up to the top of its "
+            f"checkout, {top}, holds a hook entry of UCG's)"
+        )
+    else:
+        where = f"{held}, outside the session"
     return (
         "no 9.0.0 launch has pinned this repository, so there is no recorded interpreter to re-arm UCG's hooks on, "
         "and it writes nothing. The way out: run the launch (start a UCG run, whose preflight pins the repository and "
         "arms the hooks); where hook entries an 8.x release armed cannot start, so that Claude Code refuses every "
-        f"tool call, remove them by hand from {settings_file}, outside the session, then run the launch."
+        f"tool call, remove them by hand from {where}, then run the launch."
     )
 
 
@@ -501,20 +589,29 @@ def _guard_commands(settings: dict) -> list:
     return _commands(settings, "PreToolUse", launch_steps.GUARD_HOOK)
 
 
-def _faults(armed: list, expected: str, started: subprocess.CompletedProcess, stops: list, expected_stop: str) -> list[str]:
+def _faults(
+    armed: list, expected: str | None, started: subprocess.CompletedProcess | None, stops: list, expected_stop: str | None, named: str
+) -> list[str]:
     """What keeps UCG's hooks from being sound, each said once: the guard entries not the kernel start form on the
-    recorded start path, once; that command not starting and passing its own check on the probe call; the Stop hook
-    entries not that form, once; or the Stop hook script that command names not there. The Stop hook is judged by its
-    written form and never started, since it books a turn while a story is current."""
+    start path the probe takes, `named` (the recorded start path, else the one the armed guard command names), once;
+    that command not starting and passing its own check on the probe call; the Stop hook entries not that form, once;
+    or the Stop hook script that command names not there. With no start path (`expected` None) there is nothing to
+    probe. The Stop hook is judged by its written form and never started, since it books a turn while a story is
+    current."""
+    if expected is None or started is None or expected_stop is None:
+        return [
+            "no segment record that reads holds a start path, and no guard command there names one by an absolute "
+            "path, so there is no start path to probe"
+        ]
     faults = []
     if armed != [expected]:
-        faults.append("the guard command there is not the kernel start form on the recorded start path, once")
+        faults.append(f"the guard command there is not the kernel start form on {named}, once")
     if started.returncode is None:
-        faults.append(f"the guard command on the recorded start path, started on a probe call, did not end within {_TIMEOUT} s")
+        faults.append(f"the guard command on {named}, started on a probe call, did not end within {_TIMEOUT} s")
     elif started.returncode != 0:
-        faults.append("the guard command on the recorded start path, started on a probe call, does not start and pass its own check")
+        faults.append(f"the guard command on {named}, started on a probe call, does not start and pass its own check")
     if stops != [expected_stop]:
-        faults.append("the Stop hook command there is not the kernel start form on the recorded start path, once")
+        faults.append(f"the Stop hook command there is not the kernel start form on {named}, once")
     elif not os.path.isfile(shlex.split(expected_stop)[4]):
         faults.append("the Stop hook command names a script where no file is")
     return faults
@@ -543,11 +640,13 @@ def _shown(seen: dict) -> str:
     lines += ["", f"Every step-log entry since the last pin ({len(seen['since'])}):"]
     lines += [f"  {json.dumps(entry)}" for entry in seen["since"]] or ["  none"]
     if seen["probe_exit"] == 0:
-        interpreter = f"the recorded start path {seen['recorded']}, whose interpreter passes the self-check"
+        interpreter = f"{seen['named']} {seen['probed']}, whose interpreter passes the self-check"
+    elif seen["probed"] is None:
+        interpreter = "the interpreter inside the tested range that launch step 3 chooses, since there is no start path to probe"
     else:
         interpreter = (
-            "the interpreter inside the tested range that launch step 3 chooses, since the guard command on the "
-            "recorded start path does not start and pass its own check"
+            f"the interpreter inside the tested range that launch step 3 chooses, since the guard command on "
+            f"{seen['named']} does not start and pass its own check"
         )
     lines += [
         "",
@@ -576,7 +675,7 @@ def rearm(here: str) -> int:
     common_dir = ucg_records.find_common_dir(here)
     top = launch_steps.top_level(here)
     if not pin_common.has_pin(common_dir):
-        return _refuse(_no_witness(os.path.join(top, pin_common.LOCAL_SETTINGS)))
+        return _refuse(_no_witness(here, top))
     segment = pin_common.current_segment(common_dir)
     entries = _record_entries(common_dir, segment)
     # The folder whose local settings file UCG's hooks run from, nearest to where it was typed: one an arming entry of
@@ -602,25 +701,50 @@ def rearm(here: str) -> int:
     # The copy the pinned hook commands name, as the records name it, where it is not the one the re-arm names.
     pinned_root = _pinned_root(common_dir, pin)
     pinned_elsewhere = pinned_root if pinned_root is not None and not _same_root(pinned_root, chosen) else None
-    expected = launch_steps.hook_command(recorded or "", launch_steps.GUARD_HOOK, common_dir, chosen)
-    expected_stop = launch_steps.hook_command(recorded or "", launch_steps.STOP_HOOK, common_dir, chosen)
-    started = _probe(expected, folder, settings_file)
+    # The start path the probe and the commands it would arm take: the recorded one, else, where no segment record that
+    # reads holds one, the one the armed guard command names; never an empty one.
+    probed = recorded if recorded is not None else _armed_start(settings)
+    named = "the recorded start path" if recorded is not None else "the start path the guard command names"
+    if probed is None:
+        expected = expected_stop = started = None
+    else:
+        expected = launch_steps.hook_command(probed, launch_steps.GUARD_HOOK, common_dir, chosen)
+        expected_stop = launch_steps.hook_command(probed, launch_steps.STOP_HOOK, common_dir, chosen)
+        started = _probe(expected, folder, settings_file)
     armed = _guard_commands(settings)
-    faults = _faults(armed, expected, started, _commands(settings, "Stop", launch_steps.STOP_HOOK), expected_stop)
+    faults = _faults(armed, expected, started, _commands(settings, "Stop", launch_steps.STOP_HOOK), expected_stop, named)
+    pin_file = ucg_records.record_path("pin-copy-1", common_dir)
+    # The plan-row record the pin hashed: the current segment's, else, where no segment folder holds a record that
+    # reads, the one of the segment pin copy 1 names.
+    pinned_segment = segment if segment is not None else (pin or {}).get("segment")
+    comparable = pin is not None and isinstance(pinned_segment, str) and bool(pin_common.SEGMENT_ID.fullmatch(pinned_segment))
+
+    def compared() -> tuple[list[dict] | None, bool, list[str]]:
+        """The pin check's differences, whether the local settings file differs from the pinned one only in UCG's hook
+        commands (re-armed on the start path the probe took, it would hash as pinned), and every other input that
+        differs."""
+        if not comparable:
+            return None, False, []
+        found = pin_common.differences(pin["manifest"], pin_common.manifest(folder, pinned_segment))
+        rearmed = None if probed is None else launch_steps.armed_settings(settings, probed, common_dir, chosen)
+        only = rearmed is not None and pin["manifest"].get(pin_common.LOCAL_SETTINGS) == pin_common.local_settings_hash(json.dumps(rearmed).encode())
+        return found, only, [d["input"] for d in found if not (only and d["input"] == pin_common.LOCAL_SETTINGS)]
+
     if not faults:
-        return _refuse(_sound(settings_file, recorded))
+        sound = _sound(settings_file, probed, named)
+        if recorded is None:
+            # No segment record that reads holds a start path: the guard lets no kernel call through but preflight's.
+            sound += " No segment record that reads holds a start path. " + _launch_next(common_dir, compared()[2])
+        return _refuse(sound)
     if pin_common.opt_in_state(common_dir).state == pin_common.BROKEN:
         return _refuse(_broken_pin(common_dir))
-    pin_file = ucg_records.record_path("pin-copy-1", common_dir)
-    # With no segment there is no plan-row record: its path names none, and it is absent.
-    differences = None if pin is None else pin_common.differences(pin["manifest"], pin_common.manifest(folder, str(segment)))
-    # The local settings file as a re-arm on the recorded start path would leave it, hashed as the manifest hashes it:
-    # the pinned hash when the file differs from the pinned one only in UCG's hook commands.
-    rearmed_hash = pin_common.local_settings_hash(json.dumps(launch_steps.armed_settings(settings, recorded or "", common_dir, chosen)).encode())
-    hooks_only = pin is not None and pin["manifest"].get(pin_common.LOCAL_SETTINGS) == rearmed_hash
-    others = [d["input"] for d in differences or () if not (hooks_only and d["input"] == pin_common.LOCAL_SETTINGS)]
+    differences, hooks_only, others = compared()
     if pin is None:
         no_pin = f"pin copy 1, {pin_file}, cannot be read or holds no manifest, so no input could be compared with the pinned one"
+    elif not comparable:
+        no_pin = f"pin copy 1, {pin_file}, names no segment, so no input could be compared with the pinned one"
+    elif segment is None:
+        no_pin = "no segment record is there to carry one, and the segment launch that is due writes its own"
     elif pinned_elsewhere is not None:
         # The pinned hook commands name another skill copy: re-armed on this one, the file differs from the pinned one
         # in those commands, and no pin is written over a changed skill copy.
@@ -647,8 +771,9 @@ def rearm(here: str) -> int:
         "differences": differences,
         "hooks_only": hooks_only,
         "since": since,
-        "recorded": recorded,
-        "probe_exit": started.returncode,
+        "probed": probed,
+        "named": named,
+        "probe_exit": None if started is None else started.returncode,
         "segment": segment,
         "no_pin": no_pin,
         "reason": reason,
@@ -663,7 +788,8 @@ def rearm(here: str) -> int:
             f"it read {json.dumps(typed)} where it waits for the word {WORD}, so it wrote nothing; type rearm.py again, "
             f"and the word {WORD}, to re-arm UCG's hooks"
         )
-    found = launch_steps.interpreter_and_tool_paths(folder, common_dir, {"start_path": recorded} if started.returncode == 0 else None)
+    passed = started is not None and started.returncode == 0
+    found = launch_steps.interpreter_and_tool_paths(folder, common_dir, {"start_path": probed} if passed else None)
     written = launch_steps.arm(folder, common_dir, found["interpreter"]["start_path"], settings, chosen)
     now = record_io.utc_time()
     entry = {"entry": _ENTRY, "written_at": now, **found["interpreter"], **found["tool_paths"], **launch_steps.armed_fields(folder, chosen)}
@@ -707,13 +833,14 @@ def rearm(here: str) -> int:
     else:
         closing = f"{_SAID} re-armed UCG's hooks on {rearmed}{appended} and wrote no new pin, since {no_pin}."
     if segment is None:
-        closing += " " + _NEXT_STEP
+        closing += " " + _launch_next(common_dir, others)
     shown = {
         "found": {
             "recorded_start_path": recorded,
             "guard_commands": armed,
-            "probe_exit": started.returncode,
-            "probe_stderr": started.stderr[-2000:],
+            "start_path_probed": probed,
+            "probe_exit": None if started is None else started.returncode,
+            "probe_stderr": None if started is None else started.stderr[-2000:],
         },
         "interpreter": found["interpreter"],
         "account_can_write": found["account_can_write"],

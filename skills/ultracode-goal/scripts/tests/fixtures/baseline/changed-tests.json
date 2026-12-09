@@ -781,6 +781,14 @@
       ],
       "outside": "b390d24c8ec052afbd62fceb81581bba4d4496f3178f0e54e68a493c4aed5536",
       "words": "invocations on one run folder take turns under a lock and each move is a rename: two test functions run the script's own write in processes of their own, a second invocation started inside the first one's lock waits its turn, and an invocation killed at each step leaves every trail under one name, each with a seeded copy (the lock taken out, moves that link then unlink); the run folder listings leave the lock file out, a failed move into place refuses the rename, the test of two invocations at once in one process is removed, and something that is no trail at the trail name, a folder or a link to no file, ends the write cleanly"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "6f90a85307fe8ccfdfa32d250e4eccfe1cc8bc8454c0ee468de3c0ca9454b732",
+      "words": "the reviewed list of sentences on a hook rejection gains the preflight sentence on the baseline check of a launch due on an unfinished segment, which now names UCG's own hook commands beside its refusal of a launch"
     }
   ]
 }

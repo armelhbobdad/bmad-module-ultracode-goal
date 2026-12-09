@@ -482,10 +482,68 @@ def allow_rule(start_path: str) -> str:
     return f"Bash({shlex.quote(start_path)}{_RULE_END}"
 
 
+def allowed_start_paths(settings: dict) -> list[str]:
+    """The start path each allow rule of the kernel start form in `settings`, as `read_settings` read it, names (the
+    rule `allow_rule` writes for it), in file order."""
+    found = []
+    for rule in settings.get("permissions", {}).get("allow", []):
+        if not (rule.startswith("Bash(") and rule.endswith(_RULE_END)):
+            continue
+        try:
+            words = shlex.split(rule[len("Bash(") : -len(_RULE_END)])
+        except ValueError:
+            continue
+        if len(words) == 1 and os.path.isabs(words[0]) and allow_rule(words[0]) == rule:
+            found.append(words[0])
+    return found
+
+
+def hook_roots(settings: dict) -> list[str]:
+    """The skill root each of UCG's hook commands in `settings` names by an absolute path to its hook script
+    (`<root>/scripts/hooks/<hook>`), in file order, the guard's first. A relative path, 8.0.0's form, names none."""
+    roots: list[str] = []
+    for event, hook in (("PreToolUse", GUARD_HOOK), ("Stop", STOP_HOOK)):
+        tail = "/scripts/hooks/" + hook
+        for group in settings.get("hooks", {}).get(event, []):
+            for item in group.get("hooks", []):
+                command = item.get("command")
+                if not isinstance(command, str) or hook not in command:
+                    continue
+                try:
+                    words = shlex.split(command)
+                except ValueError:
+                    continue
+                roots += [word[: -len(tail)] for word in words if os.path.isabs(word) and word.endswith(tail)]
+    return roots
+
+
+def rearmed_hashes(settings: dict, common_dir) -> frozenset[str]:
+    """The hashes the manifest gives the local settings file that holds `settings`, as `read_settings` read it, armed
+    again (armed_settings) on each start path and from each skill copy an arming of the repository whose git common
+    dir is `common_dir` may have pinned it with: every start path a segment record holds or a kernel-form allow rule
+    in `settings` names, since an arming keeps the rule of a start path no record holds, so a record lost since
+    leaves it there; and this skill copy, every one a segment record names and every one UCG's hook commands in
+    `settings` name. A file that differs from one an arming wrote only in UCG's hook commands, which every arming
+    rewrites, hashes as that one did under one of them."""
+    starts = sorted(recorded_start_paths(common_dir) | set(allowed_start_paths(settings)))
+    roots = sorted({SKILL_ROOT, *_recorded(common_dir, SKILL_ROOT_KEY), *hook_roots(settings)})
+    return frozenset(
+        pin_common.local_settings_hash(json.dumps(armed_settings(settings, start, common_dir, root)).encode())
+        for start in starts
+        for root in roots
+    )
+
+
 def recorded_start_paths(common_dir) -> frozenset[str]:
     """Every start path an entry of a segment record of the repository whose git common dir is `common_dir` holds,
     in any segment: those an arming of this repository wrote an allow rule for. A record that cannot be read adds
     none."""
+    return _recorded(common_dir, "start_path")
+
+
+def _recorded(common_dir, key: str) -> frozenset[str]:
+    """Every text an entry of a segment record of the repository whose git common dir is `common_dir` holds under
+    `key`, in any segment. A record that cannot be read adds none."""
     segments = record_path("segment-record", common_dir, segment_id="any", name=pin_common.SEGMENT_RECORD).parent.parent
     try:
         names = os.listdir(segments)
@@ -500,7 +558,7 @@ def recorded_start_paths(common_dir) -> frozenset[str]:
             entries = record_io.read_lines(path, schema=pin_common.SEGMENT_SCHEMA)
         except (OSError, record_io.RecordError):
             continue
-        found.update(entry["start_path"] for entry in entries if isinstance(entry.get("start_path"), str))
+        found.update(entry[key] for entry in entries if isinstance(entry.get(key), str))
     return frozenset(found)
 
 

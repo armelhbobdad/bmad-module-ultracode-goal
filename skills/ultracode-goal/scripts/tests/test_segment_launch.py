@@ -1814,6 +1814,50 @@ def test_launch_due_on_an_unfinished_segment(state, inputs, repository):
         assert printed["consumed"] == [_entry_hash(ruling)], printed["consumed"]
 
 
+@pytest.mark.parametrize("interpreter", ["the-pinned-one", "another-one-first-on-path"])
+@pytest.mark.parametrize("state", _UNFINISHED)
+def test_relaunch_stopped_after_it_armed_completes(state, interpreter, repository, tmp_path):
+    """A launch due on an unfinished segment, with no step-log entry to consume, that armed UCG's hooks on the
+    interpreter it chose, the pinned one or another found first on PATH, and then stopped, its new segment's folder
+    not made: the next preflight completes the launch, since the local settings file differs from the pinned one only
+    in UCG's hook commands, which every arming rewrites."""
+    fixture = repository
+    first = _launched(fixture)
+    env = fixture.env
+    if interpreter == "another-one-first-on-path":
+        found = tmp_path / "sample-other-python" / fixture.minor
+        found.parent.mkdir()
+        os.symlink(fixture.interpreter, found)
+        env = dict(fixture.env, PATH=os.pathsep.join([str(fixture.bin), str(found.parent), str(fixture.python)]))
+    _unfinish(fixture, state, first["segment"])
+    settings = fixture.repo / ".claude" / "settings.local.json"
+    pinned = settings.read_bytes()
+    segments = _state_root(fixture) / "segments"
+    mode = stat.S_IMODE(segments.stat().st_mode)
+    record = _path(fixture, "segment-record", segment_id=first["segment"], name="segment")
+    try:
+        segments.chmod(0o555)
+        try:
+            stopped = fixture.run(env=env)
+        finally:
+            segments.chmod(mode)
+        assert stopped.returncode == 1 and "Traceback" not in stopped.stderr, (stopped.returncode, stopped.stderr)
+        assert "then run preflight again" in stopped.stderr, stopped.stderr
+        # It armed before it stopped: on another interpreter, the hook commands now differ from the pinned ones.
+        assert (settings.read_bytes() != pinned) == (interpreter == "another-one-first-on-path")
+
+        again = fixture.run(env=env)
+    finally:
+        if state == "record-unreadable":
+            record.chmod(0o644)
+
+    assert again.returncode == 0, again.stderr
+    printed = json.loads(again.stdout)["launch"]
+    assert printed["segment"] != first["segment"]
+    assert _completed(fixture, printed) == []
+    assert "launch" not in _report(fixture.run(env=env))
+
+
 # Written into a copy of preflight_check.py before its main guard: a clock that reads the same second at every
 # launch, as two launches a second apart can.
 _SAME_SECOND = """

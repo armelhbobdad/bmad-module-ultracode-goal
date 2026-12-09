@@ -945,6 +945,11 @@ def manifest(project_root, segment_id: str) -> dict:
     }
 
 
+def digest_with(manifest: dict, name: str, sha256: str) -> str:
+    """The digest of the manifest `manifest` with `sha256` taken as the hash of its input `name`."""
+    return record_io.canonical_hash({key: sha256 if key == name else value["sha256"] for key, value in manifest["inputs"].items()})
+
+
 def read_pin(common_dir) -> dict | None:
     """The pin pin copy 1 of the repository whose git common dir is `common_dir` holds, when it can be read and holds
     a manifest; None otherwise. A pin a newer release wrote raises record_io.NewerSchemaError."""

@@ -585,7 +585,7 @@ _TRIGGERS = {
     "start-path-spelled-another-way": "recorded",
     "common-dir-of-another-repository": "recorded",
     "second-guard-entry-beside-it": "recorded",
-    "no-recorded-start-path": "found",
+    "no-recorded-start-path-and-the-armed-one-gone": "found",
     "start-path-gone-and-the-recorded-git-removed": "found",
     "stop-hook-alone-in-the-uv-run-form": "recorded",
     "stop-hook-alone-naming-a-script-where-no-file-is": "recorded",
@@ -650,7 +650,9 @@ def _break(fixture, tmp_path: Path, case: str, start: str, common: str) -> None:
     elif case == "second-guard-entry-beside-it":
         settings["hooks"]["PreToolUse"].append({"matcher": "Bash", "hooks": [{"type": "command", "command": _eight_x_command(_GUARD)}]})
     else:
+        # No entry of the record holds a start path, and the one the armed guard command names is gone.
         _drop_start_paths(fixture)
+        os.unlink(start)
     _write(settings_file, settings)
 
 
@@ -676,7 +678,7 @@ def test_trigger_cases(case, launch_repository, tmp_path):
     assert [item for group in settings["hooks"]["PreToolUse"] for item in group["hooks"] if _GUARD in item["command"]][0]["onFailure"] == "block"
     # The allow rule of the kernel start form on that interpreter, and an earlier one only where no segment record
     # holds its start path: there the rule is no longer one an arming of this repository is known to have written.
-    kept = [_rule(start)] if case == "no-recorded-start-path" else []
+    kept = [_rule(start)] if case == "no-recorded-start-path-and-the-armed-one-gone" else []
     assert [rule for rule in settings["permissions"]["allow"] if rule.endswith(" -I -S -B:*)")] == [*kept, _rule(armed)]
     assert json.loads(done.stdout)["rearmed"]["guard"] == _kernel_form(armed, _GUARD, common)
 
@@ -1523,6 +1525,8 @@ def test_no_pin_where_the_pin_or_segment_cannot_be_read(case, launch_repository,
         for path in (_pin_file(fixture), root / "pin" / "pin.json"):
             path.write_text(data, encoding="utf-8")
     else:
+        # The interpreter the hooks start on gone too, so the hooks cannot start.
+        os.unlink(start)
         shutil.rmtree(root / "segments")
     old_pins = _pins(fixture)
 
@@ -1537,13 +1541,173 @@ def test_no_pin_where_the_pin_or_segment_cannot_be_read(case, launch_repository,
         assert "\n  none compared: pin copy 1 cannot be read or holds no manifest\n" in done.stderr, done.stderr
         assert f"pin copy 1, {_pin_file(fixture)}, cannot be read or holds no manifest" in _words(closing), closing
         return
-    # No segment's folder to append to: none is made, and it says so before and after it writes, naming preflight's
-    # segment launch as the next step.
+    # No segment's folder to append to: none is made, and it says so before and after it writes. The plan-row record the
+    # pin hashed went with its segment's folder, so it names the step that works: a pin-break ruling, then preflight's
+    # segment launch.
     assert not os.path.lexists(root / "segments"), sorted(os.listdir(root / "segments"))
     assert "\n  no segment-record entry, since no segment folder under the state root holds a record that reads;\n" in done.stderr, done.stderr
     assert "the segment None" not in done.stderr, done.stderr
-    assert "appended no segment-record entry" in closing and "`plan-row-record`" in closing, closing
-    assert "The next step is preflight's segment launch" in _words(closing), closing
+    words = _words(closing)
+    assert "appended no segment-record entry" in words and "no segment record is there to carry one" in words, closing
+    assert "These inputs differ from the pinned ones other than in UCG's hook commands: `plan-row-record`" in words, closing
+    assert '"entry": "pin-break-ruling"' in words and "then preflight's segment launch" in words, closing
+
+
+# ---------------------------------------------------------------------------
+# Where no segment record that reads holds a start path, the step it names launches
+# ---------------------------------------------------------------------------
+
+# Each case: what is left of the current segment's record, and whether the interpreter the hooks start on is gone or
+# the hooks are sound.
+_NO_START = [
+    ("record-deleted", "start-path-gone"),
+    ("record-damaged", "start-path-gone"),
+    ("record-deleted", "sound"),
+    ("record-damaged", "sound"),
+    ("record-with-no-start-path", "sound"),
+]
+
+
+def _leave_no_start_path(fixture, state: str) -> None:
+    """Leave the current segment's record holding no start path a reader takes, as `state` says, its folder and its
+    plan-row record kept."""
+    record = _current_record(fixture)
+    if state == "record-deleted":
+        record.unlink()
+    elif state == "record-damaged":
+        # A line that is no JSON before the last whole entry: the record reads as none.
+        lines = record.read_bytes().splitlines(keepends=True)
+        record.write_bytes(b"".join([*lines[:-1], b"sample damaged line\n", lines[-1]]))
+    else:
+        _drop_start_paths(fixture)
+
+
+def _preflight_the_guard_lets_through(fixture) -> list[str]:
+    """Preflight in the kernel start form on the start path the armed guard command names: the one kernel call the
+    guard lets through where no segment record holds a start path."""
+    own = shlex.split(_ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD)[0])[0]
+    return [
+        own,
+        *_FLAGS,
+        str(_PREFLIGHT),
+        "--project-root",
+        str(fixture.repo),
+        "--epic",
+        "61",
+        "--tea-config",
+        "{project-root}/_bmad/tea/config.yaml",
+        "--impl-artifacts",
+        "{project-root}/_bmad-output/implementation-artifacts",
+    ]
+
+
+@pytest.mark.parametrize(("state", "hooks"), _NO_START, ids=[f"{state}-{hooks}" for state, hooks in _NO_START])
+def test_no_recorded_start_path_ends_in_a_launch(state, hooks, launch_repository, tmp_path):
+    """Where no segment record that reads holds a start path, rearm.py probes the start path the armed guard command
+    names: it refuses hooks sound there, and re-arms hooks that cannot start without writing a pin; either way it
+    names preflight's segment launch as the next step, and that launch, started as the guard lets it through, runs."""
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, common = _pin(fixture, env=env)
+    first = _current_record(fixture).parent.name
+    env, found = _with_found(fixture, tmp_path, env)
+    _leave_no_start_path(fixture, state)
+    if hooks == "start-path-gone":
+        os.unlink(start)
+    old_pins = _pins(fixture)
+
+    done = _rearm(fixture, env=env, answer=_TYPED)
+
+    assert "Traceback" not in done.stderr, done.stderr
+    if hooks == "sound":
+        assert done.returncode == 1 and not done.stdout, (done.returncode, done.stderr)
+        said = _words(done.stderr)
+        assert f"the hooks are sound" in said and f"on the start path the guard command names {start}," in said, said
+        assert "The next step is preflight's segment launch" in said, said
+        armed = start
+    else:
+        assert done.returncode == 0, done.stderr
+        closing = _words(_closing(done.stderr))
+        # The plan-row record of the segment pin copy 1 names is as pinned, and the closing says so by naming none.
+        assert "wrote no new pin" in closing and "`plan-row-record`" not in closing, closing
+        assert "The next step is preflight's segment launch" in closing, closing
+        armed = str(found)
+    assert _pins(fixture) == old_pins, "rearm.py wrote a pin or a pin-history entry"
+    guard = _ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD)
+    assert guard == [_kernel_form(armed, _GUARD, common)], guard
+
+    argv = _preflight_the_guard_lets_through(fixture)
+    allowed = _hook(guard[0], _bash_call(shlex.join(argv), fixture), fixture, env)
+    assert allowed.returncode == 0 and '"deny"' not in allowed.stdout, (allowed.returncode, allowed.stdout, allowed.stderr)
+    launched = subprocess.run(argv, cwd=fixture.repo, env=env, capture_output=True, text=True, timeout=_TIMEOUT)
+
+    assert launched.returncode == 0, launched.stderr
+    printed = json.loads(launched.stdout)["launch"]
+    assert printed["segment"] != first, printed["segment"]
+    # The launch completed: the guard it armed lets a kernel call through on the start path its record holds.
+    guard = _ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD)
+    ran = _hook(guard[0], _bash_call(_kernel_call(printed["interpreter"]["start_path"]), fixture), fixture, env)
+    assert ran.returncode == 0 and '"deny"' not in ran.stdout, (ran.returncode, ran.stdout, ran.stderr)
+
+
+# ---------------------------------------------------------------------------
+# A NUL character in a hook command, and the file the refusal on a repository no launch pinned names
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("where", ["a-folder-on-the-way-up", "the-armed-folder"])
+def test_nul_in_a_hook_command_refused_in_one_line(where, launch_repository):
+    """A hook command of UCG's holding a NUL character: in a local settings file on the way up it is read as naming
+    no common dir, and the folder is passed over; in the armed folder's own file it is refused, naming that file.
+    Either way rearm.py ends on one line of refusal and writes nothing."""
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    _start, common = _pin(fixture, env=env)
+    command = "'/sample-tools\x00x/python3' -I -S -B /sample-skill/scripts/hooks/guard_pretooluse.py"
+    if where == "a-folder-on-the-way-up":
+        typed_in = fixture.repo / "sample-docs" / "sample-sub"
+        _write(typed_in / _SETTINGS, {"hooks": {"PreToolUse": [{"matcher": "*", "hooks": [{"type": "command", "command": command}]}]}})
+    else:
+        typed_in = fixture.repo
+        settings = _read(_settings_file(fixture))
+        settings["hooks"]["PreToolUse"].append({"matcher": "Bash", "hooks": [{"type": "command", "command": f"{command} {shlex.quote(common)}"}]})
+        _write(_settings_file(fixture), settings)
+    before = _snapshot(fixture)
+
+    done = _rearm(fixture, env=env, cwd=typed_in, answer=_TYPED)
+
+    assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stderr)
+    lines = done.stderr.strip().splitlines()
+    assert len(lines) == 1 and lines[0].startswith("UltraCode-Goal: rearm.py refuses: "), lines
+    if where == "a-folder-on-the-way-up":
+        assert "the hooks are sound" in lines[0], lines[0]
+    else:
+        assert f"a PreToolUse hook item in {_settings_file(fixture)} names {_GUARD} in a command that holds a NUL character" in lines[0], lines[0]
+    assert _snapshot(fixture) == before
+
+
+@pytest.mark.parametrize("typed_in", ["the-project-root", "a-folder-below-it", "the-top-of-its-checkout"])
+def test_no_witness_names_the_file_holding_the_hooks(typed_in, launch_repository):
+    """On a repository no launch pinned, with the hooks an 8.x release armed in the local settings file of a project
+    root below the top of its checkout, the refusal names that file where it was typed in that project root or below
+    it, and names no file that holds none where it was typed above it."""
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    project = fixture.repo / "sample-project"
+    _write(project / _SETTINGS, _armed_by_eight_x())
+    where = {"the-project-root": project, "a-folder-below-it": project / "sample-docs", "the-top-of-its-checkout": fixture.repo}[typed_in]
+    where.mkdir(parents=True, exist_ok=True)
+
+    done = _rearm(fixture, env=env, cwd=where)
+
+    assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stderr)
+    said = _words(done.stderr)
+    assert "no 9.0.0 launch has pinned this repository" in said, said
+    assert os.path.realpath(fixture.repo / _SETTINGS) not in said, said
+    if typed_in == "the-top-of-its-checkout":
+        assert f"none from {os.path.realpath(fixture.repo)} up to the top of its checkout" in said, said
+    else:
+        assert f"remove them by hand from {os.path.realpath(project / _SETTINGS)}, outside the session" in said, said
 
 
 # Each broken pin pair, and what the refusal says differs.
