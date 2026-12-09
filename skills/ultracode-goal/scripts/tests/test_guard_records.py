@@ -26,6 +26,11 @@ a path as the latch rule reads the latch, and a name on its own counts (the repo
   what reads them or leaves them alone (a Read, Grep and Glob call, a plain read of a record by Bash, a kernel call in
   the kernel start form that names a path there, the build's own searches, regular expressions and globs, commands
   that name none) is let through.
+- `test_the_spellings_bash_reads`: a command that removes a record, or the segment folders, through each spelling bash
+  reads that the guard's closed list names (a command inside a `case` arm, a path in a `for` or `select` list, a `**`
+  glob, a bracket expression, a name split by a line continuation, a brace sequence with a sign or leading zeros, a
+  locale quote `$"..."`, and an ANSI-C quote that a NUL ends), written from `/`, from `~` and against the working
+  folder, is refused; a seeded copy of the guard with each spelling's reading taken out lets one of its cases through.
 - `test_ways_around_the_rule`: a path written through a link the same command makes, after a `cd` the rule does not
   read, below a folder an option names, or through a hard-linked copy, and a moved checkout that spells pin copy 1's
   name, and a path from `~` with a glob in place of the key, are refused by the key, the name or the folder they
