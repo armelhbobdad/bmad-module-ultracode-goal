@@ -732,7 +732,7 @@
     {
       "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
       "done": [
-        "reviewed list extended"
+        "helpers changed"
       ],
       "outside": "b81f39d462aa52a7b00c42b5f25a8cce5d964e6633c0392e3ecdb853e27ceb02",
       "words": "the reviewed sentence on a kernel script that refuses the first-launch form on a pinned repository, in the ucg-resolve and ucg-status skills, now names the re-arm script of the skill copy the pinned hook commands name, so its entries hold their new hashes"
@@ -760,7 +760,7 @@
     {
       "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
       "done": [
-        "reviewed list extended"
+        "helpers changed"
       ],
       "outside": "59feaef4bd185f797da51a969260c91639445fd1258f9fcd76c088bde6cc905f",
       "words": "the reviewed sentence on a kernel script that refuses the first-launch form on a pinned repository, in the ucg-resolve and ucg-status skills, now names the re-arm script of the skill copy rearm.py chooses, the one UCG's hook commands name, else the one the last arming recorded, so its entries hold their new hashes"
