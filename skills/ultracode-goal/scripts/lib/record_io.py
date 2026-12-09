@@ -37,6 +37,9 @@ every object carries ``schema``, an integer from 1.
   piece before it never reads as a whole entry. No line is glued to a cut-off
   one, and a closing write cut off in turn is named, with the piece before it,
   by the next append.
+- ``log_lines`` gives the lines that hold the entries ``log_entries`` hands
+  on, as bytes, so two copies of one log compare by them; ``whole_part`` gives
+  a log's bytes up to the end of its last whole entry.
 - ``read_lines`` leaves out everything after the log's last whole entry, skips
   a run of lines a cut-line entry right after it names exactly, a whole entry
   among them included, each with a note on stderr naming the log and the
@@ -54,8 +57,8 @@ every object carries ``schema``, an integer from 1.
   between its two readings, beside their two times (``reading``, ``interval``).
 - ``held_lock(path)`` holds an exclusive ``fcntl.flock`` on the file at
   ``path``, created with mode ``0o600`` where it is absent, for the body of a
-  ``with``: a second holder waits until the first one's body ends or its
-  process dies, and the file stays behind.
+  ``with``, which gets the descriptor: a second holder waits until the first
+  one's body ends or its process dies, and the file stays behind.
 
 No folder is created here: a writer's caller makes the record's folder.
 
@@ -157,6 +160,21 @@ def log_entries(data: bytes, check, note) -> list[dict]:
     naming other bytes than the run right before it, raise RecordError: the log cannot be read. `check` is called
     on each entry read, the latest first, and `note` with the words of each piece left out or skipped."""
     starts, entries = _lines(data)
+    return [entries[index] for index in _kept(data, starts, entries, check, note)]
+
+
+def log_lines(data: bytes) -> list[bytes]:
+    """The lines of a log holding `data` that hold the entries log_entries hands on, in order, each as its bytes,
+    its line break included; RecordError where log_entries raises it. Two copies of one log compare by these."""
+    starts, entries = _lines(data)
+    bounds = [*starts, len(data)]
+    kept = _kept(data, starts, entries, lambda entry: None, lambda text: None)
+    return [data[bounds[index] : bounds[index + 1]] for index in kept]
+
+
+def _kept(data: bytes, starts: list[int], entries: list[dict | None], check, note) -> list[int]:
+    """The indexes of the lines of a log holding `data` (lines `starts`, entries `entries`) whose entries
+    log_entries hands on, in order, by its rule."""
     last = max((index for index, entry in enumerate(entries) if entry is not None), default=-1)
     end = starts[last + 1] if last + 1 < len(starts) else len(data)
     if end < len(data):
@@ -172,7 +190,7 @@ def log_entries(data: bytes, check, note) -> list[dict]:
             raise RecordError(f"line {index + 1} is not a whole entry, and no cut-line entry right after it names it")
         check(entry)
         if CUT_LINE_KEY not in entry:
-            kept.append(entry)
+            kept.append(index)
             index -= 1
             continue
         first = _named_run(entry, data, starts, index)
@@ -188,6 +206,14 @@ def log_entries(data: bytes, check, note) -> list[dict]:
 
 
 # --- log_entries copy end ---
+
+
+def whole_part(data: bytes) -> bytes:
+    """The bytes of a log holding `data` up to the end of its last whole entry, as log_entries reads it: what follows
+    (an append under way or cut off part-way, which the next append names) left out."""
+    starts, entries = _lines(data)
+    last = max((index for index, entry in enumerate(entries) if entry is not None), default=-1)
+    return data[: starts[last + 1]] if last + 1 < len(starts) else data
 
 
 class NewerSchemaError(RecordError):
@@ -333,14 +359,14 @@ def _write_all(handle: int, data: bytes) -> None:
 
 
 @contextlib.contextmanager
-def held_lock(path: str | os.PathLike) -> Iterator[None]:
+def held_lock(path: str | os.PathLike) -> Iterator[int]:
     """Hold an exclusive `fcntl.flock` on the file at `path`, created with mode 0o600 where it is absent, for the
-    body of a `with`. Another holder of it waits; the lock goes when the body ends, or with the process that holds
-    it, and the file stays behind."""
+    body of a `with`, which gets the descriptor it locked. Another holder of it waits; the lock goes when the body
+    ends, or with the process that holds it, and the file stays behind."""
     lock = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        yield
+        yield lock
     finally:
         os.close(lock)
 

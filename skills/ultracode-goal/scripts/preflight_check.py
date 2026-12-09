@@ -129,7 +129,14 @@ neither does `--rollup` or `--assert-armed`.
     it, a null included, so a tool recorded as absent is printed once as
     gone and once as found again (`lib/launch_steps.py`); a first launch,
     one after a refused first launch included, prints none. Its step-log
-    listing starts after that launch's latest listing too.
+    listing starts after the latest listing of that segment whose pin
+    completed too (`launch_steps.completed_listings`).
+  - A launch holds an exclusive lock on `launch.lock` under the state root
+    from its first reading of the segment folders to its last write
+    (`_launch_lock`), so two preflights started together launch one after
+    the other, the second reading what the first wrote; a first launch
+    refused before it writes removes the state root it made, the lock file
+    included.
   - With no interpreter inside the tested range, step 3 removes the folders
     it made, prints the refusal on stderr and nothing on stdout, and exits 1.
   - A state root that cannot be placed (a relative `ULTRACODE_STATE_ROOT`, an
@@ -228,6 +235,7 @@ start_check.version(1, __file__)
 start_check.self_check(1, __file__)
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -2741,6 +2749,15 @@ def new_segment_id(previous: str | None) -> str:
     return segment
 
 
+def _followed(segment: str) -> bool:
+    """Whether the segment id `segment` reads as a time a second later than which a segment id can still name."""
+    try:
+        new_segment_id(segment)
+    except (ValueError, OverflowError):
+        return False
+    return True
+
+
 def _segment_record(common_dir: Path, segment: str) -> list[dict]:
     path = ucg_records.record_path("segment-record", common_dir, segment_id=segment, name=pin_common.SEGMENT_RECORD)
     return launch_steps.read_log(path, pin_common.SEGMENT_SCHEMA)
@@ -2821,9 +2838,10 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
     pin_common.level_histories(common_dir)
     # Past every segment folder, not only the current segment: a folder a stopped launch left, whose record does not
-    # read, is no segment's, and a new segment never writes into it.
-    folders = pin_common.segments_latest_first(common_dir)
-    segment = new_segment_id(folders[0] if folders else previous)
+    # read, is no segment's, and a new segment never writes into it. A folder whose name reads as no time, or as one
+    # no second follows (seg-99991231T235959Z), no launch made, and it is passed over.
+    folders = [name for name in pin_common.segments_latest_first(common_dir) if _followed(name)]
+    segment = new_segment_id(folders[0] if folders else None)
     launch_steps.write_segment_record(common_dir, segment, _segment_fields(project_root, found, options.workflow_values))
     rows = _plan_rows(project_root, options.impl_artifacts, options.epic)
     _write_plan_rows(common_dir, segment, pin_common.LAUNCH_PLAN_ROWS, "launch", options.epic, rows)
@@ -2969,16 +2987,18 @@ class LaunchRefused(Exception):
     """A launch that is due and may not run as things stand: its words name what stops it and the way out."""
 
 
-def _baseline_kept(project_root: Path, common_dir: Path, current: str | None) -> None:
+def _baseline_kept(project_root: Path, common_dir: Path) -> None:
     """Before a launch with no step-log entry to consume opens a new segment on a pinned repository whose latest segment
-    holds no completed launch: raise LaunchRefused where the pin library reads the pin pair as broken, unless the
-    half-made launch of the segment `current` itself left it half-written (pin_common.half_written_by), since a new pin
-    would hide it; and unless the files the pin hashes still hash to a digest the repository holds, the one pin copy 1
-    or pin copy 2 holds for the segment it names, or the one a half-made launch's `pin-write` entry holds for its own
-    segment, so no changed input becomes the new baseline without a step-log entry that accepts it. A pending ruling
-    or declaration is such an entry, and a launch that consumes one writes its pin as a pin break does."""
-    if pin_common.opt_in_state(common_dir).state == pin_common.BROKEN and not (
-        current is not None and pin_common.half_written_by(common_dir, current)
+    holds no completed launch: raise LaunchRefused where the pin library reads the pin pair as broken, unless a
+    half-made launch since the last completed one (pin_common.half_made_since_launch), the latest or an earlier one of
+    two or more stopped in a row, left it half-written (pin_common.half_written_by), since a new pin would hide it; and
+    unless the files the pin hashes still hash to a digest the repository holds, the one pin copy 1 or pin copy 2
+    holds for the segment it names, or the one a half-made launch's `pin-write` entry holds for its own segment, so no
+    changed input becomes the new baseline without a step-log entry that accepts it. A pending ruling or declaration
+    is such an entry, and a launch that consumes one writes its pin as a pin break does."""
+    half_made = pin_common.half_made_since_launch(common_dir)
+    if pin_common.opt_in_state(common_dir).state == pin_common.BROKEN and not any(
+        pin_common.half_written_by(common_dir, segment) for segment in half_made
     ):
         raise LaunchRefused(
             "UCG could not launch the segment: this repository's latest segment holds no completed launch, so a launch "
@@ -2996,9 +3016,10 @@ def _baseline_kept(project_root: Path, common_dir: Path, current: str | None) ->
             pin = None
         if pin is not None and isinstance(pin.get("segment"), str) and isinstance(pin.get("pin_digest"), str):
             held.append((pin["segment"], pin["pin_digest"]))
-    written = None if current is None else pin_common.pin_written(common_dir, current)
-    if written is not None:
-        held.append((current, written))
+    for segment in half_made:
+        written = pin_common.pin_written(common_dir, segment)
+        if written is not None:
+            held.append((segment, written))
     manifests: dict[str, dict] = {}
     for segment, digest in held:
         if not ids.SEGMENT_ID.fullmatch(segment):
@@ -3032,8 +3053,8 @@ def _segment_launch(project_root: Path, report: dict, options: argparse.Namespac
     it reads them to tell whether a launch is due. Where the latest segment holds no completed launch (launch_steps.unfinished),
     a launch is due with or without a trigger: it opens a new segment, consuming a pending trigger, and with none
     keeps the baseline, never over a broken pin pair (_baseline_kept). Raises launch_steps.NoInterpreter, launch_steps.ArmingError,
-    launch_steps.StateRootUnmade, ucg_records.StateRootError, pin_common.ManifestError and LaunchRefused, each a
-    refusal whose words name the way out, and the OSError of a file under the state root it cannot read or write, a
+    launch_steps.StateRootUnmade, ucg_records.StateRootError, pin_common.ManifestError, record_io.RecordError (a
+    record a newer UCG release wrote among them) and LaunchRefused, each a refusal whose words name the way out, and the OSError of a file under the state root it cannot read or write, a
     launch that only waits included, which main ends in one line too."""
     try:
         common_dir = ucg_records.find_common_dir(project_root)
@@ -3053,18 +3074,66 @@ def _segment_launch(project_root: Path, report: dict, options: argparse.Namespac
         return None
     if waits_on:
         return {"waits_on": waits_on}
-    kinds = {entry["entry"] for entry, _ in pending}
-    if not witness:
-        return _launch_segment(project_root, common_dir, FIRST_LAUNCH, pending, options)
-    if kinds & {launch_steps.BOUNDARY_DECLARATION, launch_steps.BROKEN_STATE_RULING}:
-        return _launch_segment(project_root, common_dir, BOUNDARY_RE_PIN, pending, options)
-    if unfinished:
-        # No completed launch to re-pin under: a new segment, a first launch where none ever completed.
-        reason = FIRST_LAUNCH if pin_common.last_launch_segment(common_dir) is None else BOUNDARY_RE_PIN
-        if not pending:
-            _baseline_kept(project_root, common_dir, current)
-        return _launch_segment(project_root, common_dir, reason, pending, options)
-    return _pin_break(project_root, common_dir, current, pending, options)
+    with _launch_lock(common_dir):
+        # Read again under the lock: a launch another preflight ran meanwhile may have done what was due.
+        witness = pin_common.has_pin(common_dir)
+        pending = launch_steps.pending_entries(common_dir)
+        current = pin_common.current_segment(common_dir) if witness else None
+        unfinished = witness and launch_steps.unfinished(common_dir, current)
+        if witness and not pending and not unfinished:
+            return None
+        kinds = {entry["entry"] for entry, _ in pending}
+        if not witness:
+            return _launch_segment(project_root, common_dir, FIRST_LAUNCH, pending, options)
+        if kinds & {launch_steps.BOUNDARY_DECLARATION, launch_steps.BROKEN_STATE_RULING}:
+            return _launch_segment(project_root, common_dir, BOUNDARY_RE_PIN, pending, options)
+        if unfinished:
+            # No completed launch to re-pin under: a new segment, a first launch where none ever completed.
+            reason = FIRST_LAUNCH if pin_common.last_launch_segment(common_dir) is None else BOUNDARY_RE_PIN
+            if not pending:
+                _baseline_kept(project_root, common_dir)
+            return _launch_segment(project_root, common_dir, reason, pending, options)
+        return _pin_break(project_root, common_dir, current, pending, options)
+
+
+# The file a launch holds a lock on under the state root, from its first reading of the segment folders to its last
+# write: two preflights started together on one repository launch one after the other, the second reading what the
+# first wrote.
+LAUNCH_LOCK = "launch.lock"
+
+
+@contextlib.contextmanager
+def _launch_lock(common_dir: Path):
+    """Hold the launch lock of the repository whose git common dir is `common_dir`: an exclusive lock on LAUNCH_LOCK
+    under its state root (record_io.held_lock), the state root made where it is absent. Where this made the state
+    root and the launch then ends in an error, the lock file and each folder this made that is left empty are removed
+    again, as a first launch refused before it writes leaves no state root; a preflight that waited on that file then
+    takes the lock on the one at its name."""
+    root = ucg_records.state_root(common_dir)
+    lock = root / LAUNCH_LOCK
+    while True:
+        try:
+            made = launch_steps.make_folders(root)
+        except OSError as error:
+            raise launch_steps.StateRootUnmade(launch_steps.unmade(root, error)) from None
+        with record_io.held_lock(lock) as held:
+            try:
+                taken = os.path.samestat(os.fstat(held), os.stat(lock))
+            except FileNotFoundError:
+                taken = False
+            if not taken:
+                continue
+            try:
+                yield
+            except BaseException:
+                if made:
+                    with contextlib.suppress(OSError):
+                        lock.unlink()
+                    for folder in reversed(made):
+                        with contextlib.suppress(OSError):
+                            os.rmdir(folder)
+                raise
+            return
 
 
 def _unusable(error: OSError) -> str:
@@ -3244,7 +3313,8 @@ def main(argv: list[str] | None = None) -> int:
     except (launch_steps.NoInterpreter, launch_steps.ArmingError, launch_steps.StateRootUnmade, LaunchRefused) as refusal:
         print(refusal, file=sys.stderr)
         return 1
-    except (ucg_records.StateRootError, pin_common.ManifestError) as refusal:
+    except (ucg_records.StateRootError, pin_common.ManifestError, record_io.RecordError) as refusal:
+        # A pin copy or a pin-history line a newer UCG release wrote among them, whose words name the way out.
         print(f"UCG could not launch the segment: {refusal}, then run preflight again.", file=sys.stderr)
         return 1
     except OSError as error:

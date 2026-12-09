@@ -442,6 +442,21 @@ def log_entries(data: bytes, check, note) -> list[dict]:
     naming other bytes than the run right before it, raise RecordError: the log cannot be read. `check` is called
     on each entry read, the latest first, and `note` with the words of each piece left out or skipped."""
     starts, entries = _lines(data)
+    return [entries[index] for index in _kept(data, starts, entries, check, note)]
+
+
+def log_lines(data: bytes) -> list[bytes]:
+    """The lines of a log holding `data` that hold the entries log_entries hands on, in order, each as its bytes,
+    its line break included; RecordError where log_entries raises it. Two copies of one log compare by these."""
+    starts, entries = _lines(data)
+    bounds = [*starts, len(data)]
+    kept = _kept(data, starts, entries, lambda entry: None, lambda text: None)
+    return [data[bounds[index] : bounds[index + 1]] for index in kept]
+
+
+def _kept(data: bytes, starts: list[int], entries: list[dict | None], check, note) -> list[int]:
+    """The indexes of the lines of a log holding `data` (lines `starts`, entries `entries`) whose entries
+    log_entries hands on, in order, by its rule."""
     last = max((index for index, entry in enumerate(entries) if entry is not None), default=-1)
     end = starts[last + 1] if last + 1 < len(starts) else len(data)
     if end < len(data):
@@ -457,7 +472,7 @@ def log_entries(data: bytes, check, note) -> list[dict]:
             raise RecordError(f"line {index + 1} is not a whole entry, and no cut-line entry right after it names it")
         check(entry)
         if CUT_LINE_KEY not in entry:
-            kept.append(entry)
+            kept.append(index)
             index -= 1
             continue
         first = _named_run(entry, data, starts, index)

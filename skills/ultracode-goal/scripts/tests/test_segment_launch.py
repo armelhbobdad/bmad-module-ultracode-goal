@@ -156,6 +156,7 @@ import shutil
 import stat
 import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -1313,6 +1314,397 @@ def test_launch_again_after_a_failed_write(launch, write, repository, tmp_path):
         rulings = [entry for entry in _history(fixture, "pin-history") if entry["class"] == "ruling"]
         assert [(entry["old_pin_digest"], entry["new_pin_digest"]) for entry in rulings][-1] == (old_digest, again["pin_digest"]), rulings
     # Nothing due once it completed.
+    assert "launch" not in _report(fixture.run())
+
+
+# ---------------------------------------------------------------------------
+# A launch after launches that failed in a row
+# ---------------------------------------------------------------------------
+
+# Each case: how many first launches fail in a row, the write the first one fails at, and the write each later one
+# fails at.
+_IN_A_ROW = [(count, first, later) for count in (2, 3) for first in _LAUNCH_WRITES for later in _LAUNCH_WRITES]
+# Written into a copy of preflight_check.py before its main guard: the write SAMPLE_FAILING_WRITE names fails as _FAILS
+# has it fail.
+_FAILING_WRITE = f"""
+_seeded_failures = {({write: _FAILURE + text for write, text in _FAILS.items()})!r}
+if os.environ.get("SAMPLE_FAILING_WRITE"):
+    exec(_seeded_failures[os.environ["SAMPLE_FAILING_WRITE"]], globals())
+"""
+
+
+@pytest.mark.parametrize(
+    ("count", "first", "later"), _IN_A_ROW, ids=[f"{count}-in-a-row-at-{first}-then-at-{later}" for count, first, later in _IN_A_ROW]
+)
+def test_launch_completes_after_launches_failed_in_a_row(count, first, later, repository, tmp_path):
+    """First launches that fail in a row, the first at one write and each later one at another, each saying to run
+    preflight again: whatever pin pair the failed ones left half-written, the earliest of them included, the next
+    preflight completes the launch, and nothing is due once it completed. Every failed launch runs one copy of the
+    scripts, as one installed skill does, so each arms UCG's hooks from the same folder."""
+    fixture = repository
+    script = _seeded_copy(tmp_path, "preflight_check.py", _FAILING_WRITE, wraps=(), before=_MAIN_GUARD)
+    for write in [first, *[later] * (count - 1)]:
+        failed = fixture.run(script=script, env=dict(fixture.env, SAMPLE_FAILING_WRITE=write))
+        assert failed.returncode == 1 and "Traceback" not in failed.stderr, (write, failed.returncode, failed.stderr)
+        assert "Permission denied (seeded)" in failed.stderr and "then run preflight again" in failed.stderr, failed.stderr
+
+    again = _launched(fixture)
+
+    assert _completed(fixture, again) == []
+    assert again["reason"] == "first-launch", again["reason"]
+    assert "launch" not in _report(fixture.run())
+
+
+# ---------------------------------------------------------------------------
+# A pin pair broken by another cause beside a half-made segment
+# ---------------------------------------------------------------------------
+
+# A pin-history line of a launch no segment of this repository made.
+_OTHER_LAUNCH = {"schema": 1, "class": "launch", "reason": "first-launch", "segment": "seg-20200101T000000Z", "written_at": "2020-01-01T00:00:00Z"}
+# The pin library's check of a pin pair a stopped launch left half-written, accepting every pair: written at the end
+# of lib/pin_common.py, where it binds the name again.
+_ACCEPTS_EVERY_PAIR = """
+
+
+def half_written_by(common_dir, segment):
+    return True
+"""
+
+
+def _another_pin(fixture) -> bytes:
+    """Pin copy 1's pin with a digest no input hashes to."""
+    pin = json.loads(_path(fixture, "pin-copy-1").read_bytes())
+    return (json.dumps({**pin, "pin_digest": "0" * 64}) + "\n").encode()
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "pin-copy-1-holding-another-digest",
+        "a-pin-history-line-of-another-launch",
+        "pin-copy-2-replaced",
+        "seeded-a-check-that-accepts-every-pair",
+    ],
+)
+def test_a_pair_broken_beside_a_half_made_segment_refuses(case, repository, tmp_path):
+    """A first launch stopped after pin copy 1, its segment half-made (a `pin-write` entry, no `launch` entry), then
+    its pin pair broken by another cause: preflight, with nothing to consume, refuses in one line naming the way out
+    a broken pin takes, and writes no segment; a check that accepts every pair is reported."""
+    fixture = repository
+    lib = _lib()
+    stop = _seeded_copy(tmp_path / "stop", "preflight_check.py", _PIN_COPY_STOP.replace("{count}", "1"), wraps=(), before=_MAIN_GUARD)
+    stopped = fixture.run(script=stop)
+    assert stopped.returncode == 75, stopped.stderr
+    common_dir = _common_dir(fixture)
+    half_made = lib.pin_common.current_segment(common_dir)
+    entries = [entry.get("entry") for entry in _segment_record(fixture, half_made)]
+    assert "pin-write" in entries and "launch" not in entries, entries
+    assert lib.pin_common.half_written_by(common_dir, half_made), "the stop alone left a pair the check accepts"
+    if case in ("pin-copy-1-holding-another-digest", "seeded-a-check-that-accepts-every-pair"):
+        _path(fixture, "pin-copy-1").write_bytes(_another_pin(fixture))
+    elif case == "a-pin-history-line-of-another-launch":
+        lib.record_io.append(_path(fixture, "pin-history-copy"), _OTHER_LAUNCH)
+    else:
+        _path(fixture, "pin-copy-2").parent.mkdir(parents=True, exist_ok=True)
+        _path(fixture, "pin-copy-2").write_bytes(_another_pin(fixture))
+    script = _SCRIPTS / "preflight_check.py"
+    if case.startswith("seeded"):
+        script = _seeded_copy(tmp_path / "seeded", "lib/pin_common.py", _ACCEPTS_EVERY_PAIR, wraps=("half_written_by",))
+    folders = _segments(fixture)
+
+    done = fixture.run(script=script)
+
+    problems = []
+    if done.returncode != 1 or done.stdout != "":
+        problems.append(f"exit {done.returncode}, where it refuses")
+    if len(done.stderr.strip().splitlines()) != 1 or lib.pin_common.BROKEN_PIN_WAY_OUT not in done.stderr:
+        problems.append(f"no one line naming the way out: {done.stderr}")
+    if _segments(fixture) != folders:
+        problems.append(f"a segment was opened: {_segments(fixture)}")
+    if case.startswith("seeded"):
+        assert problems, "a check that accepts every pair is not reported"
+    else:
+        assert problems == [], problems
+        assert "a new pin would hide that" in done.stderr, done.stderr
+
+
+# ---------------------------------------------------------------------------
+# A pin-history append cut part-way
+# ---------------------------------------------------------------------------
+
+# Written into a copy of preflight_check.py before its main guard: the launch's append to the pin-history copy named
+# {name} in the folder {folder} cut part-way, as a disk that fills cuts it: half its line written, then ENOSPC.
+_CUT_APPEND = """
+import errno as _errno
+
+_real_append_to_cut = record_io.append
+_real_write_all = record_io._write_all
+_cutting = []
+
+
+def _append_to_cut(path, record):
+    if (Path(path).name, Path(path).parent.name) == ({name!r}, {folder!r}) and not _cutting:
+        _cutting.append(path)
+    _real_append_to_cut(path, record)
+
+
+def _write_half_then_fail(handle, data):
+    if len(_cutting) == 1 and data.startswith(b"{{"):
+        _cutting.append(handle)
+        os.write(handle, data[: len(data) // 2])
+        raise OSError(_errno.ENOSPC, "No space left on device (seeded)", str(_cutting[0]))
+    _real_write_all(handle, data)
+
+
+record_io.append = _append_to_cut
+record_io._write_all = _write_half_then_fail
+"""
+_COPIES = {"common-dir-copy": ("pin-history-copy", "pin-history.jsonl", "ucg"), "state-root-copy": ("pin-history", "history.jsonl", "pin")}
+
+
+@pytest.mark.parametrize("copy", list(_COPIES))
+@pytest.mark.parametrize("launch", ["first-launch", "relaunch-on-a-record-with-no-start-path"])
+def test_launch_completes_after_a_pin_history_append_cut_part_way(launch, copy, repository, tmp_path):
+    """A launch whose append to one pin-history copy is cut part-way, half its line written: the next preflight
+    reads each copy by the log rule, so the piece cut off stands apart from a broken pair, and completes the launch;
+    its own append names the piece in the copy that holds it, and both copies then hold the same lines."""
+    fixture = repository
+    lib = _lib()
+    if launch != "first-launch":
+        first = _launched(fixture)
+        _unfinish(fixture, "record-with-no-start-path", first["segment"])
+    kind, name, folder = _COPIES[copy]
+    insertion = _CUT_APPEND.format(name=name, folder=folder)
+    cut = fixture.run(script=_seeded_copy(tmp_path, "preflight_check.py", insertion, wraps=(), before=_MAIN_GUARD))
+    assert cut.returncode == 1 and "No space left on device (seeded)" in cut.stderr, cut.stderr
+    assert "then run preflight again" in cut.stderr and "Traceback" not in cut.stderr, cut.stderr
+    assert not _path(fixture, kind).read_bytes().endswith(b"\n"), "no piece was cut off"
+
+    again = _launched(fixture)
+
+    assert _completed(fixture, again) == []
+    lines = [lib.record_io.log_lines(_path(fixture, held).read_bytes()) for held in ("pin-history-copy", "pin-history")]
+    assert lines[0] == lines[1], lines
+    assert b'"cut_line"' in _path(fixture, kind).read_bytes()
+    assert "launch" not in _report(fixture.run())
+
+
+# ---------------------------------------------------------------------------
+# The listing after a stopped pin break
+# ---------------------------------------------------------------------------
+
+_AFTER_STOPPED_BREAK = {
+    "pin-break-again-after-one-stopped-past-its-listing": (_LISTING_STOP, "pin-break", ["pin-break-ruling"]),
+    "pin-break-again-after-one-stopped-past-its-pin-history-entry": (_STOPS["pin-history"], "pin-break", ["pin-break-ruling"]),
+    "boundary-re-pin-after-a-pin-break-stopped-past-its-listing": (
+        _LISTING_STOP,
+        "boundary-re-pin",
+        ["pin-break-ruling", "boundary-declaration"],
+    ),
+    "a-second-pin-break-after-a-completed-one": (None, "pin-break", ["pin-break-ruling"]),
+}
+
+
+@pytest.mark.parametrize("case", list(_AFTER_STOPPED_BREAK))
+def test_listing_after_a_stopped_pin_break(case, repository, tmp_path):
+    """The step-log listing a launch prints starts at the last listing whose pin completed: a pin break stopped after
+    its listing, or after its pin, leaves its ruling in the listing of the launch that consumes it, and a completed
+    pin break's listing is where the next one starts."""
+    fixture = repository
+    first = _launched(fixture)
+    _change_pinned_input(fixture)
+    ruling = _declare(fixture, "pin-break-ruling", segment=first["segment"], story=_STORY)
+    stop, launch, listed = _AFTER_STOPPED_BREAK[case]
+    if stop is None:
+        assert _launched(fixture)["reason"] == "pin-break"
+        (fixture.repo / "_bmad" / "custom" / "ultracode-goal.toml").write_text('[workflow]\nmax_turns_per_story = 62\n', encoding="utf-8")
+        # A field of its own, so a ruling written in the same second as the first is no line already consumed.
+        ruling = _declare(fixture, "pin-break-ruling", segment=first["segment"], story=_STORY, sample_note="the second ruling")
+    else:
+        stopped = fixture.run(script=_seeded_copy(tmp_path, "preflight_check.py", stop, wraps=(), before=_MAIN_GUARD))
+        assert stopped.returncode == 75, stopped.stderr
+    consumed = [_entry_hash(ruling)]
+    if launch == "boundary-re-pin":
+        consumed.append(_entry_hash(_declare(fixture, "boundary-declaration", segment=first["segment"])))
+
+    printed = _launched(fixture)
+
+    assert printed["reason"] == launch, printed["reason"]
+    assert [entry.get("entry") for entry in printed["step_log_listing"]["entries"]] == listed, printed["step_log_listing"]
+    assert sorted(printed["consumed"]) == sorted(consumed), printed["consumed"]
+    assert _completed(fixture, printed) == []
+
+
+# ---------------------------------------------------------------------------
+# Two launches started together
+# ---------------------------------------------------------------------------
+
+# Written into a copy of preflight_check.py before its main guard: the launch's first write to its new segment's
+# record waits, once, until the test lets it go, having said where it waits.
+_PAUSED_BEFORE_ITS_RECORD = """
+import time as _time
+
+_real_record_after_pause = launch_steps.write_segment_record
+
+
+def _record_after_a_pause(common_dir, segment_id, entries):
+    marks = Path(os.environ["SAMPLE_PAUSE_FOLDER"])
+    if not (marks / "paused").exists():
+        (marks / "paused").write_text(segment_id, encoding="utf-8")
+        while not (marks / "go").exists():
+            _time.sleep(0.05)
+    _real_record_after_pause(common_dir, segment_id, entries)
+
+
+launch_steps.write_segment_record = _record_after_a_pause
+"""
+# The launch lock taken out: written before the main guard of a copy of preflight_check.py.
+_NO_LAUNCH_LOCK = """
+
+
+@contextlib.contextmanager
+def _launch_lock(common_dir):
+    yield
+"""
+
+
+def _preflight_started(fixture, script: Path, env: dict) -> subprocess.Popen:
+    """Preflight `script` started on the fixture's repository, as fixture.run starts it, without waiting for it."""
+    args = [
+        sys.executable,
+        str(script),
+        "--project-root",
+        str(fixture.repo),
+        "--epic",
+        "61",
+        "--tea-config",
+        "{project-root}/_bmad/tea/config.yaml",
+        "--impl-artifacts",
+        "{project-root}/_bmad-output/implementation-artifacts",
+    ]
+    return subprocess.Popen(args, env=env, cwd=fixture.home, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+
+
+def _waited_for(condition, seconds: float) -> bool:
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        if condition():
+            return True
+        time.sleep(0.05)
+    return condition()
+
+
+@pytest.mark.parametrize("launch", ["first-launch", "boundary-re-pin", "seeded-a-copy-with-the-launch-lock-taken-out"])
+def test_two_launches_started_together(launch, repository, tmp_path):
+    """Two preflights started together on one repository, the second while the first is paused inside its launch:
+    the second waits for the first, then reads what it wrote, so one of them launches, into a segment of its own, and
+    consumes a pending declaration once; a copy with the launch lock taken out is reported."""
+    fixture = repository
+    lib = _lib()
+    if launch == "boundary-re-pin":
+        first = _launched(fixture)
+        _declare(fixture, "boundary-declaration", segment=first["segment"])
+    before = set(_segments(fixture))
+    marks = tmp_path / "pause-marks"
+    marks.mkdir()
+    seeded = launch.startswith("seeded")
+    paused_insertion = _PAUSED_BEFORE_ITS_RECORD + (_NO_LAUNCH_LOCK if seeded else "")
+    paused_script = _seeded_copy(tmp_path / "paused", "preflight_check.py", paused_insertion, wraps=(), before=_MAIN_GUARD)
+    other_script = _SCRIPTS / "preflight_check.py"
+    if seeded:
+        other_script = _seeded_copy(tmp_path / "unlocked", "preflight_check.py", _NO_LAUNCH_LOCK, wraps=("_launch_lock",), before=_MAIN_GUARD)
+    paused = _preflight_started(fixture, paused_script, dict(fixture.env, SAMPLE_PAUSE_FOLDER=str(marks)))
+    try:
+        assert _waited_for(lambda: (marks / "paused").exists() or paused.poll() is not None, 120), "the first launch never paused"
+        assert paused.poll() is None, paused.communicate()
+        other = _preflight_started(fixture, other_script, fixture.env)
+        try:
+            other_ended = _waited_for(lambda: other.poll() is not None, 5)
+        finally:
+            (marks / "go").write_text("", encoding="utf-8")
+            out_other, err_other = other.communicate(timeout=180)
+    finally:
+        (marks / "go").write_text("", encoding="utf-8")
+        out_paused, err_paused = paused.communicate(timeout=180)
+
+    problems = []
+    if other_ended:
+        problems.append("the second preflight ended while the first one was paused inside its launch")
+    if (paused.returncode, other.returncode) != (0, 0):
+        problems.append(f"exits {paused.returncode} and {other.returncode}: {err_paused} {err_other}")
+    printed = [json.loads(out).get("launch") for out in (out_paused, out_other) if out.strip()]
+    launched = [entry for entry in printed if entry]
+    if len(launched) != 1:
+        problems.append(f"{len(launched)} launches printed, where one launches")
+    new = sorted(set(_segments(fixture)) - before)
+    records = {segment: [entry.get("entry") for entry in _segment_record(fixture, segment)] for segment in new}
+    if len(new) != 1 or any(entries.count("launch") != 1 for entries in records.values()):
+        problems.append(f"the new segments and their records: {records}")
+    if seeded:
+        assert problems, "two launches at once with no lock between them are not reported"
+        return
+    assert problems == [], problems
+    # The paused copy launched, so the guard is armed from its scripts folder.
+    assert _completed(fixture, launched[0], paused_script.parent) == []
+    assert lib.pin_common.last_launch_segment(_common_dir(fixture)) == launched[0]["segment"] == new[0]
+
+
+# ---------------------------------------------------------------------------
+# A record a newer release wrote, on a segment holding no completed launch
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("record", ["a-pin-of-a-newer-schema", "a-pin-history-line-of-a-newer-schema"])
+def test_newer_record_on_an_unfinished_segment_refused_in_one_line(record, repository):
+    """A pinned repository whose latest segment holds no completed launch, with nothing to consume, whose pin copies
+    or pin-history copies hold a record a newer release wrote: preflight refuses in one line naming that release as
+    the way out, exit 1, and writes no segment."""
+    fixture = repository
+    lib = _lib()
+    first = _launched(fixture)
+    _unfinish(fixture, "record-deleted", first["segment"])
+    if record == "a-pin-of-a-newer-schema":
+        pin = json.loads(_path(fixture, "pin-copy-1").read_bytes())
+        for kind in ("pin-copy-1", "pin-copy-2"):
+            _path(fixture, kind).write_text(json.dumps({**pin, "schema": 2}) + "\n", encoding="utf-8")
+    else:
+        for kind in ("pin-history-copy", "pin-history"):
+            lib.record_io.append(_path(fixture, kind), {**_OTHER_LAUNCH, "schema": 2})
+    argv, _command = _preflight_the_guard_allows(fixture)
+    folders = _segments(fixture)
+
+    done = subprocess.run(argv, cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180)
+
+    assert done.returncode == 1 and done.stdout == "", (done.returncode, done.stdout, done.stderr)
+    lines = [line for line in done.stderr.strip().splitlines() if not line.startswith("UCG could not read ")]
+    assert len(lines) == 1 and "Traceback" not in done.stderr, done.stderr
+    assert "a newer UCG release wrote this record" in lines[0] and "install that release or a later one" in lines[0], lines[0]
+    assert _segments(fixture) == folders
+
+
+# ---------------------------------------------------------------------------
+# A segment folder whose name no launch gives
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("folder", ["seg-99991231T235959Z", "seg-99999999T999999Z", "seg-20261340T000000Z"])
+def test_launch_passes_over_a_folder_named_past_the_clock(folder, repository):
+    """A folder in the segments folder whose name the segment id pattern takes, but which reads as no time or as one
+    no second follows, holding no record: a launch passes over it, names its own segment from the clock, completes,
+    and leaves that folder as it was; nothing is due once it completed."""
+    fixture = repository
+    first = _launched(fixture)
+    stray = _state_root(fixture) / "segments" / folder
+    stray.mkdir()
+    _declare(fixture, "boundary-declaration", segment=first["segment"])
+
+    done = fixture.run()
+
+    assert "Traceback" not in done.stderr, done.stderr
+    printed = _report(done)["launch"]
+    assert printed["reason"] == "boundary-re-pin" and printed["segment"] not in (first["segment"], folder), printed
+    assert _completed(fixture, printed) == []
+    assert stray.is_dir() and os.listdir(stray) == []
     assert "launch" not in _report(fixture.run())
 
 

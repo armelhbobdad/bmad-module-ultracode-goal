@@ -432,7 +432,8 @@ def test_newer_pin_refused(case, tmp_path):
 _EXTRA = _opt_in(["sample-entry-on"])
 _SECOND_EXTRA = _opt_in(["sample-second-entry-on"])
 
-# Each case: (the state read, the entries folded).
+# Each case: (the state read, the entries folded). Each copy is read by the log rule first: a piece an append cut off
+# part-way at its end, and a run a cut-line entry right after it names, are left out.
 _AGREEMENT = {
     "byte-equal": ("entries", ()),
     "common-dir-copy-one-held-line-longer": ("entries", ("sample-entry-on",)),
@@ -441,9 +442,13 @@ _AGREEMENT = {
     "one-line-longer-its-hash-held-by-an-earlier-segment-only": ("broken", ()),
     "two-lines-longer-each-hash-held": ("broken", ()),
     "two-lines-longer-their-joint-hash-held": ("broken", ()),
-    "one-final-line-without-its-line-break-held": ("broken", ()),
-    "one-whole-line-then-part-of-another-held": ("broken", ()),
+    "one-final-piece-without-its-line-break": ("entries", ()),
+    "one-whole-line-then-part-of-another-their-joint-hash-held": ("broken", ()),
+    "one-held-line-then-part-of-another": ("entries", ("sample-entry-on",)),
     "shorter-copy-ending-inside-a-line": ("broken", ()),
+    "shorter-copy-ending-inside-a-held-line": ("entries", ("sample-entry-on",)),
+    "a-piece-cut-off-in-one-copy-then-a-line-appended-to-both": ("entries", ("sample-entry-on",)),
+    "a-cut-line-entry-naming-other-bytes-than-the-run-before-it": ("broken", ()),
     "same-length-copies-differing-then-one-held-line": ("broken", ()),
     "one-held-line-longer-a-later-folder-no-segment-takes": ("entries", ("sample-entry-on",)),
     "one-held-line-longer-beside-entries-carrying-no-list-of-hashes": ("entries", ("sample-entry-on",)),
@@ -463,9 +468,11 @@ def test_history_agreement_rule(case, tmp_path):
         "state-root-copy-one-held-line-longer": [_hash(extra)],
         "two-lines-longer-each-hash-held": [_hash(extra), _hash(second)],
         "two-lines-longer-their-joint-hash-held": [_hash(extra + second)],
-        "one-final-line-without-its-line-break-held": [_hash(extra[:-1])],
-        "one-whole-line-then-part-of-another-held": [_hash(extra + second[:-1])],
+        "one-final-piece-without-its-line-break": [_hash(extra[:-1])],
+        "one-whole-line-then-part-of-another-their-joint-hash-held": [_hash(extra + second[:-1])],
+        "one-held-line-then-part-of-another": [_hash(extra)],
         "shorter-copy-ending-inside-a-line": [_hash(extra[10:])],
+        "shorter-copy-ending-inside-a-held-line": [_hash(extra)],
         "same-length-copies-differing-then-one-held-line": [_hash(extra)],
         "one-held-line-longer-a-later-folder-no-segment-takes": [_hash(extra)],
         "one-held-line-longer-beside-entries-carrying-no-list-of-hashes": [_hash(extra)],
@@ -519,14 +526,27 @@ def test_history_agreement_rule(case, tmp_path):
         add(common, extra)
     elif case in ("two-lines-longer-each-hash-held", "two-lines-longer-their-joint-hash-held"):
         add(common, extra + second)
-    elif case == "one-final-line-without-its-line-break-held":
+    elif case == "one-final-piece-without-its-line-break":
         add(common, extra[:-1])
-    elif case == "one-whole-line-then-part-of-another-held":
+    elif case in ("one-whole-line-then-part-of-another-their-joint-hash-held", "one-held-line-then-part-of-another"):
         add(common, extra + second[:-1])
-    elif case == "shorter-copy-ending-inside-a-line":
-        # The rest of the cut line is held, and is no whole line on its own.
+    elif case in ("shorter-copy-ending-inside-a-line", "shorter-copy-ending-inside-a-held-line"):
+        # The rest of the cut line is held, and is no whole line on its own; the whole line is held in the second case.
         add(common, extra)
         add(state, extra[:10])
+    elif case == "a-piece-cut-off-in-one-copy-then-a-line-appended-to-both":
+        # The next append names the piece before its own line, in the copy that holds it alone.
+        add(common, second[:15])
+        for path in (common, state):
+            _record_io().append(path, _EXTRA)
+        assert b'"cut_line"' in common.read_bytes()
+    elif case == "a-cut-line-entry-naming-other-bytes-than-the-run-before-it":
+        add(common, second[:15])
+        _record_io().append(common, _EXTRA)
+        _record_io().append(state, _EXTRA)
+        data = common.read_bytes()
+        named = json.loads(data.splitlines()[-2])["cut_line"]["sha256"]
+        common.write_bytes(data.replace(named.encode(), b"0" * len(named)))
     elif case == "same-length-copies-differing-then-one-held-line":
         first, other = _line(_opt_in(["sample-a-on"])), _line(_opt_in(["sample-b-on"]))
         assert len(first) == len(other) and first != other

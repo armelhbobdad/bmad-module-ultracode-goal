@@ -64,7 +64,8 @@ last completed launch is the latest segment whose readable record holds the
 entries are written (``last_launch_segment``); before the pin, the launch
 appends a ``pin-write`` entry naming the digest it writes (``pin_written``),
 so a pin pair it left half-written tells itself apart from one broken any
-other way (``half_written_by``). An entry of the run-history chain
+other way (``half_written_by``), also where two or more launches stopped in a
+row since the last completed one (``half_made_since_launch``). An entry of the run-history chain
 carries the pin digest under ``pin_digest`` too.
 
 - ``has_pin(common_dir)`` is true when any one witness exists: either pin copy,
@@ -89,9 +90,11 @@ carries the pin digest under ``pin_digest`` too.
   alone: each name once, where it first stands. Nothing else is read: a live
   file a feature uses turns no entry on or off. A pin or a pin-history entry a
   newer release wrote is refused, naming the way out.
-- Two pin copies agree when byte-equal. Two pin-history copies agree when
-  byte-equal, or when one is the other plus one final complete line whose hash
-  the current segment's record carries.
+- Two pin copies agree when byte-equal. Two pin-history copies agree when,
+  each read by the log rule (``record_io.log_lines``: a piece an append cut off
+  part-way, and the cut-line entry the next append writes to name it, left
+  out), they hold the same lines, or one holds the other's lines plus one final
+  line whose hash the current segment's record carries.
 - ``manifest(project_root, segment_id)`` hashes, input by input, both installed
   UCG copies (each UCG skill folder under ``.claude/skills/``, and the whole
   ``_bmad/ucg/``), each TEA skill folder a run profile can delegate to,
@@ -148,6 +151,7 @@ from typing import NamedTuple
 
 from lib import record_io
 from lib.ids import SEGMENT_ID
+from lib.record_io import RecordError, log_lines
 from lib.ucg_records import find_common_dir, record_path, same_common_dir, state_root
 
 # --- has_pin copy begin: the standard library and the resolver's bare names only, so the guard can hold this block line for line ---
@@ -235,7 +239,7 @@ def recorded_protected_branches(values: dict) -> list[str]:
 # --- has_pin copy end ---
 
 
-# --- pin_state copy begin: the standard library and the resolver's bare names only, so the guard can hold this block line for line ---
+# --- pin_state copy begin: the standard library and the bare names of the resolver and the log rule only, so the guard can hold this block line for line ---
 # The schema of the pin this release writes and reads.
 PIN_SCHEMA = 1
 # The key a segment-record entry carries the hashes of the pin-history entries it carries under.
@@ -268,19 +272,16 @@ def line_hash(line: bytes) -> str:
 
 
 def histories_agree(first: bytes, second: bytes, carried) -> bool:
-    """Whether two pin-history copies agree: byte-equal, or one the other plus one final complete line whose hash
-    is among `carried`."""
-    if first == second:
+    """Whether two pin-history copies agree, each read by the log rule (log_lines), so a piece an append cut off
+    part-way, and the cut-line entry that names it, are left out: the same lines, or one the other's lines plus one
+    final line whose hash is among `carried`. A copy that does not read by that rule agrees with none."""
+    try:
+        shorter, longer = sorted((log_lines(first), log_lines(second)), key=len)
+    except RecordError:
+        return False
+    if shorter == longer:
         return True
-    shorter, longer = sorted((first, second), key=len)
-    if not longer.startswith(shorter):
-        return False
-    if shorter and not shorter.endswith(b"\n"):
-        return False
-    extra = longer[len(shorter) :]
-    if not extra.endswith(b"\n") or extra.count(b"\n") != 1:
-        return False
-    return line_hash(extra) in carried
+    return len(longer) == len(shorter) + 1 and longer[:-1] == shorter and line_hash(longer[-1]) in carried
 
 
 def pin_held(data: bytes, common_dir) -> dict | None:
@@ -563,14 +564,45 @@ def pin_written(common_dir, segment: str) -> str | None:
     return digests[-1] if digests and isinstance(digests[-1], str) else None
 
 
+def half_made_since_launch(common_dir) -> list[str]:
+    """The segments a launch stopped or refused before its `launch` entry left since the last completed launch
+    (last_launch_segment), the latest first: each segment folder newer than that one's whose record reads and holds no
+    `launch` entry. Any of them may be the one whose pin writes the pin pair stands half-made by: a later one that
+    stopped before it wrote a pin copy leaves the pair as an earlier one left it."""
+    launched = last_launch_segment(common_dir)
+    found = []
+    for segment in segments_latest_first(common_dir):
+        if segment == launched:
+            break
+        entries = segment_entries(common_dir, segment)
+        if entries is not None and not any(entry.get("entry") == LAUNCH_ENTRY for entry in entries):
+            found.append(segment)
+    return found
+
+
+def history_hashes(common_dir) -> frozenset[str]:
+    """The hashes of the lines both pin-history copies hold, each read by the log rule; none where either cannot be
+    read."""
+    held = []
+    for kind in ("pin-history-copy", "pin-history"):
+        try:
+            held.append({line_hash(line) for line in log_lines(record_path(kind, common_dir).read_bytes())})
+        except (OSError, RecordError):
+            return frozenset()
+    return frozenset(held[0] & held[1])
+
+
 def half_written_by(common_dir, segment: str) -> bool:
     """Whether the pin pair reads broken only as the launch of the segment `segment`, which wrote no `launch` entry,
     leaves it when stopped while it writes the pin in its order (pin copy 1, pin copy 2, then the pin-history
     entries), over a sound pin or over none: the pin-history copies hold no entry yet (absent or empty, a first pin)
     or agree by the hashes that segment's record carries, and pin copy 1 is the pin the record says it wrote
-    (pin_written), with pin copy 2 absent, that same pin or, over an earlier pin, another pin a reader takes; or, a
-    first pin, neither pin copy written yet. A pin pair broken any other way, a copy removed, damaged or written by
-    hand, is not."""
+    (pin_written), with pin copy 2 absent, that same pin or, over an earlier pin, another pin a reader takes, or, over
+    none, the pin a launch stopped before it since the last completed one wrote (half_made_since_launch, pin_written);
+    or, a first pin, neither pin copy written yet. Each pin-history copy is read by the log rule first
+    (record_io.whole_part, histories_agree), so the piece a pin-history append cut off part-way left at its end (a
+    full disk, say) is left out, as the next append names it. A pin pair broken any other way, a copy removed, damaged
+    or written by hand, is not."""
     digest = pin_written(common_dir, segment)
     entries = segment_entries(common_dir, segment)
     if digest is None or entries is None or any(entry.get("entry") == LAUNCH_ENTRY for entry in entries):
@@ -583,7 +615,8 @@ def half_written_by(common_dir, segment: str) -> bool:
             held.append(None)
         except OSError:
             return False
-    first, second, histories = held[0], held[1], held[2:]
+    first, second = held[0], held[1]
+    histories = [None if data is None else record_io.whole_part(data) for data in held[2:]]
     fresh = not any(histories)
     if not fresh and (None in histories or not histories_agree(histories[0], histories[1], _carried_by(common_dir, segment))):
         return False
@@ -598,7 +631,16 @@ def half_written_by(common_dir, segment: str) -> bool:
         return False
     if second is None or second == first:
         return True
-    return not fresh and pin_held(second, common_dir) is not None
+    if not fresh:
+        return pin_held(second, common_dir) is not None
+    # Over no completed pin, pin copy 2 may hold the pin a launch stopped before this one, since the last completed
+    # launch, wrote: two or more launches stopped in a row.
+    earlier = pin_held(second, common_dir)
+    return earlier is not None and any(
+        (earlier.get("segment"), earlier.get(PIN_DIGEST_KEY)) == (other, pin_written(common_dir, other))
+        for other in half_made_since_launch(common_dir)
+        if other < segment
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -650,15 +692,16 @@ def _history_copies(common_dir) -> tuple[Path, Path]:
 
 def _level(copies: tuple[Path, Path], common_dir, held: list[bytes | None]) -> None:
     """Where the pin-history copies `copies`, holding `held`, agree only by one final line the shorter lacks, a line
-    the current segment's record carries, as the reader accepts it, append that line to the shorter. Any other pair is
-    left as it is, for the reader to judge."""
+    the current segment's record carries, as the reader accepts it, append that line to the shorter, whose append names
+    a piece an earlier append cut off at its end first. Any other pair is left as it is, for the reader to judge."""
     first, second = held
-    if first is None or second is None or first == second:
+    if first is None or second is None or not histories_agree(first, second, carried_hashes(common_dir)):
         return
-    if not histories_agree(first, second, carried_hashes(common_dir)):
+    lines = [log_lines(first), log_lines(second)]
+    if len(lines[0]) == len(lines[1]):
         return
-    shorter = 0 if len(first) < len(second) else 1
-    extra = held[1 - shorter][len(held[shorter]) :]
+    shorter = 0 if len(lines[0]) < len(lines[1]) else 1
+    extra = lines[1 - shorter][-1]
     try:
         entry = json.loads(extra)
         if record_io.encode_line(entry) != extra:

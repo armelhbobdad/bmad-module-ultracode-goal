@@ -141,10 +141,15 @@ preflight and ``rearm.py`` both tell it.
 
 Step 10, ``list_step_log(common_dir, segment_id, since=...)``, lists every
 step-log entry since the last pin: from where the latest listing of the
-segment ``since`` that says where it ended, by an integer ``to``, names (the
-previous segment's at a new segment's launch, the current one's at a pin
-break; the first entry when there is none, or when the log is now shorter) to
-the log's end. It appends that listing, its positions
+segment ``since`` that says where it ended, by an integer ``to``, and whose
+pin completed, names (the previous segment's at a new segment's launch, the
+current one's at a pin break; the first entry when there is none, or when the
+log is now shorter) to the log's end. A listing's pin completed where the
+segment's record holds its digest in the ``launch`` entry, in a ``pin-break``
+entry the ``pin-break-consumed`` entry that closes it follows, or in another
+entry (a ``rearm.py`` one) whose pin-history lines both copies hold
+(``completed_listings``): a pin break or a re-arm stopped after its listing
+leaves the entries it listed to the next one. It appends that listing, its positions
 ``from`` and ``to`` and its entries, to ``segments/<segment id>/step-log-listing.jsonl``
 and returns it with its digest, the sha256 of its line.
 ``step_log_since(common_dir, since)`` reads where that listing would start,
@@ -369,6 +374,20 @@ def _make(folder: Path) -> list[Path]:
     return missing[::-1]
 
 
+def make_folders(folder) -> list:
+    """Make `folder` and each folder above it that is absent; the folders made, the topmost first."""
+    return _make(Path(folder))
+
+
+def unmade(root, error: OSError) -> str:
+    """The words of StateRootUnmade for the state root `root`, which `error` kept from being made."""
+    return (
+        f"UCG could not make its state root {root}: {error.strerror or error} on {error.filename or root}. Make "
+        f"the folder above it one this account can write, or set {STATE_ROOT_VARIABLE} to the absolute path of "
+        "such a folder, then run preflight again."
+    )
+
+
 def interpreter_and_tool_paths(project_root, common_dir, recorded: dict | None = None) -> dict:
     """Launch step 3 on the repository at `project_root`, whose git common dir is `common_dir`, keeping what
     `recorded` holds: the chooser keeps its interpreter on its terms when it holds a start path, and each `git` and
@@ -379,11 +398,7 @@ def interpreter_and_tool_paths(project_root, common_dir, recorded: dict | None =
     try:
         made = _make(root)
     except OSError as error:
-        raise StateRootUnmade(
-            f"UCG could not make its state root {root}: {error.strerror or error} on {error.filename or root}. Make "
-            f"the folder above it one this account can write, or set {STATE_ROOT_VARIABLE} to the absolute path of "
-            "such a folder, then run preflight again."
-        ) from None
+        raise StateRootUnmade(unmade(root, error)) from None
     try:
         chosen = choose_interpreter(top_level(project_root), root, recorded if recorded.get("start_path") else None)
     except NoInterpreter:
@@ -658,15 +673,55 @@ def step_log_entries(common_dir) -> list[dict]:
     return read_log(record_path("step-log", common_dir), STEP_LOG_SCHEMA)
 
 
+# The segment-record entries of a pin break: the first, which records its listing's digest, and the closing one, which
+# it writes last once its pin is written.
+PIN_BREAK_ENTRY = "pin-break"
+PIN_BREAK_CLOSING = "pin-break-consumed"
+
+
+def completed_listings(common_dir, segment: str) -> set[str]:
+    """The digests of the step-log listings of the segment `segment` whose pin completed, as its record holds them:
+    the one its `launch` entry records; each one a `pin-break` entry records once the `pin-break-consumed` entry that
+    closes it follows; and each one another entry records (a rearm.py entry, which it writes before its pin) once both
+    pin-history copies hold every line that entry carries. A listing a launch, a pin break or a re-arm stopped after
+    left is none of them."""
+    done: set[str] = set()
+    opened = None
+    pinned = None
+    for entry in pin_common.segment_entries(common_dir, segment) or ():
+        kind, digest = entry.get("entry"), entry.get(LISTING_DIGEST_KEY)
+        if kind == PIN_BREAK_ENTRY:
+            opened = digest
+        elif kind == PIN_BREAK_CLOSING:
+            if isinstance(opened, str):
+                done.add(opened)
+            opened = None
+        elif not isinstance(digest, str):
+            continue
+        elif kind == pin_common.LAUNCH_ENTRY:
+            done.add(digest)
+        else:
+            carried = entry.get(pin_common.CARRIED_KEY)
+            pinned = pin_common.history_hashes(common_dir) if pinned is None else pinned
+            if isinstance(carried, list) and carried and set(carried) <= pinned:
+                done.add(digest)
+    return done
+
+
 def step_log_since(common_dir, since: str | None) -> tuple[int, list[dict]]:
     """Where the step-log entries since the last pin start, the last pin being the latest listing of the segment
-    `since` that says where it ended (an integer `to`), and every entry of the step log; it writes nothing. With no
-    such listing, every entry is listed."""
+    `since` that says where it ended (an integer `to`) and whose pin completed (completed_listings), and every entry
+    of the step log; it writes nothing. With no such listing, every entry is listed."""
     entries = step_log_entries(common_dir)
     start = 0
     # With no segment `since` there is no listing to read: its path names none, and it is absent.
     listed = read_log(record_path("segment-record", common_dir, segment_id=str(since), name=STEP_LOG_LISTING), LISTING_SCHEMA)
-    ends = [entry["to"] for entry in listed if isinstance(entry.get("to"), int) and not isinstance(entry["to"], bool)]
+    completed = completed_listings(common_dir, since) if since is not None else set()
+    ends = [
+        entry["to"]
+        for entry in listed
+        if isinstance(entry.get("to"), int) and not isinstance(entry["to"], bool) and pin_common.entry_hash(entry) in completed
+    ]
     # A log now shorter than the last listing names no place to start from: every entry is listed.
     if ends and 0 <= ends[-1] <= len(entries):
         start = ends[-1]
@@ -718,7 +773,7 @@ def launch_due(common_dir) -> bool:
 
 def list_step_log(common_dir, segment_id: str, *, since: str | None) -> tuple[dict, str]:
     """Launch step 10: store the listing of every step-log entry since the last pin in the folder of `segment_id`,
-    the last pin being the latest listing of the segment `since`; the listing, and its digest."""
+    the last pin being the latest listing of the segment `since` whose pin completed; the listing, and its digest."""
     start, entries = step_log_since(common_dir, since)
     listing = {
         "schema": LISTING_SCHEMA,
