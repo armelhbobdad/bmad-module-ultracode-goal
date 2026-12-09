@@ -160,6 +160,33 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   compare), it re-arms and writes no pin, naming why.
 - `test_refusal_where_a_pinned_input_cannot_be_read`: where an input the pin
   hashes cannot be read, it refuses before it shows the word, naming the file.
+- `test_a_gone_start_path_and_a_broken_pin_end_in_a_launch`: the recorded
+  start path removed and pin copy 2 edited, it names the broken-state
+  ruling; the operator appends that line, and preflight, started from the
+  project root in the kernel start form on another interpreter, launches,
+  records that start path and arms UCG's hooks on it.
+- `test_a_relaunch_stopped_after_arming_needs_no_ruling`: with no segment
+  record left and a relaunch stopped once it armed the hooks on another
+  interpreter (sound, or gone since), it names preflight's segment launch
+  as the next step, never a pin-break ruling, since the local settings file
+  differs from the pinned one only in UCG's hook commands, as the launch
+  reads it; preflight, started as the guard lets it through, launches with
+  no ruling.
+- `test_a_pair_a_stopped_launch_half_wrote_names_the_due_launch`: after a
+  first launch stopped before pin copy 2, its interpreter removed, it
+  refuses naming the segment launch that is due, never a broken-state
+  ruling, and writes nothing; that launch, from the project root with no
+  step-log entry, completes the pin.
+- `test_an_unreadable_segments_folder_refuses_in_one_line`: typed in a
+  linked worktree nested in the armed checkout, or in the armed checkout,
+  while the segments folder cannot be read, it refuses in one line naming
+  that folder, with no traceback.
+- `test_a_launch_while_it_waits_for_the_word`: on faulty hooks with a
+  boundary declaration pending, a segment launch that completes while it
+  waits for the word makes it refuse once the word is typed, naming itself
+  again, with nothing written after the launch: no segment-record entry,
+  pin or pin-history line, and the local settings file as the launch left
+  it; with no launch meanwhile, the word re-arms the hooks.
 
 `rearm.py` reads the word from its stdin, and only from a terminal, so every
 test that takes it past the word starts it with a pseudo-terminal as its
@@ -182,8 +209,10 @@ import re
 import shlex
 import shutil
 import stat
+import select
 import subprocess
 import sys
+import time
 import types
 from pathlib import Path
 
@@ -2152,3 +2181,193 @@ def test_refusal_where_a_pinned_input_cannot_be_read(launch_repository, tmp_path
     assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr)
     said = _words(done.stderr)
     assert f"UltraCode-Goal: rearm.py refuses: {locked} cannot be read" in said and "make it readable again" in said, said
+
+
+# ---------------------------------------------------------------------------
+# The ways out of a gone start path, a stopped launch and an unreadable folder
+# ---------------------------------------------------------------------------
+
+_PREFLIGHT_ARGUMENTS = (
+    "--epic",
+    "61",
+    "--tea-config",
+    "{project-root}/_bmad/tea/config.yaml",
+    "--impl-artifacts",
+    "{project-root}/_bmad-output/implementation-artifacts",
+)
+
+
+def _operator_appends(said: str) -> None:
+    """The step-log line a refusal names, appended to the step log it names, as the operator appends it."""
+    match = re.search(r"the line (\{[^{}]*\}) to the step log, (\S+) \(its folder made where it is absent\)", said)
+    assert match is not None, said
+    _append_line(Path(match.group(2)), json.loads(match.group(1)))
+
+
+def _preflight_in_the_root(fixture, interpreter: str, env: dict) -> subprocess.CompletedProcess:
+    """Preflight started from the project root in the kernel start form on `interpreter`."""
+    argv = [interpreter, *_FLAGS, str(_PREFLIGHT), "--project-root", str(fixture.repo), *_PREFLIGHT_ARGUMENTS]
+    return subprocess.run(argv, cwd=fixture.repo, env=env, capture_output=True, text=True, timeout=_TIMEOUT)
+
+
+def _launched_on(fixture, done: subprocess.CompletedProcess) -> str:
+    """The start path a launch preflight completed recorded and armed UCG's guard on."""
+    assert done.returncode == 0, done.stderr
+    report = json.loads(done.stdout)
+    assert "segment" in report["launch"], report["launch"]
+    armed = shlex.split(_ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD)[0])[0]
+    assert armed == report["start_path"] and os.path.exists(armed), (armed, report["start_path"])
+    return armed
+
+
+def test_a_gone_start_path_and_a_broken_pin_end_in_a_launch(launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, _common = _pin(fixture, env=env)
+    env, found = _with_found(fixture, tmp_path, env)
+    os.unlink(start)
+    copy_2 = _state_root(fixture) / "pin" / "pin.json"
+    pin = _read(copy_2)
+    pin["written_at"] = "2026-01-01T00:00:09Z"
+    _write(copy_2, pin)
+    done = _rearm(fixture, env=env, answer=_TYPED)
+    said = _words(done.stderr)
+    assert done.returncode == 1 and "broken-state-ruling" in said, said
+    _operator_appends(said)
+    assert _launched_on(fixture, _preflight_in_the_root(fixture, str(found), env)) != start
+
+
+@pytest.mark.parametrize("hooks", ["sound-on-the-other-interpreter", "the-other-interpreter-gone-since"])
+def test_a_relaunch_stopped_after_arming_needs_no_ruling(hooks, launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    _pin(fixture, env=env)
+    _current_record(fixture).unlink()
+    env, found = _with_found(fixture, tmp_path, env)
+    segments = _state_root(fixture) / "segments"
+    segments.chmod(0o555)
+    try:
+        stopped = fixture.run(env=env)
+    finally:
+        segments.chmod(0o755)
+    assert stopped.returncode == 1, stopped.stderr
+    assert shlex.split(_ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD)[0])[0] == str(found)
+    if hooks == "the-other-interpreter-gone-since":
+        os.unlink(found)
+        env, found = _with_found(fixture, tmp_path / "again", _without_run_values(fixture.env))
+    done = _rearm(fixture, env=env, answer=_TYPED)
+    said = _words(done.stderr)
+    assert done.returncode == (1 if hooks.startswith("sound") else 0), said
+    assert "pin-break ruling" not in said and "differ from the pinned ones" not in said, said
+    assert "The next step is preflight's segment launch" in said, said
+    launched = subprocess.run(_preflight_the_guard_lets_through(fixture), cwd=fixture.repo, env=env, capture_output=True, text=True, timeout=_TIMEOUT)
+    _launched_on(fixture, launched)
+
+
+# A failure seeded at the end of a copy of preflight_check.py: the write of pin copy 2 fails before it lands, so the
+# launch stops with pin copy 1 written.
+_STOPPED_BEFORE_PIN_COPY_2 = """
+
+import errno as _sample_errno
+
+_sample_replace = record_io.replace
+
+
+def _sample_replace_or_fail(path, record):
+    if Path(path).name == "pin.json" and Path(path).parent.name == "pin":
+        raise OSError(_sample_errno.EACCES, "Permission denied (seeded)", str(path))
+    _sample_replace(path, record)
+
+
+record_io.replace = _sample_replace_or_fail
+"""
+
+
+def test_a_pair_a_stopped_launch_half_wrote_names_the_due_launch(launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    copy = _copy_of_scripts(tmp_path / "sample-seeded-skill")
+    _edited(copy / "preflight_check.py", '\nif __name__ == "__main__":\n', _STOPPED_BEFORE_PIN_COPY_2 + '\nif __name__ == "__main__":\n')
+    chosen_env, chosen = _with_found(fixture, tmp_path, env)
+    stopped = fixture.run(script=copy / "preflight_check.py", env=chosen_env)
+    assert stopped.returncode == 1 and "Permission denied (seeded)" in stopped.stderr, stopped.stderr
+    assert _pin_file(fixture).exists() and not (_state_root(fixture) / "pin" / "pin.json").exists()
+    os.unlink(chosen)
+    before = _pins(fixture)
+
+    done = _rearm(fixture, script=copy / "rearm.py", env=env, answer=_TYPED)
+    said = _words(done.stderr)
+    assert done.returncode == 1, said
+    assert "broken-state-ruling" not in said and "which is due, completes the pin" in said, said
+    assert _pins(fixture) == before
+    _launched_on(fixture, _preflight_in_the_root(fixture, str(fixture.python / fixture.minor), env))
+
+
+@pytest.mark.parametrize("typed_in", ["a-worktree-nested-in-the-armed-checkout", "the-armed-checkout"])
+def test_an_unreadable_segments_folder_refuses_in_one_line(typed_in, launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    _pin(fixture, env=env)
+    where = fixture.repo
+    if typed_in.startswith("a-worktree"):
+        where = fixture.repo / "sample-gate"
+        _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(where), "HEAD")
+    segments = _state_root(fixture) / "segments"
+    segments.chmod(0)
+    try:
+        done = _rearm(fixture, env=env, cwd=where, answer=_TYPED)
+    finally:
+        segments.chmod(0o755)
+    lines = done.stderr.strip().splitlines()
+    assert done.returncode == 1 and "Traceback" not in done.stderr, done.stderr
+    assert len(lines) == 1 and lines[0].startswith("UltraCode-Goal: rearm.py refuses: "), done.stderr
+    assert str(segments) in lines[0], lines[0]
+
+
+def _waiting_for_the_word(fixture, env: dict) -> tuple[subprocess.Popen, int]:
+    """`rearm.py` started from the top of the checkout with a pseudo-terminal as its stdin, once it has shown what it
+    will write and waits for the word; the process and the terminal's other end."""
+    master, slave = os.openpty()
+    try:
+        process = subprocess.Popen([sys.executable, str(_REARM)], cwd=fixture.repo, env=env, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    finally:
+        os.close(slave)
+    shown = b""
+    deadline = time.monotonic() + _TIMEOUT
+    while _PROMPT not in _words(shown.decode(errors="replace")):
+        ready, _, _ = select.select([process.stderr], [], [], max(0.0, deadline - time.monotonic()))
+        chunk = os.read(process.stderr.fileno(), 65536) if ready else b""
+        if not chunk:
+            process.kill()
+            os.close(master)
+            raise AssertionError(f"rearm.py never waited for the word: {shown.decode(errors='replace')}")
+        shown += chunk
+    return process, master
+
+
+@pytest.mark.parametrize("meanwhile", ["a-launch-while-it-waits", "nothing-while-it-waits"])
+def test_a_launch_while_it_waits_for_the_word(meanwhile, launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    start, common = _pin(fixture, env=env)
+    _break(fixture, tmp_path, "hook-command-not-in-the-kernel-start-form", start, common)
+    segment = _current_record(fixture).parent.name
+    _append_line(_step_log(fixture), {"schema": 1, "entry": "boundary-declaration", "written_at": "2026-01-01T00:00:01Z", "segment": segment})
+    process, master = _waiting_for_the_word(fixture, env)
+    try:
+        if meanwhile == "a-launch-while-it-waits":
+            launched = fixture.run(env=env, kernel_form=True)
+            assert launched.returncode == 0 and "segment" in json.loads(launched.stdout)["launch"], launched.stderr
+        written = (_pins(fixture), _snapshot(fixture), _settings_file(fixture).read_bytes())
+        os.write(master, _TYPED.encode())
+        _out, err = process.communicate(timeout=_TIMEOUT)
+    finally:
+        os.close(master)
+    said = _words(err.decode(errors="replace"))
+    if meanwhile == "nothing-while-it-waits":
+        assert process.returncode == 0, said
+        return
+    assert process.returncode == 1, said
+    assert "a segment launch changed this repository's segment or pin pair while it waited for the word" in said, said
+    assert "/scripts/rearm.py" in said.rpartition("The next step:")[2], said
+    assert (_pins(fixture), _snapshot(fixture), _settings_file(fixture).read_bytes()) == written
