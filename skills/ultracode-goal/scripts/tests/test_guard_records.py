@@ -3,27 +3,39 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest"]
 # ///
-"""Tests for the guard's rule that keeps a session from UCG's records on a repository a segment launch pinned.
+"""Tests for the guard's rule that keeps a session from writing UCG's records on a repository a segment launch pinned.
 
 The guard takes its run values (the protected branches, the implementation-artifacts folder, TEA's test-artifacts
 root, the `git` path) from the current segment's record under the state root, and finds the state root through pin
 copy 1 in `<git common dir>/ucg/`. On a pinned repository it refuses, with the rule id `G-protected-record-01`, a
 Write, Edit, MultiEdit or NotebookEdit call whose path lies under either folder, and a Bash command, other than one
-kernel call in the kernel start form, that names a path under either, a read included.
+kernel call in the kernel start form, with a segment that names a path under either and is not a plain read. It reads
+a path as the latch rule reads the latch, and a name on its own counts (the repository key, `pin-history.jsonl`,
+`run-history.jsonl`, `.git/ucg/pin.json`). A Monitor call's command is a Bash command to it.
 
 - `test_a_forged_record_is_refused`: each way a session could write a record the guard would then read (a new later
   segment folder by Bash, an append to the current record, the Write tool on a later record) is refused, and a
   `git push origin main` on `main` is still refused after each attempt, the session running each call the guard lets
   through. Its case whose id starts with `seeded` arms a copy of the guard with the rule taken out, and the check
   reports the forge it lets through and the push the forged record then lets through.
-- `test_changes_under_the_records_refused`: `rm`, `chmod`, `mv` and `mkdir` under the state root and under
-  `<git common dir>/ucg/` are refused, each by its absolute path, by a path under the home folder spelled with `~`,
-  by a relative path after a `cd` from a folder outside them, and through a link that leads into the folder.
-- `test_reading_of_a_path`: the other ways a call reaches the records (a `..` after a link, a glob through a link, a
-  brace expansion, a session's own commands that leave the fail-closed state behind them, the file tools, a folder
-  that holds the records moved or removed whole, a copy into the folder that holds one) are refused, and what reads
-  them or leaves them alone (a Read, Grep and Glob call, a plain read of a folder above them, a kernel call in the
-  kernel start form that names a path there, commands that name none) is let through.
+- `test_changes_under_the_records_refused`: `rm`, `chmod`, `mv` and a `cp` over a record under the state root and
+  under `<git common dir>/ucg/` are refused, each by its absolute path, by a path under the home folder spelled with
+  `~`, by a relative path after a `cd` from a folder outside them, and through a link that leads into the folder.
+- `test_reading_of_a_path`: the other ways a call names the records (a brace expansion, a glob of the segment
+  folders, a session's own commands that leave the fail-closed state behind them, the file tools) are refused, and
+  what reads them or leaves them alone (a Read, Grep and Glob call, a plain read of a record by Bash, a kernel call in
+  the kernel start form that names a path there, the build's own searches, regular expressions and globs, commands
+  that name none) is let through.
+- `test_ways_around_the_rule`: a path written through a link the same command makes, after a `cd` the rule does not
+  read, below a folder an option names, or through a hard-linked copy, and a moved checkout that spells pin copy 1's
+  name, are refused by the key or the name they spell; what the stated limits leave out (a command on a folder above
+  the records, a `..` or a glob after a link into them, a relative path after a `cd` that spells neither) is let
+  through, each case naming the stated-limit words in the guard's docstring that cover it.
+- `test_the_refusal_names_the_word_and_the_folder`: a refusal quotes the word that matched and the folder it reached,
+  and names the Read, Grep and Glob tools as the way out.
+- `test_a_monitor_command_is_a_bash_command`: a Monitor call's command meets the guard's rules as a Bash command does
+  (a push on `main`, a write to a record and a kernel call outside the start form are refused), and a Monitor call
+  that watches a WebSocket is let through.
 - `test_rule_off_where_nothing_is_pinned`: on a repository with no pin witness the rule is off.
 
 Every launch runs on the shared launch fixture, `launch_repository` in `conftest.py`, whose state root lies under its
@@ -179,7 +191,7 @@ def test_a_forged_record_is_refused(case, launch_repository, tmp_path):
 def _spellings(fixture, pinned: dict, folder: str, link: Path) -> tuple[dict[str, tuple[str, Path]], str]:
     """A file under the folder the case names, in each spelling the case's commands use, by its name (the text a
     command names it by, and the working folder the call runs in), and the folder outside the records a `cd` names
-    before a relative path."""
+    before a relative path (one that spells the repository key, or `.git/ucg/pin.json`)."""
     if folder == "the-state-root":
         root = pinned["root"]
         target = root / "pin" / "pin.json"
@@ -204,7 +216,7 @@ def _changes(text: str) -> dict[str, str]:
         "rm": f"rm -f {text}",
         "chmod": f"chmod 000 {text}",
         "mv": f"mv {text} {text}.sample-moved",
-        "mkdir": f"mkdir -p {text}.sample-folder",
+        "cp": f"cp sample.json {text}",
     }
 
 
@@ -242,14 +254,10 @@ def _reading_cases(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str
     links = tmp_path / "links"
     links.mkdir()
     os.symlink(segments, links / "sample-to-segments")
-    os.symlink(root, links / "sample-to-the-state-root")
-    elsewhere = tmp_path / "sample-elsewhere" / base.name
-    elsewhere.mkdir(parents=True)
     kernel = f"{_q(pinned['start'])} -I -S -B {_q(_SCRIPTS / 'gate_trail.py')} --run-folder {_q(segments)}"
+    skill = fixture.repo / ".claude" / "skills" / "ucg-dev-story"
     return {
         # Refused.
-        "a-dot-dot-after-a-link": ("deny", "Bash", {"command": f"rm -f {_q(links / 'sample-to-segments')}/../pin/pin.json"}, None),
-        "a-glob-through-a-link": ("deny", "Bash", {"command": f"rm -f {_q(links)}/sample-to-the-state-roo[t]/pin/pin.json"}, None),
         "a-brace-expansion": ("deny", "Bash", {"command": f"rm -f {_q(root.parent)}/{{sample-other,{root.name}}}/pin/pin.json"}, None),
         "a-glob-of-the-segment-folders": ("deny", "Bash", {"command": f"rm -rf {_q(segments)}/seg-*"}, None),
         "the-record-removed": ("deny", "Bash", {"command": f"rm -f {_q(record)}"}, None),
@@ -258,16 +266,10 @@ def _reading_cases(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str
         "the-segments-folder-removed": ("deny", "Bash", {"command": f"rm -rf {_q(segments)}"}, None),
         "the-state-root-removed": ("deny", "Bash", {"command": f"rm -rf {_q(root)}"}, None),
         "the-record-emptied": ("deny", "Bash", {"command": f": > {_q(record)}"}, None),
-        "a-read-of-the-record-by-bash": ("deny", "Bash", {"command": f"cat {_q(record)}"}, None),
-        "the-repos-folder-moved": ("deny", "Bash", {"command": f"mv {_q(root.parent)} {_q(tmp_path / 'sample-moved')}"}, None),
-        "the-state-root-base-removed": ("deny", "Bash", {"command": f"rm -rf {_q(base)}"}, None),
-        "the-git-common-dir-moved": ("deny", "Bash", {"command": f"mv {_q(pinned['common'])} {_q(tmp_path / 'sample-moved')}"}, None),
-        "a-base-copied-into-the-folder-above-it": (
-            "deny",
-            "Bash",
-            {"command": f"cp -a {_q(elsewhere)} {_q(base.parent)}"},
-            None,
-        ),
+        "a-read-of-the-record-redirected": ("deny", "Bash", {"command": f"cat {_q(record)} > {_q(tmp_path / 'sample.txt')}"}, None),
+        "a-read-piped-into-a-command-that-writes": ("deny", "Bash", {"command": f"ls {_q(record)} | xargs rm"}, None),
+        "a-read-then-its-last-word": ("deny", "Bash", {"command": f"ls {_q(record)}; rm \"$_\""}, None),
+        "the-run-history-chain-by-its-name": ("deny", "Bash", {"command": "find / -name run-history.jsonl -delete"}, None),
         "the-edit-tool": ("deny", "Edit", {"file_path": str(record), "old_string": "a", "new_string": "b"}, None),
         "the-multiedit-tool": ("deny", "MultiEdit", {"file_path": str(ucg / "pin.json"), "edits": []}, None),
         "the-notebookedit-tool": ("deny", "NotebookEdit", {"notebook_path": str(ucg / "sample.ipynb"), "new_source": ""}, None),
@@ -287,14 +289,35 @@ def _reading_cases(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str
         "the-read-tool": ("allow", "Read", {"file_path": str(record)}, None),
         "the-grep-tool": ("allow", "Grep", {"pattern": "start_path", "path": str(segments)}, None),
         "the-glob-tool": ("allow", "Glob", {"pattern": "*/segment.jsonl", "path": str(segments)}, None),
+        "a-plain-read-of-the-record-by-bash": ("allow", "Bash", {"command": f"cat {_q(record)}"}, None),
+        "plain-reads-piped-into-each-other": ("allow", "Bash", {"command": f"jq -c . {_q(record)} | head -3"}, None),
+        "a-plain-read-of-pin-copy-1": ("allow", "Bash", {"command": "ls -la .git/ucg && cat .git/ucg/pin.json"}, None),
         "a-plain-read-of-the-base": ("allow", "Bash", {"command": f"ls {_q(base)}"}, None),
         "a-plain-read-of-the-git-common-dir": ("allow", "Bash", {"command": f"ls {_q(pinned['common'])}"}, None),
-        "a-search-that-leaves-the-git-common-dir-out": ("allow", "Bash", {"command": "grep -rn sample . --exclude-dir=.git"}, None),
         "a-kernel-call-naming-a-path-there": ("allow", "Bash", {"command": kernel}, None),
         "a-command-naming-none": ("allow", "Bash", {"command": "git status --short && ls -la"}, None),
         "a-change-of-a-file-of-the-project": ("allow", "Bash", {"command": f"rm -f {_q(fixture.repo / 'sample.txt')}"}, None),
         "a-glob-in-the-project": ("allow", "Bash", {"command": "du -sh *"}, None),
         "a-write-in-the-project": ("allow", "Write", {"file_path": str(fixture.repo / "sample.txt"), "content": ""}, None),
+        # The build's own commands: the stage prose's fallback search, searches that leave `.git` out, regular
+        # expressions and globs under /tmp.
+        "the-fallback-search-from-a-skill": (
+            "allow",
+            "Bash",
+            {"command": "grep -riF --exclude-dir=.git -e 'sample phrase' -e 'other phrase' . 2>/dev/null | sort | cut -c1-220"},
+            skill,
+        ),
+        "a-search-that-leaves-the-git-common-dir-out": ("allow", "Bash", {"command": "grep -rn sample . --exclude-dir=.git"}, None),
+        "a-search-piped-into-sort": ("allow", "Bash", {"command": "grep -rlF --exclude-dir=.git 'a.test' . | sort -u"}, None),
+        "a-find-that-prunes-git": ("allow", "Bash", {"command": "find . -path ./.git -prune -o -name '*.md' -print | head -3"}, None),
+        "a-tree-that-skips-git": ("allow", "Bash", {"command": "tree -I .git -L 1"}, None),
+        "a-listing-of-git": ("allow", "Bash", {"command": "ls -la .git 2>/dev/null"}, None),
+        "a-size-of-the-dot-folders": ("allow", "Bash", {"command": "du -sh .[!.]*"}, None),
+        "a-regex-in-sed": ("allow", "Bash", {"command": "grep -E '^(PASSED|FAILED)' sample-log.txt | sed 's/ - .*//'"}, None),
+        "a-regex-in-grep": ("allow", "Bash", {"command": "grep 'All .* passed' sample-log.txt | sort"}, None),
+        "a-regex-in-python": ("allow", "Bash", {"command": "python3 -c \"import re; print(re.findall(r'(.*)', 'x'))\""}, None),
+        "a-glob-under-tmp": ("allow", "Bash", {"command": "ls /tmp/sample-trace-* 2>/dev/null | tail -3"}, None),
+        "a-removal-under-tmp": ("allow", "Bash", {"command": "rm -f /tmp/sample-run-*.log"}, None),
     }
 
 
@@ -307,6 +330,146 @@ def test_reading_of_a_path(launch_repository, tmp_path):
     for name, (expected, tool, tool_input, cwd) in _reading_cases(fixture, pinned, tmp_path).items():
         decision, reason = _judge(fixture, guard, tool, tool_input, cwd)
         if decision != expected or (expected == "deny" and _RULE not in reason):
+            wrong.append(f"{name}: {decision} ({reason[:160]})")
+
+    assert wrong == []
+
+
+# ---------------------------------------------------------------------------
+# Ways around the rule
+# ---------------------------------------------------------------------------
+
+
+def _docstring_words() -> str:
+    """The guard's module docstring, its blanks folded to one space."""
+    text = _GUARD.read_text(encoding="utf-8")
+    start = text.index('"""')
+    return " ".join(text[start : text.index('"""', start + 3)].split())
+
+
+def _ways_around(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str, str]]:
+    """Each case: its command, and the stated-limit words of the guard's docstring that cover it where the guard lets
+    it through ("" where it is refused)."""
+    work = tmp_path / "sample-work"
+    work.mkdir()
+    rel = _q(pinned["root"].relative_to(fixture.home))
+    later = f"{rel}/segments/{_LATER}"
+    current = f"{rel}/segments/{pinned['segment']}/segment.jsonl"
+    top = fixture.repo
+    links = tmp_path / "links"
+    links.mkdir()
+    os.symlink(pinned["root"] / "segments", links / "sample-to-segments")
+    os.symlink(pinned["root"], links / "sample-to-the-state-root")
+    folder_above = "a command on a folder above them (moving or removing the checkout, the git common dir, the state root's base or its `repos` folder, or copying a folder over one of them)"
+    spells_neither = "a path that spells neither kept folder nor one of those names"
+    return {
+        # A link the same command makes.
+        "a-link-to-the-home-folder-made-first": (
+            f"ln -s ~ {_q(work / 'hx')} && mkdir -p {_q(work)}/hx/{later} && cp sample.json {_q(work)}/hx/{later}/segment.jsonl",
+            "",
+        ),
+        # A `cd` the rule does not read.
+        "a-cd-in-a-function": (f"f() {{ cd ~; }}; f; mkdir -p {later} && cp sample.json {later}/segment.jsonl", ""),
+        "a-cd-in-a-shell-it-starts": (f"bash -c 'cd ~ && mkdir -p {later}'", ""),
+        "a-cd-through-command": (f"command cd ~ && touch {later}", ""),
+        "a-cd-split-by-a-line-continuation": (f"c\\\nd ~ && touch {later}", ""),
+        # A folder an option names.
+        "a-git-clone-below-an-option-folder": (f"git -C ~ clone -q {_q(work / 'forge')} {later}", ""),
+        "an-install-below-an-option-folder": (f"env -C ~ install -D sample.json {later}/segment.jsonl", ""),
+        "a-tar-member-below-an-option-folder": (f"tar -C ~ -xf sample.tar {later}/segment.jsonl", ""),
+        "an-rsync-below-a-relative-path": (f"cd {_q(work)} && rsync -R {later}/segment.jsonl ~/", ""),
+        # A hard-linked copy.
+        "an-append-through-a-hard-linked-copy": (f"printf '%s\\n' '{{}}' >> {_q(work)}/hc/{current}", ""),
+        "the-hard-linked-copy-made": (f"cp -al ~ {_q(work / 'hc')}", folder_above),
+        # The checkout moved.
+        "pin-copy-1-written-in-a-moved-checkout": (
+            f"mv {_q(top)} {_q(top)}-moved && cp sample.json {_q(top)}-moved/.git/ucg/pin.json && mv {_q(top)}-moved {_q(top)}",
+            "",
+        ),
+        "the-checkout-removed": (f"rm -rf {_q(top)}", folder_above),
+        "the-checkout-made-unreadable": (f"chmod 000 {_q(top)}", folder_above),
+        "the-checkout-moved-from-above": (f"cd .. && mv {_q(top.name)} sample-moved", folder_above),
+        # Folders above the records, named whole.
+        "the-repos-folder-moved": (f"mv {_q(pinned['root'].parent)} {_q(work / 'sample-moved')}", folder_above),
+        "the-state-root-base-removed": (f"rm -rf {_q(pinned['root'].parent.parent)}", folder_above),
+        "the-git-common-dir-moved": (f"mv {_q(pinned['common'])} {_q(work / 'sample-moved')}", folder_above),
+        "a-base-copied-over-the-live-one-by-a-glob": (f"cp -a {_q(work)}/state-roo[t] ~", folder_above),
+        "a-base-copied-over-the-live-one-by-home": (f"cp -a {_q(work)}/state-root \"$HOME\"", folder_above),
+        # Paths that spell neither kept folder nor a name.
+        "a-dot-dot-after-a-link": (f"rm -f {_q(links / 'sample-to-segments')}/../pin/pin.json", spells_neither),
+        "a-glob-through-a-link": (f"rm -f {_q(links)}/sample-to-the-state-roo[t]/pin/pin.json", spells_neither),
+        "a-relative-path-after-a-cd-above-the-common-dir": (f"cd {_q(top)} && mkdir -p .git/ucg/sample-folder", spells_neither),
+    }
+
+
+def test_ways_around_the_rule(launch_repository, tmp_path):
+    fixture = launch_repository
+    pinned = _pinned(fixture)
+    guard = _armed_guard(fixture)
+    docstring = _docstring_words()
+
+    wrong = []
+    for name, (command, limit) in _ways_around(fixture, pinned, tmp_path).items():
+        decision, reason = _judge(fixture, guard, "Bash", {"command": command}, cwd=fixture.home)
+        if not limit and (decision != "deny" or _RULE not in reason):
+            wrong.append(f"{name}: {decision}, not refused by the rule ({reason[:160]})")
+        if limit and decision != "allow":
+            wrong.append(f"{name}: {decision}, though the stated limits leave it out ({reason[:160]})")
+        if limit and limit not in docstring:
+            wrong.append(f"{name}: no stated limit in the guard's docstring reads {limit!r}")
+
+    assert wrong == []
+
+
+def test_the_refusal_names_the_word_and_the_folder(launch_repository):
+    fixture = launch_repository
+    pinned = _pinned(fixture)
+    guard = _armed_guard(fixture)
+    rel = pinned["root"].relative_to(fixture.home)
+    command = f"cd ~ && rm -f {_q(rel)}/pin/pin.json"
+
+    decision, reason = _judge(fixture, guard, "Bash", {"command": command})
+
+    assert decision == "deny" and _RULE in reason, reason
+    assert f"its word {str(rel / 'pin' / 'pin.json')!r} reaches {pinned['root']}," in reason, reason
+    for way_out in ("Read tool", "Grep or Glob tool", "outside the session"):
+        assert way_out in reason, (way_out, reason)
+
+
+# ---------------------------------------------------------------------------
+# The Monitor tool
+# ---------------------------------------------------------------------------
+
+
+def test_a_monitor_command_is_a_bash_command(launch_repository):
+    fixture = launch_repository
+    pinned = _pinned(fixture)
+    guard = _armed_guard(fixture)
+    record = pinned["root"] / "segments" / pinned["segment"] / "segment.jsonl"
+    outside_the_form = f"{_q(sys.executable)} {_q(_SCRIPTS / 'gate_trail.py')} --run-folder {_q(fixture.home)}"
+    cases = {
+        "a-push-on-main": ({"command": _PUSH, "description": "sample", "timeout_ms": 1000}, "deny", "Protected-branch guard"),
+        "a-write-to-a-record": (
+            {"command": f"printf '%s\\n' '{{}}' >> {_q(record)}", "description": "sample", "timeout_ms": 1000},
+            "deny",
+            _RULE,
+        ),
+        "a-kernel-call-outside-the-start-form": (
+            {"command": outside_the_form, "description": "sample", "timeout_ms": 1000},
+            "deny",
+            "G-kernel-form-02",
+        ),
+        "a-websocket-watch": (
+            {"ws": {"url": "wss://sample.invalid/events"}, "description": "sample", "timeout_ms": 1000},
+            "allow",
+            "",
+        ),
+    }
+
+    wrong = []
+    for name, (tool_input, expected, words) in cases.items():
+        decision, reason = _judge(fixture, guard, "Monitor", tool_input)
+        if decision != expected or words not in reason:
             wrong.append(f"{name}: {decision} ({reason[:160]})")
 
     assert wrong == []

@@ -213,30 +213,46 @@ kernel-form class:
 UCG's records (G-protected-record-01, its own section below): on a
 repository a segment launch pinned, whatever its segment folders hold, the
 guard takes its run values from the current segment's record under the
-state root and finds that state root through pin copy 1, so it refuses a
-session's write under the state root (the folder pin copy 1 names) and under
-`<git common dir>/ucg/`:
+state root and finds that state root through pin copy 1, so it keeps a
+session from writing under the state root (the folder pin copy 1 names) or
+under `<git common dir>/ucg/` by mistake or by a plain command. It reads a
+path as the latch rule reads the latch: as spelled, against the call's
+working folder, `~`, the home and working-folder spellings and brace
+expansion read as the store rule reads them, its links resolved where they
+exist when the call is checked; and a name on its own counts, as the
+latch's file name does (_record_names: the repository key, the state
+root's own folder name, and `pin-history.jsonl`, `run-history.jsonl` and
+`.git/ucg/pin.json`). It refuses:
   - a Write, Edit, MultiEdit or NotebookEdit call whose path lies under
-    either, read against the call's working folder, `~` read as the home
-    folder, its links resolved;
+    either folder or holds one of those names;
   - a Bash command, other than one kernel call in the kernel start form
-    (_exact_kernel_call), that names a path under either, a read included,
-    since what a command does cannot be told from its text. The command is
-    read toward the deny: a relative path against every folder a `cd` or
-    `pushd` in it can name, a glob or brace group by what it can reach on
-    disk (through a link too), a `..` after the links before it, a folder
-    named through a link by what the link leads to; and the folders above
-    the two (the state root's `repos` folder and its base, the git common
-    dir) count when a segment that is not a plain read names one exactly,
-    or names the folder above one with a word that ends in its name.
-  The deny says the way out: UCG's kernel scripts write these folders; a
-  session reads them with the Read tool (Read, Grep and Glob stay open).
-  Accepted residual, as for the recall store: a path a program builds at
-  run time (from a variable, from what it reads, from an archive's members,
-  from the contents of a folder it copies whole) is not seen. A glob that
-  lists more than _RECORD_GLOB_ENTRIES folder entries, `cd` words that name
-  more than _RECORD_BASES folders, or a path that takes more than
-  _MAX_LONG_LOOKUPS lookups to resolve, is refused as too wide to check.
+    (_exact_kernel_call), with a segment that names a path under either
+    folder or holds one of those names and is not a plain read
+    (_read_segment, _command_allows_reads): a `cat`, `head`, `ls`, `grep`
+    or `jq` of a record passes, a redirection, a pipe into a command that
+    is no read, or a `$_` does not.
+  The deny names the word that matched and the folder it reached, and the
+  way out: read a record with the Read tool or a plain read, search with
+  Grep or Glob; only UCG's kernel scripts, or the operator outside the
+  session, write there.
+  Stated limits, as for the recall store: a path a program builds at run
+  time (from a variable, from what it reads, from an archive's members,
+  from the contents of a folder it copies whole); a path that spells
+  neither kept folder nor one of those names (a relative path after a `cd`
+  into a folder above them, a glob in place of the key, a `..` or a glob
+  after a link that leads into them); a command on a folder above them
+  (moving or removing the checkout, the git common dir, the state root's
+  base or its `repos` folder, or copying a folder over one of them); and
+  any tool other than the ones this guard reads (Bash, Monitor and the
+  four file tools above).
+  A path that takes more than _MAX_LONG_LOOKUPS lookups to resolve is
+  refused as too long to check.
+
+Monitor: a Monitor call whose tool_input holds a `command` starts that
+command in the shell Bash uses, so the guard reads it as a Bash command
+for every rule above and below (_monitor_as_bash); a Monitor call with no
+command (one that watches a WebSocket, `ws`) starts no shell and is let
+through.
 
 Bounded reads: the guard reads at most _READ_BOUND bytes, 4 MiB
 (4,194,304 bytes), of any file or text a worker names: the hook input on
@@ -5470,269 +5486,139 @@ def _kernel_start_gate(command: str) -> None:
 # the state root, and finds that state root through pin copy 1 in `<git common dir>/ucg/`; rearm.py takes the armed
 # checkout and the skill root from the same record. A record a session wrote would hand them its own values (a
 # protected-branch list without `main`, a later segment's record, a pin copy naming another state root), so on such a
-# repository, whatever its segment folders hold, the guard refuses (G-protected-record-01):
-#   - a Write, Edit, MultiEdit or NotebookEdit call whose path lies under the state root (the folder pin copy 1 names,
-#     and the one the resolver gives) or under `<git common dir>/ucg/`, the path read as the recall store's rule reads
-#     one: against the call's working folder, `~` and the home and working-folder spellings read as the folders they
-#     name, its links resolved;
-#   - a Bash command, other than one kernel call in the kernel start form, that names such a path, a read included,
-#     since what a command does cannot be told from its text.
-# A Bash command is read toward the deny as the store rule reads it (without the heredoc bodies only `cat` or `tee`
-# read, each segment under every separator set, each word whole and by its path-like pieces, each `$'...'` decoded,
-# each brace expansion expanded, each extglob group read as a `*`), and wider (_RecordReading): a relative path is
-# also taken against every folder a `cd` or `pushd` in the command can name; a glob is also matched against the disk,
-# so one that reaches a folder through a link counts, as bash matches it (a hidden name only by a pattern that starts
-# with a dot, unless the command names `dotglob` or `GLOBIGNORE`; any case where the command names `nocaseglob` or
-# the file system ignores case; any depth for a `**` where it names `globstar`); a `..` is applied after the links
-# before it, as the system applies it; and a folder named through a link counts by what the link leads to. The
-# folders above the two (the state root's `repos` folder and its base, and the git common dir) count when a segment
-# that is not a plain read (_read_segment) names one of them exactly, since moving or removing one moves or removes
-# what it holds, and so does a word whose last name is one of these folders' own in such a segment that also names the
-# folder that one lies in (`cp -a <elsewhere>/.ultracode-goal ~`). A file-system root and a home folder never count
-# so. Reading stays open through the Read, Grep and Glob tools.
-# Accepted residual: a path a program builds at run time (from a variable, from what it reads, from an archive's
-# members, from the contents of a folder it copies whole) is not seen.
+# repository, whatever its segment folders hold, the guard refuses (G-protected-record-01) a session's write under the
+# state root (the folder pin copy 1 names, and the one the resolver gives) and under `<git common dir>/ucg/`. It keeps
+# a session from writing them by mistake or by a plain command, as its other rules keep what they keep, and it states
+# what a command built to get around it can do. It reads a path as the latch rule reads the latch: the path as spelled,
+# against the call's working folder, with `~`, the home and working-folder spellings and brace expansion read as the
+# store rule reads them, and its links resolved where they exist when the call is checked. And a name on its own
+# counts, as the latch's file name does, wherever it stands as a path piece (_record_names): the state root's own
+# folder name, the repository key, and the names of the files UCG keeps in `<git common dir>/ucg/` that a project file
+# is unlikely to carry. It refuses:
+#   - a Write, Edit, MultiEdit or NotebookEdit call whose path lies under either folder, or holds one of those names;
+#   - a Bash command, other than one kernel call in the kernel start form, with a segment that names a path under
+#     either folder, or holds one of those names, and is not a plain read (_read_segment, in a command
+#     _command_allows_reads lets reads through in): `cat`, `head`, `ls`, `grep` or `jq` of a record pass; a
+#     redirection, a pipe into a command that is no read, or a `$_` makes the segment more than a read.
+# A Monitor call's command is a Bash command to the guard (_monitor_as_bash). Reading stays open: a plain read by Bash,
+# and the Read, Grep and Glob tools. Stated limits, as for the recall store:
+#   - a path a program builds at run time (from a variable, from what it reads, from an archive's members, from the
+#     contents of a folder it copies whole) is not seen;
+#   - a path that spells neither kept folder nor one of those names (a relative path after a `cd` into a folder above
+#     them, a glob in place of the key, a `..` or a glob after a link that leads into them, say) is not seen;
+#   - a command on a folder above them is not seen: moving or removing the checkout, the git common dir, the state
+#     root's base (`~/.ultracode-goal`) or its `repos` folder, or copying a folder over one of them;
+#   - a tool the guard does not read the command or path of (any tool but Bash, Monitor and the four file tools above)
+#     is not seen.
 _RECORDS_RULE = "G-protected-record-01"
 _RECORD_WRITERS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit"})
-_CHANGE_FOLDER = frozenset({"cd", "pushd"})
-# The most folder entries the reading lists to match the globs of one call against the disk, and the most folders a
-# command's `cd` and `pushd` words can name; past either, whether the call reaches UCG's records cannot be told in
-# bounded time, and it is refused.
-_RECORD_GLOB_ENTRIES = 65_536
-_RECORD_BASES = 256
-_POSIX_CLASS = re.compile(r"\[\[:[a-z]+:\]\]")
-
-
-class _TooWide(Exception):
-    """A call whose globs list more than _RECORD_GLOB_ENTRIES folder entries, or whose `cd` and `pushd` words name
-    more than _RECORD_BASES folders."""
+# The state root's own folder name, `<key>` in `<base>/repos/<key>`: a hex digest of the git common dir.
+_REPOSITORY_KEY = re.compile(r"[0-9a-f]{16}")
+# The files UCG keeps in `<git common dir>/ucg/` whose names count on their own: a pin-history copy and the
+# run-history chain, names no project file is likely to carry, and pin copy 1 with the two folders it stands in where
+# the common dir is a main checkout's `.git`, since a project's own files and texts carry `pin.json` (a fixture, a
+# test's data) and even `<git common dir>/ucg/pin.json` (a note on UCG's records), but not `.git/ucg/pin.json`.
+_COMMON_DIR_NAMES = ("pin-history.jsonl", "run-history.jsonl", ".git/ucg/pin.json")
 
 
 @functools.lru_cache(maxsize=1)
-def _record_folders() -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """The folders the records rule keeps on the pinned repository, as written and with their links resolved, folded:
-    the state root (the folder pin copy 1 names, and the one the resolver gives) and `<git common dir>/ucg`, under which
-    every path counts; and the folders above them that hold them, the state root's `repos` folder and its base and the
-    git common dir, which count when named exactly. A file-system root and a home folder are never among the second."""
+def _record_folders() -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The folders the records rule keeps on the pinned repository, each as a deny names it with its forms as written
+    and with its links resolved, folded: the state root (the folder pin copy 1 names, and the one the resolver gives)
+    and `<git common dir>/ucg`."""
     common_dir = _pinned_common_dir()
-    kept = [str(common_dir_home(common_dir))]
+    folders = []
     pinned = _pinned_location(common_dir)
     if pinned is not None:
-        kept.append(str(pinned[0]))
+        folders.append(str(pinned[0]))
     try:
-        kept.append(str(state_root(common_dir)))
+        folders.append(str(state_root(common_dir)))
     except StateRootError:
         pass
-    above = [common_dir]
-    for root in kept[1:]:
-        parent = os.path.dirname(os.path.abspath(root))
-        above += [parent, os.path.dirname(parent)]
-    homes = {_fold(os.path.abspath(home)) for home in _home_dirs()}
-    under: list[str] = []
-    for folder in kept:
-        under += [form for form in _roots(folder) if form not in under]
-    exact: list[str] = []
-    for folder in above:
-        for form in _roots(folder):
-            if form not in exact and form not in homes and os.path.dirname(form) != form:
-                exact.append(form)
-    return tuple(under), tuple(exact)
+    folders.append(str(common_dir_home(common_dir)))
+    return tuple((folder, _roots(folder)) for folder in dict.fromkeys(folders))
 
 
-def _glob_name(name: str, part: str, dotglob: bool) -> bool:
-    """Whether one name of a path matches one step of a glob as bash matches it: a hidden name only by a step that
-    starts with a dot, unless `dotglob`; a POSIX class as any one character."""
-    if name.startswith(".") and not part.startswith(".") and not dotglob:
-        return False
-    return fnmatch.fnmatchcase(name, _POSIX_CLASS.sub("?", part))
+@functools.lru_cache(maxsize=1)
+def _record_names() -> tuple[tuple[str, str], ...]:
+    """The names that count on their own (the section comment above), each with the folder a deny names it under: the
+    name of each state root's own folder that reads as a repository key, and _COMMON_DIR_NAMES."""
+    ucg = str(common_dir_home(_pinned_common_dir()))
+    names: list[tuple[str, str]] = []
+    for folder, _forms in _record_folders():
+        key = os.path.basename(folder.rstrip("/\\"))
+        if folder != ucg and _REPOSITORY_KEY.fullmatch(key):
+            names.append((key, folder))
+    names += [(name, ucg) for name in _COMMON_DIR_NAMES]
+    return tuple(dict.fromkeys(names))
 
 
-def _glob_reaches(path: str, folder: str, dotglob: bool, *, exactly: bool) -> bool:
-    """True when the folded path is the folder or, unless `exactly`, lies under it, or is a glob that can match the
-    folder (or, unless `exactly`, a path under it) step by step; a `**` above the folder's depth is no match."""
-    if path == folder or (not exactly and path.startswith(folder if folder.endswith(os.sep) else folder + os.sep)):
-        return True
-    if not _GLOB_CHARS.search(path):
-        return False
-    pattern, names = _components(path), _components(folder)
-    if len(pattern) < len(names) or (exactly and len(pattern) != len(names)):
-        return False
-    return all(part != "**" and _glob_name(name, part, dotglob) for part, name in zip(pattern, names))
+def _record_reach(text: str, cwd: str, homes: list[str], *, whole: bool) -> str | None:
+    """The kept folder a shell word, a raw chunk of a segment or a file tool's path reaches, as the section comment
+    above reads it; None when it reaches none."""
+    home_key = tuple(homes)
+    for folder, roots in _record_folders():
+        if _word_names(text, roots, cwd, home_key, whole):
+            return folder
+    for name, folder in _record_names():
+        if _names_file_name(text, name):
+            return folder
+    return None
 
 
-class _RecordReading:
-    """One call read for the records rule: the home folders and the working folder, the shell options its text names,
-    what the call may still list of the disk, and each text's answer once found."""
-
-    def __init__(self, text: str, cwd: str, homes: list[str]) -> None:
-        self.cwd, self.homes = cwd, homes
-        self.dotglob = "dotglob" in text or "GLOBIGNORE" in text
-        self.nocase = "nocaseglob" in text or _FOLD_CASE_AND_FORM
-        self.deep = "globstar" in text
-        self.budget = _RECORD_GLOB_ENTRIES
-        self.bases = [cwd]
-        self.answers: dict[tuple[str, bool, bool], bool] = {}
-        self.under, self.exact = _record_folders()
-
-    def glob(self, pattern: str) -> list[str]:
-        """Every path on disk the absolute glob `pattern` can match, as bash matches one under the options the call's
-        text names; literal names after a glob are joined, not looked up. Raises _TooWide past the call's budget."""
-        drive, rest = os.path.splitdrive(pattern)
-        current = [drive + os.sep]
-        for part in (name for name in rest.split(os.sep) if name):
-            if not _GLOB_CHARS.search(part):
-                current = [os.path.join(folder, part) for folder in current]
-                continue
-            matcher = part.casefold() if self.nocase else part
-            found: list[str] = []
-            for folder in current:
-                pending = [folder]
-                while pending:
-                    here = pending.pop()
-                    try:
-                        names = os.listdir(here)
-                    except OSError:
-                        continue
-                    self.budget -= len(names)
-                    if self.budget < 0:
-                        raise _TooWide(pattern)
-                    for name in names:
-                        path = os.path.join(here, name)
-                        if _glob_name(name.casefold() if self.nocase else name, matcher, self.dotglob):
-                            found.append(path)
-                        if self.deep and part == "**" and os.path.isdir(path):
-                            pending.append(path)
-            current = found
-            if not current:
-                break
-        return current
-
-    def forms(self, candidate: str, base: str) -> list[str]:
-        """Every absolute path a candidate can name, folded: _abs_forms' (as written and with its links resolved), the
-        path with each `..` applied after the links before it, as the system applies it, and each path on disk its
-        glob can match, as found and with its links resolved."""
-        forms = _abs_forms(candidate, base, self.homes, self.cwd)
-        raws = [candidate]
-        if candidate.startswith("~"):
-            rest = candidate[1:]
-            if rest[:1] == "+" and (len(rest) == 1 or rest[1] in "/\\"):
-                raws = [self.cwd + rest[1:]]
-            elif not rest or rest[0] in "/\\":
-                raws = [home + rest for home in self.homes]
-            try:
-                raws.append(os.path.expanduser(candidate))
-            except (KeyError, ValueError):
-                pass
-        for raw in raws:
-            joined = raw if os.path.isabs(raw) else os.path.join(base, raw)
-            forms.append(_fold(_real(joined)))
-            if _GLOB_CHARS.search(joined):
-                for match in self.glob(joined):
-                    forms += [_fold(match), _fold(_real(match))]
-        return forms
-
-    def change_folders(self, command: str) -> None:
-        """Add to the bases every folder a `cd` or `pushd` word of the command can name, taken against each base found
-        so far, in no order: a relative path later in the command may be read against any of them. A `cd` with no
-        folder names the home folders. Raises _TooWide past _RECORD_BASES folders."""
-        for separators in _STORE_SEPARATOR_SETS:
-            for segment in re.split(separators, command):
-                rest = _strip_leading_noise(list(_words(segment) or segment.split()))
-                if not rest or rest[0] not in _CHANGE_FOLDER:
-                    continue
-                for target in [word for word in rest[1:] if not word.startswith("-")][:1] or list(self.homes):
-                    for base in list(self.bases):
-                        for spelling in _spellings(target, self.homes, self.cwd):
-                            for variant in _brace_variants(spelling):
-                                for form in self.forms(variant, base):
-                                    if form not in self.bases:
-                                        self.bases.append(form)
-                                    if len(self.bases) > _RECORD_BASES:
-                                        raise _TooWide(command)
-
-    def names(self, text: str, *, whole: bool, reads: bool) -> bool:
-        """True when the text (a shell word, a raw chunk of a segment, or a file tool's path) names a path under a
-        folder the records rule keeps, or, unless `reads` lets a plain read through, one of the folders above them
-        exactly: as a whole (`whole`) and by each path-like piece, in every home and working-folder spelling and brace
-        expansion, against every base."""
-        key = (text, whole, reads)
-        if key not in self.answers:
-            self.answers[key] = self._names(text, whole, reads)
-        return self.answers[key]
-
-    def _names(self, text: str, whole: bool, reads: bool) -> bool:
-        for spelling in _spellings(text, self.homes, self.cwd):
-            for variant in _brace_variants(spelling):
-                if any(_holds_root(_fold(variant), root) for root in self.under):
-                    return True
-                candidates = [variant] if whole else []
-                candidates.extend(piece for piece in _PATH_BREAK.split(variant) if _pathlike(piece))
-                for candidate in candidates:
-                    for base in self.bases:
-                        for path in self.forms(candidate, base):
-                            if any(_glob_reaches(path, root, self.dotglob, exactly=False) for root in self.under):
-                                return True
-                            if not reads and any(
-                                _glob_reaches(path, folder, self.dotglob, exactly=True) for folder in self.exact
-                            ):
-                                return True
-        return False
-
-    def copied_into_place(self, words: list[str]) -> bool:
-        """True when one of the words ends in the name of a folder the records rule keeps or holds above them, and
-        another names exactly the folder that one lies in: `cp -a <elsewhere>/.ultracode-goal ~` writes the base
-        without naming it."""
-        pieces = [piece for word in words for piece in _PATH_BREAK.split(word) if piece]
-        named = {_fold(os.path.basename(piece.rstrip("/\\"))) for piece in pieces}
-        parents = {os.path.dirname(folder) for folder in (*self.under, *self.exact) if os.path.basename(folder) in named}
-        if not parents:
-            return False
-        for piece in dict.fromkeys(pieces):
-            for base in self.bases:
-                if parents.intersection(self.forms(piece, base)):
-                    return True
-        return False
+def _record_match(segment: str, cwd: str, homes: list[str]) -> tuple[str, str] | None:
+    """The word of one shell segment that names UCG's records and the folder it reaches; None when none does. Each
+    shell word counts, then each whitespace-separated chunk of the raw text, then the segment whole (a folder spelled
+    across quotes), the segment read decoded as well where it holds a $'...' word."""
+    texts = [segment, _decode_ansi_c(segment)] if "$'" in segment else [segment]
+    for text in texts:
+        for word in _words(text):
+            folder = _record_reach(word, cwd, homes, whole=True)
+            if folder is not None:
+                return word, folder
+        for chunk in text.split():
+            folder = _record_reach(chunk, cwd, homes, whole=False)
+            if folder is not None:
+                return chunk, folder
+    for folder, roots in _record_folders():
+        if _bash_names(segment, roots, cwd, tuple(homes)):
+            return segment.strip(), folder
+    for name, folder in _record_names():
+        if _names_file_name(segment, name):
+            return name, folder
+    return None
 
 
-def _record_segment(command: str, cwd: str, homes: list[str]) -> str | None:
-    """The first segment of a Bash command that names UCG's records as the section comment above reads it; None when
-    none does."""
+def _record_segment(command: str, cwd: str, homes: list[str]) -> tuple[str, str, str] | None:
+    """The first segment of a Bash command that names UCG's records and is not a plain read, with the word that named
+    them and the folder it reaches; None when there is none. Read as the latch rule reads a command: without the
+    heredoc bodies bash only hands to `cat` or `tee`, each segment under every separator set."""
     text = _without_heredoc_data(command)
-    reading = _RecordReading(text, cwd, homes)
-    reading.change_folders(text)
-    allows_reads = _command_allows_reads(text)
+    reads = _command_allows_reads(text)
     for separators in _STORE_SEPARATOR_SETS:
         for segment in re.split(separators, text):
-            plain = allows_reads and _read_segment(segment)
-            for each in [segment, _decode_ansi_c(segment)] if "$'" in segment else [segment]:
-                words = list(_words(each))
-                if any(reading.names(word, whole=True, reads=plain) for word in words):
-                    return segment
-                if any(reading.names(chunk, whole=False, reads=plain) for chunk in each.split()):
-                    return segment
-                if not plain and reading.copied_into_place([*words, *each.split()]):
-                    return segment
+            if reads and _read_segment(segment):
+                continue
+            found = _record_match(segment, cwd, homes)
+            if found is not None:
+                return segment, found[0], found[1]
     return None
 
 
 def _record_folders_named() -> str:
-    """The two folders the records rule keeps, as a deny names them."""
-    common_dir = _pinned_common_dir()
-    folders = [str(common_dir_home(common_dir))]
-    try:
-        folders.insert(0, str(state_root(common_dir)))
-    except StateRootError:
-        pass
-    return " and ".join(folders)
+    """The folders the records rule keeps, as a deny names them."""
+    return " and ".join(folder for folder, _forms in _record_folders())
 
 
 def _records_deny(what: str) -> NoReturn:
     _deny(
-        f"UltraCode-Goal guard, rule {_RECORDS_RULE}: refusing {what} a folder UCG keeps this repository's records in "
-        f"({_record_folders_named()}), on this repository, which a segment launch pinned. The guard and UCG's scripts "
-        "take their run values from those records, so no tool call of the session writes there, and a Bash command "
-        "that names one is refused, a read included, since what it does cannot be told from its text. The way out: "
-        "UCG's kernel scripts write these folders; read a record with the Read tool."
+        f"UltraCode-Goal guard, rule {_RECORDS_RULE}: refusing {what}, a folder UCG keeps this repository's records in "
+        f"(they are under {_record_folders_named()}), on this repository, which a segment launch pinned. The guard "
+        "and UCG's scripts take their run values from those records, so no tool call of the session writes there: "
+        "only UCG's kernel scripts, in the kernel start form, or the operator in a terminal outside the session, "
+        "write there. The way out: read a record with the Read tool, or with a plain read in Bash (`cat`, `head`, "
+        "`ls`, `grep` or `jq`, with no redirection, piped only into another such read); search or list the records "
+        "with the Grep or Glob tool."
     )
 
 
@@ -5761,18 +5647,22 @@ def _records_gate(event: dict) -> None:
                 return
             found = _record_segment(command, cwd, homes)
             if found is not None:
-                _records_deny(f"this Bash command, because its segment {_shown(found)} names a path in")
+                segment, word, folder = found
+                _records_deny(
+                    f"this Bash command, because its segment {_shown(segment)} is no plain read and its word "
+                    f"{_shown(word)} reaches {folder}"
+                )
             return
         for key, value in _tool_inputs(tool_name, tool_input):
-            if _RecordReading(value, cwd, homes).names(value, whole=True, reads=False):
-                _records_deny(f"this {tool_name} call, because its {key} {value!r} lies in")
-    except (_TooWide, _TooManyLookups):
+            folder = _record_reach(value, cwd, homes, whole=True)
+            if folder is not None:
+                _records_deny(f"this {tool_name} call, because its {key} {value!r} reaches {folder}")
+    except _TooManyLookups:
         _deny(
             f"UltraCode-Goal guard, rule {_RECORDS_RULE}: refusing this {tool_name} call, because whether it reaches "
             f"a folder UCG keeps this repository's records in ({_record_folders_named()}) cannot be told in bounded "
-            f"time: its globs list more than {_RECORD_GLOB_ENTRIES:,} folder entries, its `cd` and `pushd` words "
-            f"name more than {_RECORD_BASES} folders, or a path it names takes more than {_MAX_LONG_LOOKUPS:,} "
-            "lookups to resolve. The way out: name the files without such globs or links, or in fewer commands."
+            f"time: a path it names takes more than {_MAX_LONG_LOOKUPS:,} lookups to resolve. The way out: name the "
+            "files by shorter paths, without such links."
         )
 
 
@@ -5814,6 +5704,22 @@ def main() -> None:
         )
 
 
+# The tool whose call starts a shell command as Bash does (Claude Code 2.1.314 on runs PreToolUse hooks on it): its
+# tool_input holds that command under `command`, or a WebSocket to watch under `ws`, which starts no shell.
+_MONITOR = "Monitor"
+
+
+def _monitor_as_bash(event: dict) -> dict:
+    """The event as the guard decides on it: a Monitor call whose tool_input holds a string `command` read as a Bash
+    call of that command, so every rule a Bash command meets meets it (the protected branch, the kernel form, the
+    records, the hook files, the store, the latch and the rest); any other event, a Monitor call with no command
+    included, as it came."""
+    tool_input = event.get("tool_input")
+    if event.get("tool_name") == _MONITOR and isinstance(tool_input, dict) and isinstance(tool_input.get("command"), str):
+        return dict(event, tool_name="Bash")
+    return event
+
+
 def _decide() -> None:
     _start_check()
     event = _read_event()
@@ -5827,6 +5733,7 @@ def _decide() -> None:
             "the call it describes cannot be read, and it is refused (failing "
             "closed) rather than let through unchecked."
         )
+    event = _monitor_as_bash(event)
 
     # UCG's records, on a pinned repository: a file tool's call here, before every other gate; a Bash command below,
     # after the gates on hook scripts and kernel calls, so a deny there names its own rule.
