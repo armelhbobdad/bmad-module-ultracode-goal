@@ -22,9 +22,9 @@ every object carries ``schema``, an integer from 1.
   record.
 - A log is JSONL, one object per line, and only ever grows: ``append`` adds one
   line while it holds an exclusive ``fcntl.flock`` on a sibling lock file
-  (``<log>.lock``). A correction is a new line, never a rewrite. The
-  top-level key ``cut_line`` is the append's own: ``encode_line``, and so
-  ``append``, refuse a caller's record that holds it.
+  (``<log>.lock``), through ``held_lock``. A correction is a new line, never
+  a rewrite. The top-level key ``cut_line`` is the append's own:
+  ``encode_line``, and so ``append``, refuse a caller's record that holds it.
 - A whole entry is a line, ended by a line break, that parses as a JSON object
   carrying ``schema``. An append cut off part-way (a full disk, a process
   killed between the writes of its line) leaves its line cut off at the log's
@@ -52,6 +52,10 @@ every object carries ``schema``, an integer from 1.
 - A time a record carries is UTC ISO 8601 to the second, ending in ``Z``
   (``utc_time``); an interval carries the seconds the monotonic clock measured
   between its two readings, beside their two times (``reading``, ``interval``).
+- ``held_lock(path)`` holds an exclusive ``fcntl.flock`` on the file at
+  ``path``, created with mode ``0o600`` where it is absent, for the body of a
+  ``with``: a second holder waits until the first one's body ends or its
+  process dies, and the file stays behind.
 
 No folder is created here: a writer's caller makes the record's folder.
 
@@ -71,6 +75,7 @@ import sys
 import tempfile
 import time
 import unicodedata
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -327,21 +332,30 @@ def _write_all(handle: int, data: bytes) -> None:
         view = view[written:]
 
 
+@contextlib.contextmanager
+def held_lock(path: str | os.PathLike) -> Iterator[None]:
+    """Hold an exclusive `fcntl.flock` on the file at `path`, created with mode 0o600 where it is absent, for the
+    body of a `with`. Another holder of it waits; the lock goes when the body ends, or with the process that holds
+    it, and the file stays behind."""
+    lock = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(lock)
+
+
 def append(path: str | os.PathLike, record: dict) -> None:
     """Append `record` as one line to the log at `path`, under its lock, after naming any cut-off bytes at its end."""
     log = Path(path)
     data = encode_line(record)
-    lock = os.open(log.with_name(log.name + ".lock"), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with held_lock(log.with_name(log.name + ".lock")):
         out = os.open(log, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o600)
         try:
             _write_all(out, _closing_write(out))
             _write_all(out, data)
         finally:
             os.close(out)
-    finally:
-        os.close(lock)
 
 
 # ---------------------------------------------------------------------------

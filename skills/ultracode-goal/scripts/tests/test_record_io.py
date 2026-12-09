@@ -24,6 +24,10 @@ land a write whole: the lock alone keeps every line whole then, however the
 helper splits its writes, and the check reports a torn log for a copy with no
 lock, whether it writes a line in pieces or in one call.
 
+`held_lock` makes a second process that asks for the lock while a first one
+holds it wait, until the first one's `with` body ends or its process is
+killed; a copy of the module with the lock taken out is reported.
+
 The seeded segment-record and step-log lines under `assets/seeded/records/`
 are read here through the same reader, and each run, segment and RED id they
 give matches whole the pattern `lib/ids.py` holds for it. The source scan for
@@ -314,6 +318,106 @@ def test_locked_append_no_torn_lines(appender, tmp_path):
 def _append_and_return(module_root: Path, log: Path, go: Path) -> Path:
     _append_at_once(module_root, log, go, "pieces")
     return log
+
+
+# ---------------------------------------------------------------------------
+# A lock two processes take turns under
+# ---------------------------------------------------------------------------
+
+# A process that takes the lock at the path it is given through `held_lock`, marks that it holds it in its marks
+# folder, and keeps it until it reads one byte from stdin. Where another process holds the lock, it marks that
+# before it waits for it.
+_HOLDER = r"""
+import fcntl, os, sys
+sys.path.insert(0, sys.argv[1])
+from lib import record_io
+
+lock, marks = sys.argv[2], sys.argv[3]
+real_flock = fcntl.flock
+
+
+def flock(handle, operation):
+    try:
+        real_flock(handle, operation | fcntl.LOCK_NB)
+    except BlockingIOError:
+        open(os.path.join(marks, "waiting"), "w").close()
+        real_flock(handle, operation)
+
+
+fcntl.flock = flock
+with record_io.held_lock(lock):
+    open(os.path.join(marks, "held"), "w").close()
+    sys.stdin.buffer.read(1)
+"""
+
+
+def _holder(module_root: Path, lock: Path, marks: Path) -> subprocess.Popen:
+    marks.mkdir()
+    return subprocess.Popen(
+        [sys.executable, "-I", "-c", _HOLDER, str(module_root), str(lock), str(marks)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+
+def _marked(mark: Path, process: subprocess.Popen) -> bool:
+    """Wait until `mark` exists, True, or until `process` has ended without it, False."""
+    for _ in range(120_000):
+        if mark.exists():
+            return True
+        if process.poll() is not None:
+            return mark.exists()
+        time.sleep(0.001)
+    return mark.exists()
+
+
+@pytest.mark.parametrize(
+    "release",
+    ["the-first-holder-ends-its-with", "the-first-holder-is-killed", "seeded-the-helper-without-its-lock"],
+)
+def test_held_lock_makes_a_second_holder_wait(release, tmp_path):
+    """`held_lock` holds an exclusive lock on a file it creates with mode
+    0o600: a second process that asks for it while a first one holds it
+    waits, and gets it once the first one's `with` body ends or the first
+    process is killed with SIGKILL; the file stays behind. Its seeded case, a
+    copy of the module with the lock taken out, whose second holder goes
+    ahead at once, is reported."""
+    import stat
+
+    root = _lockless_copy(tmp_path, one_call=False) if release.startswith("seeded-") else _SCRIPTS
+    lock = tmp_path / "state-root" / ".sample.lock"
+    lock.parent.mkdir(parents=True)
+    first_marks, second_marks = tmp_path / "marks-first", tmp_path / "marks-second"
+    problems = []
+    first = _holder(root, lock, first_marks)
+    second = None
+    try:
+        assert _marked(first_marks / "held", first), first.communicate(timeout=60)
+        second = _holder(root, lock, second_marks)
+        if not _marked(second_marks / "waiting", second) or (second_marks / "held").exists():
+            problems.append("the second holder went ahead while the first one held the lock")
+        if release == "the-first-holder-is-killed":
+            first.kill()
+            first.communicate(timeout=60)
+        else:
+            first.communicate(b"g", timeout=60)
+        if not _marked(second_marks / "held", second):
+            problems.append("the second holder never got the lock once the first one let it go")
+        _, err = second.communicate(b"g", timeout=60)
+    finally:
+        for process in (first, second):
+            if process is not None and process.poll() is None:
+                process.kill()
+                process.communicate()
+    if second.returncode != 0:
+        problems.append(f"the second holder exited {second.returncode}: {err.decode('utf-8', 'replace')}")
+    if not lock.is_file() or stat.S_IMODE(lock.stat().st_mode) != 0o600:
+        problems.append("the lock file is not left behind with mode 0o600")
+    if release.startswith("seeded-"):
+        assert problems, release
+    else:
+        assert problems == [], problems
 
 
 # ---------------------------------------------------------------------------

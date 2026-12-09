@@ -115,28 +115,30 @@ lane `--run-dir` and `--profile` already occupy, and costs a re-issued command
 rather than a run.
 
 A run folder can already hold the trail an earlier invocation wrote. Once the
-new trail is built and written to a temporary file in the run folder, and
-before that file is put in place as `gate-trail.md`, the script moves the one
-there to `gate-trail-<n>.md` in the same folder, `<n>` one past the highest
-number such a file there carries, from 1, or the next number free where
-another invocation running at once took that one first; it prints only the
-path it wrote. Both moves claim their name without replacing a file (_claim:
-a hard link, then the old name removed, or, where the file system makes no
-hard link, a rename onto an empty file the script itself created there), and
-a trail another invocation put in place meanwhile is kept aside the same way
-before the new one goes in, so no invocation's trail is written over; where
-something that is no trail stands there (a folder, a dangling link) it fails
-after a bounded number of tries. The new
-trail takes the mode the umask gives a new file (`0o666` less the umask), not
-the owner-only mode of the temporary file. An invocation refused before that
-moves nothing and writes nothing. One that cannot write the new trail, move
-the earlier one or put the new one in place, a trail text UTF-8 cannot encode
-among them, leaves the earlier trail where it was, removes its temporary file,
-prints one line on stderr and exits 1; an invocation stopped by any other
-error or an interrupt removes its temporary file too. The temporary file takes
-a name no other invocation holds (`tempfile.mkstemp` in the run folder), so a
-leftover one, from an invocation killed before it could remove it, neither
-blocks a later invocation nor is read by it.
+new trail is built and written to a temporary file in the run folder, the
+script takes an exclusive lock on `.gate-trail.md.lock` in that folder
+(`record_io.held_lock`, a `fcntl.flock` it holds until the new trail is in
+place, or until its process dies), moves the trail there to `gate-trail-<n>.md`
+in the same folder, `<n>` one past the highest number such a file there
+carries, from 1, and then renames the temporary file to `gate-trail.md`; it
+prints only the path it wrote. Two invocations at once on one run folder take
+turns under the lock, and each move is one rename to a name no file holds, so
+no trail is lost, kept twice or written over, and an invocation killed at any
+step leaves every trail under one name: its lock goes with its process, and
+only its temporary file may stay. Where something that is no trail stands at
+`gate-trail.md` (a folder, a dangling link), the write fails. The lock file's
+name starts with a dot, so no reader takes it for a trail, and it stays
+behind. The new trail takes the mode the umask gives a new file (`0o666` less
+the umask), not the owner-only mode of the temporary file. An invocation
+refused before that moves nothing and writes nothing. One that cannot write
+the new trail, take the lock, move the earlier one or put the new one in
+place, a trail text UTF-8 cannot encode among them, leaves the earlier trail
+where it was, removes its temporary file, prints one line on stderr and exits
+1; an invocation stopped by any other error or an interrupt removes its
+temporary file too. The temporary file takes a name no other invocation holds
+(`tempfile.mkstemp` in the run folder), so a leftover one, from an invocation
+killed before it could remove it, neither blocks a later invocation nor is
+read by it.
 
 Gate-artifact resolution is imported from `gate_eval.py` rather than
 re-implemented, so the trail always describes the same file that decided.
@@ -178,9 +180,13 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gate_eval  # noqa: E402  (sibling script, path set above)
+from lib import record_io  # noqa: E402  (the scripts folder, set above)
 from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
 
 OUTPUT_NAME = "gate-trail.md"
+# The lock two invocations on one run folder take turns under, beside the trail. Its name starts with a dot, so no
+# reader takes it for a trail, and it stays behind.
+_LOCK_NAME = f".{OUTPUT_NAME}.lock"
 # The name an earlier invocation's trail is moved to, beside the new one: `gate-trail-<n>.md`.
 _KEPT_TRAIL = re.compile(r"gate-trail-(\d+)\.md")
 
@@ -1464,13 +1470,12 @@ def main(argv: list[str] | None = None) -> int:
 
 def _write_trail(out: Path, text: str) -> None:
     """Write the trail `text` at `out`: first to a temporary file beside it, under a name no other invocation holds,
-    given the mode the umask gives a new file, then the earlier trail moved aside, then the temporary file put in
-    place at `out`, a trail another invocation put there meanwhile moved aside first; no move replaces a file. A write
-    that fails leaves the earlier trail where it was, and a move into place that fails puts it back; whatever stops
-    it, an error of any kind or an interrupt, raises again once the temporary file is gone."""
+    given the mode the umask gives a new file; then, under the run folder's lock, the earlier trail renamed aside and
+    the temporary file renamed to `out`, each move to a name no file holds. A write that fails leaves the earlier
+    trail where it was, and a move into place that fails puts it back; whatever stops it, an error of any kind or an
+    interrupt, raises again once the temporary file is gone."""
     descriptor, name = tempfile.mkstemp(prefix=f".{out.name}.", suffix=".tmp", dir=out.parent)
     temporary = Path(name)
-    kept = None
     try:
         try:
             handle = open(descriptor, "w", encoding="utf-8")
@@ -1481,27 +1486,21 @@ def _write_trail(out: Path, text: str) -> None:
             handle.write(text)
         # mkstemp makes the file for its owner alone; the trail takes the mode a file `open` creates.
         os.chmod(temporary, _new_file_mode())
-        kept = _keep_earlier_trail(out)
-        for _attempt in range(_PLACEMENT_TRIES):
+        # Invocations on one run folder take turns here: no other one moves a name while this one holds the lock.
+        with record_io.held_lock(out.with_name(_LOCK_NAME)):
+            kept = _keep_earlier_trail(out)
             try:
-                _claim(temporary, out)
-                break
-            except FileExistsError:
-                # Another invocation put its trail in place since: keep that one aside too.
-                _keep_earlier_trail(out)
-        else:
-            raise FileExistsError(f"{out} was taken at each of {_PLACEMENT_TRIES} tries to put the trail in place")
+                if os.path.lexists(out):
+                    raise FileExistsError(f"{out} holds something that is no trail, so the trail does not go there")
+                os.rename(temporary, out)
+            except BaseException:
+                if kept is not None and not os.path.lexists(out):
+                    os.rename(kept, out)
+                raise
     except BaseException:
-        if kept is not None and not out.exists():
-            kept.rename(out)
         if os.path.lexists(temporary):
             temporary.unlink()
         raise
-
-
-# How many times the new trail is offered its place before the invocation gives up: each try after the first follows
-# a trail another invocation put there, or something there that is no trail and so stays (a folder, a dangling link).
-_PLACEMENT_TRIES = 100
 
 
 def _new_file_mode() -> int:
@@ -1511,45 +1510,16 @@ def _new_file_mode() -> int:
     return 0o666 & ~mask
 
 
-def _claim(source: Path, target: Path) -> None:
-    """Give the file at `source` the name `target` without replacing a file there: a hard link, then `source`
-    removed; where the file system makes no hard link, a rename onto an empty file created at `target` by this call
-    alone. A file at `target` raises FileExistsError, and `source` gone FileNotFoundError, each with both names left
-    as they were."""
-    try:
-        os.link(source, target)
-    except (FileExistsError, FileNotFoundError):
-        raise
-    except OSError:
-        os.close(os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
-        try:
-            os.replace(source, target)
-        except BaseException:
-            os.unlink(target)
-            raise
-        return
-    os.unlink(source)
-
-
 def _keep_earlier_trail(out: Path) -> Path | None:
-    """Move the trail an earlier invocation wrote at `out` to `gate-trail-<n>.md` beside it, `<n>` one past the
-    highest number such a file there carries, from 1, or the next number free where another invocation took that one
-    first; return where it went, or None when `out` holds no trail, another invocation having moved it first
-    included."""
+    """Rename the trail an earlier invocation wrote at `out` to `gate-trail-<n>.md` beside it, `<n>` one past the
+    highest number such a file there carries, from 1, so a name no file holds; return where it went, or None when
+    `out` holds no trail. Its caller holds the run folder's lock, so no other invocation moves a name meanwhile."""
     if not out.is_file():
         return None
     numbers = [int(kept.group(1)) for kept in map(_KEPT_TRAIL.fullmatch, os.listdir(out.parent)) if kept]
-    number = max(numbers, default=0) + 1
-    while True:
-        target = out.with_name(f"gate-trail-{number}.md")
-        try:
-            _claim(out, target)
-        except FileExistsError:
-            number += 1
-            continue
-        except FileNotFoundError:
-            return None
-        return target
+    target = out.with_name(f"gate-trail-{max(numbers, default=0) + 1}.md")
+    os.rename(out, target)
+    return target
 
 
 if __name__ == "__main__":

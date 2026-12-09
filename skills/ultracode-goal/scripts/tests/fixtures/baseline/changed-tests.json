@@ -772,6 +772,15 @@
       ],
       "outside": "e0538e24a310370c4a1817ad7ff5db18823a25607fa0827b9d16cb163ce6862e",
       "words": "a failed write now refuses the hard link that puts the new trail in place as well as the rename it falls back to; three test functions: the trail takes the mode the umask gives a new file, two invocations at once write over neither trail, with a file system that makes no hard link and seeded copies whose moves replace a file, and a folder at the trail name ends the write cleanly"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_trail.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "b390d24c8ec052afbd62fceb81581bba4d4496f3178f0e54e68a493c4aed5536",
+      "words": "invocations on one run folder take turns under a lock and each move is a rename: two test functions run the script's own write in processes of their own, a second invocation started inside the first one's lock waits its turn, and an invocation killed at each step leaves every trail under one name, each with a seeded copy (the lock taken out, moves that link then unlink); the run folder listings leave the lock file out, a failed move into place refuses the rename, the test of two invocations at once in one process is removed, and something that is no trail at the trail name, a folder or a link to no file, ends the write cleanly"
     }
   ]
 }
