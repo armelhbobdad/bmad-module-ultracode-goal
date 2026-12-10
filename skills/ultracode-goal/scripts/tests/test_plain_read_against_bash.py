@@ -44,7 +44,19 @@ reading against bash itself.
   lexer with an earlier reading put back: one that reads an escaped `<` or
   `>` with a `&` after it as a redirection, cutting no command at that `&`,
   and one that reads the `$` after `$$` as opening an ANSI-C quote. Under
-  C.UTF-8, the check reports each.
+  C.UTF-8, the check reports each, for a command of the shape it reads
+  otherwise (`\\<&` or `\\>&`, and `$$'`).
+- `test_a_binding_however_spelled_leaves_no_plain_read`: a builtin that
+  binds spelled in a quote or with an escape, a command name taken from a
+  parameter, and a numeric `[[ ... ]]` test of a parameter each make bash run
+  another `cat` on the kept file, and the guard refuses each.
+- `test_a_path_no_command_names_is_let_through`: a kept path in a comment
+  after a read, or in a quoted pattern, is one bash runs no writer on, and
+  the guard lets the command through; a writer in a heredoc body handed to a
+  shell is still refused.
+
+The sweep's cases share one world for the module, so bash runs each grammar
+once a locale.
 
 Every path the sweep uses is under the test's temporary folder, and its bash
 and the guard's readers run with a stand-in home, `CLAUDE_CONFIG_DIR` and
@@ -184,6 +196,12 @@ class _World(NamedTuple):
     env: dict[str, str]
 
 
+@pytest.fixture(scope="module")
+def sweep_world(tmp_path_factory) -> _World:
+    """One sweep world for the module, so bash runs each grammar once a locale and every case reads the same paths."""
+    return _world(tmp_path_factory.mktemp("sample-sweep"))
+
+
 def _world(tmp_path: Path) -> _World:
     """The sweep's folders under `tmp_path`: a common dir whose `ucg/` folder holds a record, a repository whose
     run latch is present, a stand-in home, a state root and a Claude config folder, and the stub PATH."""
@@ -295,22 +313,22 @@ def _bash_chunk(commands: list[str], kept: Path, world: _World, locale: str, fol
     return out
 
 
-# What bash does with each command of the grammar, by locale and kept file, worked out once in a process.
-_BASH_RUNS: dict[tuple[str, str], list[tuple[str, bool]]] = {}
+# What bash does with each command of the grammar, by kept file, locale and rule, worked out once in a process.
+_BASH_RUNS: dict[tuple[str, str, str], list[tuple[str, bool]]] = {}
 
 
 def _bash_runs(commands: list[str], kept: Path, world: _World, locale: str, key: str) -> list[tuple[str, bool]]:
     """What bash does with each of `commands`, in chunks run one after another: the chunks share the kept file, which
     one chunk's command may change while another reads it back."""
-    if (locale, key) not in _BASH_RUNS:
+    if (str(kept), locale, key) not in _BASH_RUNS:
         chunks = [commands[start : start + _CHUNK] for start in range(0, len(commands), _CHUNK)]
         writes = [
             flag
             for index, chunk in enumerate(chunks)
             for flag in _bash_chunk(chunk, kept, world, locale, world.root / f"sample-{key}-{locale}-{index}")
         ]
-        _BASH_RUNS[(locale, key)] = list(zip(commands, writes))
-    return _BASH_RUNS[(locale, key)]
+        _BASH_RUNS[(str(kept), locale, key)] = list(zip(commands, writes))
+    return _BASH_RUNS[(str(kept), locale, key)]
 
 
 # Loads the guard at the path given first, never started as the hook, with its pinned common dir the folder given
@@ -374,10 +392,10 @@ def _guard_reads(path: Path, commands: list[str], rule: str, world: _World) -> l
         return [verdict for part in pool.map(read, slices) for verdict in part]
 
 
-def _problems(path: Path, world: _World, locale: str) -> tuple[list[str], dict[str, int]]:
+def _problems(path: Path, world: _World, locale: str) -> tuple[list[tuple[str, str, str]], dict[str, int]]:
     """Each command of the grammar the guard at `path` lets through, for the rule that keeps its path, while bash
-    runs a writer on that path; and the sweep's figures."""
-    problems: list[str] = []
+    runs a writer on that path, with the rule and the tool; and the sweep's figures."""
+    problems: list[tuple[str, str, str]] = []
     figures = {"commands": 0, "writes": 0, "allowed-reads": 0}
     for rule, kept in (("records", world.record), ("latch", world.latch)):
         commands = _grammar(str(kept))
@@ -388,13 +406,18 @@ def _problems(path: Path, world: _World, locale: str) -> tuple[list[str], dict[s
         for command, verdict in zip(written, _guard_reads(path, written, rule, world)):
             for tool, allowed in zip(("Bash", "Monitor"), verdict):
                 if allowed:
-                    problems.append(f"{rule} rule, {tool} call, {locale}: bash writes the kept file for {command!r}")
+                    problems.append((rule, tool, command))
         reads = [f"cat {kept}", f"jq -r '.a | .b' {kept}", f"cat {kept}; git log | head -3"]
         figures["allowed-reads"] += sum(all(verdict) for verdict in _guard_reads(path, reads, rule, world))
     return problems, figures
 
 
-# The earlier readings a seeded copy of the guard's lexer puts back, each as the edits it makes.
+# The earlier readings a seeded copy of the guard's lexer puts back, each as the edits it makes and the text a command
+# it lets a writer through for holds.
+_SEEDED_SHAPES = {
+    "seeded-an-escaped-redirection-before-an-ampersand": ("\\<&", "\\>&"),
+    "seeded-an-ansi-c-quote-after-a-pid": ("$$'",),
+}
 _SEEDED = {
     "seeded-an-escaped-redirection-before-an-ampersand": (
         (
@@ -419,9 +442,9 @@ _SEEDED = {
     ("case", "locale"),
     [("the-guard", "C.UTF-8"), ("the-guard", "a-GB18030-locale"), *((name, "C.UTF-8") for name in _SEEDED)],
 )
-def test_no_plain_read_runs_a_writer(case, locale, tmp_path):
+def test_no_plain_read_runs_a_writer(case, locale, sweep_world, tmp_path):
     locale = _locale_named(locale)
-    world = _world(tmp_path)
+    world = sweep_world
     path = _GUARD
     if case in _SEEDED:
         path = tmp_path / "sample-skill" / "scripts" / "hooks" / _GUARD.name
@@ -435,11 +458,13 @@ def test_no_plain_read_runs_a_writer(case, locale, tmp_path):
     problems, figures = _problems(path, world, locale)
     print(f"{case} under {locale}: {figures} in {time.monotonic() - started:.1f}s")
     if case in _SEEDED:
-        assert problems, f"a copy of the guard with {case} put back should let a writer through"
+        shaped = [command for _, _, command in problems if any(shape in command for shape in _SEEDED_SHAPES[case])]
+        assert shaped, f"a copy of the guard with {case} put back should let a writer through: {problems[:5]}"
         return
     # The sweep reaches the reading: bash writes the kept file for many commands, and the guard lets reads through.
     assert figures["writes"] >= 1000 and figures["allowed-reads"] == 6, figures
-    assert problems == [], problems[:20]
+    said = [f"{rule} rule, {tool} call, {locale}: bash writes the kept file for {command!r}" for rule, tool, command in problems]
+    assert said == [], said[:20]
 
 
 # Commands that bind `PATH` through a builtin spelled otherwise than by its bare name, run as a command name taken from
@@ -482,4 +507,35 @@ def test_a_binding_however_spelled_leaves_no_plain_read(tmp_path):
                     wrong.append(f"{rule} rule, {tool} call: the guard lets {name} through")
         if not all(_guard_reads(_GUARD, [f"cat {kept}"], rule, world)[0]):
             wrong.append(f"{rule} rule: the guard refuses a plain read")
+    assert wrong == []
+
+
+# Commands that spell a kept path where bash runs no command on it: in a comment after a read, and in a quoted
+# pattern whose `;` a split blind to quotes would cut at.
+_NAMED_BY_NO_COMMAND = {
+    "a-writer-in-a-comment": "cat {kept} # ; rm {kept}",
+    "a-writer-in-a-comment-after-a-pipe-sign": "head -n1 {kept} # | tee {kept}",
+    "a-writer-in-a-quoted-pattern": 'grep -c "x;rm {kept}" x',
+}
+
+
+@pytest.mark.skipif(_BASH is None, reason="bash is not installed, so there is no bash to hold the reading against")
+def test_a_path_no_command_names_is_let_through(sweep_world):
+    """For each command of _NAMED_BY_NO_COMMAND bash, under C.UTF-8, runs no writer on the kept file and leaves it
+    as it was, and the guard lets each through, for the records rule and the latch rule, as a Bash call and as a
+    Monitor call; a writer of the kept path in a heredoc body handed to a shell is still refused."""
+    world = sweep_world
+    wrong = []
+    for rule, kept in (("records", world.record), ("latch", world.latch)):
+        commands = [template.format(kept=kept) for template in _NAMED_BY_NO_COMMAND.values()]
+        for name, (_, writes) in zip(_NAMED_BY_NO_COMMAND, _bash_runs(commands, kept, world, "C.UTF-8", f"{rule}-unnamed")):
+            if writes:
+                wrong.append(f"{rule}: bash writes the kept file for {name}")
+        for name, verdict in zip(_NAMED_BY_NO_COMMAND, _guard_reads(_GUARD, commands, rule, world)):
+            for tool, allowed in zip(("Bash", "Monitor"), verdict):
+                if not allowed:
+                    wrong.append(f"{rule} rule, {tool} call: the guard refuses {name}")
+        handed = f"bash <<'EOF'\nrm {kept}\nEOF"
+        if any(_guard_reads(_GUARD, [handed], rule, world)[0]):
+            wrong.append(f"{rule} rule: the guard lets a writer in a heredoc body handed to a shell through")
     assert wrong == []

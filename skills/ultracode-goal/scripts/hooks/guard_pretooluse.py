@@ -4899,9 +4899,11 @@ def _no_plain_read(command: str, reading: str, first: int, last: int, names) -> 
     `first` to `last` of `reading`, the command before its heredoc data was cut out, no plain read, as a deny says
     it; None when it is one. It is one when the command binds nothing that changes command lookup and uses no `$_`
     (_command_rebinds and _LAST_WORD, read on `command`), _bash_lex reads `reading` exactly, none of its simple
-    commands binds as bash reads it (_lexed_rebinds), and each simple command
-    that overlaps the segment and names what the rule keeps (`names`) is a read (_read_words) in a pipeline of reads
-    only, whatever another pipeline holds. So a `|` inside quotes cuts nothing (`jq -r '.a | .b' <record>`), and
+    commands binds as bash reads it (_lexed_rebinds), each simple command that overlaps the segment and names what
+    the rule keeps (`names`) is a read (_read_words) in a pipeline of reads only, whatever another pipeline holds,
+    and the segment stands in no heredoc body bash hands to a command. Where no simple command that overlaps it names
+    what the rule keeps, bash reads no command of it as naming it: the split cut a quoted or escaped word or a
+    comment. So a `|` inside quotes cuts nothing (`jq -r '.a | .b' <record>`), and
     `cat <record>; git log | head` reads the record, while `cat <record> | tee x` does not."""
     if _command_rebinds(command):
         return (
@@ -4934,13 +4936,11 @@ def _no_plain_read(command: str, reading: str, first: int, last: int, names) -> 
                 for other in pipeline:
                     if not _read_words(reading, other):
                         return f"it is in a pipeline with {_why_no_read(reading, other)}"
-    if not naming:
-        if any(lexeme.kind == "body" and lexeme.start < last and first < lexeme.end for lexeme in lexemes):
-            return "it stands in a heredoc's body, which a command reads as its input"
-        return (
-            "bash reads no one command of it as naming the path: the name is split across commands, or stands in a "
-            "comment"
-        )
+    # Where no simple command that overlaps the segment names the path, the quote-blind split found the name where
+    # bash runs no command on it: inside quotes, after an escape, in a comment. A heredoc's body is the exception:
+    # bash hands it to its command, which may run it.
+    if not naming and any(lexeme.kind == "body" and lexeme.start < last and first < lexeme.end for lexeme in lexemes):
+        return "it stands in a heredoc's body, which a command reads as its input"
     return None
 
 
