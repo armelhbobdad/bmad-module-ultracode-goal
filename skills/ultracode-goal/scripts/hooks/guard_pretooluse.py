@@ -450,17 +450,22 @@ INSTALL = f"uv python install {INSIDE}"
 
 # UCG reads and writes its paths in UTF-8. Below Python 3.15, a start under -I takes the filesystem encoding from the
 # locale's codec, which may be another (GB18030, Big5, EUC-JP, Latin-9); Python 3.15 runs in UTF-8 mode by default.
-def encoding_problem():
+def encoding_problem(fix=None):
     """The cause and the fix, in one clause, where this Python's filesystem encoding is not UTF-8; None where it is.
-    Python gives the encoding's normalized name (`utf-8`, `gb18030`, `big5hkscs`, `euc_jp`, `iso8859-15`)."""
+    Python gives the encoding's normalized name (`utf-8`, `gb18030`, `big5hkscs`, `euc_jp`, `iso8859-15`). The fix is
+    starting Claude Code again under a UTF-8 locale, or `fix` where one is given."""
     name = sys.getfilesystemencoding()
     if name.lower().replace("_", "-") in ("utf-8", "utf8"):
         return None
+    if fix is None:
+        fix = (
+            "start Claude Code again under a UTF-8 locale, typed in a terminal outside the session (`LC_ALL=C.UTF-8 "
+            "claude`, or a `.UTF-8` locale of your language), or record a Python 3.15 start path, which reads UTF-8 "
+            "whatever the locale"
+        )
     return (
         f"Python {sys.version_info[0]}.{sys.version_info[1]} runs with the filesystem encoding {name}, the locale's "
-        "codec, not UTF-8, so it cannot read the paths UCG records in UTF-8 as they are; start Claude Code again under "
-        "a UTF-8 locale, typed in a terminal outside the session (`LC_ALL=C.UTF-8 claude`, or a `.UTF-8` locale of "
-        "your language), or record a Python 3.15 start path, which reads UTF-8 whatever the locale"
+        f"codec, not UTF-8, so it cannot read the paths UCG records in UTF-8 as they are; {fix}"
     )
 
 

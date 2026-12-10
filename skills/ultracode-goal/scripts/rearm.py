@@ -177,6 +177,16 @@ while it waited for the word, or a file or folder of the records cannot be read
 or written (an OSError, named with its path as preflight names one). Each way
 out that names a command to run again names this one.
 
+Before any of that, right after its version check and before it reads
+anything, it refuses to start where its filesystem encoding is not UTF-8
+(``start_check.encoding``): below Python 3.15, a start in a terminal whose
+locale's codec is another (GB18030, Big5 and the like) cannot read the paths
+UCG records in UTF-8 as they are, so it would misread the records. The line,
+`UltraCode-Goal: rearm.py refuses to start: <cause>; <fix>.`, names the codec
+and the fix, this command typed again under a UTF-8 locale
+(`LC_ALL=C.UTF-8 uv run --no-config <skill-root>/scripts/rearm.py`), with
+exit 1.
+
 Stdlib only.
 """
 
@@ -198,12 +208,14 @@ from lib import native_windows
 
 native_windows.refuse(1)
 
-# Then it refuses on a Python outside the tested range (lib/start_check.py). It
-# runs no start-form self-check: it is the command typed where the kernel start
-# form cannot start.
+# Then it refuses on a Python outside the tested range, and on a filesystem
+# encoding other than UTF-8, in one line naming its own fix, before it reads
+# anything (lib/start_check.py). It runs no start-form self-check: it is the
+# command typed where the kernel start form cannot start.
 from lib import start_check
 
 start_check.version(1, __file__)
+start_check.encoding(1, __file__)
 
 import argparse
 import json

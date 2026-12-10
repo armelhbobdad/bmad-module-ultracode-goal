@@ -123,7 +123,7 @@ If you need the session working before you can fix the cause, remove the guard's
 
 **What happened.** UCG records its paths in UTF-8. Below Python 3.15, a script started in the kernel start form (`-I`, which ignores `PYTHONUTF8`) takes its filesystem encoding from the locale's codec, so under a GB18030, GBK, Big5, Big5-HKSCS, EUC-JP or Latin-9 locale those paths do not read as written. Rather than read them wrong, the guard, the Stop hook and the kernel scripts refuse, the scripts before they write anything.
 
-**What you do.** Quit Claude Code and start it again under a UTF-8 locale, typed in a terminal (`LC_ALL=C.UTF-8 claude`, or a `.UTF-8` locale of your language), then resume the run. Python 3.15 runs in UTF-8 mode by default: on a repository whose recorded start path is a Python 3.15, nothing is refused under any locale. The Bash tool's own shell may still run under another locale through your shell profile; the guard reads a command as bash reads it there too.
+**What you do.** Quit Claude Code and start it again under a UTF-8 locale, typed in a terminal (`LC_ALL=C.UTF-8 claude`, or a `.UTF-8` locale of your language), then resume the run. Where `rearm.py`, typed in a terminal, refuses with these words, type it again under a UTF-8 locale, as its line says: `LC_ALL=C.UTF-8 uv run --no-config <the skill folder>/scripts/rearm.py`. Python 3.15 runs in UTF-8 mode by default: on a repository whose recorded start path is a Python 3.15, nothing is refused under any locale. The Bash tool's own shell may still run under another locale through your shell profile; the guard reads a command as bash reads it there too.
 
 ## Budget exhausted mid-story
 

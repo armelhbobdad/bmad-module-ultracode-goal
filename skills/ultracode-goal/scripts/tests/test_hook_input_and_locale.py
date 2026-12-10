@@ -27,9 +27,14 @@ records in UTF-8 does not read as written.
   guard refuses each call in one line naming the codec and the fix, and the Stop hook counts no turn and says why on
   stderr. On 3.15, which runs in UTF-8 mode, neither is refused: the guard lets the harmless call through and
   refuses the one whose `tool_input` is no object by that rule, and the Stop hook counts the turn.
-- `test_the_kernel_scripts_under_a_double_byte_locale`: each kernel script, started in the kernel start form with
-  `--help` under a GB18030 locale, refuses in one line naming the codec and the fix on Python 3.11 and 3.14, and is
-  not refused on 3.15; preflight, started with its arguments there, writes nothing first.
+- `test_the_kernel_scripts_under_a_double_byte_locale`: each kernel script, `rearm.py` among them, started in the
+  kernel start form with `--help` under a GB18030 locale, refuses in one line naming the codec and the fix on Python
+  3.11 and 3.14, and is not refused on 3.15; preflight, started with its arguments there, writes nothing first.
+- `test_rearm_under_a_double_byte_locale`: on a repository whose folder and skill copy lie under a folder named with
+  CJK text and a digit after it, its hooks needing a re-arm, `rearm.py` typed in a GB18030 or a Big5 terminal on
+  Python 3.11 and 3.14 refuses in one line naming the codec and its fix, the same command typed under a UTF-8 locale,
+  with exit 1, no traceback and nothing written; the command it names, typed as printed in that terminal, re-arms
+  the hooks. On 3.15 it re-arms them under that locale.
 - `test_a_git_dir_ending_in_a_digit_after_a_wide_character_under_bash_and_gb18030`: on a repository whose git dir is a
   separate folder named `第3`, the launch arms both hook commands with that path spelled as a kernel call spells it,
   the quote pair before the digit; under a GB18030 locale bash parses each and starts the hook, which lets a harmless
@@ -239,14 +244,18 @@ def _wanted(version: str, charmap: str) -> tuple[str, str]:
     return python, locale
 
 
-def _refused_for_the_codec(text: str, version: str, charmap: str) -> bool:
-    """Whether `text` names the codec of `charmap` as Python's filesystem encoding, and the fix."""
+# The fix a refusal names: Claude Code started again under a UTF-8 locale.
+_CLAUDE_FIX = "`LC_ALL=C.UTF-8 claude`"
+
+
+def _refused_for_the_codec(text: str, version: str, charmap: str, fix: str = _CLAUDE_FIX) -> bool:
+    """Whether `text` names the codec of `charmap` as Python's filesystem encoding, and the fix `fix`."""
     match = re.search(rf"Python {re.escape(version)} runs with the filesystem encoding (\S+), the locale's codec", text)
     return (
         match is not None
         and codecs.lookup(match[1]).name == codecs.lookup(charmap).name
-        and "`LC_ALL=C.UTF-8 claude`" in text
-        and "record a Python 3.15 start path" in text
+        and fix in text
+        and ("record a Python 3.15 start path" in text) == (fix == _CLAUDE_FIX)
     )
 
 
@@ -293,10 +302,13 @@ def test_the_hooks_under_a_double_byte_locale(charmap, version, tmp_path):
 
 
 def _kernel_scripts() -> dict[str, int]:
-    """Each top-level kernel script, with the status its self-check exits with."""
+    """Each top-level kernel script, with the status its self-check exits with, or, for `rearm.py`, which runs no
+    self-check, its encoding check."""
     found = {}
     for script in sorted(_SCRIPTS.glob("*.py")):
-        match = re.search(r"^start_check\.self_check\((\d), __file__\)$", script.read_text(encoding="utf-8"), re.MULTILINE)
+        match = re.search(
+            r"^start_check\.(?:self_check|encoding)\((\d), __file__\)$", script.read_text(encoding="utf-8"), re.MULTILINE
+        )
         if match is not None:
             found[script.name] = int(match[1])
     return found
@@ -313,9 +325,10 @@ def test_the_kernel_scripts_under_a_double_byte_locale(version, tmp_path):
     folder = tmp_path / "sample-project"
     folder.mkdir()
     scripts = _kernel_scripts()
-    assert "preflight_check.py" in scripts and len(scripts) >= 10, scripts
+    assert "preflight_check.py" in scripts and "rearm.py" in scripts and len(scripts) >= 11, scripts
     wrong = []
     for name, status in scripts.items():
+        fix = _rearm_fix(_SCRIPTS.parent) if name == "rearm.py" else _CLAUDE_FIX
         done = subprocess.run(
             [python, "-I", "-S", "-B", str(_SCRIPTS / name), "--help"], cwd=folder, env=env, capture_output=True, timeout=_TIMEOUT
         )
@@ -324,7 +337,7 @@ def test_the_kernel_scripts_under_a_double_byte_locale(version, tmp_path):
         if version == "3.15":
             if refused or "filesystem encoding" in said:
                 wrong.append(f"{name}: refused on 3.15: {said[-300:]!r}")
-        elif not refused or done.returncode != status or done.stdout or said.strip().count("\n") or not _refused_for_the_codec(said, version, "GB18030"):
+        elif not refused or done.returncode != status or done.stdout or said.strip().count("\n") or not _refused_for_the_codec(said, version, "GB18030", fix):
             wrong.append(f"{name}: exit {done.returncode}, not the one-line refusal: {said[-300:]!r}")
     if version != "3.15":
         before = _tree(tmp_path)
@@ -334,6 +347,94 @@ def test_the_kernel_scripts_under_a_double_byte_locale(version, tmp_path):
         if done.returncode != scripts["preflight_check.py"] or _tree(tmp_path) != before:
             wrong.append(f"preflight with its arguments: exit {done.returncode}, or it wrote: {done.stderr[-300:]!r}")
     assert wrong == []
+
+
+def _rearm_fix(skill_root: Path) -> str:
+    """The fix rearm.py's encoding refusal names: the same command, typed under a UTF-8 locale."""
+    return f"`LC_ALL=C.UTF-8 uv run --no-config {_spelled(str(skill_root))}/scripts/rearm.py`"
+
+
+def _in_a_terminal(argv: list, cwd: Path, env: dict) -> subprocess.CompletedProcess:
+    """`argv` started with a pseudo-terminal as its standard input, the word rearm.py waits for typed there; its
+    stdout and stderr captured as bytes."""
+    master, slave = os.openpty()
+    try:
+        process = subprocess.Popen(argv, cwd=cwd, env=env, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    finally:
+        os.close(slave)
+    try:
+        os.write(master, b"rearm\n")
+        stdout, stderr = process.communicate(timeout=_TIMEOUT)
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+    finally:
+        os.close(master)
+    return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
+
+
+def _files(*roots: Path) -> dict[str, tuple]:
+    """Every file and folder under `roots`, a work tree's `.git` left out: its inode and its bytes."""
+    found = {}
+    for root in roots:
+        for current, folders, names in os.walk(root):
+            folders[:] = [name for name in folders if name != ".git" or Path(current) != root]
+            for name in [*folders, *names]:
+                path = Path(current) / name
+                found[str(path)] = (os.lstat(path).st_ino, path.read_bytes() if path.is_file() and not path.is_symlink() else None)
+    return found
+
+
+def _guard_commands(repo: Path) -> list[str]:
+    settings = json.loads((repo / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+    return [item["command"] for group in settings["hooks"]["PreToolUse"] for item in group["hooks"] if _GUARD.name in item["command"]]
+
+
+@pytest.mark.parametrize("version", _PYTHONS)
+@pytest.mark.parametrize("charmap", ["GB18030", "BIG5"])
+def test_rearm_under_a_double_byte_locale(charmap, version, launch_repository_under, tmp_path):
+    python, locale = _wanted(version, charmap)
+    fixture = launch_repository_under("样本项目 第3")
+    skill_root = fixture.repo / ".claude" / "skills" / "ultracode-goal"
+    shutil.copytree(_SCRIPTS, skill_root / "scripts", ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    env = {name: value for name, value in fixture.env.items() if not name.startswith("ULTRACODE_") or name == "ULTRACODE_STATE_ROOT"}
+    done = fixture.run(script=skill_root / "scripts" / "preflight_check.py", env=env)
+    assert done.returncode == 0, done.stderr
+    # The hooks need a re-arm: the guard command is not in the kernel start form.
+    settings_file = fixture.repo / ".claude" / "settings.local.json"
+    (armed,) = _guard_commands(fixture.repo)
+    assert " -I -S -B " in armed, armed
+    settings_file.write_text(settings_file.read_text(encoding="utf-8").replace(" -I -S -B ", " -I -S ", 1), encoding="utf-8")
+    terminal = {name: value for name, value in env.items() if not name.startswith(("LC_", "LANG", "PYTHONUTF8", "PYTHONIOENCODING"))}
+    terminal.update(LANG=locale, LC_ALL=locale)
+    roots = (fixture.repo, fixture.repo / ".git" / "ucg", fixture.state_base)
+    before = _files(*roots)
+    rearm = skill_root / "scripts" / "rearm.py"
+
+    done = _in_a_terminal([python, str(rearm)], fixture.repo, terminal)
+    if version == "3.15":
+        assert b"filesystem encoding" not in done.stderr, done.stderr
+        assert done.returncode == 0 and _guard_commands(fixture.repo) == [armed], done.stderr.decode("utf-8", "replace")
+        return
+    # The line holds the skill root in the bytes it was started with, UTF-8 here, so the fix decodes as written.
+    said = done.stderr.decode("utf-8", "replace")
+    fix = _rearm_fix(skill_root)
+    assert done.returncode == 1 and done.stdout == b"", said
+    assert said.startswith("UltraCode-Goal: rearm.py refuses to start: ") and said.count("\n") == 1, said
+    assert _refused_for_the_codec(said, version, charmap, fix) and "Traceback" not in said, said
+    assert _files(*roots) == before
+
+    # The command it names, typed as printed in the same terminal, `uv run --no-config` taken as this Python.
+    uv = tmp_path / "sample-uv" / "uv"
+    uv.parent.mkdir()
+    uv.write_text(f'#!/bin/sh\n[ "$1" = run ] && [ "$2" = --no-config ] || exit 99\nshift 2\nexec {python} "$@"\n', encoding="utf-8")
+    uv.chmod(0o755)
+    typed = dict(terminal, PATH=f"{uv.parent}:{terminal['PATH']}")
+    command = done.stderr[done.stderr.index(b"`LC_ALL=") + 1 : done.stderr.rindex(b"`")]
+    again = _in_a_terminal([shutil.which("bash") or "/bin/bash", "-c", command], fixture.repo, typed)
+    assert again.returncode == 0, again.stderr.decode("utf-8", "replace")
+    assert _guard_commands(fixture.repo) == [armed]
 
 
 def _git_helper():

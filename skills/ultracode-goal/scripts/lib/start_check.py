@@ -21,6 +21,14 @@ for an authority script and 0 for a reporter::
   runs on, the range and a Python inside it with the command that installs it
   (``INSTALL``), typed in a terminal, and exits with ``status``. There is no
   exception: a first launch and ``rearm.py`` refuse there too.
+- ``encoding(status, script)``: ``rearm.py``'s check, which it runs right
+  after the version check in place of the self-check: on a filesystem
+  encoding other than UTF-8 (``encoding_problem``), the script prints on
+  stderr one line naming the codec and its own fix, the operator typing it
+  again under a UTF-8 locale (``LC_ALL=C.UTF-8 uv run --no-config
+  <skill-root>/scripts/rearm.py``), and exits with ``status``, before it reads
+  or writes anything. The line holds the skill root in the bytes the script
+  was started with, so the command it names starts the same script.
 - ``self_check(status, script)``: first, on a filesystem encoding other
   than UTF-8 (``encoding_problem``), the script prints on stderr one line
   naming the codec and the fix, and exits with ``status``, on any repository
@@ -51,12 +59,13 @@ for an authority script and 0 for a reporter::
   interpreter the script runs on, where one is due; else ``rearm.py``
   (``REARM``), typed by the operator in a terminal outside the session as
   ``uv run --no-config <skill-root>/scripts/rearm.py``.
-  ``rearm.py`` never calls it.
+  ``rearm.py`` never calls it: it calls ``encoding`` instead.
 - ``encoding_problem()``: where ``sys.getfilesystemencoding()`` is not
   UTF-8, the cause and the fix in one clause: the codec, and starting Claude
   Code again under a UTF-8 locale (``LC_ALL=C.UTF-8``, or a ``.UTF-8``
   locale of the user's language), typed in a terminal outside the session,
-  or recording a Python 3.15 start path; None where it is UTF-8. Below
+  or recording a Python 3.15 start path, or the fix its caller gives (``fix``);
+  None where it is UTF-8. Below
   Python 3.15, a start under ``-I`` takes the filesystem encoding from the
   locale's codec, so a GB18030, GBK, Big5, Big5-HKSCS or EUC-JP locale
   gives one UCG cannot read its UTF-8 paths in; Python 3.15 runs in UTF-8
@@ -114,17 +123,22 @@ INSTALL = f"uv python install {INSIDE}"
 
 # UCG reads and writes its paths in UTF-8. Below Python 3.15, a start under -I takes the filesystem encoding from the
 # locale's codec, which may be another (GB18030, Big5, EUC-JP, Latin-9); Python 3.15 runs in UTF-8 mode by default.
-def encoding_problem():
+def encoding_problem(fix=None):
     """The cause and the fix, in one clause, where this Python's filesystem encoding is not UTF-8; None where it is.
-    Python gives the encoding's normalized name (`utf-8`, `gb18030`, `big5hkscs`, `euc_jp`, `iso8859-15`)."""
+    Python gives the encoding's normalized name (`utf-8`, `gb18030`, `big5hkscs`, `euc_jp`, `iso8859-15`). The fix is
+    starting Claude Code again under a UTF-8 locale, or `fix` where one is given."""
     name = sys.getfilesystemencoding()
     if name.lower().replace("_", "-") in ("utf-8", "utf8"):
         return None
+    if fix is None:
+        fix = (
+            "start Claude Code again under a UTF-8 locale, typed in a terminal outside the session (`LC_ALL=C.UTF-8 "
+            "claude`, or a `.UTF-8` locale of your language), or record a Python 3.15 start path, which reads UTF-8 "
+            "whatever the locale"
+        )
     return (
         f"Python {sys.version_info[0]}.{sys.version_info[1]} runs with the filesystem encoding {name}, the locale's "
-        "codec, not UTF-8, so it cannot read the paths UCG records in UTF-8 as they are; start Claude Code again under "
-        "a UTF-8 locale, typed in a terminal outside the session (`LC_ALL=C.UTF-8 claude`, or a `.UTF-8` locale of "
-        "your language), or record a Python 3.15 start path, which reads UTF-8 whatever the locale"
+        f"codec, not UTF-8, so it cannot read the paths UCG records in UTF-8 as they are; {fix}"
     )
 
 
@@ -154,6 +168,29 @@ def version(status: int, script: str) -> None:
         "terminal.",
         file=sys.stderr,
     )
+    sys.exit(status)
+
+
+def encoding(status: int, script: str) -> None:
+    """rearm.py's start-time encoding check, in place of the self-check it does not run: where the filesystem encoding
+    is not UTF-8 (encoding_problem), print on stderr one line naming the codec and the fix, the script typed again under
+    a UTF-8 locale in a terminal outside the session, and exit with ``status``; else return. The line is written in the
+    bytes the paths were given in (os.fsencode), so the command it names starts the same script whatever the codec."""
+    import os
+
+    if encoding_problem() is None:
+        return
+    scripts = os.path.dirname(os.path.abspath(script))
+    command = f"LC_ALL=C.UTF-8 uv run --no-config {quoted(os.path.dirname(scripts))}/scripts/{_name(script)}"
+    problem = encoding_problem(f"type it again under a UTF-8 locale, in a terminal outside the session: `{command}`")
+    line = f"UltraCode-Goal: {_name(script)} refuses to start: {problem}.\n"
+    stream = getattr(sys.stderr, "buffer", None)
+    if stream is None:
+        sys.stderr.write(line)
+    else:
+        sys.stderr.flush()
+        stream.write(os.fsencode(line))
+        stream.flush()
     sys.exit(status)
 
 
