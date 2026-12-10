@@ -4952,7 +4952,18 @@ def _no_plain_read(command: str, reading: str, first: int, last: int, names) -> 
     and the segment stands in no heredoc body bash hands to a command. Where no simple command that overlaps it names
     what the rule keeps, bash reads no command of it as naming it: the split cut a quoted or escaped word or a
     comment. So a `|` inside quotes cuts nothing (`jq -r '.a | .b' <record>`), and
-    `cat <record>; git log | head` reads the record, while `cat <record> | tee x` does not."""
+    `cat <record>; git log | head` reads the record, while `cat <record> | tee x` does not.
+
+    Where more than one condition fails, the deny names the one closest to the segment first, as bash reads the
+    command: the simple command that names what the rule keeps, or the heredoc body the segment stands in, before a
+    condition on the whole command. The quote-blind conditions read a heredoc body's text as commands, so the
+    `p='x'` of a body `python3 -` runs would otherwise be named as a binding."""
+    lexemes, cause = _lexed(reading)
+    if lexemes is not None:
+        pipelines = _simple_commands(lexemes)
+        local = _no_read_here(reading, lexemes, pipelines, first, last, names)
+        if local is not None:
+            return local
     if _command_rebinds(command):
         return (
             "the command holds a binding, which can change what a command name runs or the environment it runs "
@@ -4961,10 +4972,8 @@ def _no_plain_read(command: str, reading: str, first: int, last: int, names) -> 
         )
     if _LAST_WORD.search(command):
         return "the command uses `$_`, the last word of the command before"
-    lexemes, cause = _lexed(reading)
     if lexemes is None:
         return f"the command holds {cause}, which the guard does not read as bash does"
-    pipelines = _simple_commands(lexemes)
     if any(_lexed_rebinds(reading, simple) for pipeline in pipelines for simple in pipeline):
         return (
             "the command holds a binding, which can change what a command name runs or the environment it runs "
@@ -4972,6 +4981,15 @@ def _no_plain_read(command: str, reading: str, first: int, last: int, names) -> 
             "from an expansion, or a `[[ ... ]]` that compares numbers with an expansion, which bash evaluates as "
             "arithmetic"
         )
+    return None
+
+
+def _no_read_here(reading: str, lexemes, pipelines, first: int, last: int, names) -> str | None:
+    """What of the segment at `first` to `last` of `reading`, as _bash_lex read it into `lexemes` and `pipelines`,
+    makes it no plain read where it stands, as _no_plain_read says it: a simple command that overlaps it and names
+    what the rule keeps (`names`) and is no read, or a pipeline holding one with a command that is no read; else,
+    where no such simple command names it, a heredoc body it stands in, which bash hands to a command. None where
+    none does."""
     naming = False
     for pipeline in pipelines:
         for simple in pipeline:

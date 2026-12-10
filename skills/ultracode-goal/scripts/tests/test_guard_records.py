@@ -46,6 +46,10 @@ a path as the latch rule reads the latch, and a name on its own counts (the repo
   unquoted parenthesis, a binding, `$_`, a substitution, a compound command's keyword, a name only a comment holds,
   a heredoc body), `SECURITY.md`'s list of what counts as a read under invariant 7, which the records rule follows,
   states that condition, and the guard decides a command that turns on it as the list says.
+- `test_the_refusal_names_the_cause_where_the_segment_stands`: where a segment fails more than one condition, the
+  refusal names the one where it stands, as bash reads the command (a heredoc body that `python3 -` runs, whose
+  Python text a quote-blind reading takes for a shell binding; an output redirection on the read itself, beside a
+  binding elsewhere), and names a binding where a read stands beside one.
 - `test_a_monitor_command_is_a_bash_command`: a Monitor call's command meets the guard's rules as a Bash command does
   (a push on `main`, a write to a record and a kernel call outside the start form are refused), and a Monitor call
   that watches a WebSocket is let through.
@@ -721,6 +725,33 @@ def test_security_md_says_what_a_plain_read_is(launch_repository):
     # A read beside other work in another pipeline is a read, so the list cannot ask every piped segment to be one.
     if "every segment of it is such a read" in listed:
         wrong.append("SECURITY.md's read list asks every segment of a piped command to be a read")
+    assert wrong == []
+
+
+# The sentence a records deny opens its cause with.
+_CAUSE = "That segment is no plain read because "
+
+
+def test_the_refusal_names_the_cause_where_the_segment_stands(launch_repository):
+    fixture = launch_repository
+    _pinned(fixture)
+    guard = _armed_guard(fixture)
+    # Each case: the command, and the words the cause the refusal names opens with.
+    cases = {
+        "a-body-python-runs-with-text-a-shell-reads-as-a-binding": (
+            "python3 - <<'EOF'\np='sample.json'\nprint(p, '.git/ucg/pin.json')\nEOF",
+            "it stands in a heredoc's body",
+        ),
+        "a-redirected-read-beside-a-binding": ("N=3; ls .git/ucg 2>&1 | head -$N", "'ls .git/ucg 2>&1' holds an output redirection"),
+        "a-read-beside-a-binding": ("N=3; tail -n $N .git/ucg/pin-history.jsonl", "the command holds a binding"),
+    }
+
+    wrong = []
+    for name, (command, cause) in cases.items():
+        decision, reason = _judge(fixture, guard, "Bash", {"command": command})
+        said = reason[reason.find(_CAUSE) + len(_CAUSE) :] if _CAUSE in reason else ""
+        if decision != "deny" or _RULE not in reason or not said.startswith(cause):
+            wrong.append(f"{name}: {decision}, the cause named: {said[:120]!r}")
     assert wrong == []
 
 
