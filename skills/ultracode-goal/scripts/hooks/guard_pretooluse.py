@@ -238,12 +238,13 @@ escapes, `$'...'` (its escapes decoded, its text ending at a NUL) and
 `$"..."`, line continuations (a command is read as written and with each
 one taken out, _joined_lines), the `~` forms, brace lists and sequences
 (a sign on either end and on the step, zero padding, as bash reads them),
-and the globs `*`, `?`, `**` (as bash's `globstar` reads it, crossing a
-folder led by a dot only in a command that names `dotglob` or
-`GLOBIGNORE`) and bracket expressions (`[!...]`, `[^...]`, the POSIX
-classes). Every other spelling counts as a path built at run time:
-extglob patterns, parameter, arithmetic, command and process
-substitution, aliases and functions, and history expansion. It refuses:
+and the globs `*`, `?`, `**` (any run of folders, as bash's `globstar`
+reads it, crossing a folder led by a dot in every command, since
+`dotglob` can be on where the command does not show it) and bracket
+expressions (`[!...]`, `[^...]`, the POSIX classes). Every other
+spelling counts as a path built at run time: extglob patterns, parameter,
+arithmetic, command and process substitution, aliases and functions, and
+history expansion. It refuses:
   - a Write, Edit, MultiEdit or NotebookEdit call whose path lies under
     either folder or holds one of those names;
   - a Bash command, other than one kernel call in the kernel start form
@@ -296,9 +297,7 @@ substitution, aliases and functions, and history expansion. It refuses:
   -C ~`, `tar -C ~`), that does not spell the key (a glob in its place,
   say); a `..` or a glob after a link that leads into them; a
   `pin-history.jsonl` or `run-history.jsonl` with no `/` in front, outside
-  the kept folders (`find / -name run-history.jsonl -delete`); a `**` that
-  crosses a folder led by a dot in a command that names neither `dotglob`
-  nor `GLOBIGNORE`, though a shell profile can set `dotglob`), though a
+  the kept folders (`find / -name run-history.jsonl -delete`)), though a
   path from `/` or `~` with a glob in place of the key still counts; a
   command on a folder above them (moving or removing the checkout, the git
   common dir, the state root's base or its `repos` folder, or copying a
@@ -4075,11 +4074,13 @@ def _glob_matches_name(name: str, part: str) -> bool:
     return _glob_part(part).fullmatch(name) is not None
 
 
-def _reaches_through_stars(pattern: list[str], names: list[str], dots: bool) -> bool:
+def _reaches_through_stars(pattern: list[str], names: list[str]) -> bool:
     """Whether the glob's parts can match the root's names whole, a `**` part
-    matching any run of names, as bash's `globstar` reads it: none led by a
-    dot, as bash reads it with `dotglob` unset, unless `dots`. Its parts past
-    the root's depth match what lies under it."""
+    matching any run of names, as bash's `globstar` reads it, those led by a
+    dot too: `dotglob` can be on where the command does not show it (a shell
+    profile, a spelling of `shopt` the guard does not read), so a `**` counts
+    as crossing a folder led by a dot in every command. Its parts past the
+    root's depth match what lies under it."""
     reached = {0}
     for name in names:
         reach = set(reached)
@@ -4093,8 +4094,7 @@ def _reaches_through_stars(pattern: list[str], names: list[str], dots: bool) -> 
                 continue
             part = pattern[index]
             if part == "**":
-                if dots or not name.startswith("."):
-                    following.add(index)
+                following.add(index)
             elif _glob_matches_name(name, part):
                 following.add(index + 1)
         if not following:
@@ -4108,8 +4108,8 @@ def _under(path: str, root: str, stars: int = 0) -> bool:
     it or a path under it (both folded), each name's glob read by
     _glob_matches_name. With `stars` 0 (the store and the latch), a `**` above
     the root's depth is a search from an ancestor, the accepted residual, so
-    it is not a match. With `stars` 1 or 2 (UCG's records), a `**` matches any
-    run of names (_reaches_through_stars), with 2 those led by a dot too."""
+    it is not a match. With `stars` set (UCG's records), a `**` matches any run
+    of names, those led by a dot too (_reaches_through_stars)."""
     if path == root:
         return True
     if path.startswith(root if root.endswith(os.sep) else root + os.sep):
@@ -4118,7 +4118,7 @@ def _under(path: str, root: str, stars: int = 0) -> bool:
         return False
     pattern, names = _components(path), _components(root)
     if stars:
-        return _reaches_through_stars(pattern, names, stars == 2)
+        return _reaches_through_stars(pattern, names)
     if len(pattern) < len(names):
         return False
     for part, name in zip(pattern, names):
@@ -6476,8 +6476,8 @@ def _kernel_start_gate(command: str) -> None:
 # its first NUL (_decode_ansi_c), and `$"..."`, read as a double-quoted word (_quote_readings); line continuations,
 # the command read as written and with each one taken out (_joined_lines); the `~` forms; brace lists and sequences,
 # with a sign on either end and on the step and zero padding (_brace_sequence); and the globs `*`, `?`, `**` (any run
-# of folders, as `globstar` reads it, a folder led by a dot only in a command that names `dotglob` or `GLOBIGNORE`,
-# _record_stars) and bracket expressions, with `[!...]`, `[^...]` and the POSIX classes (_glob_part). Every other
+# of folders, as `globstar` reads it, those led by a dot too in every command, _reaches_through_stars) and bracket
+# expressions, with `[!...]`, `[^...]` and the POSIX classes (_glob_part). Every other
 # spelling counts as a path built at run time: extglob patterns, parameter, arithmetic, command and process
 # substitution, aliases and functions, and history expansion. It refuses:
 #   - a Write, Edit, MultiEdit or NotebookEdit call whose path lies under either folder, or holds one of those names;
@@ -6496,9 +6496,8 @@ def _kernel_start_gate(command: str) -> None:
 #   - a path that spells neither kept folder nor one of those names (a relative path after a `cd` into a folder above
 #     them, or below a folder an option names (`env -C ~`, `tar -C ~`), that does not spell the key (a glob in its
 #     place, say); a `..` or a glob after a link that leads into them; a `pin-history.jsonl` or `run-history.jsonl`
-#     with no `/` in front, outside the kept folders; a `**` that crosses a folder led by a dot in a command that
-#     names neither `dotglob` nor `GLOBIGNORE`, though a shell profile can set `dotglob`) is not seen, though a path
-#     from `/` or `~` with a glob in place of the key still counts;
+#     with no `/` in front, outside the kept folders) is not seen, though a path from `/` or `~` with a glob in place
+#     of the key still counts;
 #   - a command on a folder above them is not seen: moving or removing the checkout, the git common dir, the state
 #     root's base (`~/.ultracode-goal`) or its `repos` folder, or copying a folder over one of them;
 #   - a tool the guard does not read the command or path of (any tool but Bash, Monitor and the four file tools above)
@@ -6553,17 +6552,6 @@ def _record_names() -> tuple[tuple[str, str], ...]:
     return tuple(dict.fromkeys(names))
 
 
-# A command that names one of these may have bash's `**` match a folder whose name starts with a dot.
-_DOTGLOB_ON = re.compile(r"dotglob|GLOBIGNORE")
-
-
-def _record_stars(command: str) -> int:
-    """How the records rule reads a glob's `**` in this command (_under): as bash's globstar reads it, matching a run
-    of folders none of which is led by a dot, or, where the command can set `dotglob` (it names `dotglob` or
-    `GLOBIGNORE`), a run of any folders."""
-    return 2 if _DOTGLOB_ON.search(command) else 1
-
-
 def _record_reach(text: str, cwd: str, homes: list[str], *, whole: bool, stars: int = 2) -> str | None:
     """The kept folder a shell word, a raw chunk of a segment or a file tool's path reaches, as the section comment
     above reads it; None when it reaches none."""
@@ -6581,8 +6569,8 @@ def _record_reach(text: str, cwd: str, homes: list[str], *, whole: bool, stars: 
 def _record_match(segment: str, cwd: str, homes: tuple[str, ...], stars: int) -> tuple[str, str] | None:
     """The word of one shell segment that names UCG's records and the folder it reaches; None when none does. Each
     shell word counts, then each whitespace-separated chunk of the raw text, then the segment whole (a folder spelled
-    across quotes), the segment read in each of its _quote_readings. A glob's `**` is read as _under reads it for
-    `stars` (_record_stars)."""
+    across quotes), the segment read in each of its _quote_readings. A glob's `**` is read as _under reads it with
+    `stars` set: any run of folders, those led by a dot too."""
     texts = _quote_readings(segment)
     for text in texts:
         for word in _words(text):
@@ -6608,7 +6596,7 @@ def _record_segment(command: str, cwd: str, homes: list[str]) -> tuple[str, str,
     with its line continuations taken out (_joined_lines), each without the heredoc bodies that are only data to
     their command (_without_heredoc_data), each segment under every separator set, a segment counting as a read as
     _no_plain_read judges it, which it returns too."""
-    stars = _record_stars(command)
+    stars = 2
     home_key = tuple(homes)
 
     def names(segment: str) -> bool:

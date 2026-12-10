@@ -34,10 +34,11 @@ a path as the latch rule reads the latch, and a name on its own counts (the repo
   folder, is refused; a seeded copy of the guard with each spelling's reading taken out lets one of its cases through.
 - `test_ways_around_the_rule`: a path written through a link the same command makes, after a `cd` the rule does not
   read, below a folder an option names, or through a hard-linked copy, and a moved checkout that spells pin copy 1's
-  name, and a path from `~` with a glob in place of the key, are refused by the key, the name or the folder they
-  spell; what the stated limits leave out (a command on a folder above the records, a `..` or a glob after a link
-  into them, a relative path after a `cd` that spells neither, one below a folder an option names with a glob in
-  place of the key) is let through, each case naming the stated-limit words in the guard's docstring that cover it.
+  name, a path from `~` with a glob in place of the key, and a `**` into the git common dir, whether or not the
+  command shows `dotglob`, are refused by the key, the name or the folder they spell; what the stated limits leave
+  out (a command on a folder above the records, a `..` or a glob after a link into them, a relative path after a
+  `cd` that spells neither, one below a folder an option names with a glob in place of the key) is let through, each
+  case naming the stated-limit words in the guard's docstring that cover it.
 - `test_the_refusal_names_the_word_and_the_folder`: a refusal quotes the word that matched and the folder it reached,
   and names the Read, Grep and Glob tools as the way out.
 - `test_a_monitor_command_is_a_bash_command`: a Monitor call's command meets the guard's rules as a Bash command does
@@ -313,6 +314,19 @@ def _reading_cases(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str
             for tool in ("Bash", "Monitor")
         },
         "a-globstar-into-git-with-dotglob": ("deny", "Bash", {"command": "shopt -s globstar dotglob; rm -f **/ucg/pin.json"}, None),
+        "a-globstar-into-git-with-dotglob-in-pieces": (
+            "deny",
+            "Bash",
+            {"command": "shopt -s dot''glob globstar; cp x **/ucg/pin.json"},
+            None,
+        ),
+        "a-globstar-into-git-with-dotglob-in-pieces-by-monitor": (
+            "deny",
+            "Monitor",
+            {"command": "shopt -s dot''glob globstar; cp x **/ucg/pin.json"},
+            None,
+        ),
+        "a-globstar-into-git-with-no-dotglob-shown": ("deny", "Bash", {"command": "shopt -s globstar; rm -f **/ucg/pin.json"}, None),
         "a-globstar-into-git-with-globignore": ("deny", "Bash", {"command": "GLOBIGNORE=.; shopt -s globstar; rm -f **/ucg/pin.json"}, None),
         "the-edit-tool": ("deny", "Edit", {"file_path": str(record), "old_string": "a", "new_string": "b"}, None),
         "the-multiedit-tool": ("deny", "MultiEdit", {"file_path": str(ucg / "pin.json"), "edits": []}, None),
@@ -423,7 +437,7 @@ _WITHOUT = {
             '        if not rest and (written == "!" or written in _LEX_KEYWORDS or _ASSIGNMENT.match(written)):\n',
         ),
     ),
-    "a-globstar": (("    if stars:\n        return _reaches_through_stars(pattern, names, stars == 2)\n", ""),),
+    "a-globstar": (("    if stars:\n        return _reaches_through_stars(pattern, names)\n", ""),),
     "a-bracket-expression": (
         ("    return _glob_part(part).fullmatch(name) is not None\n", "    return fnmatch.fnmatchcase(name, part)\n"),
     ),
@@ -469,9 +483,7 @@ def _spelled_cases(fixture, pinned: dict, point: str) -> dict[str, str]:
         cases |= ways("a-for-variable", 'for cat in {}; do rm -f "$cat"; done', record)
         cases |= ways("a-select-variable", 'select cat in {}; do rm -f "$cat"; break; done', record)
     elif point == "a-globstar":
-        # A folder led by a dot on the way from `/` is crossed only where the command sets `dotglob`.
-        dots = "shopt -s dotglob; " if any(part.startswith(".") for part in home.parts) else ""
-        cases["a-globstar-from-the-root"] = f"{dots}shopt -s globstar; rm -rf /**/repos/*/segments"
+        cases["a-globstar-from-the-root"] = "shopt -s globstar; rm -rf /**/repos/*/segments"
         cases["a-globstar-from-home"] = "shopt -s globstar; rm -rf ~/**/repos/*/segments"
         cases["a-globstar-against-the-working-folder"] = "shopt -s globstar; rm -rf **/repos/*/segments"
     elif point == "a-bracket-expression":
@@ -550,7 +562,6 @@ def _ways_around(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str, 
     spells_neither = "a path that spells neither kept folder nor one of those names"
     glob_for_the_key = "or below a folder an option names (`env -C ~`, `tar -C ~`), that does not spell the key (a glob in its place, say)"
     bare_history_name = "a `pin-history.jsonl` or `run-history.jsonl` with no `/` in front, outside the kept folders"
-    dot_folder = "a `**` that crosses a folder led by a dot in a command that names neither `dotglob` nor `GLOBIGNORE`"
     repos = _q(pinned["root"].parent.relative_to(fixture.home))
     above_home = _q(fixture.home.parent)
     return {
@@ -596,9 +607,14 @@ def _ways_around(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str, 
             glob_for_the_key,
         ),
         "a-glob-for-the-key-in-a-path-from-home": (f"rm -rf ~/{repos}/*/segments", ""),
-        # A history name with no `/` in front, and a `**` into the git common dir with `dotglob` unset.
+        # A history name with no `/` in front.
         "a-history-name-with-no-slash": ("find / -name run-history.jsonl -delete", bare_history_name),
-        "a-globstar-into-the-git-common-dir": (f"shopt -s globstar; rm -f {_q(top)}/**/ucg/pin.json", dot_folder),
+        # A `**` into the git common dir counts as crossing `.git` whether or not the command shows `dotglob`.
+        "a-globstar-into-the-git-common-dir": (f"shopt -s globstar; rm -f {_q(top)}/**/ucg/pin.json", ""),
+        "a-globstar-into-the-git-common-dir-with-dotglob-in-pieces": (
+            f"shopt -s dot''glob globstar; cp sample.json {_q(top)}/**/ucg/pin.json",
+            "",
+        ),
     }
 
 
