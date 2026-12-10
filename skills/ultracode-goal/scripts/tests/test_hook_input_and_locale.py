@@ -59,7 +59,8 @@ _TIMEOUT = 120
 # The double-byte charmaps, as `locale charmap` writes them, and the Pythons the cases run on.
 _CHARMAPS = ("GB18030", "GBK", "BIG5", "BIG5-HKSCS", "EUC-JP")
 _PYTHONS = ("3.11", "3.14", "3.15")
-_EM_DASH = "fix — sample"
+# An em dash in a call, written as its escape.
+_EM_DASH = "fix \u2014 sample"
 _CJK = "修复 第3"
 
 
