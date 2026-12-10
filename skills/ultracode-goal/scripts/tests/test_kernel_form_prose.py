@@ -101,6 +101,13 @@ followed by an option, or the name right after `uv run` (with its options),
   `ultracode-goal`'s `SKILL.md` with one clause changed or left out each, the
   section moved below the first step and the text placed in another section,
   are reported.
+- `test_public_text_names_the_quote_pair_beside_shlex_quote`: every sentence of
+  the change fragments, the pages under `docs/`, `SECURITY.md`, the stage
+  prose and the skills' `SKILL.md` that says a path is written as
+  `shlex.quote` writes it names the empty quote pair a kernel call puts
+  between a character past ASCII and an ASCII digit right after it. Its
+  seeded cases, the two clauses of a fragment as they once read, are
+  reported.
 
 The launches run on the shared launch fixture, `launch_repository` in
 `conftest.py`. The kernel's modules are never loaded in this process: the list
@@ -1287,3 +1294,47 @@ def test_skills_state_native_windows_refusal(case, tmp_path):
         return
     text = (_REPO / "skills" / case / "SKILL.md").read_text(encoding="utf-8")
     assert _windows_problems(text, launch=case == "ultracode-goal") == []
+
+
+# ---------------------------------------------------------------------------
+# The spelling of a path in the public text
+# ---------------------------------------------------------------------------
+
+# Two clauses as a change fragment once read them, each saying `shlex.quote` alone.
+_SHLEX_ALONE = (
+    "The commands UCG's kernel scripts print for the operator now use the kernel start form, each path written as "
+    "`shlex.quote` writes it: bare when it holds only characters a shell reads as they are, else in single quotes.",
+    "Preflight's JSON now holds `start_path_quoted`, the same path as `shlex.quote` writes it: the path a "
+    "kernel-script call names.",
+)
+
+
+def _public_texts() -> dict[str, str]:
+    """The change fragments, the pages under `docs/`, `SECURITY.md`, the stage prose and the skills' `SKILL.md`, by
+    their path from the repository's root."""
+    paths = [
+        *sorted((_REPO / "changes").glob("*.yaml")),
+        *sorted((_REPO / "docs").glob("*.md")),
+        _REPO / "SECURITY.md",
+        *sorted((_SKILL_ROOT / "references").glob("*.md")),
+        *sorted((_REPO / "skills").glob("*/SKILL.md")),
+    ]
+    return {str(path.relative_to(_REPO)): path.read_text(encoding="utf-8") for path in paths}
+
+
+def _shlex_alone(text: str) -> list[str]:
+    """Each sentence of `text` that names `shlex.quote` and not the empty quote pair beside it."""
+    sentences = re.split(r"(?<=[.!?])\s+(?=[A-Z`])", text)
+    return [sentence for sentence in sentences if "shlex.quote" in sentence and "quote pair" not in sentence]
+
+
+@pytest.mark.parametrize("case", ["the-public-text", *(f"seeded-clause-{index}" for index in range(len(_SHLEX_ALONE)))])
+def test_public_text_names_the_quote_pair_beside_shlex_quote(case):
+    if case.startswith("seeded"):
+        clause = _SHLEX_ALONE[int(case.rpartition("-")[2])]
+        assert _shlex_alone(clause) == [clause]
+        return
+    texts = _public_texts()
+    assert any("shlex.quote" in text for text in texts.values()), "no public text names shlex.quote: the check reads nothing"
+    found = {name: _shlex_alone(text) for name, text in texts.items()}
+    assert {name: sentences for name, sentences in found.items() if sentences} == {}
