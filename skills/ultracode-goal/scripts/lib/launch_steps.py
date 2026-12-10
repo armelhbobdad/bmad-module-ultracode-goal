@@ -500,6 +500,27 @@ def recorded_fields(common_dir, segment_id: str | None, *, nulls: bool = False) 
     return found
 
 
+# The key of a segment-record entry's run values: the object a segment launch writes from preflight's
+# `--workflow-values`, which the guard reads.
+WORKFLOW_VALUES = "workflow_values"
+
+
+def recorded_workflow_values(common_dir, segment_id: str | None) -> dict:
+    """The run values the segment record of `segment_id` holds, as the guard reads them: for each key of a
+    `workflow_values` object among its entries, the value the latest entry whose object holds it gives; none where that
+    segment has no record or holds no such object. A segment launch given no `--workflow-values` carries them into the
+    new segment's record."""
+    if segment_id is None:
+        return {}
+    path = record_path("segment-record", common_dir, segment_id=str(segment_id), name=pin_common.SEGMENT_RECORD)
+    values: dict = {}
+    for entry in read_log(path, pin_common.SEGMENT_SCHEMA):
+        held = entry.get(WORKFLOW_VALUES)
+        if isinstance(held, dict):
+            values.update(held)
+    return values
+
+
 def changed_fields(recorded: dict, found: dict) -> list[dict]:
     """Each field of step 3 whose value in `found`, step 3's result, differs from the one `recorded` holds, with its
     old and its new value, in the order of RECORDED_FIELDS; none where `recorded` holds no field, as at a first

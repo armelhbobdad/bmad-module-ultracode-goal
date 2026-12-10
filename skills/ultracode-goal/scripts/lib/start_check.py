@@ -56,7 +56,10 @@ for an authority script and 0 for a reporter::
   accepted command. Any other kernel script is refused there in one line that
   says the start path is gone and names the step that records a new one,
   never a command on it: preflight's segment launch, in the kernel form on the
-  interpreter the script runs on, where one is due; else ``rearm.py``
+  interpreter the script runs on, where one is due that a re-arm does not
+  stand in for (the latest segment holds no completed launch, or the pin pair
+  reads as broken), which keeps the run values the current segment's record
+  holds where it is given none; else ``rearm.py``
   (``REARM``), typed by the operator in a terminal outside the session as
   ``uv run --no-config <skill-root>/scripts/rearm.py``.
   ``rearm.py`` never calls it: it calls ``encoding`` instead.
@@ -278,13 +281,22 @@ def printed_command(script: str, name: str) -> str:
     return accepted_command(start, path)
 
 
-def _launch_due() -> bool:
-    """Whether a segment launch is due on the working folder's repository (launch_steps.launch_due); true where the
-    records cannot be read, so the launch reads them and names what it cannot."""
-    from lib import launch_steps, record_io, ucg_records
+def _launch_named() -> bool:
+    """Whether the step that records a new start path on the working folder's repository is preflight's segment
+    launch rather than rearm.py: a launch is due (launch_steps.launch_due) that a re-arm does not stand in for, since
+    the latest segment holds no completed launch, or the pin pair reads as broken. Where a launch is due only for a
+    step-log entry no launch has consumed, over a sound pin pair and a completed launch, rearm.py records the start
+    path in the current segment's record, which keeps the run values, and the session's own preflight then launches
+    with them. True where the records cannot be read, so the launch reads them and names what it cannot."""
+    from lib import launch_steps, pin_common, record_io, ucg_records
 
     try:
-        return launch_steps.launch_due(ucg_records.find_common_dir())
+        common_dir = ucg_records.find_common_dir()
+        if not launch_steps.launch_due(common_dir):
+            return False
+        if not pin_common.has_pin(common_dir) or launch_steps.unfinished(common_dir, pin_common.current_segment(common_dir)):
+            return True
+        return pin_common.opt_in_state(common_dir).state == pin_common.BROKEN
     except (ucg_records.GitLayoutError, ucg_records.StateRootError, record_io.RecordError, OSError):
         return True
 
@@ -292,8 +304,9 @@ def _launch_due() -> bool:
 def _gone(gone: str, script: str) -> str:
     """The refusal of a kernel script other than preflight where no file stands at the recorded start path `gone`: that
     it is gone, and the step that records a new one, never a command on it. Preflight's segment launch where one is
-    due, started in the kernel form on the interpreter this script runs on, which preflight lets start there; else
-    rearm.py, typed by the operator in a terminal outside the session, from the skill copy of `script`."""
+    due that a re-arm does not stand in for (_launch_named), started in the kernel form on the interpreter this script
+    runs on, which preflight lets start there, and which carries forward the run values the current segment's record
+    holds; else rearm.py, typed by the operator in a terminal outside the session, from the skill copy of `script`."""
     import os
 
     scripts = os.path.dirname(os.path.abspath(script))
@@ -301,11 +314,11 @@ def _gone(gone: str, script: str) -> str:
         f"the recorded start path {gone}, the interpreter this repository's kernel scripts start on, is gone, so no "
         "kernel script starts in the kernel start form until a new one is recorded. The next step: "
     )
-    if _launch_due():
+    if _launch_named():
         preflight = accepted_command(os.path.realpath(sys.executable), os.path.join(scripts, PREFLIGHT))
         return (
             f"{said}preflight's segment launch, which is due and records a new start path: `{preflight}`, followed by "
-            "its arguments."
+            "its arguments; given no run values of its own, it keeps the ones the current segment's record holds."
         )
     rearm = f"uv run --no-config {quoted(os.path.dirname(scripts))}/scripts/{REARM}"
     return (

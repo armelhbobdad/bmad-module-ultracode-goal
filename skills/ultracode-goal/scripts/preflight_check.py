@@ -109,7 +109,9 @@ neither does `--rollup` or `--assert-armed`.
     segment's launch plan-row record, the story rows of `--epic` in `sprint-status.yaml`
     (step 5); hashes the manifest (step 6); writes the segment record (step
     7): the interpreter, the `git` and `gh` paths and the `--workflow-values`
-    object when given, written first of all the new segment's folder holds
+    object when given, else the run values the current segment's record holds
+    (each key from the latest entry that holds it, as the guard reads them),
+    carried forward where it holds any, written first of all the new segment's folder holds
     (before step 5), so a launch cut off at any later write leaves a latest
     segment folder whose record names the start path and the run values,
     then the launch entry with its time, the pin digest,
@@ -121,7 +123,7 @@ neither does `--rollup` or `--assert-armed`.
     of the Epic branch and of every branch the guard protects, read from the
     new segment's record as the guard reads it
     (`pin_common.recorded_protected_branches`: the text names of the list
-    `--workflow-values` carries under `protected_branches`, stripped, else
+    the run values it recorded carry under `protected_branches`, stripped, else
     `main` and `master`), never from `--protected-branch` (step 8); writes both pin
     copies, then appends the pin-history entry of class `launch`, reason
     `first-launch` or `boundary-re-pin` (step 9), after, for a broken-state
@@ -2784,6 +2786,22 @@ def _segment_record(common_dir: Path, segment: str) -> list[dict]:
     return launch_steps.read_log(path, pin_common.SEGMENT_SCHEMA)
 
 
+def _launch_options(epic: str, impl_artifacts: Path, prefix: str, workflow_values: dict | None) -> argparse.Namespace:
+    """The options of a segment launch for the Epic `epic`, the run values `workflow_values` (None for none). The Epic
+    branch's prefix: the one the workflow values carry, else `prefix` (--epic-branch-prefix). The protected branches the
+    launch records the tips of: the ones the guard protects, which it reads from the new segment's record, where these
+    workflow values are the only ones; --protected-branch, which only the report's check reads, never."""
+    values = workflow_values or {}
+    return argparse.Namespace(
+        epic=epic,
+        impl_artifacts=impl_artifacts,
+        epic_branch_prefix=prefix,
+        protected=tuple(pin_common.recorded_protected_branches(values)),
+        epic_branch=f"{values.get('epic_branch_prefix', prefix)}{epic}",
+        workflow_values=workflow_values,
+    )
+
+
 def _segment_fields(project_root: Path, found: dict, workflow_values: dict | None) -> list[dict]:
     """The segment-record entries of step 3's result, the first naming the checkout step 4 armed and the skill root
     its hook commands name, and of the `--workflow-values` option."""
@@ -2830,7 +2848,9 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     """A launch that opens a new segment: steps 2 to 10, the local settings file read for step 4 before step 2, and
     the segment record's entries of step 3's result written before anything else lands in the new segment's folder:
     every reader takes the latest segment folder that holds a record that reads as the current segment and its record
-    as the source of the start path and the run values. Its step 3 keeps what the current segment's record holds,
+    as the source of the start path and the run values. Given no `--workflow-values`, it carries forward the run
+    values the current segment's record holds (launch_steps.recorded_workflow_values) into the new one's, the tips it
+    records and the Epic branch's prefix read from them. Its step 3 keeps what the current segment's record holds,
     the one the hooks were last armed from; its changes and its step-log listing are told against the last completed
     launch (pin_common.last_launch_segment), never against a segment a cut or refused launch left half-made, and a
     first launch tells no change. Every manifest input it does not write itself is read before it writes anything, so
@@ -2847,6 +2867,12 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     settings = launch_steps.read_settings(project_root)
     pin_common.read_inputs(project_root)
     previous = pin_common.current_segment(common_dir)
+    if options.workflow_values is None:
+        # Given no --workflow-values, as a launch run by hand from a refusal's next step is, it carries forward the run
+        # values the current segment's record holds, so the new segment keeps the protection the run was given.
+        carried = launch_steps.recorded_workflow_values(common_dir, previous)
+        if carried:
+            options = _launch_options(options.epic, options.impl_artifacts, options.epic_branch_prefix, carried)
     if previous is not None:
         _write_missing_end_record(project_root, common_dir, previous, options.impl_artifacts, options.epic)
     recorded = launch_steps.recorded_fields(common_dir, previous)
@@ -3322,18 +3348,7 @@ def main(argv: list[str] | None = None) -> int:
         protected_branches=protected,
         profile=args.profile,
     )
-    # The Epic branch's prefix: the one the workflow values carry, else --epic-branch-prefix. The protected branches
-    # the launch records the tips of: the ones the guard protects, which it reads from the new segment's record, where
-    # these workflow values are the only ones; --protected-branch, which only the report's check reads, never.
-    values = args.workflow_values or {}
-    prefix = values.get("epic_branch_prefix", args.epic_branch_prefix)
-    options = argparse.Namespace(
-        epic=args.epic,
-        impl_artifacts=impl_artifacts,
-        protected=tuple(pin_common.recorded_protected_branches(values)),
-        epic_branch=f"{prefix}{args.epic}",
-        workflow_values=args.workflow_values,
-    )
+    options = _launch_options(args.epic, impl_artifacts, args.epic_branch_prefix, args.workflow_values)
     try:
         launch = _segment_launch(project_root, report, options)
     except (launch_steps.NoInterpreter, launch_steps.ArmingError, launch_steps.StateRootUnmade, LaunchRefused) as refusal:

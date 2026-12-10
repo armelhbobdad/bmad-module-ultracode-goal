@@ -189,6 +189,15 @@ records it writes beside the pin.
   preflight in the kernel start form on the interpreter the script ran on,
   which, run as named with preflight's arguments, launches and records a
   new start path.
+- A run whose values protect a branch other than `main`, its start path then
+  gone, with a launch due as a first launch stopped before pin copy 2 left
+  it and with one due for a boundary declaration over a sound pin: the step
+  the refusal names (preflight's launch, run as printed with no
+  `--workflow-values`, in the first; `rearm.py` in the second, since it
+  records the start path there), followed as printed, leaves a commit on
+  that branch refused: the launch carries the run values of the current
+  segment's record forward, and a re-arm records the start path in that
+  record.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`, started in the kernel start form once a launch has pinned the
@@ -3020,3 +3029,81 @@ def test_a_gone_start_path_ends_another_kernel_script_naming_the_next_step(name,
     report = _report(ran)
     assert report["launch"].get("reason") == "first-launch", report["launch"]
     assert start_check.recorded_start_path(_common_dir(fixture)) == report["start_path"] != str(chosen)
+
+
+# The run values of a run that protects a branch other than `main`.
+_PROTECTING_VALUES = {"protected_branches": ["main", "sample-release"], "epic_branch_prefix": "sample-epic/"}
+
+
+def _typed_in_a_terminal(command: str, cwd: Path, env: dict) -> subprocess.CompletedProcess:
+    """`command` typed in bash in a terminal, the word rearm.py waits for typed after it."""
+    master, slave = os.openpty()
+    try:
+        process = subprocess.Popen(
+            [shutil.which("bash") or "/bin/bash", "-c", command], cwd=cwd, env=env, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True
+        )
+    finally:
+        os.close(slave)
+    try:
+        os.write(master, b"rearm\n")
+        stdout, stderr = process.communicate(timeout=180)
+    except BaseException:
+        process.kill()
+        process.wait()
+        raise
+    finally:
+        os.close(master)
+    return subprocess.CompletedProcess(command, process.returncode, stdout, stderr)
+
+
+@pytest.mark.parametrize("due", ["a-first-launch-stopped-before-its-pin", "a-boundary-declaration-over-a-sound-pin"])
+def test_a_gone_start_path_keeps_the_branches_the_run_protects(due, repository, tmp_path):
+    fixture = repository
+    _lib()
+    from lib import start_check
+
+    chosen = tmp_path / "sample-first-python" / fixture.minor
+    chosen.parent.mkdir()
+    os.symlink(fixture.interpreter, chosen)
+    env = dict(fixture.env, PATH=os.pathsep.join([str(fixture.bin), str(chosen.parent), str(fixture.python)]))
+    values = ("--workflow-values", json.dumps(_PROTECTING_VALUES))
+    if due == "a-first-launch-stopped-before-its-pin":
+        seeded = _seeded_copy(tmp_path, "preflight_check.py", _FAILURE + _FAILS["pin-copy-2"], wraps=(), before=_MAIN_GUARD)
+        assert fixture.run(script=seeded, env=env, args=values).returncode == 1
+    else:
+        first = _launched(fixture, env=env, args=values)
+        _declare(fixture, "boundary-declaration", segment=first["segment"])
+    _git_helper().git(fixture.repo, "checkout", "-q", "-b", "sample-release")
+    assert _guard_refuses_a_commit(fixture)
+    os.unlink(chosen)
+    other = str(fixture.python / fixture.minor)
+
+    done = subprocess.run(
+        [other, "-I", "-S", "-B", str(_SCRIPTS / "drive_epic.py"), "--help"], cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180
+    )
+    assert done.returncode == 1 and "is gone" in done.stderr, done.stderr
+    (named,) = re.findall(r"`([^`]*)`", done.stderr)
+    if due == "a-first-launch-stopped-before-its-pin":
+        # Preflight's launch, run as printed with the arguments preflight needs and no --workflow-values.
+        assert named == start_check.accepted_command(os.path.realpath(other), str(_SCRIPTS / "preflight_check.py")), done.stderr
+        arguments = shlex.join(["--project-root", str(fixture.repo), *_PREFLIGHT_ARGUMENTS])
+        ran = subprocess.run(
+            [shutil.which("bash") or "/bin/bash", "-c", f"{named} {arguments}"], cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180
+        )
+        assert _report(ran)["launch"].get("reason") == "first-launch", ran.stdout
+    else:
+        # rearm.py, typed as printed in a terminal, `uv run --no-config` taken as the other interpreter, and every
+        # other uv call, the interpreter search among them, left to uv.
+        assert named == f"uv run --no-config {start_check.quoted(str(_SCRIPTS.parent))}/scripts/rearm.py", done.stderr
+        uv = tmp_path / "sample-uv" / "uv"
+        uv.parent.mkdir()
+        real = shlex.quote(os.path.realpath(fixture.bin / "uv"))
+        uv.write_text(
+            f'#!/bin/sh\nif [ "$1" = run ] && [ "$2" = --no-config ]; then shift 2; exec {shlex.quote(other)} "$@"; fi\nexec {real} "$@"\n',
+            encoding="utf-8",
+        )
+        uv.chmod(0o755)
+        ran = _typed_in_a_terminal(named, fixture.repo, dict(fixture.env, PATH=f"{uv.parent}{os.pathsep}{fixture.env['PATH']}"))
+        assert ran.returncode == 0, ran.stderr
+    assert start_check.recorded_start_path(_common_dir(fixture)) not in (None, str(chosen))
+    assert _guard_refuses_a_commit(fixture), "a commit on the branch the run protects is let through"
