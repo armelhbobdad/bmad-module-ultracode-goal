@@ -87,9 +87,16 @@ group that held only those, and arms both hooks in the kernel start
 form, the common dir as the one argument each hook command passes
 (``hook_command``)::
 
-    '<start path>' -I -S -B '<skill-root>/scripts/hooks/<name>.py' '<common dir>'
+    <start path> -I -S -B <skill-root>/scripts/hooks/<name>.py <common dir>
 
-each path in single quotes, a single quote inside one written ``'"'"'``, with
+each path as a kernel call writes it (``start_check.quoted``): as
+``shlex.quote`` writes it, bare where that function leaves it bare and else in
+single quotes, a single quote inside one written ``'"'"'``, with an empty quote
+pair between a character past ASCII and an ASCII digit right after it, which a
+shell under a GB18030 locale would otherwise read, with the quote after the
+digit, as one character. A session that takes the start path from the guard's
+hook command so writes it as the allow rule and the guard's kernel-form rule
+read it. With
 no environment assignment, so the guard reads its values from the segment
 record: the guard in a group of its own on the all-tools matcher ``*`` with
 ``"onFailure": "block"``, the Stop hook in a group of its own with no
@@ -132,7 +139,8 @@ reason or that release: it never reads such a log as holding no entry, which
 would set what a launch consumed pending again. ``refuse_unreadable_logs(common_dir, since)``
 reads, so, every log the launch and ``rearm.py`` read: the step log, the record
 of each segment, and the step-log listings of the segment they list the step
-log from; both call it under the launch lock before they write anything. The step log, ``resolve/step-log.jsonl`` under the state root, is
+log from; both call it under the launch lock before they write anything.
+The step log, ``resolve/step-log.jsonl`` under the state root, is
 read so by ``step_log_entries(common_dir)``. Its entries
 of the kinds ``boundary-declaration``, ``pin-break-ruling`` and
 ``broken-state-ruling`` (``TRIGGER_KINDS``, by the key ``entry``) are the ones
@@ -523,15 +531,11 @@ class ArmingError(Exception):
     """A local settings file the arming cannot rewrite: the message names it, what was found and the way out."""
 
 
-def single_quoted(path: str) -> str:
-    """`path` in single quotes, a single quote inside it written '"'"'."""
-    return "'" + path.replace("'", "'\"'\"'") + "'"
-
-
 def hook_command(start_path: str, hook: str, common_dir, skill_root: str = SKILL_ROOT) -> str:
-    """The command that starts the hook `hook` in the kernel start form, with `common_dir` as its one argument."""
+    """The command that starts the hook `hook` in the kernel start form, with `common_dir` as its one argument, each
+    path as a kernel call writes it (`quoted`)."""
     script = os.path.join(skill_root, "scripts", "hooks", hook)
-    return " ".join([single_quoted(start_path), *KERNEL_FLAGS, single_quoted(script), single_quoted(str(common_dir))])
+    return " ".join([quoted(start_path), *KERNEL_FLAGS, quoted(script), quoted(str(common_dir))])
 
 
 def allow_rule(start_path: str) -> str:

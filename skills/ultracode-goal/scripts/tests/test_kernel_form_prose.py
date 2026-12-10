@@ -519,9 +519,9 @@ _PAGES = (
     "docs/health-check.md",
 )
 # The kernel start form's words before the script, `<start path>` read as one word; the launch's hook command
-# writes the start path in single quotes.
+# writes the start path as a kernel call writes it, so its words are the same.
 _HEAD = ["<start_path>", "-I", "-S", "-B"]
-_HOOK_HEAD = ["'<start_path>'", "-I", "-S", "-B"]
+_HOOK_HEAD = _HEAD
 _OPTION_ARGS = ("--with", "--python", "-p", "--from", "--project", "--directory")
 _SEPARATORS = ("&&", "||", ";", "|")
 

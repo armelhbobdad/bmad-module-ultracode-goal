@@ -254,8 +254,9 @@ _NO_WITNESS = "no-pin-witness-hooks-in-the-uv-run-form"
 
 
 def _quoted(path: str) -> str:
-    """A path in single quotes, a single quote inside it written '"'"'."""
-    return "'" + path.replace("'", "'\"'\"'") + "'"
+    """A path as a kernel call writes it, and so the hook command the launch arms: as `shlex.quote` writes it, with an
+    empty quote pair between a character past ASCII and an ASCII digit right after it."""
+    return re.sub("([^\\x00-\\x7f])(?=[0-9])", "\\1''", shlex.quote(path))
 
 
 def _kernel_form(start: str, hook: str, common: str, scripts: Path = _SCRIPTS) -> str:

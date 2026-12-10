@@ -30,6 +30,11 @@ records in UTF-8 does not read as written.
 - `test_the_kernel_scripts_under_a_double_byte_locale`: each kernel script, started in the kernel start form with
   `--help` under a GB18030 locale, refuses in one line naming the codec and the fix on Python 3.11 and 3.14, and is
   not refused on 3.15; preflight, started with its arguments there, writes nothing first.
+- `test_a_git_dir_ending_in_a_digit_after_a_wide_character_under_bash_and_gb18030`: on a repository whose git dir is a
+  separate folder named `第3`, the launch arms both hook commands with that path spelled as a kernel call spells it,
+  the quote pair before the digit; under a GB18030 locale bash parses each and starts the hook, which lets a harmless
+  call through on Python 3.15 and refuses naming the filesystem encoding below it. Seeded: the same command without its
+  quote pairs, as the launch armed it before, does not parse there.
 
 Every path the tests use is under the test's temporary folder, with a stand-in home, `CLAUDE_CONFIG_DIR` and
 `ULTRACODE_STATE_ROOT` there.
@@ -328,4 +333,86 @@ def test_the_kernel_scripts_under_a_double_byte_locale(version, tmp_path):
         done = subprocess.run(argv, cwd=folder, env=env, capture_output=True, timeout=_TIMEOUT)
         if done.returncode != scripts["preflight_check.py"] or _tree(tmp_path) != before:
             wrong.append(f"preflight with its arguments: exit {done.returncode}, or it wrote: {done.stderr[-300:]!r}")
+    assert wrong == []
+
+
+def _git_helper():
+    if str(_SCRIPTS / "tests") not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS / "tests"))
+    import ucg_git
+
+    return ucg_git
+
+
+def _spelled(path: str) -> str:
+    """`path` as a kernel call writes it: as `shlex.quote` writes it, with an empty quote pair between a character past
+    ASCII and an ASCII digit right after it."""
+    import shlex
+
+    return re.sub("([^\\x00-\\x7f])(?=[0-9])", "\\1''", shlex.quote(path))
+
+
+# How bash's refusal of a command it cannot parse begins, whatever language the locale prints its message in.
+_NO_PARSE = ": -c: "
+
+
+def test_a_git_dir_ending_in_a_digit_after_a_wide_character_under_bash_and_gb18030(launch_repository, tmp_path):
+    """A repository whose git dir is a separate folder named `第3`: the launch arms both hook commands with that path,
+    their last word, spelled as a kernel call spells it, the quote pair before the digit. Under a GB18030 locale, with
+    bash as the hook shell, bash parses each command and starts the hook: on Python 3.15 the guard lets a harmless call
+    through and the Stop hook counts nothing it should not; below it, each refuses naming the filesystem encoding, as
+    the hooks do there. The same command without its quote pairs does not parse there: bash reads the `3` after the
+    lead byte as part of one character, with the closing quote after it."""
+    bash = shutil.which("bash")
+    if bash is None:
+        pytest.skip("no bash on PATH")
+    locale = _locales().get("GB18030")
+    if locale is None:
+        pytest.skip("no GB18030 locale is installed: `locale -a` lists none whose charmap is GB18030")
+    fixture = launch_repository
+    gitdir = tmp_path / "sample-gitdirs" / "第3"
+    gitdir.parent.mkdir()
+    _git_helper().git(fixture.repo, "init", "-q", f"--separate-git-dir={gitdir}")
+    done = fixture.run()
+    assert done.returncode == 0, done.stderr
+    assert "segment" in json.loads(done.stdout)["launch"], done.stdout
+
+    settings = json.loads((fixture.repo / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+    commands = {
+        event: [item["command"] for group in settings["hooks"][event] for item in group["hooks"] if hook.name in item["command"]]
+        for event, hook in (("PreToolUse", _GUARD), ("Stop", _STOP))
+    }
+    assert all(len(found) == 1 for found in commands.values()), commands
+    events = {
+        "PreToolUse": {"hook_event_name": "PreToolUse", "session_id": "sample", "tool_name": "Bash", "tool_input": {"command": "ls"}},
+        "Stop": {"hook_event_name": "Stop", "session_id": "sample", "stop_hook_active": False},
+    }
+    env = {name: value for name, value in fixture.env.items() if not name.startswith(("LC_", "LANG"))}
+    env.update(LANG=locale, LC_ALL=locale)
+    version = f"{sys.version_info[0]}.{sys.version_info[1]}"
+    utf8_mode = sys.version_info >= (3, 15)
+    wrong = []
+    for event, (command,) in commands.items():
+        if not command.endswith(" " + _spelled(os.path.realpath(gitdir))) or "第''3" not in command:
+            wrong.append(f"{event}: the git dir is not spelled as a kernel call spells it: {command}")
+        call = dict(events[event], cwd=str(fixture.repo))
+        ran = subprocess.run([bash, "-c", command], input=_written(call), cwd=fixture.repo, env=env, capture_output=True, timeout=_TIMEOUT)
+        said = ran.stderr.decode("utf-8", "replace")
+        out = ran.stdout.decode("utf-8", "replace")
+        if _NO_PARSE in said:
+            wrong.append(f"{event}: bash did not parse the command: {said[-300:]!r}")
+        elif event == "PreToolUse" and utf8_mode and (ran.returncode != 0 or out.strip()):
+            wrong.append(f"guard: exit {ran.returncode}, {out[:300]!r}, {said[-300:]!r}")
+        elif event == "PreToolUse" and not utf8_mode:
+            reason = json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"] if out.strip() else ""
+            if ran.returncode != 2 or not _refused_for_the_codec(reason, version, "GB18030"):
+                wrong.append(f"guard: exit {ran.returncode}, not the encoding refusal: {reason[:300]!r} {said[-300:]!r}")
+        elif event == "Stop" and (ran.returncode != 0 or (not utf8_mode and not _refused_for_the_codec(said, version, "GB18030"))):
+            wrong.append(f"Stop hook: exit {ran.returncode}: {said[-300:]!r}")
+        # Seeded: the command with its quote pairs taken out, as the launch armed it before.
+        unspelled = subprocess.run(
+            [bash, "-c", command.replace("''", "")], input=_written(call), cwd=fixture.repo, env=env, capture_output=True, timeout=_TIMEOUT
+        )
+        if unspelled.returncode != 2 or _NO_PARSE not in unspelled.stderr.decode("utf-8", "replace"):
+            wrong.append(f"{event}: bash parsed the command without its quote pairs: exit {unspelled.returncode}")
     assert wrong == []

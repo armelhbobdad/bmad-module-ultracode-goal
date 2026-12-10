@@ -99,20 +99,20 @@ Any other ULTRACODE_* variable a conductor still injects is ignored here,
 but for ULTRACODE_STATE_ROOT, which its copy of the record resolver reads.
 
 Start-time self-check: the segment launch arms the hook in the kernel start
-form, `'<start path>' -I -S -B '<skill-root>/scripts/hooks/budget_stop.py'
-'<common dir>'`, the git common dir of the repository it pinned being the
-hook's one argument, the armed scalar. Started so, before it reads the event,
-the hook lets the stop go ahead uncounted, exit 0 with nothing on stdout and
-nothing booked, unless it runs isolated with no site (`sys.flags.isolated`,
-`sys.flags.no_site`) on the recorded interpreter: the real path of
-`sys.executable` is the real path of the start path the current segment's
-record holds in its latest entry that has one, read through its fenced copy
-of the record resolver, lib/ucg_records.py; stderr names each comparison
-that failed. Where the scalar leads to a repository with no pin witness or no
-segment record holding a start path, it skips the self-check and books as in
-8.0.0's form, from its environment and its defaults; started in 8.0.0's
-command form, with no argument, it runs no self-check either. On a Python
-below the tested range, `>=3.11,<3.16` as its fenced copy of
+form, `<start path> -I -S -B <skill-root>/scripts/hooks/budget_stop.py
+<common dir>`, each path as a kernel call writes it, the git common dir of the
+repository it pinned being the hook's one argument, the armed scalar. Started
+so, before it reads the event, the hook lets the stop go ahead uncounted, exit
+0 with nothing on stdout and nothing booked, unless it runs isolated with no
+site (`sys.flags.isolated`, `sys.flags.no_site`) on the recorded interpreter:
+the real path of `sys.executable` is the real path of the start path the
+current segment's record holds in its latest entry that has one, read through
+its fenced copy of the record resolver, lib/ucg_records.py; stderr names each
+comparison that failed. Where the scalar leads to a repository with no pin
+witness or no segment record holding a start path, it skips the self-check and
+books as in 8.0.0's form, from its environment and its defaults; started in
+8.0.0's command form, with no argument, it runs no self-check either. On a
+Python below the tested range, `>=3.11,<3.16` as its fenced copy of
 lib/start_check.py's range holds it, which cannot evaluate this file's
 annotations, it lets the stop go ahead uncounted, exit 0, with one line on
 stderr naming the version and the range, before it reads anything (on native
@@ -517,7 +517,7 @@ def _kept(data: bytes, starts: list[int], entries: list[dict | None], check, not
 
 
 # The start-time self-check. Armed in the kernel start form, the hook is
-# started as `'<start path>' -I -S -B '<this file>' '<common dir>'`, the common
+# started as `<start path> -I -S -B <this file> <common dir>`, the common
 # dir of the repository the segment launch armed it for being its one argument,
 # the armed scalar, which it reads in place of the hook input's working folder.
 # Started in 8.0.0's command form, with no argument, it keeps 8.0.0's

@@ -136,32 +136,32 @@ self-contained: no sibling imports (the shared library lib/mem_common.py et al.
 are NOT imported).
 
 Start-time self-check: the segment launch arms the guard in the kernel start
-form, `'<start path>' -I -S -B '<skill-root>/scripts/hooks/guard_pretooluse.py'
-'<common dir>'`, the git common dir of the repository it pinned being the
-hook's one argument, the armed scalar, which the guard reads in place of the
-hook input's working folder. Before it decides on any call, the guard started
-so on a repository that holds a pin witness (its fenced copy of
-lib/pin_common.py's has_pin) refuses the call, exit 2, unless it runs isolated
-with no site (`sys.flags.isolated`, `sys.flags.no_site`) on the recorded
-interpreter: the real path of `sys.executable` is the real path of the start
-path the current segment's record holds in its latest entry that has one,
-read through its fenced copy of the record resolver, lib/ucg_records.py. The
-current segment is the latest segment folder that holds a readable record
-(a regular file that opens and reads), as the pin library reads it: a folder
-with no record, or with one that cannot be read, is skipped. Its
-reason names each comparison that failed and the way out,
-`uv run --no-config <skill-root>/scripts/rearm.py` typed in a terminal, the
-skill root as `shlex.quote` writes it, spelled as below (_quoted). Started in 8.0.0's command form, with
-no argument, and where no segment record holds a start path, it runs no
-self-check. On native Windows it lets the call through before all of this.
-On a Python below the tested range, `>=3.11,<3.16` as its fenced copy of
-lib/start_check.py's range holds it, which cannot evaluate this file's
-annotations, it refuses every call, exit 2, right after that, before it reads
-anything: its reason names the version, the range, `rearm.py` as above, and
-the command that installs a Python inside the range. That holds from Python
-3.8: the file holds an assignment expression, new in 3.8, so below that it
-cannot compile and the check never runs; Claude Code's `onFailure` block then
-refuses every call with Python's own error.
+form, `<start path> -I -S -B <skill-root>/scripts/hooks/guard_pretooluse.py
+<common dir>`, each path as a kernel call writes it, the git common dir of the
+repository it pinned being the hook's one argument, the armed scalar, which
+the guard reads in place of the hook input's working folder. Before it decides
+on any call, the guard started so on a repository that holds a pin witness
+(its fenced copy of lib/pin_common.py's has_pin) refuses the call, exit 2,
+unless it runs isolated with no site (`sys.flags.isolated`,
+`sys.flags.no_site`) on the recorded interpreter: the real path of
+`sys.executable` is the real path of the start path the current segment's
+record holds in its latest entry that has one, read through its fenced copy of
+the record resolver, lib/ucg_records.py. The current segment is the latest
+segment folder that holds a readable record (a regular file that opens and
+reads), as the pin library reads it: a folder with no record, or with one that
+cannot be read, is skipped. Its reason names each comparison that failed and
+the way out, `uv run --no-config <skill-root>/scripts/rearm.py` typed in a
+terminal, the skill root as `shlex.quote` writes it, spelled as below
+(_quoted). Started in 8.0.0's command form, with no argument, and where no
+segment record holds a start path, it runs no self-check. On native Windows it
+lets the call through before all of this. On a Python below the tested range,
+`>=3.11,<3.16` as its fenced copy of lib/start_check.py's range holds it,
+which cannot evaluate this file's annotations, it refuses every call, exit 2,
+right after that, before it reads anything: its reason names the version, the
+range, `rearm.py` as above, and the command that installs a Python inside the
+range. That holds from Python 3.8: the file holds an assignment expression,
+new in 3.8, so below that it cannot compile and the check never runs; Claude
+Code's `onFailure` block then refuses every call with Python's own error.
 
 Kernel start form: armed so on a repository that holds a pin witness, the
 guard judges by the repository its armed scalar names, whatever working
@@ -1129,7 +1129,7 @@ def _kept(data: bytes, starts: list[int], entries: list[dict | None], check, not
 
 
 # The start-time self-check. Armed in the kernel start form, the hook is
-# started as `'<start path>' -I -S -B '<this file>' '<common dir>'`, the common
+# started as `<start path> -I -S -B <this file> <common dir>`, the common
 # dir of the repository the segment launch armed it for being its one argument,
 # the armed scalar, which it reads in place of the hook input's working folder.
 # Started in 8.0.0's command form, with no argument, it keeps 8.0.0's

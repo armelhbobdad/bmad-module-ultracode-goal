@@ -8,10 +8,12 @@
 The launch arms UCG's two hooks in the kernel start form, with the recorded
 start path and the repository's common dir as the hook's one argument:
 
-    '<start path>' -I -S -B '<skill-root>/scripts/hooks/<name>.py' '<common dir>'
+    <start path> -I -S -B <skill-root>/scripts/hooks/<name>.py <common dir>
 
-each path in single quotes, a single quote inside a path written `'"'"'`, and
-no environment assignment; the guard on the all-tools matcher with
+each path as a kernel call writes it: as `shlex.quote` writes it, bare where
+that function leaves it bare and else in single quotes, a single quote inside
+a path written `'"'"'`, with an empty quote pair between a character past
+ASCII and an ASCII digit right after it; and no environment assignment; the guard on the all-tools matcher with
 `"onFailure": "block"`, the Stop hook with no `onFailure`. Beside the `uv run`
 rule the first launch is started under, it writes the allow rule for the
 kernel start form in the form the allow-rule probe recorded as matching:
@@ -58,6 +60,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -89,8 +92,9 @@ _CASES = {
 
 
 def _quoted(path: str) -> str:
-    """A path in single quotes, a single quote inside it written '"'"'."""
-    return "'" + path.replace("'", "'\"'\"'") + "'"
+    """A path as a kernel call writes it, and so the hook command the launch arms: as `shlex.quote` writes it, with an
+    empty quote pair between a character past ASCII and an ASCII digit right after it."""
+    return re.sub("([^\\x00-\\x7f])(?=[0-9])", "\\1''", shlex.quote(path))
 
 
 def _eight_x_command(script: str) -> str:
