@@ -6685,9 +6685,9 @@ def test_csr_latch_path_deny_reason_states_the_rule(guard_module, latch_world: _
 
 
 _PIPE_CHECK = (
-    "                for other in pipeline:\n"
-    "                    if not _read_words(reading, other):\n"
-    '                        return f"it is in a pipeline with {_why_no_read(reading, other)}"\n'
+    "            other = _first_unread(reading, view, number)\n"
+    "            if other is not None:\n"
+    '                return f"it is in a pipeline with {_why_no_read(reading, other)}"\n'
 )
 _BARE_READER = "    return not rest or rest[0] in _LATCH_READERS"
 _READ_REFUSED_LINE = '_READ_REFUSED = (">", "`", "$(", "<(", "=~")'

@@ -816,3 +816,58 @@ def test_rule_off_where_nothing_is_pinned(launch_repository):
     )
 
     assert judged.returncode == 0 and judged.stdout == "", (judged.returncode, judged.stdout, judged.stderr)
+
+
+def _guard_in_process():
+    """The shipped hook imported in this process, fresh."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ucg_guard_records_under_test", _GUARD)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_MANY_READS = {
+    "reads-after-semicolons": "; ".join(["cat .git/ucg/pin.json"] * 3000),
+    "tests-after-ands": " && ".join(["[[ -f .git/ucg/pin.json ]]"] * 3000),
+    "one-pipeline-of-reads": " | ".join(["cat .git/ucg/pin.json"] * 3000),
+    "comment-lines": "\n".join(["# see .git/ucg/pin.json"] * 5000) + "\nls .git/ucg",
+}
+
+
+@pytest.mark.parametrize("name", _MANY_READS)
+def test_many_reads_that_name_a_record_are_judged_in_linear_time(name):
+    """Each segment that names a record asks of the whole command whether it binds, uses `$_` or holds a word bash
+    evaluates as arithmetic, which simple commands and heredoc bodies stand over the segment, and whether the
+    pipeline it stands in holds a command that is no read. Those answers are worked out once for each reading of the
+    command, not once again for each segment, so a command of thousands of reads is judged in a fraction of a second
+    where it took a minute or more. Counted in this process's CPU seconds, each segment judged as the records rule
+    judges it, under each of its separator sets, every cache of the guard cleared before each of up to three tries,
+    the best try counting."""
+    import time
+
+    guard = _guard_in_process()
+    command = _MANY_READS[name]
+
+    def names(segment: str) -> bool:
+        return ".git/ucg/pin.json" in segment
+
+    def read() -> None:
+        for separators in guard._STORE_SEPARATOR_SETS:
+            for start, segment in guard._split_at(separators, command):
+                if names(segment):
+                    assert guard._no_plain_read(command, command, start, start + len(segment), names) is None
+
+    bound = 10.0
+    spent: list[float] = []
+    for _ in range(3):
+        for value in vars(guard).values():
+            if callable(getattr(value, "cache_clear", None)):
+                value.cache_clear()
+        started = time.process_time()
+        read()
+        spent.append(time.process_time() - started)
+        if spent[-1] < bound or spent[-1] > 2 * bound:
+            break
+    assert min(spent) < bound, f"CPU seconds per try: {spent}"

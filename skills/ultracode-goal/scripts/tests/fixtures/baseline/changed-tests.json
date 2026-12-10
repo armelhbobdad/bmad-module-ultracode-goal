@@ -867,6 +867,17 @@
       },
       "outside": "24d0003aaaabb1f3745be0968f774bcc417402df658464dacece6136cc216e9b",
       "words": "the guard now reads a word bash evaluates as arithmetic with its quotes removed, so the rebinding shapes gain a number test's operand and a `-v` operand's subscript spelled in quotes or in pieces, and a parameter that carries the name into a number test, each refused before a read of the latch and for the recall exemption; and the twins that drop the quote-blind span for a substring's offset or a `-v` operand drop the lexer's reading of the same place too"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py",
+      "done": [
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_mutant_without_the_pipe_check_lets_a_read_hand_the_path_on": "698c52fb7aa3e0697a0397d52e32853f5dad680c02ccc921bc311bb701e0f498"
+      },
+      "outside": "0107a97caaa99b4e9d4cc853b1d31a40f7a31cb3dabbf860a25be733ef42b580",
+      "words": "the guard now finds the first command that is no read in a pipeline once for each pipeline of a reading, not again for each segment that names the latch, so the twin that drops the pipe check drops those lines of it; the test and what it asserts are as before"
     }
   ]
 }

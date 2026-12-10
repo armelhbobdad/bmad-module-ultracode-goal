@@ -5036,6 +5036,83 @@ def _why_no_read(reading: str, simple: list[_Lexeme]) -> str:
     return f"{_shown(written)} is led by {_shown(rest[0])}, which is not one of the readers"
 
 
+class _ReadingView(NamedTuple):
+    """One reading of a command as _bash_lex reads it, with what _no_plain_read asks of the whole of it worked out
+    once, however many of its segments name what a rule keeps: its lexemes or what the lexer met that it does not
+    model (`cause`), its pipelines of simple commands (_simple_commands), each simple command with where it starts and
+    ends and the number of its pipeline, its heredoc bodies with where each starts and ends, whether those spans come
+    in the order of the text (so _spans_over finds the ones over a segment by bisection), and, for each pipeline
+    asked about, its first simple command that is no read (_first_unread)."""
+
+    lexemes: tuple[_Lexeme, ...] | None
+    cause: str
+    pipelines: list[list[list[_Lexeme]]]
+    simples: tuple[tuple[int, int, int, list[_Lexeme]], ...]
+    simple_ends: tuple[int, ...]
+    bodies: tuple[tuple[int, int], ...]
+    body_ends: tuple[int, ...]
+    ordered: bool
+    unread: dict[int, list[_Lexeme] | None]
+
+
+def _in_order(spans) -> bool:
+    """True when the spans' starts and ends both rise, or stay, from each span to the next."""
+    return all(one[0] <= two[0] and one[1] <= two[1] for one, two in zip(spans, spans[1:]))
+
+
+@functools.lru_cache(maxsize=64)
+def _reading_view(reading: str) -> _ReadingView:
+    """The _ReadingView of `reading`."""
+    lexemes, cause = _lexed(reading)
+    if lexemes is None:
+        return _ReadingView(None, cause, [], (), (), (), (), True, {})
+    pipelines = _simple_commands(lexemes)
+    simples = tuple(
+        (simple[0].start, simple[-1].end, number, simple)
+        for number, pipeline in enumerate(pipelines)
+        for simple in pipeline
+    )
+    bodies = tuple((lexeme.start, lexeme.end) for lexeme in lexemes if lexeme.kind == "body")
+    return _ReadingView(
+        lexemes,
+        cause,
+        pipelines,
+        simples,
+        tuple(span[1] for span in simples),
+        bodies,
+        tuple(span[1] for span in bodies),
+        _in_order(simples) and _in_order(bodies),
+        {},
+    )
+
+
+def _spans_over(spans, ends: tuple[int, ...], ordered: bool, first: int, last: int):
+    """The spans (each led by where it starts and ends) that overlap `first` to `last`, in the order given: found by
+    bisection on `ends` where the spans come in the order of the text (`ordered`), else by reading them all."""
+    if not ordered:
+        yield from (span for span in spans if span[0] < last and first < span[1])
+        return
+    index = bisect.bisect_right(ends, first)
+    while index < len(spans) and spans[index][0] < last:
+        yield spans[index]
+        index += 1
+
+
+def _first_unread(reading: str, view: _ReadingView, number: int) -> list[_Lexeme] | None:
+    """The first simple command of pipeline `number` of `reading` that is no read (_read_words), or None, worked out
+    once for each pipeline."""
+    if number not in view.unread:
+        pipeline = view.pipelines[number]
+        view.unread[number] = next((other for other in pipeline if not _read_words(reading, other)), None)
+    return view.unread[number]
+
+
+@functools.lru_cache(maxsize=64)
+def _uses_last_word(command: str) -> bool:
+    """True when the command uses `$_`."""
+    return _LAST_WORD.search(command) is not None
+
+
 def _no_plain_read(command: str, reading: str, first: int, last: int, names) -> str | None:
     """What makes a segment that names what a rule keeps, found by a quote-blind split of `command` and standing at
     `first` to `last` of `reading`, the command before its heredoc data was cut out, no plain read, as a deny says
@@ -5051,11 +5128,15 @@ def _no_plain_read(command: str, reading: str, first: int, last: int, names) -> 
     Where more than one condition fails, the deny names the one closest to the segment first, as bash reads the
     command: the simple command that names what the rule keeps, or the heredoc body the segment stands in, before a
     condition on the whole command. The quote-blind conditions read a heredoc body's text as commands, so the
-    `p='x'` of a body `python3 -` runs would otherwise be named as a binding."""
-    lexemes, cause = _lexed(reading)
-    if lexemes is not None:
-        pipelines = _simple_commands(lexemes)
-        local = _no_read_here(reading, lexemes, pipelines, first, last, names)
+    `p='x'` of a body `python3 -` runs would otherwise be named as a binding.
+
+    What it asks of the whole command is worked out once for each reading, however many segments name what the rule
+    keeps (_reading_view, _command_rebinds, _uses_last_word, _lexed_command_rebinds), and the simple commands and
+    heredoc bodies over a segment are found by bisection, so a command of many reads costs time in step with its
+    length."""
+    view = _reading_view(reading)
+    if view.lexemes is not None:
+        local = _no_read_here(reading, view, first, last, names)
         if local is not None:
             return local
     if _command_rebinds(command):
@@ -5064,11 +5145,11 @@ def _no_plain_read(command: str, reading: str, first: int, last: int, names) -> 
             "with: an assignment that stands alone or names a path variable, `export`, `read`, `alias`, a function, "
             "`source` or another builtin that binds"
         )
-    if _LAST_WORD.search(command):
+    if _uses_last_word(command):
         return "the command uses `$_`, the last word of the command before"
-    if lexemes is None:
-        return f"the command holds {cause}, which the guard does not read as bash does"
-    if any(_lexed_rebinds(reading, simple) for pipeline in pipelines for simple in pipeline):
+    if view.lexemes is None:
+        return f"the command holds {view.cause}, which the guard does not read as bash does"
+    if _lexed_command_rebinds(reading):
         return (
             "the command holds a binding, which can change what a command name runs or the environment it runs "
             "with: a builtin that binds, such as `export` or `read`, however it is spelled, a command name taken "
@@ -5078,28 +5159,25 @@ def _no_plain_read(command: str, reading: str, first: int, last: int, names) -> 
     return None
 
 
-def _no_read_here(reading: str, lexemes, pipelines, first: int, last: int, names) -> str | None:
-    """What of the segment at `first` to `last` of `reading`, as _bash_lex read it into `lexemes` and `pipelines`,
-    makes it no plain read where it stands, as _no_plain_read says it: a simple command that overlaps it and names
-    what the rule keeps (`names`) and is no read, or a pipeline holding one with a command that is no read; else,
-    where no such simple command names it, a heredoc body it stands in, which bash hands to a command. None where
-    none does."""
+def _no_read_here(reading: str, view: _ReadingView, first: int, last: int, names) -> str | None:
+    """What of the segment at `first` to `last` of `reading`, as _bash_lex read it (`view`), makes it no plain read
+    where it stands, as _no_plain_read says it: a simple command that overlaps it and names what the rule keeps
+    (`names`) and is no read, or a pipeline holding one with a command that is no read; else, where no such simple
+    command names it, a heredoc body it stands in, which bash hands to a command. None where none does."""
     naming = False
-    for pipeline in pipelines:
-        for simple in pipeline:
-            start, end = simple[0].start, simple[-1].end
-            if start < last and first < end and names(reading[start:end]):
-                naming = True
-                if not _read_words(reading, simple):
-                    return _why_no_read(reading, simple)
-                # A read piped into anything but reads hands what it reads on.
-                for other in pipeline:
-                    if not _read_words(reading, other):
-                        return f"it is in a pipeline with {_why_no_read(reading, other)}"
+    for start, end, number, simple in _spans_over(view.simples, view.simple_ends, view.ordered, first, last):
+        if names(reading[start:end]):
+            naming = True
+            if not _read_words(reading, simple):
+                return _why_no_read(reading, simple)
+            # A read piped into anything but reads hands what it reads on.
+            other = _first_unread(reading, view, number)
+            if other is not None:
+                return f"it is in a pipeline with {_why_no_read(reading, other)}"
     # Where no simple command that overlaps the segment names the path, the quote-blind split found the name where
     # bash runs no command on it: inside quotes, after an escape, in a comment. A heredoc's body is the exception:
     # bash hands it to its command, which may run it.
-    if not naming and any(lexeme.kind == "body" and lexeme.start < last and first < lexeme.end for lexeme in lexemes):
+    if not naming and next(_spans_over(view.bodies, view.body_ends, view.ordered, first, last), None) is not None:
         return "it stands in a heredoc's body, which a command reads as its input"
     return None
 
