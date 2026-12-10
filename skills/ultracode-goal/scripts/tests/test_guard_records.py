@@ -41,6 +41,11 @@ a path as the latch rule reads the latch, and a name on its own counts (the repo
   case naming the stated-limit words in the guard's docstring that cover it.
 - `test_the_refusal_names_the_word_and_the_folder`: a refusal quotes the word that matched and the folder it reached,
   and names the Read, Grep and Glob tools as the way out.
+- `test_security_md_says_what_a_plain_read_is`: for each condition the guard applies to a plain read of a record (a
+  read in a pipeline of reads only, another pipeline left to the whole-command conditions, a `|` inside quotes, an
+  unquoted parenthesis, a binding, `$_`, a substitution, a compound command's keyword, a name only a comment holds,
+  a heredoc body), `SECURITY.md`'s list of what counts as a read under invariant 7, which the records rule follows,
+  states that condition, and the guard decides a command that turns on it as the list says.
 - `test_a_monitor_command_is_a_bash_command`: a Monitor call's command meets the guard's rules as a Bash command does
   (a push on `main`, a write to a record and a kernel call outside the start form are refused), and a Monitor call
   that watches a WebSocket is let through.
@@ -660,6 +665,63 @@ def test_the_refusal_names_the_word_and_the_folder(launch_repository):
     ):
         assert way_out in reason, (way_out, reason)
     assert "no tool call of the session writes there" not in reason, reason
+
+
+# The list in SECURITY.md of what counts as a read of the latch under invariant 7, which the records rule follows.
+_READ_LIST_OPENS = "A Bash segment that names the latch counts as a read only when all of these hold"
+_READ_LIST_ENDS = "The guard reads a path the same way for both:"
+
+
+def _security_read_list() -> str:
+    text = (_SCRIPTS.parents[2] / "SECURITY.md").read_text(encoding="utf-8")
+    start = text.index(_READ_LIST_OPENS)
+    return " ".join(text[start : text.index(_READ_LIST_ENDS, start)].split())
+
+
+def test_security_md_says_what_a_plain_read_is(launch_repository):
+    fixture = launch_repository
+    pinned = _pinned(fixture)
+    guard = _armed_guard(fixture)
+    record = _q(pinned["root"] / "segments" / pinned["segment"] / "segment.jsonl")
+    listed = _security_read_list()
+    # Each case: the words of the list that decide it, and the decision they give.
+    cases = {
+        "another-pipeline-of-other-work": (
+            "another pipeline of the same command may hold anything the next item allows",
+            f"cat {record}; git log --oneline | head -3",
+            "allow",
+        ),
+        "a-read-piped-into-a-writer": ("it stands in a pipeline of such reads only", f"cat {record} | tee sample.txt", "deny"),
+        "a-quoted-pipe": ("a `|` inside quotes or escaped cuts nothing", f"grep -E 'start_path|segment' {record}", "allow"),
+        "a-quoted-parenthesis": ("an unquoted `(` or `)`", f"grep -E '(start_path|segment)' {record}", "allow"),
+        "a-subshell": ("an unquoted `(` or `)`", f"(cat {record})", "deny"),
+        "a-binding-before-the-read": ("an assignment that stands alone", f"N=3; tail -n $N {record}", "deny"),
+        "a-last-word-elsewhere": ("no `$_`", f"echo sample; echo $_; cat {record}", "deny"),
+        "a-substitution-in-another-pipeline": (
+            "a command or process substitution",
+            f"cat {record}; ls $(pwd) | head -3",
+            "deny",
+        ),
+        "a-read-in-an-if": ("a compound command's keyword", f"if test -e {record}; then echo sample; fi", "deny"),
+        "a-name-only-a-comment-holds": ("in a comment", f"cat {record} # ; rm {record}", "allow"),
+        "a-name-in-a-body-a-shell-runs": (
+            "the segment stands in no heredoc body",
+            f"bash <<'EOF'\nrm -f {record}\nEOF",
+            "deny",
+        ),
+    }
+
+    wrong = []
+    for name, (words, command, expected) in cases.items():
+        if words not in listed:
+            wrong.append(f"{name}: SECURITY.md's read list does not say {words!r}")
+        decision, reason = _judge(fixture, guard, "Bash", {"command": command})
+        if decision != expected or (expected == "deny" and _RULE not in reason):
+            wrong.append(f"{name}: {decision}, the list says {expected} ({reason[:160]})")
+    # A read beside other work in another pipeline is a read, so the list cannot ask every piped segment to be one.
+    if "every segment of it is such a read" in listed:
+        wrong.append("SECURITY.md's read list asks every segment of a piped command to be a read")
+    assert wrong == []
 
 
 # ---------------------------------------------------------------------------
