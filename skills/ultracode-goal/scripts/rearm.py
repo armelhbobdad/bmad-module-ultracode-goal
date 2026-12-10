@@ -169,10 +169,13 @@ input the pin hashes cannot be read, its standard input is not a terminal or
 it runs inside a Claude Code session, the word was not typed,
 no candidate is inside the range, the local settings file cannot be
 rewritten, the folder lies in no repository, the state root's base cannot be
-placed, a newer release wrote the pin, a launch changed the records while it
-waited for the word, or a file or folder of the records cannot be read or
-written (an OSError, named with its path as preflight names one). Each way out
-that names a command to run again names this one.
+placed, a newer release wrote the pin, the step log or a segment record or a
+step-log listing it reads holds an entry a newer release wrote or does not read
+as a log (``launch_steps.refuse_unreadable_logs``, read before it shows anything
+and again under the launch lock before it writes), a launch changed the records
+while it waited for the word, or a file or folder of the records cannot be read
+or written (an OSError, named with its path as preflight names one). Each way
+out that names a command to run again names this one.
 
 Stdlib only.
 """
@@ -737,6 +740,10 @@ def rearm(here: str) -> int:
     top = launch_steps.top_level(here)
     if not pin_common.has_pin(common_dir):
         return _refuse(_no_witness(here, top))
+    # A step log, a segment record or a step-log listing it reads that cannot be read, or holds an entry a newer
+    # release wrote, ends it before it shows anything: read as holding no entry, it would append to a record a newer
+    # release wrote, or list the step log from its start. It lists from the current segment's listings.
+    launch_steps.refuse_unreadable_logs(common_dir, pin_common.current_segment(common_dir))
     # What a launch would change while the operator reads the differences, taken again under the launch lock after
     # the word.
     before = _records_now(common_dir)
@@ -860,6 +867,9 @@ def rearm(here: str) -> int:
     # The writes run under the launch lock, on the records as they were shown: a launch that ran while the operator
     # read the differences changed what they rest on.
     with launch_steps.launch_lock(common_dir):
+        # Read again under the lock, before the first write: a log may have changed while it waited for the word, and
+        # a record that no longer reads would otherwise pass for another current segment.
+        launch_steps.refuse_unreadable_logs(common_dir, segment)
         if _records_now(common_dir) != before:
             return _refuse(
                 f"a segment launch changed this repository's segment or pin pair while it waited for the word {WORD}, "
@@ -957,6 +967,9 @@ def main(argv: list[str] | None = None) -> int:
         record_io.NewerSchemaError,
     ) as refusal:
         return _refuse(str(refusal).replace(_LAUNCH_AGAIN, _REARM_AGAIN))
+    except record_io.RecordError as refusal:
+        # A log it reads that does not read as one (launch_steps.read_log), named with its line and the way out.
+        return _refuse(f"{refusal}, {_REARM_AGAIN}")
     except OSError as error:
         return _refuse(_unusable(error))
 

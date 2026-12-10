@@ -24,8 +24,9 @@ records it writes beside the pin.
   holding another blocker gives no `launch` key, and a stray name in the
   segments folder that no segment id takes is read as no segment. On any other report it writes
   nothing, consumes no entry and names the blockers it waits on under its
-  key. A step log that cannot be read holds no entry, and a launch cut off
-  before its segment record leaves no witness. Its seeded case shows the check
+  key. A step log that does not read as a log ends it in one line naming
+  the file, its line and the way out, with nothing written, and a launch cut
+  off before its segment record leaves no witness. Its seeded case shows the check
   reporting a write.
 - Preflight's `--rollup` and `--assert-armed` modes return before the
   launch: on a repository no launch has pinned they print no `launch` key
@@ -72,7 +73,7 @@ records it writes beside the pin.
   `launch` entry, a sound pin naming it, the guard letting a kernel call
   through, and nothing due after it.
 - On a pinned repository whose latest segment holds no completed launch (its
-  record deleted, unreadable, a folder, or holding no start path), the guard
+  record deleted, or holding no start path), the guard
   fails closed and lets preflight through in the kernel start form on its own
   hook command's start path; that preflight launches where the pinned files
   hash as pinned, refuses in one line naming a pin-break ruling in the step
@@ -154,6 +155,14 @@ records it writes beside the pin.
   ruling pending, a pin break with a pin-break ruling pending, a launch on
   an unfinished segment with a pin-break ruling pending and with none, and
   one after a first launch stopped before its pin.
+- On each of those launch paths, the latest segment's record holding an
+  entry a newer release wrote, one this account cannot read, a folder in its
+  place or a damaged line in it, the step log holding a newer line or one
+  this account cannot read, and the step-log listing of the last completed
+  launch one this account cannot read, each ends the launch in one line
+  naming the file and its cause or that release, with nothing written under
+  the state root, in the pin's folder or in `.claude`; with none of them,
+  the launch runs.
 - After a completed launch, a segment made unfinished and one or two
   relaunches stopped (before the second pin-history copy, then before pin
   copy 2), a pin pair broken by removing pin copy 2 or both pin-history
@@ -529,7 +538,6 @@ _NO_LAUNCH = (
     "witness-with-nothing-unconsumed-and-a-stray-name-in-the-segments-folder",
     "witness-with-nothing-unconsumed-holding-tea-skills-and-branch",
     "witness-with-every-entry-consumed",
-    "witness-and-a-step-log-that-cannot-be-read",
 )
 # The blockers beside the launch's own that a case holds where no launch runs.
 _NO_LAUNCH_BLOCKERS = {"witness-with-nothing-unconsumed-holding-tea-skills-and-branch": {"tea_skills"}}
@@ -578,6 +586,17 @@ def test_launch_trigger_rule(case, repository, tmp_path):
     before, (pins_before, lines_before) = _tree(*folders), _written(fixture)
 
     done = fixture.run()
+    if case == "witness-and-a-step-log-that-cannot-be-read":
+        # Read as holding no entry, the step log would hide the boundary declaration it holds: the launch refuses in
+        # one line naming it, its line and the way out, and writes nothing.
+        log = _path(fixture, "step-log")
+        assert done.returncode == 1 and done.stdout == "", (done.returncode, done.stdout, done.stderr)
+        assert done.stderr.splitlines() == [
+            f"UCG could not launch the segment: {log}: line 1 is not a whole entry, and no cut-line entry right after it "
+            "names it; put its lines back as UCG wrote them, outside the session, then run preflight again."
+        ], done.stderr
+        assert _changed(before, _tree(*folders)) == [], "a refused launch wrote something"
+        return
     report = _report(done)
 
     blockers = [blocker["id"] for blocker in report["blockers"]]
@@ -594,10 +613,7 @@ def test_launch_trigger_rule(case, repository, tmp_path):
     if case in _NO_LAUNCH:
         assert "launch" not in report
         assert _changed(before, _tree(*folders)) == [], "a preflight with nothing to consume wrote something"
-        if case == "witness-and-a-step-log-that-cannot-be-read":
-            assert f"UCG could not read {_path(fixture, 'step-log')}" in done.stderr
-        else:
-            assert done.stderr == ""
+        assert done.stderr == ""
         return
     assert _SEGMENT_ID.fullmatch(str(report["launch"].get("segment"))), report.get("launch")
     pins_after, lines_after = _written(fixture)
@@ -1784,7 +1800,9 @@ def _unfinish(fixture, state: str, segment: str) -> None:
         raise AssertionError(state)
 
 
-_UNFINISHED = ["record-deleted", "record-unreadable", "record-a-folder", "record-with-no-start-path"]
+# A record that cannot be read, this account's mode on it or a folder in its place, ends the launch instead
+# (test_a_log_the_launch_reads_that_does_not_read_ends_every_launch).
+_UNFINISHED = ["record-deleted", "record-with-no-start-path"]
 
 
 def _preflight_the_guard_allows(fixture) -> tuple[list[str], str]:
@@ -2652,11 +2670,9 @@ def _held(fixture) -> dict:
     return {kind: _path(fixture, kind).read_bytes() if _path(fixture, kind).exists() else None for kind in _RECORD_KINDS}
 
 
-@pytest.mark.parametrize("record", _NEWER_RECORDS)
-@pytest.mark.parametrize("path", _NEWER_PATHS)
-def test_a_record_a_newer_release_wrote_ends_every_launch(path, record, repository, tmp_path):
-    fixture = repository
-    lib = _lib()
+def _onto_the_launch_path(fixture, tmp_path: Path, path: str, unfinished: str = "record-deleted") -> str:
+    """Leave the fixture repository where its next preflight takes the launch path `path`, one of _NEWER_PATHS, a
+    segment made unfinished left as `unfinished` says (_unfinish); the latest segment."""
     if path == "a-first-launch-stopped-before-its-pin":
         script = _seeded_copy(tmp_path, "preflight_check.py", _FAILURE + _FAILS["pin-copy-1"], wraps=(), before=_MAIN_GUARD)
         assert fixture.run(script=script).returncode == 1
@@ -2664,13 +2680,22 @@ def test_a_record_a_newer_release_wrote_ends_every_launch(path, record, reposito
     else:
         segment = _launched(fixture)["segment"]
     if path.startswith("unfinished-segment"):
-        _unfinish(fixture, "record-deleted", segment)
+        _unfinish(fixture, unfinished, segment)
     if path == "pin-break-ruling":
         _change_pinned_input(fixture)
     if path.endswith("pin-break-ruling"):
         _declare(fixture, "pin-break-ruling", segment=segment, story=_STORY)
     elif path in ("boundary-declaration", "broken-state-ruling"):
         _declare(fixture, path, segment=segment)
+    return segment
+
+
+@pytest.mark.parametrize("record", _NEWER_RECORDS)
+@pytest.mark.parametrize("path", _NEWER_PATHS)
+def test_a_record_a_newer_release_wrote_ends_every_launch(path, record, repository, tmp_path):
+    fixture = repository
+    lib = _lib()
+    _onto_the_launch_path(fixture, tmp_path, path)
     if record == "newer-pin-copies":
         pin = json.loads(_path(fixture, "pin-copy-1").read_bytes()) if _path(fixture, "pin-copy-1").exists() else {}
         for kind in ("pin-copy-1", "pin-copy-2"):
@@ -2689,6 +2714,93 @@ def test_a_record_a_newer_release_wrote_ends_every_launch(path, record, reposito
     assert len(done.stderr.strip().splitlines()) == 1, done.stderr
     assert f"{newer}: a newer UCG release wrote this record (schema 2" in done.stderr, done.stderr
     assert (_held(fixture), _segments(fixture)) == (before, folders)
+
+
+# ---------------------------------------------------------------------------
+# A log the launch reads that does not read, or holds an entry a newer release wrote, ends every launch path
+# ---------------------------------------------------------------------------
+
+# What is done to a log the launch reads: the latest segment's record, the step log, or the step-log listing of the
+# last completed launch, which a new segment's launch and a pin break list the step log from. The control does nothing.
+_LOG_FAULTS = [
+    "control-nothing-done",
+    "segment-record-holding-a-newer-entry",
+    "segment-record-this-account-cannot-read",
+    "segment-record-that-is-a-folder",
+    "segment-record-with-a-damaged-line",
+    "step-log-holding-a-newer-line",
+    "step-log-this-account-cannot-read",
+    "step-log-listing-this-account-cannot-read",
+]
+# A first launch lists the step log from its first entry and reads no listing.
+_LOG_CASES = [
+    (path, fault)
+    for path in _NEWER_PATHS
+    for fault in _LOG_FAULTS
+    if not (path == "a-first-launch-stopped-before-its-pin" and fault.startswith("step-log-listing"))
+]
+
+
+def _fault_in_a_log(fixture, fault: str, segment: str) -> tuple[Path | None, str | None]:
+    """`fault`, one of _LOG_FAULTS, done to its log, the segment record and the step-log listing being those of
+    `segment`, save the mode a fault ending in `cannot-read` takes away, which the caller takes; the log, and the
+    words the launch's refusal names it and its cause in."""
+    if fault.startswith("control"):
+        return None, None
+    if fault.startswith("segment-record"):
+        log = _path(fixture, "segment-record", segment_id=segment, name="segment")
+    elif fault.startswith("step-log-listing"):
+        log = _path(fixture, "segment-record", segment_id=segment, name="step-log-listing")
+    else:
+        log = _path(fixture, "step-log")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    if "newer" in fault:
+        _lib().record_io.append(log, {"schema": 2, "entry": "sample-later-kind", "written_at": "2026-12-01T00:00:00Z"})
+        return log, f"{log}: a newer UCG release wrote this record (schema 2; this release reads schema 1 and lower): install that release or a later one"
+    if fault.endswith("cannot-read"):
+        log.touch()
+        return log, f"{log} cannot be read or written (Permission denied); make it readable and writable for this account again"
+    if fault.endswith("folder"):
+        _unfinish(fixture, "record-a-folder", segment)
+        return log, f"{log} cannot be read or written (Is a directory); make it readable and writable for this account again"
+    # A line that is no JSON before the last whole entry.
+    lines = log.read_bytes().splitlines(keepends=True)
+    log.write_bytes(b"".join([*lines[:-1], b"sample damaged line\n", lines[-1]]))
+    return log, (
+        f"{log}: line {len(lines)} is not a whole entry, and no cut-line entry right after it names it; put its lines "
+        "back as UCG wrote them, outside the session"
+    )
+
+
+@pytest.mark.parametrize(("path", "fault"), _LOG_CASES, ids=[f"{path}-{fault}" for path, fault in _LOG_CASES])
+def test_a_log_the_launch_reads_that_does_not_read_ends_every_launch(path, fault, repository, tmp_path):
+    """A log the launch reads to tell what is pending and what each segment consumed, read as holding no entry, sets a
+    consumed declaration pending again, or hides one that is pending: on every launch path, the launch refuses in one
+    line naming the log and its cause, or the release that wrote it, and writes nothing. The control launches."""
+    fixture = repository
+    if fault.endswith("cannot-read") and os.geteuid() == 0:
+        pytest.skip("an account that bypasses permissions reads every file")
+    # A segment made unfinished keeps its record, holding no start path, for the fault to be done to.
+    segment = _onto_the_launch_path(fixture, tmp_path, path, unfinished="record-with-no-start-path")
+    log, words = _fault_in_a_log(fixture, fault, segment)
+    folders = (fixture.state_base, _common_dir(fixture) / "ucg", fixture.repo / ".claude")
+    before = _tree(*folders)
+    mode = stat.S_IMODE(log.stat().st_mode) if log is not None and fault.endswith("cannot-read") else None
+    if mode is not None:
+        log.chmod(0)
+    try:
+        done = fixture.run()
+    finally:
+        if mode is not None:
+            log.chmod(mode)
+
+    if words is None:
+        assert done.returncode == 0, done.stderr
+        assert _SEGMENT_ID.fullmatch(str(_report(done)["launch"].get("segment"))), done.stdout
+        return
+    assert done.returncode == 1 and done.stdout == "", (done.returncode, done.stdout, done.stderr)
+    assert done.stderr.splitlines() == [f"UCG could not launch the segment: {words}, then run preflight again."], done.stderr
+    assert _changed(before, _tree(*folders)) == [], "the launch wrote before it refused"
 
 
 # ---------------------------------------------------------------------------

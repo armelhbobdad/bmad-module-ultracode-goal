@@ -187,6 +187,13 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   again, with nothing written after the launch: no segment-record entry,
   pin or pin-history line, and the local settings file as the launch left
   it; with no launch meanwhile, the word re-arms the hooks.
+- `test_a_log_it_reads_that_does_not_read_ends_it`: on faulty hooks, the
+  current segment's record holding an entry a newer release wrote, one this
+  account cannot read or a damaged line in it, the step log holding a newer
+  line or one this account cannot read, and that segment's step-log listing
+  one this account cannot read, each done before it starts or while it waits
+  for the word, ends it in one line naming the log and its cause or that
+  release, with nothing written; with none of them, it re-arms.
 
 `rearm.py` reads the word from its stdin, and only from a terminal, so every
 test that takes it past the word starts it with a pseudo-terminal as its
@@ -1587,12 +1594,10 @@ def test_no_pin_where_the_pin_or_segment_cannot_be_read(case, launch_repository,
 # ---------------------------------------------------------------------------
 
 # Each case: what is left of the current segment's record, and whether the interpreter the hooks start on is gone or
-# the hooks are sound.
+# the hooks are sound. A record that does not read ends rearm.py instead (test_a_log_it_reads_that_does_not_read_ends_it).
 _NO_START = [
     ("record-deleted", "start-path-gone"),
-    ("record-damaged", "start-path-gone"),
     ("record-deleted", "sound"),
-    ("record-damaged", "sound"),
     ("record-with-no-start-path", "sound"),
 ]
 
@@ -1603,10 +1608,6 @@ def _leave_no_start_path(fixture, state: str) -> None:
     record = _current_record(fixture)
     if state == "record-deleted":
         record.unlink()
-    elif state == "record-damaged":
-        # A line that is no JSON before the last whole entry: the record reads as none.
-        lines = record.read_bytes().splitlines(keepends=True)
-        record.write_bytes(b"".join([*lines[:-1], b"sample damaged line\n", lines[-1]]))
     else:
         _drop_start_paths(fixture)
 
@@ -2370,4 +2371,109 @@ def test_a_launch_while_it_waits_for_the_word(meanwhile, launch_repository, tmp_
     assert process.returncode == 1, said
     assert "a segment launch changed this repository's segment or pin pair while it waited for the word" in said, said
     assert "/scripts/rearm.py" in said.rpartition("The next step:")[2], said
+    assert (_pins(fixture), _snapshot(fixture), _settings_file(fixture).read_bytes()) == written
+
+
+# ---------------------------------------------------------------------------
+# A log it reads that does not read, or holds an entry a newer release wrote, ends it before it writes
+# ---------------------------------------------------------------------------
+
+# What is done to a log rearm.py reads: the current segment's record, the step log, or that segment's step-log
+# listing, which it lists the step log from. The control does nothing.
+_LOG_FAULTS = [
+    "control-nothing-done",
+    "segment-record-holding-a-newer-entry",
+    "segment-record-this-account-cannot-read",
+    "segment-record-with-a-damaged-line",
+    "step-log-holding-a-newer-line",
+    "step-log-this-account-cannot-read",
+    "step-log-listing-this-account-cannot-read",
+]
+# Done before it starts, or while it waits for the word, which it reads the logs again for under the launch lock.
+_LOG_WHEN = ["before-it-starts", "while-it-waits-for-the-word"]
+# The control runs once.
+_LOG_CASES = [(fault, when) for fault in _LOG_FAULTS for when in _LOG_WHEN if not (fault.startswith("control") and when != _LOG_WHEN[0])]
+
+
+def _log_fault(fixture, fault: str) -> tuple[Path | None, str | None]:
+    """`fault`, one of _LOG_FAULTS, done to its log, save the mode a fault ending in `cannot-read` takes away, which
+    the caller takes; the log, and the words of rearm.py's refusal after `rearm.py refuses: `."""
+    if fault.startswith("control"):
+        return None, None
+    record = _current_record(fixture)
+    if fault.startswith("segment-record"):
+        log = record
+    elif fault.startswith("step-log-listing"):
+        log = record.with_name("step-log-listing.jsonl")
+    else:
+        log = _step_log(fixture)
+    if "newer" in fault:
+        _append_line(log, {"schema": 2, "entry": "sample-later-kind", "written_at": "2026-12-01T00:00:00Z"})
+        return log, f"{log}: a newer UCG release wrote this record (schema 2; this release reads schema 1 and lower): install that release or a later one"
+    if fault.endswith("cannot-read"):
+        log.parent.mkdir(parents=True, exist_ok=True)
+        log.touch()
+        return log, f"{log} cannot be read or written (Permission denied); make it readable and writable for this account again, then type rearm.py again"
+    # A line that is no JSON before the last whole entry.
+    lines = log.read_bytes().splitlines(keepends=True)
+    log.write_bytes(b"".join([*lines[:-1], b"sample damaged line\n", lines[-1]]))
+    return log, (
+        f"{log}: line {len(lines)} is not a whole entry, and no cut-line entry right after it names it; put its lines "
+        "back as UCG wrote them, outside the session, then type rearm.py again"
+    )
+
+
+@pytest.mark.parametrize(("fault", "when"), _LOG_CASES, ids=[f"{fault}-{when}" for fault, when in _LOG_CASES])
+def test_a_log_it_reads_that_does_not_read_ends_it(fault, when, launch_repository, tmp_path):
+    """On faulty hooks, where the current segment's record, the step log or that segment's step-log listing does not
+    read, or holds an entry a newer release wrote, before it starts or once it waits for the word, rearm.py refuses in
+    one line naming the log and its cause, or that release, and writes nothing: no entry after one a newer release
+    wrote, and no step log listed from its first entry. The control re-arms."""
+    fixture = launch_repository
+    if fault.endswith("cannot-read") and os.geteuid() == 0:
+        pytest.skip("an account that bypasses permissions reads every file")
+    env = _without_run_values(fixture.env)
+    start, common = _pin(fixture, env=env)
+    _break(fixture, tmp_path, "hook-command-not-in-the-kernel-start-form", start, common)
+    mode = None
+    if when == "before-it-starts":
+        log, words = _log_fault(fixture, fault)
+        written = (_pins(fixture), _snapshot(fixture), _settings_file(fixture).read_bytes())
+        if log is not None and fault.endswith("cannot-read"):
+            mode = stat.S_IMODE(log.stat().st_mode)
+            log.chmod(0)
+        try:
+            done = _rearm(fixture, env=env, answer=_TYPED)
+        finally:
+            if mode is not None:
+                log.chmod(mode)
+        returncode, said = done.returncode, done.stderr
+    else:
+        process, master = _waiting_for_the_word(fixture, env)
+        try:
+            log, words = _log_fault(fixture, fault)
+            written = (_pins(fixture), _snapshot(fixture), _settings_file(fixture).read_bytes())
+            if fault.endswith("cannot-read"):
+                mode = stat.S_IMODE(log.stat().st_mode)
+                log.chmod(0)
+            os.write(master, _TYPED.encode())
+            _out, err = process.communicate(timeout=_TIMEOUT)
+        finally:
+            os.close(master)
+            if mode is not None:
+                log.chmod(mode)
+        returncode, said = process.returncode, err.decode(errors="replace")
+
+    if words is None:
+        assert returncode == 0, said
+        return
+    assert returncode == 1, said
+    refusal = f"UltraCode-Goal: rearm.py refuses: {words}"
+    lines = said.splitlines()
+    if when == "before-it-starts":
+        # Before it shows anything.
+        assert lines == [refusal], said
+    else:
+        # What it showed before the word, then the refusal alone.
+        assert lines[-1] == refusal and sum(line.startswith("UltraCode-Goal: rearm.py refuses") for line in lines) == 1, said
     assert (_pins(fixture), _snapshot(fixture), _settings_file(fixture).read_bytes()) == written

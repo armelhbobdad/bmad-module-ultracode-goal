@@ -2730,9 +2730,12 @@ def _write_missing_end_record(project_root: Path, common_dir: Path, previous: st
     launch record names (the current Epic when that record cannot be read)."""
     if os.path.lexists(ucg_records.record_path("segment-record", common_dir, segment_id=previous, name=END_PLAN_ROWS)):
         return
-    launched = launch_steps.read_log(
-        ucg_records.record_path("segment-record", common_dir, segment_id=previous, name=pin_common.LAUNCH_PLAN_ROWS), 1
-    )
+    path = ucg_records.record_path("segment-record", common_dir, segment_id=previous, name=pin_common.LAUNCH_PLAN_ROWS)
+    try:
+        launched = launch_steps.read_log(path, 1)
+    except (OSError, record_io.RecordError) as error:
+        print(f"UCG could not read {path} ({error}); the launch reads it as holding no entry", file=sys.stderr)
+        launched = []
     epic = launched[-1]["epic"] if launched else epic
     _write_plan_rows(common_dir, previous, END_PLAN_ROWS, "end", epic, _plan_rows(project_root, impl_artifacts, epic))
 
@@ -3094,8 +3097,11 @@ def _segment_launch(project_root: Path, report: dict, options: argparse.Namespac
     a launch is due with or without a trigger: it opens a new segment, consuming a pending trigger, and with none
     keeps the baseline, never over a broken pin pair (_baseline_kept). Raises launch_steps.NoInterpreter, launch_steps.ArmingError,
     launch_steps.StateRootUnmade, ucg_records.StateRootError, pin_common.ManifestError, record_io.RecordError (a
-    record a newer UCG release wrote among them) and LaunchRefused, each a refusal whose words name the way out, and the OSError of a file under the state root it cannot read or write, a
-    launch that only waits included, which main ends in one line too."""
+    record a newer UCG release wrote among them, and a step log or segment record that does not read as a log) and
+    LaunchRefused, each a refusal whose words name the way out, and the OSError of a file under the state root it
+    cannot read or write, a launch that only waits included, which main ends in one line too. The step log and every
+    segment record are read so before the launch lock, to tell whether a launch is due, and again under it, with the
+    step-log listings a launch reads, before anything is written (launch_steps.refuse_unreadable_logs)."""
     try:
         common_dir = ucg_records.find_common_dir(project_root)
     except ucg_records.GitLayoutError:
@@ -3115,8 +3121,12 @@ def _segment_launch(project_root: Path, report: dict, options: argparse.Namespac
     if waits_on:
         return {"waits_on": waits_on}
     with _launch_lock(common_dir):
-        # A pin copy or a pin-history line a newer release wrote ends every launch before it writes anything.
+        # A pin copy or a pin-history line a newer release wrote ends every launch before it writes anything, and so
+        # does a step log, a segment record or a step-log listing the launch reads that cannot be read or holds an entry
+        # a newer release wrote: read as holding no entry, it would set what a launch consumed pending again.
         pin_common.refuse_newer_records(common_dir)
+        # The listings read are the last completed launch's, which a new segment's launch and a pin break list from.
+        launch_steps.refuse_unreadable_logs(common_dir, pin_common.last_launch_segment(common_dir))
         # Read again under the lock: a launch another preflight ran meanwhile may have done what was due.
         witness = pin_common.has_pin(common_dir)
         pending = launch_steps.pending_entries(common_dir)

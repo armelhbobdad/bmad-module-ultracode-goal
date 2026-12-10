@@ -126,8 +126,13 @@ reader of a field takes it from the latest entry that holds it, a field whose
 value is null held by none.
 
 ``read_log(path, schema)`` reads a log the launch reads: every entry in order,
-none where the log is absent, and none, with a line on stderr, where it cannot
-be read. The step log, ``resolve/step-log.jsonl`` under the state root, is
+and none where the log is absent. Where it cannot be read, or an entry of it
+carries a schema a newer UCG release wrote, it raises, naming the file and the
+reason or that release: it never reads such a log as holding no entry, which
+would set what a launch consumed pending again. ``refuse_unreadable_logs(common_dir, since)``
+reads, so, every log the launch and ``rearm.py`` read: the step log, the record
+of each segment, and the step-log listings of the segment they list the step
+log from; both call it under the launch lock before they write anything. The step log, ``resolve/step-log.jsonl`` under the state root, is
 read so by ``step_log_entries(common_dir)``. Its entries
 of the kinds ``boundary-declaration``, ``pin-break-ruling`` and
 ``broken-state-ruling`` (``TRIGGER_KINDS``, by the key ``entry``) are the ones
@@ -767,16 +772,44 @@ STEP_LOG_SCHEMA = 1
 LISTING_SCHEMA = 1
 
 
+# What a refusal on a log that does not read as one names as the way out.
+LOG_WAY_OUT = "put its lines back as UCG wrote them, outside the session"
+
+
 def read_log(path, schema: int) -> list[dict]:
-    """Every entry of the log at `path`; none when it is absent, and none, with a line on stderr, when it cannot be
-    read."""
+    """Every entry of the log at `path`; none when it is absent. Raises record_io.NewerSchemaError, naming the file and
+    that release, where an entry carries a schema a newer UCG release wrote; record_io.RecordError, naming the file,
+    the line and the way out, where it does not read as a log; and the OSError of a read that fails otherwise, which
+    names the file. A log a launch reads as holding no entry sets what it consumed pending again."""
     try:
         return record_io.read_lines(path, schema=schema)
     except FileNotFoundError:
         return []
-    except (OSError, record_io.RecordError) as error:
-        print(f"UCG could not read {path} ({error}); the launch reads it as holding no entry", file=sys.stderr)
-        return []
+    except record_io.NewerSchemaError:
+        raise
+    except record_io.RecordError as error:
+        raise record_io.RecordError(f"{error}; {LOG_WAY_OUT}") from None
+
+
+def _segment_names(common_dir) -> list[str]:
+    """The names in the state root's segments folder that name a segment, in order; none where that folder is absent.
+    A stray name there (a dot-file a file manager leaves, say) names none."""
+    # The folder every segment's folder lies in, found through a segment id that stands for any.
+    segments = record_path("segment-record", common_dir, segment_id="any", name="any").parent.parent
+    return sorted(name for name in os.listdir(segments) if SEGMENT_ID.fullmatch(name)) if segments.is_dir() else []
+
+
+def refuse_unreadable_logs(common_dir, since: str | None) -> None:
+    """Read, by read_log, every log a launch or a re-arm reads to tell what is pending, what each segment consumed and
+    where the step log was last listed: the step log, the record of each segment, and the step-log listings of the
+    segment `since`, which it lists the step log from (step_log_since; none where `since` is None). Raises as read_log
+    does, so a launch and a re-arm that call it before they write anything refuse in one line naming the file, never
+    reading it as holding no entry."""
+    step_log_entries(common_dir)
+    for name in _segment_names(common_dir):
+        read_log(record_path("segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD), pin_common.SEGMENT_SCHEMA)
+    if since is not None:
+        read_log(record_path("segment-record", common_dir, segment_id=since, name=STEP_LOG_LISTING), LISTING_SCHEMA)
 
 
 def step_log_entries(common_dir) -> list[dict]:
@@ -842,12 +875,7 @@ def step_log_since(common_dir, since: str | None) -> tuple[int, list[dict]]:
 def pending_entries(common_dir) -> list[tuple[dict, str]]:
     """The step-log entries a launch consumes that no carrier holds the hash of, each with its hash."""
     consumed: set[str] = set()
-    # The folder every segment's folder lies in, found through a segment id that stands for any.
-    segments = record_path("segment-record", common_dir, segment_id="any", name="any").parent.parent
-    for name in os.listdir(segments) if segments.is_dir() else ():
-        # Only a folder named as a segment is one: a stray name there (a dot-file a file manager leaves, say) is none.
-        if not SEGMENT_ID.fullmatch(name):
-            continue
+    for name in _segment_names(common_dir):
         for carrier in read_log(record_path("segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD), pin_common.SEGMENT_SCHEMA):
             hashes = carrier.get(CONSUMED_KEY)
             if isinstance(hashes, list):
