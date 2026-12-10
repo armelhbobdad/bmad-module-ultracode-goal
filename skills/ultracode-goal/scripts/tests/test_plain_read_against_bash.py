@@ -297,8 +297,10 @@ def _grammar(path: str) -> list[str]:
 # `command_not_found_handle`. A command that holds `exec`, `coproc` or a `{name}` redirection runs in a subshell, so
 # what it opens or binds stays there. After each command it waits for what the command put in the background, logs a
 # mark where PATH changed or an alias was defined, then reads the kept file back, logs a mark where it changed and puts
-# it back, and puts back PATH, the aliases and the stubs.
+# it back, and puts back PATH, the aliases and the stubs. It ignores SIGPIPE: a stub is a function of the driver's own
+# shell, and one that writes to a process substitution whose reader has ended would otherwise end the driver.
 _DRIVER = r"""
+trap '' PIPE
 exec 3>>"$SAMPLE_LOG"
 sample_log() { printf '%s\0' CALL "$@" END >&3; printf 'sample-out\n'; }
 sample_stubs() {
