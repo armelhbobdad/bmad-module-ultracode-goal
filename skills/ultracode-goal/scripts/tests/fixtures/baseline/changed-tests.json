@@ -844,6 +844,14 @@
       },
       "outside": "30e94918bbe3b42d766d0bf974ae47b1409508abbae352a64d95120a77c8f4fa",
       "words": "the Stop hook says an event that is not UTF-8 is not UTF-8, and the check that a story id the filesystem encoding cannot spell counts against unknown goes: that encoding is ASCII, which the hook now refuses, counting no turn"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "225855fd9bf0d911e220dcd5c3c7594100984a07ace657cc8a31c4c46150418f",
+      "words": "the troubleshooting page's section on a filesystem encoding that is not UTF-8 holds two sentences that put the guard beside a refusal of every call: each was read against the evidence commit's bound, says nothing of it, and joins the reviewed list"
     }
   ]
 }

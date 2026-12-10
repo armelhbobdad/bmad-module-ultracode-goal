@@ -2917,6 +2917,13 @@ _HOOK_REJECTION_SENTENCES = {
         # cannot start on a repository a launch pinned; a hook that cannot
         # start, and nothing of a hook's rejection of the evidence commit.
         ("On a repository a 9.0.0 launch pinned, where the guard's command cannot ", "3d26dfae756b"),
+        # Reviewed: the guard refusing every call, and the kernel scripts their
+        # start, under a filesystem encoding that is not UTF-8 (the sentence
+        # before that section runs into its heading and symptom); a refusal of
+        # every call, cleared by a UTF-8 locale or a Python 3.15 start path, and
+        # nothing of a hook's rejection of the evidence commit.
+        ("On a repository a 9.0.0 launch pinned, nothing in the session puts it ba", "c4b3533ed8bc"),
+        ("Rather than read them wrong, the guard, the Stop hook and the kernel scr", "2e01ae364f3e"),
     ),
     # Reviewed (#211): Stage 2's arming, which now ends with the probe the
     # guard must refuse or preflight stops; a check before the launch, and
