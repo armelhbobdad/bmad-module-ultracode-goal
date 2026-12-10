@@ -336,8 +336,8 @@ locale's codec, and under one that is not UTF-8 (GB18030, GBK, Big5,
 Big5-HKSCS, EUC-JP, Latin-9) no path UCG records reads as written: the
 guard then refuses every call, before it reads anything, in one line naming
 the codec and the fix (encoding_problem): start Claude Code again under a
-UTF-8 locale, typed in a terminal outside the session, or record a Python
-3.15 start path, which runs in UTF-8 mode by default and is never refused.
+UTF-8 locale, typed in a terminal outside the session. Python 3.15 runs in
+UTF-8 mode by default and is never refused.
 
 Bounded reads: the guard reads at most _READ_BOUND bytes, 4 MiB
 (4,194,304 bytes), of any file or text a worker names: the hook input on
@@ -460,8 +460,7 @@ def encoding_problem(fix=None):
     if fix is None:
         fix = (
             "start Claude Code again under a UTF-8 locale, typed in a terminal outside the session (`LC_ALL=C.UTF-8 "
-            "claude`, or a `.UTF-8` locale of your language), or record a Python 3.15 start path, which reads UTF-8 "
-            "whatever the locale"
+            "claude`, or a `.UTF-8` locale of your language)"
         )
     return (
         f"Python {sys.version_info[0]}.{sys.version_info[1]} runs with the filesystem encoding {name}, the locale's "

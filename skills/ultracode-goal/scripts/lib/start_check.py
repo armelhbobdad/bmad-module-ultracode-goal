@@ -64,8 +64,7 @@ for an authority script and 0 for a reporter::
   UTF-8, the cause and the fix in one clause: the codec, and starting Claude
   Code again under a UTF-8 locale (``LC_ALL=C.UTF-8``, or a ``.UTF-8``
   locale of the user's language), typed in a terminal outside the session,
-  or recording a Python 3.15 start path, or the fix its caller gives (``fix``);
-  None where it is UTF-8. Below
+  or the fix its caller gives (``fix``); None where it is UTF-8. Below
   Python 3.15, a start under ``-I`` takes the filesystem encoding from the
   locale's codec, so a GB18030, GBK, Big5, Big5-HKSCS or EUC-JP locale
   gives one UCG cannot read its UTF-8 paths in; Python 3.15 runs in UTF-8
@@ -133,8 +132,7 @@ def encoding_problem(fix=None):
     if fix is None:
         fix = (
             "start Claude Code again under a UTF-8 locale, typed in a terminal outside the session (`LC_ALL=C.UTF-8 "
-            "claude`, or a `.UTF-8` locale of your language), or record a Python 3.15 start path, which reads UTF-8 "
-            "whatever the locale"
+            "claude`, or a `.UTF-8` locale of your language)"
         )
     return (
         f"Python {sys.version_info[0]}.{sys.version_info[1]} runs with the filesystem encoding {name}, the locale's "

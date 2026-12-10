@@ -179,8 +179,7 @@ def encoding_problem(fix=None):
     if fix is None:
         fix = (
             "start Claude Code again under a UTF-8 locale, typed in a terminal outside the session (`LC_ALL=C.UTF-8 "
-            "claude`, or a `.UTF-8` locale of your language), or record a Python 3.15 start path, which reads UTF-8 "
-            "whatever the locale"
+            "claude`, or a `.UTF-8` locale of your language)"
         )
     return (
         f"Python {sys.version_info[0]}.{sys.version_info[1]} runs with the filesystem encoding {name}, the locale's "

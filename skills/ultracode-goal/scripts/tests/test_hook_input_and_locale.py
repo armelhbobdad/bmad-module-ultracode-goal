@@ -255,7 +255,7 @@ def _refused_for_the_codec(text: str, version: str, charmap: str, fix: str = _CL
         match is not None
         and codecs.lookup(match[1]).name == codecs.lookup(charmap).name
         and fix in text
-        and ("record a Python 3.15 start path" in text) == (fix == _CLAUDE_FIX)
+        and "3.15 start path" not in text
     )
 
 
