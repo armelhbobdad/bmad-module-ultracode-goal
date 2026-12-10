@@ -420,12 +420,31 @@ def read(path: str | os.PathLike, *, schema: int) -> dict:
     return _checked(path, _parse(Path(path).read_bytes()), schema)
 
 
-def read_lines(path: str | os.PathLike, *, schema: int) -> list[dict]:
+def read_lines(path: str | os.PathLike, *, schema: int, blank_lines: bool = False) -> list[dict]:
     """Every entry of the log at `path`, in order: cut-off bytes left out or skipped, no cut-line entry handed on, by
-    the rule the fenced log_entries keeps for every reader, each entry's schema checked against `schema`."""
+    the rule the fenced log_entries keeps for every reader, each entry's schema checked against `schema`. With
+    `blank_lines`, a line that holds only white space is no entry and is passed over, where the log without such lines
+    reads by that rule; otherwise the log is read as it stands, so a refusal names a line by its place in the file. The
+    step log, which only the operator writes, by hand or in an editor, is read so: no UCG writer leaves a blank line in
+    a log, and a blank line holds no entry to lose."""
     log = Path(path)
     try:
-        return log_entries(log.read_bytes(), lambda entry: _checked(log, entry, schema), lambda text: _note(f"{log}: {text}"))
+        data = log.read_bytes()
+        check = lambda entry: _checked(log, entry, schema)  # noqa: E731
+        note = lambda text: _note(f"{log}: {text}")  # noqa: E731
+        if blank_lines:
+            # Lines as the log rule cuts them, at each line feed.
+            pieces = data.split(b"\n")
+            lines = [piece + b"\n" for piece in pieces[:-1]] + pieces[-1:]
+            kept = b"".join(line for line in lines if line.strip())
+            if kept != data:
+                try:
+                    return log_entries(kept, check, note)
+                except NewerSchemaError:
+                    raise
+                except RecordError:
+                    pass
+        return log_entries(data, check, note)
     except NewerSchemaError:
         raise
     except RecordError as error:

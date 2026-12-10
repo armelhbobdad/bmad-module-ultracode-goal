@@ -148,7 +148,12 @@ a launch consumes, by writing the sha256 of each entry's line, as the record
 writer writes it, under ``consumed_step_log_entries`` (``CONSUMED_KEY``) in its
 carrier. No kernel script writes the step log: the operator appends each entry
 in a terminal outside the session, as the line a refusal names
-(``pin_common.operator_appends``). ``pending_entries(common_dir)`` gives the
+(``pin_common.operator_appends``). So a line there that holds only white
+space (a file made with ``echo >``, a blank line an editor leaves) is no
+entry, and a line that does not read refuses naming the line and the way out
+of mending or removing it outside the session (``STEP_LOG_WAY_OUT``), where a
+log UCG writes names its lines put back as UCG wrote them (``LOG_WAY_OUT``).
+``pending_entries(common_dir)`` gives the
 entries no carrier holds the hash of, ``unfinished(common_dir, current)``
 whether the latest segment holds no completed launch, and
 ``launch_due(common_dir)`` whether preflight's segment launch is due, as
@@ -797,23 +802,28 @@ STEP_LOG_SCHEMA = 1
 LISTING_SCHEMA = 1
 
 
-# What a refusal on a log that does not read as one names as the way out.
+# What a refusal on a log that does not read as one names as the way out: for a log UCG writes, its lines put back;
+# for the step log, which only the operator writes, the line it names mended or removed.
 LOG_WAY_OUT = "put its lines back as UCG wrote them, outside the session"
+STEP_LOG_WAY_OUT = "mend or remove that line, outside the session"
 
 
-def read_log(path, schema: int) -> list[dict]:
+def read_log(path, schema: int, *, operator: bool = False) -> list[dict]:
     """Every entry of the log at `path`; none when it is absent. Raises record_io.NewerSchemaError, naming the file and
     that release, where an entry carries a schema a newer UCG release wrote; record_io.RecordError, naming the file,
     the line and the way out, where it does not read as a log; and the OSError of a read that fails otherwise, which
-    names the file. A log a launch reads as holding no entry sets what it consumed pending again."""
+    names the file. A log a launch reads as holding no entry sets what it consumed pending again. With `operator`, the
+    log is one only the operator writes, the step log: a line that holds only white space is no entry
+    (record_io.read_lines), and the way out is the line mended or removed (STEP_LOG_WAY_OUT), not put back as UCG
+    wrote it (LOG_WAY_OUT)."""
     try:
-        return record_io.read_lines(path, schema=schema)
+        return record_io.read_lines(path, schema=schema, blank_lines=operator)
     except FileNotFoundError:
         return []
     except record_io.NewerSchemaError:
         raise
     except record_io.RecordError as error:
-        raise record_io.RecordError(f"{error}; {LOG_WAY_OUT}") from None
+        raise record_io.RecordError(f"{error}; {STEP_LOG_WAY_OUT if operator else LOG_WAY_OUT}") from None
 
 
 def _segment_names(common_dir) -> list[str]:
@@ -838,8 +848,10 @@ def refuse_unreadable_logs(common_dir, since: str | None) -> None:
 
 
 def step_log_entries(common_dir) -> list[dict]:
-    """Every entry of the step log, in order."""
-    return read_log(record_path("step-log", common_dir), STEP_LOG_SCHEMA)
+    """Every entry of the step log, in order, read as a log only the operator writes (read_log's `operator`): a line
+    that holds only white space is no entry, and a line that does not read is named with the way out of mending or
+    removing it."""
+    return read_log(record_path("step-log", common_dir), STEP_LOG_SCHEMA, operator=True)
 
 
 # The segment-record entries of a pin break: the first, which records its listing's digest, and the closing one, which

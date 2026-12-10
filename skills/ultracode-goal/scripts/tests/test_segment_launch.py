@@ -189,6 +189,13 @@ records it writes beside the pin.
   preflight in the kernel start form on the interpreter the script ran on,
   which, run as named with preflight's arguments, launches and records a
   new start path.
+- A step log the operator wrote with a line that holds only white space (a
+  lone line break before the first entry, a blank line between two, a line
+  of spaces) reads as holding its entries alone: a launch consumes the
+  boundary declaration it holds. A line there that does not read refuses
+  the launch in one line naming the line and the way out of mending or
+  removing it outside the session, where a segment record, which UCG
+  writes, with such a line names its lines put back as UCG wrote them.
 - A run whose values protect a branch other than `main`, its start path then
   gone, with a launch due as a first launch stopped before pin copy 2 left
   it and with one due for a boundary declaration over a sound pin: the step
@@ -611,7 +618,7 @@ def test_launch_trigger_rule(case, repository, tmp_path):
         assert done.returncode == 1 and done.stdout == "", (done.returncode, done.stdout, done.stderr)
         assert done.stderr.splitlines() == [
             f"UCG could not launch the segment: {log}: line 1 is not a whole entry, and no cut-line entry right after it "
-            "names it; put its lines back as UCG wrote them, outside the session, then run preflight again."
+            "names it; mend or remove that line, outside the session, then run preflight again."
         ], done.stderr
         assert _changed(before, _tree(*folders)) == [], "a refused launch wrote something"
         return
@@ -638,6 +645,55 @@ def test_launch_trigger_rule(case, repository, tmp_path):
     for kind, inode in pins_after.items():
         assert inode is not None and inode != pins_before[kind], f"the launch wrote no {kind}"
     assert lines_after > lines_before, "the launch wrote no segment-record entry"
+
+
+# A step log as the operator writes it, by hand or in an editor, around one boundary declaration appended as the
+# refusal's line says: the bytes before it and after it.
+_OPERATOR_STEP_LOGS = {
+    "a-lone-line-break-before-it": (b"\n", b""),
+    "a-blank-line-between-it-and-an-earlier-entry": (b'{"schema": 1, "entry": "sample-note"}\n\n', b""),
+    "a-line-of-spaces-after-it": (b"", b"   \n"),
+    "a-line-that-does-not-read-before-it": (b'{"entry": "boundary-declaration"\n', b""),
+}
+
+
+@pytest.mark.parametrize("written", list(_OPERATOR_STEP_LOGS))
+def test_a_step_log_line_the_operator_left(written, repository, tmp_path):
+    fixture = repository
+    first = _launched(fixture)
+    lib = _lib()
+    before, after = _OPERATOR_STEP_LOGS[written]
+    log = _path(fixture, "step-log")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    line = lib.pin_common.step_log_line("boundary-declaration").encode("utf-8")
+    # Appended as the operator appends it (`printf '%s\n' '<line>' >> <file>`): no cut-line entry names the bytes before.
+    log.write_bytes(before + line + b"\n" + after)
+    common = _common_dir(fixture)
+
+    done = fixture.run(kernel_form=True)
+    if written != "a-line-that-does-not-read-before-it":
+        launch = _report(done)["launch"]
+        assert launch.get("reason") == "boundary-re-pin" and launch["segment"] != first["segment"], launch
+        from lib import launch_steps
+
+        assert launch_steps.pending_entries(common) == []
+        return
+    assert done.returncode == 1 and done.stderr.splitlines() == [
+        f"UCG could not launch the segment: {log}: line 1 is not a whole entry, and no cut-line entry right after it "
+        "names it; mend or remove that line, outside the session, then run preflight again."
+    ], done.stderr
+    # A segment record, which UCG writes, with a line that does not read names its lines put back as UCG wrote them.
+    log.write_bytes(line + b"\n")
+    record = _path(fixture, "segment-record", segment_id=first["segment"], name="segment")
+    record.write_bytes(record.read_bytes() + b"\n")
+    lines = record.read_bytes().count(b"\n")
+    with record.open("ab") as handle:
+        handle.write(lib.record_io.encode_line({"schema": 1, "entry": "sample-entry"}))
+    done = fixture.run(kernel_form=True)
+    assert done.returncode == 1 and done.stderr.splitlines() == [
+        f"UCG could not launch the segment: {record}: line {lines} is not a whole entry, and no cut-line entry right "
+        "after it names it; put its lines back as UCG wrote them, outside the session, then run preflight again."
+    ], done.stderr
 
 
 @pytest.mark.parametrize("mode", ["--rollup", "--assert-armed"])
