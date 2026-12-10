@@ -57,11 +57,11 @@ a path as the latch rule reads the latch, and a name on its own counts (the repo
 - `test_many_reads_that_name_a_record_are_judged_in_linear_time`: a command of thousands of reads that name a record,
   or of comment lines that do, is judged in a fraction of a second.
 - `test_a_glob_bash_does_not_expand_is_a_programs_own`: a `**` in quotes handed to a program, in a comment, in a
-  heredoc body an interpreter reads or that is a message, and an escaped `\*`, cross no folder led by a dot, so a
+  heredoc body an interpreter reads or that is a message, and an escaped `\\*`, cross no folder led by a dot, so a
   command that only spells the records through one is let through; a `**` bash globs (unquoted, in `bash -c`, `eval`,
   a body or a pipe a shell runs, through a variable or an unquoted substitution), and a quoted one that spells a kept
   path without crossing a folder led by a dot, are refused. Seeded copies of the guard that read every `**` as bash
-  globs it, every `**` as a program's, or a `\*` as a glob each get one of the cases wrong.
+  globs it, every `**` as a program's, or a `\\*` as a glob each get one of the cases wrong.
 - `test_no_star_bash_globs_reads_as_a_programs`: in each command of a grammar of the places a `*` can stand, bash,
   with `globstar` and `dotglob` on, expands no `**` the guard reads as one bash does not glob.
 
