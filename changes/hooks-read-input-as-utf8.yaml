@@ -1,0 +1,6 @@
+type: breaking
+scope: ultracode-goal
+summary: |
+  The `PreToolUse` guard and the `Stop` budget hook now read their hook input as UTF-8, which Claude Code always writes, whatever the locale's codec. Under a GB18030, GBK, Big5, Big5-HKSCS or EUC-JP locale, a Python below 3.15 read that input with the locale's codec, and the guard read input it could not decode as no event and let the call through unchecked: a call holding an em dash or CJK text, or any call in a project under a folder holding such text, passed every rule. The guard now refuses input that is not UTF-8, empty input and input that is not JSON, each in one line naming the cause, failing closed. The `Stop` hook reads input that is not UTF-8 as no event, says so on stderr, and still counts the turn through the values the run injects.
+migration: |
+  Nothing changes for a session, since Claude Code always sends a hook one JSON object in UTF-8. A script that starts the guard by hand must send it one: empty input is refused now, and `echo '{}' | <the guard's command>` still exits 0.

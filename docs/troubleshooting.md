@@ -117,6 +117,14 @@ A refusal the guard makes itself reads differently: in place of `[<command>]: fa
 
 If you need the session working before you can fix the cause, remove the guard's item from `.claude/settings.local.json` by hand, as [SECURITY.md](https://github.com/armelhbobdad/bmad-module-ultracode-goal/blob/main/SECURITY.md) describes under "How to remove them". The session then runs with no guard at all. In 8.0.0's form, with hooks that start through `uv run`, a resume or the next preflight puts the item back, so fix the cause before either. On a repository a 9.0.0 launch pinned, nothing in the session puts it back: the guard takes its values and its start path from the segment record that launch wrote, and the way back is `uv run --no-config <the skill folder>/scripts/rearm.py`, typed in a terminal from the project root once the cause is fixed.
 
+## Every call is refused naming the filesystem encoding
+
+**Symptom.** Every tool call is refused with a reason that starts `UltraCode-Goal guard: refusing this tool call, because Python 3.<minor> runs with the filesystem encoding <codec>, the locale's codec, not UTF-8`; preflight or another kernel script refuses to start with the same words; and the Stop hook counts no turn, saying why in Claude Code's debug output.
+
+**What happened.** UCG records its paths in UTF-8. Below Python 3.15, a script started in the kernel start form (`-I`, which ignores `PYTHONUTF8`) takes its filesystem encoding from the locale's codec, so under a GB18030, GBK, Big5, Big5-HKSCS, EUC-JP or Latin-9 locale those paths do not read as written. Rather than read them wrong, the guard, the Stop hook and the kernel scripts refuse, the scripts before they write anything.
+
+**What you do.** Quit Claude Code and start it again under a UTF-8 locale, typed in a terminal (`LC_ALL=C.UTF-8 claude`, or a `.UTF-8` locale of your language), then resume the run. Python 3.15 runs in UTF-8 mode by default: on a repository whose recorded start path is a Python 3.15, nothing is refused under any locale. The Bash tool's own shell may still run under another locale through your shell profile; the guard reads a command as bash reads it there too.
+
 ## Budget exhausted mid-story
 
 **Symptom.** A story stops re-looping; an escalation marker (`<impl-artifacts>/.escalation-<story>.md`) appears; the run surfaces a budget message.

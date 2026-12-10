@@ -60,12 +60,20 @@ too); at the marker's, no marker is written, and the overrun message says so.
 
 The hook exits 0 whatever it is given. Claude Code ignores `onFailure` on
 Stop, so a budget hook that exited 1 would only print a hook error, and the
-turn it should have counted would be lost. A Stop event that is not a JSON
-object, or that is nested past what Python reads, reads as no event: the
-injected ULTRACODE_* values still name the state dir and the story, so the
-turn is counted. Each such read-past is said on stderr, which Claude Code
-shows in its debug output, and any other error ends the hook with exit 0 and
-its name on stderr.
+turn it should have counted would be lost. The hook reads its input as
+UTF-8, which Claude Code always writes, whatever the locale's codec. A Stop
+event that is not UTF-8, is not a JSON object, or is nested past what Python
+reads, reads as no event: the injected ULTRACODE_* values still name the
+state dir and the story, so the turn is counted. Each such read-past is said
+on stderr, which Claude Code shows in its debug output, and any other error
+ends the hook with exit 0 and its name on stderr.
+
+Below Python 3.15, where the filesystem encoding is not UTF-8 (a start
+under -I takes the locale's codec, such as GB18030 or Big5), the hook counts
+no turn, reads nothing, and says on stderr why and how to start Claude Code
+under a UTF-8 locale, as it does when it was not started in the kernel start
+form: the paths of the records, the counter and the marker cannot be read as
+written.
 
 Every other Stop counts, including one that ends a response that only
 acknowledged a background task's notification. The Stop input carries the
@@ -146,9 +154,9 @@ if sys.platform in NATIVE_WINDOWS_PLATFORMS:
     sys.exit(0)
 
 # This hook imports nothing from lib/, so it keeps its own copy of
-# lib/start_check.py's tested range between the two fence lines below, line
-# for line, and the parity test in tests/test_kernel_self_check.py compares
-# the two.
+# lib/start_check.py's tested range and its encoding check between the two
+# fence lines below, line for line, and the parity test in
+# tests/test_kernel_self_check.py compares the two.
 # --- start_check copy begin: lib/start_check.py, line for line ---
 # The tested range: its lowest minor, and the first minor not tested.
 LOWEST = (3, 11)
@@ -157,6 +165,24 @@ RANGE = f">={LOWEST[0]}.{LOWEST[1]},<{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1]}"
 # The newest minor inside the range, and the command that installs it.
 INSIDE = f"{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1] - 1}"
 INSTALL = f"uv python install {INSIDE}"
+
+
+# UCG reads and writes its paths in UTF-8. Below Python 3.15, a start under -I takes the filesystem encoding from the
+# locale's codec, which may be another (GB18030, Big5, EUC-JP, Latin-9); Python 3.15 runs in UTF-8 mode by default.
+def encoding_problem():
+    """The cause and the fix, in one clause, where this Python's filesystem encoding is not UTF-8; None where it is.
+    Python gives the encoding's normalized name (`utf-8`, `gb18030`, `big5hkscs`, `euc_jp`, `iso8859-15`)."""
+    name = sys.getfilesystemencoding()
+    if name.lower().replace("_", "-") in ("utf-8", "utf8"):
+        return None
+    return (
+        f"Python {sys.version_info[0]}.{sys.version_info[1]} runs with the filesystem encoding {name}, the locale's "
+        "codec, not UTF-8, so it cannot read the paths UCG records in UTF-8 as they are; start Claude Code again under "
+        "a UTF-8 locale, typed in a terminal outside the session (`LC_ALL=C.UTF-8 claude`, or a `.UTF-8` locale of "
+        "your language), or record a Python 3.15 start path, which reads UTF-8 whatever the locale"
+    )
+
+
 # --- start_check copy end ---
 
 # On a Python below the tested range, which cannot evaluate this file's
@@ -576,13 +602,30 @@ def _warn(message: str) -> None:
 
 
 def _read_event() -> dict:
-    """The Stop event, or {} for one that is absent or cannot be read as a JSON object."""
+    """The Stop event, read as bytes and decoded as UTF-8, which Claude Code always writes, whatever the locale's
+    codec (below Python 3.15, the stream's text would be the locale's); {} for one that is absent, is not UTF-8, or
+    cannot be read as a JSON object, each said on stderr but the absent one."""
+    stream = getattr(sys.stdin, "buffer", sys.stdin)
     try:
-        raw = sys.stdin.read()
-        event = json.loads(raw) if raw.strip() else {}
+        data = stream.read() if stream is not None else b""
+    except (OSError, ValueError) as exc:
+        # ValueError: a stdin already closed.
+        _warn(f"the Stop event cannot be read ({type(exc).__name__}); reading it as no event")
+        return {}
+    if isinstance(data, bytes):
+        try:
+            data = data.decode("utf-8")
+        except UnicodeDecodeError as error:
+            _warn(
+                f"the Stop event is not UTF-8, which Claude Code always writes (byte 0x{data[error.start]:02x} at "
+                f"offset {error.start}); reading it as no event"
+            )
+            return {}
+    try:
+        event = json.loads(data) if data.strip() else {}
     except (ValueError, RecursionError) as exc:
-        # ValueError covers JSON that does not parse and stdin that is not
-        # text; RecursionError, JSON nested past what Python reads.
+        # ValueError covers JSON that does not parse; RecursionError, JSON
+        # nested past what Python reads.
         _warn(f"the Stop event is not JSON it can read ({type(exc).__name__}); reading it as no event")
         return {}
     if not isinstance(event, dict):
@@ -809,6 +852,12 @@ def _not_regular_note(path: Path, outcome: str) -> None:
 
 
 def main() -> None:
+    # Below Python 3.15, a filesystem encoding other than UTF-8 garbles the paths of the records, the counter and the
+    # marker: no turn is counted, before anything is read.
+    problem = encoding_problem()
+    if problem is not None:
+        _warn(f"{problem}; this turn is not counted")
+        _emit(None)
     _start_check()
     event = _read_event()
     cwd = event.get("cwd")

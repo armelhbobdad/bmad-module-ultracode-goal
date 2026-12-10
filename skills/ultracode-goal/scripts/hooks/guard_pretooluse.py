@@ -312,6 +312,19 @@ for every rule above and below (_monitor_as_bash); a Monitor call with no
 command (one that watches a WebSocket, `ws`) starts no shell and is let
 through.
 
+Hook input and the locale: the guard reads its input on stdin as bytes and
+decodes it as UTF-8, which Claude Code always writes, whatever the locale's
+codec. Input that is not UTF-8, empty input, input that is not JSON and a
+JSON value that is not an object are each refused in one line naming the
+cause, failing closed: Claude Code sends every hook a JSON object. Below
+Python 3.15, a start under -I takes the filesystem encoding from the
+locale's codec, and under one that is not UTF-8 (GB18030, GBK, Big5,
+Big5-HKSCS, EUC-JP, Latin-9) no path UCG records reads as written: the
+guard then refuses every call, before it reads anything, in one line naming
+the codec and the fix (encoding_problem): start Claude Code again under a
+UTF-8 locale, typed in a terminal outside the session, or record a Python
+3.15 start path, which runs in UTF-8 mode by default and is never refused.
+
 Bounded reads: the guard reads at most _READ_BOUND bytes, 4 MiB
 (4,194,304 bytes), of any file or text a worker names: the hook input on
 stdin, the story pointer, the tests-ran marker, the recorded baseline, the
@@ -408,9 +421,9 @@ if sys.platform in NATIVE_WINDOWS_PLATFORMS:
     sys.exit(0)
 
 # This hook imports nothing from lib/, so it keeps its own copy of
-# lib/start_check.py's tested range between the two fence lines below, line
-# for line, and the parity test in tests/test_kernel_self_check.py compares
-# the two.
+# lib/start_check.py's tested range and its encoding check between the two
+# fence lines below, line for line, and the parity test in
+# tests/test_kernel_self_check.py compares the two.
 # --- start_check copy begin: lib/start_check.py, line for line ---
 # The tested range: its lowest minor, and the first minor not tested.
 LOWEST = (3, 11)
@@ -419,6 +432,24 @@ RANGE = f">={LOWEST[0]}.{LOWEST[1]},<{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1]}"
 # The newest minor inside the range, and the command that installs it.
 INSIDE = f"{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1] - 1}"
 INSTALL = f"uv python install {INSIDE}"
+
+
+# UCG reads and writes its paths in UTF-8. Below Python 3.15, a start under -I takes the filesystem encoding from the
+# locale's codec, which may be another (GB18030, Big5, EUC-JP, Latin-9); Python 3.15 runs in UTF-8 mode by default.
+def encoding_problem():
+    """The cause and the fix, in one clause, where this Python's filesystem encoding is not UTF-8; None where it is.
+    Python gives the encoding's normalized name (`utf-8`, `gb18030`, `big5hkscs`, `euc_jp`, `iso8859-15`)."""
+    name = sys.getfilesystemencoding()
+    if name.lower().replace("_", "-") in ("utf-8", "utf8"):
+        return None
+    return (
+        f"Python {sys.version_info[0]}.{sys.version_info[1]} runs with the filesystem encoding {name}, the locale's "
+        "codec, not UTF-8, so it cannot read the paths UCG records in UTF-8 as they are; start Claude Code again under "
+        "a UTF-8 locale, typed in a terminal outside the session (`LC_ALL=C.UTF-8 claude`, or a `.UTF-8` locale of "
+        "your language), or record a Python 3.15 start path, which reads UTF-8 whatever the locale"
+    )
+
+
 # --- start_check copy end ---
 
 # On a Python below the tested range, which cannot evaluate this file's
@@ -1376,11 +1407,21 @@ class _Bounded:
         return io.StringIO(_bounded_bytes(self.path).decode(encoding), newline=None).read()
 
 
-def _read_event() -> dict:
-    """The hook input on stdin, decoded as the stream's text, read up to _READ_BOUND bytes. An input larger than that
-    is refused (failing closed); one that is no JSON reads as {}."""
+def _refuse_input(cause: str) -> NoReturn:
+    """Refuse the call, in one line, for hook input on stdin that cannot be read as Claude Code writes it."""
+    _deny(
+        f"UltraCode-Goal guard: refusing this tool call, because its hook input on stdin {cause}, so the call it "
+        "describes cannot be read, and it is refused (failing closed) rather than let through unchecked."
+    )
+
+
+def _read_event() -> object:
+    """The hook input on stdin, read as bytes up to _READ_BOUND and decoded as UTF-8, which Claude Code always
+    writes, whatever the locale's codec (below Python 3.15, the stream's text would be the locale's). Input larger
+    than that, input that is not UTF-8, empty input, and input that is not JSON are each refused (failing closed), in
+    one line naming the cause: Claude Code sends every hook a JSON object."""
     stream = getattr(sys.stdin, "buffer", sys.stdin)
-    raw = stream.read(_READ_BOUND + 1)
+    raw = stream.read(_READ_BOUND + 1) if stream is not None else b""
     if len(raw) > _READ_BOUND:
         _deny(
             "UltraCode-Goal guard: refusing this tool call, because its hook input on stdin is larger than "
@@ -1388,12 +1429,19 @@ def _read_event() -> dict:
             "cannot be read whole, and it is refused (failing closed) rather than let through unchecked. Make it "
             "as smaller calls."
         )
+    if isinstance(raw, bytes):
+        try:
+            raw = raw.decode("utf-8")
+        except UnicodeDecodeError as error:
+            _refuse_input(
+                f"is not UTF-8, which Claude Code always writes (byte 0x{raw[error.start]:02x} at offset {error.start})"
+            )
+    if not raw.strip():
+        _refuse_input("is empty, where Claude Code always sends a JSON object")
     try:
-        if isinstance(raw, bytes):
-            raw = raw.decode(getattr(sys.stdin, "encoding", None) or "utf-8", getattr(sys.stdin, "errors", None) or "strict")
-        return json.loads(raw) if raw.strip() else {}
-    except (json.JSONDecodeError, ValueError):
-        return {}
+        return json.loads(raw)
+    except json.JSONDecodeError as error:
+        _refuse_input(f"is not JSON ({error.msg}, line {error.lineno} column {error.colno})")
 
 
 def _allow() -> NoReturn:
@@ -6740,6 +6788,11 @@ def _monitor_as_bash(event: dict) -> dict:
 
 
 def _decide() -> None:
+    # Below Python 3.15, a filesystem encoding other than UTF-8 garbles every path the guard reads or compares: every
+    # call is refused, whatever it is, before anything is read.
+    problem = encoding_problem()
+    if problem is not None:
+        _deny(f"UltraCode-Goal guard: refusing this tool call, because {problem}.")
     _start_check()
     event = _read_event()
     if not isinstance(event, dict):

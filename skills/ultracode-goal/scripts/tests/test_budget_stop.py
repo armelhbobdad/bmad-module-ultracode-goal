@@ -260,7 +260,7 @@ def _turns(impl: Path, story: str) -> int:
         pytest.param("null", "not an object", id="null"),
         pytest.param("[" * 100_000, "RecursionError", id="nested-past-what-python-reads"),
         pytest.param("{not json", "not JSON", id="not-json"),
-        pytest.param(b"\xff\xfe{}", "not JSON", id="not-utf8"),
+        pytest.param(b"\xff\xfe{}", "not UTF-8", id="not-utf8"),
     ],
 )
 def test_an_event_it_cannot_read_still_counts_the_turn(tmp_path: Path, stdin: str | bytes, shown: str) -> None:
@@ -511,33 +511,6 @@ def test_a_story_id_holding_bytes_that_are_not_utf8_counts_against_unknown(tmp_p
     assert _turns(impl, "unknown") == 1
     assert "Marker written" in json.loads(proc.stdout)["systemMessage"]
     assert "not UTF-8" in proc.stderr.decode("utf-8", "replace")
-
-
-_ASCII_FILE_NAMES = {"LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
-
-
-def test_a_story_id_the_file_system_cannot_spell_counts_against_unknown(tmp_path: Path) -> None:
-    """Under a file system encoding that has no bytes for a character of the
-    id (ASCII, with Python's UTF-8 mode and locale coercion off), no counter
-    can be named after it. The turn counts against `unknown`, and stderr says
-    the id cannot be spelled rather than that it is too long."""
-    probe = subprocess.run(
-        [sys.executable, "-c", "import sys; print(sys.getfilesystemencoding())"],
-        env={**os.environ, **_ASCII_FILE_NAMES},
-        capture_output=True,
-        text=True,
-    )
-    if probe.stdout.strip() != "ascii":
-        pytest.skip(f"the file system encoding stays {probe.stdout.strip()!r} under the C locale here")
-    impl = tmp_path / "impl"
-    impl.mkdir()
-    (impl / ".current-story").write_text("story-é\n", encoding="utf-8")
-    env = {**_no_story_env(impl, "25"), **_ASCII_FILE_NAMES}
-    proc = _run_raw(json.dumps({"hook_event_name": "Stop", "cwd": str(tmp_path)}), tmp_path, env)
-    assert proc.returncode == 0, proc.stderr
-    assert _turns(impl, "unknown") == 1
-    stderr = proc.stderr.decode("utf-8", "replace")
-    assert "cannot spell" in stderr and "too long" not in stderr, stderr
 
 
 # --- A link or a special file at the counter's or the marker's name ----------

@@ -21,10 +21,14 @@ for an authority script and 0 for a reporter::
   runs on, the range and a Python inside it with the command that installs it
   (``INSTALL``), typed in a terminal, and exits with ``status``. There is no
   exception: a first launch and ``rearm.py`` refuse there too.
-- ``self_check(status, script)``: on the repository of the working folder,
-  found as every kernel script finds its common dir (``lib/ucg_records.py``),
-  never one an option such as ``--project-root`` names, when that repository
-  holds a pin witness (``lib/pin_common.py``), the script runs only isolated
+- ``self_check(status, script)``: first, on a filesystem encoding other
+  than UTF-8 (``encoding_problem``), the script prints on stderr one line
+  naming the codec and the fix, and exits with ``status``, on any repository
+  and before anything is written. Then, on the repository of the working
+  folder, found as every kernel script finds its common dir
+  (``lib/ucg_records.py``), never one an option such as ``--project-root``
+  names, when that repository holds a pin witness (``lib/pin_common.py``),
+  the script runs only isolated
   with no site (``sys.flags.isolated`` and ``sys.flags.no_site``) on the
   recorded interpreter: the real path of ``sys.executable`` is the current
   real path of the start path the current segment's record holds in its
@@ -43,6 +47,15 @@ for an authority script and 0 for a reporter::
   it is refused with the kernel form on the interpreter it ran on as the
   accepted command. No other kernel script gets this exception.
   ``rearm.py`` never calls it.
+- ``encoding_problem()``: where ``sys.getfilesystemencoding()`` is not
+  UTF-8, the cause and the fix in one clause: the codec, and starting Claude
+  Code again under a UTF-8 locale (``LC_ALL=C.UTF-8``, or a ``.UTF-8``
+  locale of the user's language), typed in a terminal outside the session,
+  or recording a Python 3.15 start path; None where it is UTF-8. Below
+  Python 3.15, a start under ``-I`` takes the filesystem encoding from the
+  locale's codec, so a GB18030, GBK, Big5, Big5-HKSCS or EUC-JP locale
+  gives one UCG cannot read its UTF-8 paths in; Python 3.15 runs in UTF-8
+  mode by default, and is never refused.
 - ``gone_start_path(where)``: the start path ``pinned_start_path`` gives,
   where no file stands there any more (a link that leads nowhere
   included); None otherwise.
@@ -73,11 +86,11 @@ it runs. Its annotations are never evaluated (``from __future__ import
 annotations``), so a Python below the range that cannot evaluate them still
 reaches the version check and refuses.
 
-The tested range and the command that installs a Python inside it, between
-the two fence lines below, are held line for line by both hooks, which import
-nothing of UCG's and refuse on a Python below the range before they evaluate
-an annotation; a parity test in ``tests/test_kernel_self_check.py`` keeps the
-copies equal.
+The tested range, the command that installs a Python inside it and
+``encoding_problem``, between the two fence lines below, are held line for
+line by both hooks, which import nothing of UCG's and refuse on a Python
+below the range before they evaluate an annotation; a parity test in
+``tests/test_kernel_self_check.py`` keeps the copies equal.
 """
 
 from __future__ import annotations
@@ -92,6 +105,24 @@ RANGE = f">={LOWEST[0]}.{LOWEST[1]},<{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1]}"
 # The newest minor inside the range, and the command that installs it.
 INSIDE = f"{FIRST_UNTESTED[0]}.{FIRST_UNTESTED[1] - 1}"
 INSTALL = f"uv python install {INSIDE}"
+
+
+# UCG reads and writes its paths in UTF-8. Below Python 3.15, a start under -I takes the filesystem encoding from the
+# locale's codec, which may be another (GB18030, Big5, EUC-JP, Latin-9); Python 3.15 runs in UTF-8 mode by default.
+def encoding_problem():
+    """The cause and the fix, in one clause, where this Python's filesystem encoding is not UTF-8; None where it is.
+    Python gives the encoding's normalized name (`utf-8`, `gb18030`, `big5hkscs`, `euc_jp`, `iso8859-15`)."""
+    name = sys.getfilesystemencoding()
+    if name.lower().replace("_", "-") in ("utf-8", "utf8"):
+        return None
+    return (
+        f"Python {sys.version_info[0]}.{sys.version_info[1]} runs with the filesystem encoding {name}, the locale's "
+        "codec, not UTF-8, so it cannot read the paths UCG records in UTF-8 as they are; start Claude Code again under "
+        "a UTF-8 locale, typed in a terminal outside the session (`LC_ALL=C.UTF-8 claude`, or a `.UTF-8` locale of "
+        "your language), or record a Python 3.15 start path, which reads UTF-8 whatever the locale"
+    )
+
+
 # --- start_check copy end ---
 # The options of the kernel start form.
 KERNEL_FLAGS = ("-I", "-S", "-B")
@@ -206,9 +237,14 @@ def printed_command(script: str, name: str) -> str:
 
 def self_check(status: int, script: str) -> None:
     """On a pinned repository, refuse a start other than the kernel start form: print the failed comparisons and the
-    accepted command on stderr, and exit with ``status``. Anywhere else, return and change nothing."""
+    accepted command on stderr, and exit with ``status``. Anywhere else, return and change nothing. Before that, on
+    any repository, refuse a filesystem encoding other than UTF-8 (encoding_problem) in one line."""
     import os
 
+    problem = encoding_problem()
+    if problem is not None:
+        print(f"UltraCode-Goal: {_name(script)} refuses to start: {problem}.", file=sys.stderr)
+        sys.exit(status)
     start = pinned_start_path()
     if start is None:
         return

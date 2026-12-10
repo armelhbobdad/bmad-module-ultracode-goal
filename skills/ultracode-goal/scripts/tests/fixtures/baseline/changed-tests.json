@@ -818,6 +818,32 @@
       },
       "outside": "a4a0523c0f94a1db403b6b37243d0cf1beb15e6beee422762964b5187ff7ac64",
       "words": "a read of the latch is now decided on the guard's one lexer: the pipe-check mutant drops the loop over the read's pipeline, a command substitution beside a read leaves no plain read and the deny names it, and the hash-array twin runs `read` through a command name taken from `$1`, its mutant dropping the check on such a name too"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_inputs_the_guard_already_decided_on_keep_their_allow": "3838b059e12d2ddc4262ebd0a35a6f6a2a9b59558f7d379d7f2700a10d2bb311"
+      },
+      "outside": "9452923eaeb8a9f6758317720cbeceb0b2ab5dfe57e98f2e6f140d63dcdfb95a",
+      "words": "the guard refuses empty hook input and input that is not JSON now, so the control that kept their allow holds an empty object and the inputs with no command only, and the branch-name check runs under the inherited locale alone, since a filesystem encoding that is not UTF-8 is refused before any branch is read"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_budget_stop.py",
+      "done": [
+        "changed",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_an_event_it_cannot_read_still_counts_the_turn": "6db80bce89f7adb4a8f58dd4de3df2292b375c4970c2427cc31742c17fd7af0c",
+        "test_a_story_id_the_file_system_cannot_spell_counts_against_unknown": null
+      },
+      "outside": "30e94918bbe3b42d766d0bf974ae47b1409508abbae352a64d95120a77c8f4fa",
+      "words": "the Stop hook says an event that is not UTF-8 is not UTF-8, and the check that a story id the filesystem encoding cannot spell counts against unknown goes: that encoding is ASCII, which the hook now refuses, counting no turn"
     }
   ]
 }

@@ -8248,9 +8248,7 @@ def test_an_event_the_guard_cannot_read_is_denied_with_a_reason(
 @pytest.mark.parametrize(
     "stdin",
     [
-        pytest.param("", id="empty-stdin"),
         pytest.param("{}", id="empty-object"),
-        pytest.param("{not json", id="not-json"),
         pytest.param('{"tool_name": "Bash", "tool_input": []}', id="bash-input-empty-array"),
         pytest.param('{"tool_name": "Bash", "tool_input": null}', id="bash-input-null"),
         pytest.param('{"tool_name": "Read", "tool_input": "a"}', id="read-input-string"),
@@ -8258,8 +8256,10 @@ def test_an_event_the_guard_cannot_read_is_denied_with_a_reason(
 )
 def test_the_inputs_the_guard_already_decided_on_keep_their_allow(tmp_path: Path, monkeypatch, stdin: str) -> None:
     """Control: the catch-all changes only what crashed. These never did: an
-    event the guard reads as empty, a Bash input with no command in it, and a
-    tool other than Bash with no latch present, whose input it does not read."""
+    empty JSON object, a Bash input with no command in it, and a tool other
+    than Bash with no latch present, whose input it does not read. Empty input
+    and input that is not JSON are refused now, as Claude Code always sends a
+    JSON object (tests/test_hook_input_and_locale.py)."""
     monkeypatch.delenv("ULTRACODE_IMPL_ARTIFACTS", raising=False)
     proc = _raw_proc(HOOK, stdin, tmp_path)
     assert proc.returncode == 0, proc.stderr
@@ -8311,17 +8311,12 @@ _UNDECODABLE_BRANCHES = [
     pytest.param("release-Ł", id="utf8-outside-cp1252"),
 ]
 
-# The locale the hook runs under: the one the tests run under, and the C locale
-# with Python's UTF-8 mode off, whose filesystem encoding is ASCII, so the
-# environment reads every byte past ASCII as a surrogate. Every POSIX system
-# has the C locale; Windows reads the environment as UTF-16 whatever it is.
+# The locale the hook runs under: the one the tests run under. Under a
+# filesystem encoding that is not UTF-8 (the C locale with Python's UTF-8 mode
+# off, say) the guard refuses every call before it reads a branch
+# (tests/test_hook_input_and_locale.py).
 _HOOK_LOCALES = [
     pytest.param({}, id="inherited-locale"),
-    pytest.param(
-        {"LC_ALL": "C", "PYTHONUTF8": "0"},
-        marks=pytest.mark.skipif(sys.platform == "win32", reason="Windows reads the environment as UTF-16"),
-        id="ascii-locale",
-    ),
 ]
 
 
