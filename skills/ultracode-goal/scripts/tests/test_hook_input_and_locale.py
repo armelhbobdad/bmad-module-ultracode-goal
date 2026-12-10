@@ -17,8 +17,9 @@ records in UTF-8 does not read as written.
 - `test_the_guard_refuses_input_it_cannot_read`: input that is not UTF-8, empty input and input that is not JSON
   are each refused in one line naming the cause: Claude Code always sends a JSON object, so nothing relies on the
   empty input the guard let through before.
-- `test_the_stop_hook_counts_a_turn_on_input_that_is_not_utf8`: with the run's values injected, the Stop hook counts
-  the turn on input that is not UTF-8 and says on stderr why it read no event.
+- `test_the_stop_hook_counts_a_turn_on_input_that_is_not_utf8`: with the run's values injected, as 8.0.0's hook form
+  injects them, the Stop hook counts the turn on input that is not UTF-8 and says on stderr why it read no event;
+  with none injected, as the kernel start form arms it, it counts no turn and says the same.
 - `test_the_hooks_under_an_ascii_filesystem_encoding`: under the C locale with UTF-8 mode and locale coercion off, the
   guard refuses a call naming the ASCII filesystem encoding, and the Stop hook counts no turn and says why.
 - `test_the_hooks_under_a_double_byte_locale`: under each double-byte locale `locale -a` lists, on Python 3.11, 3.14
@@ -174,6 +175,18 @@ def test_the_stop_hook_counts_a_turn_on_input_that_is_not_utf8(tmp_path):
     )
     assert done.returncode == 0, done.stderr
     assert json.loads((impl / ".budget-1-1.json").read_text(encoding="utf-8"))["turns"] == 1
+    assert "the Stop event is not UTF-8, which Claude Code always writes (byte 0xff" in done.stderr.decode("utf-8")
+    # No value injected: the event names no working folder, so no state dir is found and no turn counted.
+    (impl / ".budget-1-1.json").unlink()
+    done = subprocess.run(
+        [sys.executable, "-I", "-S", "-B", str(_STOP)],
+        input=b'{"hook_event_name": "Stop", "cwd": "\xff"}',
+        cwd=impl.parent.parent,
+        env=_environment(tmp_path, "C.UTF-8"),
+        capture_output=True,
+        timeout=_TIMEOUT,
+    )
+    assert done.returncode == 0 and not (impl / ".budget-1-1.json").exists(), done.stderr
     assert "the Stop event is not UTF-8, which Claude Code always writes (byte 0xff" in done.stderr.decode("utf-8")
 
 
