@@ -54,6 +54,16 @@ a path as the latch rule reads the latch, and a name on its own counts (the repo
   (a push on `main`, a write to a record and a kernel call outside the start form are refused), and a Monitor call
   that watches a WebSocket is let through.
 - `test_rule_off_where_nothing_is_pinned`: on a repository with no pin witness the rule is off.
+- `test_many_reads_that_name_a_record_are_judged_in_linear_time`: a command of thousands of reads that name a record,
+  or of comment lines that do, is judged in a fraction of a second.
+- `test_a_glob_bash_does_not_expand_is_a_programs_own`: a `**` in quotes handed to a program, in a comment, in a
+  heredoc body an interpreter reads or that is a message, and an escaped `\*`, cross no folder led by a dot, so a
+  command that only spells the records through one is let through; a `**` bash globs (unquoted, in `bash -c`, `eval`,
+  a body or a pipe a shell runs, through a variable or an unquoted substitution), and a quoted one that spells a kept
+  path without crossing a folder led by a dot, are refused. Seeded copies of the guard that read every `**` as bash
+  globs it, every `**` as a program's, or a `\*` as a glob each get one of the cases wrong.
+- `test_no_star_bash_globs_reads_as_a_programs`: in each command of a grammar of the places a `*` can stand, bash,
+  with `globstar` and `dotglob` on, expands no `**` the guard reads as one bash does not glob.
 
 Every launch runs on the shared launch fixture, `launch_repository` in `conftest.py`, whose state root lies under its
 home folder. The guard is started as Claude Code starts it, from the command the launch armed. Every name, key and
@@ -67,6 +77,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -871,3 +882,149 @@ def test_many_reads_that_name_a_record_are_judged_in_linear_time(name):
         if spent[-1] < bound or spent[-1] > 2 * bound:
             break
     assert min(spent) < bound, f"CPU seconds per try: {spent}"
+
+
+# ---------------------------------------------------------------------------
+# A glob bash does not expand
+# ---------------------------------------------------------------------------
+# Commands run from the checkout, where a `**` that crosses `.git` reaches `<git common dir>/ucg/`.
+_PROGRAM_GLOBS = {
+    "a-formatter-glob": "npx prettier --check '**/*.md'",
+    "a-search-glob": 'rg -n -g "**/ucg/*.json" TODO',
+    "a-pathspec": "git ls-files -- '**/ucg/pin.json'",
+    "a-find-path": "find . -path '**/ucg/*' -name '*.json' -print",
+    "an-ansi-c-quote": "rg -g $'**/ucg/pin.json' TODO",
+    "an-interpreter-body": "python3 - <<'EOF'\nimport glob\nprint(glob.glob('**/ucg/pin.json', recursive=True))\nEOF",
+    "a-message-in-a-substitution": "gh pr create --title sample --body \"$(cat <<'EOF'\nReads **/ucg/pin.json.\nEOF\n)\"",
+    "a-message-body": "git notes add -F - <<'EOF'\nReads **/ucg/pin.json.\nEOF",
+    "a-comment": "ls # **/ucg/pin.json",
+    "an-escaped-star": "rm -rf \\*\\*/ucg/pin.json",
+    "an-echoed-label": "echo 'glob: **/ucg/pin.json'",
+    "a-quoted-regex": "grep -E '\\*\\*/ucg' sample-notes.txt",
+    "a-process-substitution": "diff <(git ls-files '**/ucg/*') sample-list.txt",
+}
+_BASH_GLOBS = {
+    "an-unquoted-globstar": "rm -f **/ucg/pin.json",
+    "a-shell-argument": "bash -c 'rm -f **/ucg/pin.json'",
+    "a-pipe-into-a-shell": "echo 'rm -f **/ucg/pin.json' | sh",
+    "a-shell-body": "bash <<'EOF'\nrm -f **/ucg/pin.json\nEOF",
+    "a-piped-body": "cat <<'EOF' | bash\nrm -f **/ucg/pin.json\nEOF",
+    "eval": "eval 'rm -f **/ucg/pin.json'",
+    "a-variable": "x='**/ucg/pin.json'; rm -f $x",
+    "an-unquoted-substitution": "rm -f $(echo '**/ucg/pin.json')",
+    "a-command-that-runs-its-argument": "watch 'rm -f **/ucg/pin.json'",
+    "a-function": "f() { rm -f $1; }; f '**/ucg/pin.json'",
+    "a-program-glob-that-spells-the-folder": "rm -f '.git/**/pin.json'",
+    "a-quoted-folder-before-a-bash-star": "rm -f '.git/ucg/'*",
+}
+# Each seeded copy of the guard, by name: its edits, and the cases it gets wrong at least one of.
+_STAR_SEEDS = {
+    "every-star-bash-globs": ((('    if "*" not in text:\n        return text\n', "    if True:\n        return text\n"),), _PROGRAM_GLOBS),
+    "every-star-a-programs": ((('    return "bash" if "*" in part else "program"\n', '    return "program"\n'),), _BASH_GLOBS),
+    "an-escaped-star-a-glob": (
+        (('                    if following == "*":\n                        pipe.add([(index + 1, _LITERAL_STAR)])\n', ""),),
+        {"an-escaped-star": _PROGRAM_GLOBS["an-escaped-star"]},
+    ),
+}
+
+
+@pytest.mark.parametrize("seed", ["the-guard", *(f"seeded-{seed}" for seed in _STAR_SEEDS)])
+def test_a_glob_bash_does_not_expand_is_a_programs_own(seed, launch_repository, tmp_path):
+    fixture = launch_repository
+    _pinned(fixture)
+    if seed == "the-guard":
+        guard = _armed_guard(fixture)
+    else:
+        edits, cases = _STAR_SEEDS[seed.removeprefix("seeded-")]
+        guard = _seeded_guard(fixture, tmp_path, edits)
+
+    wrong = []
+    for expected, group in (("allow", _PROGRAM_GLOBS), ("deny", _BASH_GLOBS)):
+        for name, command in group.items():
+            if seed != "the-guard" and name not in cases:
+                continue
+            decision, reason = _judge(fixture, guard, "Bash", {"command": command})
+            if decision != expected or (expected == "deny" and _RULE not in reason):
+                wrong.append(f"{name}: {decision} ({reason[:160]})")
+
+    if seed == "the-guard":
+        assert wrong == []
+    else:
+        assert wrong, f"a copy of the guard {seed} should get one of its cases wrong"
+
+
+# The places a `**/x` can stand in a command, each a template whose `{s}` is a command that logs its argv.
+_STAR_PLACES = (
+    "{s} **/x",
+    "{s} '**/x'",
+    '{s} "**/x"',
+    "{s} $'**/x'",
+    '{s} $"**/x"',
+    "{s} '**'/x",
+    "{s} \\*\\*/x",
+    '{s} "\\*\\*/x"',
+    "{s} '**/x' # **/x",
+    "bash -c '{s} **/x'",
+    'sh -c "{s} **/x"',
+    "echo '{s} **/x' | bash",
+    "printf '%s\\n' '{s} **/x' | sh",
+    "bash <<'EOF'\n{s} **/x\nEOF",
+    "cat <<'EOF' | bash\n{s} **/x\nEOF",
+    "{s} - <<'EOF'\n**/x\nEOF",
+    "{s} <<EOF\n**/x\nEOF",
+    "{s} \"$(cat <<'EOF'\n**/x\nEOF\n)\"",
+    "{s} $(cat <<'EOF'\n**/x\nEOF\n)",
+    "eval '{s} **/x'",
+    "x='**/x'; {s} $x",
+    'x="**/x"; {s} ${{x}}',
+    "set -- '**/x'; {s} $1",
+    "{s} $(echo '**/x')",
+    "{s} `echo '**/x'`",
+    "{s} \"$(echo '**/x')\"",
+    "{{ echo '{s} **/x'; }} | bash",
+    "( echo '{s} **/x' ) | bash",
+    "source /dev/stdin <<< '{s} **/x'",
+    ". /dev/stdin <<< '{s} **/x'",
+    "env -S 'bash -c \"{s} **/x\"'",
+    "{s} <(echo '**/x')",
+    "bash <(echo '{s} **/x')",
+    "for f in '**/x'; do {s} $f; done",
+    "read -r x <<< '**/x'; {s} $x",
+    "{s} '**/x' && {s} **/x",
+    "{s} '**/x' | {s} -",
+    "if true; then echo '{s} **/x'; fi | bash",
+)
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed, so there is no bash to hold the reading against")
+def test_no_star_bash_globs_reads_as_a_programs(tmp_path):
+    """Each command of _STAR_PLACES runs in bash, `globstar` and `dotglob` on in it and in each bash it starts
+    (BASH_ENV), in a folder where `**/x` matches `a/x` and `.d/x`, its `{s}` a command that logs its argv. Where bash
+    hands the command an expansion of a `**/x`, the guard must leave at least one `*` of the command read as one bash
+    globs (_star_marks); where it marks a `*` as a program's or a literal, bash must hand on the `**/x` as written."""
+    guard = _guard_in_process()
+    bash = shutil.which("bash")
+    folder = tmp_path / "sample-tree"
+    for path in ("a/x", ".d/x"):
+        (folder / path).parent.mkdir(parents=True, exist_ok=True)
+        (folder / path).write_text("x\n", encoding="utf-8")
+    log = tmp_path / "sample-argv.log"
+    stub = tmp_path / "bin" / "sample-logger"
+    stub.parent.mkdir()
+    stub.write_text(f"#!{bash}\nprintf '%s\\n' \"$@\" >> {shlex.quote(str(log))}\n", encoding="utf-8")
+    stub.chmod(0o755)
+    profile = tmp_path / "sample-profile.sh"
+    profile.write_text("shopt -s globstar dotglob\n", encoding="utf-8")
+    env = {"PATH": f"{stub.parent}:/usr/bin:/bin", "BASH_ENV": str(profile), "LC_ALL": "C", "HOME": str(tmp_path)}
+
+    wrong = []
+    for template in _STAR_PLACES:
+        command = template.format(s="sample-logger")
+        log.unlink(missing_ok=True)
+        subprocess.run([bash, "--norc", "--noprofile", "-c", command], cwd=folder, env=env, timeout=_TIMEOUT, capture_output=True)
+        logged = log.read_text(encoding="utf-8").split("\n") if log.exists() else []
+        expanded = bool({"a/x", ".d/x"} & set(logged))
+        marked = guard._star_marks(command)
+        if expanded and "*" not in marked:
+            wrong.append(f"bash expands a `**/x` the guard reads as no glob of bash's: {command!r}")
+    assert wrong == []
