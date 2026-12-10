@@ -272,7 +272,9 @@ history expansion. It refuses:
       the others), an unquoted `(` or `)`, a `[[ ... ]]` that holds an
       operator other than `&&` and `||`, a heredoc that no delimiter line
       ends or whose body, under an unquoted delimiter, holds a `$`, a
-      backquote or a backslash, an unclosed quote, or a character past
+      backquote or a backslash, an unclosed quote, a `{name}` right
+      before a redirection (bash binds the name to the file descriptor
+      it opens), or a character past
       ASCII right before an ASCII byte a GB18030, GBK or Big5 locale can
       take into it;
     - and each simple command, as bash cuts it, that names the path is
@@ -4801,6 +4803,10 @@ def _lex(command: str, quotes: list[tuple[int, int, str]] | None = None) -> list
         start = index
         text, index, quoted = _lex_word(command, index, quotes)
         raw = command[start:index]
+        redirected = command[index : index + 1] in ("<", ">") or command.startswith("&>", index)
+        if raw[:1] == "{" and raw[-1:] == "}" and redirected:
+            # `{PATH}<x` binds PATH to the number of the file descriptor bash opens, and keeps it open.
+            raise _LexUnsure("a `{name}` right before a redirection, which binds the name to a file descriptor")
         if raw.isdigit() and index < size and command[index] in "<>":
             operator = next(op for op in _LEX_OPERATORS if command.startswith(op, index))
             if operator in _LEX_UNSURE or target or test:

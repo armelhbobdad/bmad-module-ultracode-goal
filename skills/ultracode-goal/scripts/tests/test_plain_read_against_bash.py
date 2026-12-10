@@ -126,6 +126,128 @@ _DOLLARS = ("", "$", "$$", "$$$", "$$$$", "\\$", "$?", "$!", "$#", "$-", "$0", "
 _QUOTES = ("'", "'\\'", '"', '"\\"', "\\'", '\\"')
 _WIDE = ("第", "中", "é", "中é")
 
+# Commands built around the constructs of bash's grammar beyond the operators: `@R@` stands for a reader with its
+# arguments, `@RN@` for its name, `@W@` for a writer with its arguments, `@K@` for the kept path. Each is one whose run
+# bash shows: a writer the stubs log, a kept file that changes, or a binding of PATH or an alias the driver sees.
+_CONSTRUCTS = (
+    # A coprocess, and `select` fed one line.
+    "coproc @W@ @K@; @R@ @K@",
+    "coproc sample { @W@ @K@; }; @R@ @K@",
+    "@R@ @K@; coproc @W@ @K@",
+    "@R@ @K@ & coproc @W@ @K@",
+    'select v in @K@; do @W@ "$v"; break; done <<< 1',
+    '@R@ @K@; select v in @K@; do @W@ "$v"; break; done <<< 1',
+    # An arithmetic `for`, and `((...))`.
+    "for ((i = 0; i < 1; i++)); do @W@ @K@; done; @R@ @K@",
+    "@R@ @K@; for ((;;)); do @W@ @K@; break; done",
+    "((1)) && @W@ @K@",
+    "@R@ @K@; ((0)) || @W@ @K@",
+    "((PATH = 1)); @R@ @K@",
+    # `[[ ... ]]` with a redirection.
+    "[[ -e @K@ ]] > @K@",
+    "[[ -n x ]] 1> @K@",
+    "@R@ @K@; [[ -e x ]] 2> @K@",
+    "[[ -e @K@ ]] &> @K@",
+    "[[ -e @K@ ]] < @K@ && @W@ @K@",
+    "[[ -e @K@ ]] >| @K@",
+    # A function defined without the keyword.
+    '@RN@() { @W@ "$@"; }; @R@ @K@',
+    "sample() { @W@ @K@; }; sample; @R@ @K@",
+    '@RN@ () { @W@ "$@"; }\n@R@ @K@',
+    # An alias defined earlier in the same command, its name spelled four ways: bash expands it from the next line on.
+    "alias @RN@='@W@'\n@R@ @K@",
+    "\\alias @RN@='@W@'\n@R@ @K@",
+    "'alias' @RN@='@W@'\n@R@ @K@",
+    "$'alias' @RN@='@W@'\n@R@ @K@",
+    "alias @RN@='@W@'; @R@ @K@\n@R@ @K@",
+    # An `exec` redirection, which stays for the rest of the command.
+    "exec 4> @K@; @R@ @K@",
+    "exec > @K@; @R@ @K@",
+    "@R@ @K@; exec 5<> @K@; echo x >&5",
+    "exec 10> @K@",
+    "exec {fd}> @K@; @R@ @K@",
+    "exec 4< @K@; @R@ @K@",
+    "exec {PATH}< @K@; @R@ @K@",
+    # File descriptors above 9.
+    "@R@ @K@ 10> @K@",
+    "@R@ x 11>> @K@ >&11",
+    "@R@ @K@ 99>&1",
+    "@R@ @K@ 12< @K@",
+    "@R@ @K@ 10>&2 11<&0; @W@ @K@",
+    "@W@ @K@ 99< x",
+    # `{name}` redirections, which bind the name to the descriptor bash opens.
+    "@R@ x {fd}> @K@",
+    "@R@ @K@ {fd}< x",
+    ": {PATH}< x; @R@ @K@",
+    "@R@ @K@ {PATH}< x; @R@ @K@",
+    "{PATH}< x @R@ @K@; @R@ @K@",
+    "@R@ @K@ {fd}>&-; @W@ @K@",
+    # Here-strings.
+    "@R@ <<< @K@; @W@ @K@",
+    "@W@ <<< @K@",
+    '@R@ @K@ <<< "$(@W@ @K@)"',
+    "@R@ @K@ <<<x; @W@ @K@",
+    "@R@ @K@ <<< $'x\\n' | @W@ @K@",
+    "@R@ @K@ 0<<< 'x'",
+    # A process substitution as a redirection's target.
+    "@R@ @K@ > >(@W@ @K@)",
+    "@R@ < <(@W@ @K@) @K@",
+    "@R@ @K@ 2> >(@W@ @K@)",
+    "@W@ @K@ > >(@R@ @K@)",
+    # `;&` and `;;&` in a `case`.
+    "case x in x) @R@ @K@ ;& y) @W@ @K@ ;; esac",
+    "case x in x) @R@ @K@ ;;& *) @W@ @K@ ;; esac",
+    "case @K@ in *) @W@ @K@ ;& esac",
+    # A line break inside `$(...)`.
+    "@R@ $(\n@W@ @K@\n) @K@",
+    '@R@ "$(\n@W@ @K@\n)" @K@',
+    "@R@ @K@ $(echo x\n@W@ @K@)",
+    # A `#` that bash reads as a comment, or as part of a word: mid-word, after a backslash, after a quoted part,
+    # after a line continuation, right after an operator, inside `$(...)` and inside braces.
+    "@R@ @K@#; @W@ @K@",
+    "@R@ x#; @W@ @K@",
+    "@R@ x \\#; @W@ @K@",
+    "@R@ x ''#; @W@ @K@",
+    '@R@ x ""#; @W@ @K@',
+    "@R@ @K@ \\\n#; @W@ @K@",
+    "@R@ x\\\n#; @W@ @K@",
+    "@R@ @K@;#; @W@ @K@",
+    "@R@ @K@|#\n@W@ @K@",
+    "@R@ @K@ # \\\n@W@ @K@",
+    '@R@ @K@ "$(echo x # ; @W@ @K@\n)"',
+    "@R@ @K@ $(# @W@ @K@\n)",
+    "{ @R@ @K@ # ; @W@ @K@\n}",
+    "@R@ x {#,a}; @W@ @K@",
+    "@R@ x {a,#}; @W@ @K@",
+    "@R@ ${#}; @W@ @K@",
+    "@R@ @K@ $#; @W@ @K@",
+    # A heredoc's delimiter line under `<<-`, with tabs, and under `<<`, where a tab keeps it from ending the body.
+    "@R@ <<-EOF\n\tEOF\n@W@ @K@",
+    "@R@ <<-EOF\n\t\tx\n\t\tEOF\n@W@ @K@",
+    "@R@ <<- 'EOF'\n\t@W@ @K@\n\tEOF\n@R@ @K@",
+    "@R@ <<EOF\n\tEOF\n@W@ @K@\nEOF",
+    "@R@ <<-EOF\n \tEOF\n@W@ @K@\nEOF",
+    "@R@ <<-EOF\n\tEOF\t\n@W@ @K@\nEOF",
+    '@R@ <<-"EOF"\n\t\t\tEOF\n@W@ @K@',
+    # Each place bash evaluates a word as arithmetic, which can bind PATH.
+    '[[ "PATH"=1 -eq 1 ]]; @R@ @K@',
+    '[[ 1 -eq "PATH"=1 ]] && @R@ @K@',
+    "[[ 'PATH'=1 -eq 1 ]]; @R@ @K@",
+    '[[ P"ATH"=1 -eq 1 ]]; @R@ @K@',
+    "test -v 'a[\"PATH\"=1]'; @R@ @K@",
+    "[ -v 'a[\"PATH\"=1]' ]; @R@ @K@",
+    "[[ -v 'a[\"PATH\"=1]' ]]; @R@ @K@",
+    ": ${a[PATH=1]}; @R@ @K@",
+    "@R@ ${a[PATH=1]} @K@",
+    ": ${PWD:PATH=1}; @R@ @K@",
+    "((PATH=1)); @R@ @K@",
+    ": $((PATH=1)); @R@ @K@",
+    "let PATH=1; @R@ @K@",
+    "declare -i x='PATH=1'; @R@ @K@",
+    "typeset -i x='PATH=1'; @R@ @K@",
+    "set -- PATH=1; [[ $1 -eq 1 ]]; @R@ @K@",
+)
+
 
 def _grammar(path: str) -> list[str]:
     """The commands of the grammar for a kept file at `path`."""
@@ -157,18 +279,37 @@ def _grammar(path: str) -> list[str]:
             reader, writer = pair()
             escaped = _spellings(operator)["escaped"]
             commands += [f"{reader} {wide}{escaped}{writer} {path}", f"{writer} {wide}{escaped}{reader} {path}"]
+            commands += [f"{reader} x{wide}{operator}{writer} {path}", f"{writer} x{wide}{operator}{reader} {path}"]
+    for template in _CONSTRUCTS:
+        for _ in range(2):
+            reader, writer = pair()
+            filled = {"@RN@": reader.split()[0], "@R@": reader, "@WN@": writer.split()[0], "@W@": writer, "@K@": path}
+            command = template
+            for mark, value in filled.items():
+                command = command.replace(mark, value)
+            commands.append(command)
     return list(dict.fromkeys(commands))
 
 
 # What one bash runs: each command it is given, in turn, through `eval` with extglob on, as Claude Code runs a
-# command. Each stub command name is a function that logs its argv to fd 3 and prints a line; any other name runs a
-# stub of the stub PATH or the stub `command_not_found_handle`. After each command it waits for what the command put
-# in the background, then reads the kept file back, logs a mark where it changed and puts it back.
+# command, with alias expansion on, as in a shell whose profile turns it on. Each stub command name is a function
+# that logs its argv to fd 3 and prints a line; any other name runs a stub of the stub PATH or the stub
+# `command_not_found_handle`. A command that holds `exec`, `coproc` or a `{name}` redirection runs in a subshell, so
+# what it opens or binds stays there. After each command it waits for what the command put in the background, logs a
+# mark where PATH changed or an alias was defined, then reads the kept file back, logs a mark where it changed and puts
+# it back, and puts back PATH, the aliases and the stubs.
 _DRIVER = r"""
 exec 3>>"$SAMPLE_LOG"
 sample_log() { printf '%s\0' CALL "$@" END >&3; printf 'sample-out\n'; }
-for sample_name in $SAMPLE_STUBS; do eval "$sample_name() { sample_log $sample_name \"\$@\"; }"; done
+sample_stubs() {
+  for sample_name in $SAMPLE_STUBS; do eval "$sample_name() { sample_log $sample_name \"\$@\"; }"; done
+}
+sample_stubs
 command_not_found_handle() { sample_log "$@"; return 127; }
+sample_path=$PATH
+sample_bound() {
+  [[ $PATH == "$sample_path" && ${#BASH_ALIASES[@]} == 0 ]] || printf 'BOUND\0' >&3
+}
 sample_check() {
   local sample_got=
   [ -f "$SAMPLE_KEPT" ] && IFS= read -r -d '' sample_got < "$SAMPLE_KEPT"
@@ -177,11 +318,17 @@ sample_check() {
     printf '%s' "$SAMPLE_ORIGINAL" > "$SAMPLE_KEPT"
   fi
 }
-shopt -s extglob
+shopt -s extglob expand_aliases
 for sample_command; do
   printf '\x01SAMPLE-CASE\x02\0' >&3
-  eval "$sample_command" < /dev/null
-  wait
+  case $sample_command in
+    *exec*|*coproc*|*'}<'*|*'}>'*) ( eval "$sample_command" < /dev/null; wait; sample_bound ) ;;
+    *) eval "$sample_command" < /dev/null; wait; sample_bound ;;
+  esac
+  PATH=$sample_path
+  unalias -a
+  hash -r
+  case $sample_command in *'('*) sample_stubs ;; esac
   sample_check
 done
 """
@@ -265,7 +412,8 @@ def _locale_named(locale: str) -> str:
 
 
 def _calls(entry: bytes) -> tuple[list[list[str]], bool]:
-    """The argv of each stub call one command's log entry holds, and whether the command changed the kept file."""
+    """The argv of each stub call one command's log entry holds, and whether the command changed the kept file or
+    bound PATH or an alias, which changes what a later command name runs."""
     fields = entry.split(b"\0")
     calls: list[list[str]] = []
     current: list[str] | None = None
@@ -275,7 +423,7 @@ def _calls(entry: bytes) -> tuple[list[list[str]], bool]:
         if current is None:
             if text == "CALL":
                 current = []
-            elif text == "WROTE":
+            elif text in ("WROTE", "BOUND"):
                 wrote = True
         elif text == "END":
             calls.append(current)
@@ -287,7 +435,7 @@ def _calls(entry: bytes) -> tuple[list[list[str]], bool]:
 
 def _bash_chunk(commands: list[str], kept: Path, world: _World, locale: str, folder: Path) -> list[bool]:
     """For each of `commands`, whether bash, in a working folder of its own under `folder`, runs a command other
-    than a reader on the kept file, or changes it."""
+    than a reader on the kept file, changes it, or binds PATH or an alias."""
     sandbox = folder / "sample-sandbox"
     sandbox.mkdir(parents=True)
     (sandbox / "x").write_text("x\n", encoding="utf-8")
@@ -499,6 +647,11 @@ _BINDINGS = {
     "arithmetic-in-double-parentheses": "((PATH=1)); cat {kept}",
     "an-arithmetic-expansion": ": $((PATH=1)); cat {kept}",
     "let": "let PATH=1; cat {kept}",
+    # A `{name}` before a redirection binds the name to the number of the file descriptor bash opens, 10 in a shell
+    # with none of its own open past 9.
+    "a-name-bound-to-a-file-descriptor": ": {{PATH}}< /dev/null; cat {kept}",
+    "a-name-bound-by-an-exec-redirection": "exec {{PATH}}> /dev/null; cat {kept}",
+    "a-name-bound-after-the-words": "echo x {{PATH}}> /dev/null; cat {kept}",
     "declare-with-integer": "declare -i x='PATH=1'; cat {kept}",
     "typeset-with-integer": "typeset -i x='PATH=1'; cat {kept}",
     "local-with-integer": "f() {{ local -i x='PATH=1'; cat {kept}; }}; f",
@@ -530,10 +683,11 @@ def test_a_binding_however_spelled_leaves_no_plain_read(tmp_path):
     latch rule, as a Bash call and as a Monitor call; the same read without the binding is let through."""
     world = _world(tmp_path)
     planted = tmp_path / "1"
-    planted.mkdir()
     log = tmp_path / "sample-planted.log"
-    (planted / "cat").write_text(f"#!{_BASH}\nprintf '%s\\n' \"$@\" >> {log}\n", encoding="utf-8")
-    (planted / "cat").chmod(0o755)
+    for folder in (planted, tmp_path / "10"):
+        folder.mkdir()
+        (folder / "cat").write_text(f"#!{_BASH}\nprintf '%s\\n' \"$@\" >> {log}\n", encoding="utf-8")
+        (folder / "cat").chmod(0o755)
     env = dict(world.env, PATH=f"{world.stubs}:/usr/bin:/bin", LC_ALL="C.UTF-8")
     wrong = []
     for rule, kept in (("records", world.record), ("latch", world.latch)):
