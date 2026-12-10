@@ -32,9 +32,12 @@ from sound hooks by three readings:
   (`launch_steps.hook_command`: the recorded start path, this copy's hook
   script and the repository's git common dir), started through the shell as
   Claude Code starts a hook command, on a probe call (a Read of the local
-  settings file), exits 0: the guard starts and passes its own check. A probe
-  that does not end within ``_TIMEOUT`` seconds is stopped and read as one
-  that does not pass;
+  settings file), exits 0: the guard starts and passes its own check. The
+  probe runs under a UTF-8 locale (``_PROBE_LOCALE``), whatever the
+  terminal's: a guard that refuses the codec of the terminal's locale is no
+  fault a re-arm mends, since its fix is Claude Code started under a UTF-8
+  locale. A probe that does not end within ``_TIMEOUT`` seconds is stopped
+  and read as one that does not pass;
 - the guard entries of the local settings file are that command, once, byte
   for byte;
 - the Stop hook entries are the Stop hook command it would arm, once, byte
@@ -230,6 +233,9 @@ from lib import launch_steps, pin_common, record_io, ucg_records
 _TIMEOUT = 120
 # The session id the probe call carries.
 _PROBE_SESSION = "ucg-rearm-probe"
+# The locale the probe call runs under: one whose codec is UTF-8, as UCG needs below Python 3.15. Where the system has
+# no such locale, Python starts in the C locale, which runs in UTF-8 mode.
+_PROBE_LOCALE = "C.UTF-8"
 # The way out a launch step's refusal names, and the one this command names in its place.
 _LAUNCH_AGAIN = "then run preflight again"
 _REARM_AGAIN = "then type rearm.py again"
@@ -632,8 +638,8 @@ def _no_witness(here: str, top: str) -> str:
 
 def _probe(command: str, folder: str, settings_file: str) -> subprocess.CompletedProcess:
     """The guard command `command` started through the shell, as Claude Code starts a hook command, from the folder
-    `folder` a re-arm works on, on a Read of its local settings file: exit 0 when the guard starts and passes its own
-    check."""
+    `folder` a re-arm works on, on a Read of its local settings file, under a UTF-8 locale (_PROBE_LOCALE): exit 0
+    when the guard starts and passes its own check."""
     call = {
         "hook_event_name": "PreToolUse",
         "session_id": _PROBE_SESSION,
@@ -643,7 +649,13 @@ def _probe(command: str, folder: str, settings_file: str) -> subprocess.Complete
     }
     try:
         return subprocess.run(
-            ["/bin/sh", "-c", command], cwd=folder, input=json.dumps(call), capture_output=True, text=True, timeout=_TIMEOUT
+            ["/bin/sh", "-c", command],
+            cwd=folder,
+            env=dict(os.environ, LC_ALL=_PROBE_LOCALE),
+            input=json.dumps(call),
+            capture_output=True,
+            text=True,
+            timeout=_TIMEOUT,
         )
     except subprocess.TimeoutExpired:
         # A guard that never ends blocks every call as one that cannot start does: it does not pass. No exit status.

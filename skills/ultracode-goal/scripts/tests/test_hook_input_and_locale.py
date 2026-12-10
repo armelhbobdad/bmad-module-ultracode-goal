@@ -34,7 +34,8 @@ records in UTF-8 does not read as written.
   CJK text and a digit after it, its hooks needing a re-arm, `rearm.py` typed in a GB18030 or a Big5 terminal on
   Python 3.11 and 3.14 refuses in one line naming the codec and its fix, the same command typed under a UTF-8 locale,
   with exit 1, no traceback and nothing written; the command it names, typed as printed in that terminal, re-arms
-  the hooks. On 3.15 it re-arms them under that locale.
+  the hooks. On 3.15 it re-arms them under that locale, on the recorded start path: its probe of the guard runs
+  under a UTF-8 locale, so a guard below 3.15 refusing the terminal's codec does not read as faulty.
 - `test_a_git_dir_ending_in_a_digit_after_a_wide_character_under_bash_and_gb18030`: on a repository whose git dir is a
   separate folder named `第3`, the launch arms both hook commands with that path spelled as a kernel call spells it,
   the quote pair before the digit; under a GB18030 locale bash parses each and starts the hook, which lets a harmless
@@ -414,8 +415,11 @@ def test_rearm_under_a_double_byte_locale(charmap, version, launch_repository_un
 
     done = _in_a_terminal([python, str(rearm)], fixture.repo, terminal)
     if version == "3.15":
-        assert b"filesystem encoding" not in done.stderr, done.stderr
-        assert done.returncode == 0 and _guard_commands(fixture.repo) == [armed], done.stderr.decode("utf-8", "replace")
+        # It reads the records under that locale, and its probe of the guard runs under a UTF-8 one: a guard on the
+        # recorded start path that refuses the terminal's codec is no fault, so it re-arms there.
+        said = done.stderr.decode("utf-8", "replace")
+        assert "filesystem encoding" not in said and "does not start and pass its own check" not in said, said
+        assert done.returncode == 0 and _guard_commands(fixture.repo) == [armed], said
         return
     # The line holds the skill root in the bytes it was started with, UTF-8 here, so the fix decodes as written.
     said = done.stderr.decode("utf-8", "replace")
