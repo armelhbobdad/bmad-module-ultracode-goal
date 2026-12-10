@@ -48,8 +48,16 @@ reading against bash itself.
   otherwise (`\\<&` or `\\>&`, and `$$'`).
 - `test_a_binding_however_spelled_leaves_no_plain_read`: a builtin that
   binds spelled in a quote or with an escape, a command name taken from a
-  parameter, and a numeric `[[ ... ]]` test of a parameter each make bash run
-  another `cat` on the kept file, and the guard refuses each.
+  parameter, a numeric `[[ ... ]]` test of a parameter, and each place bash
+  evaluates a word as arithmetic (a number test's operand and a `-v`
+  operand's subscript, each spelled in quotes or in pieces, a subscript and
+  a substring's offset in a `${...}`, `((...))`, `$((...))`, `let`, and
+  `declare`, `typeset` or `local` with `-i`) each make bash run another
+  `cat` on the kept file, and the guard refuses each.
+- `test_a_word_bash_may_evaluate_as_arithmetic_counts_unless_it_is_plain`:
+  a word a test or a `${...}` may evaluate as arithmetic that is not a plain
+  number or name is refused even where bash assigns nothing with it, and
+  the plain forms are let through.
 - `test_a_path_no_command_names_is_let_through`: a kept path in a comment
   after a read, or in a quoted pattern, is one bash runs no writer on, and
   the guard lets the command through; a writer in a heredoc body handed to a
@@ -478,6 +486,40 @@ _BINDINGS = {
     "a-command-name-from-a-parameter": "set -- export; $1 PATH={bin}:$PATH; cat {kept}",
     "a-command-name-from-all-parameters": 'set -- export; "$@" PATH={bin}:$PATH; cat {kept}',
     "an-assignment-in-a-numeric-test": "set -- PATH=1; [[ $1 -eq 1 ]]; cat {kept}",
+    "a-quoted-name-before-a-number-test": '[[ "PATH"=1 -eq 1 ]]; cat {kept}',
+    "a-quoted-name-after-a-number-test": '[[ 1 -eq "PATH"=1 ]] && cat {kept}',
+    "a-single-quoted-name-in-a-number-test": "[[ 'PATH'=1 -eq 1 ]]; cat {kept}",
+    "a-name-in-pieces-in-a-number-test": '[[ P"ATH"=1 -eq 1 ]]; cat {kept}',
+    "a-quoted-subscript-of-test-v": "test -v 'a[\"PATH\"=1]'; cat {kept}",
+    "a-quoted-subscript-of-a-bracket-v": "[ -v 'a[\"PATH\"=1]' ]; cat {kept}",
+    "a-quoted-subscript-of-a-double-bracket-v": "[[ -v 'a[\"PATH\"=1]' ]]; cat {kept}",
+    "a-subscript-in-an-expansion": ": ${{a[PATH=1]}}; cat {kept}",
+    "a-subscript-in-the-reader-s-own-words": "cat ${{a[PATH=1]}} {kept}",
+    "a-substring-offset": ": ${{PWD:PATH=1}}; cat {kept}",
+    "arithmetic-in-double-parentheses": "((PATH=1)); cat {kept}",
+    "an-arithmetic-expansion": ": $((PATH=1)); cat {kept}",
+    "let": "let PATH=1; cat {kept}",
+    "declare-with-integer": "declare -i x='PATH=1'; cat {kept}",
+    "typeset-with-integer": "typeset -i x='PATH=1'; cat {kept}",
+    "local-with-integer": "f() {{ local -i x='PATH=1'; cat {kept}; }}; f",
+}
+
+# Words bash 5.2 does not evaluate as arithmetic, or evaluates without assigning here, though a test reads them where
+# it could: the guard counts each as a binding all the same, failing closed. And the plain forms of each, which it
+# lets through.
+_ARITHMETIC_FAIL_CLOSED = {
+    "a-number-test-of-test": "test 1 -eq 'PATH=1'; cat {kept}",
+    "a-number-test-of-a-bracket": "[ 'PATH=1' -eq 1 ]; cat {kept}",
+    "a-quoted-subscript-of-a-double-bracket-r": "[[ -R 'a[\"PATH\"=1]' ]]; cat {kept}",
+    "a-subscript-that-is-no-plain-number": "cat ${{a[i+1]}} {kept}",
+    "an-offset-that-is-no-plain-number": "cat ${{x:i+1}} {kept}",
+}
+_ARITHMETIC_PLAIN = {
+    "a-number-test-of-a-numeric-parameter": "[[ $# -eq 0 ]] && cat {kept}",
+    "a-number-test-of-plain-numbers": "test 1 -eq 1 && cat {kept}",
+    "a-number-test-of-a-plain-name": "[[ x -lt 1 ]] && cat {kept}",
+    "a-test-v-of-a-plain-name": "[ -v PATH ] && cat {kept}",
+    "a-plain-subscript-and-offset": "cat ${{a[0]}}${{a[@]}}${{x:1:2}}${{x: -1}} {kept}",
 }
 
 
@@ -507,6 +549,22 @@ def test_a_binding_however_spelled_leaves_no_plain_read(tmp_path):
                     wrong.append(f"{rule} rule, {tool} call: the guard lets {name} through")
         if not all(_guard_reads(_GUARD, [f"cat {kept}"], rule, world)[0]):
             wrong.append(f"{rule} rule: the guard refuses a plain read")
+    assert wrong == []
+
+
+def test_a_word_bash_may_evaluate_as_arithmetic_counts_unless_it_is_plain(tmp_path):
+    """Each command of _ARITHMETIC_FAIL_CLOSED holds a word a test or a `${...}` may evaluate as arithmetic that is
+    not a plain number or name, and the guard refuses each, for the records rule and the latch rule, as a Bash call
+    and as a Monitor call; each of _ARITHMETIC_PLAIN, whose such words are plain, it lets through."""
+    world = _world(tmp_path)
+    wrong = []
+    for rule, kept in (("records", world.record), ("latch", world.latch)):
+        for cases, allowed_expected in ((_ARITHMETIC_FAIL_CLOSED, False), (_ARITHMETIC_PLAIN, True)):
+            commands = [template.format(kept=kept) for template in cases.values()]
+            for name, verdict in zip(cases, _guard_reads(_GUARD, commands, rule, world)):
+                for tool, allowed in zip(("Bash", "Monitor"), verdict):
+                    if allowed != allowed_expected:
+                        wrong.append(f"{rule} rule, {tool} call: {name} is {'let through' if allowed else 'refused'}")
     assert wrong == []
 
 

@@ -852,6 +852,21 @@
       ],
       "outside": "225855fd9bf0d911e220dcd5c3c7594100984a07ace657cc8a31c4c46150418f",
       "words": "the troubleshooting page's section on a filesystem encoding that is not UTF-8 holds two sentences that put the guard beside a refusal of every call: each was read against the evidence commit's bound, says nothing of it, and joins the reviewed list"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_mutant_without_an_arithmetic_span_a_rebinding_reads_as_a_read": "ebfa8ebffbce38cc5e8c20fe4f326a7615a4ff0f4f4fae76fc8a3fd92b7354ba",
+        "test_csr_rebind_shape_before_a_latch_read_denies": "2347e11350c4d75acd7881d791ff05f5f098b6ed7da58cc1b6d52cafc52ac52f",
+        "test_csr_rebind_shape_refuses_the_recall_exemption": "b0f9ca52e31c5048460f475e80c5583918c3b14df7b116b82d4da6f0cd1c47e4"
+      },
+      "outside": "24d0003aaaabb1f3745be0968f774bcc417402df658464dacece6136cc216e9b",
+      "words": "the guard now reads a word bash evaluates as arithmetic with its quotes removed, so the rebinding shapes gain a number test's operand and a `-v` operand's subscript spelled in quotes or in pieces, and a parameter that carries the name into a number test, each refused before a read of the latch and for the recall exemption; and the twins that drop the quote-blind span for a substring's offset or a `-v` operand drop the lexer's reading of the same place too"
     }
   ]
 }

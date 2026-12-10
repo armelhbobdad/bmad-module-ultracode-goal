@@ -7261,6 +7261,16 @@ _REBIND_SHAPES = {
     "bracket-test-names-a-subscript": "[ -v 'a[PATH=1]' ]",
     "double-bracket-test-names-a-subscript": "[[ -v a[PATH=1] ]]",
     "number-test-subscript": "[[ 1 -eq a[b[PATH=1]] ]]",
+    # The same places, the name spelled in quotes or in pieces, which bash
+    # removes before it evaluates the word, and a parameter that carries the
+    # name in: the guard reads each word as bash does, its quotes removed.
+    "number-test-quoted-name": '[[ "PATH"=1 -eq 1 ]]',
+    "number-test-quoted-name-after": '[[ 1 -eq "PATH"=1 ]]',
+    "number-test-name-in-pieces": '[[ P"ATH"=1 -eq 1 ]]',
+    "number-test-of-a-parameter": "set -- PATH=1; [[ $1 -eq 1 ]]",
+    "test-names-a-quoted-subscript": "test -v 'a[\"PATH\"=1]'",
+    "bracket-test-names-a-quoted-subscript": "[ -v 'a[\"PATH\"=1]' ]",
+    "double-bracket-test-names-a-quoted-subscript": "[[ -v 'a[\"PATH\"=1]' ]]",
     # Any mention of the hash array counts, even a read: a command whose name
     # the text does not spell can write an entry.
     "hash-read-only": "echo ${#BASH_CMDS[@]}",
@@ -7418,25 +7428,47 @@ _ASSIGNED_SUBSCRIPT = '        if command.startswith(("=", "+="), close + 1):\n'
 _NAME_TEST_PIECE = (
     "        if _TEST_COMMAND.search(command, start, end) and _NAME_OPERAND.search(command, start, end):\n"
 )
+# The lexer's own reading of the same places, which a word in quotes does not escape: a `${...}` substring's offset
+# that is no plain number or name, and a `-v` or `-R` operand that is none.
+_LEXED_OFFSET = '        return all(_PLAIN_ARITHMETIC.fullmatch(piece) for piece in body[index + 1 :].split(":", 1))\n'
+_LEXED_NAME_TEST = "        elif word in _NAME_TESTS and index + 1 < len(words):\n"
 
 
 @pytest.mark.parametrize(
-    "name,old,new,shape",
+    "name,old,new,shape,lexed",
     [
-        ("no_operator", _OPERATOR_CHECK, "", ": ${{!x:=/tmp/evil}}; cat {latch}"),
-        ("no_substring", _SUBSTRING_SPAN, "            pass\n", "echo ${{PWD:PATH=1}}; cat {latch}"),
-        ("no_assigned_subscript", _ASSIGNED_SUBSCRIPT, "        if False:\n", "a[PATH=1 && 1]=x; cat {latch}"),
-        ("no_name_test", _NAME_TEST_PIECE, "        if False:\n", "test -v 'a[PATH=1]'; cat {latch}"),
+        ("no_operator", _OPERATOR_CHECK, "", ": ${{!x:=/tmp/evil}}; cat {latch}", None),
+        (
+            "no_substring",
+            _SUBSTRING_SPAN,
+            "            pass\n",
+            "echo ${{PWD:PATH=1}}; cat {latch}",
+            (_LEXED_OFFSET, "        return True\n"),
+        ),
+        ("no_assigned_subscript", _ASSIGNED_SUBSCRIPT, "        if False:\n", "a[PATH=1 && 1]=x; cat {latch}", None),
+        (
+            "no_name_test",
+            _NAME_TEST_PIECE,
+            "        if False:\n",
+            "test -v 'a[PATH=1]'; cat {latch}",
+            (_LEXED_NAME_TEST, "        elif False:\n"),
+        ),
     ],
     ids=["assigning-operator", "substring", "assignment-word", "minus-v"],
 )
 def test_mutant_without_an_arithmetic_span_a_rebinding_reads_as_a_read(
-    latch_world: _StoreWorld, tmp_path: Path, name: str, old: str, new: str, shape: str
+    latch_world: _StoreWorld, tmp_path: Path, name: str, old: str, new: str, shape: str, lexed
 ) -> None:
     """Twins of the spans the narrowed reading still finds: drop one and a
     command that assigns PATH (or, through `${!x:=...}`, whatever `x` names)
-    before `cat <latch>` passes as a read; with it, the read is denied."""
+    before `cat <latch>` passes as a read; with it, the read is denied. Where
+    the lexer reads the same place too (a substring's offset, a `-v`
+    operand), the twin drops that reading as well."""
     mutant = _write_mutant(tmp_path, name, old, new)
+    if lexed is not None:
+        source = mutant.read_text(encoding="utf-8")
+        assert source.count(lexed[0]) == 1, f"mutation anchor drifted out of the hook: {name}"
+        mutant.write_text(source.replace(lexed[0], lexed[1]), encoding="utf-8")
     command = shape.format(latch=latch_world.latch.as_posix())
 
     _assert_allowed(*_bash(latch_world, command, hook=mutant))

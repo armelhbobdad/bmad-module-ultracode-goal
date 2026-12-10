@@ -255,12 +255,17 @@ history expansion. It refuses:
     - the whole command binds nothing (_command_rebinds, _lexed_rebinds:
       an assignment that stands alone, `export`, `read`, `alias`, a
       function, `source` or another builtin that binds, however its name
-      is spelled, arithmetic that assigns, a `[[ ... ]]` that compares
-      numbers with an expansion, a mention of `BASH_CMDS` or
-      `BASH_ALIASES`, a command name taken from an expansion), uses no
-      `$_`, and holds nothing the lexer does not model, wherever it
-      stands: a command or process substitution, arithmetic (`$((`,
-      `$[`), a `${...}` whose body holds a quote, a backslash, a `$`, a
+      is spelled, arithmetic that assigns, a mention of `BASH_CMDS` or
+      `BASH_ALIASES`, a command name taken from an expansion, and a word
+      bash evaluates as arithmetic, read as the lexer reads it with its
+      quotes removed, that is not a plain decimal integer or a plain name:
+      an operand of `-eq`, `-ne`, `-lt`, `-le`, `-gt` or `-ge` and a `-v`
+      or `-R` operand of `[[`, `test` or `[`, a subscript or a substring's
+      offset or length in a `${...}`; `((...))`, `$((...))`, `let` and
+      `declare`, `typeset` or `local` count already), uses no `$_`, and
+      holds nothing the lexer does not model, wherever it stands: a
+      command or process substitution, arithmetic (`$((`, `$[`), a
+      `${...}` whose body holds a quote, a backslash, a `$`, a
       backquote, a brace or a paren, a compound command's keyword or a
       group's brace where a command starts (`if`, `case`, `for`,
       `select`, `while`, `until`, `do`, `function`, `coproc`, `{` and
@@ -3436,7 +3441,10 @@ _GLUED_MUTATION = re.compile(rf"(?:(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*|\])(?
 # (`${x=1}`, `${x:=1}`, `${BASH_CMDS[cat]:=/bin/rm}`, `${!x:=1}`); a `=` later in
 # it (`${PWD#*=}`, `${line%=*}`, `${x:-a=b}`, `${x/=/-}`) is only text. Brackets
 # and braces are paired quote-blind in one pass and every span is found from
-# them, so the reading stays linear in the command's length. In order below: a
+# them, so the reading stays linear in the command's length. This scan reads
+# the raw text, so a word spelled with quotes (`[[ "PATH"=1 -eq 1 ]]`,
+# `test -v 'a["PATH"=1]'`) escapes it: the lexer's reading counts those
+# (_lexed_rebinds, _lexed_command_rebinds and _lex_brace). In order below: a
 # `${` with its `!` or `#` and its parameter, a `NAME[` that opens a subscript,
 # `[[` and `]]` where they stand as words, `test` or `[` as a word, a `-v` or
 # `-R` operand, and the text between two of `;`, `&`, `|` and a newline.
@@ -4563,14 +4571,56 @@ class _Pending(NamedTuple):
 def _lex_brace(command: str, index: int, out: list[str]) -> int:
     """Read a `${...}` from `index`, at its `$`, into `out` as written; return where it ends. Only one whose body
     holds no quote, backslash, `$`, backquote, brace or paren is read: bash ends it at its first `}`, and nothing in
-    it cuts the word. Any other is not modelled."""
+    it cuts the word. Any other is not modelled, and neither is one whose subscript, offset or length bash evaluates
+    as arithmetic and is not a plain number or name (_plain_brace_arithmetic)."""
     end = index + 2
     while end < len(command) and command[end] not in "'\"\\$`{}()":
         end += 1
     if command[end : end + 1] != "}":
         raise _LexUnsure("a `${...}` whose body holds a quote, a backslash, a `$`, a backquote, a brace or a paren")
+    if not _plain_brace_arithmetic(command[index + 2 : end]):
+        raise _LexUnsure(
+            "a `${...}` whose subscript, offset or length, which bash evaluates as arithmetic, is not a plain number "
+            "or name"
+        )
     out.append(command[index : end + 1])
     return end + 1
+
+
+# A word bash evaluates as arithmetic that cannot assign: a plain decimal integer, signed or not, or a plain name,
+# blanks allowed around it. Anything else in such a place (`PATH=1`, `a[i++]`, `x+1`) counts as a binding.
+_PLAIN_ARITHMETIC = re.compile(r"[ \t]*(?:[-+]?[0-9]+|[A-Za-z_][A-Za-z0-9_]*)[ \t]*")
+# The parameter a `${...}` body starts with, past a `!` or `#`.
+_BRACE_PARAMETER = re.compile(r"[!#]?(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])")
+
+
+def _plain_brace_arithmetic(body: str) -> bool:
+    """True when what bash evaluates as arithmetic in a `${...}` whose body is `body` is plain (_PLAIN_ARITHMETIC):
+    the subscript right after the parameter (`${a[0]}`, `@` and `*` too), and a substring's offset and length
+    (`${x:1:2}`, but not the `:-`, `:=`, `:+` and `:?` operators)."""
+    match = _BRACE_PARAMETER.match(body)
+    if match is None:
+        return True
+    index = match.end()
+    if body.startswith("[", index):
+        depth, close = 0, None
+        for position in range(index, len(body)):
+            if body[position] == "[":
+                depth += 1
+            elif body[position] == "]":
+                depth -= 1
+                if depth == 0:
+                    close = position
+                    break
+        if close is None:
+            return False
+        subscript = body[index + 1 : close]
+        if subscript not in ("@", "*") and not _PLAIN_ARITHMETIC.fullmatch(subscript):
+            return False
+        index = close + 1
+    if body.startswith(":", index) and body[index + 1 : index + 2] not in ("-", "=", "+", "?"):
+        return all(_PLAIN_ARITHMETIC.fullmatch(piece) for piece in body[index + 1 :].split(":", 1))
+    return True
 
 
 def _lex_double(command: str, index: int, out: list[str]) -> int:
@@ -4884,9 +4934,8 @@ def _lexed_rebinds(reading: str, simple: list[_Lexeme]) -> bool:
     a command runs with: its words as bash reads them, past its redirections, rebind (_segment_rebinds), so a
     builtin's name spelled with quotes, `$'...'` or a backslash counts as that builtin; or its command name, past
     any `!`, assignment, and `command` or `time` with their options, comes from an expansion (a `$` in the word as
-    written), which can run any builtin (`set -- export; $1 PATH=...`); or it is a `[[ ... ]]` that compares numbers
-    with an expansion as an operand (but `$#`, `$?`, `$$` and `$!`), whose value bash evaluates as arithmetic, which
-    can assign."""
+    written), which can run any builtin (`set -- export; $1 PATH=...`); or it is a test (`[[`, `test` or `[`) with a
+    word bash evaluates as arithmetic, or may, that is not plain (_test_arithmetic)."""
     words: list[str] = []
     written: list[str] = []
     index = 0
@@ -4900,13 +4949,6 @@ def _lexed_rebinds(reading: str, simple: list[_Lexeme]) -> bool:
         index += 1
     if _segment_rebinds(words):
         return True
-    # `[[ $1 -eq 1 ]]` evaluates what `$1` holds as arithmetic, which can assign (`set -- PATH=1` before it).
-    if words[:1] == ["[["]:
-        for index, word in enumerate(words):
-            if word in _ARITHMETIC_TESTS:
-                operands = written[index - 1 : index] + written[index + 1 : index + 2]
-                if any("$" in operand and operand.strip('"') not in _NUMERIC_PARAMETERS for operand in operands):
-                    return True
     head = 0
     while head < len(words):
         if written[head] == "!" or _ASSIGNMENT.match(written[head]):
@@ -4917,7 +4959,53 @@ def _lexed_rebinds(reading: str, simple: list[_Lexeme]) -> bool:
                 head += 1
         else:
             break
+    if head < len(words) and words[head] in _TEST_HEADS and _test_arithmetic(words, written, head):
+        return True
     return head < len(words) and "$" in written[head]
+
+
+# The tests whose operands bash may evaluate as arithmetic: `[[` compares numbers so (`[[ 1 -eq PATH=1 ]]`), and all
+# three evaluate the subscript of a `-v` or `-R` operand (`test -v 'a[PATH=1]'`). `test` and `[` read a number
+# operand as a plain number in bash 5.2, but count the same: fail closed.
+_TEST_HEADS = frozenset({"[[", "test", "["})
+_NAME_TESTS = frozenset({"-v", "-R"})
+
+
+def _plain_operand(word: str, written: str) -> bool:
+    """True when a test operand bash evaluates as arithmetic, read as bash reads it (`word`), cannot assign: a plain
+    number or name (_PLAIN_ARITHMETIC), or one of the special parameters whose value is always a number, as written
+    (`$#`, `"$?"`)."""
+    return _PLAIN_ARITHMETIC.fullmatch(word) is not None or written.strip('"') in _NUMERIC_PARAMETERS
+
+
+def _test_arithmetic(words: list[str], written: list[str], head: int) -> bool:
+    """True when a test whose name stands at `head` holds a word bash evaluates as arithmetic, or may, that is not
+    plain (_plain_operand), each word read as bash reads it, its quotes removed: an operand on either side of `-eq`,
+    `-ne`, `-lt`, `-le`, `-gt` or `-ge`, and the operand of `-v` or `-R` (a name, its subscript evaluated)."""
+    for index in range(head + 1, len(words)):
+        word = words[index]
+        if word in _ARITHMETIC_TESTS:
+            for operand in (index - 1, index + 1):
+                if head < operand < len(words) and not _plain_operand(words[operand], written[operand]):
+                    return True
+        elif word in _NAME_TESTS and index + 1 < len(words):
+            operand = words[index + 1]
+            if operand not in ("]", "]]") and not _plain_operand(operand, written[index + 1]):
+                return True
+    return False
+
+
+@functools.lru_cache(maxsize=64)
+def _lexed_command_rebinds(reading: str) -> bool:
+    """True when a simple command of `reading`, as bash reads it, binds (_lexed_rebinds). Where _bash_lex does not
+    read it, true when it holds, quote-blind, a test (`[[`, `test` or `[`) and a `-eq`, `-ne`, `-lt`, `-le`, `-gt`,
+    `-ge`, `-v` or `-R`: such a word may be arithmetic in quotes, which the quote-blind scan (_arithmetic_rebinds)
+    does not read, so it counts as a binding, failing closed."""
+    lexemes = _bash_lex(reading)
+    if lexemes is None:
+        tests = _TEST_BOUND.search(reading) or _TEST_COMMAND.search(reading)
+        return bool(tests and (_ARITH_COMPARISON.search(reading) or _NAME_OPERAND.search(reading)))
+    return any(_lexed_rebinds(reading, simple) for pipeline in _simple_commands(lexemes) for simple in pipeline)
 
 
 # How a deny names what of _READ_REFUSED a command holds.
@@ -4978,8 +5066,8 @@ def _no_plain_read(command: str, reading: str, first: int, last: int, names) -> 
         return (
             "the command holds a binding, which can change what a command name runs or the environment it runs "
             "with: a builtin that binds, such as `export` or `read`, however it is spelled, a command name taken "
-            "from an expansion, or a `[[ ... ]]` that compares numbers with an expansion, which bash evaluates as "
-            "arithmetic"
+            "from an expansion, or a word bash evaluates as arithmetic that is not a plain number or name (an "
+            "operand of a `[[`, `test` or `[` that compares numbers, or of its `-v` or `-R`), its quotes removed"
         )
     return None
 
@@ -5725,6 +5813,7 @@ def _store_segment(
                 if (
                     exempt
                     and not _command_rebinds(command)
+                    and not _lexed_command_rebinds(reading)
                     and _exempt_segment(segment, cwd, command)
                 ):
                     continue
@@ -5830,8 +5919,9 @@ def _plain_read_text() -> str:
         "command or process substitution or `=~`, in a pipeline of such reads only (a `|` inside quotes cuts "
         "nothing), whatever another pipeline of the command holds; the whole command must bind nothing (no "
         "assignment that stands alone, no `export`, `read` or other builtin that binds, however its name is spelled, "
-        "no command name taken from an expansion), use no `$_`, and hold nothing the guard does not read as bash "
-        "does: no command or process substitution, no arithmetic, no `${...}` beyond a plain one, no compound "
+        "no command name taken from an expansion, no word bash evaluates as arithmetic that is not a plain number or "
+        "name, its quotes removed), use no `$_`, and hold nothing the guard does not read as bash does: no command or "
+        "process substitution, no arithmetic, no `${...}` beyond a plain one, no compound "
         "command's keyword or group's brace where a command starts, no unquoted `(` or `)`, no heredoc whose body "
         "expands"
     )
