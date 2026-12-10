@@ -22,7 +22,8 @@ a path as the latch rule reads the latch, and a name on its own counts (the repo
   under `<git common dir>/ucg/` are refused, each by its absolute path, by a path under the home folder spelled with
   `~`, by a relative path after a `cd` from a folder outside them, and through a link that leads into the folder.
 - `test_reading_of_a_path`: the other ways a call names the records (a brace expansion, a glob of the segment
-  folders, a session's own commands that leave the fail-closed state behind them, the file tools) are refused, and
+  folders, a session's own commands that leave the fail-closed state behind them, commands bash reads otherwise
+  than a reading that is not bash's, by Bash and by Monitor, the file tools) are refused, and
   what reads them or leaves them alone (a Read, Grep and Glob call, a plain read of a record by Bash, a kernel call in
   the kernel start form that names a path there, the build's own searches, regular expressions and globs, commands
   that name none) is let through.
@@ -296,6 +297,21 @@ def _reading_cases(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str
             {"command": f"python3 - <<'EOF'\nimport os\nos.remove({str(record)!r})\nEOF"},
             None,
         ),
+        # Commands bash reads otherwise than a reading that is not bash's: an escaped `<` before a `&`, which ends the
+        # command there; a quote after `$$`, which is a plain one; an escaped `;` after a writer, which cuts nothing;
+        # a builtin spelled in an ANSI-C quote; a command name taken from a parameter. Each as a Bash and a Monitor
+        # call.
+        **{
+            f"{name}-{tool.lower()}": ("deny", tool, {"command": command}, None)
+            for name, command in (
+                ("an-escaped-redirection-before-an-ampersand", f"cat x \\<& rm -f {_q(record)}"),
+                ("a-quote-after-the-shell-pid", f"cat $$'\\' ; rm -f {_q(record)} ; echo '\\'"),
+                ("a-writer-before-an-escaped-separator", f"rm x\\;cat {_q(record)}"),
+                ("a-builtin-in-an-ansi-c-quote", f"$'export' PATH={_q(tmp_path)}:$PATH; cat {_q(record)}"),
+                ("a-command-name-from-a-parameter", f"set -- export; $1 PATH={_q(tmp_path)}:$PATH; cat {_q(record)}"),
+            )
+            for tool in ("Bash", "Monitor")
+        },
         "a-globstar-into-git-with-dotglob": ("deny", "Bash", {"command": "shopt -s globstar dotglob; rm -f **/ucg/pin.json"}, None),
         "a-globstar-into-git-with-globignore": ("deny", "Bash", {"command": "GLOBIGNORE=.; shopt -s globstar; rm -f **/ucg/pin.json"}, None),
         "the-edit-tool": ("deny", "Edit", {"file_path": str(record), "old_string": "a", "new_string": "b"}, None),
@@ -400,11 +416,12 @@ _BELOW_BASE = "state-root/repos/*/segments"
 # to read a command without that point.
 _WITHOUT = {
     "a-compound-command": (
+        ("            if raw in _LEX_KEYWORDS:\n", "            if False:\n"),
+        ('_LEX_UNSURE = frozenset({";;&", ";;", ";&", "(", ")", "<(", ">("})', '_LEX_UNSURE = frozenset({"<(", ">("})'),
         (
-            '_COMPOUND_KEYWORDS = frozenset({"case", "select", "for", "while", "until", "if", "function"})',
-            "_COMPOUND_KEYWORDS = frozenset()",
+            '        if not rest and (written == "!" or _ASSIGNMENT.match(written)):\n',
+            '        if not rest and (written == "!" or written in _LEX_KEYWORDS or _ASSIGNMENT.match(written)):\n',
         ),
-        ('    if any(char in word for word in after for char in "()"):\n        return False\n', ""),
     ),
     "a-globstar": (("    if stars:\n        return _reaches_through_stars(pattern, names, stars == 2)\n", ""),),
     "a-bracket-expression": (
@@ -412,8 +429,9 @@ _WITHOUT = {
     ),
     "a-line-continuation": (
         (
-            "_without_heredoc_data(reading) for reading in (command, _joined_lines(command))",
-            "_without_heredoc_data(reading) for reading in (command,)",
+            "    for reading in dict.fromkeys((command, _joined_lines(command))):\n"
+            "        cuts = list(_heredoc_data_cuts(reading))\n",
+            "    for reading in (command,):\n        cuts = list(_heredoc_data_cuts(reading))\n",
         ),
     ),
     "a-brace-sequence": (
@@ -423,7 +441,13 @@ _WITHOUT = {
         ),
         ("        width = max(_sequence_width(first), _sequence_width(last))\n", "        width = 0\n"),
     ),
-    "a-locale-quote": (("    if '$\"' in text:\n", "    if False:\n"),),
+    "a-locale-quote": (
+        ("        if '$\"' in text:\n            out.extend(", "        if False:\n            out.extend("),
+        (
+            '    out += [read(("ansi-c",)), read(("locale",)), read(("ansi-c", "locale"))]\n',
+            '    out += [read(("ansi-c",))]\n',
+        ),
+    ),
     "a-nul-in-an-ansi-c-quote": (('.split("\\0", 1)[0]', ""),),
 }
 

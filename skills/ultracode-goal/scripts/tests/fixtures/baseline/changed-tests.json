@@ -804,6 +804,20 @@
       },
       "outside": "df1c02a4c452883d209ad89339a061ff7a615ee405c85b3bf66d7fe1f168c884",
       "words": "the latch rule reads a command as bash reads it: a `|` inside quotes cuts no pipeline, so a grep whose pattern holds one is now a read, and a test inside an `if` is no plain read, so both cases leave the read lists for a test function of their own, which also covers a `case`, `for` and `select` that hand the latch on, a subshell, a read piped into `tee`, the latch and the store split by a line continuation, and a heredoc body an interpreter runs; the latch deny's sentence on a pipe now says a `|` inside quotes cuts nothing"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_mutant_without_the_pipe_check_lets_a_read_hand_the_path_on": "698c52fb7aa3e0697a0397d52e32853f5dad680c02ccc921bc311bb701e0f498",
+        "test_csr_rebind_control_keeps_the_latch_read": "510fbd4673a0ee150e34d781e1b9c44772aa1f86c7b721f1d4afb2caf5174693",
+        "test_csr_hash_array_mention_is_kept_fail_closed": "8f2ea409b2b61f9d37c0be4c2eba3de2484a0a44e1a17daa6690ffed07e5b889"
+      },
+      "outside": "a4a0523c0f94a1db403b6b37243d0cf1beb15e6beee422762964b5187ff7ac64",
+      "words": "a read of the latch is now decided on the guard's one lexer: the pipe-check mutant drops the loop over the read's pipeline, a command substitution beside a read leaves no plain read and the deny names it, and the hash-array twin runs `read` through a command name taken from `$1`, its mutant dropping the check on such a name too"
     }
   ]
 }

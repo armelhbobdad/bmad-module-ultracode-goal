@@ -6684,7 +6684,11 @@ def test_csr_latch_path_deny_reason_states_the_rule(guard_module, latch_world: _
         assert recipe not in reason, f"the deny names {recipe!r}"
 
 
-_PIPE_CHECK = "    if not _PIPE.search(command):\n        return True\n"
+_PIPE_CHECK = (
+    "                for other in pipeline:\n"
+    "                    if not _read_words(reading, other):\n"
+    '                        return f"it is in a pipeline with {_why_no_read(reading, other)}"\n'
+)
 _BARE_READER = "    return not rest or rest[0] in _LATCH_READERS"
 _READ_REFUSED_LINE = '_READ_REFUSED = (">", "`", "$(", "<(", "=~")'
 _NAME_PASSED = "                name=state_path.name,\n"
@@ -6695,7 +6699,7 @@ def test_mutant_without_the_pipe_check_lets_a_read_hand_the_path_on(
 ) -> None:
     """Twin: drop the pipe check and `ls <latch> | xargs rm` reads as a read;
     the controls still hold, so it is the pipe check the deny rests on."""
-    mutant = _write_mutant(tmp_path, "no_pipe_check", _PIPE_CHECK, "    return True\n")
+    mutant = _write_mutant(tmp_path, "no_pipe_check", _PIPE_CHECK, "")
     latch = latch_world.latch.as_posix()
 
     _assert_allowed(*_bash(latch_world, f"ls {latch} | xargs rm", hook=mutant))
@@ -7326,8 +7330,15 @@ def test_csr_rebind_shape_refuses_the_recall_exemption(store_world: _StoreWorld,
 @pytest.mark.parametrize("name", _REBIND_CONTROL_IDS)
 def test_csr_rebind_control_keeps_the_latch_read(latch_world: _StoreWorld, name: str) -> None:
     """Controls: a comparison, a long option and an argument assignment do not
-    rebind, so a read of the latch beside them stays a read and passes."""
+    rebind, so a read of the latch beside them stays a read and passes. A
+    command substitution rebinds nothing either, but the guard does not read
+    what bash runs inside one, so a command that holds one allows no plain
+    read, and says so."""
     command = f"{_REBIND_CONTROLS[name]}; cat {latch_world.latch.as_posix()}"
+    if "$(" in command:
+        reason = _assert_latch_denied(*_bash(latch_world, command), latch_world.latch)
+        assert "a command substitution" in reason
+        return
     _assert_allowed(*_bash(latch_world, command))
 
 
@@ -7374,12 +7385,13 @@ def test_csr_read_beside_text_that_assigns_nothing_passes(latch_world: _StoreWor
 def test_csr_hash_array_mention_is_kept_fail_closed(latch_world: _StoreWorld, tmp_path: Path) -> None:
     """Decision: any mention of `BASH_CMDS` or `BASH_ALIASES` keeps counting,
     a read-only one too. A command whose name the text does not spell can
-    write an entry (bash runs `read` here and maps `cat` to `rm`), and the
-    array's name is all the text shows of it. Twin: count only the assignment
-    forms, and that write passes as a read of the latch, while the read-only
-    mention the decision costs passes too."""
+    write an entry (bash runs `read` here, its name taken from `$1`, and maps
+    `cat` to `rm`), and the array's name is all the text shows of it. Twin:
+    count only the assignment forms, and drop the check on a command name taken
+    from an expansion, and that write passes as a read of the latch, while the
+    read-only mention the decision costs passes too."""
     latch = latch_world.latch.as_posix()
-    computed = f"\"$(printf %s r e a d)\" 'BASH_CMDS[cat]' <<< /bin/rm; cat {latch}"
+    computed = f"set -- read; $1 'BASH_CMDS[cat]' <<< /bin/rm; cat {latch}"
     read_only = f"grep BASH_CMDS {latch}"
     _assert_latch_denied(*_bash(latch_world, computed), latch_world.latch)
     _assert_latch_denied(*_bash(latch_world, read_only), latch_world.latch)
@@ -7390,6 +7402,10 @@ def test_csr_hash_array_mention_is_kept_fail_closed(latch_world: _StoreWorld, tm
         r"(?<![A-Za-z0-9_])BASH_(?:CMDS|ALIASES)(?![A-Za-z0-9_])",
         r"(?<![A-Za-z0-9_])BASH_(?:CMDS|ALIASES)(?:\[[^]]*\])?[+:]?=",
     )
+    computed_head = '    return head < len(words) and "$" in written[head]\n'
+    source = mutant.read_text(encoding="utf-8")
+    assert computed_head in source, "mutation anchor drifted out of the hook: computed_head"
+    mutant.write_text(source.replace(computed_head, "    return False\n"), encoding="utf-8")
     _assert_allowed(*_bash(latch_world, computed, hook=mutant))
     _assert_allowed(*_bash(latch_world, read_only, hook=mutant))
     assigned = f"BASH_CMDS[cat]=/bin/rm; cat {latch}"
