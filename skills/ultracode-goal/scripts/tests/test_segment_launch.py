@@ -180,6 +180,15 @@ records it writes beside the pin.
   so does `--rollup`; started in another form it is refused naming the
   kernel form on the interpreter it ran on; another kernel script started
   so is refused.
+- With the recorded start path gone, after a completed launch and after a
+  first launch stopped before its pin, `drive_epic.py`, `gate_eval.py` and
+  `status_render.py`, started in the kernel start form on another
+  interpreter, are refused in one line that says the start path is gone and
+  names the next step, never a command on it: `rearm.py` under
+  `uv run --no-config` where no launch is due, and where one is due,
+  preflight in the kernel start form on the interpreter the script ran on,
+  which, run as named with preflight's arguments, launches and records a
+  new start path.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`, started in the kernel start form once a launch has pinned the
@@ -2949,3 +2958,65 @@ def test_a_gone_start_path_with_no_launch_due_names_rearm(mode, repository, tmp_
     lines = done.stderr.strip().splitlines()
     assert len(lines) == 1 and str(chosen) in lines[0] and "/scripts/rearm.py" in lines[0], done.stderr
     assert (_held(fixture), _segments(fixture)) == (pins, folders)
+
+
+# Kernel scripts other than preflight, each with arguments that would run it, and the status it refuses with.
+_GONE_SCRIPTS = {"drive_epic.py": (("--help",), 1), "gate_eval.py": (("--rollup",), 1), "status_render.py": (("--help",), 0)}
+
+
+@pytest.mark.parametrize("due", ["no-launch-due", "a-launch-due"])
+@pytest.mark.parametrize("name", list(_GONE_SCRIPTS))
+def test_a_gone_start_path_ends_another_kernel_script_naming_the_next_step(name, due, repository, tmp_path):
+    fixture = repository
+    _lib()
+    from lib import start_check
+
+    chosen = tmp_path / "sample-first-python" / fixture.minor
+    chosen.parent.mkdir()
+    os.symlink(fixture.interpreter, chosen)
+    env = dict(fixture.env, PATH=os.pathsep.join([str(fixture.bin), str(chosen.parent), str(fixture.python)]))
+    if due == "a-launch-due":
+        # A first launch stopped before pin copy 2: its segment holds no completed launch, so one is due.
+        seeded = _seeded_copy(tmp_path, "preflight_check.py", _FAILURE + _FAILS["pin-copy-2"], wraps=(), before=_MAIN_GUARD)
+        assert fixture.run(script=seeded, env=env).returncode == 1
+    else:
+        _launched(fixture, env=env)
+    assert start_check.recorded_start_path(_common_dir(fixture)) == str(chosen)
+    os.unlink(chosen)
+    other = str(fixture.python / fixture.minor)
+    args, status = _GONE_SCRIPTS[name]
+    pins, folders = _held(fixture), _segments(fixture)
+
+    done = subprocess.run(
+        [other, "-I", "-S", "-B", str(_SCRIPTS / name), *args], cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180
+    )
+
+    lines = done.stderr.strip().splitlines()
+    assert done.returncode == status and done.stdout == "" and len(lines) == 1, (done.returncode, done.stdout, done.stderr)
+    said = lines[0]
+    assert said.startswith(f"UltraCode-Goal: {name} refuses to start: the recorded start path {chosen}, "), said
+    assert "is gone, so no kernel script starts in the kernel start form until a new one is recorded." in said, said
+    # The gone start path is named once, as gone, and the one command named starts on no such path.
+    named = re.findall(r"`([^`]*)`", said)
+    assert said.count(str(chosen)) == 1 and len(named) == 1, said
+    assert (_held(fixture), _segments(fixture)) == (pins, folders)
+    if due == "no-launch-due":
+        assert named[0] == f"uv run --no-config {start_check.quoted(str(_SCRIPTS.parent))}/scripts/rearm.py", said
+        assert "rearm.py, typed in a terminal outside the session" in said, said
+        assert os.path.isfile(shlex.split(named[0])[-1])
+        return
+    assert named[0] == start_check.accepted_command(os.path.realpath(other), str(_SCRIPTS / "preflight_check.py")), said
+    assert "preflight's segment launch, which is due and records a new start path" in said, said
+    # Run as named, followed by preflight's arguments, from the project root: the launch completes on that interpreter.
+    arguments = shlex.join(["--project-root", str(fixture.repo), *_PREFLIGHT_ARGUMENTS])
+    ran = subprocess.run(
+        [shutil.which("bash") or "/bin/bash", "-c", f"{named[0]} {arguments}"],
+        cwd=fixture.repo,
+        env=fixture.env,
+        capture_output=True,
+        text=True,
+        timeout=180,
+    )
+    report = _report(ran)
+    assert report["launch"].get("reason") == "first-launch", report["launch"]
+    assert start_check.recorded_start_path(_common_dir(fixture)) == report["start_path"] != str(chosen)

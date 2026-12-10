@@ -45,7 +45,12 @@ for an authority script and 0 for a reporter::
   launch, where one is due, records a new start path, while preflight
   refuses where none is due (``gone_start_path``); started in another form
   it is refused with the kernel form on the interpreter it ran on as the
-  accepted command. No other kernel script gets this exception.
+  accepted command. Any other kernel script is refused there in one line that
+  says the start path is gone and names the step that records a new one,
+  never a command on it: preflight's segment launch, in the kernel form on the
+  interpreter the script runs on, where one is due; else ``rearm.py``
+  (``REARM``), typed by the operator in a terminal outside the session as
+  ``uv run --no-config <skill-root>/scripts/rearm.py``.
   ``rearm.py`` never calls it.
 - ``encoding_problem()``: where ``sys.getfilesystemencoding()`` is not
   UTF-8, the cause and the fix in one clause: the codec, and starting Claude
@@ -129,6 +134,9 @@ KERNEL_FLAGS = ("-I", "-S", "-B")
 # The kernel script whose segment launch records a start path: the one the self-check lets start on the interpreter it
 # runs on where the recorded start path is gone.
 PREFLIGHT = "preflight_check.py"
+# The recovery command, which the operator types under `uv run --no-config` and which records a new start path where
+# no segment launch is due.
+REARM = "rearm.py"
 
 
 def _name(script: str) -> str:
@@ -235,6 +243,42 @@ def printed_command(script: str, name: str) -> str:
     return accepted_command(start, path)
 
 
+def _launch_due() -> bool:
+    """Whether a segment launch is due on the working folder's repository (launch_steps.launch_due); true where the
+    records cannot be read, so the launch reads them and names what it cannot."""
+    from lib import launch_steps, record_io, ucg_records
+
+    try:
+        return launch_steps.launch_due(ucg_records.find_common_dir())
+    except (ucg_records.GitLayoutError, ucg_records.StateRootError, record_io.RecordError, OSError):
+        return True
+
+
+def _gone(gone: str, script: str) -> str:
+    """The refusal of a kernel script other than preflight where no file stands at the recorded start path `gone`: that
+    it is gone, and the step that records a new one, never a command on it. Preflight's segment launch where one is
+    due, started in the kernel form on the interpreter this script runs on, which preflight lets start there; else
+    rearm.py, typed by the operator in a terminal outside the session, from the skill copy of `script`."""
+    import os
+
+    scripts = os.path.dirname(os.path.abspath(script))
+    said = (
+        f"the recorded start path {gone}, the interpreter this repository's kernel scripts start on, is gone, so no "
+        "kernel script starts in the kernel start form until a new one is recorded. The next step: "
+    )
+    if _launch_due():
+        preflight = accepted_command(os.path.realpath(sys.executable), os.path.join(scripts, PREFLIGHT))
+        return (
+            f"{said}preflight's segment launch, which is due and records a new start path: `{preflight}`, followed by "
+            "its arguments."
+        )
+    rearm = f"uv run --no-config {quoted(os.path.dirname(scripts))}/scripts/{REARM}"
+    return (
+        f"{said}rearm.py, typed in a terminal outside the session, `{rearm}`, which arms UCG's hooks again on an "
+        "interpreter it finds and records its start path."
+    )
+
+
 def self_check(status: int, script: str) -> None:
     """On a pinned repository, refuse a start other than the kernel start form: print the failed comparisons and the
     accepted command on stderr, and exit with ``status``. Anywhere else, return and change nothing. Before that, on
@@ -251,6 +295,10 @@ def self_check(status: int, script: str) -> None:
     failed = comparisons(start)
     if not failed:
         return
+    if _name(script) != PREFLIGHT and not os.path.exists(start):
+        # No command on a start path that is gone can start: the refusal names the step that records a new one.
+        print(f"UltraCode-Goal: {_name(script)} refuses to start: {_gone(start, script)}", file=sys.stderr)
+        sys.exit(status)
     accepted = accepted_command(start, script)
     if _name(script) == PREFLIGHT and not os.path.exists(start):
         # Nothing can start on a start path that is gone: preflight starts in the kernel form on the interpreter it
