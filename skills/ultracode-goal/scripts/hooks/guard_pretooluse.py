@@ -4357,8 +4357,10 @@ def _command_words(words: list[str]) -> list[int]:
 def _hands_text_to_a_shell(command: str) -> bool:
     """Whether the command may hand text it holds to a shell that runs it as code: a command word of it
     (_command_words), as bash reads it, names a shell runner (_SHELL_RUNNERS) by its name or a path to it, or is `.`.
-    A command whose quoting does not parse counts, failing closed."""
-    segments = _quoted_segments(command)
+    Where its quoting does not parse, it is read without its comments and heredoc bodies (_lexable), whose text no
+    shell reads as the command's own words, and a command whose quoting does not parse even so counts, failing
+    closed."""
+    segments = _quoted_segments(command) or _quoted_segments(_lexable(command))
     if not segments and command.strip():
         return True
     for words in segments:
@@ -6390,10 +6392,11 @@ def _shell_payloads(text: str) -> list[str]:
     after a shell's `-c` (or a cluster that holds `c`), or its here-string; `eval`'s words, joined; each later word of
     a command that hands its arguments to a shell (`watch`, `su`, `ssh` and the others); and, where a shell given no
     such text reads its standard input (`... | bash`), each word of each segment of the command, read as code in case
-    it is one. A command word counts only where _command_words finds one. Where the quoting does not parse, each word
-    of the text quote-blind counts."""
+    it is one. A command word counts only where _command_words finds one. Where the quoting does not parse, the text is
+    read without its comments and heredoc bodies (_lexable), and where it does not parse even so, each word of the text
+    quote-blind counts."""
     payloads = _substitution_texts(text)
-    segments = _quoted_segments(text)
+    segments = _quoted_segments(text) or _quoted_segments(_lexable(text))
     if not segments and text.strip():
         return payloads + [word for piece in _blind_pieces(text) for word in piece[1]]
     reads_stdin = False

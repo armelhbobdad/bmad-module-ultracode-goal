@@ -794,6 +794,8 @@ _READINGS = {
     "a-glob-in-a-command-watch-runs": ("watch 'python3 gate_e*.py'", "gate_eval.py"),
     "a-search-for-a-word-named-source": ("rg -n -g '**/*.py' source", ""),
     "a-search-for-a-word-named-bash": ("rg -n source --glob '**/*.py' bash", ""),
+    # A Python body whose quoting a shell would not parse is still no shell's: its product names no script.
+    "a-product-in-a-python-body-a-shell-cannot-read": ("python3 - <<'EOF'\nprint(2 * 3)  # it's the product\nEOF", ""),
     # A `(` in a quoted pattern inside a substitution ends nothing: the substitution's body is the grep alone.
     "a-paren-in-a-quoted-pattern-inside-a-substitution": (
         'sed -n "$(grep -n \'^def sample(\' sample.py | cut -d: -f1),+40p" sample.py; grep -rn "x" --include=*.py .',
