@@ -4324,29 +4324,48 @@ def _bash_names(
     return False
 
 
-# The commands that run text they are handed as shell code: a shell by its name, wherever it stands (`bash -c`, `sh
-# <<<`, `... | sh`, `xargs sh -c`), and `eval`, `source`, `watch` and the others that hand their arguments to a shell;
-# and `.` as a command.
+# A shell by its name, and the commands that run text they are handed as shell code: `eval`, `source`, and those that
+# hand their arguments to a shell (`watch`, `su -c`, `ssh`, `tmux` and the others).
+_SHELL_NAME = re.compile(r"(?:ba|da|z|k|mk|a|ya|c|tc|rba)?sh[0-9.]*|fish|busybox")
 _SHELL_RUNNERS = re.compile(
-    r"(?:ba|da|z|k|mk|a|ya|c|tc|rba)?sh[0-9.]*|fish|busybox|eval|source|su|runuser|script|flock|watch|parallel|tmux"
-    r"|screen|ssh"
+    rf"{_SHELL_NAME.pattern}|eval|source|su|runuser|script|flock|watch|parallel|tmux|screen|ssh"
 )
+# The commands that run another command a later word of theirs names, where a shell's name counts as a command word.
+_COMMAND_HANDERS = _EXEC_WRAPPERS | {"xargs", "find", "parallel", "flock", "watch"}
+
+
+def _command_words(words: list[str]) -> list[int]:
+    """Where in a segment's words, as bash reads them, a command runs that a shell's name could stand for: the
+    segment's command word past its leading assignments, keywords and redirections, and, after a command that runs
+    another a later word names (_COMMAND_HANDERS: `sudo`, `env`, `xargs`, `find -exec` and the others), each later
+    word that is a shell's name (_SHELL_NAME) or `eval`. A word that only stands among another command's arguments,
+    `rg -g '**/*.py' source` say, is none."""
+    head = len(words) - len(_strip_leading_noise(words))
+    if head >= len(words):
+        return []
+    found = [head]
+    if words[head].rpartition("/")[2] in _COMMAND_HANDERS:
+        found += [
+            index
+            for index in range(head + 1, len(words))
+            if _SHELL_NAME.fullmatch(words[index].rpartition("/")[2]) or words[index] == "eval"
+        ]
+    return found
 
 
 @functools.lru_cache(maxsize=64)
 def _hands_text_to_a_shell(command: str) -> bool:
-    """Whether the command may hand text it holds to a shell that runs it as code: one of its words, as bash reads
-    it, names a shell runner (_SHELL_RUNNERS) by its name or a path to it, or `.` leads a command. A command whose
-    quoting does not parse counts, failing closed."""
+    """Whether the command may hand text it holds to a shell that runs it as code: a command word of it
+    (_command_words), as bash reads it, names a shell runner (_SHELL_RUNNERS) by its name or a path to it, or is `.`.
+    A command whose quoting does not parse counts, failing closed."""
     segments = _quoted_segments(command)
     if not segments and command.strip():
         return True
     for words in segments:
-        rest = _strip_leading_noise(words)
-        if rest[:1] == ["."]:
-            return True
-        if any(_SHELL_RUNNERS.fullmatch(word.rpartition("/")[2]) for word in words):
-            return True
+        for index in _command_words(words):
+            name = words[index].rpartition("/")[2]
+            if name == "." or _SHELL_RUNNERS.fullmatch(name):
+                return True
     return False
 
 
@@ -6317,12 +6336,38 @@ def _blind_pieces(text: str) -> list[tuple[bool, list[str]]]:
 
 
 def _shell_payloads(text: str) -> list[str]:
-    """The text a shell runs in `text`, as bash hands it over: each command or process substitution's body, and,
-    where the command may hand text to a shell (_hands_text_to_a_shell), each word of each of its segments, read as
-    code in case it is one."""
+    """The text a shell runs in `text`, as bash hands it over: each command or process substitution's body; the word
+    after a shell's `-c` (or a cluster that holds `c`), or its here-string; `eval`'s words, joined; each later word of
+    a command that hands its arguments to a shell (`watch`, `su`, `ssh` and the others); and, where a shell given no
+    such text reads its standard input (`... | bash`), each word of each segment of the command, read as code in case
+    it is one. A command word counts only where _command_words finds one. Where the quoting does not parse, each word
+    of the text quote-blind counts."""
     payloads = list(_substitution_bodies(text))
-    if _hands_text_to_a_shell(text):
-        payloads += [word for segment in _quoted_segments(text) for word in segment]
+    segments = _quoted_segments(text)
+    if not segments and text.strip():
+        return payloads + [word for piece in _blind_pieces(text) for word in piece[1]]
+    reads_stdin = False
+    for words in segments:
+        for index in _command_words(words):
+            name = words[index].rpartition("/")[2]
+            rest = words[index + 1 :]
+            if name == "eval":
+                payloads.append(" ".join(rest[1:] if rest[:1] == ["--"] else rest))
+            elif _SHELL_NAME.fullmatch(name):
+                flag = next((at for at, word in enumerate(rest) if _PAYLOAD_FLAG.match(word)), None)
+                if flag is not None:
+                    payloads += rest[flag + 1 : flag + 2]
+                elif "<<<" in rest:
+                    payloads += rest[rest.index("<<<") + 1 : rest.index("<<<") + 2]
+                elif all(word.startswith("-") for word in rest):
+                    reads_stdin = True
+            elif _SHELL_RUNNERS.fullmatch(name) and name not in ("source", "."):
+                payloads += rest
+            else:
+                continue
+            break
+    if reads_stdin:
+        payloads += [word for segment in segments for word in segment]
     return payloads
 
 

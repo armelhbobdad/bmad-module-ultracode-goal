@@ -785,6 +785,15 @@ _READINGS = {
     "a-glob-in-a-body-a-shell-runs": ("bash <<'EOF'\npython3 gate_e*.py\nEOF", "gate_eval.py"),
     "a-name-in-a-pipe-into-a-shell": ("echo 'python3 gate_eval.py' | sh", "gate_eval.py"),
     "a-name-in-the-code-of-a-one-liner": ("python3 -c \"exec(open('gate_eval.py').read())\"", "gate_eval.py"),
+    # A shell's name counts where a command runs: as the command word, or after a command that runs another; one
+    # among another command's arguments hands it nothing.
+    "a-glob-in-a-payload-of-a-shell-sudo-starts": ("sudo bash -c 'python3 gate_e*.py'", "gate_eval.py"),
+    "a-glob-in-a-payload-of-a-shell-xargs-starts": ("xargs sh -c 'python3 gate_e*.py'", "gate_eval.py"),
+    "a-glob-in-a-payload-of-a-shell-find-starts": ("find . -exec sh -c 'python3 gate_e*.py' \\;", "gate_eval.py"),
+    "a-glob-in-a-here-string-into-a-shell": ("bash <<< 'python3 gate_e*.py'", "gate_eval.py"),
+    "a-glob-in-a-command-watch-runs": ("watch 'python3 gate_e*.py'", "gate_eval.py"),
+    "a-search-for-a-word-named-source": ("rg -n -g '**/*.py' source", ""),
+    "a-search-for-a-word-named-bash": ("rg -n source --glob '**/*.py' bash", ""),
 }
 
 
