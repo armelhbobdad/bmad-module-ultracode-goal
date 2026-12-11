@@ -121,6 +121,15 @@ Hook contract (reads one JSON object on stdin):
   tool_input that is not one, JSON nested past Python's recursion limit, or
   any other) denies the call and names the error, rather than ending the
   hook with no decision, which Claude Code reads as no objection.
+  The event is read from stdin as bytes and decoded as UTF-8, which Claude
+  Code always writes, whatever the locale's codec (below Python 3.15, the
+  stream's text would be the locale's, and an event it could not decode read
+  as no event, which let the call through). An event that is not UTF-8 is
+  denied in one line naming the first byte that is not, failing closed.
+  Where Python spells file names in a codec other than UTF-8 (a locale such
+  as GB18030 or Big5 on Linux, below Python 3.15), the guard first starts
+  itself again in Python's UTF-8 mode, before it reads anything, so the paths
+  the event names and the ones the environment holds are spelled alike.
 
 This hook is invoked standalone from settings.local.json. It MUST stay fully
 self-contained: no sibling imports (the shared library lib/mem_common.py et al.
@@ -164,6 +173,7 @@ Config resolution (all optional, env wins so the conductor can inject per run):
 """
 
 import bisect
+import codecs
 import fnmatch
 import functools
 import json
@@ -179,10 +189,51 @@ from typing import NamedTuple, NoReturn
 DEFAULT_PROTECTED = ["main", "master"]
 
 
-def _read_event() -> dict:
+def _run_in_utf8_mode() -> None:
+    """Start the guard again in Python's UTF-8 mode where file names are not UTF-8.
+
+    Below Python 3.15, on Linux and the other POSIX systems where Python spells
+    file names in the locale's codec (never macOS, whose file names are UTF-8),
+    a locale whose codec is not UTF-8 (such as GB18030, GBK, Big5 or EUC-JP)
+    makes Python spell file names and the environment in that codec, while the
+    event, read as UTF-8, spells them as Claude Code wrote them: a project
+    under a folder named past ASCII is then not found, and git cannot start in
+    it. Started again with `-X utf8` before stdin is read, the guard spells
+    both alike. The new start takes this process's arguments as the bytes it
+    was given (/proc/self/cmdline), since Python's codec cannot always spell
+    them back. Where they cannot be read, or the start fails, the guard goes on
+    in this mode. Windows keeps file names and the environment as UTF-16.
+    """
+    if os.name != "posix" or sys.flags.utf8_mode:
+        return
+    if codecs.lookup(sys.getfilesystemencoding()).name == "utf-8":
+        return
     try:
-        raw = sys.stdin.read()
+        with open("/proc/self/cmdline", "rb") as handle:
+            argv = handle.read().split(b"\0")[:-1]
+        if len(argv) < 2:
+            return
+        executable = argv[0] if b"/" in argv[0] else os.readlink(b"/proc/self/exe")
+        os.execv(executable, [executable, b"-X", b"utf8", *argv[1:]])
+    except OSError:
+        return
+
+
+def _read_event() -> dict:
+    """The hook event, read from stdin as bytes and decoded as UTF-8, which
+    Claude Code always writes, whatever the locale's codec. An event that is
+    not UTF-8 is denied: read as no event, it let the call through."""
+    try:
+        raw = sys.stdin.buffer.read().decode("utf-8")
         return json.loads(raw) if raw.strip() else {}
+    except UnicodeDecodeError as error:
+        _deny(
+            "UltraCode-Goal guard: refusing this tool call, because its hook "
+            "input on stdin is not UTF-8, which Claude Code always writes (byte "
+            f"0x{error.object[error.start]:02x} at offset {error.start}), so the "
+            "call it describes cannot be read, and it is refused (failing "
+            "closed) rather than let through unchecked."
+        )
     except (json.JSONDecodeError, ValueError):
         return {}
 
@@ -280,7 +331,6 @@ def _staged_index_nonempty(cwd: str | None) -> bool:
             ["git", "diff", "--cached", "--quiet"],
             cwd=cwd or None,
             capture_output=True,
-            text=True,
             timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
@@ -1596,14 +1646,15 @@ def _staged_blob(path: str, cwd: str | None) -> tuple[bool, str]:
             ["git", "show", f":{path}"],
             cwd=cwd or None,
             capture_output=True,
-            text=True,
             timeout=10,
         )
-    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+    except (OSError, subprocess.SubprocessError):
         return False, ""
     if out.returncode != 0:
         return False, ""
-    return True, out.stdout
+    # The staged file's bytes, read as UTF-8 whatever the locale's codec (on
+    # Windows, the ANSI code page), so the skip marker is found as written.
+    return True, out.stdout.decode("utf-8", "replace")
 
 
 def _unskip_gate(cwd: str | None, story: str | None) -> None:
@@ -3915,6 +3966,7 @@ def main() -> None:
 
 
 def _decide() -> None:
+    _run_in_utf8_mode()
     event = _read_event()
     if not isinstance(event, dict):
         # A JSON value that is not an object: no tool name, input or cwd can

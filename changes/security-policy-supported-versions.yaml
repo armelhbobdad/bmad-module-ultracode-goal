@@ -1,0 +1,3 @@
+type: docs
+summary: |
+  `SECURITY.md` now says which release gets security fixes: the latest, the one npm serves under the `latest` tag. It still named the latest `0.x` release.
