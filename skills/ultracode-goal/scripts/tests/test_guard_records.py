@@ -9,9 +9,10 @@ The guard takes its run values (the protected branches, the implementation-artif
 root, the `git` path) from the current segment's record under the state root, and finds the state root through pin
 copy 1 in `<git common dir>/ucg/`. On a pinned repository it refuses, with the rule id `G-protected-record-01`, a
 Write, Edit, MultiEdit or NotebookEdit call whose path lies under either folder, and a Bash command, other than one
-kernel call in the kernel start form, with a segment that names a path under either and is not a plain read. It reads
-a path as the latch rule reads the latch, and a name on its own counts (the repository key, `pin-history.jsonl`,
-`run-history.jsonl`, `.git/ucg/pin.json`). A Monitor call's command is a Bash command to it.
+kernel call in the kernel start form, with a segment that names a path under either where a command bash runs names
+it, a read included. It reads a path as the latch rule reads the latch, and a name on its own counts (the repository
+key, `pin-history.jsonl`, `run-history.jsonl`, `.git/ucg/pin.json`). A Monitor call's command is a Bash command to
+it.
 
 - `test_a_forged_record_is_refused`: each way a session could write a record the guard would then read (a new later
   segment folder by Bash, an append to the current record, the Write tool on a later record) is refused, and a
@@ -23,13 +24,12 @@ a path as the latch rule reads the latch, and a name on its own counts (the repo
   `~`, by a relative path after a `cd` from a folder outside them, and through a link that leads into the folder.
 - `test_reading_of_a_path`: the other ways a call names the records (a brace expansion, a glob of the segment
   folders, a session's own commands that leave the fail-closed state behind them, commands bash reads otherwise
-  than a reading that is not bash's, by Bash and by Monitor, the file tools) are refused, and
-  what reads them or leaves them alone (a Read, Grep and Glob call, a plain read of a record by Bash, a kernel call in
-  the kernel start form that names a path there, the build's own searches, regular expressions and globs, commands
-  that name none) is let through.
+  than a reading that is not bash's, a read of a record by Bash, by Bash and by Monitor, the file tools) are refused,
+  and what reads them or leaves them alone (a Read, Grep and Glob call, a kernel call in the kernel start form that
+  names a path there, a record named only in a comment, a listing of a folder above them, the build's own searches,
+  regular expressions and globs, commands that name none) is let through.
 - `test_the_spellings_bash_reads`: a command that removes a record, or the segment folders, through each spelling bash
-  reads that the guard's closed list names (a command inside a `case` arm, a path in a `for` or `select` list, a `**`
-  glob, a bracket expression, a name split by a line continuation, a brace sequence with a sign or leading zeros, a
+  reads that the guard's closed list names (a `**` glob, a bracket expression, a name split by a line continuation, a brace sequence with a sign or leading zeros, a
   locale quote `$"..."`, and an ANSI-C quote that a NUL ends), written from `/`, from `~` and against the working
   folder, is refused; a seeded copy of the guard with each spelling's reading taken out lets one of its cases through.
 - `test_ways_around_the_rule`: a path written through a link the same command makes, after a `cd` the rule does not
@@ -40,22 +40,20 @@ a path as the latch rule reads the latch, and a name on its own counts (the repo
   `cd` that spells neither, one below a folder an option names with a glob in place of the key) is let through, each
   case naming the stated-limit words in the guard's docstring that cover it.
 - `test_the_refusal_names_the_word_and_the_folder`: a refusal quotes the word that matched and the folder it reached,
-  and names the Read, Grep and Glob tools as the way out.
-- `test_security_md_says_what_a_plain_read_is`: for each condition the guard applies to a plain read of a record (a
-  read in a pipeline of reads only, another pipeline left to the whole-command conditions, a `|` inside quotes, an
-  unquoted parenthesis, a binding, `$_`, a substitution, a compound command's keyword, a name only a comment holds,
-  a heredoc body), `SECURITY.md`'s list of what counts as a read under invariant 7, which the records rule follows,
-  states that condition, and the guard decides a command that turns on it as the list says.
-- `test_the_refusal_names_the_cause_where_the_segment_stands`: where a segment fails more than one condition, the
-  refusal names the one where it stands, as bash reads the command (a heredoc body that `python3 -` runs, whose
-  Python text a quote-blind reading takes for a shell binding; an output redirection on the read itself, beside a
-  binding elsewhere), and names a binding where a read stands beside one.
+  and names the Read and Glob tools as the way to read the records, and no plain read.
+- `test_security_md_says_when_a_named_record_is_let_through`: for each case the guard decides on a command that names
+  a record (a read, a read in a pipeline of reads, a name only a comment holds, a name in a heredoc body, a command
+  the guard's lexer does not read), `SECURITY.md`'s statement of the latch rule, which the records rule follows, says
+  it, and the guard decides the command as it says.
+- `test_the_refusal_names_the_cause_where_the_segment_stands`: where a segment names a record and no command bash
+  runs names it, the refusal names why it is refused all the same (a heredoc body that `python3 -` runs; a command the
+  lexer does not read), and a refusal of a command that names a record says no more than that.
 - `test_a_monitor_command_is_a_bash_command`: a Monitor call's command meets the guard's rules as a Bash command does
   (a push on `main`, a write to a record and a kernel call outside the start form are refused), and a Monitor call
   that watches a WebSocket is let through.
 - `test_rule_off_where_nothing_is_pinned`: on a repository with no pin witness the rule is off.
 - `test_many_reads_that_name_a_record_are_judged_in_linear_time`: a command of thousands of reads that name a record,
-  or of comment lines that do, is judged in a fraction of a second.
+  or of comment lines that do, is judged in a fraction of a second: each read refused, each comment let through.
 - `test_a_glob_bash_does_not_expand_is_a_programs_own`: a `**` in quotes handed to a program, in a comment, in a
   heredoc body an interpreter reads or that is a message, and an escaped `\\*`, cross no folder led by a dot, so a
   command that only spells the records through one is let through; a `**` bash globs (unquoted, in `bash -c`, `eval`,
@@ -318,6 +316,20 @@ def _reading_cases(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str
             {"command": f"python3 - <<'EOF'\nimport os\nos.remove({str(record)!r})\nEOF"},
             None,
         ),
+        # A read by Bash or Monitor: the Read, Grep and Glob tools are the way to read a record.
+        "a-read-of-the-record-by-bash": ("deny", "Bash", {"command": f"cat {_q(record)}"}, None),
+        "a-read-of-the-record-by-monitor": ("deny", "Monitor", {"command": f"tail -n 1 {_q(record)}"}, None),
+        "reads-piped-into-each-other": ("deny", "Bash", {"command": f"jq -c . {_q(record)} | head -3"}, None),
+        "a-filter-with-a-pipe-inside-quotes": ("deny", "Bash", {"command": f"jq -r '.start_path | length' {_q(record)}"}, None),
+        "an-alternation-inside-quotes": ("deny", "Bash", {"command": f"grep -E 'start_path|segment' {_q(record)}"}, None),
+        "a-read-then-a-pipeline-of-other-work": (
+            "deny",
+            "Bash",
+            {"command": f"cat {_q(record)}; git log --oneline | head -3"},
+            None,
+        ),
+        "a-test-of-the-record": ("deny", "Bash", {"command": f"[ -f {_q(record)} ] && echo present"}, None),
+        "a-read-of-pin-copy-1": ("deny", "Bash", {"command": "ls -la .git/ucg && cat .git/ucg/pin.json"}, None),
         # Commands bash reads otherwise than a reading that is not bash's: an escaped `<` before a `&`, which ends the
         # command there; a quote after `$$`, which is a plain one; an escaped `;` after a writer, which cuts nothing;
         # a builtin spelled in an ANSI-C quote; a command name taken from a parameter. Each as a Bash and a Monitor
@@ -367,14 +379,16 @@ def _reading_cases(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str
         "the-read-tool": ("allow", "Read", {"file_path": str(record)}, None),
         "the-grep-tool": ("allow", "Grep", {"pattern": "start_path", "path": str(segments)}, None),
         "the-glob-tool": ("allow", "Glob", {"pattern": "*/segment.jsonl", "path": str(segments)}, None),
-        "a-plain-read-of-the-record-by-bash": ("allow", "Bash", {"command": f"cat {_q(record)}"}, None),
-        "plain-reads-piped-into-each-other": ("allow", "Bash", {"command": f"jq -c . {_q(record)} | head -3"}, None),
-        "a-filter-with-a-pipe-inside-quotes": ("allow", "Bash", {"command": f"jq -r '.start_path | length' {_q(record)}"}, None),
-        "an-alternation-inside-quotes": ("allow", "Bash", {"command": f"grep -E 'start_path|segment' {_q(record)}"}, None),
-        "a-read-then-a-pipeline-of-other-work": (
+        "a-record-named-only-in-a-comment": (
             "allow",
             "Bash",
-            {"command": f"cat {_q(record)}; git log --oneline | head -3"},
+            {"command": f"git status --short # then read {_q(record)} with the Read tool"},
+            None,
+        ),
+        "a-record-named-only-in-a-comment-by-monitor": (
+            "allow",
+            "Monitor",
+            {"command": "git log --oneline -3 # the launch reads .git/ucg/pin.json"},
             None,
         ),
         "the-history-names-in-a-text": (
@@ -392,9 +406,8 @@ def _reading_cases(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str
             },
             None,
         ),
-        "a-plain-read-of-pin-copy-1": ("allow", "Bash", {"command": "ls -la .git/ucg && cat .git/ucg/pin.json"}, None),
-        "a-plain-read-of-the-base": ("allow", "Bash", {"command": f"ls {_q(base)}"}, None),
-        "a-plain-read-of-the-git-common-dir": ("allow", "Bash", {"command": f"ls {_q(pinned['common'])}"}, None),
+        "a-listing-of-the-base": ("allow", "Bash", {"command": f"ls {_q(base)}"}, None),
+        "a-listing-of-the-git-common-dir": ("allow", "Bash", {"command": f"ls {_q(pinned['common'])}"}, None),
         "a-kernel-call-naming-a-path-there": ("allow", "Bash", {"command": kernel}, None),
         "a-command-naming-none": ("allow", "Bash", {"command": "git status --short && ls -la"}, None),
         "a-change-of-a-file-of-the-project": ("allow", "Bash", {"command": f"rm -f {_q(fixture.repo / 'sample.txt')}"}, None),
@@ -449,14 +462,6 @@ _BELOW_BASE = "state-root/repos/*/segments"
 # Each point of the closed list of spellings the rule reads, by name, with the edits a seeded copy of the guard makes
 # to read a command without that point.
 _WITHOUT = {
-    "a-compound-command": (
-        ("            if raw in _LEX_KEYWORDS:\n", "            if False:\n"),
-        ('_LEX_UNSURE = frozenset({";;&", ";;", ";&", "(", ")", "<(", ">("})', '_LEX_UNSURE = frozenset({"<(", ">("})'),
-        (
-            '        if not rest and (written == "!" or _ASSIGNMENT.match(written)):\n',
-            '        if not rest and (written == "!" or written in _LEX_KEYWORDS or _ASSIGNMENT.match(written)):\n',
-        ),
-    ),
     "a-globstar": (("    if stars:\n        return _reaches_through_stars(pattern, names)\n", ""),),
     "a-bracket-expression": (
         ("    return _glob_part(part).fullmatch(name) is not None\n", "    return fnmatch.fnmatchcase(name, part)\n"),
@@ -496,13 +501,8 @@ def _spelled_cases(fixture, pinned: dict, point: str) -> dict[str, str]:
         written = {"from-the-root": f"{_q(home)}/{below}", "from-home": f"~/{below}", "against-the-working-folder": below}
         return {f"{name}-{way}": template.format(path) for way, path in written.items()}
 
-    record = _q((pinned["root"] / "segments" / pinned["segment"] / "segment.jsonl").relative_to(home))
     cases: dict[str, str] = {}
-    if point == "a-compound-command":
-        cases |= ways("a-case-pattern", "case cat in cat) rm -f {};; esac", record)
-        cases |= ways("a-for-variable", 'for cat in {}; do rm -f "$cat"; done', record)
-        cases |= ways("a-select-variable", 'select cat in {}; do rm -f "$cat"; break; done', record)
-    elif point == "a-globstar":
+    if point == "a-globstar":
         cases["a-globstar-from-the-root"] = "shopt -s globstar; rm -rf /**/repos/*/segments"
         cases["a-globstar-from-home"] = "shopt -s globstar; rm -rf ~/**/repos/*/segments"
         cases["a-globstar-against-the-working-folder"] = "shopt -s globstar; rm -rf **/repos/*/segments"
@@ -667,61 +667,53 @@ def test_the_refusal_names_the_word_and_the_folder(launch_repository):
     decision, reason = _judge(fixture, guard, "Bash", {"command": command})
 
     assert decision == "deny" and _RULE in reason, reason
-    assert f"its word {str(rel / 'pin' / 'pin.json')!r} reaches {pinned['root']}," in reason, reason
+    assert f"names {str(rel / 'pin' / 'pin.json')!r}, which reaches {pinned['root']}," in reason, reason
     for way_out in (
-        "Read tool",
-        "Grep or Glob tool",
+        "read it with the Read tool, or list it with the Glob tool; the guard leaves those alone",
+        "a Bash or Monitor command that only reads them included",
         "outside the session",
-        "in a pipeline of such reads only",
         "`git commit -F <file>`",
         "`gh pr create --body-file <file>`",
         "`python3 <file>`",
         "Edit tool",
     ):
         assert way_out in reason, (way_out, reason)
-    assert "no tool call of the session writes there" not in reason, reason
+    for gone in ("no tool call of the session writes there", "plain read", "pipeline of such reads"):
+        assert gone not in reason, (gone, reason)
 
 
-# The list in SECURITY.md of what counts as a read of the latch under invariant 7, which the records rule follows.
-_READ_LIST_OPENS = "A Bash segment that names the latch counts as a read only when all of these hold"
-_READ_LIST_ENDS = "The guard reads a path the same way for both:"
+# The list in SECURITY.md of when a Bash segment that names the latch is let through under invariant 7, which the
+# records rule follows.
+_LET_THROUGH_OPENS = "A Bash segment that names the latch is refused, a read included"
+_LET_THROUGH_ENDS = "The guard reads a path the same way for both:"
 
 
-def _security_read_list() -> str:
+def _security_let_through() -> str:
     text = (_SCRIPTS.parents[2] / "SECURITY.md").read_text(encoding="utf-8")
-    start = text.index(_READ_LIST_OPENS)
-    return " ".join(text[start : text.index(_READ_LIST_ENDS, start)].split())
+    start = text.index(_LET_THROUGH_OPENS)
+    return " ".join(text[start : text.index(_LET_THROUGH_ENDS, start)].split())
 
 
-def test_security_md_says_what_a_plain_read_is(launch_repository):
+def test_security_md_says_when_a_named_record_is_let_through(launch_repository):
     fixture = launch_repository
     pinned = _pinned(fixture)
     guard = _armed_guard(fixture)
     record = _q(pinned["root"] / "segments" / pinned["segment"] / "segment.jsonl")
-    listed = _security_read_list()
-    # Each case: the words of the list that decide it, and the decision they give.
+    listed = _security_let_through()
+    # Each case: the words of the statement that decide it, and the decision they give.
     cases = {
-        "another-pipeline-of-other-work": (
-            "another pipeline of the same command may hold anything the next item allows",
-            f"cat {record}; git log --oneline | head -3",
-            "allow",
-        ),
-        "a-read-piped-into-a-writer": ("it stands in a pipeline of such reads only", f"cat {record} | tee sample.txt", "deny"),
-        "a-quoted-pipe": ("a `|` inside quotes or escaped cuts nothing", f"grep -E 'start_path|segment' {record}", "allow"),
-        "a-quoted-parenthesis": ("an unquoted `(` or `)`", f"grep -E '(start_path|segment)' {record}", "allow"),
-        "a-subshell": ("an unquoted `(` or `)`", f"(cat {record})", "deny"),
-        "a-binding-before-the-read": ("an assignment that stands alone", f"N=3; tail -n $N {record}", "deny"),
-        "a-last-word-elsewhere": ("no `$_`", f"echo sample; echo $_; cat {record}", "deny"),
-        "a-substitution-in-another-pipeline": (
-            "a command or process substitution",
-            f"cat {record}; ls $(pwd) | head -3",
+        "a-read": ("a read included", f"cat {record}", "deny"),
+        "a-read-in-a-pipeline-of-reads": ("a read included", f"grep -c start_path {record} | head -1", "deny"),
+        "a-name-only-a-comment-holds": ("in a comment", f"echo sample # ; rm {record}", "allow"),
+        "a-name-inside-quotes-of-a-word-that-names-a-record": (
+            "the word as bash reads it naming nothing kept",
+            "grep -c 'sample|.git/ucg/pin.json' sample-notes.txt",
             "deny",
         ),
-        "a-read-in-an-if": ("a compound command's keyword", f"if test -e {record}; then echo sample; fi", "deny"),
-        "a-name-only-a-comment-holds": ("in a comment", f"cat {record} # ; rm {record}", "allow"),
-        "a-name-in-a-body-a-shell-runs": (
-            "the segment stands in no heredoc body",
-            f"bash <<'EOF'\nrm -f {record}\nEOF",
+        "a-name-in-a-body-a-shell-runs": ("in no heredoc body", f"bash <<'EOF'\nrm -f {record}\nEOF", "deny"),
+        "a-name-in-a-comment-of-a-command-the-lexer-does-not-read": (
+            "does not read exactly",
+            f"(echo sample) # {record}",
             "deny",
         ),
     }
@@ -729,39 +721,43 @@ def test_security_md_says_what_a_plain_read_is(launch_repository):
     wrong = []
     for name, (words, command, expected) in cases.items():
         if words not in listed:
-            wrong.append(f"{name}: SECURITY.md's read list does not say {words!r}")
+            wrong.append(f"{name}: SECURITY.md's statement does not say {words!r}")
         decision, reason = _judge(fixture, guard, "Bash", {"command": command})
         if decision != expected or (expected == "deny" and _RULE not in reason):
-            wrong.append(f"{name}: {decision}, the list says {expected} ({reason[:160]})")
-    # A read beside other work in another pipeline is a read, so the list cannot ask every piped segment to be one.
-    if "every segment of it is such a read" in listed:
-        wrong.append("SECURITY.md's read list asks every segment of a piped command to be a read")
+            wrong.append(f"{name}: {decision}, the statement says {expected} ({reason[:160]})")
+    for gone in ("counts as a read only when", "in a pipeline of such reads only"):
+        if gone in listed:
+            wrong.append(f"SECURITY.md still says {gone!r}")
     assert wrong == []
 
 
-# The sentence a records deny opens its cause with.
-_CAUSE = "That segment is no plain read because "
+# The sentence a records deny opens its cause with, where it names one.
+_CAUSE = "That segment is refused because "
 
 
 def test_the_refusal_names_the_cause_where_the_segment_stands(launch_repository):
     fixture = launch_repository
     _pinned(fixture)
     guard = _armed_guard(fixture)
-    # Each case: the command, and the words the cause the refusal names opens with.
+    # Each case: the command, and the words the cause the refusal names opens with ("" where it names none).
     cases = {
-        "a-body-python-runs-with-text-a-shell-reads-as-a-binding": (
+        "a-body-python-runs": (
             "python3 - <<'EOF'\np='sample.json'\nprint(p, '.git/ucg/pin.json')\nEOF",
             "it stands in a heredoc's body",
         ),
-        "a-redirected-read-beside-a-binding": ("N=3; ls .git/ucg 2>&1 | head -$N", "'ls .git/ucg 2>&1' holds an output redirection"),
-        "a-read-beside-a-binding": ("N=3; tail -n $N .git/ucg/pin-history.jsonl", "the command holds a binding"),
+        "a-name-in-a-comment-of-a-command-the-lexer-does-not-read": (
+            "(echo sample) # .git/ucg/pin.json",
+            "the command holds a `(` outside quotes, which the guard does not read as bash does",
+        ),
+        "a-read": ("N=3; tail -n $N .git/ucg/pin-history.jsonl", ""),
+        "a-redirected-listing": ("ls .git/ucg 2>&1 | head -3", ""),
     }
 
     wrong = []
     for name, (command, cause) in cases.items():
         decision, reason = _judge(fixture, guard, "Bash", {"command": command})
         said = reason[reason.find(_CAUSE) + len(_CAUSE) :] if _CAUSE in reason else ""
-        if decision != "deny" or _RULE not in reason or not said.startswith(cause):
+        if decision != "deny" or _RULE not in reason or not said.startswith(cause) or (not cause and said):
             wrong.append(f"{name}: {decision}, the cause named: {said[:120]!r}")
     assert wrong == []
 
@@ -849,13 +845,12 @@ _MANY_READS = {
 
 @pytest.mark.parametrize("name", _MANY_READS)
 def test_many_reads_that_name_a_record_are_judged_in_linear_time(name):
-    """Each segment that names a record asks of the whole command whether it binds, uses `$_` or holds a word bash
-    evaluates as arithmetic, which simple commands and heredoc bodies stand over the segment, and whether the
-    pipeline it stands in holds a command that is no read. Those answers are worked out once for each reading of the
-    command, not once again for each segment, so a command of thousands of reads is judged in a fraction of a second
-    where it took a minute or more. Counted in this process's CPU seconds, each segment judged as the records rule
-    judges it, under each of its separator sets, every cache of the guard cleared before each of up to three tries,
-    the best try counting."""
+    """Each segment that names a record asks which simple commands and heredoc bodies of the command, as the guard's
+    lexer reads it, stand over the segment. The reading is worked out once for each command, not once again for each
+    segment, and the spans over a segment are found by bisection, so a command of thousands of reads is judged in a
+    fraction of a second: each read refused, each comment let through. Counted in this process's CPU seconds, each
+    segment judged as the records rule judges it, under each of its separator sets, every cache of the guard cleared
+    before each of up to three tries, the best try counting."""
     import time
 
     guard = _guard_in_process()
@@ -864,11 +859,13 @@ def test_many_reads_that_name_a_record_are_judged_in_linear_time(name):
     def names(segment: str) -> bool:
         return ".git/ucg/pin.json" in segment
 
+    expected = None if name == "comment-lines" else ""
+
     def read() -> None:
         for separators in guard._STORE_SEPARATOR_SETS:
             for start, segment in guard._split_at(separators, command):
                 if names(segment):
-                    assert guard._no_plain_read(command, command, start, start + len(segment), names) is None
+                    assert guard._named_by_bash(command, start, start + len(segment), names) == expected
 
     bound = 10.0
     spent: list[float] = []

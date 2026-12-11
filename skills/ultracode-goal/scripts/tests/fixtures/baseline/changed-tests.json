@@ -878,6 +878,36 @@
       },
       "outside": "0107a97caaa99b4e9d4cc853b1d31a40f7a31cb3dabbf860a25be733ef42b580",
       "words": "the guard now finds the first command that is no read in a pipeline once for each pipeline of a reading, not again for each segment that names the latch, so the twin that drops the pipe check drops those lines of it; the test and what it asserts are as before"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py",
+      "done": [
+        "changed",
+        "removed",
+        "extended",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_csr_hash_array_mention_is_kept_fail_closed": "437dd851f40b319e2b2dd8a7269d56852e64a7619b4bb49b94b47636dbf3cc25",
+        "test_csr_latch_path_deny_reason_states_the_rule": "a4e3bf130388dae420567f707145891fa769d93fcf0902268b5cefcb228f3c95",
+        "test_csr_latch_path_rule_holds_under_every_present_latch": "debc6e3a27d45aa1bf58148a02ffdf46fbbc65f846657b31a21c0e656e375b3b",
+        "test_csr_latch_reached_through_a_symlink_denied": "84910b8073265fe52d2c0aafe64057b89159e1b2969f65c8ff18bb9f609d8622",
+        "test_csr_security_md_carries_the_left_behind_latch_caveat": "d22ebda3a8cef212ff1afd00c216ec6cfabe77a93dd135edc29b327c10ca1ff9",
+        "test_mutant_every_bracket_a_subscript_refuses_a_character_class": "a221dc5cd511e546f7e0146e38e250af234cc49ced5bf8c611341dbe64fd2765",
+        "test_mutant_without_the_lookup_case_refuses_command_v": "97d08f536243862fe51c7c3d5447d5bf920d710486bbc2b95e58ef7154240160",
+        "test_csr_bash_read_of_the_latch_allowed": null,
+        "test_csr_data_heredoc_keeps_reads_of_the_latch_a_read": null,
+        "test_csr_read_beside_text_that_assigns_nothing_passes": null,
+        "test_csr_rebind_control_keeps_the_latch_read": null,
+        "test_mutant_read_allowing_a_regex_match_hands_the_path_on": null,
+        "test_mutant_read_allowing_redirection_lets_cat_overwrite_the_latch": null,
+        "test_mutant_reader_by_basename_lets_a_written_cat_through": null,
+        "test_mutant_without_an_arithmetic_span_a_rebinding_reads_as_a_read": null,
+        "test_mutant_without_the_head_forms_a_rebinding_reads_as_a_read": null,
+        "test_mutant_without_the_pipe_check_lets_a_read_hand_the_path_on": null
+      },
+      "outside": "6154cd12e629151d6f405350e1ba67af8b39c5749c3a25c5b4cb17f791bc47f6",
+      "words": "the guard now refuses a Bash or Monitor command that names the run latch, a read included, so the cases that read the latch by Bash, through a link or under every present latch expect a refusal that names the Read and Glob tools, and a read beside a quoted pipe, a test or another pipeline is refused; the twins of the reader list, the pipe check and the redirection and match markers go with that reading, as do the controls that kept a read beside text that binds nothing and a read beside a data heredoc; a twin of the check that a command bash runs names the latch comes in; and the twins and the hash-array decision of the rebinding reading now hold it against the recall exemption, each through a relocated copy of the hook beside copies of the recall scripts"
     }
   ]
 }

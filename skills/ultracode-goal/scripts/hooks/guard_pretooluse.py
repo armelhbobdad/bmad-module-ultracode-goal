@@ -57,9 +57,10 @@ Enforces invariants that must NOT live in memory (context, not enforcement):
      - The latch file, whatever the latch holds: a Write, Edit, MultiEdit or
        NotebookEdit call that names the latch path is denied, and so is a Bash
        segment that names it, by path or by its file name on its own
-       (_names_file_name), and is not a plain read (_no_plain_read, as for
-       UCG's records below, where the conditions are listed). Read, Grep
-       and Glob are left alone, since Finalize reads the latch.
+       (_names_file_name), where a command bash runs names it, a read
+       included (_named_by_bash, as for UCG's records below). Read, Grep
+       and Glob are left alone: they are how a session reads the latch, and
+       Finalize reads it with the Read tool.
      - The store, when the latch names a usable store path: a Read, Grep,
        Glob, Write, Edit, MultiEdit, NotebookEdit or Bash call that names that
        path is denied.
@@ -256,52 +257,31 @@ history expansion. It refuses:
     either folder or holds one of those names;
   - a Bash command, other than one kernel call in the kernel start form
     (_exact_kernel_call), with a segment that names a path under either
-    folder or holds one of those names and is not a plain read
-    (_no_plain_read). The guard reads the command with one lexer that
-    follows bash (_bash_lex), and a segment is a plain read only when:
-    - the whole command binds nothing (_command_rebinds, _lexed_rebinds:
-      an assignment that stands alone, `export`, `read`, `alias`, a
-      function, `source` or another builtin that binds, however its name
-      is spelled, arithmetic that assigns, a mention of `BASH_CMDS` or
-      `BASH_ALIASES`, a command name taken from an expansion, and a word
-      bash evaluates as arithmetic, read as the lexer reads it with its
-      quotes removed, that is not a plain decimal integer or a plain name:
-      an operand of `-eq`, `-ne`, `-lt`, `-le`, `-gt` or `-ge` and a `-v`
-      or `-R` operand of `[[`, `test` or `[`, a subscript or a substring's
-      offset or length in a `${...}`; `((...))`, `$((...))`, `let` and
-      `declare`, `typeset` or `local` count already), uses no `$_`, and
-      holds nothing the lexer does not model, wherever it stands: a
-      command or process substitution, arithmetic (`$((`, `$[`), a
-      `${...}` whose body holds a quote, a backslash, a `$`, a
-      backquote, a brace or a paren, a compound command's keyword or a
-      group's brace where a command starts (`if`, `case`, `for`,
-      `select`, `while`, `until`, `do`, `function`, `coproc`, `{` and
-      the others), an unquoted `(` or `)`, a `[[ ... ]]` that holds an
-      operator other than `&&` and `||`, a heredoc that no delimiter line
-      ends or whose body, under an unquoted delimiter, holds a `$`, a
-      backquote or a backslash, an unclosed quote, a `{name}` right
-      before a redirection (bash binds the name to the file descriptor
-      it opens), or a character past
-      ASCII right before an ASCII byte a GB18030, GBK or Big5 locale can
-      take into it;
-    - and each simple command, as bash cuts it, that names the path is
-      led, past its redirections and leading assignments, by one of
-      _LATCH_READERS (`cat`, `head`, `tail`, `wc`, `ls`, `stat`, `test`,
-      `[`, `[[`, `grep`, `egrep`, `fgrep`, `jq`) by bare name as bash
-      reads the word, holds no output redirection, command or process
-      substitution or `=~`, assigns no path or interpreter variable
-      before it, and stands in a pipeline of such reads only; another
-      pipeline of the command may hold anything the first condition
-      allows. An operator inside quotes or escaped cuts nothing, so
-      `jq -r '.a | .b' <record>` is a read.
+    folder or holds one of those names where a command bash runs names it
+    (_named_by_bash), a read included: bash has more ways to bind a name,
+    run text as code or carry a path on to another command than any list of
+    reads could rule out. The guard reads the command with one lexer that
+    follows bash (_bash_lex), and lets a segment through only where no
+    simple command, as bash cuts the command, names the path (it stands
+    inside quotes, after an escape or in a comment) and the segment stands in
+    no heredoc body, which bash hands to a command; where the lexer does not
+    read the command exactly (a command or process substitution, arithmetic,
+    a `${...}` whose body holds a quote, a backslash, a `$`, a backquote, a
+    brace or a paren, a compound command's keyword or a group's brace where
+    a command starts, an unquoted `(` or `)`, a `[[ ... ]]` that holds an
+    operator other than `&&` and `||`, a heredoc that no delimiter line ends
+    or whose body, under an unquoted delimiter, holds a `$`, a backquote or a
+    backslash, an unclosed quote, or a character past ASCII right before an
+    ASCII byte a GB18030, GBK or Big5 locale can take into it), it refuses.
     A heredoc body a known interpreter other than a shell runs is read for
     the paths it names, not for a change of what the commands after it run.
   The deny names the word that matched and the folder it reached, and the
-  ways out: read a record with the Read tool or a plain read, search with
-  Grep or Glob; carry text that names them in a file the Write tool wrote
-  (`git commit -F <file>`, `gh pr create --body-file <file>`, `python3
-  <file>`), or change a source file with the Edit tool; UCG's kernel
-  scripts, and the operator outside the session, write there.
+  ways out: read a record with the Read tool, or list the records with the
+  Glob tool (the guard leaves Read, Grep and Glob alone); carry text that
+  names them in a file the Write tool wrote (`git commit -F <file>`, `gh pr
+  create --body-file <file>`, `python3 <file>`), or change a source file
+  with the Edit tool; UCG's kernel scripts, and the operator outside the
+  session, write there.
   Stated limits, as for the recall store: a path a program builds at run
   time (from a variable, from what it reads, from an archive's members,
   from the contents of a folder it copies whole), and a path spelled in a
@@ -4481,36 +4461,15 @@ def _exempt_segment(segment: str, cwd: str, command: str) -> bool:
 # way around the rule.
 #
 # The tools that write files (_LATCH_CHANGING_TOOLS) are denied on the path.
-# Read, Grep and Glob only read, so this rule does not look at them. A Bash
-# segment that names the latch counts as a change unless it can be told to
-# only read it (_no_plain_read, whose conditions the module docstring lists
-# under UCG's records).
-# So rm, mv, cp, ln, tee, a redirection, sed -i, truncate and python -c are
-# examples of a change, not a list of them: anything the guard cannot tell
-# only reads the latch is denied.
-#
-# A read is led, by bare name, by a command that writes no file whatever its
-# options. `less` is not one (`less -o FILE` copies its input into FILE), nor
-# `sed` (`-i`, and its `w` command), `find` (`-delete`, `-fprint`), `sort -o`,
-# `uniq IN OUT` or `file -C`. The name is matched bare, so a `./cat` the model
-# wrote is not a read, and the command must leave command lookup alone, so a
-# function or alias named `cat` is not one either.
+# Read, Grep and Glob only read, so this rule does not look at them, and they
+# are the way to read the latch. A Bash segment that names the latch is
+# denied, a read included: bash has more ways to bind a name, run text as code
+# or carry a path on to another command than any list of reads could rule
+# out, so the guard cannot tell from a command's text that one only reads.
+# The one segment that names it and is let through is one where no command
+# bash runs names it (_named_by_bash): the name stands inside quotes, after an
+# escape or in a comment, outside any heredoc body.
 _LATCH_CHANGING_TOOLS = frozenset({"Bash", "Write", "Edit", "MultiEdit", "NotebookEdit"})
-_LATCH_READERS = frozenset(
-    {"cat", "head", "tail", "wc", "grep", "egrep", "fgrep", "jq", "ls", "stat", "test", "[", "[["}
-)
-
-# Any of these in a simple command makes it more than a read: every output
-# redirection (`>`, `>>`, `2>`, `&>`, `>|`, `<>`, `>(...)`), command
-# substitution, process substitution, which runs a command of its own, and
-# the `[[ ... =~ ... ]]` match, which hands what it matched on through
-# BASH_REMATCH (`[[ <latch> =~ .* ]] && rm "$BASH_REMATCH"`), as `$_` does.
-_READ_REFUSED = (">", "`", "$(", "<(", "=~")
-
-# Bash's `$_`, the last word of the previous command: `cat <latch>; rm "$_"`
-# hands the path on without naming it again, so in a command holding one, no
-# segment counts as a read.
-_LAST_WORD = re.compile(r"\$\{?_(?![A-Za-z0-9_])")
 
 # A pipe, `|` or `|&`, but not `||`, read quote-blind: where a heredoc's sink
 # stands in a group, a subshell, a loop or a function, a pipe anywhere in the
@@ -4519,7 +4478,8 @@ _PIPE = re.compile(r"(?<!\|)\|(?!\|)")
 
 
 # --- One reading of a command, as bash reads it ------------------------------------
-# What decides a plain read, and what the quote readings read, is one lexer
+# What tells where a command bash runs names what a rule keeps, and what the
+# quote readings read, is one lexer
 # (_bash_lex): it cuts a command into words and operators where bash cuts it,
 # and reads each word's quoting as bash reads it, for everything on the closed
 # list (plain text, single and double quotes, backslash escapes, `$'...'` and
@@ -4534,7 +4494,7 @@ _PIPE = re.compile(r"(?<!\|)\|(?!\|)")
 # parameter's, so the quote that follows is a plain one.
 #
 # Wherever it meets what it does not model exactly, it gives no reading (None),
-# and the command then allows no plain read: a command or process substitution
+# and a segment that names a kept path is then refused: a command or process substitution
 # or arithmetic (`$(`, a backquote, `$[`, `<(`, `>(`), a `${...}` whose body
 # holds a quote, a backslash, a `$`, a backquote, a brace or a paren, a `(` or
 # `)` outside quotes (a subshell, a function, a `case` pattern, an extglob
@@ -4605,18 +4565,12 @@ class _Pending(NamedTuple):
 def _lex_brace(command: str, index: int, out: list[str]) -> int:
     """Read a `${...}` from `index`, at its `$`, into `out` as written; return where it ends. Only one whose body
     holds no quote, backslash, `$`, backquote, brace or paren is read: bash ends it at its first `}`, and nothing in
-    it cuts the word. Any other is not modelled, and neither is one whose subscript, offset or length bash evaluates
-    as arithmetic and is not a plain number or name (_plain_brace_arithmetic)."""
+    it cuts the word. Any other is not modelled."""
     end = index + 2
     while end < len(command) and command[end] not in "'\"\\$`{}()":
         end += 1
     if command[end : end + 1] != "}":
         raise _LexUnsure("a `${...}` whose body holds a quote, a backslash, a `$`, a backquote, a brace or a paren")
-    if not _plain_brace_arithmetic(command[index + 2 : end]):
-        raise _LexUnsure(
-            "a `${...}` whose subscript, offset or length, which bash evaluates as arithmetic, is not a plain number "
-            "or name"
-        )
     out.append(command[index : end + 1])
     return end + 1
 
@@ -4624,37 +4578,6 @@ def _lex_brace(command: str, index: int, out: list[str]) -> int:
 # A word bash evaluates as arithmetic that cannot assign: a plain decimal integer, signed or not, or a plain name,
 # blanks allowed around it. Anything else in such a place (`PATH=1`, `a[i++]`, `x+1`) counts as a binding.
 _PLAIN_ARITHMETIC = re.compile(r"[ \t]*(?:[-+]?[0-9]+|[A-Za-z_][A-Za-z0-9_]*)[ \t]*")
-# The parameter a `${...}` body starts with, past a `!` or `#`.
-_BRACE_PARAMETER = re.compile(r"[!#]?(?:[A-Za-z_][A-Za-z0-9_]*|[0-9]+|[@*#?$!-])")
-
-
-def _plain_brace_arithmetic(body: str) -> bool:
-    """True when what bash evaluates as arithmetic in a `${...}` whose body is `body` is plain (_PLAIN_ARITHMETIC):
-    the subscript right after the parameter (`${a[0]}`, `@` and `*` too), and a substring's offset and length
-    (`${x:1:2}`, but not the `:-`, `:=`, `:+` and `:?` operators)."""
-    match = _BRACE_PARAMETER.match(body)
-    if match is None:
-        return True
-    index = match.end()
-    if body.startswith("[", index):
-        depth, close = 0, None
-        for position in range(index, len(body)):
-            if body[position] == "[":
-                depth += 1
-            elif body[position] == "]":
-                depth -= 1
-                if depth == 0:
-                    close = position
-                    break
-        if close is None:
-            return False
-        subscript = body[index + 1 : close]
-        if subscript not in ("@", "*") and not _PLAIN_ARITHMETIC.fullmatch(subscript):
-            return False
-        index = close + 1
-    if body.startswith(":", index) and body[index + 1 : index + 2] not in ("-", "=", "+", "?"):
-        return all(_PLAIN_ARITHMETIC.fullmatch(piece) for piece in body[index + 1 :].split(":", 1))
-    return True
 
 
 def _lex_double(command: str, index: int, out: list[str]) -> int:
@@ -4835,10 +4758,6 @@ def _lex(command: str, quotes: list[tuple[int, int, str]] | None = None) -> list
         start = index
         text, index, quoted = _lex_word(command, index, quotes)
         raw = command[start:index]
-        redirected = command[index : index + 1] in ("<", ">") or command.startswith("&>", index)
-        if raw[:1] == "{" and raw[-1:] == "}" and redirected:
-            # `{PATH}<x` binds PATH to the number of the file descriptor bash opens, and keeps it open.
-            raise _LexUnsure("a `{name}` right before a redirection, which binds the name to a file descriptor")
         if raw.isdigit() and index < size and command[index] in "<>":
             operator = next(op for op in _LEX_OPERATORS if command.startswith(op, index))
             if operator in _LEX_UNSURE or target or test:
@@ -4909,56 +4828,17 @@ def _lexed_quotes(text: str) -> tuple[tuple[int, int, str], ...] | None:
     return tuple(quotes)
 
 
-def _simple_commands(lexemes: tuple[_Lexeme, ...]) -> list[list[list[_Lexeme]]]:
-    """The command's pipelines, each a list of its simple commands, each a list of its lexemes but the operators that
-    end it."""
-    pipelines: list[list[list[_Lexeme]]] = [[[]]]
+def _simple_commands(lexemes: tuple[_Lexeme, ...]) -> list[list[_Lexeme]]:
+    """The command's simple commands, each a list of its lexemes but the operators that end it."""
+    simples: list[list[_Lexeme]] = [[]]
     for lexeme in lexemes:
         if lexeme.kind == "body":
             continue
         if lexeme.kind == "op" and lexeme.text in _LEX_CONTROL:
-            if lexeme.text in _LEX_PIPES:
-                pipelines[-1].append([])
-            else:
-                pipelines.append([[]])
+            simples.append([])
             continue
-        pipelines[-1][-1].append(lexeme)
-    return [[simple for simple in pipeline if simple] for pipeline in pipelines if any(pipeline)]
-
-
-def _lead_words(reading: str, simple: list[_Lexeme]) -> list[str] | None:
-    """The words of one simple command of `reading` past a `!`, its redirections with their targets and its leading
-    assignments, as bash reads them; None at a leading assignment that can change command lookup or what a command
-    loads (_EXEMPT_UNSAFE_ASSIGNMENT), each read as written."""
-    rest: list[str] = []
-    index = 0
-    while index < len(simple):
-        lexeme = simple[index]
-        written = reading[lexeme.start : lexeme.end]
-        if lexeme.kind == "op":
-            index += 2
-            continue
-        if not rest and (written == "!" or _ASSIGNMENT.match(written)):
-            if _EXEMPT_UNSAFE_ASSIGNMENT.match(written):
-                return None
-            index += 1
-            continue
-        rest.append(lexeme.text)
-        index += 1
-    return rest
-
-
-def _read_words(reading: str, simple: list[_Lexeme]) -> bool:
-    """True when one simple command of `reading`, as _bash_lex read it, can only read: nothing of _READ_REFUSED in
-    its text as written, no leading assignment that changes command lookup (_lead_words), and led by one of
-    _LATCH_READERS by bare name, read as bash reads the word. A simple command that runs nothing (only redirections)
-    counts as one too."""
-    if any(marker in reading[simple[0].start : simple[-1].end] for marker in _READ_REFUSED):
-        return False
-    rest = _lead_words(reading, simple)
-    if rest is None:
-        return False
-    return not rest or rest[0] in _LATCH_READERS
+        simples[-1].append(lexeme)
+    return [simple for simple in simples if simple]
 
 
 # The `[[ ... ]]` operators that compare numbers, evaluating each operand as arithmetic, and the special parameters
@@ -5043,48 +4923,22 @@ def _lexed_command_rebinds(reading: str) -> bool:
     if lexemes is None:
         tests = _TEST_BOUND.search(reading) or _TEST_COMMAND.search(reading)
         return bool(tests and (_ARITH_COMPARISON.search(reading) or _NAME_OPERAND.search(reading)))
-    return any(_lexed_rebinds(reading, simple) for pipeline in _simple_commands(lexemes) for simple in pipeline)
-
-
-# How a deny names what of _READ_REFUSED a command holds.
-_READ_REFUSED_SAID = {
-    ">": "an output redirection",
-    "`": "a backquote (a command substitution)",
-    "$(": "a command substitution",
-    "<(": "a process substitution",
-    "=~": "a `=~` match",
-}
-
-
-def _why_no_read(reading: str, simple: list[_Lexeme]) -> str:
-    """What makes one simple command no read (_read_words), as a deny says it."""
-    written = reading[simple[0].start : simple[-1].end]
-    marker = next((marker for marker in _READ_REFUSED if marker in written), None)
-    if marker is not None:
-        return f"{_shown(written)} holds {_READ_REFUSED_SAID[marker]}"
-    rest = _lead_words(reading, simple)
-    if rest is None:
-        return f"{_shown(written)} assigns a variable that changes command lookup or what a command loads"
-    return f"{_shown(written)} is led by {_shown(rest[0])}, which is not one of the readers"
+    return any(_lexed_rebinds(reading, simple) for simple in _simple_commands(lexemes))
 
 
 class _ReadingView(NamedTuple):
-    """One reading of a command as _bash_lex reads it, with what _no_plain_read asks of the whole of it worked out
-    once, however many of its segments name what a rule keeps: its lexemes or what the lexer met that it does not
-    model (`cause`), its pipelines of simple commands (_simple_commands), each simple command with where it starts and
-    ends and the number of its pipeline, its heredoc bodies with where each starts and ends, whether those spans come
-    in the order of the text (so _spans_over finds the ones over a segment by bisection), and, for each pipeline
-    asked about, its first simple command that is no read (_first_unread)."""
+    """One reading of a command as _bash_lex reads it, worked out once however many of its segments name what a rule
+    keeps: its lexemes or what the lexer met that it does not model (`cause`), each simple command (_simple_commands)
+    with where it starts and ends, its heredoc bodies with where each starts and ends, and whether those spans come
+    in the order of the text (so _spans_over finds the ones over a segment by bisection)."""
 
     lexemes: tuple[_Lexeme, ...] | None
     cause: str
-    pipelines: list[list[list[_Lexeme]]]
-    simples: tuple[tuple[int, int, int, list[_Lexeme]], ...]
+    simples: tuple[tuple[int, int, list[_Lexeme]], ...]
     simple_ends: tuple[int, ...]
     bodies: tuple[tuple[int, int], ...]
     body_ends: tuple[int, ...]
     ordered: bool
-    unread: dict[int, list[_Lexeme] | None]
 
 
 def _in_order(spans) -> bool:
@@ -5097,24 +4951,17 @@ def _reading_view(reading: str) -> _ReadingView:
     """The _ReadingView of `reading`."""
     lexemes, cause = _lexed(reading)
     if lexemes is None:
-        return _ReadingView(None, cause, [], (), (), (), (), True, {})
-    pipelines = _simple_commands(lexemes)
-    simples = tuple(
-        (simple[0].start, simple[-1].end, number, simple)
-        for number, pipeline in enumerate(pipelines)
-        for simple in pipeline
-    )
+        return _ReadingView(None, cause, (), (), (), (), True)
+    simples = tuple((simple[0].start, simple[-1].end, simple) for simple in _simple_commands(lexemes))
     bodies = tuple((lexeme.start, lexeme.end) for lexeme in lexemes if lexeme.kind == "body")
     return _ReadingView(
         lexemes,
         cause,
-        pipelines,
         simples,
         tuple(span[1] for span in simples),
         bodies,
         tuple(span[1] for span in bodies),
         _in_order(simples) and _in_order(bodies),
-        {},
     )
 
 
@@ -5130,90 +4977,34 @@ def _spans_over(spans, ends: tuple[int, ...], ordered: bool, first: int, last: i
         index += 1
 
 
-def _first_unread(reading: str, view: _ReadingView, number: int) -> list[_Lexeme] | None:
-    """The first simple command of pipeline `number` of `reading` that is no read (_read_words), or None, worked out
-    once for each pipeline."""
-    if number not in view.unread:
-        pipeline = view.pipelines[number]
-        view.unread[number] = next((other for other in pipeline if not _read_words(reading, other)), None)
-    return view.unread[number]
+def _named_by_bash(reading: str, first: int, last: int, names, spelled: str = "") -> str | None:
+    """Whether a segment that names what a rule keeps, found by a split of the command blind to quotes and standing
+    at `first` to `last` of `reading`, the command before its heredoc data was cut out, names it where bash runs it:
+    None where it does not, so the rule lets the segment through; else why the rule refuses it, as a deny says it,
+    empty where a simple command bash runs names it, which needs no more words.
 
+    A simple command, as the one lexer that follows bash (_bash_lex) cuts `reading`, that overlaps the segment and
+    names what the rule keeps (`names`, reading the simple command as `spelled` holds it: the reading with its marks
+    (_star_marks) where the rule reads them, else as `reading` holds it) names it, whatever it does with it: a read
+    too, since the guard cannot tell from a command's text all that bash does with a path it names. Where no such
+    simple command names it, the split found the name where bash runs no command on it (inside quotes, after an
+    escape, in a comment) and the segment is let through, unless it stands in a heredoc body, which bash hands to a
+    command as its input. Where the lexer does not read the command exactly, it cannot tell, and the segment is
+    refused.
 
-@functools.lru_cache(maxsize=64)
-def _uses_last_word(command: str) -> bool:
-    """True when the command uses `$_`."""
-    return _LAST_WORD.search(command) is not None
-
-
-def _no_plain_read(command: str, reading: str, first: int, last: int, names, spelled: str = "") -> str | None:
-    """What makes a segment that names what a rule keeps, found by a quote-blind split of `command` and standing at
-    `first` to `last` of `reading`, the command before its heredoc data was cut out, no plain read, as a deny says
-    it; None when it is one. It is one when the command binds nothing that changes command lookup and uses no `$_`
-    (_command_rebinds and _LAST_WORD, read on `command`), _bash_lex reads `reading` exactly, none of its simple
-    commands binds as bash reads it (_lexed_rebinds), each simple command that overlaps the segment and names what
-    the rule keeps (`names`) is a read (_read_words) in a pipeline of reads only, whatever another pipeline holds,
-    and the segment stands in no heredoc body bash hands to a command. Where no simple command that overlaps it names
-    what the rule keeps, bash reads no command of it as naming it: the split cut a quoted or escaped word or a
-    comment. So a `|` inside quotes cuts nothing (`jq -r '.a | .b' <record>`), and
-    `cat <record>; git log | head` reads the record, while `cat <record> | tee x` does not.
-
-    Where more than one condition fails, the deny names the one closest to the segment first, as bash reads the
-    command: the simple command that names what the rule keeps, or the heredoc body the segment stands in, before a
-    condition on the whole command. The quote-blind conditions read a heredoc body's text as commands, so the
-    `p='x'` of a body `python3 -` runs would otherwise be named as a binding.
-
-    `names` reads each simple command as `spelled` holds it, the reading with its marks (_star_marks) where the rule
-    reads them, else as `reading` holds it.
-
-    What it asks of the whole command is worked out once for each reading, however many segments name what the rule
-    keeps (_reading_view, _command_rebinds, _uses_last_word, _lexed_command_rebinds), and the simple commands and
-    heredoc bodies over a segment are found by bisection, so a command of many reads costs time in step with its
-    length."""
+    The reading is worked out once for each command (_reading_view), and the simple commands and heredoc bodies over
+    a segment are found by bisection, so a command of many segments costs time in step with its length."""
     view = _reading_view(reading)
-    if view.lexemes is not None:
-        local = _no_read_here(reading, view, first, last, names, spelled or reading)
-        if local is not None:
-            return local
-    if _command_rebinds(command):
-        return (
-            "the command holds a binding, which can change what a command name runs or the environment it runs "
-            "with: an assignment that stands alone or names a path variable, `export`, `read`, `alias`, a function, "
-            "`source` or another builtin that binds"
-        )
-    if _uses_last_word(command):
-        return "the command uses `$_`, the last word of the command before"
     if view.lexemes is None:
-        return f"the command holds {view.cause}, which the guard does not read as bash does"
-    if _lexed_command_rebinds(reading):
         return (
-            "the command holds a binding, which can change what a command name runs or the environment it runs "
-            "with: a builtin that binds, such as `export` or `read`, however it is spelled, a command name taken "
-            "from an expansion, or a word bash evaluates as arithmetic that is not a plain number or name (an "
-            "operand of a `[[`, `test` or `[` that compares numbers, or of its `-v` or `-R`), its quotes removed"
+            f"the command holds {view.cause}, which the guard does not read as bash does, so it cannot tell that no "
+            "command bash runs names it"
         )
-    return None
-
-
-def _no_read_here(reading: str, view: _ReadingView, first: int, last: int, names, spelled: str) -> str | None:
-    """What of the segment at `first` to `last` of `reading`, as _bash_lex read it (`view`), makes it no plain read
-    where it stands, as _no_plain_read says it: a simple command that overlaps it and names what the rule keeps
-    (`names`) and is no read, or a pipeline holding one with a command that is no read; else, where no such simple
-    command names it, a heredoc body it stands in, which bash hands to a command. None where none does. `names`
-    reads a simple command as `spelled`, the reading or a marked copy of it, holds it."""
-    naming = False
-    for start, end, number, simple in _spans_over(view.simples, view.simple_ends, view.ordered, first, last):
+    spelled = spelled or reading
+    for start, end, _simple in _spans_over(view.simples, view.simple_ends, view.ordered, first, last):
         if names(spelled[start:end]):
-            naming = True
-            if not _read_words(reading, simple):
-                return _why_no_read(reading, simple)
-            # A read piped into anything but reads hands what it reads on.
-            other = _first_unread(reading, view, number)
-            if other is not None:
-                return f"it is in a pipeline with {_why_no_read(reading, other)}"
-    # Where no simple command that overlaps the segment names the path, the quote-blind split found the name where
-    # bash runs no command on it: inside quotes, after an escape, in a comment. A heredoc's body is the exception:
-    # bash hands it to its command, which may run it.
-    if not naming and next(_spans_over(view.bodies, view.body_ends, view.ordered, first, last), None) is not None:
+            return ""
+    if next(_spans_over(view.bodies, view.body_ends, view.ordered, first, last), None) is not None:
         return "it stands in a heredoc's body, which a command reads as its input"
     return None
 
@@ -5899,7 +5690,7 @@ def _store_segment(
     homes: list[str],
     *,
     exempt: bool = True,
-    reads: bool = False,
+    unnamed: bool = False,
     name: str | None = None,
     data: bool = False,
 ) -> str | None:
@@ -5907,16 +5698,17 @@ def _store_segment(
 
     With `exempt` false (the claude-mem folder) no segment is exempt. A
     command that can rebind `uv` or `python` (_command_rebinds) exempts none
-    of its segments either. With `reads` true (the latch), a segment that
-    only reads is let through as well, in a command that allows reads. With
-    a `name` (the latch's file name), a segment that holds that name on its
-    own (_names_file_name) counts as naming the root. With `data` true (the
-    latch and the store), the command is read without the heredoc bodies bash
-    only hands to `cat` or `tee` (_without_heredoc_data), by every check here:
-    bash runs none of that text, so it can neither name a root nor rebind,
-    pipe, change folder or hand on a `$_`. The command is read as written and
-    with each backslash-newline pair taken out where bash takes it out before
-    it splits words (_joined_lines); a segment either reading finds counts.
+    of its segments either. With `unnamed` true (the latch), a segment that
+    no command bash runs names the root in is let through as well
+    (_named_by_bash). With a `name` (the latch's file name), a segment that
+    holds that name on its own (_names_file_name) counts as naming the root.
+    With `data` true (the latch and the store), the command is read without
+    the heredoc bodies bash only hands to `cat` or `tee`
+    (_without_heredoc_data), by every check here: bash runs none of that
+    text, so it can neither name a root nor rebind, pipe or change folder.
+    The command is read as written and with each backslash-newline pair taken
+    out where bash takes it out before it splits words (_joined_lines); a
+    segment either reading finds counts.
     """
     home_key = tuple(homes)
 
@@ -5937,9 +5729,9 @@ def _store_segment(
                     and _exempt_segment(segment, cwd, command)
                 ):
                     continue
-                if reads:
+                if unnamed:
                     first, last = _heredoc_span(cuts, start, start + len(segment))
-                    why = _no_plain_read(command, reading, first, last, names)
+                    why = _named_by_bash(reading, first, last, names)
                     if why is None:
                         continue
                     return _Segment(segment, why)
@@ -5948,7 +5740,8 @@ def _store_segment(
 
 
 class _Segment(str):
-    """A segment a rule refuses, with what made it no plain read (_no_plain_read), for the deny to say."""
+    """A segment a rule refuses, with why where it is more than that a command bash runs names what the rule keeps
+    (_named_by_bash), for the deny to say."""
 
     why: str
 
@@ -5967,19 +5760,19 @@ def _input_names(
     homes: list[str],
     *,
     exempt: bool,
-    reads: bool = False,
+    unnamed: bool = False,
     name: str | None = None,
     data: bool = False,
 ) -> str | None:
     """What in one input names a root: the Bash segment, or the file-tool
-    value; None when nothing does. `reads` lets a Bash read through and
-    `name` matches a Bash segment on the file name alone too (both for the
-    latch rule), and `data` reads a Bash command without the heredoc bodies
-    that are only data (the latch and store rules); a file tool is matched on
-    its value alone."""
+    value; None when nothing does. `unnamed` lets a Bash segment through
+    where no command bash runs names the root, and `name` matches a Bash
+    segment on the file name alone too (both for the latch rule), and `data`
+    reads a Bash command without the heredoc bodies that are only data (the
+    latch and store rules); a file tool is matched on its value alone."""
     if key == "command":
         return _store_segment(
-            value, roots, cwd, homes, exempt=exempt, reads=reads, name=name, data=data
+            value, roots, cwd, homes, exempt=exempt, unnamed=unnamed, name=name, data=data
         )
     bases = [cwd]
     own_path = tool_input.get("path")
@@ -6031,31 +5824,24 @@ def _latch_deny(state_path: Path, what: str) -> NoReturn:
     )
 
 
-def _plain_read_text() -> str:
-    """What counts as a plain read in Bash, as a deny says it (_no_plain_read)."""
-    return (
-        "a Bash command that names it only in simple commands each led by one of "
-        f"{', '.join(f'`{name}`' for name in sorted(_LATCH_READERS))} by bare name, with no output redirection, "
-        "command or process substitution or `=~`, in a pipeline of such reads only (a `|` inside quotes cuts "
-        "nothing), whatever another pipeline of the command holds; the whole command must bind nothing (no "
-        "assignment that stands alone, no `export`, `read` or other builtin that binds, however its name is spelled, "
-        "no command name taken from an expansion, no word bash evaluates as arithmetic that is not a plain number or "
-        "name, its quotes removed), use no `$_`, and hold nothing the guard does not read as bash does: no command or "
-        "process substitution, no arithmetic, no `${...}` beyond a plain one, no compound "
-        "command's keyword or group's brace where a command starts, no unquoted `(` or `)`, no heredoc whose body "
-        "expands"
-    )
+# The way to read what a rule keeps, as a deny names it: the tools the guard leaves alone.
+_READ_WAY = (
+    "read it with the Read tool, or list it with the Glob tool; the guard leaves those alone, as it leaves the Grep "
+    "tool"
+)
 
 
 def _latch_rule_text() -> str:
     """The one rule a latch-path deny states: the model may read the latch,
-    never change it, and what counts as a read. It gives no recipe for
-    changing the latch: the run's own steps already carry the one call that
-    may, and a deny is no cue to make it."""
+    never change it, and how to read it. It gives no recipe for changing the
+    latch: the run's own steps already carry the one call that may, and a
+    deny is no cue to make it."""
     return (
         "While a run latch is present, the model's tool calls may read it but "
-        "not change it, by its path or by its file name. Reading it stays "
-        f"allowed: Read, Grep and Glob, or {_plain_read_text()}."
+        "not change it, by its path or by its file name, and a Bash or Monitor "
+        "command that names it is refused, a read included, since the guard "
+        "cannot tell from a command's text all that bash does with a path it "
+        f"names. To read it, {_READ_WAY}."
     )
 
 
@@ -6145,8 +5931,9 @@ def _latch_gate(event: dict, state_path: Path) -> None:
 
     # 3) The latch-path rule (decision 11), whatever the latch holds: a call
     # that names the latch and may change it. Read, Grep and Glob only read,
-    # so they are not looked at; a Bash segment that only reads passes, and a
-    # heredoc body that is only data to its command is not read.
+    # so they are not looked at; a Bash segment that names it is refused, a
+    # read included, but where no command bash runs names it, and a heredoc
+    # body that is only data to its command is not read.
     if tool_name in _LATCH_CHANGING_TOOLS:
         latch_roots = _roots(str(state_path))
         for key, value in inputs:
@@ -6158,14 +5945,14 @@ def _latch_gate(event: dict, state_path: Path) -> None:
                 cwd,
                 homes,
                 exempt=True,
-                reads=True,
+                unnamed=True,
                 name=state_path.name,
                 data=True,
             )
             if found is None:
                 continue
             if key == "command":
-                why = f" It is no plain read because {found.why}." if isinstance(found, _Segment) else ""
+                why = f" It is refused because {found.why}." if isinstance(found, _Segment) and found.why else ""
                 _latch_deny(
                     state_path,
                     f"refusing a Bash command whose segment {_shown(found)} names "
@@ -6759,14 +6546,15 @@ def _kernel_start_gate(command: str) -> None:
 # substitution, aliases and functions, and history expansion. It refuses:
 #   - a Write, Edit, MultiEdit or NotebookEdit call whose path lies under either folder, or holds one of those names;
 #   - a Bash command, other than one kernel call in the kernel start form, with a segment that names a path under
-#     either folder, or holds one of those names, and is not a plain read (_no_plain_read, as the module docstring
-#     lists the conditions): the command, read with one lexer that follows bash (_bash_lex), binds nothing, uses no
-#     `$_` and holds nothing the lexer does not model, wherever it stands, and each simple command that names the
-#     path is a read led by one of _LATCH_READERS, in a pipeline of such reads only, whatever another pipeline holds.
+#     either folder, or holds one of those names, where a command bash runs names it (_named_by_bash), a read
+#     included: bash has more ways to bind a name, run text as code or carry a path on to another command than any
+#     list of reads could rule out. A segment no command bash runs names it in, as the one lexer that follows bash
+#     (_bash_lex) reads the command (the name inside quotes, after an escape or in a comment), is let through, unless
+#     it stands in a heredoc body, which bash hands to a command; a command the lexer does not read exactly is refused.
 #     A heredoc body a known interpreter other than a shell runs (_HEREDOC_INTERPRETER) is read for the paths it
 #     names, not for a change of what the commands after it run.
-# A Monitor call's command is a Bash command to the guard (_monitor_as_bash). Reading stays open: a plain read by Bash,
-# and the Read, Grep and Glob tools. Stated limits, as for the recall store:
+# A Monitor call's command is a Bash command to the guard (_monitor_as_bash). Reading stays open through the Read,
+# Grep and Glob tools, which the guard leaves alone. Stated limits, as for the recall store:
 #   - a path a program builds at run time (from a variable, from what it reads, from an archive's members, from the
 #     contents of a folder it copies whole) is not seen, and a path spelled in a way outside the closed list above
 #     counts as one;
@@ -7223,12 +7011,12 @@ def _record_match(segment: str, cwd: str, homes: tuple[str, ...], stars: int) ->
 
 
 def _record_segment(command: str, cwd: str, homes: list[str]) -> tuple[str, str, str, str] | None:
-    """The first segment of a Bash command that names UCG's records and is not a plain read, with the word that named
-    them and the folder it reaches; None when there is none. Read as the latch rule reads a command: as written and
-    with its line continuations taken out (_joined_lines), each without the heredoc bodies that are only data to
-    their command (_without_heredoc_data), each segment under every separator set, a segment counting as a read as
-    _no_plain_read judges it, which it returns too. Each segment is matched with each `*` bash does not glob marked
-    (_star_marks), and returned, with its word, as written."""
+    """The first segment of a Bash command that names UCG's records where a command bash runs names them, with the
+    word that named them, the folder it reaches and why the segment is refused as _named_by_bash says it; None when
+    there is none. Read as the latch rule reads a command: as written and with its line continuations taken out
+    (_joined_lines), each without the heredoc bodies that are only data to their command (_without_heredoc_data), each
+    segment under every separator set. Each segment is matched with each `*` bash does not glob marked (_star_marks),
+    and returned, with its word, as written."""
     stars = 2
     home_key = tuple(homes)
 
@@ -7237,7 +7025,6 @@ def _record_segment(command: str, cwd: str, homes: list[str]) -> tuple[str, str,
 
     for reading in dict.fromkeys((command, _joined_lines(command))):
         cuts = list(_heredoc_data_cuts(reading))
-        text = _cut(reading, cuts)
         marked = _star_marks(reading)
         for separators in _STORE_SEPARATOR_SETS:
             for start, segment in _split_at(separators, _cut(marked, cuts)):
@@ -7245,7 +7032,7 @@ def _record_segment(command: str, cwd: str, homes: list[str]) -> tuple[str, str,
                 if found is None:
                     continue
                 first, last = _heredoc_span(cuts, start, start + len(segment))
-                why = _no_plain_read(text, reading, first, last, names, marked)
+                why = _named_by_bash(reading, first, last, names, marked)
                 if why is None:
                     continue
                 return _unmarked(segment), _unmarked(found[0]), found[1], why
@@ -7269,17 +7056,16 @@ _RECORDS_GLOB_SAID = (
 
 
 def _records_deny(what: str, why: str | None = None, glob: bool = False) -> NoReturn:
-    because = f" That segment is no plain read because {why}." if why else ""
+    because = f" That segment is refused because {why}." if why else ""
     globs = _RECORDS_GLOB_SAID if glob else ""
     _deny(
         f"UltraCode-Goal guard, rule {_RECORDS_RULE}: refusing {what}, a folder UCG keeps this repository's records in "
         f"(they are under {_record_folders_named()}), on this repository, which a segment launch pinned.{because}{globs} "
-        "The guard "
-        "and UCG's scripts take their run values from those records, and the guard cannot tell from a command's text "
-        "whether it writes there, so it refuses any tool call that names them and is no plain read, whether it writes "
-        "there or only names them: UCG's kernel scripts, in the kernel start form, and the operator in a terminal "
-        "outside the session write there. The way out: read a record with the Read tool, or with a plain read in Bash, "
-        f"{_plain_read_text()}; search or list the records with the Grep or Glob tool. Where the command "
+        "The guard and UCG's scripts take their run values from those records, and the guard cannot tell from a "
+        "command's text all that bash does with a path it names, so it refuses any tool call that names them where "
+        "bash runs a command on the name, a Bash or Monitor command that only reads them included: UCG's kernel "
+        "scripts, in the kernel start form, and the operator in a terminal outside the session write there. The way "
+        f"out: to read a record, {_READ_WAY}. Where the command "
         "only carries text that names them (a commit message, a pull request's body, a script), write that text "
         "with the Write tool and pass the file (`git commit -F <file>`, `gh pr create --body-file <file>`, "
         "`python3 <file>`); to change a source file that names them, use the Edit tool."
@@ -7313,8 +7099,8 @@ def _records_gate(event: dict) -> None:
             if found is not None:
                 segment, word, folder, why = found
                 _records_deny(
-                    f"this Bash command, because its segment {_shown(segment)} is no plain read and its word "
-                    f"{_shown(word)} reaches {folder}",
+                    f"this Bash command, because its segment {_shown(segment)} names {_shown(word)}, which reaches "
+                    f"{folder}",
                     why,
                     "*" in word,
                 )

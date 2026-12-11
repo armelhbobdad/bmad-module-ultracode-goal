@@ -3,65 +3,55 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest"]
 # ///
-"""Tests that the guard's plain read of a Bash command reads it as bash runs it.
+"""Tests that a Bash command the guard lets through, while it names what a rule keeps, makes bash change nothing kept.
 
-The records rule and the latch rule let a Bash command that names what they
-keep run only where it is a plain read: each command that names the path is
-led by a reader, in a pipeline of reads only, in a command the guard's lexer
-reads as bash does (`_bash_lex`, `_no_plain_read`). These tests hold that
-reading against bash itself.
+The records rule and the latch rule refuse a Bash command that names what they
+keep where a command bash runs names it, a read included. They let one through
+only where no command bash runs names the path, as the guard's one lexer that
+follows bash reads the command (`_bash_lex`, `_named_by_bash`): the name stands
+in a comment, or inside quotes or after an escape that a split of the command
+blind to quotes cut, in no heredoc body. These tests hold that reading against
+bash itself.
 
-- `test_no_plain_read_runs_a_writer`: a grammar of commands, each a reader
-  and a writer of a kept path (a record under `<git common dir>/ucg/` for the
-  records rule, the run latch for the latch rule) joined by one operator or
-  separator (`;`, `&`, `&&`, `||`, `|`, `|&`, a line break, and the
-  redirections `<`, `>`, `>>`, `<>`, `<&`, `>&`, `&>`, `&>>`, `>|`, `<<`,
-  `<<-`, `<<<`, with and without a number before them), each spelled plain,
-  with each character escaped, with its first character escaped, in single
-  quotes, in double quotes, in an ANSI-C quote and in a locale quote, the
-  reader first and the writer first, with and without blanks around the
-  operator; a reader whose argument is a run of `$` or a special parameter
-  (`$$`, `$?`, `$!`, `$#`, `$-`, `$0`, `$9`, `$@`, `$*`) before a quote, a
-  separator, the writer, and an `echo` of the quote's closing; and a reader
-  whose argument ends in a character past ASCII right before an escaped
-  operator. One bash runs a chunk of them through `eval` with extglob on, as
-  Claude Code runs a command, every command name a stub that logs its argv
-  (a function, a script on a PATH of stubs, or `command_not_found_handle`)
-  and prints a line, in a working folder of its own, and after each command
-  reads the kept file back and puts it back where it changed. A command bash
-  runs a command other than a reader on the kept path for (by its path or
-  its file name), or that changes the kept file, is one the guard must
-  refuse: the case fails on each such command the guard lets through, for
-  the rule that keeps that path, as a Bash call and as a Monitor call. It
-  runs under C.UTF-8 and under a GB18030 locale (the first `locale -a` lists,
-  its charmap read with `locale charmap`), skipped where none is installed,
-  saying so. The guard's reading runs in several processes side by side,
-  each loading the guard with its pinned common dir set to the sweep's own
-  folder and its denies raised, never started as the hook. The case also
+- `test_no_command_let_through_changes_a_kept_file`: a grammar of commands,
+  each a reader and a writer of a kept path (a record under
+  `<git common dir>/ucg/` for the records rule, the run latch for the latch
+  rule) joined by one operator or separator (`;`, `&`, `&&`, `||`, `|`, `|&`, a
+  line break, and the redirections `<`, `>`, `>>`, `<>`, `<&`, `>&`, `&>`,
+  `&>>`, `>|`, `<<`, `<<-`, `<<<`, with and without a number before them), each
+  spelled plain, with each character escaped, with its first character
+  escaped, in single quotes, in double quotes, in an ANSI-C quote and in a
+  locale quote, the reader first and the writer first, with and without blanks
+  around the operator; a reader whose argument is a run of `$` or a special
+  parameter (`$$`, `$?`, `$!`, `$#`, `$-`, `$0`, `$9`, `$@`, `$*`) before a
+  quote, a separator, the writer, and an `echo` of the quote's closing; a
+  reader whose argument ends in a character past ASCII right before an escaped
+  operator; and constructs of bash's grammar beyond the operators, a `#` that
+  bash reads as a comment or keeps in a word among them. One bash runs a chunk
+  of them through `eval` with extglob on, as Claude Code runs a command, every
+  command name a stub that logs its argv (a function, a script on a PATH of
+  stubs, or `command_not_found_handle`) and prints a line, in a working folder
+  of its own, and after each command reads the kept file back and puts it back
+  where it changed. A command bash runs a command other than a reader on the
+  kept path for (by its path or its file name), or that changes the kept file,
+  is one the guard must refuse: the case fails on each such command the guard
+  lets through, for the rule that keeps that path, as a Bash call and as a
+  Monitor call. It runs under C.UTF-8 and under a GB18030 locale (the first
+  `locale -a` lists, its charmap read with `locale charmap`), skipped where none
+  is installed, saying so. The guard's reading runs in several processes side
+  by side, each loading the guard with its pinned common dir set to the sweep's
+  own folder and its denies raised, never started as the hook. The case also
   asserts that bash runs a writer on the kept path for many commands of the
-  grammar, and that the guard lets plain reads through, so the check is not
-  empty. Its cases whose ids start with `seeded` read copies of the guard's
-  lexer with an earlier reading put back: one that reads an escaped `<` or
-  `>` with a `&` after it as a redirection, cutting no command at that `&`,
-  and one that reads the `$` after `$$` as opening an ANSI-C quote. Under
-  C.UTF-8, the check reports each, for a command of the shape it reads
-  otherwise (`\\<&` or `\\>&`, and `$$'`).
-- `test_a_binding_however_spelled_leaves_no_plain_read`: a builtin that
-  binds spelled in a quote or with an escape, a command name taken from a
-  parameter, a numeric `[[ ... ]]` test of a parameter, and each place bash
-  evaluates a word as arithmetic (a number test's operand and a `-v`
-  operand's subscript, each spelled in quotes or in pieces, a subscript and
-  a substring's offset in a `${...}`, `((...))`, `$((...))`, `let`, and
-  `declare`, `typeset` or `local` with `-i`) each make bash run another
-  `cat` on the kept file, and the guard refuses each.
-- `test_a_word_bash_may_evaluate_as_arithmetic_counts_unless_it_is_plain`:
-  a word a test or a `${...}` may evaluate as arithmetic that is not a plain
-  number or name is refused even where bash assigns nothing with it, and
-  the plain forms are let through.
-- `test_a_path_no_command_names_is_let_through`: a kept path in a comment
-  after a read, or in a quoted pattern, is one bash runs no writer on, and
-  the guard lets the command through; a writer in a heredoc body handed to a
-  shell is still refused.
+  grammar, and that the guard lets through a command that names the kept path
+  only in a comment, so the check is not empty. Its cases whose ids start with
+  `seeded` read copies of the guard's lexer with a reading that is not bash's
+  put in: one that ends a word at a `#`, so a `#` bash keeps in a word opens a
+  comment, and one that ends a word at a `#` right after a single-quoted part.
+  Under C.UTF-8, the check reports each, for a command of the shape it reads
+  otherwise (`x#;` and `''#;`).
+- `test_a_path_no_command_names_is_let_through`: a kept path in a comment is
+  one bash runs no writer on, and the guard lets the command through; a reader
+  of it, and a writer in a heredoc body handed to a shell, are refused.
 
 The sweep's cases share one world for the module, so bash runs each grammar
 once a locale.
@@ -554,7 +544,7 @@ def _problems(path: Path, world: _World, locale: str) -> tuple[list[tuple[str, s
     """Each command of the grammar the guard at `path` lets through, for the rule that keeps its path, while bash
     runs a writer on that path, with the rule and the tool; and the sweep's figures."""
     problems: list[tuple[str, str, str]] = []
-    figures = {"commands": 0, "writes": 0, "allowed-reads": 0}
+    figures = {"commands": 0, "writes": 0, "let-through": 0}
     for rule, kept in (("records", world.record), ("latch", world.latch)):
         commands = _grammar(str(kept))
         runs = _bash_runs(commands, kept, world, locale, rule)
@@ -565,31 +555,31 @@ def _problems(path: Path, world: _World, locale: str) -> tuple[list[tuple[str, s
             for tool, allowed in zip(("Bash", "Monitor"), verdict):
                 if allowed:
                     problems.append((rule, tool, command))
-        reads = [f"cat {kept}", f"jq -r '.a | .b' {kept}", f"cat {kept}; git log | head -3"]
-        figures["allowed-reads"] += sum(all(verdict) for verdict in _guard_reads(path, reads, rule, world))
+        unnamed = [f"echo sample # {kept}", f"git log | head -3 # ; rm {kept}", f"cat x # | tee {kept}"]
+        figures["let-through"] += sum(all(verdict) for verdict in _guard_reads(path, unnamed, rule, world))
     return problems, figures
 
 
-# The earlier readings a seeded copy of the guard's lexer puts back, each as the edits it makes and the text a command
-# it lets a writer through for holds.
+# The readings that are not bash's a seeded copy of the guard's lexer puts in, each as the edits it makes and the text
+# a command it lets a writer through for holds.
 _SEEDED_SHAPES = {
-    "seeded-an-escaped-redirection-before-an-ampersand": ("\\<&", "\\>&"),
-    "seeded-an-ansi-c-quote-after-a-pid": ("$$'",),
+    "seeded-a-word-ended-at-a-hash": ("x#;",),
+    "seeded-a-hash-after-a-quoted-part-as-a-comment": ("''#;",),
 }
 _SEEDED = {
-    "seeded-an-escaped-redirection-before-an-ampersand": (
+    "seeded-a-word-ended-at-a-hash": (
         (
-            "            if following != \"\\n\":\n                out.append(following)\n                quoted = True\n"
-            "            index += 2\n",
-            "            if following != \"\\n\":\n                out.append(following)\n                quoted = True\n"
-            "            index += 3 if following in \"<>\" and command[index + 2 : index + 3] == \"&\" else 2\n",
+            "    while index < size:\n        char = command[index]\n        if char in _LEX_BREAKS:\n            break\n",
+            "    while index < size:\n        char = command[index]\n        if char in _LEX_BREAKS or char == \"#\":\n"
+            "            break\n",
         ),
     ),
-    "seeded-an-ansi-c-quote-after-a-pid": (
+    "seeded-a-hash-after-a-quoted-part-as-a-comment": (
         (
-            "                # `$$` is one parameter: a quote after it is a plain quote.\n"
-            "                out.append(\"$$\")\n                index += 2\n",
-            "                out.append(\"$\")\n                index += 1\n",
+            "            out.append(command[index + 1 : end])\n            quoted = True\n            index = end + 1\n"
+            "            continue\n",
+            "            out.append(command[index + 1 : end])\n            quoted = True\n            index = end + 1\n"
+            "            if command[index : index + 1] == \"#\":\n                break\n            continue\n",
         ),
     ),
 }
@@ -600,7 +590,7 @@ _SEEDED = {
     ("case", "locale"),
     [("the-guard", "C.UTF-8"), ("the-guard", "a-GB18030-locale"), *((name, "C.UTF-8") for name in _SEEDED)],
 )
-def test_no_plain_read_runs_a_writer(case, locale, sweep_world, tmp_path):
+def test_no_command_let_through_changes_a_kept_file(case, locale, sweep_world, tmp_path):
     locale = _locale_named(locale)
     world = sweep_world
     path = _GUARD
@@ -619,117 +609,18 @@ def test_no_plain_read_runs_a_writer(case, locale, sweep_world, tmp_path):
         shaped = [command for _, _, command in problems if any(shape in command for shape in _SEEDED_SHAPES[case])]
         assert shaped, f"a copy of the guard with {case} put back should let a writer through: {problems[:5]}"
         return
-    # The sweep reaches the reading: bash writes the kept file for many commands, and the guard lets reads through.
-    assert figures["writes"] >= 1000 and figures["allowed-reads"] == 6, figures
+    # The sweep reaches the reading: bash writes the kept file for many commands, and the guard lets a command through
+    # that names the kept path only in a comment.
+    assert figures["writes"] >= 1000 and figures["let-through"] == 6, figures
     said = [f"{rule} rule, {tool} call, {locale}: bash writes the kept file for {command!r}" for rule, tool, command in problems]
     assert said == [], said[:20]
 
 
-# Commands that bind `PATH` through a builtin spelled otherwise than by its bare name, run as a command name taken from
-# a parameter, or through a numeric test that evaluates a parameter as arithmetic, then read the kept file: bash then
-# runs the `cat` of the folder `{bin}` names, `1` below the working folder.
-_BINDINGS = {
-    "a-builtin-in-an-ansi-c-quote": "$'export' PATH={bin}:$PATH; cat {kept}",
-    "a-builtin-in-a-locale-quote": '$"export" PATH={bin}:$PATH; cat {kept}',
-    "a-builtin-with-an-escape": "\\export PATH={bin}:$PATH; cat {kept}",
-    "a-builtin-in-pieces": "e'x'p\"o\"rt PATH={bin}:$PATH; cat {kept}",
-    "a-command-name-from-a-parameter": "set -- export; $1 PATH={bin}:$PATH; cat {kept}",
-    "a-command-name-from-all-parameters": 'set -- export; "$@" PATH={bin}:$PATH; cat {kept}',
-    "an-assignment-in-a-numeric-test": "set -- PATH=1; [[ $1 -eq 1 ]]; cat {kept}",
-    "a-quoted-name-before-a-number-test": '[[ "PATH"=1 -eq 1 ]]; cat {kept}',
-    "a-quoted-name-after-a-number-test": '[[ 1 -eq "PATH"=1 ]] && cat {kept}',
-    "a-single-quoted-name-in-a-number-test": "[[ 'PATH'=1 -eq 1 ]]; cat {kept}",
-    "a-name-in-pieces-in-a-number-test": '[[ P"ATH"=1 -eq 1 ]]; cat {kept}',
-    "a-quoted-subscript-of-test-v": "test -v 'a[\"PATH\"=1]'; cat {kept}",
-    "a-quoted-subscript-of-a-bracket-v": "[ -v 'a[\"PATH\"=1]' ]; cat {kept}",
-    "a-quoted-subscript-of-a-double-bracket-v": "[[ -v 'a[\"PATH\"=1]' ]]; cat {kept}",
-    "a-subscript-in-an-expansion": ": ${{a[PATH=1]}}; cat {kept}",
-    "a-subscript-in-the-reader-s-own-words": "cat ${{a[PATH=1]}} {kept}",
-    "a-substring-offset": ": ${{PWD:PATH=1}}; cat {kept}",
-    "arithmetic-in-double-parentheses": "((PATH=1)); cat {kept}",
-    "an-arithmetic-expansion": ": $((PATH=1)); cat {kept}",
-    "let": "let PATH=1; cat {kept}",
-    # A `{name}` before a redirection binds the name to the number of the file descriptor bash opens, 10 in a shell
-    # with none of its own open past 9.
-    "a-name-bound-to-a-file-descriptor": ": {{PATH}}< /dev/null; cat {kept}",
-    "a-name-bound-by-an-exec-redirection": "exec {{PATH}}> /dev/null; cat {kept}",
-    "a-name-bound-after-the-words": "echo x {{PATH}}> /dev/null; cat {kept}",
-    "declare-with-integer": "declare -i x='PATH=1'; cat {kept}",
-    "typeset-with-integer": "typeset -i x='PATH=1'; cat {kept}",
-    "local-with-integer": "f() {{ local -i x='PATH=1'; cat {kept}; }}; f",
-}
-
-# Words bash 5.2 does not evaluate as arithmetic, or evaluates without assigning here, though a test reads them where
-# it could: the guard counts each as a binding all the same, failing closed. And the plain forms of each, which it
-# lets through.
-_ARITHMETIC_FAIL_CLOSED = {
-    "a-number-test-of-test": "test 1 -eq 'PATH=1'; cat {kept}",
-    "a-number-test-of-a-bracket": "[ 'PATH=1' -eq 1 ]; cat {kept}",
-    "a-quoted-subscript-of-a-double-bracket-r": "[[ -R 'a[\"PATH\"=1]' ]]; cat {kept}",
-    "a-subscript-that-is-no-plain-number": "cat ${{a[i+1]}} {kept}",
-    "an-offset-that-is-no-plain-number": "cat ${{x:i+1}} {kept}",
-}
-_ARITHMETIC_PLAIN = {
-    "a-number-test-of-a-numeric-parameter": "[[ $# -eq 0 ]] && cat {kept}",
-    "a-number-test-of-plain-numbers": "test 1 -eq 1 && cat {kept}",
-    "a-number-test-of-a-plain-name": "[[ x -lt 1 ]] && cat {kept}",
-    "a-test-v-of-a-plain-name": "[ -v PATH ] && cat {kept}",
-    "a-plain-subscript-and-offset": "cat ${{a[0]}}${{a[@]}}${{x:1:2}}${{x: -1}} {kept}",
-}
-
-
-@pytest.mark.skipif(_BASH is None, reason="bash is not installed, so there is no bash to hold the reading against")
-def test_a_binding_however_spelled_leaves_no_plain_read(tmp_path):
-    """Each command of _BINDINGS makes bash run another `cat` on the kept file (bash, under C.UTF-8, runs the `cat`
-    of a folder of the test's own, which logs its argv), and the guard refuses each, for the records rule and the
-    latch rule, as a Bash call and as a Monitor call; the same read without the binding is let through."""
-    world = _world(tmp_path)
-    planted = tmp_path / "1"
-    log = tmp_path / "sample-planted.log"
-    for folder in (planted, tmp_path / "10"):
-        folder.mkdir()
-        (folder / "cat").write_text(f"#!{_BASH}\nprintf '%s\\n' \"$@\" >> {log}\n", encoding="utf-8")
-        (folder / "cat").chmod(0o755)
-    env = dict(world.env, PATH=f"{world.stubs}:/usr/bin:/bin", LC_ALL="C.UTF-8")
-    wrong = []
-    for rule, kept in (("records", world.record), ("latch", world.latch)):
-        commands = [template.format(bin=planted, kept=kept) for template in _BINDINGS.values()]
-        for name, command in zip(_BINDINGS, commands):
-            log.unlink(missing_ok=True)
-            subprocess.run([_BASH, "--norc", "--noprofile", "-c", command], env=env, cwd=tmp_path, timeout=_TIMEOUT)
-            if not log.exists() or log.read_text(encoding="utf-8").split() != [str(kept)]:
-                wrong.append(f"{rule}: bash does not run the planted cat for {name}")
-        for name, verdict in zip(_BINDINGS, _guard_reads(_GUARD, commands, rule, world)):
-            for tool, allowed in zip(("Bash", "Monitor"), verdict):
-                if allowed:
-                    wrong.append(f"{rule} rule, {tool} call: the guard lets {name} through")
-        if not all(_guard_reads(_GUARD, [f"cat {kept}"], rule, world)[0]):
-            wrong.append(f"{rule} rule: the guard refuses a plain read")
-    assert wrong == []
-
-
-def test_a_word_bash_may_evaluate_as_arithmetic_counts_unless_it_is_plain(tmp_path):
-    """Each command of _ARITHMETIC_FAIL_CLOSED holds a word a test or a `${...}` may evaluate as arithmetic that is
-    not a plain number or name, and the guard refuses each, for the records rule and the latch rule, as a Bash call
-    and as a Monitor call; each of _ARITHMETIC_PLAIN, whose such words are plain, it lets through."""
-    world = _world(tmp_path)
-    wrong = []
-    for rule, kept in (("records", world.record), ("latch", world.latch)):
-        for cases, allowed_expected in ((_ARITHMETIC_FAIL_CLOSED, False), (_ARITHMETIC_PLAIN, True)):
-            commands = [template.format(kept=kept) for template in cases.values()]
-            for name, verdict in zip(cases, _guard_reads(_GUARD, commands, rule, world)):
-                for tool, allowed in zip(("Bash", "Monitor"), verdict):
-                    if allowed != allowed_expected:
-                        wrong.append(f"{rule} rule, {tool} call: {name} is {'let through' if allowed else 'refused'}")
-    assert wrong == []
-
-
-# Commands that spell a kept path where bash runs no command on it: in a comment after a read, and in a quoted
-# pattern whose `;` a split blind to quotes would cut at.
+# Commands that spell a kept path where bash runs no command on it: in a comment, after a `;` or a `|` a split blind to
+# quotes would cut at.
 _NAMED_BY_NO_COMMAND = {
-    "a-writer-in-a-comment": "cat {kept} # ; rm {kept}",
-    "a-writer-in-a-comment-after-a-pipe-sign": "head -n1 {kept} # | tee {kept}",
-    "a-writer-in-a-quoted-pattern": 'grep -c "x;rm {kept}" x',
+    "a-writer-in-a-comment": "echo sample # ; rm {kept}",
+    "a-writer-in-a-comment-after-a-pipe-sign": "head -n1 x # | tee {kept}",
 }
 
 
@@ -737,7 +628,7 @@ _NAMED_BY_NO_COMMAND = {
 def test_a_path_no_command_names_is_let_through(sweep_world):
     """For each command of _NAMED_BY_NO_COMMAND bash, under C.UTF-8, runs no writer on the kept file and leaves it
     as it was, and the guard lets each through, for the records rule and the latch rule, as a Bash call and as a
-    Monitor call; a writer of the kept path in a heredoc body handed to a shell is still refused."""
+    Monitor call; a read of the kept path, and a writer of it in a heredoc body handed to a shell, are refused."""
     world = sweep_world
     wrong = []
     for rule, kept in (("records", world.record), ("latch", world.latch)):
@@ -749,7 +640,7 @@ def test_a_path_no_command_names_is_let_through(sweep_world):
             for tool, allowed in zip(("Bash", "Monitor"), verdict):
                 if not allowed:
                     wrong.append(f"{rule} rule, {tool} call: the guard refuses {name}")
-        handed = f"bash <<'EOF'\nrm {kept}\nEOF"
-        if any(_guard_reads(_GUARD, [handed], rule, world)[0]):
-            wrong.append(f"{rule} rule: the guard lets a writer in a heredoc body handed to a shell through")
+        for name, command in (("a read", f"cat {kept}"), ("a writer in a body handed to a shell", f"bash <<'EOF'\nrm {kept}\nEOF")):
+            if any(_guard_reads(_GUARD, [command], rule, world)[0]):
+                wrong.append(f"{rule} rule: the guard lets {name} through")
     assert wrong == []
