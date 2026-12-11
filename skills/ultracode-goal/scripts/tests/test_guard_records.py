@@ -52,12 +52,17 @@ it.
   read, below a folder an option names, or through a hard-linked copy, and a moved checkout that spells pin copy 1's
   name, a path from `~` with a glob in place of the key, and a `**` into the git common dir, whether or not the
   command shows `dotglob`, are refused by the key, the name or the folder they spell; what the stated limits leave
-  out (a command on a folder above the records, a `..` or a glob after a link into them, a relative path after a
-  `cd` that spells neither, one below a folder an option names with a glob in place of the key) is let through, each
-  case naming the stated-limit words in the guard's docstring that cover it.
+  out (a command on a folder above the records, a search that walks into them, a path a substitution builds, a
+  script the session wrote, a `..` or a glob after a link into them, a relative path after a `cd` that spells
+  neither, one below a folder an option names with a glob in place of the key) is let through, each case naming the
+  stated-limit words in the guard's docstring that cover it.
 - `test_a_brace_group_is_read_where_bash_expands_it`: a brace group past the cap in quotes is text and is let
   through, and so is one in a quoted heredoc body written to a file; one past the cap unquoted, and one in a body
   piped into a shell or handed to bash, which bash shows removing pin copy 1, are refused.
+- `test_the_rules_say_what_they_do_not_see`: `SECURITY.md` says that the rules refuse a call that names what they
+  keep and do not see one that reaches it without naming it, each limit with its example, that against a spelling
+  built to get around them they are best effort, that a script the session writes and runs is not seen, and how many
+  levels down a payload is read; neither it, the guard's docstring nor the two fragments promises more.
 - `test_the_refusal_names_the_word_and_the_folder`: a refusal quotes the word that matched and the folder it reached,
   and names the Read and Glob tools as the way to read the records, and no plain read.
 - `test_security_md_says_when_a_named_record_is_let_through`: for each case the guard decides on a command that names
@@ -780,6 +785,38 @@ def test_a_brace_group_is_read_where_bash_expands_it(launch_repository, tmp_path
     assert wrong == []
 
 
+# What the rules say they do not see, each with its example, in SECURITY.md, and the promises they no longer make.
+_NOT_SEEN = (
+    "It does not see a command that reaches one without naming it, by mistake or not",
+    "best effort, and a script the session writes and then runs is not seen at all, so do not rely on it as a sandbox",
+    "They refuse a call that names what they keep; they do not see a call that reaches it without naming it, by mistake or not",
+    "`git clean -fdx`",
+    "`git stash --all`",
+    "`rm -rf _bmad-output`",
+    "`rm -rf ~/.ultracode-goal/repos`",
+    "`find . -name '*.json' -delete`",
+    '`rm -rf "$(git rev-parse --git-common-dir)/ucg"`',
+    "three levels down. A command that hands text to a shell a fourth time inside that text is refused",
+)
+_NO_LONGER_SAID = ("by mistake or by a plain command", "never in its index", "stops the model's tool calls from")
+
+
+def test_the_rules_say_what_they_do_not_see():
+    root = _SCRIPTS.parents[2]
+    security = " ".join((root / "SECURITY.md").read_text(encoding="utf-8").split())
+    texts = {
+        "SECURITY.md": security,
+        "the guard's docstring": _docstring_words(),
+        **{
+            name: " ".join((root / "changes" / name).read_text(encoding="utf-8").split())
+            for name in ("guard-keeps-ucg-records.yaml", "guard-latch-reads-as-bash.yaml")
+        },
+    }
+    wrong = [f"SECURITY.md does not say {words!r}" for words in _NOT_SEEN if words not in security]
+    wrong += [f"{name} still says {words!r}" for name, text in texts.items() for words in _NO_LONGER_SAID if words in text]
+    assert wrong == []
+
+
 # ---------------------------------------------------------------------------
 # Ways around the rule
 # ---------------------------------------------------------------------------
@@ -805,7 +842,7 @@ def _ways_around(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str, 
     links.mkdir()
     os.symlink(pinned["root"] / "segments", links / "sample-to-segments")
     os.symlink(pinned["root"], links / "sample-to-the-state-root")
-    folder_above = "a command on a folder above them (moving or removing the checkout, the git common dir, the state root's base or its `repos` folder, or copying a folder over one of them)"
+    folder_above = "A command on a folder above them (moving or removing the checkout, the git common dir, the state root's base or its `repos` folder, `rm -rf ~/.ultracode-goal/repos`, or copying a folder over one of them"
     spells_neither = "a path that spells neither kept folder nor one of those names"
     glob_for_the_key = "or below a folder an option names (`env -C ~`, `tar -C ~`), that does not spell the key (a glob in its place, say)"
     bare_history_name = "a `pin-history.jsonl` or `run-history.jsonl` with no `/` in front, outside the kept folders"
@@ -856,6 +893,15 @@ def _ways_around(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str, 
         "a-glob-for-the-key-in-a-path-from-home": (f"rm -rf ~/{repos}/*/segments", ""),
         # A history name with no `/` in front.
         "a-history-name-with-no-slash": ("find / -name run-history.jsonl -delete", bare_history_name),
+        "a-search-that-walks-into-the-common-dir": (
+            f"cd {_q(top)} && find . -name '*.json' -delete",
+            "a search that walks into them (`find . -name '*.json' -delete` from the checkout)",
+        ),
+        "a-path-a-substitution-builds": (
+            f'cd {_q(top)} && rm -rf "$(git rev-parse --git-common-dir)/ucg"',
+            'a path a program builds at run time (`rm -rf "$(git rev-parse --git-common-dir)/ucg"`',
+        ),
+        "a-script-written-then-run": ("bash sample-cleanup.sh", "a script the session writes and then runs"),
         # A `**` into the git common dir counts as crossing `.git` whether or not the command shows `dotglob`.
         "a-globstar-into-the-git-common-dir": (f"shopt -s globstar; rm -f {_q(top)}/**/ucg/pin.json", ""),
         "a-globstar-into-the-git-common-dir-with-dotglob-in-pieces": (

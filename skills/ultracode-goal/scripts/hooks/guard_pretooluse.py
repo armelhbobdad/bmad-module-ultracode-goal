@@ -52,8 +52,14 @@ Enforces invariants that must NOT live in memory (context, not enforcement):
      Accepted residual, as for the store below: a search of a folder above
      .claude-mem (a Grep, a `grep -r` or a `**` glob from the home folder).
   7. Cross-Session Recall, local run store and latch file: while a run latch
-     is present, the model's tool calls may read the latch but not change it,
-     and may not reach the store the latch names.
+     is present, a tool call of the model's that names the latch, but a read
+     with the Read, Grep or Glob tool, or names the store the latch names, is
+     refused: by its path, or the latch by its file name, in the spellings
+     the guard reads, as a session names one by mistake. A call that reaches
+     either without naming it, by mistake or not, is not seen (the accepted
+     residual below); against a spelling built to get around them the rules
+     are best effort, and a script the session writes and then runs is not
+     seen at all: they are no sandbox.
      - The latch file, whatever the latch holds: a Write, Edit, MultiEdit or
        NotebookEdit call that names the latch path is denied, and so is a Bash
        segment that names it, by path or by its file name on its own
@@ -91,8 +97,10 @@ Enforces invariants that must NOT live in memory (context, not enforcement):
      as written. For both, a variable holding part of the path or the name,
      a script that names the store or the latch in its contents, whether a
      file tool or a heredoc fed to `cat` or `tee` wrote it), commands on an
-     ancestor directory (a search of it, removing the implementation
-     artifacts folder, a `git clean` or `git stash --all`), repo-wide
+     ancestor directory (a search that walks into it, such as `find . -name
+     '*.json' -delete`, removing the implementation artifacts folder or one
+     above it, `rm -rf _bmad-output`, a `git clean -fdx` or a `git stash
+     --all`), repo-wide
      searches that reach a store inside the workspace, the interpreter `uv`
      or `python` resolves to, with the configuration it reads (in the kernel
      start form, the interpreter at the recorded start path, whatever that
@@ -226,10 +234,14 @@ kernel-form class:
 UCG's records (G-protected-record-01, its own section below): on a
 repository a segment launch pinned, whatever its segment folders hold, the
 guard takes its run values from the current segment's record under the
-state root and finds that state root through pin copy 1, so it keeps a
-session from writing under the state root (the folder pin copy 1 names) or
-under `<git common dir>/ucg/` by mistake or by a plain command. It reads a
-path as the latch rule reads the latch: as spelled, against the call's
+state root and finds that state root through pin copy 1, so it refuses a
+call that names a path under the state root (the folder pin copy 1 names)
+or under `<git common dir>/ucg/` itself, as a session names one by
+mistake. A command that reaches either without naming it, by mistake or
+not, is not seen (the stated limits below); against a spelling built to
+get around it the rule is best effort, and a script the session writes
+and then runs is not seen at all: it is no sandbox. It reads a path as
+the latch rule reads the latch: as spelled, against the call's
 working folder, `~`, the home and working-folder spellings and brace
 expansion read as the store rule reads them, its links resolved where they
 exist when the call is checked; and a name on its own counts, as the
@@ -305,21 +317,27 @@ history expansion. It refuses:
   create --body-file <file>`, `python3 <file>`), or change a source file
   with the Edit tool; UCG's kernel scripts, and the operator outside the
   session, write there.
-  Stated limits, as for the recall store: a path a program builds at run
-  time (from a variable, from what it reads, from an archive's members,
-  from the contents of a folder it copies whole), and a path spelled in a
-  way outside the closed list above, which counts as one; a path that
+  Stated limits, as for the recall store: a command that reaches either
+  folder without naming it is not seen, by mistake or not. A command on a
+  folder above them (moving or removing the checkout, the git common dir,
+  the state root's base or its `repos` folder, `rm -rf
+  ~/.ultracode-goal/repos`, or copying a folder over one of them; with the
+  state root inside the checkout, `git clean -fdx` or `git stash --all`);
+  a search that walks into them (`find . -name '*.json' -delete` from the
+  checkout); a script the session writes and then runs; a path a program
+  builds at run time (`rm -rf "$(git rev-parse --git-common-dir)/ucg"`,
+  one from a variable, from what it reads, from an archive's members, from
+  the contents of a folder it copies whole), and a path spelled in a way
+  outside the closed list above, which counts as one; a path that
   spells neither kept folder nor one of those names (a relative path after
   a `cd` into a folder above them, or below a folder an option names (`env
   -C ~`, `tar -C ~`), that does not spell the key (a glob in its place,
   say); a `..` or a glob after a link that leads into them; a
   `pin-history.jsonl` or `run-history.jsonl` with no `/` in front, outside
   the kept folders (`find / -name run-history.jsonl -delete`)), though a
-  path from `/` or `~` with a glob in place of the key still counts; a
-  command on a folder above them (moving or removing the checkout, the git
-  common dir, the state root's base or its `repos` folder, or copying a
-  folder over one of them); and any tool other than the ones this guard
-  reads (Bash, Monitor and the four file tools above).
+  path from `/` or `~` with a glob in place of the key still counts; and
+  any tool other than the ones this guard reads (Bash, Monitor and the
+  four file tools above).
   A path that takes more than _MAX_LONG_LOOKUPS lookups to resolve is
   refused as too long to check.
 
@@ -7682,9 +7700,11 @@ def _kernel_start_gate(command: str) -> None:
 # checkout and the skill root from the same record. A record a session wrote would hand them its own values (a
 # protected-branch list without `main`, a later segment's record, a pin copy naming another state root), so on such a
 # repository, whatever its segment folders hold, the guard refuses (G-protected-record-01) a session's write under the
-# state root (the folder pin copy 1 names, and the one the resolver gives) and under `<git common dir>/ucg/`. It keeps
-# a session from writing them by mistake or by a plain command, as its other rules keep what they keep, and it states
-# what a command built to get around it can do. It reads a path as the latch rule reads the latch: the path as spelled,
+# state root (the folder pin copy 1 names, and the one the resolver gives) and under `<git common dir>/ucg/`, where a
+# call names either itself, as a session names one by mistake. A command that reaches either without naming it, by
+# mistake or not, is not seen (the stated limits below); against a spelling built to get around it the rule is best
+# effort, and a script the session writes and then runs is not seen at all. It reads a path as the latch rule reads
+# the latch: the path as spelled,
 # against the call's working folder, with `~`, the home and working-folder spellings and brace expansion read as the
 # store rule reads them, and its links resolved where they exist when the call is checked. And a name on its own
 # counts, as the latch's file name does, wherever it stands as a path piece (_record_names): the state root's own
@@ -7715,16 +7735,19 @@ def _kernel_start_gate(command: str) -> None:
 #     names, not for a change of what the commands after it run.
 # A Monitor call's command is a Bash command to the guard (_monitor_as_bash). Reading stays open through the Read,
 # Grep and Glob tools, which the guard leaves alone. Stated limits, as for the recall store:
-#   - a path a program builds at run time (from a variable, from what it reads, from an archive's members, from the
-#     contents of a folder it copies whole) is not seen, and a path spelled in a way outside the closed list above
-#     counts as one;
+#   - a command on a folder above them is not seen: moving or removing the checkout, the git common dir, the state
+#     root's base (`~/.ultracode-goal`) or its `repos` folder (`rm -rf ~/.ultracode-goal/repos`), or copying a folder
+#     over one of them; with the state root inside the checkout, `git clean -fdx` or `git stash --all`;
+#   - a search that walks into them is not seen (`find . -name '*.json' -delete` from the checkout);
+#   - a script the session writes and then runs is not seen;
+#   - a path a program builds at run time (`rm -rf "$(git rev-parse --git-common-dir)/ucg"`, from a variable, from
+#     what it reads, from an archive's members, from the contents of a folder it copies whole) is not seen, and a path
+#     spelled in a way outside the closed list above counts as one;
 #   - a path that spells neither kept folder nor one of those names (a relative path after a `cd` into a folder above
 #     them, or below a folder an option names (`env -C ~`, `tar -C ~`), that does not spell the key (a glob in its
 #     place, say); a `..` or a glob after a link that leads into them; a `pin-history.jsonl` or `run-history.jsonl`
 #     with no `/` in front, outside the kept folders) is not seen, though a path from `/` or `~` with a glob in place
 #     of the key still counts;
-#   - a command on a folder above them is not seen: moving or removing the checkout, the git common dir, the state
-#     root's base (`~/.ultracode-goal`) or its `repos` folder, or copying a folder over one of them;
 #   - a tool the guard does not read the command or path of (any tool but Bash, Monitor and the four file tools above)
 #     is not seen.
 _RECORDS_RULE = "G-protected-record-01"
