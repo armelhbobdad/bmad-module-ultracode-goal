@@ -46,7 +46,10 @@ it.
   substitution, a `trap` action or a `mapfile -C` callback is removed by bash (each wrapper found on the machine) and
   refused by the guard; a fourth shell or `eval` nested in the text three shells run is refused, while three, a third
   level that only still holds a `$` or a quote, and payloads holding separators a split blind to quotes cannot read
-  (`bash -c 'cd docs && ls'`, `timeout 60 bash -c 'ls; echo done'`, a `find -exec sh -c`) are let through. A seeded
+  (`bash -c 'cd docs && ls'`, `timeout 60 bash -c 'ls; echo done'`, a `find -exec sh -c`) are let through, as is a
+  Python heredoc body whose quoting bash cannot read beside a later command that may hand text to a shell (`uv run`
+  with a parameter among its words, `bash -c`, a parameter as the command word), the same body refused where a shell
+  runs it (`bash <<'EOF'`, a pipe into `bash`). A seeded
   copy of the guard that refuses no hand-off it cannot read lets the fourth shell through.
 - `test_ways_around_the_rule`: a path written through a link the same command makes, after a `cd` the rule does not
   read, below a folder an option names, or through a hard-linked copy, and a moved checkout that spells pin copy 1's
@@ -697,7 +700,10 @@ _HAND_OFFS = {
 }
 # A fourth shell nested in the text three shells run is refused whatever it runs; three levels, and a third level that
 # only still holds a `$` or a quote, are read and let through, as are separators inside a payload whose pieces a split
-# blind to quotes cannot read.
+# blind to quotes cannot read. A heredoc body fed to a program that is no shell is that program's input, never text a
+# shell runs, whatever later command may hand text to one: Python whose quoting bash cannot read is let through beside
+# a runner whose word may be a shell, and refused only where a shell runs it.
+_INTERPRETER_BODY = "names = load(sample)[\"inputs\"][\".sample/notes\"][\"entries\"]\nold = '''it's'''\n"
 _NESTED = {
     "a-fourth-shell": ("deny", "bash -c \"bash -c \\\"bash -c 'bash -c ls'\\\"\""),
     "a-fourth-eval": ("deny", "eval \"eval \\\"eval 'eval ls'\\\"\""),
@@ -707,6 +713,11 @@ _NESTED = {
     "an-and-in-a-payload": ("allow", "bash -c 'cd docs && ls'"),
     "a-separator-in-a-payload-timeout-starts": ("allow", "timeout 60 bash -c 'ls; echo done'"),
     "a-find-exec-payload": ("allow", "find . -name '*.md' -exec sh -c 'wc -l \"$1\"' _ {} \\;"),
+    "an-interpreter-body-beside-a-runner": ("allow", f"python3 - <<'EOF'\n{_INTERPRETER_BODY}EOF\nuv run pytest $T/test_sample.py"),
+    "an-interpreter-body-beside-a-shell-payload": ("allow", f"python3 - <<'EOF'\n{_INTERPRETER_BODY}EOF\nbash -c 'ls'"),
+    "an-interpreter-body-beside-a-parameter-command": ("allow", f"python3 - <<'EOF'\n{_INTERPRETER_BODY}EOF\n$RUNNER sample"),
+    "the-same-body-a-shell-runs": ("deny", f"bash <<'EOF'\n{_INTERPRETER_BODY}EOF"),
+    "the-same-body-piped-into-a-shell": ("deny", f"cat <<'EOF' | bash\n{_INTERPRETER_BODY}EOF"),
 }
 
 

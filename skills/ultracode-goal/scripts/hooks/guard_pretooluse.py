@@ -7092,15 +7092,15 @@ def _skeleton(text: str, structure: _Structure) -> str:
 def _substitution_texts(text: str) -> list[str]:
     """The text bash runs as commands inside `text` beside its own words: the body of each command or process
     substitution and each backquote body, nested ones too, as _shell_structure reads them, and each heredoc body
-    where bash may run one (the command hands text to a shell, _hands_text_to_a_shell: a body's own command is a
-    shell, or a pipe carries it on). A heredoc body under a quoted delimiter is text, its `$(...)` none. Where
+    bash may run (its own simple command hands text to a shell, or a pipe or a `>(...)` carries it on), not one fed
+    to a command that reads it as data or as another language's code, whatever else the command holds. A heredoc
+    body under a quoted delimiter is text, its `$(...)` none. Where
     _shell_structure is unsure, the rough reading (_rough_substitution_texts)."""
     structure = _shell_structure(text)
     if structure is None:
         return _rough_substitution_texts(text)
     bodies = [text[start:stop] for start, stop in structure.substitutions] + list(structure.backquotes)
-    if structure.heredocs and _hands_text_to_a_shell(text):
-        bodies += [text[body.start : body.stop] for body in structure.heredocs]
+    bodies += [text[body.start : body.stop] for body in structure.heredocs if body.runs]
     return bodies
 
 

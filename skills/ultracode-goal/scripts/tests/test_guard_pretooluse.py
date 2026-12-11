@@ -6816,6 +6816,35 @@ def test_text_handed_to_a_shell_is_read_a_second_time(latch_world: _StoreWorld, 
     assert wrong == []
 
 
+def test_an_interpreter_body_is_no_shell_text_beside_a_hand_off(latch_world: _StoreWorld) -> None:
+    """A heredoc body fed to a program that is no shell is that program's input, never text a shell runs, whatever
+    later command may hand text to one: Python whose quoting bash cannot read is let through beside a runner whose word
+    may be a shell, a `bash -c` or a parameter as the command word, and the same body is refused where a shell runs
+    it."""
+    body = "names = load(sample)[\"inputs\"][\".sample/notes\"][\"entries\"]\nold = '''it's'''\n"
+    allowed = {
+        "beside-a-runner": f"python3 - <<'EOF'\n{body}EOF\nuv run pytest $T/test_sample.py",
+        "beside-a-shell-payload": f"python3 - <<'EOF'\n{body}EOF\nbash -c 'ls'",
+        "beside-a-parameter-command": f"python3 - <<'EOF'\n{body}EOF\n$RUNNER sample",
+        "with-a-hand-off-on-its-own-line": f"python3 - <<'EOF' && bash -c 'ls'\n{body}EOF",
+    }
+    refused = {
+        "a-body-a-shell-runs": f"bash <<'EOF'\n{body}EOF",
+        "a-body-piped-into-a-shell": f"cat <<'EOF' | bash\n{body}EOF",
+    }
+    wrong = []
+    for name, command in allowed.items():
+        code, out = _bash(latch_world, command)
+        if (code, out) != (0, None):
+            wrong.append(f"{name}: refused ({out})")
+    for name, command in refused.items():
+        code, out = _bash(latch_world, command)
+        reason = (out or {}).get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+        if code != 2 or not reason.startswith("Cross-Session Recall guard: "):
+            wrong.append(f"{name}: {code} ({reason[:160]})")
+    assert wrong == []
+
+
 # --- A command read as bash reads it ---------------------------------------------
 # A command that names the latch is refused, a read included, whatever bash
 # command names it; a command is read as written and with its line
