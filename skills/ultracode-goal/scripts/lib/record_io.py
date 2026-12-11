@@ -45,7 +45,11 @@ every object carries ``schema``, an integer from 1.
   among them included, each with a note on stderr naming the log and the
   offset, and hands on no cut-line entry. Any other line that is not a whole
   entry, and a cut-line entry naming other bytes than the run right before it,
-  refuse the log.
+  refuse the log. With ``operator``, it reads a log only the operator writes,
+  the step log, where nothing appends: a line that holds only white space is
+  no entry, a last line with no line feed reads as a whole line, a line after
+  the last whole entry and an entry ``encode_line`` cannot write refuse the
+  log, and a refusal names a line by its place in the file.
 - A hash is lowercase sha256 hex: ``file_hash`` over a file's raw bytes,
   ``canonical_hash`` over canonical JSON (sorted keys, ``,`` and ``:``
   separators, no ASCII escaping, every string in Unicode normal form C).
@@ -74,6 +78,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import time
@@ -420,30 +425,73 @@ def read(path: str | os.PathLike, *, schema: int) -> dict:
     return _checked(path, _parse(Path(path).read_bytes()), schema)
 
 
-def read_lines(path: str | os.PathLike, *, schema: int, blank_lines: bool = False) -> list[dict]:
+def _operator_lines(data: bytes) -> tuple[bytes, list[int]]:
+    """The bytes of a log only the operator writes, as the log rule then reads them, and the line number in the file
+    of each of their lines: a line that holds only white space passed over, and a last line no line feed ends given
+    one."""
+    pieces = data.split(b"\n")
+    lines = [piece + b"\n" for piece in pieces[:-1]] + ([pieces[-1] + b"\n"] if pieces[-1] else [])
+    kept = [(number, line) for number, line in enumerate(lines, 1) if line.strip()]
+    return b"".join(line for _number, line in kept), [number for number, _line in kept]
+
+
+# Where a refusal or a note of the log rule names a line by its number, read in the bytes _operator_lines gives.
+_LINE_NUMBER = re.compile(r"line (\d+)")
+
+
+def _operator_entries(data: bytes, check, note) -> list[dict]:
+    """Every entry of a log holding `data` that only the operator writes, the step log, in order, by the rule the
+    fenced log_entries keeps, read in the bytes _operator_lines gives: a line that holds only white space is no entry,
+    and a last line no line feed ends is read as that line ended by one. A line after the last whole entry is no
+    append under way, since UCG appends nothing there: it refuses the log, as does an entry UCG cannot write back as
+    a line (encode_line: a NaN or infinite number, or a lone surrogate). Each refusal and note names a line by its
+    number in the file."""
+    kept, numbers = _operator_lines(data)
+
+    def in_file(text: str) -> str:
+        return _LINE_NUMBER.sub(lambda match: f"line {numbers[int(match.group(1)) - 1]}", text, count=1)
+
+    starts, entries = _lines(kept)
+    last = max((index for index, entry in enumerate(entries) if entry is not None), default=-1)
+    if last + 1 < len(entries):
+        raise RecordError(f"line {numbers[last + 1]} is not a whole entry, and no cut-line entry right after it names it")
+    try:
+        indexes = _kept(kept, starts, entries, check, lambda text: note(in_file(text)))
+    except NewerSchemaError:
+        raise
+    except RecordError as error:
+        raise RecordError(in_file(str(error))) from None
+    for index in indexes:
+        try:
+            encode_line(entries[index])
+        except UnicodeEncodeError:
+            raise RecordError(
+                f"line {numbers[index]} holds a lone surrogate (an escape such as \\ud800 with no pair), which UCG "
+                "cannot write back as a line"
+            ) from None
+        except ValueError:
+            raise RecordError(
+                f"line {numbers[index]} holds a number JSON does not carry (NaN, Infinity, or one too large for a "
+                "float), which UCG cannot write back as a line"
+            ) from None
+    return [entries[index] for index in indexes]
+
+
+def read_lines(path: str | os.PathLike, *, schema: int, operator: bool = False) -> list[dict]:
     """Every entry of the log at `path`, in order: cut-off bytes left out or skipped, no cut-line entry handed on, by
     the rule the fenced log_entries keeps for every reader, each entry's schema checked against `schema`. With
-    `blank_lines`, a line that holds only white space is no entry and is passed over, where the log without such lines
-    reads by that rule; otherwise the log is read as it stands, so a refusal names a line by its place in the file. The
-    step log, which only the operator writes, by hand or in an editor, is read so: no UCG writer leaves a blank line in
-    a log, and a blank line holds no entry to lose."""
+    `operator`, the log is one only the operator writes, by hand or in an editor, the step log, read as
+    _operator_entries reads it: a line that holds only white space is no entry, a last line with no line feed is read
+    as a whole line, a line after the last whole entry and an entry UCG cannot write back refuse the log, and a refusal
+    names a line by its place in the file. No UCG writer leaves a blank line in a log, and a blank line holds no entry
+    to lose."""
     log = Path(path)
     try:
         data = log.read_bytes()
         check = lambda entry: _checked(log, entry, schema)  # noqa: E731
         note = lambda text: _note(f"{log}: {text}")  # noqa: E731
-        if blank_lines:
-            # Lines as the log rule cuts them, at each line feed.
-            pieces = data.split(b"\n")
-            lines = [piece + b"\n" for piece in pieces[:-1]] + pieces[-1:]
-            kept = b"".join(line for line in lines if line.strip())
-            if kept != data:
-                try:
-                    return log_entries(kept, check, note)
-                except NewerSchemaError:
-                    raise
-                except RecordError:
-                    pass
+        if operator:
+            return _operator_entries(data, check, note)
         return log_entries(data, check, note)
     except NewerSchemaError:
         raise

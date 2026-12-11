@@ -150,8 +150,11 @@ carrier. No kernel script writes the step log: the operator appends each entry
 in a terminal outside the session, as the line a refusal names
 (``pin_common.operator_appends``). So a line there that holds only white
 space (a file made with ``echo >``, a blank line an editor leaves) is no
-entry, and a line that does not read refuses naming the line and the way out
-of mending or removing it outside the session (``STEP_LOG_WAY_OUT``), where a
+entry, a last line an editor saved with no line feed is read as a whole line,
+and a line that does not read, after the last whole entry too, or that UCG
+cannot write back as a line (a NaN, a lone surrogate), refuses naming the line
+by its place in the file and the way out of mending or removing it outside the
+session (``STEP_LOG_WAY_OUT``), where a
 log UCG writes names its lines put back as UCG wrote them (``LOG_WAY_OUT``).
 ``pending_entries(common_dir)`` gives the
 entries no carrier holds the hash of, ``unfinished(common_dir, current)``
@@ -813,11 +816,12 @@ def read_log(path, schema: int, *, operator: bool = False) -> list[dict]:
     that release, where an entry carries a schema a newer UCG release wrote; record_io.RecordError, naming the file,
     the line and the way out, where it does not read as a log; and the OSError of a read that fails otherwise, which
     names the file. A log a launch reads as holding no entry sets what it consumed pending again. With `operator`, the
-    log is one only the operator writes, the step log: a line that holds only white space is no entry
-    (record_io.read_lines), and the way out is the line mended or removed (STEP_LOG_WAY_OUT), not put back as UCG
-    wrote it (LOG_WAY_OUT)."""
+    log is one only the operator writes, the step log (record_io.read_lines): a line that holds only white space is no
+    entry, a last line with no line feed is read as a whole line, a line after the last whole entry and an entry UCG
+    cannot write back refuse it, each refusal naming the line by its place in the file, and the way out is the line
+    mended or removed (STEP_LOG_WAY_OUT), not put back as UCG wrote it (LOG_WAY_OUT)."""
     try:
-        return record_io.read_lines(path, schema=schema, blank_lines=operator)
+        return record_io.read_lines(path, schema=schema, operator=operator)
     except FileNotFoundError:
         return []
     except record_io.NewerSchemaError:

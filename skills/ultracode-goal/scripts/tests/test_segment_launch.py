@@ -648,12 +648,22 @@ def test_launch_trigger_rule(case, repository, tmp_path):
 
 
 # A step log as the operator writes it, by hand or in an editor, around one boundary declaration appended as the
-# refusal's line says: the bytes before it and after it.
+# refusal's line says: the bytes before it and after it (its own line feed among them), and the line of the file the
+# refusal names, None where the launch runs for it.
+_UNREAD = b'{"entry": "boundary-declaration"\n'
 _OPERATOR_STEP_LOGS = {
-    "a-lone-line-break-before-it": (b"\n", b""),
-    "a-blank-line-between-it-and-an-earlier-entry": (b'{"schema": 1, "entry": "sample-note"}\n\n', b""),
-    "a-line-of-spaces-after-it": (b"", b"   \n"),
-    "a-line-that-does-not-read-before-it": (b'{"entry": "boundary-declaration"\n', b""),
+    "a-lone-line-break-before-it": (b"\n", b"\n", None),
+    "a-blank-line-between-it-and-an-earlier-entry": (b'{"schema": 1, "entry": "sample-note"}\n\n', b"\n", None),
+    "a-line-of-spaces-after-it": (b"", b"\n   \n", None),
+    "no-line-feed-after-it": (b"", b"", None),
+    "no-line-feed-after-it-and-a-blank-line-before-it": (b"\n", b"", None),
+    "a-line-that-does-not-read-before-it": (_UNREAD, b"\n", 1),
+    "a-line-that-does-not-read-then-a-blank-line-before-it": (_UNREAD + b"\n", b"\n", 1),
+    "a-line-that-does-not-read-then-a-line-of-spaces-before-it": (_UNREAD + b"  \t\n", b"\n", 1),
+    "a-blank-line-then-a-line-that-does-not-read-before-it": (b"\n" + _UNREAD, b"\n", 2),
+    "a-line-that-does-not-read-after-it": (b"", b"\n" + _UNREAD, 2),
+    "a-line-that-does-not-read-after-it-with-no-line-feed": (b"", b"\n\n" + _UNREAD.rstrip(b"\n"), 3),
+    "itself-again-with-no-line-feed-between": (b"", b"@\n", 1),
 }
 
 
@@ -662,16 +672,17 @@ def test_a_step_log_line_the_operator_left(written, repository, tmp_path):
     fixture = repository
     first = _launched(fixture)
     lib = _lib()
-    before, after = _OPERATOR_STEP_LOGS[written]
+    before, after, refused = _OPERATOR_STEP_LOGS[written]
     log = _path(fixture, "step-log")
     log.parent.mkdir(parents=True, exist_ok=True)
     line = lib.pin_common.step_log_line("boundary-declaration").encode("utf-8")
     # Appended as the operator appends it (`printf '%s\n' '<line>' >> <file>`): no cut-line entry names the bytes before.
-    log.write_bytes(before + line + b"\n" + after)
+    # `@` stands for the same line appended again, glued to one an editor saved with no line feed.
+    log.write_bytes(before + line + after.replace(b"@", line))
     common = _common_dir(fixture)
 
     done = fixture.run(kernel_form=True)
-    if written != "a-line-that-does-not-read-before-it":
+    if refused is None:
         launch = _report(done)["launch"]
         assert launch.get("reason") == "boundary-re-pin" and launch["segment"] != first["segment"], launch
         from lib import launch_steps
@@ -679,9 +690,11 @@ def test_a_step_log_line_the_operator_left(written, repository, tmp_path):
         assert launch_steps.pending_entries(common) == []
         return
     assert done.returncode == 1 and done.stderr.splitlines() == [
-        f"UCG could not launch the segment: {log}: line 1 is not a whole entry, and no cut-line entry right after it "
-        "names it; mend or remove that line, outside the session, then run preflight again."
+        f"UCG could not launch the segment: {log}: line {refused} is not a whole entry, and no cut-line entry right "
+        "after it names it; mend or remove that line, outside the session, then run preflight again."
     ], done.stderr
+    if written != "a-line-that-does-not-read-before-it":
+        return
     # A segment record, which UCG writes, with a line that does not read names its lines put back as UCG wrote them.
     log.write_bytes(line + b"\n")
     record = _path(fixture, "segment-record", segment_id=first["segment"], name="segment")
@@ -694,6 +707,52 @@ def test_a_step_log_line_the_operator_left(written, repository, tmp_path):
         f"UCG could not launch the segment: {record}: line {lines} is not a whole entry, and no cut-line entry right "
         "after it names it; put its lines back as UCG wrote them, outside the session, then run preflight again."
     ], done.stderr
+
+
+# A boundary declaration whose `written_at` JSON reads but UCG cannot write back as a line, and what the refusal says
+# the line holds.
+_UNWRITABLE = {
+    "nan": (b"NaN", "a number JSON does not carry (NaN, Infinity, or one too large for a float)"),
+    "infinity": (b"-Infinity", "a number JSON does not carry (NaN, Infinity, or one too large for a float)"),
+    "a-number-too-large-for-a-float": (b"1e999", "a number JSON does not carry (NaN, Infinity, or one too large for a float)"),
+    "a-lone-surrogate": (b'"\\ud800"', "a lone surrogate (an escape such as \\ud800 with no pair)"),
+}
+
+
+@pytest.mark.parametrize("value", list(_UNWRITABLE))
+def test_a_step_log_entry_ucg_cannot_write_back(value, repository, tmp_path, monkeypatch):
+    """A step-log line that reads as JSON but that UCG cannot write back as a line, the form its hash is taken in, is a
+    line that does not read: preflight's launch, a kernel script's gone start path and rearm.py's reading of the step
+    log each refuse in one line naming it and the step log's way out, with no traceback, and nothing is written."""
+    fixture = repository
+    _launched(fixture)
+    written, said = _UNWRITABLE[value]
+    log = _path(fixture, "step-log")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    log.write_bytes(b'{"schema": 1, "entry": "sample-note"}\n\n{"schema": 1, "entry": "boundary-declaration", "written_at": ' + written + b"}\n")
+    refusal = (
+        f"{log}: line 3 holds {said}, which UCG cannot write back as a line; mend or remove that line, outside the "
+        "session"
+    )
+    before = _tree(_state_root(fixture))
+    done = fixture.run(kernel_form=True)
+    assert done.returncode == 1 and done.stderr.splitlines() == [
+        f"UCG could not launch the segment: {refusal}, then run preflight again."
+    ], done.stderr
+    from lib import launch_steps, record_io, start_check
+
+    common = _common_dir(fixture)
+    # rearm.py reads the logs through refuse_unreadable_logs and refuses with its words; a launch's pending entries
+    # read the step log alike.
+    for reading in (lambda: launch_steps.refuse_unreadable_logs(common, None), lambda: launch_steps.pending_entries(common)):
+        with pytest.raises(record_io.RecordError) as raised:
+            reading()
+        assert str(raised.value) == refusal
+    # A kernel script's gone-start-path refusal asks the same records which step to name: it reads the step log as
+    # one it cannot read and names preflight's launch, which then names the line.
+    monkeypatch.chdir(fixture.repo)
+    assert start_check._launch_named() is True
+    assert _changed(before, _tree(_state_root(fixture))) == [], "a refused launch wrote something"
 
 
 @pytest.mark.parametrize("mode", ["--rollup", "--assert-armed"])
