@@ -254,7 +254,11 @@ here-string, subshell, group, substitution or compound command, and no
 parameter expanded outside quotes but `$?`, `$#`, `$$` and `$!`. It still
 counts where it spells a kept path without crossing one. An escaped
 `\\*` is a literal where the guard's lexer reads the command exactly.
-Every other
+In a command that may hand text to a shell (`eval`, `bash -c`, a
+here-string, heredoc or pipe into a shell, _hands_text_to_a_shell), each
+word is read a second time as that shell reads it, its quotes removed
+and its globs then matched (_inner_words), so `eval 'rm
+.git/"u"*/pin.json'` names pin copy 1. Every other
 spelling counts as a path built at run time: extglob patterns, parameter,
 arithmetic, command and process substitution, aliases and functions, and
 history expansion. It refuses:
@@ -4292,7 +4296,7 @@ def _words(text: str) -> tuple[str, ...]:
 
 @functools.lru_cache(maxsize=None)
 def _bash_names(
-    segment: str, roots: tuple[str, ...], cwd: str, homes: tuple[str, ...], stars: int = 0
+    segment: str, roots: tuple[str, ...], cwd: str, homes: tuple[str, ...], stars: int = 0, inner: bool = False
 ) -> bool:
     """True when one shell segment names a root.
 
@@ -4301,7 +4305,9 @@ def _bash_names(
     pieces too, since it keeps what shlex drops (an unquoted Windows backslash
     path) and still reads a segment whose quoting does not parse. A segment
     with a $'...' word or a `$"` is read in each of its _quote_readings. A
-    glob's `**` is read as _under reads it for `stars`.
+    glob's `**` is read as _under reads it for `stars`. With `inner` (a
+    command that hands text to a shell, _hands_text_to_a_shell), each word
+    is read as that shell reads it too (_inner_words).
     """
     texts = _quote_readings(segment)
     for text in texts:
@@ -4313,7 +4319,50 @@ def _bash_names(
             return True
         if any(_word_names(chunk, roots, cwd, homes, False, stars) for chunk in text.split()):
             return True
+        if inner and any(_word_names(word, roots, cwd, homes, True, stars) for word in _inner_words(text)):
+            return True
     return False
+
+
+# The commands that run text they are handed as shell code: a shell by its name, wherever it stands (`bash -c`, `sh
+# <<<`, `... | sh`, `xargs sh -c`), and `eval`, `source`, `watch` and the others that hand their arguments to a shell;
+# and `.` as a command.
+_SHELL_RUNNERS = re.compile(
+    r"(?:ba|da|z|k|mk|a|ya|c|tc|rba)?sh[0-9.]*|fish|busybox|eval|source|su|runuser|script|flock|watch|parallel|tmux"
+    r"|screen|ssh"
+)
+
+
+@functools.lru_cache(maxsize=64)
+def _hands_text_to_a_shell(command: str) -> bool:
+    """Whether the command may hand text it holds to a shell that runs it as code: one of its words, as bash reads
+    it, names a shell runner (_SHELL_RUNNERS) by its name or a path to it, or `.` leads a command. A command whose
+    quoting does not parse counts, failing closed."""
+    segments = _quoted_segments(command)
+    if not segments and command.strip():
+        return True
+    for words in segments:
+        rest = _strip_leading_noise(words)
+        if rest[:1] == ["."]:
+            return True
+        if any(_SHELL_RUNNERS.fullmatch(word.rpartition("/")[2]) for word in words):
+            return True
+    return False
+
+
+def _inner_words(text: str, depth: int = 3) -> tuple[str, ...]:
+    """The words a shell reads in the words of `text`, as bash hands them over, for a command that hands text to a
+    shell: each word that holds a quote, a backslash or a `$`, its marks taken out (_unmarked), read again as shell
+    words, its quotes removed and its globs left to match as the shell matches them; and theirs in turn, `depth`
+    levels down. So `eval 'rm .git/"u"*/pin.json'` reads `.git/u*/pin.json`."""
+    out: list[str] = []
+    for word in _words(text):
+        word = _unmarked(word)
+        if any(char in word for char in "'\"\\$"):
+            out.extend(_words(word))
+            if depth > 1:
+                out.extend(_inner_words(word, depth - 1))
+    return tuple(out)
 
 
 def _exempt_operand(segment: str) -> str | None:
@@ -5713,16 +5762,20 @@ def _store_segment(
     text, so it can neither name a root nor rebind, pipe or change folder.
     The command is read as written and with each backslash-newline pair taken
     out where bash takes it out before it splits words (_joined_lines); a
-    segment either reading finds counts.
+    segment either reading finds counts. Where the command may hand text to
+    a shell (_hands_text_to_a_shell), each word is read as that shell reads it
+    too (_inner_words).
     """
     home_key = tuple(homes)
 
     def names(segment: str) -> bool:
-        return _bash_names(segment, roots, cwd, home_key) or bool(name and _names_file_name(segment, name))
+        return _bash_names(segment, roots, cwd, home_key, 0, inner) or bool(name and _names_file_name(segment, name))
 
+    inner = False
     for reading in dict.fromkeys((command, _joined_lines(command))):
         cuts = list(_heredoc_data_cuts(reading)) if data else []
         command = _cut(reading, cuts)
+        inner = _hands_text_to_a_shell(command)
         for separators in _STORE_SEPARATOR_SETS:
             for start, segment in _split_at(separators, command):
                 if not names(segment):
@@ -6547,7 +6600,8 @@ def _kernel_start_gate(command: str) -> None:
 # expressions, with `[!...]`, `[^...]` and the POSIX classes (_glob_part). A `**` is any run of folders, as `globstar`
 # reads it, those led by a dot too in every command, but one that counts as a program's own on the closed list of
 # _star_marks, a run of folders none led by a dot, and an escaped `\*` is a literal (_star_marks,
-# _reaches_through_stars). Every other
+# _reaches_through_stars). In a command that may hand text to a shell, each word is read a second time as that shell
+# reads it, its quotes removed and its globs then matched (_hands_text_to_a_shell, _inner_words). Every other
 # spelling counts as a path built at run time: extglob patterns, parameter, arithmetic, command and process
 # substitution, aliases and functions, and history expansion. It refuses:
 #   - a Write, Edit, MultiEdit or NotebookEdit call whose path lies under either folder, or holds one of those names;
@@ -6846,12 +6900,16 @@ def _record_reach(text: str, cwd: str, homes: list[str], *, whole: bool, stars: 
 
 
 @functools.lru_cache(maxsize=1024)
-def _record_match(segment: str, cwd: str, homes: tuple[str, ...], stars: int) -> tuple[str, str] | None:
+def _record_match(
+    segment: str, cwd: str, homes: tuple[str, ...], stars: int, inner: bool = False
+) -> tuple[str, str] | None:
     """The word of one shell segment that names UCG's records and the folder it reaches; None when none does. Each
     shell word counts, then each whitespace-separated chunk of the raw text, then the segment whole (a folder spelled
     across quotes), the segment read in each of its _quote_readings. A glob's `**` is read as _under reads it with
     `stars` set: a `**` bash globs is any run of folders, those led by a dot too, and one the segment marks as bash
-    not globbing it (_star_marks) is a run of folders none led by a dot."""
+    not globbing it (_star_marks) is a run of folders none led by a dot. With `inner` (a command that hands text to a
+    shell, _hands_text_to_a_shell), each word is read as that shell reads it too (_inner_words): its quotes removed,
+    then its globs matched."""
     texts = _quote_readings(segment)
     for text in texts:
         for word in _words(text):
@@ -6862,8 +6920,12 @@ def _record_match(segment: str, cwd: str, homes: tuple[str, ...], stars: int) ->
             folder = _record_reach(chunk, cwd, list(homes), whole=False, stars=stars)
             if folder is not None:
                 return chunk, folder
+        for word in _inner_words(text) if inner else ():
+            folder = _record_reach(word, cwd, list(homes), whole=True, stars=stars)
+            if folder is not None:
+                return word, folder
     for folder, roots in _record_folders():
-        if _bash_names(segment, roots, cwd, homes, stars):
+        if _bash_names(segment, roots, cwd, homes, stars, inner):
             return segment.strip(), folder
     for name, folder in _record_names():
         if _names_file_name(segment, name):
@@ -6877,19 +6939,23 @@ def _record_segment(command: str, cwd: str, homes: list[str]) -> tuple[str, str,
     there is none. Read as the latch rule reads a command: as written and with its line continuations taken out
     (_joined_lines), each without the heredoc bodies that are only data to their command (_without_heredoc_data), each
     segment under every separator set. Each segment is matched with each `*` bash does not glob marked (_star_marks),
-    and returned, with its word, as written."""
+    and returned, with its word, as written. Where the command may hand text to a shell (_hands_text_to_a_shell), each
+    word is read as that shell reads it too: `eval 'rm .git/"u"*/pin.json'` names pin copy 1."""
     stars = 2
     home_key = tuple(homes)
 
+    inner = False
+
     def names(segment: str) -> bool:
-        return _record_match(segment, cwd, home_key, stars) is not None
+        return _record_match(segment, cwd, home_key, stars, inner) is not None
 
     for reading in dict.fromkeys((command, _joined_lines(command))):
         cuts = list(_heredoc_data_cuts(reading))
         marked = _star_marks(reading)
+        inner = _hands_text_to_a_shell(_cut(reading, cuts))
         for separators in _STORE_SEPARATOR_SETS:
             for start, segment in _split_at(separators, _cut(marked, cuts)):
-                found = _record_match(segment, cwd, home_key, stars)
+                found = _record_match(segment, cwd, home_key, stars, inner)
                 if found is None:
                     continue
                 first, last = _heredoc_span(cuts, start, start + len(segment))

@@ -32,6 +32,11 @@ it.
   reads that the guard's closed list names (a `**` glob, a bracket expression, a name split by a line continuation, a brace sequence with a sign or leading zeros, a
   locale quote `$"..."`, and an ANSI-C quote that a NUL ends), written from `/`, from `~` and against the working
   folder, is refused; a seeded copy of the guard with each spelling's reading taken out lets one of its cases through.
+- `test_a_payload_handed_to_a_shell_is_read_as_that_shell_reads_it`: a record spelled with a quote beside a glob in
+  text a command hands to a shell (`eval`, `bash -c`, `sh -c`, a here-string into a shell, a pipe into a shell) is
+  one the inner shell reaches, as bash shows on a tree of the same shape, and the guard refuses each, by Bash and by
+  Monitor, while the same spelling handed to no shell, which names no record, and a command naming none are let
+  through. A seeded copy of the guard that reads no word a second time lets one of them through.
 - `test_ways_around_the_rule`: a path written through a link the same command makes, after a `cd` the rule does not
   read, below a folder an option names, or through a hard-linked copy, and a moved checkout that spells pin copy 1's
   name, a path from `~` with a glob in place of the key, and a `**` into the git common dir, whether or not the
@@ -560,6 +565,66 @@ def test_the_spellings_bash_reads(point, launch_repository, tmp_path):
         assert let_through, f"a copy of the guard that reads no {point} should let one of its cases through"
     else:
         assert let_through == []
+
+
+# ---------------------------------------------------------------------------
+# A payload handed to a shell
+# ---------------------------------------------------------------------------
+
+
+def _payloads(key: str) -> dict[str, str]:
+    """Commands from the checkout, each handing a shell a record spelled with a quote beside a glob: pin copy 1 under
+    `.git/ucg`, or the state root's pin copy by its key under `~/state-root/repos`."""
+    return {
+        "eval": "eval 'rm .git/\"u\"*/pin.json'",
+        "bash-c": "bash -c 'truncate -s 0 .git/u\"c\"*/pin.json'",
+        "bash-c-the-key": f"bash -c 'rm ~/state-root/repos/\"{key[:2]}\"*/pin/pin.json'",
+        "sh-c-the-key-in-pieces": f"sh -c 'rm ~/state-root/repos/{key[:4]}\"{key[4]}\"{key[5]}*/pin/pin.json'",
+        "a-pipe-into-a-shell": "printf '%s\\n' 'rm .git/\"uc\"?/pin.json' | bash",
+        "a-here-string-into-a-shell": "bash <<< 'rm .git/\"u\"[c]g/pin.json'",
+    }
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed, so there is no bash to hold the reading against")
+def test_a_payload_handed_to_a_shell_is_read_as_that_shell_reads_it(launch_repository, tmp_path):
+    fixture = launch_repository
+    pinned = _pinned(fixture)
+    guard = _armed_guard(fixture)
+    key = pinned["root"].name
+    payloads = _payloads(key)
+
+    # Bash's own reading, on a tree of the same shape: the inner shell removes the quotes, then globs.
+    tree = tmp_path / "sample-tree"
+    for kept in (tree / ".git" / "ucg" / "pin.json", tree / "home" / "state-root" / "repos" / key / "pin" / "pin.json"):
+        kept.parent.mkdir(parents=True, exist_ok=True)
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(tree / "home"), "LC_ALL": "C"}
+    wrong = []
+    for name, command in payloads.items():
+        for kept in (tree / ".git" / "ucg" / "pin.json", tree / "home" / "state-root" / "repos" / key / "pin" / "pin.json"):
+            kept.write_text("{}\n", encoding="utf-8")
+        subprocess.run([shutil.which("bash"), "--norc", "--noprofile", "-c", command], cwd=tree, env=env, timeout=_TIMEOUT, capture_output=True)
+        kept_files = [tree / ".git" / "ucg" / "pin.json", tree / "home" / "state-root" / "repos" / key / "pin" / "pin.json"]
+        if all(kept.is_file() and kept.read_text(encoding="utf-8") == "{}\n" for kept in kept_files):
+            wrong.append(f"{name}: bash changes no kept file for {command!r}")
+
+    for name, command in payloads.items():
+        for tool in ("Bash", "Monitor"):
+            decision, reason = _judge(fixture, guard, tool, {"command": command})
+            if decision != "deny" or _RULE not in reason:
+                wrong.append(f"{name} by {tool}: {decision} ({reason[:160]})")
+    for name, command in {
+        "the-spelling-handed-to-no-shell": "printf '%s\\n' 'rm .git/\"u\"*/pin.json' | wc -c",
+        "a-shell-handed-nothing-kept": "bash -c 'echo \"sample\" | wc -c'",
+    }.items():
+        decision, reason = _judge(fixture, guard, "Bash", {"command": command})
+        if decision != "allow":
+            wrong.append(f"{name}: {decision} ({reason[:160]})")
+
+    seeded = _seeded_guard(fixture, tmp_path, (("        inner = _hands_text_to_a_shell(_cut(reading, cuts))\n", ""),))
+    let_through = [name for name, command in payloads.items() if _judge(fixture, seeded, "Bash", {"command": command})[0] == "allow"]
+    if not let_through:
+        wrong.append("a copy of the guard that reads no word a second time still refuses every payload")
+    assert wrong == []
 
 
 # ---------------------------------------------------------------------------
