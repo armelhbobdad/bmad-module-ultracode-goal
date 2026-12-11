@@ -6937,8 +6937,9 @@ _NO_CODE_PROGRAMS = frozenset(
 # as plain (those in _GIT_VALUE_OPTIONS take the next word as their value), and the options of a subcommand that run a
 # command a word names (`git grep -O<command>`).
 _GIT_PLAIN = frozenset(
-    {"add", "blame", "branch", "cat-file", "check-ignore", "commit", "describe", "diff", "grep", "log", "ls-files",
-     "ls-tree", "mv", "notes", "restore", "rev-parse", "rm", "shortlog", "show", "status", "switch", "tag"}
+    {"add", "blame", "branch", "cat-file", "check-ignore", "checkout", "clean", "commit", "describe", "diff", "grep",
+     "log", "ls-files", "ls-tree", "mv", "notes", "reset", "restore", "rev-parse", "rm", "shortlog", "show", "stash",
+     "status", "switch", "tag"}
 )  # fmt: skip
 _GIT_PLAIN_GLOBALS = frozenset(
     {"-C", "--no-pager", "-P", "--no-optional-locks", "--literal-pathspecs", "--glob-pathspecs",

@@ -965,6 +965,8 @@ _PROGRAM_GLOBS = {
     "a-search-glob-after-the-pattern": "rg -n watch --glob '**/ucg/*.json'",
     "a-pathspec": "git ls-files -- '**/ucg/pin.json'",
     "a-pathspec-after-a-word-named-eval": "git grep -n eval -- '**/ucg/*.json'",
+    "a-pathspec-to-restore": "git checkout -- '**/ucg/*.snap'",
+    "a-pathspec-to-stash": "git stash push -- '**/ucg/*.lock'",
     "a-message": "git notes add -m 'docs: name **/ucg/pin.json in the comments of the source files'",
     "an-ansi-c-quote": "rg -g $'**/ucg/pin.json' TODO",
     "an-interpreter-body": "python3 - <<'EOF'\nimport glob\nprint(glob.glob('**/ucg/pin.json', recursive=True))\nEOF",
