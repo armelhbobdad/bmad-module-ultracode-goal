@@ -2129,29 +2129,60 @@ def test_copy_with_hook_scripts_and_no_rearm(launch_repository, tmp_path):
     assert _entries(_current_record(fixture))[-1]["skill_root"] == str(copy)
 
 
-@pytest.mark.parametrize("gone", [_GUARD, _STOP_HOOK])
-def test_no_copy_holds_the_hook_scripts(gone, launch_repository, tmp_path):
+# The hook script the only skill copy lacks, what is wrong with it, and the folder below the project root `rearm.py` is
+# typed in (None: the project root).
+_NO_HOOK_SCRIPT = {
+    "guard-missing": (_GUARD, "missing", None),
+    "stop-hook-missing": (_STOP_HOOK, "missing", None),
+    "guard-unreadable": (_GUARD, "unreadable", None),
+    "stop-hook-unreadable": (_STOP_HOOK, "unreadable", None),
+    "guard-missing-typed-below-the-project-root": (_GUARD, "missing", Path("_bmad") / "tea"),
+}
+
+
+@pytest.mark.parametrize("case", list(_NO_HOOK_SCRIPT))
+def test_no_copy_holds_the_hook_scripts(case, launch_repository, tmp_path):
     """The only skill copy, the one the hooks and the record name and `rearm.py` is typed from, has lost a hook
-    script: `rearm.py` refuses before the word, naming the missing file and the skill installed again, and writes
-    nothing, the recorded start path kept; typed again, it refuses alike."""
+    script, or holds one this account cannot read: `rearm.py` refuses before the word and before its probe, naming the
+    file and what is wrong with it, and as the way out the skill installed again in the project root, the folder whose
+    local settings file it works on, wherever below it it was typed, or the file's read permission given back; it
+    writes nothing, the recorded start path kept; typed again, it refuses alike."""
+    gone, fault, below = _NO_HOOK_SCRIPT[case]
+    if fault == "unreadable" and os.geteuid() == 0:  # pragma: no cover - the account reads every file
+        pytest.skip("the superuser reads a file whatever its mode")
     fixture = launch_repository
     env = _without_run_values(fixture.env)
     copy = tmp_path / "sample-only-skill-copy"
     _copy_of_scripts(copy)
     start, common = _pin(fixture, script=copy / "scripts" / "preflight_check.py", env=dict(env, PYTHONDONTWRITEBYTECODE="1"))
-    (copy / "scripts" / "hooks" / gone).unlink()
+    hook = copy / "scripts" / "hooks" / gone
+    if fault == "missing":
+        hook.unlink()
+        found = f"no file stands at {hook}"
+    else:
+        hook.chmod(0)
+        found = f"this account cannot read {hook}"
     before = _snapshot(fixture)
-
-    for _ in range(2):
-        done = _rearm(fixture, script=copy / "scripts" / "rearm.py", env=env, answer=_TYPED)
-        said = _words(done.stderr)
-        assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, said)
-        assert said.startswith(f"UltraCode-Goal: rearm.py refuses: no file stands at {copy / 'scripts' / 'hooks' / gone}:"), said
-        assert f"this skill copy at {copy} lacks UCG's hook scripts" in said, said
-        assert "install the skill again (`npx bmad-module-ultracode-goal update`" in said, said
-        assert f"`uv run --no-config {shlex.quote(str(copy))}/scripts/rearm.py`" in said, said
-        assert _PROMPT not in said, said
-        assert _snapshot(fixture) == before, "rearm.py wrote where no copy holds the hook scripts"
+    try:
+        for _ in range(2):
+            done = _rearm(
+                fixture, script=copy / "scripts" / "rearm.py", env=env, cwd=None if below is None else fixture.repo / below, answer=_TYPED
+            )
+            said = _words(done.stderr)
+            assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, said)
+            assert said.startswith(f"UltraCode-Goal: rearm.py refuses: {found}:"), said
+            assert f"this skill copy at {copy} lacks UCG's hook scripts" in said, said
+            assert (
+                "install the skill again (`npx bmad-module-ultracode-goal update`, typed in a terminal outside the "
+                f"session, in the project root {os.path.realpath(fixture.repo)})"
+            ) in said, said
+            assert ("give it back the read permission it had" in said) == (fault == "unreadable"), said
+            assert f"`uv run --no-config {shlex.quote(str(copy))}/scripts/rearm.py`" in said, said
+            assert _PROMPT not in said and "does not start and pass its own check" not in said, said
+            assert _snapshot(fixture) == before, "rearm.py wrote where no copy holds the hook scripts"
+    finally:
+        if fault == "unreadable":
+            hook.chmod(0o644)
     assert _recorded_start_path(fixture) == start
     assert _ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD) == [_kernel_form(start, _GUARD, common, copy / "scripts")]
 

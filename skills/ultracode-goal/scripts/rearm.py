@@ -68,10 +68,14 @@ since a re-arm from this copy would point the hooks at scripts the session's
 kernel calls do not name; both copies choose alike, so neither sends the
 operator to the other. Otherwise it re-arms on the root it chose, this copy
 or one that holds the hook scripts and no `rearm.py` (``launch_steps.arm``
-takes that root). Where no copy holds the hook scripts, this one included, it
-refuses before the word, naming the file that is missing and the skill
-installed again as the way out, rather than re-arm hooks that name a script
-that is not there on a new interpreter. Where the records name another copy
+takes that root). A copy holds a hook script only where it is a regular file
+this account can read. Where no copy holds the hook scripts, this one
+included, it refuses before the word, naming each file that is missing or
+that this account cannot read, and as the way out the skill installed again,
+typed in the project root it found (the folder whose local settings file it
+would re-arm), or, for a file that cannot be read, its permissions put back,
+rather than re-arm hooks that name a script that cannot start on a new
+interpreter. Where the records name another copy
 for the hook commands the pin holds (one gone since), it writes no pin,
 naming both copies. A hook item of UCG's hooks whose command is no string,
 or holds a NUL character, is refused, naming the file; a local settings file
@@ -515,9 +519,27 @@ def _armed_roots(settings: dict) -> list[str]:
     return _unique(launch_steps.hook_roots(settings))
 
 
+def _hook_script_fault(path: str) -> str | None:
+    """Why the hook script at `path` cannot be started: "missing" where no regular file stands there, "unreadable"
+    where this account cannot open it to read; None where it can be started."""
+    if not os.path.isfile(path):
+        return "missing"
+    try:
+        with open(path, "rb"):
+            pass
+    except OSError:
+        return "unreadable"
+    return None
+
+
+def _hook_scripts(root: str) -> list[str]:
+    """The paths of the two hook scripts of the skill copy at `root`, the guard's first."""
+    return [os.path.join(root, "scripts", "hooks", hook) for hook in (launch_steps.GUARD_HOOK, launch_steps.STOP_HOOK)]
+
+
 def _has_hook_scripts(root: str) -> bool:
-    """Whether the skill copy at `root` holds both hook scripts."""
-    return all(os.path.isfile(os.path.join(root, "scripts", "hooks", hook)) for hook in (launch_steps.GUARD_HOOK, launch_steps.STOP_HOOK))
+    """Whether the skill copy at `root` holds both hook scripts, each a regular file this account can read."""
+    return all(_hook_script_fault(path) is None for path in _hook_scripts(root))
 
 
 def _record_entries(common_dir, segment: str | None) -> list[dict]:
@@ -573,14 +595,18 @@ def _rearm_command(root: str) -> str:
     return f"uv run --no-config {shlex.quote(root)}/scripts/{_NAME}"
 
 
-def _no_hook_scripts(root: str, settings: dict, entries: list[dict]) -> str:
+def _no_hook_scripts(root: str, settings: dict, entries: list[dict], project_root: str) -> str:
     """The refusal where no skill copy holds UCG's hook scripts: not the copy at `root`, this one, which the root choice
     fell back to, nor any copy UCG's hook commands in `settings` or the segment record `entries` name. A re-arm would
-    point the hooks at a file that is not there, so the way out is the skill installed again."""
-    missing = [
-        os.path.join(root, "scripts", "hooks", hook)
-        for hook in (launch_steps.GUARD_HOOK, launch_steps.STOP_HOOK)
-        if not os.path.isfile(os.path.join(root, "scripts", "hooks", hook))
+    point the hooks at a file that is not there, or that this account cannot read, so the way out is the skill
+    installed again, typed in `project_root`, the folder whose local settings file the re-arm works on: the install
+    updates the project of the folder it is typed in, and nothing below it."""
+    faults = {path: _hook_script_fault(path) for path in _hook_scripts(root)}
+    missing = [path for path, fault in faults.items() if fault == "missing"]
+    unreadable = [path for path, fault in faults.items() if fault == "unreadable"]
+    found = [
+        *([f"no file stands at {' or at '.join(missing)}"] if missing else []),
+        *([f"this account cannot read {' or '.join(unreadable)}"] if unreadable else []),
     ]
     named = [*_armed_roots(settings), *filter(None, [_latest(entries, launch_steps.SKILL_ROOT_KEY)])]
     others = [other for other in _unique(named) if not _same_root(other, root)]
@@ -589,11 +615,17 @@ def _no_hook_scripts(root: str, settings: dict, entries: list[dict]) -> str:
         if others
         else ""
     )
+    permissions = (
+        ", or, for a file this account cannot read, give it back the read permission it had"
+        if unreadable
+        else ""
+    )
     return (
-        f"no file stands at {' or at '.join(missing)}: this skill copy at {root} lacks UCG's hook scripts{elsewhere}, "
-        "so hooks re-armed from it would name a script that is not there and could not start. It re-arms nothing and "
-        "writes nothing. The way out: install the skill again (`npx bmad-module-ultracode-goal update`, typed in a "
-        f"terminal outside the session), then type `{_rearm_command(root)}` again where the hooks still do not start."
+        f"{'; '.join(found)}: this skill copy at {root} lacks UCG's hook scripts{elsewhere}, so hooks re-armed from it "
+        "would name a script that is not there or cannot be read, and could not start. It re-arms nothing and writes "
+        "nothing. The way out: install the skill again (`npx bmad-module-ultracode-goal update`, typed in a terminal "
+        f"outside the session, in the project root {project_root}){permissions}, then type `{_rearm_command(root)}` "
+        "again where the hooks still do not start."
     )
 
 
@@ -826,7 +858,7 @@ def rearm(here: str) -> int:
     # Where no copy holds the hook scripts, this one included, a re-arm would name a script that is not there: the
     # probe of such a guard fails as an interpreter that cannot start it would, so it is refused before the probe.
     if not _has_hook_scripts(chosen):
-        return _refuse(_no_hook_scripts(chosen, settings, entries))
+        return _refuse(_no_hook_scripts(chosen, settings, entries, folder))
     # The copy the pinned hook commands name, as the records name it, where it is not the one the re-arm names.
     pinned_root = _pinned_root(common_dir, pin)
     pinned_elsewhere = pinned_root if pinned_root is not None and not _same_root(pinned_root, chosen) else None
