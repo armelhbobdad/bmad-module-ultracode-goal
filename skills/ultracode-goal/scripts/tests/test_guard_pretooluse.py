@@ -4917,8 +4917,11 @@ def test_csr_store_segment_denied_under_each_separator_set(
 
 
 def test_csr_each_separator_set_is_load_bearing(guard_module, tmp_path: Path, monkeypatch) -> None:
-    """CSR-UNIT-010 twin: drop the sets that expose a tail and it hides behind
-    the exempt lead, so each set is what denies its own case."""
+    """CSR-UNIT-010 twin: drop the sets that expose a tail, and the lexer's
+    reading of the whole command beside them (_whole_simple_commands), and it
+    hides behind the exempt lead, so each set is what denies its own case where
+    the lexer's reading is gone; with the sets gone, that reading alone denies
+    it too."""
     store = tmp_path / "home" / ".ultracode-goal" / "recall"
     root = (os.path.normcase(os.path.abspath(store)),)
     cwd = str(tmp_path)
@@ -4926,6 +4929,7 @@ def test_csr_each_separator_set_is_load_bearing(guard_module, tmp_path: Path, mo
     lead = f"uv run {_PINNED_RECALL.as_posix()} filter --store {store.as_posix()}"
     tail = f"cat {store.as_posix()}/runs/x.jsonl"
     shipped = guard_module._STORE_SEPARATOR_SETS
+    lexer_reading = guard_module._whole_simple_commands
     for command, without_its_sets in (
         (f"{lead} ; {tail}", (r"(?!)",)),  # no split at all
         (f"{lead}\n{tail}", shipped[:1]),  # no newline set
@@ -4933,8 +4937,11 @@ def test_csr_each_separator_set_is_load_bearing(guard_module, tmp_path: Path, mo
     ):
         assert guard_module._store_segment(command, root, cwd, homes) is not None, command
         monkeypatch.setattr(guard_module, "_STORE_SEPARATOR_SETS", without_its_sets)
+        assert guard_module._store_segment(command, root, cwd, homes) is not None, command
+        monkeypatch.setattr(guard_module, "_whole_simple_commands", lambda *_args: [])
         assert guard_module._store_segment(command, root, cwd, homes) is None, command
         monkeypatch.setattr(guard_module, "_STORE_SEPARATOR_SETS", shipped)
+        monkeypatch.setattr(guard_module, "_whole_simple_commands", lexer_reading)
 
 
 def _git_classifier_separator_sets() -> tuple[str, ...]:
@@ -6693,15 +6700,21 @@ def test_csr_latch_path_deny_reason_states_the_rule(guard_module, latch_world: _
 
 
 _NAMED_CHECK = "        if names(spelled[start:end]):\n            return \"\"\n"
+# The store rule's lexer reading of the whole command, which finds a name the split reading finds as well.
+_WHOLE_READING = (
+    "        for segment, why in _whole_simple_commands(reading, command, lambda text: text):\n",
+    "        for segment, why in ():\n",
+)
 _NAME_PASSED = "                name=state_path.name,\n"
 
 
 def test_mutant_without_the_named_check_lets_a_read_through(latch_world: _StoreWorld, tmp_path: Path) -> None:
-    """Twin: drop the check that a command bash runs names the latch, and a
-    read of it, and a removal too, pass as a name bash runs no command on;
-    the check is what refuses them, while a name only a comment holds passes
-    either way."""
-    mutant = _write_mutant(tmp_path, "no_named_check", _NAMED_CHECK, "        pass\n")
+    """Twin: drop the check that a command bash runs names the latch, with the
+    lexer's reading of the whole command the store rule makes beside it
+    (_whole_simple_commands), and a read of it, and a removal too, pass as a
+    name bash runs no command on; the check is what refuses them, while a name
+    only a comment holds passes either way."""
+    mutant = _write_mutant_multi(tmp_path, "no_named_check", [(_NAMED_CHECK, "        pass\n"), _WHOLE_READING])
     latch = latch_world.latch.as_posix()
 
     _assert_allowed(*_bash(latch_world, f"cat {latch}", hook=mutant))
@@ -6724,6 +6737,83 @@ def test_mutant_without_the_file_name_lets_a_cd_reach_the_latch(
     _assert_latch_denied(
         *_bash(latch_world, f"rm -f {latch_world.latch.as_posix()}", hook=mutant), latch_world.latch
     )
+
+
+# --- Text handed to a shell, read a second time ------------------------------------
+# A payload a shell runs names the latch or the store with a quote beside a glob, a separator (`;`, `&&`, `||`, `|`)
+# inside the payload or inside another quoted argument, a `find -exec sh -c ... \;`, a trailing comment that holds an
+# apostrophe, a variable handed to eval, an ANSI-C quote inside the payload and a prompt bash expands under `set -x`
+# among them. Each is refused, and real bash removes the file each one names; a copy of the guard that reads no word a
+# second time (_inner_words), and one that reads no payload as a command of its own (_payloads_below), each let one
+# through.
+_SECOND_READING_COPIES = {
+    "a-word-read-again": [("        inner = _hands_text_to_a_shell(command)\n", "        inner = False\n")],
+    "a-payload-read-again": [
+        (
+            "        for payload in _payloads_below(text, depth):\n            found = _store_segment(\n",
+            "        for payload in ():\n            found = _store_segment(\n",
+        )
+    ],
+}
+
+
+def _second_readings() -> dict[str, tuple[str, str]]:
+    """Each command, with what it removes: the latch or the store's sample file."""
+    cases: dict[str, tuple[str, str]] = {}
+    for kept, spelled in (("latch", f'{_LATCH_DIR}/".mem"*'), ("store", '~/.ultracode-goal/"re"c*/sample.jsonl')):
+        for name, command in {
+            "a-shell-payload": f"bash -c 'rm -f {spelled}'",
+            "a-separator-in-the-payload": f"bash -c 'true; rm -f {spelled}'",
+            "an-and-in-the-payload": f"eval 'cd . && rm -f {spelled}'",
+            "an-or-in-the-payload": f"bash -c 'false || rm -f {spelled}'",
+            "a-pipe-in-the-payload": f"bash -c 'echo sample | rm -f {spelled}'",
+            "a-separator-piped-into-a-shell": f"printf '%s\\n' 'true; rm -f {spelled}' | bash",
+            "a-separator-in-another-quoted-argument": f"rm -f 'sample;tail' {spelled}",
+            "a-find-exec": f"find . -maxdepth 0 -exec sh -c 'rm -f {spelled}' \\;",
+            "a-trailing-comment-with-an-apostrophe": f"bash -c 'rm -f {spelled}' # it's the sample",
+        }.items():
+            cases[f"{name}-{kept}"] = (command, kept)
+    cases["a-variable-handed-to-eval-store"] = ("x='rm -f ~/.ultracode-goal/\"re\"c*/sample.jsonl'; eval \"$x\"", "store")
+    cases["a-prompt-under-xtrace-store"] = ("PS4='$(rm -f ~/.ultracode-goal/\"re\"c*/sample.jsonl)'; set -x; :", "store")
+    cases["an-ansi-c-quote-in-the-payload-latch"] = (f"bash -c \"rm -f {_LATCH_DIR}/\\$'\\\\x2e'mem-state.json\"", "latch")
+    cases["an-ansi-c-quote-in-the-payload-store"] = ("bash -c \"rm -f ~/.ultracode-goal/\\$'\\\\x72'ecall/sample.jsonl\"", "store")
+    return cases
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed, so there is no bash to hold the reading against")
+def test_text_handed_to_a_shell_is_read_a_second_time(latch_world: _StoreWorld, tmp_path: Path) -> None:
+    store_file = latch_world.store / "sample.jsonl"
+    cases = _second_readings()
+    state = latch_world.latch.read_bytes()
+
+    wrong = []
+    bash = shutil.which("bash")
+    for name, (command, kept) in cases.items():
+        store_file.write_text("{}\n", encoding="utf-8")
+        subprocess.run(
+            [bash, "--norc", "--noprofile", "-c", command],
+            cwd=latch_world.cwd,
+            env={"PATH": "/usr/bin:/bin", "HOME": str(latch_world.home), "LC_ALL": "C"},
+            timeout=60,
+            capture_output=True,
+        )
+        if (latch_world.latch if kept == "latch" else store_file).exists():
+            wrong.append(f"{name}: bash removes no {kept} for {command!r}")
+        latch_world.latch.write_bytes(state)
+    store_file.write_text("{}\n", encoding="utf-8")
+
+    for name, (command, _kept) in cases.items():
+        code, out = _bash(latch_world, command)
+        if code != 2:
+            wrong.append(f"{name}: let through")
+        else:
+            _assert_latch_denied(code, out, latch_world.latch)
+    for reading, edits in _SECOND_READING_COPIES.items():
+        mutant = _write_mutant_multi(tmp_path, reading, edits)
+        let_through = [name for name, (command, _kept) in cases.items() if _bash(latch_world, command, hook=mutant)[0] != 2]
+        if not let_through:
+            wrong.append(f"a copy of the guard without {reading} still refuses every command")
+    assert wrong == []
 
 
 # --- A command read as bash reads it ---------------------------------------------

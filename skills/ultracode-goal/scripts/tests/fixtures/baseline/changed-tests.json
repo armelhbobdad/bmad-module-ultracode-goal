@@ -972,6 +972,19 @@
         "test_the_latch_invariant_says_it_depends_on_the_matcher": "28ad42bae0becd3969d3b0ea4eac8ace175561032c7f75f103677d3df6f7b6bd"
       },
       "words": "the latch bullet of preflight's stage prose now says that a Bash command that names the latch is refused, a read included, and that reading it with the Read tool stays allowed, so the case pins those words and that the old unqualified sentence is gone"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_csr_each_separator_set_is_load_bearing": "1cb8a224c80d9620a7693e7d8427dd41cbf83a6083a58b66f3a2bb38331c43cf"
+      },
+      "outside": "e895e4bb03a15301d7ef9008c368e2525079677fb9ba841e39c206b9fd347b9a",
+      "words": "the guard now also finds the latch and the store on the lexer's whole simple commands, so the case that drops each separator set also drops that reading to show the set still carries its cases; a new test holds that text a command hands to a shell is read a second time, a payload with a separator, in another quoted argument, after find -exec or before a trailing comment among them, with the copies of the guard that drop either reading"
     }
   ]
 }

@@ -65,9 +65,19 @@ runs one in any other form, and a call that runs a script under
   assignment, a substitution, a brace, extglob or ANSI-C spelling, a glob in a
   folder that could be the scripts folder or in one that cannot, `find` with
   `-exec`, a command word that is a script, a glob or a variable, a pipe or a
-  heredoc into a runner, quotes the shell reads otherwise than shlex), and the
-  commands it finds running none (a read of the script, the test command, a
-  heredoc written to a file, an install-time script).
+  heredoc into a runner, quotes the shell reads otherwise than shlex, a line
+  a pipe feeds a shell, a shell past an assignment, a redirection or a
+  keyword, text bash runs past a case pattern, a comment, a heredoc body or a
+  `<<` that is a shift, a substitution bash runs later, a payload four shells
+  down, a wrapper that starts a later word, a brace list in the command word,
+  a name xargs reads, a brace group past the cap), and the commands it finds
+  running none (a read of the script, the test command, a heredoc written to
+  a file, an install-time script, a commit message or a pull-request body
+  with code spans, a quoted format, pattern or brace group, a word bash
+  globs whole whose folder is no scripts folder).
+- `test_a_copy_without_a_reading_misses_its_cases`: a copy of the guard that
+  reads no line a pipe feeds a shell, and one that takes a segment's first
+  word for its command word, each miss every case of that reading above.
 - `test_exact_form_reading`: what the exact form admits (blanks between its
   words, quoted paths, an escaped space, a quoted argument the shell expands
   nothing of holding `; for`, `&& let`, `| read` or `((`, a single-quoted
@@ -119,7 +129,7 @@ the shared launch fixture, `launch_repository` in `conftest.py`. Armed in the
 kernel form, the guard takes the implementation-artifacts folder from the
 segment record, so a test that needs it (the store deny, the recall calls)
 launches with `--workflow-values` holding it. The guard is loaded in this
-process only for the three tests of its readings, never started as the hook
+process only for the four tests of its readings, never started as the hook
 there, and no other script of the kernel is loaded in it. Every name, key and
 value is invented.
 
@@ -801,6 +811,70 @@ _READINGS = {
         'sed -n "$(grep -n \'^def sample(\' sample.py | cut -d: -f1),+40p" sample.py; grep -rn "x" --include=*.py .',
         "",
     ),
+    # A line a pipe feeds a shell, and a shell past the words bash reads before a command's own.
+    "a-glob-in-a-line-piped-into-a-shell": ("echo 'python3 gate_e*.py' | sh", "gate_eval.py"),
+    "a-glob-in-a-line-printf-pipes-into-bash": ("printf '%s\\n' 'python3 gate_e?al.py' | bash", "gate_eval.py"),
+    "a-group-piped-into-a-shell": ("{ echo 'python3 gate_e*.py'; } | bash", "gate_eval.py"),
+    "a-line-of-another-segment-no-pipe-feeds": ("echo 'python3 gate_e*.py'; bash -c 'ls'", ""),
+    "a-shell-after-an-assignment": ("SAMPLE=1 bash -c 'python3 gate_e*.py'", "gate_eval.py"),
+    "a-shell-after-a-redirection": (">/dev/null bash -c 'python3 gate_e*.py'", "gate_eval.py"),
+    "a-shell-after-then": ("if true; then bash -c 'python3 gate_e*.py'; fi", "gate_eval.py"),
+    "a-shell-after-do": ("for x in 1; do bash -c 'python3 gate_e*.py'; done", "gate_eval.py"),
+    "a-shell-after-else": ("if false; then :; else bash -c 'python3 gate_e*.py'; fi", "gate_eval.py"),
+    # Text bash runs where a reading that follows its quotes alone would find none: a substitution past a case
+    # pattern, a comment or a heredoc body holding a `)`, a substitution bash runs later (a prompt under `set -x`, a
+    # subscript in arithmetic, a `make --eval` recipe), a line past a `<<` that is a shift, a body whose delimiter is
+    # quoted in pieces, a body piped into a shell inside a substitution, and a payload four shells down.
+    "a-name-in-a-substitution-past-a-case-pattern": ('sample="$(case x in x) :;; esac; python3 gate_eval.py)"', "gate_eval.py"),
+    "a-name-in-a-substitution-past-a-comment-holding-a-paren": ('echo "$(: # a ) here\npython3 gate_eval.py)"', "gate_eval.py"),
+    "a-name-in-a-substitution-past-a-body-holding-a-paren": ("echo \"$(cat <<'EOF'\n:)\nEOF\npython3 gate_eval.py)\"", "gate_eval.py"),
+    "a-name-in-a-prompt-under-xtrace": ("PS4='$(python3 gate_eval.py)'; set -x; :", "gate_eval.py"),
+    "a-name-in-a-subscript-of-arithmetic": ("sample='a[$(python3 gate_eval.py)]'; (( sample ))", "gate_eval.py"),
+    "a-name-in-a-make-eval": ("make -f /dev/null --eval='x:\n\tpython3 gate_eval.py' x", "gate_eval.py"),
+    "a-name-past-an-arithmetic-shift": ("echo $((1<<EOF)) # it's\npython3 gate_eval.py\nEOF", "gate_eval.py"),
+    "a-name-past-a-shift-in-a-compound": ("(( y = 1 <<EOF )) # it's\npython3 gate_eval.py\nEOF", "gate_eval.py"),
+    "a-name-past-a-delimiter-quoted-in-pieces": ("cat <<E\"O\"F\nit's\nEOF\npython3 gate_eval.py\nE", "gate_eval.py"),
+    "a-body-piped-into-a-shell-in-a-substitution": ("sample=\"$(cat <<'EOF' | bash\npython3 gate_eval.py\nEOF\n)\"", "gate_eval.py"),
+    "a-name-four-shells-down": ("bash -c \"bash -c \\\"bash -c 'bash -c \\\\\\\"python3 gate_eval.py\\\\\\\"'\\\"\"", "gate_eval.py"),
+    # A wrapper that starts the command its later words name, a brace list in the command word, and a name xargs
+    # reads from its input with its quotes taken out.
+    "a-script-prlimit-starts": ("prlimit --nofile=256 python3 gate_eval.py", "gate_eval.py"),
+    "a-script-setpriv-starts": ("setpriv python3 gate_eval.py", "gate_eval.py"),
+    "a-script-numactl-starts": ("numactl --localalloc python3 gate_eval.py", "gate_eval.py"),
+    "a-brace-list-in-the-command-word": ("{python3,} gate_eval.py", "gate_eval.py"),
+    "a-quoted-name-xargs-reads": ("echo 'gate_\"e\"val.py' | xargs python3", "gate_eval.py"),
+    # Text bash expands no brace, glob or extglob in: a commit message or a pull-request body a quoted heredoc holds,
+    # with code spans and an apostrophe; a quoted format or pattern; and a word bash globs whole, whose folder is no
+    # scripts folder. A brace group past the cap that bash expands is read as `*`, which every variant matches.
+    "a-commit-message-holding-code-spans": (
+        "git commit -m \"$(cat <<'EOF'\nfix(sample): name `gate_*.py`; it's the gate\n\nCo-Authored-By: someone\nEOF\n)\"",
+        "",
+    ),
+    "a-pull-request-body-holding-code-spans": (
+        "gh pr create --title sample --body \"$(cat <<'EOF'\n## Summary\n- names `*.py` and `gate_e*.py`; it's done\nEOF\n)\"",
+        "",
+    ),
+    "a-commit-message-read-from-a-body": ("git commit -F - <<'EOF'\nfix: name `gate_*.py`; it's done\nEOF", ""),
+    "a-brace-in-a-quoted-format": ("python3 -c 'root, name = \"out\", \"x\"; print(f\"{root}/{name}\")'", ""),
+    "a-brace-group-past-the-cap-in-quotes": ("python3 -c 'print(\"" + "{,a}" * 7 + "{gate_e,x}val.py\")'", ""),
+    "a-brace-group-past-the-cap": ("python3 " + "{,a}" * 7 + "{gate_e,x}val.py", "gate_eval.py"),
+    "an-extglob-in-a-quoted-pattern": ("python3 -c 'import re; print(re.compile(\"@(gate_eval).py\"))'", ""),
+    "an-extglob-in-a-body": ("python3 - <<'EOF'\nprint('@(gate_eval).py')\nEOF", ""),
+    "a-glob-after-an-equals-sign": ("python3 sample.py --file=gate_*.py", ""),
+}
+
+# A copy of the guard without one of its readings, the edits that make it, and the cases of _READINGS it misses:
+# a line a pipe feeds a shell (_shell_payloads), and a shell past an assignment, a redirection or a keyword
+# (_command_words).
+_READING_COPIES = {
+    "a-line-a-pipe-feeds-a-shell": (
+        (("    for at in readers:\n", "    for at in ():\n"),),
+        ("a-glob-in-a-line-piped-into-a-shell", "a-glob-in-a-line-printf-pipes-into-bash", "a-group-piped-into-a-shell"),
+    ),
+    "a-shell-past-its-leading-words": (
+        (("    head = len(words) - len(_strip_leading_noise(words))\n", "    head = 0\n"),),
+        ("a-shell-after-an-assignment", "a-shell-after-a-redirection", "a-shell-after-then", "a-shell-after-do", "a-shell-after-else"),
+    ),
 }
 
 
@@ -811,6 +885,22 @@ def test_command_reading(case, guard):
     found = guard._scripts_run(command, guard._kernel_names(), "scripts")
 
     assert (script in found) if script else found == [], found
+
+
+@pytest.mark.parametrize("copy", list(_READING_COPIES))
+def test_a_copy_without_a_reading_misses_its_cases(copy, tmp_path):
+    edits, cases = _READING_COPIES[copy]
+    source = (_SCRIPTS / "hooks" / _GUARD).read_text(encoding="utf-8")
+    for old, new in edits:
+        assert source.count(old) == 1, f"the line the copy edits is not in the guard once: {old!r}"
+        source = source.replace(old, new)
+    path = tmp_path / _GUARD
+    path.write_text(source, encoding="utf-8")
+    copy_guard = _load_guard(path)
+
+    missed = [case for case in cases if _READINGS[case][1] not in copy_guard._scripts_run(_READINGS[case][0], copy_guard._kernel_names(), "scripts")]
+
+    assert missed == list(cases)
 
 
 _START = "/opt/sample-python/bin/python3"

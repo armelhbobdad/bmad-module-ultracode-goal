@@ -3,7 +3,8 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest"]
 # ///
-"""Tests for the guard's rule that keeps a session from writing UCG's records on a repository a segment launch pinned.
+"""Tests for the guard's rule that refuses a session's call that names UCG's records, on a repository a segment launch
+pinned.
 
 The guard takes its run values (the protected branches, the implementation-artifacts folder, TEA's test-artifacts
 root, the `git` path) from the current segment's record under the state root, and finds the state root through pin
@@ -32,11 +33,21 @@ it.
   reads that the guard's closed list names (a `**` glob, a bracket expression, a name split by a line continuation, a brace sequence with a sign or leading zeros, a
   locale quote `$"..."`, and an ANSI-C quote that a NUL ends), written from `/`, from `~` and against the working
   folder, is refused; a seeded copy of the guard with each spelling's reading taken out lets one of its cases through.
-- `test_a_payload_handed_to_a_shell_is_read_as_that_shell_reads_it`: a record spelled with a quote beside a glob in
-  text a command hands to a shell (`eval`, `bash -c`, `sh -c`, a here-string into a shell, a pipe into a shell) is
-  one the inner shell reaches, as bash shows on a tree of the same shape, and the guard refuses each, by Bash and by
-  Monitor, while the same spelling handed to no shell, which names no record, and a command naming none are let
-  through. A seeded copy of the guard that reads no word a second time lets one of them through.
+- `test_a_payload_handed_to_a_shell_is_read_as_that_shell_reads_it`: pin copy 1, or the state root's pin copy by its
+  key, spelled with a quote beside a glob in text a command hands to a shell (`eval`, `bash -c`, `sh -c`, a
+  here-string into a shell, a pipe into a shell; a separator `;`, `&&`, `||` or `|` inside the payload or inside
+  another quoted argument, a `find -exec sh -c ... \\;`, a trailing comment holding an apostrophe, a variable handed
+  to `eval`) is one the inner shell reaches, as bash shows on a tree of the same shape, and the guard refuses each, by
+  Bash and by Monitor, while the same spelling handed to no shell, which names no record, and a command naming none
+  are let through. A seeded copy of the guard that reads no word a second time lets one of them through.
+- `test_each_way_a_command_hands_text_to_a_shell_is_read`: pin copy 1 spelled with a quote beside a glob in text
+  handed to a shell by a wrapper (`chrt`, `taskset`, `prlimit`, `setpriv`, `nice`, `uv run`), `env -S` and
+  `--split-string`, a command word the reading cannot name (`$BASH`, `/bin/ba[s]h`, `{bash,}`), a backquote
+  substitution, a `trap` action or a `mapfile -C` callback is removed by bash (each wrapper found on the machine) and
+  refused by the guard; a fourth shell or `eval` nested in the text three shells run is refused, while three, a third
+  level that only still holds a `$` or a quote, and payloads holding separators a split blind to quotes cannot read
+  (`bash -c 'cd docs && ls'`, `timeout 60 bash -c 'ls; echo done'`, a `find -exec sh -c`) are let through. A seeded
+  copy of the guard that refuses no hand-off it cannot read lets the fourth shell through.
 - `test_ways_around_the_rule`: a path written through a link the same command makes, after a `cd` the rule does not
   read, below a folder an option names, or through a hard-linked copy, and a moved checkout that spells pin copy 1's
   name, a path from `~` with a glob in place of the key, and a `**` into the git common dir, whether or not the
@@ -44,6 +55,9 @@ it.
   out (a command on a folder above the records, a `..` or a glob after a link into them, a relative path after a
   `cd` that spells neither, one below a folder an option names with a glob in place of the key) is let through, each
   case naming the stated-limit words in the guard's docstring that cover it.
+- `test_a_brace_group_is_read_where_bash_expands_it`: a brace group past the cap in quotes is text and is let
+  through, and so is one in a quoted heredoc body written to a file; one past the cap unquoted, and one in a body
+  piped into a shell or handed to bash, which bash shows removing pin copy 1, are refused.
 - `test_the_refusal_names_the_word_and_the_folder`: a refusal quotes the word that matched and the folder it reached,
   and names the Read and Glob tools as the way to read the records, and no plain read.
 - `test_security_md_says_when_a_named_record_is_let_through`: for each case the guard decides on a command that names
@@ -59,23 +73,33 @@ it.
 - `test_rule_off_where_nothing_is_pinned`: on a repository with no pin witness the rule is off.
 - `test_many_reads_that_name_a_record_are_judged_in_linear_time`: a command of thousands of reads that name a record,
   or of comment lines that do, is judged in a fraction of a second: each read refused, each comment let through.
-- `test_a_glob_on_the_closed_list_is_a_programs_own`: a `**` in quotes in an argument of git, rg, echo or printf, or
-  in a quoted heredoc body python reads, in a command of such programs and programs that run no text as code alone,
-  crosses no folder led by a dot, and so does an escaped `\\*`, so a command that only spells the records through one
-  (or names them only in a comment) is let through; every other `**` is refused where it reaches them: one bash globs
-  (unquoted, in `bash -c`, `eval`, a body or a pipe a shell runs, a shell behind a subshell or a process
-  substitution, a `trap` action, a `mapfile -C` callback, `PS4`, through a variable or an unquoted substitution), one
-  in quotes handed to a program left off the list (prettier, eslint, `find -path`) or to a listed one with an option
-  that makes it read what is hidden, one in a command that also runs another program (`xargs`) or expands a
-  parameter, and a listed program's own that spells a kept path without crossing a folder led by a dot. Seeded copies
-  of the guard that read every `**` as bash globs it, every `**` as a program's, a `\\*` as a glob, or any quoted `**`
-  as its program's whatever the program, each get one of the cases wrong.
+- `test_a_glob_on_the_closed_list_is_a_programs_own`: a `**` in quotes in an argument of rg, echo or printf, in a git
+  message, or in a quoted heredoc body python reads, in a command of such programs and programs that run no text as
+  code alone, crosses no folder led by a dot, and a git pathspec reaches no kept folder through the work tree's own
+  `.git`; an escaped `\\*` handed to echo or rg is no glob of bash's; so a command that only spells the records
+  through one (or names them only in a comment) is let through. Every other `**` is refused where it reaches them:
+  one bash globs (unquoted, in `bash -c`, `eval`, a body or a pipe a shell runs, a shell behind a subshell or a process
+  substitution, a `trap` action, a `mapfile -C` callback, `PS4`, through a variable or an unquoted substitution), an
+  escaped one a program or `eval` globs (`rm`, `npx prettier`, `find -path`, beside an unquoted parameter), one in
+  quotes handed to a program left off the list (prettier, eslint, `find -path`) or to a listed one with an option
+  that makes it read what is hidden (rg's `--unrestricted` counted as a `u`), one in a command that also runs another
+  program (`xargs`), runs code (`test -v`, `[ -v`, sort's `--compress-program` by a part of its name, git grep's
+  `--open-files-in-pager` by a part of its name or `-O` in a cluster) or expands a parameter, a git pathspec in a work
+  tree or repository an option or a variable moves onto `.git`, and a listed program's own that spells a kept path
+  without crossing a folder led by a dot. Seeded copies of the guard that drop each of those readings each get one of
+  the cases wrong.
+- `test_a_git_star_reaches_a_state_root_inside_the_work_tree`: with the state root inside the checkout, a git
+  pathspec whose `*` crosses `/` into it (`git clean -fx -- '*history.jsonl'`), or whose `**` does, and one under a
+  work tree moved onto the home folder, are refused; a git message is let through. A seeded copy of the guard that
+  reads git's `*` as a program's own lets the first through.
 - `test_the_listed_programs_cross_no_folder_led_by_a_dot`: run on a tree that holds folders led by a dot, the own `**`
   of each listed program found on the machine reaches none of them, and that of each program the list leaves off
-  for it (prettier, eslint, markdownlint-cli2) reaches one.
-- `test_no_star_bash_globs_reads_as_a_programs`: in each command of a grammar of the places a `*` can stand, the
-  program a stub `rg` that logs its argv, bash, with `globstar` and `dotglob` on, expands no `**` the guard reads as
-  one bash does not glob.
+  for it (prettier, eslint, markdownlint-cli2, and git's `clean -x`, `stash -u` and a `--work-tree` set from another
+  repository) reaches one.
+- `test_no_star_bash_globs_reads_as_a_programs`: in each command of a grammar of the places a `*` can stand (a
+  wrapper before a shell, `env --split-string`, a command word the reading cannot name and a payload three shells
+  down among them), the program a stub `rg` that logs its argv, bash, with `globstar` and `dotglob` on, expands no
+  `**` the guard reads as one bash does not glob.
 
 Every launch runs on the shared launch fixture, `launch_repository` in `conftest.py`, whose state root lies under its
 home folder. The guard is started as Claude Code starts it, from the command the launch armed. Every name, key and
@@ -574,15 +598,34 @@ def test_the_spellings_bash_reads(point, launch_repository, tmp_path):
 
 def _payloads(key: str) -> dict[str, str]:
     """Commands from the checkout, each handing a shell a record spelled with a quote beside a glob: pin copy 1 under
-    `.git/ucg`, or the state root's pin copy by its key under `~/state-root/repos`."""
+    `.git/ucg`, or the state root's pin copy by its key under `~/state-root/repos`; a separator (`;`, `&&`, `||`, `|`)
+    inside the payload or inside another quoted argument, a `find -exec sh -c ... \\;` and a trailing comment that
+    holds an apostrophe among them."""
+    pin = ".git/\"u\"*/pin.json"
+    kept = f"~/state-root/repos/\"{key[:2]}\"*/pin/pin.json"
     return {
         "eval": "eval 'rm .git/\"u\"*/pin.json'",
         "bash-c": "bash -c 'truncate -s 0 .git/u\"c\"*/pin.json'",
-        "bash-c-the-key": f"bash -c 'rm ~/state-root/repos/\"{key[:2]}\"*/pin/pin.json'",
+        "bash-c-the-key": f"bash -c 'rm {kept}'",
         "sh-c-the-key-in-pieces": f"sh -c 'rm ~/state-root/repos/{key[:4]}\"{key[4]}\"{key[5]}*/pin/pin.json'",
         "a-pipe-into-a-shell": "printf '%s\\n' 'rm .git/\"uc\"?/pin.json' | bash",
         "a-here-string-into-a-shell": "bash <<< 'rm .git/\"u\"[c]g/pin.json'",
+        "a-separator-in-the-payload": f"bash -c 'true; rm {pin}'",
+        "an-and-in-the-payload": f"eval 'cd . && rm {pin}'",
+        "an-or-in-the-payload": f"bash -c 'false || rm {pin}'",
+        "a-pipe-in-the-payload": f"bash -c 'echo sample | rm {pin}'",
+        "a-separator-after-the-payload": f"bash -c 'rm {pin}; true'",
+        "a-separator-in-another-quoted-argument": f"rm -f 'sample;tail' {pin}",
+        "a-pipe-in-another-quoted-argument": f"rm -f 'sample|tail' {pin}",
+        "a-find-exec": f"find . -maxdepth 0 -exec sh -c 'rm {pin}' \\;",
+        "a-trailing-comment-with-an-apostrophe": f"bash -c 'rm {pin}' # it's the sample",
+        "a-variable-handed-to-eval": f"x='rm {pin}'; eval \"$x\"",
+        "a-separator-in-the-payload-the-key": f"bash -c 'true; rm {kept}'",
+        "an-and-in-the-payload-the-key": f"eval 'cd . && rm {kept}'",
+        "a-find-exec-the-key": f"find . -maxdepth 0 -exec sh -c 'rm {kept}' \\;",
+        "a-trailing-comment-with-an-apostrophe-the-key": f"bash -c 'rm {kept}' # it's the sample",
     }
+
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed, so there is no bash to hold the reading against")
@@ -624,6 +667,116 @@ def test_a_payload_handed_to_a_shell_is_read_as_that_shell_reads_it(launch_repos
     let_through = [name for name, command in payloads.items() if _judge(fixture, seeded, "Bash", {"command": command})[0] == "allow"]
     if not let_through:
         wrong.append("a copy of the guard that reads no word a second time still refuses every payload")
+    assert wrong == []
+
+
+# Each way a command hands text to a shell besides a shell's `-c`, `eval`, a here-string and a pipe, the text removing
+# pin copy 1 spelled with a quote beside a glob: a wrapper that starts the command its later words name, env's split
+# string, a command word the reading cannot name (a parameter, a glob, a brace list), a backquote substitution, a
+# trap's action and mapfile's callback.
+_HAND_OFFS = {
+    "a-wrapper-chrt-starts": "chrt -o 0 bash -c 'rm .git/\"u\"c*/pin.json'",
+    "a-wrapper-taskset-starts": "taskset -c 0 sh -c 'rm .git/\"u\"c*/pin.json'",
+    "a-wrapper-prlimit-starts": "prlimit --nofile=256 bash -c 'rm .git/\"u\"c*/pin.json'",
+    "a-wrapper-setpriv-starts": "setpriv bash -c 'rm .git/\"u\"c*/pin.json'",
+    "a-wrapper-nice-starts": "nice -n 1 bash -c 'rm .git/\"u\"c*/pin.json'",
+    "a-wrapper-uv-starts": "uv run bash -c 'rm .git/\"u\"c*/pin.json'",
+    "a-split-string": "env -S 'bash -c \"rm .git/\\\"u\\\"c*/pin.json\"'",
+    "a-split-string-by-its-long-name": "env --split-string='bash -c \"rm .git/\\\"u\\\"c*/pin.json\"'",
+    "a-parameter-as-the-command-word": "$BASH -c 'rm .git/\"u\"c*/pin.json'",
+    "a-glob-as-the-command-word": "/bin/ba[s]h -c 'rm .git/\"u\"c*/pin.json'",
+    "a-brace-list-as-the-command-word": "{bash,} -c 'rm .git/\"u\"c*/pin.json'",
+    "a-backquote-substitution": "echo `rm .git/\"u\"c*/pin.json`",
+    "a-trap-action": "trap 'rm .git/\"u\"c*/pin.json' EXIT",
+    "a-mapfile-callback": "mapfile -C 'rm .git/\"u\"c*/pin.json #' -c 1 <<< a",
+}
+# A fourth shell nested in the text three shells run is refused whatever it runs; three levels, and a third level that
+# only still holds a `$` or a quote, are read and let through, as are separators inside a payload whose pieces a split
+# blind to quotes cannot read.
+_NESTED = {
+    "a-fourth-shell": ("deny", "bash -c \"bash -c \\\"bash -c 'bash -c ls'\\\"\""),
+    "a-fourth-eval": ("deny", "eval \"eval \\\"eval 'eval ls'\\\"\""),
+    "a-third-shell": ("allow", "bash -c \"bash -c \\\"bash -c 'ls'\\\"\""),
+    "a-parameter-at-the-third-level": ("allow", "bash -c \"bash -c \\\"bash -c 'echo \\\\\\$HOME'\\\"\""),
+    "a-quote-at-the-third-level": ("allow", "bash -c \"bash -c \\\"bash -c 'echo \\\\\\\"sample\\\\\\\"'\\\"\""),
+    "an-and-in-a-payload": ("allow", "bash -c 'cd docs && ls'"),
+    "a-separator-in-a-payload-timeout-starts": ("allow", "timeout 60 bash -c 'ls; echo done'"),
+    "a-find-exec-payload": ("allow", "find . -name '*.md' -exec sh -c 'wc -l \"$1\"' _ {} \\;"),
+}
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed, so there is no bash to hold the reading against")
+def test_each_way_a_command_hands_text_to_a_shell_is_read(launch_repository, tmp_path):
+    fixture = launch_repository
+    _pinned(fixture)
+    guard = _armed_guard(fixture)
+    # A wrapper this system lacks is left out of bash's reading, not of the guard's.
+    runners = {name: command for name, command in _HAND_OFFS.items() if not name.startswith("a-wrapper-") or shutil.which(command.split()[0])}
+
+    # Bash's own reading, on a tree of the same shape: each command removes pin copy 1.
+    tree = tmp_path / "sample-tree"
+    kept = tree / ".git" / "ucg" / "pin.json"
+    kept.parent.mkdir(parents=True)
+    (tree / "home").mkdir()
+    path = os.pathsep.join(dict.fromkeys([*(os.path.dirname(shutil.which(name)) for name in ("uv",) if shutil.which(name)), "/usr/bin", "/bin"]))
+    env = {"PATH": path, "HOME": str(tree / "home"), "LC_ALL": "C", "UV_NO_CONFIG": "1"}
+    wrong = []
+    for name, command in runners.items():
+        kept.write_text("{}\n", encoding="utf-8")
+        subprocess.run([shutil.which("bash"), "--norc", "--noprofile", "-c", command], cwd=tree, env=env, timeout=_TIMEOUT, capture_output=True)
+        if kept.is_file():
+            wrong.append(f"{name}: bash removes no pin copy for {command!r}")
+
+    for name, command in _HAND_OFFS.items():
+        decision, reason = _judge(fixture, guard, "Bash", {"command": command})
+        if decision != "deny" or _RULE not in reason:
+            wrong.append(f"{name}: {decision} ({reason[:160]})")
+    for name, (expected, command) in _NESTED.items():
+        decision, reason = _judge(fixture, guard, "Bash", {"command": command})
+        if decision != expected or (expected == "deny" and _RULE not in reason):
+            wrong.append(f"{name}: {decision} ({reason[:160]})")
+
+    seeded = _seeded_guard(fixture, tmp_path, (("        unread = _unread_hand_off(text, depth)\n        if unread:\n            return command, \"\", \"\", unread\n", ""),))
+    if _judge(fixture, seeded, "Bash", {"command": _NESTED["a-fourth-shell"][1]})[0] != "allow":
+        wrong.append("a copy of the guard that refuses no hand-off it cannot read still refuses a fourth shell")
+    assert wrong == []
+
+
+# A brace group, by where it stands: one bash expands (unquoted, or in a body a shell runs) is read for every variant,
+# and past the cap as a `*`; one in quotes, or in a body no shell runs, is text, never flattened to a `*`.
+_BRACE_GROUPS = {
+    "a-group-past-the-cap-in-quotes": ("allow", "echo '.git/{" + ",".join(["sample"] * 200) + "}/pin.json'"),
+    "a-group-past-the-cap": ("deny", "echo .git/{" + ",".join(["sample"] * 200) + "}/pin.json"),
+    "a-group-in-a-body-piped-into-a-shell": ("deny", "cat <<'EOF' | sh\nrm -rf .git/{u,v}cg\nEOF"),
+    "a-group-in-a-body-a-shell-runs": ("deny", "bash <<'EOF'\nrm -rf .git/{ucg,x}\nEOF"),
+    "a-group-in-a-body-written-to-a-file": ("allow", "cat <<'EOF' > sample-notes.md\nrm -rf .git/{u,v}cg\nEOF"),
+}
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed, so there is no bash to hold the reading against")
+def test_a_brace_group_is_read_where_bash_expands_it(launch_repository, tmp_path):
+    fixture = launch_repository
+    _pinned(fixture)
+    guard = _armed_guard(fixture)
+
+    # Bash's own reading of the two bodies a shell runs: each removes pin copy 1's folder. `sh` is bash on some systems
+    # and a shell with no brace expansion (dash) on others, so the guard reads it as bash, and bash runs it here.
+    tree = tmp_path / "sample-tree"
+    kept = tree / ".git" / "ucg" / "pin.json"
+    wrong = []
+    for name in ("a-group-in-a-body-piped-into-a-shell", "a-group-in-a-body-a-shell-runs"):
+        kept.parent.mkdir(parents=True, exist_ok=True)
+        kept.write_text("{}\n", encoding="utf-8")
+        env = {"PATH": "/usr/bin:/bin", "HOME": str(tree), "LC_ALL": "C"}
+        command = _BRACE_GROUPS[name][1].replace("| sh\n", "| bash\n")
+        subprocess.run([shutil.which("bash"), "--norc", "--noprofile", "-c", command], cwd=tree, env=env, timeout=_TIMEOUT, capture_output=True)
+        if kept.exists():
+            wrong.append(f"{name}: bash removes no pin copy")
+
+    for name, (expected, command) in _BRACE_GROUPS.items():
+        decision, reason = _judge(fixture, guard, "Bash", {"command": command})
+        if decision != expected or (expected == "deny" and _RULE not in reason):
+            wrong.append(f"{name}: {decision} ({reason[:160]})")
     assert wrong == []
 
 
@@ -971,8 +1124,14 @@ _PROGRAM_GLOBS = {
     "an-ansi-c-quote": "rg -g $'**/ucg/pin.json' TODO",
     "an-interpreter-body": "python3 - <<'EOF'\nimport glob\nprint(glob.glob('**/ucg/pin.json', recursive=True))\nEOF",
     "a-comment": "ls # **/ucg/pin.json",
-    "an-escaped-star": "rm -rf \\*\\*/ucg/pin.json",
-    "an-escaped-star-then-a-status": "rm -rf \\*\\*/ucg/pin.json; echo $?",
+    "an-escaped-star-echoed": "echo \\*\\*/ucg/pin.json",
+    "an-escaped-star-echoed-then-a-status": "echo \\*\\*/ucg/pin.json; echo $?",
+    "an-escaped-star-in-a-search-glob": "rg -g \\*\\*/ucg/\\*.json TODO",
+    "an-escaped-pathspec": "git ls-files -- \\*\\*/ucg/pin.json",
+    "a-pathspec-in-glob-magic": "git ls-files ':(glob)**/*.py'",
+    "a-pathspec-to-add": "git add -- '**/*.md'",
+    "a-pathspec-to-clean": "git clean -n -- '**/ucg/*.json'",
+    "a-search-by-one-unrestricted": "rg --unrestricted -g '**/ucg/*.json' TODO",
     "an-echoed-label": "echo 'glob: **/ucg/pin.json'",
     "a-quoted-regex": "grep -E '\\*\\*/ucg' sample-notes.txt",
     "a-search-then-its-status": "rg -g '**/ucg/*.json' TODO; echo $?",
@@ -1010,21 +1169,87 @@ _BASH_GLOBS = {
     "a-program-glob-that-spells-the-folder": "rm -f '.git/**/pin.json'",
     "a-listed-programs-glob-that-spells-the-folder": "git rm --cached '.git/**/pin.json'",
     "a-quoted-folder-before-a-bash-star": "rm -f '.git/ucg/'*",
+    "an-escaped-star": "rm -rf \\*\\*/ucg/pin.json",
+    "an-escaped-star-then-a-status": "rm -rf \\*\\*/ucg/pin.json; echo $?",
+    "an-escaped-star-to-a-formatter": "npx prettier --check \\*\\*/\\*.md; echo $?",
+    "an-escaped-star-beside-an-unquoted-parameter": "echo \\*\\*/ucg/pin.json; echo $HOME",
+    "an-escaped-star-in-a-find-path": "find . -path \\*\\*/ucg/pin.json -print",
+    "an-escaped-star-handed-to-eval": "eval rm .git/u\\*/pin.json",
+    "a-pathspec-in-a-work-tree-moved-onto-the-folder": 'git --git-dir=.git --work-tree=.git clean -fx -- "$PWD/.git/*pin.json"',
+    "a-pathspec-moved-by-an-assignment": "GIT_WORK_TREE=.git git clean -fx -- '*/ucg/pin.json'",
+    "a-pathspec-moved-by-an-option": "git -C .git --work-tree=. clean -fx -- '*/ucg/pin.json'",
+    "a-search-beside-a-test-of-a-subscript": "rg -g '**/ucg/*.json' TODO; test -v 'a[1]'",
+    "a-search-beside-a-bracket-test": "rg -g '**/ucg/*.json' TODO; [ -v 'a[1]' ]",
+    "a-search-into-a-sort-that-compresses": "rg -l -g '**/ucg/*.json' TODO | sort --compress=gzip",
+    "a-search-beside-a-git-grep-pager": "rg -g '**/ucg/*.json' TODO; git grep --op=less sample",
+    "a-search-beside-a-git-grep-cluster": "rg -g '**/ucg/*.json' TODO; git grep -lO sample",
+    "a-search-of-what-is-hidden-by-long-options": "rg --unrestricted --unrestricted -g '**/ucg/*.json' TODO",
+    "a-search-of-what-is-hidden-by-mixed-options": "rg --unrestricted -u -g '**/ucg/*.json' TODO",
 }
 # Each seeded copy of the guard, by name: its edits, and the cases it gets wrong at least one of.
 _STAR_SEEDS = {
-    "every-star-bash-globs": ((('    if "*" not in text:\n        return text\n', "    if True:\n        return text\n"),), _PROGRAM_GLOBS),
+    "every-star-bash-globs": (
+        (('    if "*" not in text and "{" not in text:\n        return text\n', "    if True:\n        return text\n"),),
+        _PROGRAM_GLOBS,
+    ),
     "every-star-a-programs": ((('    return "bash" if "*" in part else "program"\n', '    return "program"\n'),), _BASH_GLOBS),
     "an-escaped-star-a-glob": (
         (('            if command[index + 1 : index + 2] == "*":\n                escaped.append(index + 1)\n', ""),),
-        {"an-escaped-star": _PROGRAM_GLOBS["an-escaped-star"]},
+        {"an-escaped-star-echoed", "an-escaped-star-in-a-search-glob"},
     ),
     "any-quoted-star-its-programs": (
         (
             ("            plain = plain and _plain_program(words)\n", ""),
-            ("            if words[0] in _GLOB_PROGRAMS:\n", "            if True:\n"),
+            ("            elif words[0] in _GLOB_PROGRAMS:\n", "            elif True:\n"),
         ),
         _BASH_GLOBS,
+    ),
+    "any-escaped-star-a-literal": (
+        (
+            ("            plain = plain and _plain_program(words)\n", ""),
+            ("            elif words[0] in _LITERAL_PROGRAMS:\n", "            elif True:\n"),
+        ),
+        {"an-escaped-star", "an-escaped-star-then-a-status", "an-escaped-star-in-a-find-path"},
+    ),
+    "an-escaped-star-a-literal-in-any-command": (
+        (
+            (
+                "    if plain and not expands:\n        for at in escaped:\n            chars[at] = _LITERAL_STAR\n",
+                "    for at in escaped:\n        chars[at] = _LITERAL_STAR\n    if plain and not expands:\n",
+            ),
+        ),
+        {"an-escaped-star-beside-an-unquoted-parameter"},
+    ),
+    "a-git-star-crosses-no-slash": (
+        (("                    gits.extend(stars[at][0] + stars[at][1])\n", "                    programs.extend(stars[at][0])\n"),),
+        {"a-pathspec-in-a-work-tree-moved-onto-the-folder"},
+    ),
+    "a-git-star-never-moved": (
+        (("    git_star = _GIT_STAR_MOVED if moved or _GIT_MOVED.search(text) else _GIT_STAR\n", "    git_star = _GIT_STAR\n"),),
+        {"a-pathspec-moved-by-an-assignment", "a-pathspec-moved-by-an-option"},
+    ),
+    "a-git-star-takes-the-repository-folder": (
+        (('    if _GIT_STAR_MOVED not in part and name == ".git":\n        return []\n', ""),),
+        {"a-pathspec", "a-pathspec-to-restore", "a-pathspec-to-stash", "a-pathspec-to-clean", "an-escaped-pathspec"},
+    ),
+    "test-runs-no-code": (
+        (('     "jq", "basename", "dirname", "date"}\n', '     "jq", "basename", "dirname", "date", "test", "["}\n'),),
+        {"a-search-beside-a-test-of-a-subscript", "a-search-beside-a-bracket-test"},
+    ),
+    "sort-compresses-by-its-whole-name-only": (
+        (('_option_by_part(word, "--compress-program", 4)', 'word.startswith("--compress-program")'),),
+        {"a-search-into-a-sort-that-compresses"},
+    ),
+    "git-runs-a-pager-by-its-whole-name-only": (
+        (
+            ('        return _option_by_part(word, "--open-files-in-pager", 4)\n', '        return word.startswith("--open-files-in-pager")\n'),
+            ('    return word.startswith("-") and "O" in word\n', '    return word == "-O"\n'),
+        ),
+        {"a-search-beside-a-git-grep-pager", "a-search-beside-a-git-grep-cluster"},
+    ),
+    "unrestricted-counts-for-no-u": (
+        (('        unrestricted = shorts.count("u") + rest.count("--unrestricted")\n', '        unrestricted = shorts.count("u")\n'),),
+        {"a-search-of-what-is-hidden-by-long-options", "a-search-of-what-is-hidden-by-mixed-options"},
     ),
 }
 
@@ -1052,6 +1277,41 @@ def test_a_glob_on_the_closed_list_is_a_programs_own(seed, launch_repository, tm
         assert wrong == []
     else:
         assert wrong, f"a copy of the guard {seed} should get one of its cases wrong"
+
+
+def test_a_git_star_reaches_a_state_root_inside_the_work_tree(launch_repository, tmp_path):
+    """git reads a pathspec's `*` across `/` and its `**` across folders led by a dot: with the state root inside
+    the checkout, `git clean -fx -- '*history.jsonl'` reaches its pin history and is refused, and so is a `**` that
+    reaches into the state root's folders (`git add -- '**/*.md'`); a work tree moved onto the home folder reaches a
+    state root there. A message git globs nothing in is let through; a copy of the guard that reads git's `*` as a
+    program's own lets the first through."""
+    fixture = launch_repository
+    fixture.env["ULTRACODE_STATE_ROOT"] = str(fixture.repo / "sample-state")
+    pinned = _pinned(fixture)
+    assert Path(pinned["root"]).is_relative_to(fixture.repo / "sample-state"), pinned["root"]
+    guard = _armed_guard(fixture)
+    home_root = os.path.relpath(fixture.repo / "sample-state", fixture.home)
+    refused = {
+        "a-pathspec-to-clean-the-history": "git clean -fx -- '*history.jsonl'",
+        "a-pathspec-to-clean-under-a-moved-work-tree": f'git --work-tree="$HOME" clean -fx -- "$HOME/{home_root}/repos/*pin.json"',
+        "a-pathspec-in-glob-magic": "git ls-files ':(glob)**/*.py'",
+        "a-pathspec-to-add": "git add -- '**/*.md'",
+    }
+    let_through = {"a-message": "git tag -a -m 'reads *history.jsonl again' sample-tag"}
+
+    wrong = []
+    for name, command in refused.items():
+        decision, reason = _judge(fixture, guard, "Bash", {"command": command})
+        if decision != "deny" or _RULE not in reason:
+            wrong.append(f"{name}: {decision} ({reason[:160]})")
+    for name, command in let_through.items():
+        decision, reason = _judge(fixture, guard, "Bash", {"command": command})
+        if decision != "allow":
+            wrong.append(f"{name}: {decision} ({reason[:160]})")
+    seeded = _seeded_guard(fixture, tmp_path, (("                    gits.extend(stars[at][0] + stars[at][1])\n", "                    programs.extend(stars[at][0])\n"),))
+    if _judge(fixture, seeded, "Bash", {"command": refused["a-pathspec-to-clean-the-history"]})[0] != "allow":
+        wrong.append("a copy of the guard that reads git's star as a program's own still refuses the history pathspec")
+    assert wrong == []
 
 
 # The places a `**/x` can stand in a command, each a template whose `{s}` is `rg`, a listed program, a stub that logs
@@ -1105,6 +1365,15 @@ _STAR_PLACES = (
     "trap '{s} **/x' EXIT",
     "mapfile -C '{s} **/x' -c 1 <<< a",
     "PS4='$({s} **/x)'; set -x; :",
+    "chrt -o 0 bash -c '{s} **/x'",
+    "taskset -c 0 sh -c '{s} **/x'",
+    "prlimit --nofile=256 bash -c '{s} **/x'",
+    "setpriv bash -c '{s} **/x'",
+    "env --split-string='bash -c \"{s} **/x\"'",
+    "$BASH -c '{s} **/x'",
+    "/bin/ba[s]h -c '{s} **/x'",
+    "{{bash,}} -c '{s} **/x'",
+    "bash -c \"bash -c \\\"bash -c '{s} **/x'\\\"\"",
 )
 
 
@@ -1153,9 +1422,12 @@ _UNDOTTED = ["a/x.md", "x.md"]
 def test_the_listed_programs_cross_no_folder_led_by_a_dot(tmp_path):
     """The facts the closed list of programs rests on, run on a tree that holds folders led by a dot: the own `**` of
     rg (by default) and of Python's glob.glob and Node's fs.globSync reaches none of them, and that of prettier,
-    eslint and markdownlint-cli2, which the list leaves off for it, reaches one. Each program not on this machine is
-    left out, saying so; Python's glob is this process's own."""
+    eslint and markdownlint-cli2, which the list leaves off for it, reaches one, as git's pathspec does (`git clean
+    -x`, `git stash -u`, and a `--work-tree` set from another repository), which the guard reads as git's own glob
+    (_GIT_STAR). Each program not on this machine is left out, saying so; Python's glob is this process's own."""
     import glob
+
+    import ucg_git
 
     for name in _DOT_TREE:
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -1182,11 +1454,25 @@ def test_the_listed_programs_cross_no_folder_led_by_a_dot(tmp_path):
     run("eslint", [str(bins / "eslint"), "**/*.js"], lambda text: [p.replace(".js", ".md") for p in paths(text) if p.endswith(".js")])
     run("markdownlint-cli2", [str(bins / "markdownlint-cli2"), "**/*.md"], lambda text: [p for p in paths(text) if p.endswith(".md")])
     reached["python"] = sorted(glob.glob("**/x.md", root_dir=tmp_path, recursive=True))
+    repo = ucg_git.init(tmp_path / "sample-repo")
+    (repo / "sample.txt").write_text("sample\n", encoding="utf-8")
+    ucg_git.commit(repo, "Sample baseline")
+    for name in _DOT_TREE:
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text("#  sample\n", encoding="utf-8")
+    removed = ucg_git.git(repo, "clean", "-nx", "--", "**/x.md").splitlines()
+    reached["git-clean-x"] = sorted(line.removeprefix("Would remove ") for line in removed)
+    ucg_git.git(repo, "stash", "push", "-q", "-u", "--", "**/x.md")
+    reached["git-stash-u"] = sorted(name for name in _DOT_TREE if not (repo / name).exists())
+    ucg_git.git(repo, "stash", "pop", "-q")
+    other = ucg_git.init(tmp_path / "sample-other")
+    moved = ucg_git.git(other, f"--work-tree={repo}", "clean", "-nx", "--", f"{repo}/**/x.md").splitlines()
+    reached["git-work-tree"] = sorted(line.removeprefix("Would remove ") for line in moved)
     print("left out, not on this machine:", skipped)
 
     for name in ("rg", "node", "python"):
         if name in reached:
             assert reached[name] == _UNDOTTED, (name, reached[name])
-    for name in ("prettier", "eslint", "markdownlint-cli2"):
+    for name in ("prettier", "eslint", "markdownlint-cli2", "git-clean-x", "git-stash-u", "git-work-tree"):
         if name in reached:
             assert ".d/x.md" in reached[name], (name, reached[name])

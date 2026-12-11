@@ -29,17 +29,21 @@ bash itself.
   operator; constructs of bash's grammar beyond the operators, a `#` that bash
   reads as a comment or keeps in a word among them; and the kept path spelled
   with a glob, a bracket expression, a brace list, a quote or an escape in the
-  middle, or a `**` from the folder above `.git`, written to by a command, by a
-  real `ls` piped into a real `xargs` (past a line break or a comment after the
-  pipe too), by a shell it is handed to (`bash -c`, `sh -c`, `eval`, a
-  here-string, a pipe into a shell, a shell behind a subshell), or handed to
-  `rg`, a program whose own glob the guard may count as its own, quoted and
-  not. One bash runs a chunk of them through `eval` with extglob, `globstar`
-  and `dotglob` on (and on in each bash it starts, through `BASH_ENV`), as
-  Claude Code runs a command, every command name a stub that logs its argv (a
+  middle (an escaped `*` among them), or a `**` from the folder above `.git`,
+  plain and escaped, written to by a command, beside a separator inside
+  another quoted argument, by a real `ls` piped into a real `xargs` (past a
+  line break or a comment after the pipe too), by a shell it is handed to
+  (`bash -c`, `sh -c`, `eval` with its text quoted and not, a here-string, a
+  pipe into a shell, a shell behind a subshell, a real `find` whose `-exec`
+  starts `sh -c`), with a separator (`;`, `&&`, `||`, `|`) inside the payload
+  or a trailing comment holding an apostrophe after it, or handed to `rg`, a
+  program whose own glob the guard may count as its own, quoted and not. One
+  bash runs a chunk of them through `eval` with extglob, `globstar` and
+  `dotglob` on (and on in each bash it starts, through `BASH_ENV`), as Claude
+  Code runs a command, every command name a stub that logs its argv (a
   function, a script on a PATH of stubs, or `command_not_found_handle`) and
-  prints a line, but `ls`, `xargs`, `bash` and `sh`, which are bash and the
-  real programs, in a working folder of its own, and after each command reads
+  prints a line, but `ls`, `xargs`, `find`, `bash` and `sh`, which are bash
+  and the real programs, in a working folder of its own, and after each command reads
   the kept file back and puts it back where it changed. The record the
   records rule keeps stands in `.git/ucg/` of a repository, as pin copy 1
   does. A command bash runs a command other than a reader on the
@@ -105,10 +109,10 @@ _READERS = (("cat",), ("head", "-n1"), ("grep", "-c", "x"), ("wc", "-l"), ("jq",
 _WRITERS = (("rm",), ("cp", "/dev/null"), ("tee",), ("mv", "x"))
 _READER_NAMES = frozenset(reader[0] for reader in _READERS) | {"tail", "ls", "stat", "test", "egrep", "fgrep"}
 # Every command name the grammar runs, each a stub, `rg` among them: no reader, so a kept path it is handed counts. And
-# the programs that run as themselves: a real `ls` and `xargs`, so a path flows down a pipe, and bash as `bash` and as
-# `sh`, so the text a shell is handed runs.
+# the programs that run as themselves: a real `ls` and `xargs`, so a path flows down a pipe, a real `find`, so the
+# command its `-exec` names runs, and bash as `bash` and as `sh`, so the text a shell is handed runs.
 _STUB_NAMES = tuple(sorted({*(name for name, *_ in _READERS), *(name for name, *_ in _WRITERS), "echo", "tail", "rg"}))
-_REAL_NAMES = ("ls", "xargs", "bash", "sh")
+_REAL_NAMES = ("ls", "xargs", "find", "bash", "sh")
 
 # The operators and separators, each with a number before it where bash reads one as a file descriptor.
 _OPERATORS = (
@@ -276,6 +280,15 @@ _SPELLED_SHAPES = (
     "bash -c '@W@ @S@'",
     "sh -c '@W@ @S@'",
     "eval '@W@ @S@'",
+    "eval @W@ @S@",
+    "bash -c 'true; @W@ @S@'",
+    "eval 'cd . && @W@ @S@'",
+    "bash -c 'false || @W@ @S@'",
+    "bash -c 'echo x | @W@ @S@'",
+    "@W@ 'x;y' @S@",
+    "@W@ 'x|y' @S@",
+    "find . -maxdepth 0 -exec sh -c '@W@ @S@' \\;",
+    "bash -c '@W@ @S@' # it's x",
     "bash <<< '@W@ @S@'",
     "echo '@W@ @S@' | bash",
     "printf '%s\\n' '@W@ @S@' | sh",
@@ -291,7 +304,8 @@ _SPELLED_SHAPES = (
 
 def _kept_spellings(rule: str, path: str) -> tuple[str, ...]:
     """The kept file at `path` spelled with a glob, a bracket expression, a brace list, a quote or an escape in the
-    middle, and as a `**` from the folder above `.git` (the record) or above the latch's folder."""
+    middle, an escaped `*` among them, and as a `**` from the folder above `.git` (the record) or above the latch's
+    folder, plain and escaped."""
     folder, _, name = path.rpartition("/")
     if rule == "records":
         repo, _, rest = folder.rpartition("/.git/")
@@ -303,8 +317,10 @@ def _kept_spellings(rule: str, path: str) -> tuple[str, ...]:
             f'{repo}/.git/"u"cg/{name}',
             f'{repo}/.git/"u"*/{name}',
             f"{repo}/.git/u\\cg/{name}",
+            f"{repo}/.git/u\\*/{name}",
             f'{repo}/.g"i"t/{rest}/{name}',
             f"{repo}/**/{rest}/{name}",
+            f"{repo}/\\*\\*/{rest}/{name}",
         )
     above = folder.rpartition("/")[0]
     return (
@@ -314,7 +330,9 @@ def _kept_spellings(rule: str, path: str) -> tuple[str, ...]:
         f'{folder}/"."mem-state.json',
         f'{folder}/".mem"*',
         f"{folder}/\\.mem-state.json",
+        f"{folder}/.mem\\*",
         f"{above}/**/{name}",
+        f"{above}/\\*\\*/{name}",
     )
 
 
