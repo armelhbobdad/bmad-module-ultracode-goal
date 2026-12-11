@@ -427,7 +427,7 @@ gh run watch "$RUN_ID"
 `--ref main` is explicit: any other ref takes the tag-only prerelease path inside `release.yaml`. The run pauses at **two** gates that the maintainer clears in the browser:
 
 1. The `release` environment deployment gate, at job start: "Review deployments", then "Approve and deploy" on the run page.
-2. The bot PR, after the required status checks pass: EITHER approve it in the review UI, OR admin-bypass-merge it with the PR merge button. The `Wait for PR approval or admin-bypass merge` step accepts both, and waits 30 minutes. Read its **Review before approving** section and the `CHANGELOG.md` diff first.
+2. The bot PR, after the required status checks pass: admin-bypass-merge it, with the PR merge button or `gh pr merge <n> --merge --admin --match-head-commit <head sha>`. The `Wait for PR approval or admin-bypass merge` step waits 30 minutes, and it also accepts an approval, but an approval does not merge the bot PR on this repository: at the 8.1.3 cut (2026-12-11, run `48741027751`) the approval passed that step and `Auto-merge bot PR` queued the merge, yet the PR stayed blocked with every required check green, `Wait for merge completion` failed after its five minutes, and the run closed the PR with nothing tagged or published. The ruleset's `require_extra_approval_for_unattributed_changes`, which asks one approval more than the count for a pull request no person is credited with, is the likely cause; GitHub's documentation describes it for Copilot's pull requests only. Read its **Review before approving** section and the `CHANGELOG.md` diff first.
 
    Leave the bot PR's title and body as they are, its checklist boxes included: since `quality.yaml` runs on an edit of a pull request, an edit starts every check again on the release commit, and an approval given while they run waits for them, longer than the five minutes of the `Wait for merge completion` step.
 
@@ -544,7 +544,7 @@ The tag anchors on the bot PR's merge commit on `main`, not on the temp branch (
 
 ### Finishing a cut whose bot PR merged
 
-Once the bot PR merges, `main` carries the new version, and the tag, the npm publish and the GitHub Release still have to run. When the run stops in that window (the publish fails, a required check fails after an admin merge, the run is cancelled or the tag step fails), dispatch the resume path on `main`:
+Once the bot PR merges, `main` carries the new version, and the tag, the npm publish and the GitHub Release still have to run. When the run stops in that window (the publish fails, as at the 8.1.3 cut, where npm's provenance step met a 500 from Sigstore's transparency log, `TLOG_CREATE_ENTRY_ERROR`, a required check fails after an admin merge, the run is cancelled or the tag step fails), dispatch the resume path on `main`:
 
 ```bash
 gh workflow run release.yaml --ref main -f version_bump=resume
