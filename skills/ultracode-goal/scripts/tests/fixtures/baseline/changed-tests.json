@@ -403,6 +403,22 @@
       },
       "outside": "5dc9da0b6df1e177185a1b30a425df83e498cad02cc80029c534ba069bd10985",
       "words": "the helper that tells whether a process has ended reads /proc before it signals the process, so a zombie reaped between the two looks reads as ended, and the hanging gh case asserts the wait loop's last answer instead of looking again"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_budget_stop.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "63eadc2fe80208a969e813676157ee6fa45774510e35157a2e653b9c7af7f8a6",
+      "words": "the text outside the test functions now holds both the raw-stdin runner with its soft stack limit capped at 8 MB and the 8.1.3 helpers that start the hook under a given stdin codec or file-name codec, since main's fix for reading the Stop event as UTF-8 was merged in beside it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "79fb6e592c4f8855cc65d513f6fcda53c55133f3374c41267dac50ccd5a25cec",
+      "words": "the text outside the test functions now holds both the raw-stdin runner with its soft stack limit capped at 8 MB and the 8.1.3 helpers and codec lists that start the guard under a given stdin codec or file-name codec, since main's fix for reading the hook input as UTF-8 was merged in beside it"
     }
   ]
 }
