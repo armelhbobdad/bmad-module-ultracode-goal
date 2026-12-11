@@ -57,11 +57,12 @@ records in UTF-8 does not read as written.
   and a push on `main` each refused by its rule), and the Stop hook counts nothing it should not, refusing naming the
   filesystem encoding below 3.15. Seeded: the same command without its quote pairs, as the launch armed it before,
   does not parse there.
-- `test_python_cannot_open_a_hook_under_a_double_byte_locale`: under a GBK, Big5, Big5-HKSCS or EUC-JP locale, below
-  Python 3.15, a hook under a folder named with text past ASCII that Python cannot open ends with Python's own
-  `can't open file` error and exit 2, no refusal of UCG's printed; on 3.15 it starts.
+- `test_python_cannot_open_a_hook_under_a_double_byte_locale`: under a GB18030, GBK, Big5, Big5-HKSCS or EUC-JP
+  locale, below Python 3.15, a hook under a folder named with text past ASCII that Python cannot open ends with
+  Python's own `can't open file` error and exit 2, no refusal of UCG's printed: under GB18030 `[Errno 2] No such file
+  or directory`, the file being there, and `[Errno 84]` or `[Errno 0]` under the others; on 3.15 it starts.
 - `test_the_docs_name_python_that_cannot_open_the_script`: SECURITY.md, the locale fragment and the troubleshooting
-  page each name that error, `[Errno 84]` and `[Errno 0]`.
+  page each name that error, `[Errno 84]`, `[Errno 0]` and `[Errno 2]`.
 
 Every path the tests use is under the test's temporary folder, with a stand-in home, `CLAUDE_CONFIG_DIR` and
 `ULTRACODE_STATE_ROOT` there.
@@ -574,10 +575,13 @@ def test_rearm_under_a_double_byte_locale(charmap, version, launch_repository_un
 
 
 # A folder name holding text past ASCII that Python below 3.15 cannot open a script under, in each locale: glibc reads
-# its bytes into characters Python's own codec for that locale cannot write back.
-_UNOPENABLE = {"GBK": "第一 x", "BIG5": "第一 x", "BIG5-HKSCS": "第一 x", "EUC-JP": "样本项目 第3"}
+# its bytes into characters Python's own codec for that locale cannot write back, or, under GB18030, which can write
+# every character, writes back as other bytes, naming a file that is not there.
+_UNOPENABLE = {"GB18030": "갦응 x", "GBK": "第一 x", "BIG5": "第一 x", "BIG5-HKSCS": "第一 x", "EUC-JP": "样本项目 第3"}
+# What Python prints there, by charmap: a path written back as other bytes under GB18030, a write that fails elsewhere.
+_NOT_THERE = "[Errno 2] No such file or directory"
 # What the docs say Python prints then, before any line of UCG runs.
-_CANNOT_OPEN = ("can't open file", "[Errno 84]", "[Errno 0]")
+_CANNOT_OPEN = ("can't open file", "[Errno 84]", "[Errno 0]", "[Errno 2]")
 
 
 @pytest.mark.parametrize("version", _PYTHONS)
@@ -585,8 +589,9 @@ _CANNOT_OPEN = ("can't open file", "[Errno 84]", "[Errno 0]")
 def test_python_cannot_open_a_hook_under_a_double_byte_locale(charmap, version, tmp_path):
     """Under these locales, below Python 3.15, Python cannot open a hook whose path holds such text: no line of UCG
     runs, so no refusal naming the codec is printed, and each hook ends with Python's own `can't open file` error and
-    exit 2, as SECURITY.md, the locale fragment and the troubleshooting page say, with the same fix. On 3.15 the hooks
-    start."""
+    exit 2, as SECURITY.md, the locale fragment and the troubleshooting page say, with the same fix: under GB18030
+    `[Errno 2] No such file or directory`, though the file is there, and `[Errno 84]` or `[Errno 0]` under the others.
+    On 3.15 the hooks start."""
     python, locale = _wanted(version, charmap)
     hooks = tmp_path / _UNOPENABLE[charmap] / "scripts" / "hooks"
     hooks.mkdir(parents=True)
@@ -601,7 +606,11 @@ def test_python_cannot_open_a_hook_under_a_double_byte_locale(charmap, version, 
             assert "can't open file" not in said and done.returncode in (0, 2), said
             continue
         assert done.returncode == 2 and "can't open file" in said and "filesystem encoding" not in said, said
-        assert "[Errno 84]" in said or "[Errno 0]" in said, said
+        if charmap == "GB18030":
+            # The file is there: the path Python opens is another.
+            assert hook.is_file() and _NOT_THERE in said, said
+        else:
+            assert "[Errno 84]" in said or "[Errno 0]" in said, said
 
 
 def test_the_docs_name_python_that_cannot_open_the_script():
