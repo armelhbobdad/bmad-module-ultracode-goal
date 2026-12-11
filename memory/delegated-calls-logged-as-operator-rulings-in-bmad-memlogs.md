@@ -1,0 +1,8 @@
+---
+created: "2026-11-22 00:49"
+session: "5b07f74c-c6ab-4198-89e2-8c44ba4ea42d"
+---
+
+# Delegated calls logged as operator rulings in BMAD memlogs
+
+A memlog entry that says the operator ruled something is only as good as what the operator was shown. An audit on 2026-11-22 of one planning set's PRD and architecture memlogs (under the gitignored `_bmad-output/planning-artifacts/`) against the session transcripts found that of 86 PRD-log entries attributing a decision to the operator, 49 matched an answer, 15 were the session's own recommendation accepted under a general "follow your recommendations", 19 carried detail the operator was never shown and 3 dropped part of the chosen option; the architecture session's records had 13 additions and 3 narrowings in 28 claims. Making the call on such a general answer is what the user asks for (see [critique-then-recommend](critique-then-recommend-presentation-of-decisions.md)); the fault is the record: the call was written as "accepted", "ruled" or a "Maintainer ruling", and later prompts told sessions "the rulings are settled: do not put them to me again", so a session's own choice could no longer be questioned. The working rule since: log an entry as the operator's decision only with the question and the chosen option quoted; log a call made under a general instruction as delegated, with the summary the operator saw; log a mechanism that a question states as given as presented, not chosen; and never declare a whole log settled in a prompt. The operator's real answers can be read from the session transcript, `~/.claude/projects/<project>/<session id>.jsonl`: each `AskUserQuestion` tool use holds the questions and every option's description, and the matching `toolUseResult.answers` holds the chosen labels.

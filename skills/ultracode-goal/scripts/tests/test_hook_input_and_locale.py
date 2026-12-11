@@ -3,8 +3,9 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest"]
 # ///
-"""Tests that UCG's hooks read their input as UTF-8 whatever the locale, and that a filesystem encoding other than
-UTF-8 is refused below Python 3.15.
+"""Tests that UCG's hooks read their input as UTF-8 whatever the locale, that the guard starts itself again in
+Python's UTF-8 mode where file names are spelled in another codec, and that a filesystem encoding other than UTF-8 is
+refused below Python 3.15 where that start cannot run, and by the Stop hook and the kernel scripts.
 
 Claude Code writes a hook's input as UTF-8, with characters past ASCII left raw. Below Python 3.15, a start under
 `-I` takes the codec of the stream's text and the filesystem encoding from the locale, so under a double-byte
@@ -22,13 +23,21 @@ records in UTF-8 does not read as written.
   UTF-8 and says on stderr why it read no event; with none injected, as the kernel start form arms it, it counts no
   turn and says the same.
 - `test_the_hooks_under_an_ascii_filesystem_encoding`: under the C locale with UTF-8 mode and locale coercion off, the
-  guard refuses a call naming the ASCII filesystem encoding, and the Stop hook counts no turn and says why.
+  guard starts itself again in UTF-8 mode and decides as under a UTF-8 locale: a harmless call let through, a call
+  whose `tool_input` is no object refused by that rule and a push on `main` refused by its own. It runs outside the
+  kernel start form, whose `-I` ignores both variables, so that the C locale runs in UTF-8 mode there. The Stop hook
+  counts no turn and says why.
 - `test_the_hooks_under_a_double_byte_locale`: under each double-byte locale `locale -a` lists, on Python 3.11, 3.14
   and 3.15 (each the one `uv python find` answers, skipped where it answers none, saying so), the guard and the Stop
-  hook are started in the kernel start form on a call holding an em dash and on one holding CJK text. Below 3.15 the
-  guard refuses each call in one line naming the codec and the fix, and the Stop hook counts no turn and says why on
-  stderr. On 3.15, which runs in UTF-8 mode, neither is refused: the guard lets the harmless call through and
-  refuses the one whose `tool_input` is no object by that rule, and the Stop hook counts the turn.
+  hook are started on a call holding an em dash and on one holding CJK text. The guard decides as under a UTF-8
+  locale on each: it lets the harmless call through and refuses the one whose `tool_input` is no object by that
+  rule. On the Python the tests run on, the launch fixture's own hook command, in the kernel start form, does the
+  same, and refuses a Write to the pin record and a push on `main` by their rules: below 3.15 it has started itself
+  again in UTF-8 mode and passed its start-time self-check. Below 3.15 the Stop hook counts no turn and says why on
+  stderr; on 3.15, which runs in UTF-8 mode, it counts the turn.
+- `test_the_guard_refuses_every_call_where_it_cannot_start_again_in_utf8_mode`: copies of the guard that cannot start
+  again, one reading its arguments from a file that does not exist and one whose new start fails, refuse a harmless
+  call under a GB18030 locale below Python 3.15, in one line naming the codec and the fix.
 - `test_the_kernel_scripts_under_a_double_byte_locale`: each kernel script, `rearm.py` among them, started in the
   kernel start form with `--help` under a GB18030 locale, refuses in one line naming the codec and the fix on Python
   3.11 and 3.14, and is not refused on 3.15; preflight, started with its arguments there, writes nothing first.
@@ -43,9 +52,11 @@ records in UTF-8 does not read as written.
   UTF-8 locale, so a guard below 3.15 refusing the terminal's codec does not read as faulty.
 - `test_a_git_dir_ending_in_a_digit_after_a_wide_character_under_bash_and_gb18030`: on a repository whose git dir is a
   separate folder named `第3`, the launch arms both hook commands with that path spelled as a kernel call spells it,
-  the quote pair before the digit; under a GB18030 locale bash parses each and starts the hook, which lets a harmless
-  call through on Python 3.15 and refuses naming the filesystem encoding below it. Seeded: the same command without its
-  quote pairs, as the launch armed it before, does not parse there.
+  the quote pair before the digit; under a GB18030 locale bash parses each and starts the hook. The guard decides as
+  under a UTF-8 locale (a harmless call let through, a call whose `tool_input` is no object, a Write to the pin record
+  and a push on `main` each refused by its rule), and the Stop hook counts nothing it should not, refusing naming the
+  filesystem encoding below 3.15. Seeded: the same command without its quote pairs, as the launch armed it before,
+  does not parse there.
 - `test_python_cannot_open_a_hook_under_a_double_byte_locale`: under a GBK, Big5, Big5-HKSCS or EUC-JP locale, below
   Python 3.15, a hook under a folder named with text past ASCII that Python cannot open ends with Python's own
   `can't open file` error and exit 2, no refusal of UCG's printed; on 3.15 it starts.
@@ -200,23 +211,56 @@ def test_the_stop_hook_counts_a_turn_on_input_that_is_not_utf8(tmp_path):
     assert "the Stop event is not UTF-8, which Claude Code always writes (byte 0xff" in done.stderr.decode("utf-8")
 
 
+def _decision(done: subprocess.CompletedProcess) -> tuple[int, str]:
+    """The guard's exit status and its refusal's reason, "" where it printed none."""
+    out = done.stdout.decode("utf-8", "replace")
+    reason = json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"] if out.strip() else ""
+    return done.returncode, reason
+
+
+# The calls the guard decides on as under a UTF-8 locale, each with what it decides: let through (None), or refused
+# with a reason holding the words given.
+def _calls(cwd: Path, record: Path | None) -> list[tuple[str, dict, str | None]]:
+    harmless = {"hook_event_name": "PreToolUse", "session_id": "sample", "tool_name": "Bash", "cwd": str(cwd)}
+    calls = [
+        ("harmless", dict(harmless, tool_input={"command": f"echo '{_CJK}'"}), None),
+        ("no-object", dict(harmless, tool_input=f"echo '{_EM_DASH}'"), "tool_input is a JSON string"),
+        ("push-on-main", dict(harmless, tool_input={"command": "git push origin main"}), "Protected-branch guard:"),
+    ]
+    if record is not None:
+        write = dict(harmless, tool_name="Write", tool_input={"file_path": str(record), "content": "{}\n"})
+        calls.append(("records-write", write, "G-protected-record-01"))
+    return calls
+
+
+def _decides_as_under_utf8(argv: list[str], cwd: Path, env: dict[str, str], record: Path | None = None) -> list[str]:
+    """Each call of _calls that the guard started by `argv` under `env` does not decide as under a UTF-8 locale."""
+    wrong = []
+    for kind, call, refused in _calls(cwd, record):
+        code, reason = _decision(subprocess.run(argv, input=_written(call), cwd=cwd, env=env, capture_output=True, timeout=_TIMEOUT))
+        if refused is None and (code, reason) != (0, ""):
+            wrong.append(f"guard, {kind}: exit {code}, not let through: {reason[:300]!r}")
+        elif refused is not None and (code != 2 or refused not in reason or "filesystem encoding" in reason):
+            wrong.append(f"guard, {kind}: exit {code}, not refused by its rule: {reason[:300]!r}")
+    return wrong
+
+
 # A start with UTF-8 mode and locale coercion off, under the C locale: the filesystem encoding is ASCII.
 _ASCII_FILE_NAMES = {"LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
 
 
 def test_the_hooks_under_an_ascii_filesystem_encoding(tmp_path):
     """Not only a double-byte codec: under an ASCII filesystem encoding (outside the kernel start form, whose `-I`
-    ignores PYTHONUTF8), the guard refuses the call naming it, and the Stop hook counts no turn and says why."""
+    ignores PYTHONUTF8), the guard starts itself again in UTF-8 mode and decides as under a UTF-8 locale, and the Stop
+    hook counts no turn and says why."""
     env = {**_environment(tmp_path, "C"), **_ASCII_FILE_NAMES}
     probe = subprocess.run(
         [sys.executable, "-c", "import sys; print(sys.getfilesystemencoding())"], env=env, capture_output=True, text=True, timeout=_TIMEOUT
     )
     if probe.stdout.strip() != "ascii":
         pytest.skip(f"the filesystem encoding stays {probe.stdout.strip()!r} under the C locale here")
-    event = {"tool_name": "Bash", "tool_input": {"command": f"echo '{_EM_DASH}'"}, "cwd": str(tmp_path)}
-    done = subprocess.run([sys.executable, str(_GUARD)], input=_written(event), cwd=tmp_path, env=env, capture_output=True, timeout=_TIMEOUT)
-    reason = json.loads(done.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
-    assert done.returncode == 2 and "runs with the filesystem encoding ascii, the locale's codec, not UTF-8" in reason, reason
+    repo = _git_helper().init(tmp_path / "sample-repository")
+    assert _decides_as_under_utf8([sys.executable, str(_GUARD)], repo, env) == []
     impl = _story_folder(tmp_path / "sample-project")
     stop = {"hook_event_name": "Stop", "cwd": str(tmp_path / "sample-project")}
     done = subprocess.run([sys.executable, str(_STOP)], input=_written(stop), cwd=tmp_path, env=env, capture_output=True, timeout=_TIMEOUT)
@@ -285,7 +329,7 @@ def _refused_for_the_codec(text: str, version: str, charmap: str, fix: str = _CL
 
 @pytest.mark.parametrize("version", _PYTHONS)
 @pytest.mark.parametrize("charmap", _CHARMAPS)
-def test_the_hooks_under_a_double_byte_locale(charmap, version, tmp_path):
+def test_the_hooks_under_a_double_byte_locale(charmap, version, tmp_path, request):
     python, locale = _wanted(version, charmap)
     env = _environment(tmp_path, locale)
     utf8_mode = version == "3.15"
@@ -298,15 +342,11 @@ def test_the_hooks_under_a_double_byte_locale(charmap, version, tmp_path):
             done = subprocess.run(
                 [python, "-I", "-S", "-B", str(_GUARD)], input=_written(call), cwd=tmp_path, env=env, capture_output=True, timeout=_TIMEOUT
             )
-            out = done.stdout.decode("utf-8")
-            reason = json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"] if out.strip() else ""
-            if not utf8_mode:
-                if done.returncode != 2 or not _refused_for_the_codec(reason, version, charmap) or "\n" in reason:
-                    wrong.append(f"guard, {name}, {kind}: exit {done.returncode}, not the encoding refusal: {reason[:200]!r}")
-            elif kind == "harmless" and (done.returncode != 0 or out):
-                wrong.append(f"guard, {name}, {kind}: exit {done.returncode}, {out[:200]!r}")
-            elif kind == "no-object" and (done.returncode != 2 or "tool_input is a JSON string" not in reason):
-                wrong.append(f"guard, {name}, {kind}: exit {done.returncode}, {reason[:200]!r}")
+            code, reason = _decision(done)
+            if kind == "harmless" and (code, reason) != (0, ""):
+                wrong.append(f"guard, {name}, {kind}: exit {code}, {reason[:200]!r}")
+            elif kind == "no-object" and (code != 2 or "tool_input is a JSON string" not in reason):
+                wrong.append(f"guard, {name}, {kind}: exit {code}, {reason[:200]!r}")
         project = Path(event["cwd"]) / "sample-project"
         impl = _story_folder(project)
         stop = {"hook_event_name": "Stop", "cwd": str(project), "last_assistant_message": f"{_EM_DASH} {_CJK}"}
@@ -322,7 +362,49 @@ def test_the_hooks_under_a_double_byte_locale(charmap, version, tmp_path):
             wrong.append(f"Stop hook, {name}: {turns} turns counted, not 1: {said[-300:]!r}")
         if not utf8_mode and (turns != 0 or not _refused_for_the_codec(said, version, charmap) or "this turn is not counted" not in said):
             wrong.append(f"Stop hook, {name}: {turns} turns counted, or no reason on stderr: {said[-300:]!r}")
+    if os.path.realpath(python) == os.path.realpath(getattr(sys, "_base_executable", sys.executable)):
+        # The launch fixture's own hook command, on the start path the launch recorded: the Python the tests run on.
+        fixture = request.getfixturevalue("launch_repository")
+        done = fixture.run()
+        assert done.returncode == 0, done.stderr
+        (command,) = _guard_commands(fixture.repo)
+        armed = {name: value for name, value in fixture.env.items() if not name.startswith(("LC_", "LANG"))}
+        armed.update(LANG=locale, LC_ALL=locale)
+        bash = shutil.which("bash") or "/bin/bash"
+        wrong += _decides_as_under_utf8([bash, "-c", command], fixture.repo, armed, fixture.repo / ".git" / "ucg" / "pin.json")
     assert wrong == []
+
+
+# A copy of the guard that cannot start itself again in UTF-8 mode, by the text replaced: its arguments read from a file
+# that does not exist, or its new start on an interpreter that does not exist.
+_NO_RESTART = {
+    "no-command-line": ('open("/proc/self/cmdline", "rb")', 'open("/proc/self/sample-absent", "rb")'),
+    "start-fails": ("os.execv(executable, ", 'os.execv(b"/sample-absent/python", '),
+}
+
+
+@pytest.mark.parametrize("version", ("3.11", "3.14"))
+@pytest.mark.parametrize("mutant", list(_NO_RESTART))
+def test_the_guard_refuses_every_call_where_it_cannot_start_again_in_utf8_mode(mutant, version, tmp_path):
+    python, locale = _wanted(version, "GB18030")
+    old, new = _NO_RESTART[mutant]
+    source = _GUARD.read_text(encoding="utf-8")
+    assert source.count(old) == 1, old
+    copy = tmp_path / "hooks" / _GUARD.name
+    copy.parent.mkdir()
+    copy.write_text(source.replace(old, new), encoding="utf-8")
+    env = _environment(tmp_path, locale)
+    call = {"hook_event_name": "PreToolUse", "tool_name": "Bash", "tool_input": {"command": f"echo '{_CJK}'"}, "cwd": str(tmp_path)}
+    for guard, refused in ((_GUARD, False), (copy, True)):
+        code, reason = _decision(
+            subprocess.run([python, "-I", "-S", "-B", str(guard)], input=_written(call), cwd=tmp_path, env=env, capture_output=True, timeout=_TIMEOUT)
+        )
+        if not refused:
+            assert (code, reason) == (0, ""), reason
+            continue
+        assert code == 2 and "\n" not in reason, reason
+        assert reason.startswith("UltraCode-Goal guard: refusing this tool call, because it could not start itself again in Python's UTF-8 mode, and "), reason
+        assert _refused_for_the_codec(reason, version, "GB18030"), reason
 
 
 def _kernel_scripts() -> dict[str, int]:
@@ -555,10 +637,10 @@ _NO_PARSE = ": -c: "
 def test_a_git_dir_ending_in_a_digit_after_a_wide_character_under_bash_and_gb18030(launch_repository, tmp_path):
     """A repository whose git dir is a separate folder named `第3`: the launch arms both hook commands with that path,
     their last word, spelled as a kernel call spells it, the quote pair before the digit. Under a GB18030 locale, with
-    bash as the hook shell, bash parses each command and starts the hook: on Python 3.15 the guard lets a harmless call
-    through and the Stop hook counts nothing it should not; below it, each refuses naming the filesystem encoding, as
-    the hooks do there. The same command without its quote pairs does not parse there: bash reads the `3` after the
-    lead byte as part of one character, with the closing quote after it."""
+    bash as the hook shell, bash parses each command and starts the hook: the guard, started again in UTF-8 mode below
+    Python 3.15, decides as under a UTF-8 locale, and the Stop hook counts nothing it should not, refusing naming the
+    filesystem encoding below 3.15. The same command without its quote pairs does not parse there: bash reads the `3`
+    after the lead byte as part of one character, with the closing quote after it."""
     bash = shutil.which("bash")
     if bash is None:
         pytest.skip("no bash on PATH")
@@ -597,12 +679,10 @@ def test_a_git_dir_ending_in_a_digit_after_a_wide_character_under_bash_and_gb180
         out = ran.stdout.decode("utf-8", "replace")
         if _NO_PARSE in said:
             wrong.append(f"{event}: bash did not parse the command: {said[-300:]!r}")
-        elif event == "PreToolUse" and utf8_mode and (ran.returncode != 0 or out.strip()):
+        elif event == "PreToolUse" and (ran.returncode != 0 or out.strip()):
             wrong.append(f"guard: exit {ran.returncode}, {out[:300]!r}, {said[-300:]!r}")
-        elif event == "PreToolUse" and not utf8_mode:
-            reason = json.loads(out)["hookSpecificOutput"]["permissionDecisionReason"] if out.strip() else ""
-            if ran.returncode != 2 or not _refused_for_the_codec(reason, version, "GB18030"):
-                wrong.append(f"guard: exit {ran.returncode}, not the encoding refusal: {reason[:300]!r} {said[-300:]!r}")
+        elif event == "PreToolUse":
+            wrong += _decides_as_under_utf8([bash, "-c", command], fixture.repo, env, gitdir / "ucg" / "pin.json")
         elif event == "Stop" and (ran.returncode != 0 or (not utf8_mode and not _refused_for_the_codec(said, version, "GB18030"))):
             wrong.append(f"Stop hook: exit {ran.returncode}: {said[-300:]!r}")
         # Seeded: the command with its quote pairs taken out, as the launch armed it before.

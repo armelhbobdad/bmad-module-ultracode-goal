@@ -1,0 +1,10 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000101",
+  "transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-stop-input-interactive/00000000-0000-4000-8000-000000000101.jsonl",
+  "cwd": "/opt/sample-probe/stop-input-interactive",
+  "scratchpad_dir": "/opt/sample-tmp/claude-sample/s/000000000012/scratchpad",
+  "prompt_id": "00000000-0000-4000-8001-000000000004",
+  "agent_id": "a0000000000000002",
+  "agent_type": "workflow-subagent",
+  "hook_event_name": "SubagentStart"
+}

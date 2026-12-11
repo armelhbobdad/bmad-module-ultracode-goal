@@ -1,0 +1,9 @@
+{
+  "agentType": "workflow-subagent",
+  "description": "Agent B",
+  "workflowPhase": "Run",
+  "spawnDepth": 1,
+  "requestShape": "foreground",
+  "requestNonInteractive": true,
+  "model": "haiku"
+}

@@ -4,6 +4,16 @@ All notable changes to this project will be documented in this file. The format 
 
 ## [Unreleased]
 
+## [8.1.3](https://github.com/armelhbobdad/bmad-module-ultracode-goal/compare/v8.1.2...v8.1.3) (2026-12-11)
+
+### Fixed
+
+- **ultracode-goal:** The `PreToolUse` guard and the `Stop` budget hook now read their hook input as UTF-8, which Claude Code always writes, whatever the locale. Below Python 3.15 they read it in the locale's codec (on Windows, the ANSI code page), and the guard took input that codec could not read for no event and let the call through unchecked; under such a codec it could also miss a project under a folder named past ASCII and let a push on its protected branch through. The guard now refuses input that is not UTF-8, in one line naming the first byte that is not, failing closed; empty input and input that is not JSON read as before. Where Python spells file names in a codec other than UTF-8 (a GB18030, GBK, Big5 or EUC-JP locale on Linux, below Python 3.15), the guard starts itself again in Python's UTF-8 mode before it reads anything, and the `Stop` hook spells the event's folder as file names are spelled, so the paths a call names and the paths the run's settings hold match. The guard also reads a staged test file as UTF-8 when it looks for a skipped acceptance test, whatever the locale. The `Stop` hook reads input that is not UTF-8 as no event, says so on stderr, and still counts the turn through the values the run injects.
+
+### Documentation
+
+- `SECURITY.md` now says which release gets security fixes: the latest, the one npm serves under the `latest` tag. It still named the latest `0.x` release.
+
 ## [8.1.2](https://github.com/armelhbobdad/bmad-module-ultracode-goal/compare/v8.1.1...v8.1.2) (2026-11-27)
 
 ### Fixed

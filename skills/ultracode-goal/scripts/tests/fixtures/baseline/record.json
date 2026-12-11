@@ -440,7 +440,7 @@
       "sha256": "42e6ed64c99ac8974bceea9df011c75d6f227647e002af1967785e55b0a6f986"
     },
     "skills/ultracode-goal/scripts/tests/fixtures/gate_run_the_gate_no_ticker.md": {
-      "sha256": "5ef4248490fa4ecf7730b0bd47787d40a28f49c9f01303c08f9ac4090d6671b8"
+      "sha256": "719d63581c776aac5f9252e059785b6788f6009a92309e7cc470ebbce7e5daca"
     },
     "skills/ultracode-goal/scripts/tests/fixtures/gate_trail/light/decision-log.md": {
       "sha256": "324562a51f0e3cce0073bef4a62da10af0974dc77e54fb4a231e3be5db1cca93"
@@ -1055,7 +1055,7 @@
       "sha256": "219585a1833912120db1bc4aa4acb749f2f710cf0f2b85e0ff937b107d7acb93"
     },
     "skills/ultracode-goal/scripts/tests/fixtures/preflight_briefing_five_bullets.md": {
-      "sha256": "ccce8f13ec69a28755ad767356e4abca5e540d53fe039b144b0b41cfb93d53b2"
+      "sha256": "b0043eab31e2e4daec152940eeffe73fb6adcf4471ce3830440ecfd25f269e76"
     },
     "skills/ultracode-goal/scripts/tests/fixtures/preflight_guard_note_baseline_anywhere.md": {
       "sha256": "5299ecb1284421e24b9c203fbe08eba32aa26e21c98ea02899da0d4c89f339d9"
@@ -1195,8 +1195,8 @@
       }
     },
     "skills/ultracode-goal/scripts/tests/test_budget_stop.py": {
-      "outside": "95f1506747c30c7cbc2a85cd22f2e42cb6c92550230f9eb7da15d62b2b59a6c3",
-      "sha256": "788698e93ede41bfd37212d960c1d6059d35814bca163375ec2d2191c919eada",
+      "outside": "993ee34e06b6b7bcb72971d14723b64d8688bf6765b5339acf23119d27d0557b",
+      "sha256": "53c22eef052c412ef567c1737d405f558ae595b3278660db6700ca1ff3c14cd7",
       "test_functions": {
         "test_a_counter_in_a_folder_that_refuses_new_names_is_written_in_place": "6d76f83a875cd31be12290d38e86f194b2cabdb00b09bc96f23a42b2ed3d915d",
         "test_a_counter_is_replaced_whole_and_leaves_no_temporary_file": "708549bc5fa669220e8a8314238e26cb2e1520d7aa8361fd86c72e19abdee331",
@@ -1210,6 +1210,10 @@
         "test_a_marker_name_holding_a_link_or_a_special_file_is_not_written_through": "c09a1606fa86154b050722cfa1b59c19e6657527fb61db1176e9ce0b0b6a09c1",
         "test_a_nul_story_at_its_ceiling_still_exits_zero": "3198b3ba2810048350bc9f9bc1b098894260720086bb39036ecbda951d5648fa",
         "test_a_short_story_near_the_longest_path_is_still_counted": "89039efcbf9aa5e40edfa7feee646680e3323560361afaf3c595ee3840fda773",
+        "test_a_stop_event_cwd_holding_text_past_ascii_is_read_as_written": "38b836e198c1385590415e4751b62ce5f3c9b997399496b85f3485a8ffcf49b0",
+        "test_a_stop_event_cwd_named_past_ascii_counts_the_turn_whatever_the_file_name_codec": "a1ba0c4627ccd9dadf1f224f2324b49f08a49ac656f5ac009b611d20c0828b78",
+        "test_a_stop_event_holding_text_past_ascii_counts_the_turn_whatever_the_stdin_codec": "a09ad0d6e9c6c4291c5f820999ea9545ee4fa52a7316b248522a89e5dcb4f013",
+        "test_a_stop_event_that_is_not_utf8_reads_as_no_event_and_says_so": "12bd839964fbb6186f1678276167cc49028cdb55ff39b7a55520cb873318b794",
         "test_a_stop_waiting_on_background_work_still_counts": "c2356ff69ff712de35da1355905a9f432b8790c5443e8c5792154a820f8e2b86",
         "test_a_stop_with_no_story_leaves_a_story_counter_alone": "cae3a92104976a0fdd83dac21fda91d947663dd81ffb995a8365add34ff3df32",
         "test_a_stop_with_no_story_writes_nothing": "eac310d471eae9a991a8f80b0f2263062280016676aae557ae27039ffef3f662",
@@ -1224,15 +1228,17 @@
         "test_a_whitespace_story_id_falls_through_to_the_marker": "2b2b6daf78818f81fc4c059d8d584993dbe7a0cbce1043fec7b751986793592d",
         "test_a_write_in_place_follows_no_link_and_waits_on_no_fifo": "dbec6a398d6ef3c45afeac4b502a84dac2c7b047d3b4e7832f9c4f676dcbdf5c",
         "test_an_empty_story_marker_still_counts_against_unknown": "a0e1ab90143dcb4c109fdbf4e00561fa69762c9e1011e956b6ee2f9bce6b6dc4",
-        "test_an_event_it_cannot_read_still_counts_the_turn": "fed6150f9ddd1834db4bd247ee51e0a4cceed1d28358f763274f9978214480e1",
+        "test_an_event_it_cannot_read_still_counts_the_turn": "6db80bce89f7adb4a8f58dd4de3df2292b375c4970c2427cc31742c17fd7af0c",
         "test_an_event_it_cannot_read_with_no_state_dir_exits_zero": "7dc144763f9ca5305e63b8fedec296ede11f6aaee68952418bcd6870b376ad91",
         "test_hook_docstring_documents_turns_only_bound": "a669b13f543606a10e50206a92b1594242dc4b14ca6712f0b03b608f726e7147",
         "test_hook_docstring_says_why_a_waiting_stop_counts": "c32e2044e5fbae6f6601b67aea0b9fe611b72fef79d02fc3708de2b7acb46a4e",
+        "test_mutant_that_reads_the_cwd_as_text_loses_the_turn": "6a1145b851b4f13a01a13087111e417d3f02b3922ddd45fd2c468bf8602aa5b9",
         "test_overrun_marker_and_message_defer_to_the_gate": "284c6ac60eb9c5bf09af49d0e62df690618e2e69969e9132e015974204b05920",
         "test_stage_references_drop_token_budget_ceiling": "a47abbe79ea1e104edb5a247e765f655cde1a1ce69cdc203d82d73c7825b66a5",
         "test_story_token_budget_deprecated_in_place": "523b813d237ad996a6efeb63835c6c1166418e43faf238183335028b4980bd35",
         "test_the_docstring_says_bad_input_never_ends_the_hook": "e5b4f4ad208a8cc6d562be8cc414cbda9c9d0d183d0e63069a2be11681f2a1ef",
         "test_the_longest_story_id_a_marker_name_holds_counts_as_itself": "dd3bd8b2da96caedb56136c4c969a81347b682374a377160b53e3b009ca6d288",
+        "test_the_stop_event_reader_decodes_utf8_whatever_the_stream_codec": "aef0420473a6e2eeef7a0b845c6828af6743fc3b4252af5ca0cf1cc502b401bb",
         "test_token_accumulation_removed_from_hook_source": "b3d9ab698dc08850ef9e4f59c94e13f62336f6821f983a69ac1c129a21005e28",
         "test_token_env_vars_are_inert": "fabaf247a07e447f1192968be95e43a32fce6cb3d0b360b2d5201f373c671654",
         "test_turn_overrun_escalates_but_proceeds": "12a85bebdeaf3e4c2ba4e445767c4e5e25b9d765fd3863c07c63d6532c4acd17",
@@ -1392,7 +1398,7 @@
     },
     "skills/ultracode-goal/scripts/tests/test_decision_id_and_marker_lifecycle.py": {
       "outside": "8ac7e75beb8b2a0ecefe3f1cd96cdf8018f198675c74df47893c5e66b80c15d3",
-      "sha256": "afe4502d3b0ae0665067e7cddb19e9fc4e0c4af6769ab42b0508bad618232c92",
+      "sha256": "07a14e59f85e89a1054ea00b41ef387d02f11d2560c58613982070356cec0d12",
       "test_functions": {
         "test_arming_purges_the_story_pointer_on_every_route": "13f3f96b9e3161fd0d0e7a2625b6de6700ab57271a5ae23075a2230b42464232",
         "test_arming_purges_the_turn_counter_but_resume_does_not": "2d84d823122dfe8e6197d327e6a8d375ab54870af7fb3aa813752dc8a58db7c5",
@@ -1410,7 +1416,7 @@
         "test_story_pointer_predicate_rejects_the_pre_edit_purge": "65dad3c0f4d822a1d4cb1059c683a0cdcf8ba8858da34660b90a6fbf65c89cab",
         "test_the_clear_is_bound_to_scalar_resolution_not_to_stage_one": "548bccee5d23f4db226fe6f029b0f52e5225ecfb739926bccc2df75f0b8cc8b0",
         "test_the_sidecar_records_closed_ids_without_claiming_they_drive_matching": "0be94bfe40fa4681868ef6fc0530d25b9aebd49f284c468417a7058b271562d8",
-        "test_unparseable_decisions_file_fails_closed_with_a_stated_exit": "0c9dd8b2866040f2f49a95e084ed802c14f16e4cc952b970270d1b3cc5abd847"
+        "test_unparseable_decisions_file_fails_closed_with_a_stated_exit": "9f9193f194d991758d3f936f2c64fb9219b1e2bc88615539e073da25a6b81112"
       }
     },
     "skills/ultracode-goal/scripts/tests/test_decision_log_slice_prose.py": {
@@ -1572,9 +1578,9 @@
     },
     "skills/ultracode-goal/scripts/tests/test_escalation_sidecar.py": {
       "outside": "ce78b153caf5500c14d1c4e663cce5451473ff4744f10a2706f5228053fbeec6",
-      "sha256": "e495cc19790aed73fb0d41d3f24089282b9b02c22052cedfad55314cc7a3bfbe",
+      "sha256": "0a2186b8ec20b91e537b6ecd8c35432068e10729bf38f6d2f61d66c45b4dc1a0",
       "test_functions": {
-        "test_budget_marker_promoted_by_execute_only": "c720994e4a055d8b5271fa5a3a60206e811cba88704c5b1d810d234040c7e44d",
+        "test_budget_marker_promoted_by_execute_only": "448657540be2c249e0204e651189a89820c3fbce3ff640c0bb9f8d206b265cfd",
         "test_budget_stop_emits_no_typed_sidecar_and_fires_nothing": "c97cb54d184079e9ca51cef7ea2630010ead9cfd11e73239ddcdb2242d97e26b",
         "test_envelope_unchanged_by_sidecar": "1601838d13bbc5a450f495b718e9595816b0e6cda0ed865a5064bb92654814a9",
         "test_execute_pins_typed_sidecar_four_fields": "fa7e672501ca7448edc4087ebeeab40048f6d9d740fe9d3f0221abb5c2c82724",
@@ -2703,7 +2709,7 @@
     },
     "skills/ultracode-goal/scripts/tests/test_gate_trace_delegated_prose.py": {
       "outside": "66c26aa3479233953be7139dd6e1e0d0ca0400b2c2e8fcf2be183bdcdb8850a8",
-      "sha256": "f3cc4dd8b61afce7000008b168eebf9cc480b12565126699ec81ee6207d9008d",
+      "sha256": "ffa5f4586358594182de01e2bf7f2aea90b112b5bfbb2292d04ffe71e1885239",
       "test_functions": {
         "test_cases_predicate_rejects_a_one_clause_mutant": "705215e59435b0c8f4c0b49549249dd93f34dd01fadf432c55a47492dc3244a6",
         "test_cases_predicate_rejects_the_text_without_the_sentence": "be3eac4cabedb3a6a69513b36c9c6a7776f02aef7277f89bf10b70e6717e65e0",
@@ -2730,7 +2736,7 @@
         "test_profile_predicate_rejects_the_text_without_the_sentence": "6bfa4af0fb4847e7ba248941fd7f9bbcce6a90705c0e8bedee37413c5dc8f1df",
         "test_status_predicate_rejects_a_one_clause_mutant": "b191f4e081532a98e718edd1ab08fca725ef5e67a1fd2eb901d0c4be7065460d",
         "test_status_predicate_rejects_the_text_without_the_sentence": "1ba6bc35f1944f52e121c95b328ac56d2b5fdf87774d625ac94c53c8e46624b4",
-        "test_such_an_agent_writes_the_two_trace_files_of_the_non_web_fallback": "ca6eb54d09b5c94ef3f06189537edc827b1f3fa3684abc8d51241d887c8616ac",
+        "test_such_an_agent_writes_the_two_trace_files_of_the_non_web_fallback": "f736e970a0147b47692fb3640e68cc443fe27b3b83c90df49a8c046da31eb470",
         "test_the_light_route_runs_trace_delegated_as_below": "1864550342695c6ebcd3e4147628482632255836e4ebe985d1275960d82e251e",
         "test_the_opening_line_says_what_the_script_does_not_check": "6188295fe938d90cb114bd6c5cd4d979a6d135ab49e04f0e655052b9d43330b3",
         "test_the_paragraph_with_the_trace_sentence_names_no_stop": "5b8e7fb571ad69d1ab1e00ffe7cb74962bfa76141744ed8615858f2abf35c9d3",
@@ -2891,8 +2897,8 @@
       }
     },
     "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py": {
-      "outside": "b5a98767d582937746c935c750df3aa0f7dfb1954c1a902a2d78a27ebf293bb5",
-      "sha256": "4d8777151ea75476e494bd949e26a1cd335df0c8f00ea1a7ff025ef1956b1cf3",
+      "outside": "d57528b63d6c7ab8fb0b8efda1643f246c8236a139ea6eb9dcee65d1713495d4",
+      "sha256": "836c0906475c0ba350c7140a88f27c0df2b08412d9bc6c7ef6f5846e19117620",
       "test_functions": {
         "test_a_backfill_is_committed_and_the_gate_repointed_before_trace": "2651c001eca92fbd3d3c9532297efe3812e66ed16d4a65397e5e28016ec2d98c",
         "test_a_backfill_its_test_leaves_green_is_an_unkilled_line": "d35791c1696a1976d858985935a1d1154bfcb475d11f6ff55453dd9ed632efa2",
@@ -3077,11 +3083,13 @@
       }
     },
     "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py": {
-      "outside": "1a9d0fa4bdec80f14e98cd72a33595833e04d80e298aa1c97cf66c47f57efac2",
-      "sha256": "4f14a448fb4e0dd7a1b8677ece68ae7d55f6c8df5cd01262d51650a358feee0a",
+      "outside": "18684c0b7dd167866942fa1e7432a6fe6f566c2340a53b2557aafc12acfb603f",
+      "sha256": "b0bb72d88cc9fb29418fe1863a1db5ea1ae603cf937973ed9ad22d7113ab2945",
       "test_functions": {
         "test_a_branch_name_the_platform_cannot_decode_is_still_read": "dac6a09a5c10f6772e35a617907589115bde612faa4f5f0cfed109dfab299ded",
+        "test_a_call_holding_text_past_ascii_is_refused_whatever_the_stdin_codec": "db11914df9bd1cd904f176dd5bf19c394ba71ecc3ebdb08e531a5433754f1e21",
         "test_a_command_the_guard_cannot_classify_is_denied": "a74cd2a49833e28ec9bf22eb2865c6f5d33fe46de60b319a42dff7d1f901795a",
+        "test_a_cwd_holding_text_past_ascii_is_read_as_written": "8990c4a0a724a451cf8845fd78201bfcb111aaecfc08fb61b0d829023f0205ea",
         "test_a_deny_for_a_literal_commit_carries_no_alias_hint": "2305189023b713d19db45766d543d16ed61b674570c213d802d48d92c7ae6f16",
         "test_a_deny_names_the_subcommand_and_says_what_to_run": "0ed888cfe7de50dbf59d7f0591ec92e549667b3c82fbd187fc8e1633b677930f",
         "test_a_git_alias_to_commit_or_push_is_denied": "da018856265edf6e1cb11fee95697f24d0052da2253bb10fdb991c0186a2d7cc",
@@ -3096,6 +3104,7 @@
         "test_a_marker_with_a_sweep_line_still_allows_the_commit": "66af700141fd196ecc2fc16f0132823da1dd0fb4d3160df0d8e923d6f8e3a394",
         "test_a_path_longer_than_the_bound_is_resolved_a_stretch_at_a_time": "40458b37ef22fbff44ff7c52344d18b0d935da1f28daa5a3cac2616773e13f67",
         "test_a_pinned_script_spelled_past_the_bound_is_not_exempt": "dde0cd6da6b319dc94ed1d1cd01f06f186ef641e1eceff731dda8d0d09f528b5",
+        "test_a_project_under_a_folder_named_past_ascii_keeps_its_checks_whatever_the_file_name_codec": "4c6a8ec8af4bbd32a6ea7d0e7120528dadde37f82361321bc1a2bcd7c0d51a84",
         "test_a_remediation_commit_with_no_story_is_refused_whoever_armed": "a4b3816f260c0e597b5735dc87976095c2c084464f622275a247469b01f13b9c",
         "test_a_run_of_bang_words_is_linear": "a963a158c69b5ed9cddff4b9e6f539d925843343b610077687c92eb9eb63dd99",
         "test_a_run_of_links_to_dot_past_the_bound_still_reaches_the_store": "09ee87495d7afe79e2b8f776cb75d2bf2d643323ce3b2bbb98d5a242588e0e4c",
@@ -3242,6 +3251,7 @@
         "test_flag_cluster_match_excludes_long_options": "254f49a70f7bee4a69bc8018ea481212a5c44187d10dcfeb85ccb77027af41a6",
         "test_forms_that_still_reach_the_fail_closed_path_are_denied": "028867026cde5f7148135f3161603938f8cb0b3a6a6c14d4129d2b8dae3d1344",
         "test_gits_own_commands_stay_reads": "2e96d27c3882ccfbb7368c63ff2e2fb293a0d212085d46e78efc3620d90b3faa",
+        "test_input_that_is_not_utf8_is_refused": "04c12c23873b818b4e3de62e2e6ca80f52cdcc6299c0b4fd10a9bb29bd66613f",
         "test_ita_cleared_marks_let_the_commit_through": "1ea552ee3ae4565fd9360406e200b30ce823bfa195abc30430f95aefe1549795",
         "test_ita_leftover_beside_staged_work_denies_naming_it": "b1e6d57e8ab82fdf78610df82ab97485a3362581fef03746ac15535e2148412a",
         "test_ita_mark_is_named_wherever_its_file_went": "2e96f972d6a008819c6a8d588229845cc65ee3eec43b801dfa41e04833e590ab",
@@ -3289,6 +3299,7 @@
         "test_mutant_step2_marker_without_baseline_reds_only_step2": "34e3ba01d73eddefcd2110ee750af8f424a9f609900873e015b1de462c6ca6ed",
         "test_mutant_step5_marker_without_baseline_reds_only_step5": "53bfc59864208d43dec16680c856c327578ebcea0a8d3e2fac9e2b0ad0afbf33",
         "test_mutant_test_artifacts_cwd_fallback_reds_env_unset_inertness": "51a580b71d48b6281f9433fa0db8291cf7f8bc96c6949fb18a4fc4978e4860b2",
+        "test_mutant_that_stays_out_of_utf8_mode_loses_the_branch_check": "cd66c758ac676f9b660094d51541a7abbf77b559f60202b5a6cb05b9efa2a98f",
         "test_mutant_unconditional_deny_reds_nonempty_index_commit": "9d162d151cfac9816889a9ce060b487a34498a2f6e27b4b0e4ee136d8081b3c7",
         "test_mutant_unconditional_prefix_strip_allows_chained_commit": "773c42bd202d6f7510e1defe1ac272b2d80d5541b73e41f4f7b9d0f6e2d0d861",
         "test_mutant_unpaired_field_dropped_allows_commit": "f33b242a169e428a571a43111b08e579a3c04e667e627ccaec890219bf990830",
@@ -3356,6 +3367,7 @@
         "test_staged_index_probe_missing_git_binary_denies_commit": "7eda0e2dabaed4d33ea69e98c0fde916e4af771afeebe769e81f12e8916232af",
         "test_stale_marker_baseline_denies_commit": "1b9ac82fda9fba2c3cc54989f7d0399acc4b297622f10c5e1adda2c7743e6848",
         "test_stale_marker_denies_with_no_atdd_checklist_present": "3478fdb992215c478214384cc22b69c4c062da72b9260d1f917b3036b8c7980e",
+        "test_the_event_reader_decodes_utf8_whatever_the_stream_codec": "7d6e757e2e03d1a030fa62994482ca4b7c6067502d2da0217705e8dd04364529",
         "test_the_guard_exits_0_or_2_and_nothing_else": "b67074c4b4253b02f36ac2affde24727f5109101c83d73fc47e8e964be677c0a",
         "test_the_hint_quotes_only_name_shaped_subcommands": "abdfe4f73124108319b5fba51ed2d47a46a6783bea1eb666721f52d390809524",
         "test_the_inputs_the_guard_already_decided_on_keep_their_allow": "49cc7298e075f53b0acd947b7084890c853f1437375a38e422a76d72013effb6",
@@ -3363,6 +3375,7 @@
         "test_the_linear_strip_reads_every_word_list_as_the_quadratic_one_did": "dcbab9e5dea44e6a75db3645aedba5d2f3c78188f83545af8e7ce79d1d452fe1",
         "test_the_lookup_cap_counts_the_names_a_path_spells_not_those_its_links_hold": "1a5901a400070062c28c593b9a6000c99fdfbf59d43f66f19ad30b01a165468a",
         "test_the_no_story_pin_rejects_a_guard_that_exempts_the_run_folder": "364ea8108356c211e160d3b9d1f5a765bea6812fdbed35f545d8e8d0dd0c5d66",
+        "test_the_start_in_utf8_mode_takes_an_interpreter_path_named_past_ascii": "95d249d615ba736c59b21c10116b14541aec6afe336aa0d930f9ec4b7d70632b",
         "test_the_wrapper_bound_is_one_constant_beside_the_wrappers": "a656ef4f0f3763ff033839ce5788ad66f4db1999ebb96ba5a7eb6ba4bb45d29d",
         "test_the_wrapper_bound_reads_no_write_as_less": "4ab5a1596e02212e01c77f341dc88894ad66d6e3c017f1b6dd22ebaf82ff678a",
         "test_twin_neutered_equality_check_allows_stale_marker": "7a9076500de7a47c68d36975e4e13eb00c2ecaca8cf1940abf9c2c3d5e828fd5",
@@ -4595,8 +4608,8 @@
       }
     },
     "skills/ultracode-goal/scripts/tests/test_preflight_hook_liveness_prose.py": {
-      "outside": "7cecca3ed56e5d21eb3ef61cc99249545f4aa0b3e5640c35df9fe7bba90e8416",
-      "sha256": "258cf6de32f0654d074e4287f01c7f48176b4376ca2c5529451a06eb0aea3bf2",
+      "outside": "f7165ffdd1369f87bc383497c90efc58bc6b549af80ed292b06efdeb3a627bb5",
+      "sha256": "51f263a3d1cc01707338ee7245a189ae83b9f469db60d144f71541eb0435f357",
       "test_functions": {
         "test_a_live_guard_refuses_the_probe_with_the_proof": "0fe66916c681673bfb1923121fc68ffcda099ab5da46ac8120fd853129c535e2",
         "test_a_story_in_claude_codes_environment_lets_the_probe_through": "5afaa652802cd1cc04f0e766108d0a9aea201ee300d76834e1c618e9f8a763fc",
@@ -4630,7 +4643,7 @@
     },
     "skills/ultracode-goal/scripts/tests/test_preflight_hook_onfailure_prose.py": {
       "outside": "b356f2c3c6bc6c426c399e20c9c8e05ad792f49f6ef7d7c850f13336349f29a3",
-      "sha256": "a36f2421cd632a47b8faaf03ac701034a190ef8f03739f474d29b4f4918e293f",
+      "sha256": "5001f45d973e09cc8b52fbc7b3f02259ec33f0645f5cce4eb6180a3f0656ef81",
       "test_functions": {
         "test_a_resume_re_arms_only_once_no_operators_reason_stands_beside_it": "a3950a42b62fe5cdc62941cd665292ef59007a471a9e9bfccf48c91600c693f5",
         "test_assert_armed_reads_the_filled_in_templates_the_way_the_shell_does": "29d5d35253eecb7caef9b91c2e15e03a1b7b350da39fabdb77f64bd8e0fc40f1",
@@ -4652,7 +4665,7 @@
         "test_the_template_predicate_rejects_a_drifted_template": "3de41e0b25df0b1c075f180f40ed5c71cc988f9ffde66f83250d1e9fb42e7ef3",
         "test_the_template_sits_in_the_hooks_bullet_not_merely_in_the_file": "41c46f7c6a8a9f63d29e23a84b902822546946227683a144a95a21ecee89c882",
         "test_the_unquoted_templates_do_not_start_their_scripts": "3cdf6e6c3e8f139fe2ec705c1e03b696e86921499e1e3b0ec7d56b5ec3d8d708",
-        "test_troubleshooting_names_the_message_and_the_recovery": "6e786eaed3a7c06d46dce9646ca49bb3ac143a1cb8d70cea5481eb2da9986803"
+        "test_troubleshooting_names_the_message_and_the_recovery": "824c59772c744ea3e0328e7e4c239409d6a7c7f3f14828217fc6bb3c70f4131b"
       }
     },
     "skills/ultracode-goal/scripts/tests/test_preflight_rulings_and_composition.py": {
@@ -5460,6 +5473,9 @@
     },
     "test/test-validate-no-em-dash.js": {
       "sha256": "e5ba3790390573359c8a2ce0ebb462f9542ccafd0488fb752215fdf2e5d4fcc9"
+    },
+    "test/test-validate-no-planning-ids.js": {
+      "sha256": "93ced4acbb0eb202be3457f15e2a25563113e8b8f06e3e7f070c912e41e36f43"
     }
   },
   "fragments": [
@@ -5594,6 +5610,7 @@
     "health-check-seen-repo-scope.yaml",
     "health-check-unattended-match.yaml",
     "health-check-version-own-root.yaml",
+    "hooks-decode-input-as-utf8.yaml",
     "hooks-quote-paths.yaml",
     "mutate-check-collection-error.yaml",
     "mutate-check-count-misreads.yaml",
@@ -5637,6 +5654,7 @@
     "rollup-decomposed-parent.yaml",
     "scratch-kept-until-advance.yaml",
     "security-claude-code-mods.yaml",
+    "security-policy-supported-versions.yaml",
     "security-session-written-mods.yaml",
     "sizing-counts-criteria.yaml",
     "sizing-note-asks-no-split.yaml",
@@ -5654,15 +5672,15 @@
     "skills/ultracode-goal/scripts/tests/test_gate_trail.py::test_trail_never_reapplies_production_and",
     "skills/ultracode-goal/scripts/tests/test_operator_owed.py::test_a_story_with_no_operator_evidence_ac_is_answered_without_the_matrix"
   ],
-  "prose_pin_lines": 26128,
+  "prose_pin_lines": 26149,
   "real_time_bound_tests": [
     "skills/ultracode-goal/scripts/tests/test_guard_pretooluse.py::test_one_long_path_word_under_a_latch_is_decided_in_time",
     "skills/ultracode-goal/scripts/tests/test_health_check_fp.py::test_a_hanging_gh_is_stopped_with_everything_it_started",
     "skills/ultracode-goal/scripts/tests/test_health_check_fp.py::test_run_stops_a_call_and_everything_it_started_at_the_limit"
   ],
   "stage_prose_bytes": {
-    "builder": 141642,
-    "gate": 175630
+    "builder": 141426,
+    "gate": 175451
   },
   "surfaces": {
     "escalation_kinds": [
@@ -5756,5 +5774,5 @@
       "trace_output_dir"
     ]
   },
-  "tag": "v8.1.2"
+  "tag": "v8.1.3"
 }

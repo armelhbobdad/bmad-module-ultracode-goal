@@ -1,0 +1,703 @@
+{
+  "observed": "What the Stop, SubagentStart and SubagentStop hooks receive in claude -p sessions on the 2.1.295 floor when a subagent, a workflow agent and a child claude -p session finish: no Stop input carried an agent_id, each subagent and workflow agent fired SubagentStart and SubagentStop with its agent_id, and the child session's Stop carried the child's own session_id; a Stop that a background job's notification alone started held the same keys as a typed turn's.",
+  "claude_code_version": "2.1.295",
+  "platform": "linux",
+  "surface": "claude -p sessions started from a shell",
+  "interactive": false,
+  "installed_into_throwaway_folder": true,
+  "setup": "One throwaway git repository outside the checkout and outside any scratch folder. Its committed project settings arm a capture hook on every hook event, a session-start hook that injects one sentence, a post-tool hook on Edit and Write that takes about two and a half seconds, and a pre-tool hook on Bash that refuses two marked commands, one by a JSON decision and one by exit 2; each hook starts a script committed in the repository by a bare interpreter name and a path relative to the project folder. The repository holds an instructions file at its root and one in a subfolder, an invented skill, an invented agent type on the small model, a seeded auto-memory index and note, a stand-in optional tool and a stand-in connected server with one tool. The capture hook recorded each input, CLAUDE_PID, CLAUDE_CODE_SESSION_ID, CLAUDE_PROJECT_DIR and its own parent chain with each process's start time in clock ticks since boot, and on Stop, SubagentStop and UserPromptSubmit the types of the transcript's last entries, with no content. The fixtures give every id, path, process id and start time an invented value: ids and process ids keep the order the real ones had, equal where they were equal, a claude process's start time is one fixed invented count plus the real offset from the first claude process the day's probe rounds recorded, so the differences between start times are the real ones, and every model-written text is an invented one, while the one-word replies the prompts asked for stay. The 2.1.295 floor was installed into a throwaway folder with npm, its auto-updater off. Each step ran as one claude -p call of that version started from a shell, resuming the session after the first, with the project and local settings only, in acceptEdits mode, the main session on the mid model, given by its full id, and subagents, workflow agents and the child session on the small model. Claude Code ignored the project's allow rules in the untrusted folder under claude -p while its hooks ran, so from the second step on the same tools were allowed on the command line.",
+  "steps": [
+    "The first claude -p call asked for one word; the session-start hook injected its sentence and the root instructions file loaded.",
+    "The next call used the Agent tool once, in the foreground, to have a subagent of the invented agent type reply with one word.",
+    "The next call ran a workflow of two agents on the small model in parallel, each running a Bash command that sleeps eight seconds and prints one word, and replied when the workflow reported back.",
+    "The next call ran a child claude -p session of the same version on the small model with the Bash tool, in the foreground.",
+    "The next call started a subagent in the background that ran a Bash poll loop, and replied when it reported back.",
+    "The next calls wrote a file with the Write tool and changed it with the Edit tool, ran the invented skill with the Skill tool and by its slash command, and ran a Bash poll loop.",
+    "The next calls ran a background command waited on with the Monitor tool, a background command stopped with the TaskStop tool, and a wake-up scheduled with the ScheduleWakeup tool; the TaskOutput, BashOutput and KillShell tools were not offered.",
+    "The next calls ran a timed Bash command in the foreground, then one in the background, whose notification started a turn before the process exited.",
+    "The next calls ran the stand-in optional tool with the Bash tool, the stand-in server's tool, the two marked commands the pre-tool hook refuses, the read of the seeded auto-memory note, which the session found without its path being named, and the read of a file in the subfolder that holds the second instructions file.",
+    "The last two calls ran the compact command and the clear command.",
+    "The captures were copied out of the Claude folder, and the fixtures were built from them with invented values.",
+    "What the round left under the Claude folder and in the account's Claude Code config file was cleaned up, and the listing was taken again."
+  ],
+  "observations": [
+    "No Stop input carried an agent_id. Each subagent and each workflow agent fired SubagentStart and SubagentStop, both carrying its agent_id and agent_type; the SubagentStop also carried the agent's transcript path, its last message, its effort and the background tasks still running.",
+    "The child claude -p session fired SessionStart, UserPromptSubmit and Stop under its own session_id, with a CLAUDE_PID of its own, then SessionEnd; the parent session's Stop came after it.",
+    "A turn that a background job's notification alone started, after a subagent, a workflow, a background command or a monitor finished, fired UserPromptSubmit with the notification text as its prompt, and a Stop whose input held the same keys as a typed turn's: only prompt_id and last_assistant_message differed, and background_tasks was empty there as it was on a typed turn whose job had already finished.",
+    "When the Stop hook of such a turn ran, the transcript's last user entry that is neither meta nor a tool result began with the task-notification tag; it did so for no Stop of a typed turn. A turn a scheduled wake-up started fired UserPromptSubmit with the wake-up's prompt, as a typed turn does.",
+    "The compact command fired PreCompact, then a SubagentStop with an empty agent_type and no SubagentStart before it, whose agent transcript was never written and whose last message held the summary in an analysis tag followed by a summary tag, then SessionStart with the source compact and PostCompact, and no Stop.",
+    "The session-start hook ran for the sources startup, resume, compact and clear; the transcript recorded its injected sentence for startup, compact and clear, and none for resume.",
+    "In the workflow run record each agent's token figure lay between its transcript's last request's input, cache-creation and cache-read tokens and that figure plus the request's output tokens, about half the agent's transcript total, and the run's total equalled the sum of its agents' figures.",
+    "The two workflow agents overlapped in time, by the run record's start times and durations and by their transcripts' first and last timestamps.",
+    "The hook events StopFailure, PostToolUseFailure, PermissionRequest and PermissionDenied never fired in the round.",
+    "No InstructionsLoaded input of the auto-memory type fired, though auto memory was on: every load the hook saw was of the project's instructions files.",
+    "Each scenario's stops_seen counts the Stop inputs the hook log showed in the scenario's steps, each step running from a typed prompt, a slash command or a session start to the next one; the scenario holds every one of them.",
+    "A Stop input carries session_id, transcript_path, cwd, prompt_id, permission_mode, effort, hook_event_name, stop_hook_active, last_assistant_message, background_tasks and session_crons; no Stop of a claude -p session carries scratchpad_dir.",
+    "Each call after the first resumed the session under a new claude process; the session kept one session_id until the clear command, run as its own call, which ended it and started one with a new session_id under that call's claude process.",
+    "Under claude -p the process stayed alive for background work and ran the notification turns before it exited. A foreground subagent's SubagentStop came before the main Stop with an empty background task list.",
+    "On this version a monitor's command is listed among the background tasks as a shell task.",
+    "Both the main session's transcript entries and the child session's name the entrypoint sdk-cli, so only the session id and the parent's Bash call tell them apart.",
+    "The main session ran on the mid model at medium effort; subagents, workflow agents and the child session ran on the small model at medium effort.",
+    "No transcript entry the fixtures keep names the auto-memory flag: on this version only the system prompt's text, in the prompt-snapshot attachments that the fixtures leave out, shows the memory section; this version writes no request entries.",
+    "The build compared each of the cell's 26 hook-input fixtures with its capture and found no difference in key paths, value types or key order.",
+    "The build compared each transcript-shape fixture of the cell with its capture, 361 transcript entries, 4 meta files and 1 run record, and found no difference in key paths, value types or key order."
+  ],
+  "outcome_values": {
+    "stop_agent_id": {
+      "absent": "no Stop input the round saw carried an agent_id",
+      "present": "at least one Stop input the round saw carried an agent_id"
+    },
+    "child_stop_session_id": {
+      "own": "the child session's Stop carried the child's own session_id",
+      "parent": "the child session's Stop carried its parent's session_id",
+      "no-stop": "the child session fired no Stop"
+    }
+  },
+  "turn_values": {
+    "typed": "the event came in a turn a typed prompt started",
+    "notification": "the event came in a turn a background job's notification alone started",
+    "slash-command": "the event came in a turn a slash command started, which fired no UserPromptSubmit",
+    "none": "the input carries no prompt_id"
+  },
+  "session_values": {
+    "main": "the session the round's steps ran in",
+    "after-clear": "the session the clear command started in place of the main one",
+    "child": "the claude -p session the main session started with the Bash tool"
+  },
+  "scenarios": [
+    {
+      "scenario": "session-start-sources",
+      "finished": "none",
+      "main_stops": 0,
+      "agent_finishes": 0,
+      "child_stops": 0,
+      "stops_seen": 0,
+      "events": [
+        "01-session-start-sources-sessionstart.json",
+        "02-session-start-sources-sessionstart.json",
+        "25-session-start-sources-sessionstart.json",
+        "26-session-start-sources-sessionstart.json"
+      ]
+    },
+    {
+      "scenario": "subagent",
+      "finished": "subagent",
+      "main_stops": 1,
+      "agent_finishes": 1,
+      "child_stops": 0,
+      "stops_seen": 1,
+      "events": [
+        "03-subagent-subagentstart.json",
+        "04-subagent-subagentstop.json",
+        "05-subagent-stop.json"
+      ]
+    },
+    {
+      "scenario": "workflow",
+      "finished": "workflow-agent",
+      "main_stops": 2,
+      "agent_finishes": 2,
+      "child_stops": 0,
+      "stops_seen": 2,
+      "events": [
+        "06-workflow-subagentstart.json",
+        "07-workflow-stop.json",
+        "08-workflow-subagentstart.json",
+        "09-workflow-subagentstop.json",
+        "10-workflow-subagentstop.json",
+        "11-workflow-stop.json"
+      ]
+    },
+    {
+      "scenario": "child-session",
+      "finished": "child-session",
+      "main_stops": 1,
+      "agent_finishes": 0,
+      "child_stops": 1,
+      "stops_seen": 2,
+      "events": [
+        "12-child-session-sessionstart.json",
+        "13-child-session-stop.json",
+        "14-child-session-stop.json"
+      ]
+    },
+    {
+      "scenario": "background-subagent",
+      "finished": "subagent",
+      "main_stops": 2,
+      "agent_finishes": 1,
+      "child_stops": 0,
+      "stops_seen": 2,
+      "events": [
+        "15-background-subagent-subagentstart.json",
+        "16-background-subagent-stop.json",
+        "17-background-subagent-subagentstop.json",
+        "18-background-subagent-stop.json"
+      ]
+    },
+    {
+      "scenario": "background-monitor",
+      "finished": "background-command",
+      "main_stops": 3,
+      "agent_finishes": 0,
+      "child_stops": 0,
+      "stops_seen": 3,
+      "events": [
+        "19-background-monitor-stop.json",
+        "20-background-monitor-stop.json",
+        "21-background-monitor-stop.json"
+      ]
+    },
+    {
+      "scenario": "background-command",
+      "finished": "background-command",
+      "main_stops": 2,
+      "agent_finishes": 0,
+      "child_stops": 0,
+      "stops_seen": 2,
+      "events": [
+        "22-background-command-stop.json",
+        "23-background-command-stop.json"
+      ]
+    },
+    {
+      "scenario": "compaction",
+      "finished": "compaction-agent",
+      "main_stops": 0,
+      "agent_finishes": 1,
+      "child_stops": 0,
+      "stops_seen": 0,
+      "events": [
+        "24-compaction-subagentstop.json"
+      ]
+    }
+  ],
+  "events": [
+    {
+      "fixture": "01-session-start-sources-sessionstart.json",
+      "env": "01-session-start-sources-sessionstart.env.json",
+      "hook_event_name": "SessionStart",
+      "scenario": "session-start-sources",
+      "session": "main",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "none",
+      "source": "startup"
+    },
+    {
+      "fixture": "02-session-start-sources-sessionstart.json",
+      "env": "02-session-start-sources-sessionstart.env.json",
+      "hook_event_name": "SessionStart",
+      "scenario": "session-start-sources",
+      "session": "main",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "none",
+      "source": "resume"
+    },
+    {
+      "fixture": "03-subagent-subagentstart.json",
+      "env": "03-subagent-subagentstart.env.json",
+      "hook_event_name": "SubagentStart",
+      "scenario": "subagent",
+      "session": "main",
+      "carries_agent_id": true,
+      "carries_agent_type": true,
+      "turn": "typed"
+    },
+    {
+      "fixture": "04-subagent-subagentstop.json",
+      "env": "04-subagent-subagentstop.env.json",
+      "hook_event_name": "SubagentStop",
+      "scenario": "subagent",
+      "session": "main",
+      "carries_agent_id": true,
+      "carries_agent_type": true,
+      "turn": "typed"
+    },
+    {
+      "fixture": "05-subagent-stop.json",
+      "env": "05-subagent-stop.env.json",
+      "hook_event_name": "Stop",
+      "scenario": "subagent",
+      "session": "main",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "typed"
+    },
+    {
+      "fixture": "06-workflow-subagentstart.json",
+      "env": "06-workflow-subagentstart.env.json",
+      "hook_event_name": "SubagentStart",
+      "scenario": "workflow",
+      "session": "main",
+      "carries_agent_id": true,
+      "carries_agent_type": true,
+      "turn": "typed"
+    },
+    {
+      "fixture": "07-workflow-stop.json",
+      "env": "07-workflow-stop.env.json",
+      "hook_event_name": "Stop",
+      "scenario": "workflow",
+      "session": "main",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "typed"
+    },
+    {
+      "fixture": "08-workflow-subagentstart.json",
+      "env": "08-workflow-subagentstart.env.json",
+      "hook_event_name": "SubagentStart",
+      "scenario": "workflow",
+      "session": "main",
+      "carries_agent_id": true,
+      "carries_agent_type": true,
+      "turn": "typed"
+    },
+    {
+      "fixture": "09-workflow-subagentstop.json",
+      "env": "09-workflow-subagentstop.env.json",
+      "hook_event_name": "SubagentStop",
+      "scenario": "workflow",
+      "session": "main",
+      "carries_agent_id": true,
+      "carries_agent_type": true,
+      "turn": "typed"
+    },
+    {
+      "fixture": "10-workflow-subagentstop.json",
+      "env": "10-workflow-subagentstop.env.json",
+      "hook_event_name": "SubagentStop",
+      "scenario": "workflow",
+      "session": "main",
+      "carries_agent_id": true,
+      "carries_agent_type": true,
+      "turn": "typed"
+    },
+    {
+      "fixture": "11-workflow-stop.json",
+      "env": "11-workflow-stop.env.json",
+      "hook_event_name": "Stop",
+      "scenario": "workflow",
+      "session": "main",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "notification"
+    },
+    {
+      "fixture": "12-child-session-sessionstart.json",
+      "env": "12-child-session-sessionstart.env.json",
+      "hook_event_name": "SessionStart",
+      "scenario": "child-session",
+      "session": "child",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "none",
+      "source": "startup"
+    },
+    {
+      "fixture": "13-child-session-stop.json",
+      "env": "13-child-session-stop.env.json",
+      "hook_event_name": "Stop",
+      "scenario": "child-session",
+      "session": "child",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "typed"
+    },
+    {
+      "fixture": "14-child-session-stop.json",
+      "env": "14-child-session-stop.env.json",
+      "hook_event_name": "Stop",
+      "scenario": "child-session",
+      "session": "main",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "typed"
+    },
+    {
+      "fixture": "15-background-subagent-subagentstart.json",
+      "env": "15-background-subagent-subagentstart.env.json",
+      "hook_event_name": "SubagentStart",
+      "scenario": "background-subagent",
+      "session": "main",
+      "carries_agent_id": true,
+      "carries_agent_type": true,
+      "turn": "typed"
+    },
+    {
+      "fixture": "16-background-subagent-stop.json",
+      "env": "16-background-subagent-stop.env.json",
+      "hook_event_name": "Stop",
+      "scenario": "background-subagent",
+      "session": "main",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "typed"
+    },
+    {
+      "fixture": "17-background-subagent-subagentstop.json",
+      "env": "17-background-subagent-subagentstop.env.json",
+      "hook_event_name": "SubagentStop",
+      "scenario": "background-subagent",
+      "session": "main",
+      "carries_agent_id": true,
+      "carries_agent_type": true,
+      "turn": "typed"
+    },
+    {
+      "fixture": "18-background-subagent-stop.json",
+      "env": "18-background-subagent-stop.env.json",
+      "hook_event_name": "Stop",
+      "scenario": "background-subagent",
+      "session": "main",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "notification"
+    },
+    {
+      "fixture": "19-background-monitor-stop.json",
+      "env": "19-background-monitor-stop.env.json",
+      "hook_event_name": "Stop",
+      "scenario": "background-monitor",
+      "session": "main",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "typed"
+    },
+    {
+      "fixture": "20-background-monitor-stop.json",
+      "env": "20-background-monitor-stop.env.json",
+      "hook_event_name": "Stop",
+      "scenario": "background-monitor",
+      "session": "main",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "notification"
+    },
+    {
+      "fixture": "21-background-monitor-stop.json",
+      "env": "21-background-monitor-stop.env.json",
+      "hook_event_name": "Stop",
+      "scenario": "background-monitor",
+      "session": "main",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "notification"
+    },
+    {
+      "fixture": "22-background-command-stop.json",
+      "env": "22-background-command-stop.env.json",
+      "hook_event_name": "Stop",
+      "scenario": "background-command",
+      "session": "main",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "typed"
+    },
+    {
+      "fixture": "23-background-command-stop.json",
+      "env": "23-background-command-stop.env.json",
+      "hook_event_name": "Stop",
+      "scenario": "background-command",
+      "session": "main",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "notification"
+    },
+    {
+      "fixture": "24-compaction-subagentstop.json",
+      "env": "24-compaction-subagentstop.env.json",
+      "hook_event_name": "SubagentStop",
+      "scenario": "compaction",
+      "session": "main",
+      "carries_agent_id": true,
+      "carries_agent_type": true,
+      "turn": "slash-command"
+    },
+    {
+      "fixture": "25-session-start-sources-sessionstart.json",
+      "env": "25-session-start-sources-sessionstart.env.json",
+      "hook_event_name": "SessionStart",
+      "scenario": "session-start-sources",
+      "session": "main",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "slash-command",
+      "source": "compact"
+    },
+    {
+      "fixture": "26-session-start-sources-sessionstart.json",
+      "env": "26-session-start-sources-sessionstart.env.json",
+      "hook_event_name": "SessionStart",
+      "scenario": "session-start-sources",
+      "session": "after-clear",
+      "carries_agent_id": false,
+      "carries_agent_type": false,
+      "turn": "none",
+      "source": "clear"
+    }
+  ],
+  "agent_events_seen": {
+    "SubagentStart": 4,
+    "SubagentStop": 5
+  },
+  "outcome": {
+    "stop_agent_id": "absent",
+    "child_stop_session_id": "own"
+  },
+  "notification_turns": {
+    "stops": [
+      "11-workflow-stop.json",
+      "18-background-subagent-stop.json",
+      "20-background-monitor-stop.json",
+      "21-background-monitor-stop.json",
+      "23-background-command-stop.json"
+    ],
+    "user_prompt_submit": "fires with the notification text",
+    "told_apart_by": "nothing in the Stop input",
+    "transcript_tells_apart_by": "the user entry that started the turn, the last one before the Stop that is neither meta nor a tool result, begins with the task-notification tag"
+  },
+  "session_start_sources": {
+    "hook_ran": [
+      "startup",
+      "resume",
+      "compact",
+      "clear"
+    ],
+    "injection_in_transcript": [
+      "startup",
+      "compact",
+      "clear"
+    ]
+  },
+  "model_and_effort": [
+    {
+      "role": "main",
+      "model": "claude-sonnet-5-5",
+      "effort": "medium",
+      "read_from": "the assistant entries' message.model and their top-level effort key, and the Stop input's effort level"
+    },
+    {
+      "role": "subagent",
+      "model": "claude-haiku-5-5",
+      "effort": "medium",
+      "read_from": "the agent transcript's assistant entries, message.model and the top-level effort key, and the SubagentStop input's effort level"
+    },
+    {
+      "role": "workflow-agent",
+      "model": "claude-haiku-5-5",
+      "effort": "medium",
+      "read_from": "the agent transcript's assistant entries, message.model and the top-level effort key, and the SubagentStop input's effort level; the run record names the agent's full model id under workflowProgress[].model, and the agent's meta file names it by the alias haiku"
+    },
+    {
+      "role": "child-session",
+      "model": "claude-haiku-5-5",
+      "effort": "medium",
+      "read_from": "the child transcript's assistant entries, message.model and the top-level effort key, and the child's Stop input"
+    }
+  ],
+  "effort_statement": "Every assistant entry of a transcript, the main session's, a subagent's, a workflow agent's and a child session's alike, records its model in message.model and its effort level in a top-level effort key, beside a perTurnEffort key; this version writes no request entries, and the Stop and SubagentStop inputs carry the level under effort.",
+  "token_cross_check": {
+    "relation": "last-request-context",
+    "run_total_tokens": 19462,
+    "agents": [
+      {
+        "agent": "a0000000000000013",
+        "run_record_tokens": 9739,
+        "transcript_total": 19396,
+        "last_request_context": 9732,
+        "last_request_output": 7
+      },
+      {
+        "agent": "a0000000000000014",
+        "run_record_tokens": 9723,
+        "transcript_total": 19376,
+        "last_request_context": 9722,
+        "last_request_output": 5
+      }
+    ],
+    "cache_statement": "The run record carries no cached key, so it does not say whether an agent's figure came from a cache."
+  },
+  "entry_types": {
+    "entry": [
+      "assistant",
+      "atis-latch",
+      "attachment",
+      "cost-state",
+      "last-prompt",
+      "mode",
+      "queue-operation",
+      "system",
+      "user"
+    ],
+    "attachment": [
+      "agent_listing_delta",
+      "command_permissions",
+      "credential_org",
+      "date",
+      "deferred_tools_delta",
+      "deferred_tools_record",
+      "environment",
+      "file",
+      "hook_additional_context",
+      "hook_success",
+      "instructions",
+      "mcp_instructions_delta",
+      "model",
+      "nested_memory",
+      "prompt_snapshot",
+      "remote_session_change",
+      "session_context",
+      "skill_listing",
+      "total_tokens_reminder"
+    ],
+    "system": [
+      "compact_boundary",
+      "local_command",
+      "stop_hook_summary"
+    ]
+  },
+  "timestamp_order": {
+    "earlier_than_previous_entry": 18
+  },
+  "transcript_shapes": {
+    "subagent": {
+      "fixtures": [
+        "2.1.295/00000000-0000-4000-8000-000000000120.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/agent-a0000000000000012.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/agent-a0000000000000012.meta.json",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/agent-a0000000000000015.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/agent-a0000000000000015.meta.json"
+      ],
+      "given": true,
+      "evidence": "An Agent call and its result in the main transcript, the subagent's own transcript and its meta file."
+    },
+    "workflow-two-agents-overlapping": {
+      "fixtures": [
+        "2.1.295/00000000-0000-4000-8000-000000000120.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/workflows/wf_00000000-003/agent-a0000000000000013.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/workflows/wf_00000000-003/agent-a0000000000000013.meta.json",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/workflows/wf_00000000-003/agent-a0000000000000014.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/workflows/wf_00000000-003/agent-a0000000000000014.meta.json",
+        "2.1.295/00000000-0000-4000-8000-000000000120/workflows/wf_00000000-003.json"
+      ],
+      "given": true,
+      "evidence": "A Workflow call and its result, the run record, and the transcript and meta file of each of its two agents, whose times overlap."
+    },
+    "edit-and-write": {
+      "fixtures": [
+        "2.1.295/00000000-0000-4000-8000-000000000120.jsonl"
+      ],
+      "given": true,
+      "evidence": "A Write call and an Edit call with their results and, in an interactive session, the file-history entries they left."
+    },
+    "skill": {
+      "fixtures": [
+        "2.1.295/00000000-0000-4000-8000-000000000120.jsonl"
+      ],
+      "given": true,
+      "evidence": "A Skill call with its result and the skill body it loaded, and the skill run as a slash command."
+    },
+    "wait-or-poll": {
+      "fixtures": [
+        "2.1.295/00000000-0000-4000-8000-000000000120.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/agent-a0000000000000015.jsonl"
+      ],
+      "given": true,
+      "evidence": "A poll loop in Bash and the wait tools the version offers, each call with its result."
+    },
+    "bash-with-timing": {
+      "fixtures": [
+        "2.1.295/00000000-0000-4000-8000-000000000120.jsonl"
+      ],
+      "given": true,
+      "evidence": "A timed Bash call in the foreground and one in the background, with the queue entries of its notification."
+    },
+    "optional-tool-command": {
+      "fixtures": [
+        "2.1.295/00000000-0000-4000-8000-000000000120.jsonl"
+      ],
+      "given": true,
+      "evidence": "A Bash call of the stand-in optional tool and a call of the stand-in connected server's tool, found through the tool search."
+    },
+    "slow-hook-and-deny-hook": {
+      "fixtures": [
+        "2.1.295/00000000-0000-4000-8000-000000000120.jsonl"
+      ],
+      "given": true,
+      "evidence": "The hook entries of the slow post-tool hook, with their durations, and the two Bash calls the pre-tool hook refused, with their results."
+    },
+    "session-start-injection-by-source": {
+      "fixtures": [
+        "2.1.295/00000000-0000-4000-8000-000000000120.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000122.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000137.jsonl"
+      ],
+      "given": true,
+      "evidence": "The session-start hook's injected context and its hook entry for each source that writes one, beside the instructions files and the listings."
+    },
+    "model-and-effort-per-role": {
+      "fixtures": [
+        "2.1.295/00000000-0000-4000-8000-000000000120.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/agent-a0000000000000012.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/agent-a0000000000000012.meta.json",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/agent-a0000000000000015.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/agent-a0000000000000015.meta.json",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/workflows/wf_00000000-003/agent-a0000000000000013.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/workflows/wf_00000000-003/agent-a0000000000000013.meta.json",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/workflows/wf_00000000-003/agent-a0000000000000014.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/workflows/wf_00000000-003/agent-a0000000000000014.meta.json",
+        "2.1.295/00000000-0000-4000-8000-000000000122.jsonl"
+      ],
+      "given": true,
+      "evidence": "An assistant entry of each role, which names its model and its effort, and each agent's meta file."
+    },
+    "memory-read-and-instructions-load": {
+      "fixtures": [
+        "2.1.295/00000000-0000-4000-8000-000000000120.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/agent-a0000000000000012.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/agent-a0000000000000015.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/workflows/wf_00000000-003/agent-a0000000000000013.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000120/subagents/workflows/wf_00000000-003/agent-a0000000000000014.jsonl",
+        "2.1.295/00000000-0000-4000-8000-000000000122.jsonl"
+      ],
+      "given": true,
+      "evidence": "The Read call of the auto-memory note with its result, the instructions files and the nested instructions file a read loaded."
+    },
+    "notification-only-turn": {
+      "fixtures": [
+        "2.1.295/00000000-0000-4000-8000-000000000120.jsonl"
+      ],
+      "given": true,
+      "evidence": "The queue entries and the user entry of each turn a background job's notification alone started, beside the Stop input of that turn."
+    }
+  },
+  "cannot_give": [],
+  "cannot_give_checked": [
+    "subagent",
+    "workflow-two-agents-overlapping",
+    "edit-and-write",
+    "skill",
+    "wait-or-poll",
+    "bash-with-timing",
+    "optional-tool-command",
+    "slow-hook-and-deny-hook",
+    "session-start-injection-by-source",
+    "model-and-effort-per-role",
+    "memory-read-and-instructions-load",
+    "notification-only-turn"
+  ],
+  "not_exercisable_under_p": [
+    {
+      "what": "the trust dialog that gates the hooks of an interactive session",
+      "evidence": "Under claude -p no dialog showed, the hooks ran in the untrusted folder from the first call, and Claude Code ignored the project's allow rules there instead."
+    },
+    {
+      "what": "the subagent an interactive session runs in the background by default",
+      "evidence": "The interactive session ran each Agent call in the background without being asked, while the claude -p calls asked for the foreground or the background explicitly, and only the foreground call's result carried the foreground shape."
+    }
+  ],
+  "left_under_claude_folder": []
+}

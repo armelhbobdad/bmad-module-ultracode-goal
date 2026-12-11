@@ -1,0 +1,25 @@
+{
+  "claude_code_version": "2.1.295",
+  "hook_environment": {
+    "CLAUDE_PID": "424213",
+    "CLAUDE_CODE_SESSION_ID": "00000000-0000-4000-8000-000000000003"
+  },
+  "hook_input": {
+    "session_id": "00000000-0000-4000-8000-000000000003",
+    "transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-handoff-floor-default/00000000-0000-4000-8000-000000000003.jsonl",
+    "cwd": "/opt/sample-probe/handoff-floor-default",
+    "scratchpad_dir": "/opt/sample-tmp/claude-sample/-opt-sample-probe-handoff-floor-default/00000000-0000-4000-8000-000000000003/scratchpad",
+    "prompt_id": "00000000-0000-4000-8000-000000000013",
+    "permission_mode": "default",
+    "effort": {
+      "level": "xhigh"
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "/opt/sample-python/bin/python3.11 -I -S -B /opt/sample-probe/kit/walk.py --cell sample-floor-default",
+      "description": "Run the sample walk script for the sample-floor-default cell"
+    },
+    "tool_use_id": "toolu_01Sample0000000000000003"
+  }
+}

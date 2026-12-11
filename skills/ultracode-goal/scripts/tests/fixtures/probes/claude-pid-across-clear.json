@@ -1,0 +1,39 @@
+{
+  "observed": "Across the clear command in one interactive session, the claude process kept its pid and its start time: a hook saw the same CLAUDE_PID before and after the clear command, while the hook input's session_id, and CLAUDE_CODE_SESSION_ID in the hook's environment, took a new value.",
+  "claude_code_version": "2.1.337",
+  "platform": "linux",
+  "mode": "default",
+  "interactive": true,
+  "through_terminal_multiplexer": true,
+  "setup": "One throwaway git repository, outside the checkout and outside any scratch folder, whose local settings file held the probe's PreToolUse hook with the matcher * before the session started. One interactive session of the installed command-line tool, the version the round ran on, in default mode, ran on the interactive terminal CLI inside a terminal multiplexer on this machine. The hook recorded its input, CLAUDE_PID, CLAUDE_CODE_SESSION_ID and its own parent chain, in which it read the claude process's start time, and answered with an empty object, which gives no decision. The walk script, started in the kernel start form, walked its own parent chain.",
+  "steps": [
+    "The session ran the walk script with the Bash tool. The hook fired; Claude Code asked, and the call was approved once with the plain Yes.",
+    "The clear command was entered in the same session, with no restart.",
+    "The session ran the same walk call again. The hook fired; Claude Code asked, and the call was approved once with the plain Yes.",
+    "The session ended. What the round left under the Claude folder was listed and removed, the round's entries in the account's Claude Code config file were removed too, and the listing was taken again."
+  ],
+  "observations": [
+    "The hook saw the same CLAUDE_PID before and after the clear command, and its parent chain showed the claude process with the same start time.",
+    "The hook input's session_id changed with the clear command, and CLAUDE_CODE_SESSION_ID in the hook's environment followed it: before and after, the two were equal.",
+    "The walk script, run before and after the clear command, found the same claude process in its parent chain, and its own environment held the new session's CLAUDE_CODE_SESSION_ID after the clear command.",
+    "The new session's transcript opened with a SessionStart hook run whose source is clear."
+  ],
+  "outcome_values": {
+    "same-pid": "the hook saw the same CLAUDE_PID before and after the clear command",
+    "pid-changed": "the hook saw a different CLAUDE_PID after the clear command"
+  },
+  "before_clear": {
+    "claude_pid": "424223",
+    "session_id": "00000000-0000-4000-8000-000000000005",
+    "claude_code_session_id": "00000000-0000-4000-8000-000000000005",
+    "claude_start_time": 500030553
+  },
+  "after_clear": {
+    "claude_pid": "424223",
+    "session_id": "00000000-0000-4000-8000-000000000006",
+    "claude_code_session_id": "00000000-0000-4000-8000-000000000006",
+    "claude_start_time": 500030553
+  },
+  "outcome": "same-pid",
+  "left_under_claude_folder": []
+}

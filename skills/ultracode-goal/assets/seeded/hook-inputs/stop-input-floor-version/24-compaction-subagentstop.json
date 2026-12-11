@@ -1,0 +1,18 @@
+{
+  "session_id": "00000000-0000-4000-8000-000000000120",
+  "transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-stop-input-floor-version/00000000-0000-4000-8000-000000000120.jsonl",
+  "cwd": "/opt/sample-probe/stop-input-floor-version",
+  "prompt_id": "00000000-0000-4000-8001-000000000094",
+  "permission_mode": "acceptEdits",
+  "agent_id": "a0000000000000016",
+  "agent_type": "",
+  "effort": {
+    "level": "medium"
+  },
+  "hook_event_name": "SubagentStop",
+  "stop_hook_active": false,
+  "agent_transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-stop-input-floor-version/00000000-0000-4000-8000-000000000120/subagents/agent-a0000000000000016.jsonl",
+  "last_assistant_message": "<analysis>\nSample text 0005. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler.\n</analysis>\n\n<summary>\nSample text 0006. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler. Sample filler.\n</summary>",
+  "background_tasks": [],
+  "session_crons": []
+}

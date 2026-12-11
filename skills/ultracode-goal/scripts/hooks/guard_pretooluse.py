@@ -131,6 +131,8 @@ Hook contract (reads one JSON object on stdin):
   tool_input that is not one, JSON nested past Python's recursion limit, or
   any other) denies the call and names the error, rather than ending the
   hook with no decision, which Claude Code reads as no objection.
+  The event is read from stdin as bytes and decoded as UTF-8, whatever the
+  locale's codec ("Hook input and the locale" below).
 
 This hook is invoked standalone from settings.local.json. It MUST stay fully
 self-contained: no sibling imports (the shared library lib/mem_common.py et al.
@@ -317,16 +319,23 @@ through.
 
 Hook input and the locale: the guard reads its input on stdin as bytes and
 decodes it as UTF-8, which Claude Code always writes, whatever the locale's
-codec. Input that is not UTF-8, empty input, input that is not JSON and a
-JSON value that is not an object are each refused in one line naming the
-cause, failing closed: Claude Code sends every hook a JSON object. Below
-Python 3.15, a start under -I takes the filesystem encoding from the
-locale's codec, and under one that is not UTF-8 (GB18030, GBK, Big5,
-Big5-HKSCS, EUC-JP, Latin-9) no path UCG records reads as written: the
-guard then refuses every call, before it reads anything, in one line naming
-the codec and the fix (encoding_problem): start Claude Code again under a
-UTF-8 locale, typed in a terminal outside the session. Python 3.15 runs in
-UTF-8 mode by default and is never refused.
+codec (below Python 3.15, the stream's text would be the locale's, and an
+event it could not decode read as no event). Input that is not UTF-8, empty
+input, input that is not JSON and a JSON value that is not an object are
+each refused in one line naming the cause, failing closed: Claude Code sends
+every hook a JSON object. Below Python 3.15, a start under -I takes the
+filesystem encoding from the locale's codec, and under one that is not
+UTF-8 (GB18030, GBK, Big5, Big5-HKSCS, EUC-JP, Latin-9) neither the paths a
+call names nor the ones UCG records read as written. On Linux and the other
+POSIX systems that spell file names in that codec, the guard then starts
+itself again in Python's UTF-8 mode (`-X utf8`), before it reads anything,
+from the bytes of its own command line, its first word as it came
+(_run_in_utf8_mode), and decides every call as under a UTF-8 locale. Only
+where that start cannot run (no /proc/self/cmdline to read, or the start
+fails) does it refuse every call, before it reads anything, in one line
+naming the codec and the fix (encoding_problem): start Claude Code again
+under a UTF-8 locale, typed in a terminal outside the session. Python 3.15
+runs in UTF-8 mode by default and is never refused.
 
 Bounded reads: the guard reads at most _READ_BOUND bytes, 4 MiB
 (4,194,304 bytes), of any file or text a worker names: the hook input on
@@ -501,6 +510,7 @@ if tuple(sys.version_info[:2]) < LOWEST:
     sys.exit(2)
 
 import bisect
+import codecs
 import fnmatch
 import functools
 import hashlib
@@ -1414,6 +1424,39 @@ class _Bounded:
         return io.StringIO(_bounded_bytes(self.path).decode(encoding), newline=None).read()
 
 
+def _run_in_utf8_mode() -> None:
+    """Start the guard again in Python's UTF-8 mode where file names are not UTF-8.
+
+    Below Python 3.15, on Linux and the other POSIX systems where Python spells
+    file names in the locale's codec (never macOS, whose file names are UTF-8),
+    a locale whose codec is not UTF-8 (such as GB18030, GBK, Big5 or EUC-JP)
+    makes Python spell file names and the environment in that codec, while the
+    event, read as UTF-8, spells them as Claude Code wrote them, and the paths
+    UCG records in UTF-8 read as other text. Started again with `-X utf8` before
+    stdin is read, the guard spells them all alike. The new start takes this
+    process's arguments as the bytes it was given (/proc/self/cmdline), since
+    Python's codec cannot always spell them back, and gives the new process the
+    first of them as it came, so the start-time self-check and _own_start read
+    what they read in a start under a UTF-8 locale. Where they cannot be read,
+    or the start fails, the guard goes on in this mode, where _decide refuses
+    every call, naming the codec (encoding_problem). Windows keeps file names
+    and the environment as UTF-16.
+    """
+    if os.name != "posix" or sys.flags.utf8_mode:
+        return
+    if codecs.lookup(sys.getfilesystemencoding()).name == "utf-8":
+        return
+    try:
+        with open("/proc/self/cmdline", "rb") as handle:
+            argv = handle.read().split(b"\0")[:-1]
+        if len(argv) < 2:
+            return
+        executable = argv[0] if b"/" in argv[0] else os.readlink(b"/proc/self/exe")
+        os.execv(executable, [argv[0], b"-X", b"utf8", *argv[1:]])
+    except OSError:
+        return
+
+
 def _refuse_input(cause: str) -> NoReturn:
     """Refuse the call, in one line, for hook input on stdin that cannot be read as Claude Code writes it."""
     _deny(
@@ -1559,7 +1602,6 @@ def _staged_index_nonempty(cwd: str | None) -> bool:
             ["git", "diff", "--cached", "--quiet"],
             cwd=cwd or None,
             write=False,
-            text=True,
             timeout=10,
         )
     except (OSError, subprocess.SubprocessError):
@@ -2904,14 +2946,15 @@ def _staged_blob(path: str, cwd: str | None) -> tuple[bool, str]:
             ["git", "show", f":{path}"],
             cwd=cwd or None,
             write=False,
-            text=True,
             timeout=10,
         )
-    except (OSError, subprocess.SubprocessError, UnicodeDecodeError):
+    except (OSError, subprocess.SubprocessError):
         return False, ""
     if out.returncode != 0:
         return False, ""
-    return True, out.stdout
+    # The staged file's bytes, read as UTF-8 whatever the locale's codec (on
+    # Windows, the ANSI code page), so the skip marker is found as written.
+    return True, out.stdout.decode("utf-8", "replace")
 
 
 def _unskip_gate(cwd: str | None, story: str | None) -> None:
@@ -7325,11 +7368,16 @@ def _monitor_as_bash(event: dict) -> dict:
 
 
 def _decide() -> None:
-    # Below Python 3.15, a filesystem encoding other than UTF-8 garbles every path the guard reads or compares: every
-    # call is refused, whatever it is, before anything is read.
+    # Below Python 3.15, where Python spells file names in a codec other than UTF-8, the guard starts itself again in
+    # UTF-8 mode before it reads anything. Where that start cannot run, such a codec garbles every path the guard
+    # reads or compares: every call is refused, whatever it is, before anything is read.
+    _run_in_utf8_mode()
     problem = encoding_problem()
     if problem is not None:
-        _deny(f"UltraCode-Goal guard: refusing this tool call, because {problem}.")
+        _deny(
+            "UltraCode-Goal guard: refusing this tool call, because it could not start itself again in Python's "
+            f"UTF-8 mode, and {problem}."
+        )
     _start_check()
     event = _read_event()
     if not isinstance(event, dict):

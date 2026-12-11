@@ -190,7 +190,7 @@ The branch is named after the release it merges, because the step comes back aft
 
 Merge that pull request with a merge commit, never a squash or a rebase, so that `next` keeps `main`'s commits in its history and the final pull request into `main` finds them there. Neither the branch name nor the title carries a planning id: the required `em-dash` check reads both, and GitHub copies them into the merge commit.
 
-The same pull request moves the baseline of the 9.0.0 checks. Those checks compare `next` with one release, the last 8.x release `next` took from `main` (`v8.1.2` at the time of writing), and the build adds the script that moves that baseline at its start, so the step exists for every merge of `main` into `next`. Run it in the merge pull request, so the baseline moves to the release that pull request merges: a baseline left at the older release turns `next` red once `main`'s fixes reach it.
+The same pull request moves the baseline of the 9.0.0 checks. Those checks compare `next` with one release, the last 8.x release `next` took from `main` (`v8.1.3` at the time of writing), and the build adds the script that moves that baseline at its start, so the step exists for every merge of `main` into `next`. Run it in the merge pull request, so the baseline moves to the release that pull request merges: a baseline left at the older release turns `next` red once `main`'s fixes reach it.
 
 ### The pull request from `next` into `main`
 
