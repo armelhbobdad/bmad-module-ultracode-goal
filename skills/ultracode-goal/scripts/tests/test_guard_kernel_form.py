@@ -39,6 +39,12 @@ runs one in any other form, and a call that runs a script under
   hold a space, and the guard lets that command through; the store deny under
   a run latch names the kernel start form, with the start path and the paths
   of both recall scripts in place.
+- `test_a_deny_a_message_meets_names_the_file_way_out`: a pull request's
+  body that names a record, the run latch or the recall store in a quoted
+  heredoc, or runs a kernel script in a backquote substitution, is refused,
+  and the deny names the way out for a message: write it with the Write tool
+  and pass the file (`git commit -F <file>`, `gh pr create --body-file
+  <file>`).
 - `test_exact_form_allowed`: the exact form is let through, written bare,
   with its plain paths in single quotes, with paths that hold a space and
   with one that holds a single quote; so is each recall call of the stage
@@ -504,6 +510,39 @@ def test_deny_prints_accepted_command(case, launch_repository, tmp_path):
     assert accepted in reason, reason
     # The command the deny prints is one the guard lets through.
     assert _not_allowed("accepted", _guard(hooks, start, common, f"{accepted} --help", fixture.repo, env)) == []
+
+
+# The way out a deny names for text a command only carries, as a session's commit and pull-request forms carry it.
+_MESSAGE_WAY = (
+    "write that text with the Write tool and pass the file (`git commit -F <file>`, `gh pr create --body-file <file>`"
+)
+
+
+@pytest.mark.parametrize("case", ["a-record-a-body-names", "the-run-latch-a-body-names", "the-store-a-body-names", "a-kernel-script-a-body-runs"])
+def test_a_deny_a_message_meets_names_the_file_way_out(case, launch_repository, tmp_path):
+    fixture = launch_repository
+    env = _python_folder(fixture, "sample-python")
+    start, common = _pin(fixture, env, _impl_values(fixture))
+    env = _without_run_values(env)
+    hooks = _skill_root(tmp_path / "sample-skill-root") / "scripts" / "hooks"
+    impl = fixture.repo / "_bmad-output" / "implementation-artifacts"
+    store = tmp_path / "sample-store"
+    _green_latch(impl, store)
+    body = {
+        "a-record-a-body-names": "Reads **/ucg/pin.json first.",
+        "the-run-latch-a-body-names": f"Reads {impl / '.mem-state.json'} first.",
+        "the-store-a-body-names": f"Reads {store / 'runs' / 'sample.jsonl'} first.",
+    }.get(case)
+    if body is None:
+        command = 'gh pr create --title sample --body "Runs `python3 gate_eval.py` first."'
+    else:
+        command = f"gh pr create --title sample --body \"$(cat <<'EOF'\n{body}\nEOF\n)\""
+
+    done = _guard(hooks, start, common, command, fixture.repo, env)
+
+    decision, reason = _decision(done)
+    assert done.returncode == 2 and decision == "deny", (done.returncode, done.stdout, done.stderr)
+    assert _MESSAGE_WAY in reason, reason
 
 
 # ---------------------------------------------------------------------------

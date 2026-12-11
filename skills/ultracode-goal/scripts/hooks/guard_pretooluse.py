@@ -6179,6 +6179,15 @@ _READ_WAY = (
 )
 
 
+def _message_way(what: str) -> str:
+    """The way out a deny names for a command that only carries text naming `what`, as a session's own commit and
+    pull-request forms carry a message (`git commit -m "$(cat <<'EOF' ...)"`, `gh pr create --body ...`)."""
+    return (
+        f"Where the command only carries text that names {what} (a commit message, a pull request's body), write "
+        "that text with the Write tool and pass the file (`git commit -F <file>`, `gh pr create --body-file <file>`)."
+    )
+
+
 def _latch_rule_text() -> str:
     """The one rule a latch-path deny states: the model may read the latch,
     never change it, and how to read it. It gives no recipe for changing the
@@ -6306,13 +6315,13 @@ def _latch_gate(event: dict, state_path: Path) -> None:
                         state_path,
                         f"refusing a Bash command, because {found.why}: whether it changes the run latch cannot be "
                         f"told. The way out: run the text a shell is to run as a command of its own, with its quotes "
-                        f"closed. {_latch_rule_text()}",
+                        f"closed. {_message_way('the run latch')} {_latch_rule_text()}",
                     )
                 why = f" It is refused because {found.why}." if isinstance(found, _Segment) and found.why else ""
                 _latch_deny(
                     state_path,
                     f"refusing a Bash command whose segment {_shown(found)} names "
-                    f"the run latch and may change it.{why} {_latch_rule_text()}",
+                    f"the run latch and may change it.{why} {_latch_rule_text()} {_message_way('the run latch')}",
                 )
             _latch_deny(
                 state_path,
@@ -6338,12 +6347,12 @@ def _latch_gate(event: dict, state_path: Path) -> None:
                     state_path,
                     f"refusing a Bash command, because {found.why}: whether it reaches the recall store {store} "
                     f"cannot be told. The way out: run the text a shell is to run as a command of its own, with its "
-                    f"quotes closed. {_store_rule_text()}",
+                    f"quotes closed. {_message_way('the recall store')} {_store_rule_text()}",
                 )
             _latch_deny(
                 state_path,
                 f"refusing a Bash command whose segment {_shown(found)} names the "
-                f"recall store {store}. {_store_rule_text()}",
+                f"recall store {store}. {_store_rule_text()} {_message_way('the recall store')}",
             )
         _latch_deny(
             state_path,
@@ -7625,6 +7634,8 @@ def _no_start_gate(command: str) -> None:
         + _digit_pairs_text(command)
         + way_out[0].upper()
         + way_out[1:]
+        + " "
+        + _message_way("a kernel script")
     )
 
 
@@ -7659,7 +7670,8 @@ def _kernel_start_gate(command: str) -> None:
             "a segment launch pinned. Here a kernel script runs only as a command of its own, one simple command: "
             "the recorded start path, then -I -S -B, then the script's path in this skill's scripts folder, then "
             "its arguments, with nothing before or after it (no assignment, wrapper, pipe, redirection, other "
-            "statement or substitution). " + _digit_pairs_text(command) + f"The way out: {'; and '.join(ways)}."
+            "statement or substitution). " + _digit_pairs_text(command) + f"The way out: {'; and '.join(ways)}. "
+            + _message_way("a kernel script")
         )
 
 
