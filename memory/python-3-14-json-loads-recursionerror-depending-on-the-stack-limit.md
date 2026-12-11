@@ -1,0 +1,8 @@
+---
+created: "2026-12-04 12:17"
+session: "819ca588-41db-4fa5-83c2-c3055d8cea5e"
+---
+
+# Python 3.14 json.loads RecursionError depending on the stack limit
+
+From Python 3.14 the C decoder of `json` raises `RecursionError` only when the C stack nears its end, not at the recursion limit, so how deep a nested input it reads depends on the stack limit (`ulimit -s`). On this host `json.loads("[" * 100_000)` raises `RecursionError` at 8192 KB on 3.14.4, 3.14.7 and 3.15.0rc2, while at 65536 KB or unlimited it reads the input (the unclosed one then ends in `JSONDecodeError`); 3.11 to 3.13 stop at the recursion limit whatever the stack. The `python 3.14 (ubuntu-latest)` and `python 3.15 (ubuntu-latest)` jobs ran with a larger stack than 8 MB, so four hook cases fed a 100,000-deep stdin failed there while passing locally at 8 MB: `test_budget_stop.py::test_an_event_it_cannot_read_still_counts_the_turn[nested-past-what-python-reads]` saw `JSONDecodeError`, and three cases in `test_guard_pretooluse.py` saw the input read. Commit 527a039 starts the hook with a `preexec_fn` that lowers the child's soft `RLIMIT_STACK` to 8 MB (in `_run_raw` and `_raw_proc`, the `resource` import guarded for Windows): a test that needs Python to fail on deep JSON caps the stack this way, and a run under `ulimit -s unlimited` shows whether a suite depends on it. Tests that only need such input refused (an array is not an object, the depth bound of 32) pass on any stack; an earlier trap with the same cause is [uv default Python 3.14 failing two test_mem_common.py tests](uv-default-python-3-14-failing-two-test-mem-common-py-tests.md).
