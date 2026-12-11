@@ -68,12 +68,15 @@ since a re-arm from this copy would point the hooks at scripts the session's
 kernel calls do not name; both copies choose alike, so neither sends the
 operator to the other. Otherwise it re-arms on the root it chose, this copy
 or one that holds the hook scripts and no `rearm.py` (``launch_steps.arm``
-takes that root), and where the records name another copy for the hook
-commands the pin holds (one gone since), it writes no pin, naming both
-copies. A hook item of UCG's hooks whose command is no string, or holds a NUL
-character, is refused, naming the file; a local settings file on the way up
-whose hook command holds one is read as one that holds no hook command of
-UCG's for this repository.
+takes that root). Where no copy holds the hook scripts, this one included, it
+refuses before the word, naming the file that is missing and the skill
+installed again as the way out, rather than re-arm hooks that name a script
+that is not there on a new interpreter. Where the records name another copy
+for the hook commands the pin holds (one gone since), it writes no pin,
+naming both copies. A hook item of UCG's hooks whose command is no string,
+or holds a NUL character, is refused, naming the file; a local settings file
+on the way up whose hook command holds one is read as one that holds no hook
+command of UCG's for this repository.
 
 On a pin the pin library reads as broken (``opt_in_state``), the
 two pin copies differing among them, it refuses, says what differs and names
@@ -167,7 +170,8 @@ A refusal is one line on stderr, `UltraCode-Goal: rearm.py refuses: <reason>`,
 with exit 1 and nothing on stdout: the hooks are sound, the repository holds no
 pin witness, it was typed in a checkout other than the armed one, a hook item
 of UCG's hooks holds a command that is no string, the hooks or the record
-name another skill copy that holds its own rearm.py, the pin reads as broken, an
+name another skill copy that holds its own rearm.py, no skill copy holds the
+hook scripts, the pin reads as broken, an
 input the pin hashes cannot be read, its standard input is not a terminal or
 it runs inside a Claude Code session, the word was not typed,
 no candidate is inside the range, the local settings file cannot be
@@ -567,6 +571,30 @@ def _rearm_command(root: str) -> str:
     return f"uv run --no-config {shlex.quote(root)}/scripts/{_NAME}"
 
 
+def _no_hook_scripts(root: str, settings: dict, entries: list[dict]) -> str:
+    """The refusal where no skill copy holds UCG's hook scripts: not the copy at `root`, this one, which the root choice
+    fell back to, nor any copy UCG's hook commands in `settings` or the segment record `entries` name. A re-arm would
+    point the hooks at a file that is not there, so the way out is the skill installed again."""
+    missing = [
+        os.path.join(root, "scripts", "hooks", hook)
+        for hook in (launch_steps.GUARD_HOOK, launch_steps.STOP_HOOK)
+        if not os.path.isfile(os.path.join(root, "scripts", "hooks", hook))
+    ]
+    named = [*_armed_roots(settings), *filter(None, [_latest(entries, launch_steps.SKILL_ROOT_KEY)])]
+    others = [other for other in _unique(named) if not _same_root(other, root)]
+    elsewhere = (
+        f", and neither does any other skill copy UCG's hook commands or the segment record name ({', '.join(others)})"
+        if others
+        else ""
+    )
+    return (
+        f"no file stands at {' or at '.join(missing)}: this skill copy at {root} lacks UCG's hook scripts{elsewhere}, "
+        "so hooks re-armed from it would name a script that is not there and could not start. It re-arms nothing and "
+        "writes nothing. The way out: install the skill again (`npx bmad-module-ultracode-goal update`, typed in a "
+        f"terminal outside the session), then type `{_rearm_command(root)}` again where the hooks still do not start."
+    )
+
+
 def _other_copy(root: str, where: str, this_root: str) -> str:
     return (
         f"{where} the skill copy at {root}, not this one at {this_root}, and that copy holds its own rearm.py: "
@@ -793,6 +821,10 @@ def rearm(here: str) -> int:
     chosen, where = _chosen_root(settings, settings_file, entries, segment)
     if where is not None and not _same_root(chosen, this_root) and os.path.isfile(os.path.join(chosen, "scripts", _NAME)):
         return _refuse(_other_copy(chosen, where, this_root))
+    # Where no copy holds the hook scripts, this one included, a re-arm would name a script that is not there: the
+    # probe of such a guard fails as an interpreter that cannot start it would, so it is refused before the probe.
+    if not _has_hook_scripts(chosen):
+        return _refuse(_no_hook_scripts(chosen, settings, entries))
     # The copy the pinned hook commands name, as the records name it, where it is not the one the re-arm names.
     pinned_root = _pinned_root(common_dir, pin)
     pinned_elsewhere = pinned_root if pinned_root is not None and not _same_root(pinned_root, chosen) else None

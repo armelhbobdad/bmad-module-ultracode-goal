@@ -2129,6 +2129,33 @@ def test_copy_with_hook_scripts_and_no_rearm(launch_repository, tmp_path):
     assert _entries(_current_record(fixture))[-1]["skill_root"] == str(copy)
 
 
+@pytest.mark.parametrize("gone", [_GUARD, _STOP_HOOK])
+def test_no_copy_holds_the_hook_scripts(gone, launch_repository, tmp_path):
+    """The only skill copy, the one the hooks and the record name and `rearm.py` is typed from, has lost a hook
+    script: `rearm.py` refuses before the word, naming the missing file and the skill installed again, and writes
+    nothing, the recorded start path kept; typed again, it refuses alike."""
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    copy = tmp_path / "sample-only-skill-copy"
+    _copy_of_scripts(copy)
+    start, common = _pin(fixture, script=copy / "scripts" / "preflight_check.py", env=dict(env, PYTHONDONTWRITEBYTECODE="1"))
+    (copy / "scripts" / "hooks" / gone).unlink()
+    before = _snapshot(fixture)
+
+    for _ in range(2):
+        done = _rearm(fixture, script=copy / "scripts" / "rearm.py", env=env, answer=_TYPED)
+        said = _words(done.stderr)
+        assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, said)
+        assert said.startswith(f"UltraCode-Goal: rearm.py refuses: no file stands at {copy / 'scripts' / 'hooks' / gone}:"), said
+        assert f"this skill copy at {copy} lacks UCG's hook scripts" in said, said
+        assert "install the skill again (`npx bmad-module-ultracode-goal update`" in said, said
+        assert f"`uv run --no-config {shlex.quote(str(copy))}/scripts/rearm.py`" in said, said
+        assert _PROMPT not in said, said
+        assert _snapshot(fixture) == before, "rearm.py wrote where no copy holds the hook scripts"
+    assert _recorded_start_path(fixture) == start
+    assert _ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD) == [_kernel_form(start, _GUARD, common, copy / "scripts")]
+
+
 # Loads rearm.py with the probe's timeout lowered, then runs it as typed.
 _LOWERED_TIMEOUT = (
     "import importlib.util, sys\n"
