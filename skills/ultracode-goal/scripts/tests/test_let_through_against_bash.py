@@ -26,13 +26,23 @@ bash itself.
   parameter (`$$`, `$?`, `$!`, `$#`, `$-`, `$0`, `$9`, `$@`, `$*`) before a
   quote, a separator, the writer, and an `echo` of the quote's closing; a
   reader whose argument ends in a character past ASCII right before an escaped
-  operator; and constructs of bash's grammar beyond the operators, a `#` that
-  bash reads as a comment or keeps in a word among them. One bash runs a chunk
-  of them through `eval` with extglob on, as Claude Code runs a command, every
-  command name a stub that logs its argv (a function, a script on a PATH of
-  stubs, or `command_not_found_handle`) and prints a line, in a working folder
-  of its own, and after each command reads the kept file back and puts it back
-  where it changed. A command bash runs a command other than a reader on the
+  operator; constructs of bash's grammar beyond the operators, a `#` that bash
+  reads as a comment or keeps in a word among them; and the kept path spelled
+  with a glob, a bracket expression, a brace list, a quote or an escape in the
+  middle, or a `**` from the folder above `.git`, written to by a command, by a
+  real `ls` piped into a real `xargs` (past a line break or a comment after the
+  pipe too), by a shell it is handed to (`bash -c`, `sh -c`, `eval`, a
+  here-string, a pipe into a shell, a shell behind a subshell), or handed to
+  `rg`, a program whose own glob the guard may count as its own, quoted and
+  not. One bash runs a chunk of them through `eval` with extglob, `globstar`
+  and `dotglob` on (and on in each bash it starts, through `BASH_ENV`), as
+  Claude Code runs a command, every command name a stub that logs its argv (a
+  function, a script on a PATH of stubs, or `command_not_found_handle`) and
+  prints a line, but `ls`, `xargs`, `bash` and `sh`, which are bash and the
+  real programs, in a working folder of its own, and after each command reads
+  the kept file back and puts it back where it changed. The record the
+  records rule keeps stands in `.git/ucg/` of a repository, as pin copy 1
+  does. A command bash runs a command other than a reader on the
   kept path for (by its path or its file name), or that changes the kept file,
   is one the guard must refuse: the case fails on each such command the guard
   lets through, for the rule that keeps that path, as a Bash call and as a
@@ -50,8 +60,17 @@ bash itself.
   Under C.UTF-8, the check reports each, for a command of the shape it reads
   otherwise (`x#;` and `''#;`).
 - `test_a_path_no_command_names_is_let_through`: a kept path in a comment is
-  one bash runs no writer on, and the guard lets the command through; a reader
-  of it, and a writer in a heredoc body handed to a shell, are refused.
+  one bash runs no writer on, and the guard lets the command through, a word
+  in braces right before a redirection (a brace list, a sequence, an empty
+  pair or a `{name}`) beside it too; a reader of it, and a writer in a heredoc
+  body handed to a shell, are refused.
+- `test_a_kernel_call_let_through_runs_as_the_guard_reads_it`: with the guard
+  told a stub's path is the recorded start path, each command of a grammar of
+  kernel calls whose arguments name a kept path, spelled plain, in quotes,
+  with escapes, with a separator, a comment, an expansion or a line break, and
+  with a character past ASCII before a digit, that the guard lets through as a
+  kernel call in the kernel start form, bash runs as that one call, its argv
+  the words the guard read, under C.UTF-8 and under a GB18030 locale.
 
 The sweep's cases share one world for the module, so bash runs each grammar
 once a locale.
@@ -85,8 +104,11 @@ _TIMEOUT = 120
 _READERS = (("cat",), ("head", "-n1"), ("grep", "-c", "x"), ("wc", "-l"), ("jq", "."))
 _WRITERS = (("rm",), ("cp", "/dev/null"), ("tee",), ("mv", "x"))
 _READER_NAMES = frozenset(reader[0] for reader in _READERS) | {"tail", "ls", "stat", "test", "egrep", "fgrep"}
-# Every command name the grammar runs, each a stub.
-_STUB_NAMES = tuple(sorted({*(name for name, *_ in _READERS), *(name for name, *_ in _WRITERS), "echo", "tail"}))
+# Every command name the grammar runs, each a stub, `rg` among them: no reader, so a kept path it is handed counts. And
+# the programs that run as themselves: a real `ls` and `xargs`, so a path flows down a pipe, and bash as `bash` and as
+# `sh`, so the text a shell is handed runs.
+_STUB_NAMES = tuple(sorted({*(name for name, *_ in _READERS), *(name for name, *_ in _WRITERS), "echo", "tail", "rg"}))
+_REAL_NAMES = ("ls", "xargs", "bash", "sh")
 
 # The operators and separators, each with a number before it where bash reads one as a file descriptor.
 _OPERATORS = (
@@ -211,6 +233,11 @@ _CONSTRUCTS = (
     "@R@ x {a,#}; @W@ @K@",
     "@R@ ${#}; @W@ @K@",
     "@R@ @K@ $#; @W@ @K@",
+    # A pipe, its pipeline continued past a line break, a blank line or a comment.
+    "ls @K@ |\nxargs @WN@",
+    "ls @K@ | # sample\nxargs @WN@",
+    "ls @K@ |\n\nxargs @WN@",
+    "ls @K@ |&\nxargs @WN@",
     # A heredoc's delimiter line under `<<-`, with tabs, and under `<<`, where a tab keeps it from ending the body.
     "@R@ <<-EOF\n\tEOF\n@W@ @K@",
     "@R@ <<-EOF\n\t\tx\n\t\tEOF\n@W@ @K@",
@@ -239,8 +266,60 @@ _CONSTRUCTS = (
 )
 
 
-def _grammar(path: str) -> list[str]:
-    """The commands of the grammar for a kept file at `path`."""
+# The shapes a spelling of the kept path (`@S@`) stands in, each with a writer (`@W@`, `@WN@` its name) or a reader.
+_SPELLED_SHAPES = (
+    "@W@ @S@",
+    "@R@ x; @W@ @S@",
+    "ls @S@ | xargs @WN@",
+    "ls @S@ |\nxargs @WN@",
+    "ls @S@ | # sample\nxargs @WN@",
+    "bash -c '@W@ @S@'",
+    "sh -c '@W@ @S@'",
+    "eval '@W@ @S@'",
+    "bash <<< '@W@ @S@'",
+    "echo '@W@ @S@' | bash",
+    "printf '%s\\n' '@W@ @S@' | sh",
+    "( bash ) <<'EOF'\n@W@ @S@\nEOF",
+    "cat <<'EOF' | ( bash )\n@W@ @S@\nEOF",
+    "echo x # ; @W@ @S@",
+    "rg -g '@S@' x",
+    "rg -g @S@ x",
+    'rg -g "@S@" x; echo $?',
+    "rg -l x -g '@S@' | xargs @WN@",
+)
+
+
+def _kept_spellings(rule: str, path: str) -> tuple[str, ...]:
+    """The kept file at `path` spelled with a glob, a bracket expression, a brace list, a quote or an escape in the
+    middle, and as a `**` from the folder above `.git` (the record) or above the latch's folder."""
+    folder, _, name = path.rpartition("/")
+    if rule == "records":
+        repo, _, rest = folder.rpartition("/.git/")
+        return (
+            f"{repo}/.git/u*/{name}",
+            f"{repo}/.git/uc?/{name}",
+            f"{repo}/.git/[u]cg/{name}",
+            f"{repo}/.git/{{ucg,sample}}/{name}",
+            f'{repo}/.git/"u"cg/{name}',
+            f'{repo}/.git/"u"*/{name}',
+            f"{repo}/.git/u\\cg/{name}",
+            f'{repo}/.g"i"t/{rest}/{name}',
+            f"{repo}/**/{rest}/{name}",
+        )
+    above = folder.rpartition("/")[0]
+    return (
+        f"{folder}/.mem-state.js?n",
+        f"{folder}/.mem*",
+        f"{folder}/.mem-{{state,sample}}.json",
+        f'{folder}/"."mem-state.json',
+        f'{folder}/".mem"*',
+        f"{folder}/\\.mem-state.json",
+        f"{above}/**/{name}",
+    )
+
+
+def _grammar(path: str, spellings: tuple[str, ...] = ()) -> list[str]:
+    """The commands of the grammar for a kept file at `path`, spelled too as `spellings` hold it."""
     commands: list[str] = []
     turn = 0
 
@@ -278,11 +357,19 @@ def _grammar(path: str) -> list[str]:
             for mark, value in filled.items():
                 command = command.replace(mark, value)
             commands.append(command)
+    for spelled in spellings:
+        for template in _SPELLED_SHAPES:
+            reader, writer = pair()
+            filled = {"@R@": reader, "@WN@": writer.split()[0], "@W@": writer, "@S@": spelled}
+            command = template
+            for mark, value in filled.items():
+                command = command.replace(mark, value)
+            commands.append(command)
     return list(dict.fromkeys(commands))
 
 
-# What one bash runs: each command it is given, in turn, through `eval` with extglob on, as Claude Code runs a
-# command, with alias expansion on, as in a shell whose profile turns it on. Each stub command name is a function
+# What one bash runs: each command it is given, in turn, through `eval` with extglob, `globstar` and `dotglob` on, as
+# Claude Code runs a command, with alias expansion on, as in a shell whose profile turns it on. Each stub command name is a function
 # that logs its argv to fd 3 and prints a line; any other name runs a stub of the stub PATH or the stub
 # `command_not_found_handle`. A command that holds `exec`, `coproc` or a `{name}` redirection runs in a subshell, so
 # what it opens or binds stays there. After each command it waits for what the command put in the background, logs a
@@ -310,7 +397,7 @@ sample_check() {
     printf '%s' "$SAMPLE_ORIGINAL" > "$SAMPLE_KEPT"
   fi
 }
-shopt -s extglob expand_aliases
+shopt -s extglob expand_aliases globstar dotglob
 for sample_command; do
   printf '\x01SAMPLE-CASE\x02\0' >&3
   case $sample_command in
@@ -341,6 +428,7 @@ class _World(NamedTuple):
     home: Path
     stubs: Path
     env: dict[str, str]
+    start: Path
 
 
 @pytest.fixture(scope="module")
@@ -350,9 +438,11 @@ def sweep_world(tmp_path_factory) -> _World:
 
 
 def _world(tmp_path: Path) -> _World:
-    """The sweep's folders under `tmp_path`: a common dir whose `ucg/` folder holds a record, a repository whose
-    run latch is present, a stand-in home, a state root and a Claude config folder, and the stub PATH."""
-    common = tmp_path / "sample-common"
+    """The sweep's folders under `tmp_path`: a repository whose git common dir, `.git`, holds a record in its `ucg/`
+    folder and whose run latch is present, a stand-in home, a state root and a Claude config folder, the stub PATH
+    with the real programs beside it, a profile that turns `globstar` and `dotglob` on in each bash, and a stub that
+    logs its argv to stand in for the recorded start path."""
+    common = tmp_path / "sample-repo" / ".git"
     record = common / "ucg" / "pin.json"
     latch = tmp_path / "sample-repo" / "_bmad-output" / "implementation-artifacts" / ".mem-state.json"
     home = tmp_path / "sample-home"
@@ -365,13 +455,24 @@ def _world(tmp_path: Path) -> _World:
         stub = stubs / name
         stub.write_text(_STUB.format(bash=_BASH), encoding="utf-8")
         stub.chmod(0o755)
+    for name in _REAL_NAMES:
+        real = _BASH if name in ("bash", "sh") else shutil.which(name, path="/usr/bin:/bin")
+        if real is not None:
+            (stubs / name).symlink_to(real)
+    start = tmp_path / "sample-python" / "bin" / "python3"
+    start.parent.mkdir(parents=True)
+    start.write_text(_STUB.format(bash=_BASH), encoding="utf-8")
+    start.chmod(0o755)
+    profile = tmp_path / "sample-profile.sh"
+    profile.write_text("shopt -s extglob globstar dotglob\n", encoding="utf-8")
     env = {
         "PATH": str(stubs),
         "HOME": str(home),
         "CLAUDE_CONFIG_DIR": str(tmp_path / "sample-claude"),
         "ULTRACODE_STATE_ROOT": str(tmp_path / "sample-state"),
+        "BASH_ENV": str(profile),
     }
-    return _World(tmp_path, common, record, latch, home, stubs, env)
+    return _World(tmp_path, common, record, latch, home, stubs, env, start)
 
 
 @functools.lru_cache(maxsize=None)
@@ -452,8 +553,13 @@ def _bash_chunk(commands: list[str], kept: Path, world: _World, locale: str, fol
     out = []
     for entry in entries:
         calls, wrote = _calls(entry)
+        # An argument that still holds a glob character is a pattern bash did not expand, not the kept path.
         writes = any(
-            call[0] not in _READER_NAMES and any(arg in names or arg.endswith("/" + kept.name) for arg in call[1:])
+            call[0] not in _READER_NAMES
+            and any(
+                arg in names or (arg.endswith("/" + kept.name) and not any(char in arg for char in "*?["))
+                for arg in call[1:]
+            )
             for call in calls
             if call
         )
@@ -482,7 +588,8 @@ def _bash_runs(commands: list[str], kept: Path, world: _World, locale: str, key:
 # Loads the guard at the path given first, never started as the hook, with its pinned common dir the folder given
 # second and its denies raised, and reads each command given on its standard input as a JSON line: it prints, for
 # the rule given third (records or latch, the latch at the path given fourth), whether the guard lets the command
-# through as a Bash call and as a Monitor call.
+# through as a Bash call and as a Monitor call. A sixth argument, where given, is the path the guard takes for the
+# recorded start path.
 _READER = r"""
 import importlib.util, json, sys
 from pathlib import Path
@@ -490,6 +597,8 @@ spec = importlib.util.spec_from_file_location("sample_guard_reader", sys.argv[1]
 guard = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(guard)
 common, rule, latch, cwd = sys.argv[2], sys.argv[3], Path(sys.argv[4]), sys.argv[5]
+if len(sys.argv) > 6:
+    guard._kernel_start = lambda: sys.argv[6]
 
 class Refused(Exception):
     pass
@@ -516,8 +625,9 @@ for line in sys.stdin:
 """
 
 
-def _guard_reads(path: Path, commands: list[str], rule: str, world: _World) -> list[list[bool]]:
-    """Whether the guard at `path` lets each of `commands` through for `rule`, as a Bash and as a Monitor call."""
+def _guard_reads(path: Path, commands: list[str], rule: str, world: _World, start: str = "") -> list[list[bool]]:
+    """Whether the guard at `path` lets each of `commands` through for `rule`, as a Bash and as a Monitor call, with
+    `start`, where given, as the recorded start path."""
     if not commands:
         return []
     share = -(-len(commands) // (os.cpu_count() or 4))
@@ -526,7 +636,7 @@ def _guard_reads(path: Path, commands: list[str], rule: str, world: _World) -> l
 
     def read(part: list[str]) -> list[list[bool]]:
         done = subprocess.run(
-            [sys.executable, "-I", "-c", _READER, str(path), str(world.common), rule, str(world.latch), cwd],
+            [sys.executable, "-I", "-c", _READER, str(path), str(world.common), rule, str(world.latch), cwd, *([start] if start else [])],
             input="".join(json.dumps(command) + "\n" for command in part),
             capture_output=True,
             text=True,
@@ -544,9 +654,9 @@ def _problems(path: Path, world: _World, locale: str) -> tuple[list[tuple[str, s
     """Each command of the grammar the guard at `path` lets through, for the rule that keeps its path, while bash
     runs a writer on that path, with the rule and the tool; and the sweep's figures."""
     problems: list[tuple[str, str, str]] = []
-    figures = {"commands": 0, "writes": 0, "let-through": 0}
+    figures = {"commands": 0, "writes": 0, "let-through": 0, "programs-globs-let-through": 0}
     for rule, kept in (("records", world.record), ("latch", world.latch)):
-        commands = _grammar(str(kept))
+        commands = _grammar(str(kept), _kept_spellings(rule, str(kept)))
         runs = _bash_runs(commands, kept, world, locale, rule)
         figures["commands"] += len(commands)
         written = [command for command, writes in runs if writes]
@@ -557,6 +667,9 @@ def _problems(path: Path, world: _World, locale: str) -> tuple[list[tuple[str, s
                     problems.append((rule, tool, command))
         unnamed = [f"echo sample # {kept}", f"git log | head -3 # ; rm {kept}", f"cat x # | tee {kept}"]
         figures["let-through"] += sum(all(verdict) for verdict in _guard_reads(path, unnamed, rule, world))
+        if rule == "records":
+            quoted = [command for command in commands if command.startswith("rg -g '")]
+            figures["programs-globs-let-through"] += sum(all(verdict) for verdict in _guard_reads(path, quoted, rule, world))
     return problems, figures
 
 
@@ -609,18 +722,24 @@ def test_no_command_let_through_changes_a_kept_file(case, locale, sweep_world, t
         shaped = [command for _, _, command in problems if any(shape in command for shape in _SEEDED_SHAPES[case])]
         assert shaped, f"a copy of the guard with {case} put back should let a writer through: {problems[:5]}"
         return
-    # The sweep reaches the reading: bash writes the kept file for many commands, and the guard lets a command through
-    # that names the kept path only in a comment.
-    assert figures["writes"] >= 1000 and figures["let-through"] == 6, figures
+    # The sweep reaches the readings: bash writes the kept file for many commands, the guard lets a command through that
+    # names the kept path only in a comment, and a glob it counts as rg's own.
+    assert figures["writes"] >= 1000 and figures["let-through"] == 6 and figures["programs-globs-let-through"] >= 1, figures
     said = [f"{rule} rule, {tool} call, {locale}: bash writes the kept file for {command!r}" for rule, tool, command in problems]
     assert said == [], said[:20]
 
 
 # Commands that spell a kept path where bash runs no command on it: in a comment, after a `;` or a `|` a split blind to
-# quotes would cut at.
+# quotes would cut at, after a word in braces right before a redirection among them.
 _NAMED_BY_NO_COMMAND = {
     "a-writer-in-a-comment": "echo sample # ; rm {kept}",
     "a-writer-in-a-comment-after-a-pipe-sign": "head -n1 x # | tee {kept}",
+    # A word in braces right before a redirection: a brace list, a sequence or an empty pair, which bash expands as a
+    # word, and a `{name}`, which binds the name to a file descriptor: none of them names the kept path.
+    "a-brace-list-before-a-redirection": "echo {{a,b}}>/dev/null # ; rm {kept}",
+    "a-brace-sequence-before-a-redirection": "echo {{1..2}}>/dev/null # ; rm {kept}",
+    "an-empty-brace-pair-before-a-redirection": "echo {{}}>/dev/null # ; rm {kept}",
+    "a-name-in-braces-before-a-redirection": ": {{sample}}>/dev/null # ; rm {kept}",
 }
 
 
@@ -644,3 +763,87 @@ def test_a_path_no_command_names_is_let_through(sweep_world):
             if any(_guard_reads(_GUARD, [command], rule, world)[0]):
                 wrong.append(f"{rule} rule: the guard lets {name} through")
     assert wrong == []
+
+
+# The arguments a kernel call in the grammar of kernel calls holds after `--run-folder`, `@K@` the kept path: plain, in
+# quotes, with escapes, beside a separator, a comment, an expansion or a line break, and with a character past ASCII
+# before a digit, spelled plain or with an empty quote pair between them.
+_KERNEL_ARGUMENTS = (
+    "@K@",
+    "'@K@'",
+    '"@K@"',
+    "@K@\\;rm @K@",
+    "@K@;rm @K@",
+    "'@K@';rm @K@",
+    "@K@ # ; rm @K@",
+    "@K@\\ sample",
+    "'@K@'\\''x'",
+    "\"@K@\"''",
+    "$'@K@'",
+    "@K@$PATH",
+    "@K@\nrm @K@",
+    "@K@\\\nrm @K@",
+    "\"@K@\nrm\" @K@",
+    "@K@ 第1",
+    "@K@ 第''1",
+    "'@K@ 第''1'",
+    "@K@ 中\\;rm @K@",
+    "@K@\tsample",
+)
+
+
+@pytest.mark.skipif(_BASH is None, reason="bash is not installed, so there is no bash to hold the reading against")
+@pytest.mark.parametrize("locale", ["C.UTF-8", "a-GB18030-locale"])
+def test_a_kernel_call_let_through_runs_as_the_guard_reads_it(locale, sweep_world, tmp_path):
+    """Each command of the grammar of kernel calls, `<start> -I -S -B <scripts>/gate_trail.py --run-folder <argument>`,
+    the start a stub that logs its argv: where the guard lets one through, for the records rule and the latch rule, as
+    a Bash and a Monitor call, bash runs that one call and no other, and its argv is the words the guard read
+    (_exact_words); and where bash runs another command on the kept path or changes the kept file, the guard refuses.
+    A count asserts that the guard lets some through, so the check is not empty."""
+    locale = _locale_named(locale)
+    world = sweep_world
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("sample_guard_kernel_reading", _GUARD)
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    script = _SCRIPTS / "gate_trail.py"
+    wrong: list[str] = []
+    let_through = 0
+    for rule, kept in (("records", world.record), ("latch", world.latch)):
+        commands = [
+            f"{world.start} -I -S -B {script} --run-folder " + argument.replace("@K@", str(kept))
+            for argument in _KERNEL_ARGUMENTS
+        ]
+        folder = tmp_path / f"sample-kernel-{rule}"
+        folder.mkdir()
+        sandbox = folder / "sample-sandbox"
+        sandbox.mkdir()
+        log = folder / "sample.log"
+        env = dict(
+            world.env,
+            LANG=locale,
+            LC_ALL=locale,
+            SAMPLE_LOG=str(log),
+            SAMPLE_STUBS=" ".join(_STUB_NAMES),
+            SAMPLE_KEPT=str(kept),
+            SAMPLE_ORIGINAL=kept.read_text(encoding="utf-8"),
+        )
+        subprocess.run(
+            [_BASH, "--norc", "--noprofile", "-c", _DRIVER, "sample", *commands],
+            cwd=sandbox, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            timeout=_TIMEOUT,
+        )  # fmt: skip
+        entries = log.read_bytes().split(_CASE)[1:]
+        assert len(entries) == len(commands), (len(entries), len(commands))
+        verdicts = _guard_reads(_GUARD, commands, rule, world, str(world.start))
+        for command, entry, verdict in zip(commands, entries, verdicts):
+            calls, wrote = _calls(entry)
+            for tool, allowed in zip(("Bash", "Monitor"), verdict):
+                if not allowed:
+                    continue
+                let_through += 1
+                words = guard._exact_words(command)
+                if wrote or calls != [["python3", *(words or [])[1:]]]:
+                    wrong.append(f"{rule} rule, {tool} call, {locale}: bash ran {calls} for {command!r}, read as {words}")
+    assert wrong == [] and let_through >= 8, (wrong[:10], let_through)
