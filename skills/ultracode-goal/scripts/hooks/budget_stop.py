@@ -64,10 +64,11 @@ turn it should have counted would be lost. The hook reads its input as
 UTF-8, which Claude Code always writes, whatever the locale's codec. A Stop
 event that is not UTF-8, is not a JSON object, or is nested past what Python
 reads, reads as no event. The turn is then counted only where the run
-injects its values, as 8.0.0's hook form does: ULTRACODE_IMPL_ARTIFACTS and
-ULTRACODE_STORY_ID still name the state dir and the story. Armed in the
-kernel start form, whose command injects none, the hook finds no state dir
-in an event it could not read, and counts no turn. Each such read-past is said
+injects ULTRACODE_IMPL_ARTIFACTS, as 8.0.0's hook form does: it still names
+the state dir, and the story is read from ULTRACODE_STORY_ID or from the
+.current-story marker there. Armed in the kernel start form, whose command
+injects nothing, the hook finds no state dir in an event it could not read,
+and counts no turn. Each such read-past is said
 on stderr, which Claude Code shows in its debug output, and any other error
 ends the hook with exit 0 and its name on stderr.
 

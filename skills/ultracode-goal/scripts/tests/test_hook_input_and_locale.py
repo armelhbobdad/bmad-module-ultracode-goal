@@ -17,9 +17,10 @@ records in UTF-8 does not read as written.
 - `test_the_guard_refuses_input_it_cannot_read`: input that is not UTF-8, empty input and input that is not JSON
   are each refused in one line naming the cause: Claude Code always sends a JSON object, so nothing relies on the
   empty input the guard let through before.
-- `test_the_stop_hook_counts_a_turn_on_input_that_is_not_utf8`: with the run's values injected, as 8.0.0's hook form
-  injects them, the Stop hook counts the turn on input that is not UTF-8 and says on stderr why it read no event;
-  with none injected, as the kernel start form arms it, it counts no turn and says the same.
+- `test_the_stop_hook_counts_a_turn_on_input_that_is_not_utf8`: with the state dir injected, as 8.0.0's hook form
+  injects it, the story read from the `.current-story` marker there, the Stop hook counts the turn on input that is not
+  UTF-8 and says on stderr why it read no event; with none injected, as the kernel start form arms it, it counts no
+  turn and says the same.
 - `test_the_hooks_under_an_ascii_filesystem_encoding`: under the C locale with UTF-8 mode and locale coercion off, the
   guard refuses a call naming the ASCII filesystem encoding, and the Stop hook counts no turn and says why.
 - `test_the_hooks_under_a_double_byte_locale`: under each double-byte locale `locale -a` lists, on Python 3.11, 3.14
@@ -172,7 +173,8 @@ def _story_folder(project: Path, story: str = "1-1") -> Path:
 
 def test_the_stop_hook_counts_a_turn_on_input_that_is_not_utf8(tmp_path):
     impl = _story_folder(tmp_path / "sample-project")
-    env = dict(_environment(tmp_path, "C.UTF-8"), ULTRACODE_IMPL_ARTIFACTS=str(impl), ULTRACODE_STORY_ID="1-1")
+    # 8.0.0's hook form injects the state dir alone: the story is read from the `.current-story` marker there.
+    env = dict(_environment(tmp_path, "C.UTF-8"), ULTRACODE_IMPL_ARTIFACTS=str(impl))
     done = subprocess.run(
         [sys.executable, "-I", "-S", "-B", str(_STOP)],
         input=b'{"hook_event_name": "Stop", "cwd": "\xff"}',
