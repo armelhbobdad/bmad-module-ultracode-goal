@@ -2898,6 +2898,10 @@ _HOOK_REJECTION_SENTENCES = {
         # stopping, and nothing of the evidence commit.
         ("`uv` exits 2 when it cannot find the script, which on a `Stop` hook Clau", "4341789b0ad0"),
         ("When that project fails to build, or its requirements cannot be satisfie", "ddb8784447bb"),
+        # Reviewed: under a locale whose codec cannot open the script's path, Python's own exit 2 refuses every
+        # call through the guard and sends each stop back through the Stop hook, up to Claude Code's cap; a hook
+        # that cannot start, cleared by the locale, and nothing of the evidence commit.
+        ("The guard's exit 2 still refuses every call, and the Stop hook's exit 2 ", "8e2ab5440932"),
         ("Most read like `PreToolUse:Bash hook error: [<command>]: failed; blockin", "03a6eaa3f853"),
         ("It names each primitive the version lacks. 2.1.295 is the floor, the rel", "d3fb84ee20ae"),
         # Reviewed (#186 review, 4.1.0, final pass): the resume after a Claude

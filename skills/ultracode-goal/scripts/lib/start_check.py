@@ -25,10 +25,13 @@ for an authority script and 0 for a reporter::
   after the version check in place of the self-check: on a filesystem
   encoding other than UTF-8 (``encoding_problem``), the script prints on
   stderr one line naming the codec and its own fix, the operator typing it
-  again under a UTF-8 locale (``LC_ALL=C.UTF-8 uv run --no-config
-  <skill-root>/scripts/rearm.py``), and exits with ``status``, before it reads
-  or writes anything. The line holds the skill root in the bytes the script
-  was started with, so the command it names starts the same script.
+  again under a UTF-8 locale, and exits with ``status``, before it reads or
+  writes anything. The fix names the script by its path from the folder it
+  was typed in where that path is ASCII (``LC_ALL=C.UTF-8 uv run --no-config
+  .claude/skills/ultracode-goal/scripts/rearm.py``), which a terminal of any
+  codec shows as written; otherwise it says to type the same command with
+  ``LC_ALL=C.UTF-8`` in front, the absolute path only as a fallback, in the
+  bytes the script was started with.
 - ``self_check(status, script)``: first, on a filesystem encoding other
   than UTF-8 (``encoding_problem``), the script prints on stderr one line
   naming the codec and the fix, and exits with ``status``, on any repository
@@ -175,15 +178,32 @@ def version(status: int, script: str) -> None:
 def encoding(status: int, script: str) -> None:
     """rearm.py's start-time encoding check, in place of the self-check it does not run: where the filesystem encoding
     is not UTF-8 (encoding_problem), print on stderr one line naming the codec and the fix, the script typed again under
-    a UTF-8 locale in a terminal outside the session, and exit with ``status``; else return. The line is written in the
-    bytes the paths were given in (os.fsencode), so the command it names starts the same script whatever the codec."""
+    a UTF-8 locale in a terminal outside the session, and exit with ``status``; else return. The fix names the script by
+    its path from the folder it was typed in where that path is ASCII, which any terminal shows and takes back as
+    written; otherwise it says to type the same command with ``LC_ALL=C.UTF-8`` in front, and gives the command on the
+    absolute path as a fallback. The line is written in the bytes the paths were given in (os.fsencode), so that command
+    starts the same script whatever the codec."""
     import os
 
     if encoding_problem() is None:
         return
-    scripts = os.path.dirname(os.path.abspath(script))
-    command = f"LC_ALL=C.UTF-8 uv run --no-config {quoted(os.path.dirname(scripts))}/scripts/{_name(script)}"
-    problem = encoding_problem(f"type it again under a UTF-8 locale, in a terminal outside the session: `{command}`")
+    path = os.path.abspath(script)
+    try:
+        relative = os.path.relpath(path)
+    except (OSError, ValueError):
+        relative = ""
+    if relative and relative.isascii():
+        problem = encoding_problem(
+            "type it again under a UTF-8 locale, from this folder, in a terminal outside the session: "
+            f"`LC_ALL=C.UTF-8 uv run --no-config {quoted(relative)}`"
+        )
+    else:
+        root = os.path.dirname(os.path.dirname(path))
+        command = f"LC_ALL=C.UTF-8 uv run --no-config {quoted(root)}/scripts/{_name(script)}"
+        problem = encoding_problem(
+            "type the command you typed again, with `LC_ALL=C.UTF-8` in front, in a terminal outside the session, in the "
+            f"same folder (the script's path in full: `{command}`)"
+        )
     line = f"UltraCode-Goal: {_name(script)} refuses to start: {problem}.\n"
     stream = getattr(sys.stderr, "buffer", None)
     if stream is None:

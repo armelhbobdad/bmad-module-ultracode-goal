@@ -33,15 +33,23 @@ records in UTF-8 does not read as written.
   3.11 and 3.14, and is not refused on 3.15; preflight, started with its arguments there, writes nothing first.
 - `test_rearm_under_a_double_byte_locale`: on a repository whose folder and skill copy lie under a folder named with
   CJK text and a digit after it, its hooks needing a re-arm, `rearm.py` typed in a GB18030 or a Big5 terminal on
-  Python 3.11 and 3.14 refuses in one line naming the codec and its fix, the same command typed under a UTF-8 locale,
-  with exit 1, no traceback and nothing written; the command it names, typed as printed in that terminal, re-arms
-  the hooks. On 3.15 it re-arms them under that locale, on the recorded start path: its probe of the guard runs
-  under a UTF-8 locale, so a guard below 3.15 refusing the terminal's codec does not read as faulty.
+  Python 3.11 and 3.14 refuses in one line naming the codec and its fix, with exit 1, no traceback and nothing
+  written. Typed from the project root, the fix names the script by its path from there, ASCII, which that terminal
+  shows as written, under a UTF-8 locale; the command, typed as printed in that terminal, re-arms the hooks. A copy of
+  `rearm.py` whose path from there holds CJK text says instead to type the same command with `LC_ALL=C.UTF-8` in
+  front, the command on its absolute path as a fallback, which, typed as printed, starts that copy past its locale
+  check. On 3.15 it re-arms them under that locale, on the recorded start path: its probe of the guard runs under a
+  UTF-8 locale, so a guard below 3.15 refusing the terminal's codec does not read as faulty.
 - `test_a_git_dir_ending_in_a_digit_after_a_wide_character_under_bash_and_gb18030`: on a repository whose git dir is a
   separate folder named `第3`, the launch arms both hook commands with that path spelled as a kernel call spells it,
   the quote pair before the digit; under a GB18030 locale bash parses each and starts the hook, which lets a harmless
   call through on Python 3.15 and refuses naming the filesystem encoding below it. Seeded: the same command without its
   quote pairs, as the launch armed it before, does not parse there.
+- `test_python_cannot_open_a_hook_under_a_double_byte_locale`: under a GBK, Big5, Big5-HKSCS or EUC-JP locale, below
+  Python 3.15, a hook under a folder named with text past ASCII that Python cannot open ends with Python's own
+  `can't open file` error and exit 2, no refusal of UCG's printed; on 3.15 it starts.
+- `test_the_docs_name_python_that_cannot_open_the_script`: SECURITY.md, the locale fragment and the troubleshooting
+  page each name that error, `[Errno 84]` and `[Errno 0]`.
 
 Every path the tests use is under the test's temporary folder, with a stand-in home, `CLAUDE_CONFIG_DIR` and
 `ULTRACODE_STATE_ROOT` there.
@@ -342,7 +350,7 @@ def test_the_kernel_scripts_under_a_double_byte_locale(version, tmp_path):
     assert "preflight_check.py" in scripts and "rearm.py" in scripts and len(scripts) >= 11, scripts
     wrong = []
     for name, status in scripts.items():
-        fix = _rearm_fix(_SCRIPTS.parent) if name == "rearm.py" else _CLAUDE_FIX
+        fix = _rearm_fix(_SCRIPTS.parent, folder) if name == "rearm.py" else _CLAUDE_FIX
         done = subprocess.run(
             [python, "-I", "-S", "-B", str(_SCRIPTS / name), "--help"], cwd=folder, env=env, capture_output=True, timeout=_TIMEOUT
         )
@@ -363,9 +371,17 @@ def test_the_kernel_scripts_under_a_double_byte_locale(version, tmp_path):
     assert wrong == []
 
 
-def _rearm_fix(skill_root: Path) -> str:
-    """The fix rearm.py's encoding refusal names: the same command, typed under a UTF-8 locale."""
-    return f"`LC_ALL=C.UTF-8 uv run --no-config {_spelled(str(skill_root))}/scripts/rearm.py`"
+def _rearm_fix(skill_root: Path, typed_in: Path) -> str:
+    """The fix rearm.py's encoding refusal names, typed in the folder `typed_in`: the script by its path from there,
+    under a UTF-8 locale, where that path is ASCII; else the command typed with `LC_ALL=C.UTF-8` in front, the command on
+    the absolute path as a fallback."""
+    relative = os.path.relpath(skill_root / "scripts" / "rearm.py", typed_in)
+    if relative.isascii():
+        return f"from this folder, in a terminal outside the session: `LC_ALL=C.UTF-8 uv run --no-config {_spelled(relative)}`."
+    return (
+        "type the command you typed again, with `LC_ALL=C.UTF-8` in front, in a terminal outside the session, in the same "
+        f"folder (the script's path in full: `LC_ALL=C.UTF-8 uv run --no-config {_spelled(str(skill_root))}/scripts/rearm.py`)."
+    )
 
 
 def _in_a_terminal(argv: list, cwd: Path, env: dict) -> subprocess.CompletedProcess:
@@ -436,22 +452,82 @@ def test_rearm_under_a_double_byte_locale(charmap, version, launch_repository_un
         return
     # The line holds the skill root in the bytes it was started with, UTF-8 here, so the fix decodes as written.
     said = done.stderr.decode("utf-8", "replace")
-    fix = _rearm_fix(skill_root)
     assert done.returncode == 1 and done.stdout == b"", said
     assert said.startswith("UltraCode-Goal: rearm.py refuses to start: ") and said.count("\n") == 1, said
-    assert _refused_for_the_codec(said, version, charmap, fix) and "Traceback" not in said, said
+    assert _refused_for_the_codec(said, version, charmap, _rearm_fix(skill_root, fixture.repo)) and "Traceback" not in said, said
     assert _files(*roots) == before
 
-    # The command it names, typed as printed in the same terminal, `uv run --no-config` taken as this Python.
+    # The command it names, typed as printed in the same terminal, `uv run --no-config` taken as this Python: its path
+    # is ASCII, which that terminal shows and takes back as written.
     uv = tmp_path / "sample-uv" / "uv"
     uv.parent.mkdir()
     uv.write_text(f'#!/bin/sh\n[ "$1" = run ] && [ "$2" = --no-config ] || exit 99\nshift 2\nexec {python} "$@"\n', encoding="utf-8")
     uv.chmod(0o755)
     typed = dict(terminal, PATH=f"{uv.parent}:{terminal['PATH']}")
     command = done.stderr[done.stderr.index(b"`LC_ALL=") + 1 : done.stderr.rindex(b"`")]
+    assert command.isascii(), command
     again = _in_a_terminal([shutil.which("bash") or "/bin/bash", "-c", command], fixture.repo, typed)
     assert again.returncode == 0, again.stderr.decode("utf-8", "replace")
     assert _guard_commands(fixture.repo) == [armed]
+
+    # A copy of the skill whose path from the project root holds CJK text: the fix says to type the command again with
+    # the locale in front, and gives the absolute path as a fallback, which, typed as printed, starts that copy past
+    # its locale check (it then sends the operator to the copy the hooks name).
+    # Its folder holds only characters the fixture's own folder holds, which Python opens a script under in both locales.
+    elsewhere = tmp_path / "第3 样本项目" / "ultracode-goal"
+    shutil.copytree(_SCRIPTS, elsewhere / "scripts", ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    before = _files(*roots)
+    done = _in_a_terminal([python, str(elsewhere / "scripts" / "rearm.py")], fixture.repo, terminal)
+    said = done.stderr.decode("utf-8", "replace")
+    assert done.returncode == 1 and done.stdout == b"" and said.count("\n") == 1, said
+    assert _refused_for_the_codec(said, version, charmap, _rearm_fix(elsewhere, fixture.repo)) and "Traceback" not in said, said
+    assert _files(*roots) == before
+    command = done.stderr[done.stderr.rindex(b"`LC_ALL=") + 1 : done.stderr.rindex(b"`")]
+    again = _in_a_terminal([shutil.which("bash") or "/bin/bash", "-c", command], fixture.repo, typed)
+    followed = again.stderr.decode("utf-8", "replace")
+    assert again.returncode == 1 and "filesystem encoding" not in followed, followed
+    assert f"not this one at {elsewhere}" in " ".join(followed.split()), followed
+
+
+# A folder name holding text past ASCII that Python below 3.15 cannot open a script under, in each locale: glibc reads
+# its bytes into characters Python's own codec for that locale cannot write back.
+_UNOPENABLE = {"GBK": "第一 x", "BIG5": "第一 x", "BIG5-HKSCS": "第一 x", "EUC-JP": "样本项目 第3"}
+# What the docs say Python prints then, before any line of UCG runs.
+_CANNOT_OPEN = ("can't open file", "[Errno 84]", "[Errno 0]")
+
+
+@pytest.mark.parametrize("version", _PYTHONS)
+@pytest.mark.parametrize("charmap", list(_UNOPENABLE))
+def test_python_cannot_open_a_hook_under_a_double_byte_locale(charmap, version, tmp_path):
+    """Under these locales, below Python 3.15, Python cannot open a hook whose path holds such text: no line of UCG
+    runs, so no refusal naming the codec is printed, and each hook ends with Python's own `can't open file` error and
+    exit 2, as SECURITY.md, the locale fragment and the troubleshooting page say, with the same fix. On 3.15 the hooks
+    start."""
+    python, locale = _wanted(version, charmap)
+    hooks = tmp_path / _UNOPENABLE[charmap] / "scripts" / "hooks"
+    hooks.mkdir(parents=True)
+    for hook in (_GUARD, _STOP):
+        shutil.copyfile(hook, hooks / hook.name)
+    env = _environment(tmp_path, locale)
+    stop = _written({"hook_event_name": "Stop", "cwd": str(tmp_path)})
+    for hook in (hooks / _GUARD.name, hooks / _STOP.name):
+        done = subprocess.run([python, "-I", "-S", "-B", str(hook)], input=stop, cwd=tmp_path, env=env, capture_output=True, timeout=_TIMEOUT)
+        said = done.stderr.decode("utf-8", "replace")
+        if version == "3.15":
+            assert "can't open file" not in said and done.returncode in (0, 2), said
+            continue
+        assert done.returncode == 2 and "can't open file" in said and "filesystem encoding" not in said, said
+        assert "[Errno 84]" in said or "[Errno 0]" in said, said
+
+
+def test_the_docs_name_python_that_cannot_open_the_script():
+    """SECURITY.md, the locale fragment and the troubleshooting page each name the error Python prints where it cannot
+    open a script under such a locale, and the UTF-8 locale as its fix, so an operator who meets it finds the way out."""
+    root = _SCRIPTS.parents[2]
+    for name in ("SECURITY.md", "changes/kernel-needs-utf8-locale.yaml", "docs/troubleshooting.md"):
+        text = " ".join((root / name).read_text(encoding="utf-8").split())
+        missing = [words for words in _CANNOT_OPEN if words not in text]
+        assert not missing, f"{name} does not name {missing}"
 
 
 def _git_helper():

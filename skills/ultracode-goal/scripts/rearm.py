@@ -190,9 +190,11 @@ anything, it refuses to start where its filesystem encoding is not UTF-8
 locale's codec is another (GB18030, Big5 and the like) cannot read the paths
 UCG records in UTF-8 as they are, so it would misread the records. The line,
 `UltraCode-Goal: rearm.py refuses to start: <cause>; <fix>.`, names the codec
-and the fix, this command typed again under a UTF-8 locale
-(`LC_ALL=C.UTF-8 uv run --no-config <skill-root>/scripts/rearm.py`), with
-exit 1.
+and the fix, this command typed again under a UTF-8 locale, with exit 1: by
+its path from the folder it was typed in where that path is ASCII
+(`LC_ALL=C.UTF-8 uv run --no-config .claude/skills/ultracode-goal/scripts/rearm.py`),
+else the command typed with `LC_ALL=C.UTF-8` in front, the absolute path
+only as a fallback.
 
 Stdlib only.
 """
