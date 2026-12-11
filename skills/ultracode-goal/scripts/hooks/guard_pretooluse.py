@@ -6129,11 +6129,19 @@ def _mem_gate(event: dict, impl: Path | None) -> None:
 # any case; a glob step does when it matches that name in a folder that could
 # be the script's own (no folder, `.`, `..`, an expansion, or a name matching
 # that folder's); and, in a runner's segment, the module a `-m` names does, by
-# its last dotted part. The command is read as written, without the heredoc
-# bodies only `cat` or `tee` read (_without_heredoc_data), as _lexable gives
-# it, with each extglob group read as a `*`, and with each `$'...'` decoded;
-# each reading is cut into segments quote-aware and quote-blind. Each way of
-# reading can only add a script run, never take one away.
+# its last dotted part. A glob character bash does not expand (in quotes, after
+# a backslash, or in a heredoc body no shell runs) is text, so a regular
+# expression in quotes (`grep "^[A-Z_]* ="`) or a product in a one-liner
+# (`python3 -c 'print(2 * 3)'`) names no script (_glob_chars_as_text). The
+# command is read as written, without the heredoc bodies only `cat` or `tee`
+# read (_without_heredoc_data), as _lexable gives it, with each extglob group
+# read as a `*`, and with each `$'...'` decoded; each reading is cut into
+# segments quote-aware, and only where no reading's quoting parses, quote-blind.
+# A segment's command word counts in those segments, and in the text a shell
+# runs in the command (_shell_payloads: a substitution's body, and each word of
+# a command that may hand text to a shell), read the same way a few levels down,
+# where quote-blind pieces count too, but for a piece that starts inside quotes.
+# Each way of reading can only add a script run, never take one away.
 _KERNEL_FORM_RULE = "G-kernel-form-02"
 _HOOK_SCRIPT_RULE = "G-kernel-form-03"
 _KERNEL_START_FLAGS = ("-I", "-S", "-B")
@@ -6225,30 +6233,144 @@ def _runner(words: list[str]) -> bool:
     return name == "find" and any(word in _FIND_RUNS for word in words)
 
 
-def _kernel_segments(command: str) -> list[list[str]]:
-    """Each segment of each reading of the command, as words: quote-aware and quote-blind."""
-    text = _without_heredoc_data(command)
-    segments: list[list[str]] = []
-    for reading in (text, _lexable(text), _EXTGLOB.sub("*", text), _decode_ansi_c(text)):
-        segments += _quoted_segments(reading)
-        for piece in _BLIND_BREAK.split(reading):
-            try:
-                segments.append(_tokenize(piece))
-            except ValueError:
-                segments.append(piece.split())
-    return segments
+# A glob character bash does not expand, as the kernel-form reading writes it: text, matching only itself.
+_TEXT_GLOB = {"*": "\ue030", "?": "\ue031", "[": "\ue032"}
+
+
+def _glob_chars_as_text(text: str) -> str:
+    """`text` with each `*`, `?` and `[` bash does not expand put as a character no glob holds (_TEXT_GLOB): one in
+    single, double or ANSI-C quotes, one right after a backslash outside them, and one in a heredoc's body where the
+    command hands no text to a shell (_hands_text_to_a_shell), whose body is then data or another program's code."""
+    bodies = not _hands_text_to_a_shell(text)
+    out: list[str] = []
+    pending: list[tuple[str, bool]] = []  # each heredoc's delimiter and `<<-`, whose body starts at the next line break
+    quote = ""
+    index, size = 0, len(text)
+    while index < size:
+        char = text[index]
+        if quote:
+            if char == "\\" and quote != "'":
+                following = text[index + 1 : index + 2]
+                out.append("\\" + _TEXT_GLOB.get(following, following))
+                index += 2
+                continue
+            if char == quote[-1]:
+                quote = ""
+            out.append(_TEXT_GLOB.get(char, char))
+            index += 1
+            continue
+        if char == "\\":
+            following = text[index + 1 : index + 2]
+            out.append("\\" + _TEXT_GLOB.get(following, following))
+            index += 2
+            continue
+        if char in "'\"":
+            quote = "$'" if char == "'" and text[index - 1 : index] == "$" else char
+            out.append(char)
+            index += 1
+            continue
+        if text.startswith("<<", index) and not text.startswith("<<<", index):
+            match = _HEREDOC_START.match(text, index)
+            if match:
+                pending.append((match.group(2), text.startswith("<<-", index)))
+                out.append(text[index : match.end()])
+                index = match.end()
+                continue
+        out.append(char)
+        index += 1
+        if char == "\n" and pending:
+            for delimiter, dash in pending:
+                while index < size:
+                    end = text.find("\n", index)
+                    end = size if end == -1 else end + 1
+                    line = text[index:end]
+                    out.append("".join(_TEXT_GLOB.get(c, c) for c in line) if bodies else line)
+                    index = end
+                    if (line.rstrip("\n").lstrip("\t") if dash else line.rstrip("\n")) == delimiter:
+                        break
+            pending.clear()
+    return "".join(out)
+
+
+def _blind_pieces(text: str) -> list[tuple[bool, list[str]]]:
+    """`text` cut quote-blind at each `;`, `&`, `|`, paren, backquote and line break, each piece as words, with whether
+    it starts inside quotes, where its first word is no command word."""
+    pieces: list[tuple[bool, list[str]]] = []
+    quote = ""
+    start = 0
+    inside = False
+    for index, char in enumerate(text):
+        if char in ";&|()`\n\r":
+            pieces.append((inside, text[start:index]))
+            start, inside = index + 1, bool(quote)
+            continue
+        if char in "'\"" and (not quote or quote == char) and (index == 0 or text[index - 1] != "\\" or quote == "'"):
+            quote = "" if quote else char
+    pieces.append((inside, text[start:]))
+    out: list[tuple[bool, list[str]]] = []
+    for inside, piece in pieces:
+        try:
+            out.append((inside, _tokenize(piece)))
+        except ValueError:
+            out.append((inside, piece.split()))
+    return out
+
+
+def _shell_payloads(text: str) -> list[str]:
+    """The text a shell runs in `text`, as bash hands it over: each command or process substitution's body, and,
+    where the command may hand text to a shell (_hands_text_to_a_shell), each word of each of its segments, read as
+    code in case it is one."""
+    payloads = list(_substitution_bodies(text))
+    if _hands_text_to_a_shell(text):
+        payloads += [word for segment in _quoted_segments(text) for word in segment]
+    return payloads
+
+
+def _kernel_segments(command: str, depth: int = 3) -> tuple[list[list[str]], list[list[str]]]:
+    """The segments of a command whose first word is a command word, and every segment, each as words, read as the
+    section comment above says: the command's readings cut quote-aware, or quote-blind where no reading's quoting
+    parses; then the text a shell runs in it (_shell_payloads), taken from the command before its glob characters are
+    read as text, `depth` levels down, cut quote-aware and quote-blind, a quote-blind piece that starts inside quotes
+    counting for its words alone."""
+    raw = _without_heredoc_data(command)
+    text = _glob_chars_as_text(raw)
+    readings = tuple(dict.fromkeys((text, _lexable(text), _EXTGLOB.sub("*", text), _decode_ansi_c(text))))
+    heads = [segment for reading in readings for segment in _quoted_segments(reading)]
+    every = list(heads)
+    if not heads:
+        for reading in readings:
+            for inside, words in _blind_pieces(reading):
+                every.append(words)
+                if not inside:
+                    heads.append(words)
+    if depth:
+        raws = dict.fromkeys((raw, _lexable(raw), _EXTGLOB.sub("*", raw), _decode_ansi_c(raw)))
+        for payload in dict.fromkeys(payload for reading in raws for payload in _shell_payloads(reading)):
+            inner_heads, inner_every = _kernel_segments(payload, depth - 1)
+            heads += inner_heads
+            every += inner_every
+            for inside, words in _blind_pieces(_glob_chars_as_text(payload)):
+                every.append(words)
+                if not inside:
+                    heads.append(words)
+    return heads, every
 
 
 def _scripts_run(command: str, names: tuple[dict[str, str], dict[str, str]], folder: str) -> list[str]:
     """The scripts of `names` (by file name, by module name) the command runs, read toward the deny (see the
     section comment above), sorted; none when it runs none."""
     files, modules = names
-    found: list[str] = []
+    heads, every = _kernel_segments(command)
     runs = False
-    for words in _kernel_segments(command):
+    for words in heads:
+        rest = _strip_leading_noise(words)
+        runs = runs or (bool(rest) and (bool(_named(rest[0], files, folder)) or _runner(rest)))
+    if not runs:
+        return []
+    found: list[str] = []
+    for words in every:
         rest = _strip_leading_noise(words)
         runner = bool(rest) and (bool(_named(rest[0], files, folder)) or _runner(rest))
-        runs = runs or runner
         for index, word in enumerate(words):
             found += _named(word, files, folder)
             module = _MODULE_OPTION.fullmatch(word) if runner else None
@@ -6257,7 +6379,7 @@ def _scripts_run(command: str, names: tuple[dict[str, str], dict[str, str]], fol
                 stem = target.rpartition(".")[2].casefold()
                 if stem in modules:
                     found.append(modules[stem])
-    return sorted(set(found)) if runs else []
+    return sorted(set(found))
 
 
 def _kernel_paths() -> frozenset[str]:

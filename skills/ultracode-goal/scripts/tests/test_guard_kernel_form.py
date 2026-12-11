@@ -764,6 +764,27 @@ _READINGS = {
     ),
     "an-unbalanced-quote": ("python3 gate_eval.py '", "gate_eval.py"),
     "an-install-time-script": ("uv run merge_config.py", ""),
+    # A regular expression in quotes, a pathspec, or a product in a one-liner: no glob of bash's, and no command word
+    # a split blind to quotes makes of a piece inside quotes.
+    "a-grep-of-definitions": ('grep -n "def \\|class \\|^[A-Z_]* =" *.py', ""),
+    "a-grep-of-comments": ('grep -rn "TODO\\|// \\|\\* " src | head', ""),
+    "a-grep-of-an-outline": ('grep -n "^## \\|^### \\|^[0-9]*\\. \\*\\*" docs/guide.md | head -60', ""),
+    "a-grep-of-an-alternation-holding-a-path": ('grep -nE "import|/tmp" *.py', ""),
+    "a-pathspec-with-a-glob-magic": ("git ls-files ':(glob)**/*.py'", ""),
+    "a-product-in-a-python-one-liner": ("python3 -c 'print(2 * 3)'", ""),
+    "a-power-in-a-python-one-liner": ("python3 -c 'print(3 ** 2)'", ""),
+    "a-product-in-a-node-one-liner": ("node -e 'console.log(6 * 7)'", ""),
+    "a-product-in-an-awk-program": ("awk '{ s += $2 * $3 } END { print s }' data.tsv", ""),
+    "a-product-in-a-python-body": ("python3 - <<'EOF'\nimport math\nprint(math.pi * 2)\nEOF", ""),
+    "a-glob-in-a-python-body": ("python3 - <<'EOF'\nimport glob\nprint(glob.glob('**/*.py', recursive=True))\nEOF", ""),
+    "a-glob-in-quotes-handed-to-an-interpreter": ("python3 'gate_e*.py'", ""),
+    # The text a shell runs is read again as that shell reads it: a glob in it is bash's.
+    "a-glob-in-a-payload-of-bash-c": ("bash -c 'python3 gate_e*.py'", "gate_eval.py"),
+    "a-glob-in-a-payload-of-eval": ("eval 'python3 gate_e*.py'", "gate_eval.py"),
+    "a-glob-in-a-double-quoted-substitution": ('echo "$(python3 gate_e*.py)"', "gate_eval.py"),
+    "a-glob-in-a-body-a-shell-runs": ("bash <<'EOF'\npython3 gate_e*.py\nEOF", "gate_eval.py"),
+    "a-name-in-a-pipe-into-a-shell": ("echo 'python3 gate_eval.py' | sh", "gate_eval.py"),
+    "a-name-in-the-code-of-a-one-liner": ("python3 -c \"exec(open('gate_eval.py').read())\"", "gate_eval.py"),
 }
 
 
