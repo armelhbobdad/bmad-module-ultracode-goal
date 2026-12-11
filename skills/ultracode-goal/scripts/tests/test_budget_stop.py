@@ -229,7 +229,7 @@ def _turns(impl: Path, story: str) -> int:
         pytest.param("null", "not an object", id="null"),
         pytest.param("[" * 100_000, "RecursionError", id="nested-past-what-python-reads"),
         pytest.param("{not json", "not JSON", id="not-json"),
-        pytest.param(b"\xff\xfe{}", "not JSON", id="not-utf8"),
+        pytest.param(b"\xff\xfe{}", "not UTF-8", id="not-utf8"),
     ],
 )
 def test_an_event_it_cannot_read_still_counts_the_turn(tmp_path: Path, stdin: str | bytes, shown: str) -> None:
@@ -961,3 +961,238 @@ def test_hook_docstring_says_why_a_waiting_stop_counts() -> None:
     lower = " ".join(doc.lower().split())
     assert "only acknowledged a background task's notification" in lower
     assert "cannot tell waiting from work" in lower
+
+
+# --- Stop event read as UTF-8 whatever the locale -------------------------------
+# Claude Code writes a hook's input as UTF-8, every character past ASCII left
+# raw. Below Python 3.15 the hook read stdin as text in the locale's codec (on
+# Windows, the ANSI code page): an event that codec could not decode read as
+# no event, with no cwd, and an event it did decode read garbled, so a folder
+# named past ASCII in its cwd named another folder. Where no state dir is
+# injected, either lost the turn. The hook reads stdin as bytes and decodes
+# them as UTF-8 now, and reads input that is not UTF-8 as no event, saying so.
+
+_PAST_ASCII = [
+    pytest.param("\u201d", id="right-double-quote"),
+    pytest.param("\u2019", id="right-single-quote"),
+    pytest.param("\u2014", id="em-dash"),
+    pytest.param("\u4fee\u590d", id="cjk-word"),
+    pytest.param("\U0001f600", id="emoji"),
+]
+
+# The UTF-8 locale every case starts from, and the two stdin codecs that are
+# not UTF-8: cp1252 (a Western Windows' ANSI code page) set for stdio alone,
+# so the filesystem encoding stays UTF-8, and GB18030 set through the locale.
+_UTF8_LOCALE = {"LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+_NOT_UTF8_STDIN = [
+    pytest.param({"PYTHONIOENCODING": "cp1252"}, "cp1252", id="cp1252-stdin"),
+    pytest.param({"LC_ALL": "zh_CN.gb18030", "LANG": "zh_CN.gb18030"}, "gb18030", id="gb18030-locale"),
+]
+
+
+def _locale_env(tmp_path: Path, extra: dict[str, str]) -> dict[str, str]:
+    """The host environment with no locale, stdio codec or ULTRACODE_* value
+    of its own, a stand-in home, Claude config folder and state root under
+    tmp_path, the UTF-8 locale, then extra."""
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith(("LC_", "LANG", "PYTHONIOENCODING", "PYTHONUTF8", "ULTRACODE_"))
+    }
+    for name in ("home", "claude", "state"):
+        (tmp_path / f"stand-in-{name}").mkdir(exist_ok=True)
+    env.update(
+        HOME=str(tmp_path / "stand-in-home"),
+        CLAUDE_CONFIG_DIR=str(tmp_path / "stand-in-claude"),
+        ULTRACODE_STATE_ROOT=str(tmp_path / "stand-in-state"),
+    )
+    return {**env, **_UTF8_LOCALE, **extra}
+
+
+def _skip_unless_stdin_codec(env: dict[str, str], codec: str) -> str:
+    """Skip where this Python does not read a piped stdin with codec under env
+    (a locale that is not installed, or Python 3.15's UTF-8 mode); return the
+    filesystem encoding it runs with, as the codecs module names it."""
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import codecs, sys; print(codecs.lookup(sys.stdin.encoding).name, "
+            "codecs.lookup(sys.getfilesystemencoding()).name)",
+        ],
+        input="",
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    words = probe.stdout.split()
+    if len(words) != 2 or words[0] != codec:
+        pytest.skip(f"stdin reads as {words[0] if words else 'nothing'} here, not {codec}")
+    return words[1]
+
+
+def _story_project(folder: Path) -> Path:
+    """A project at folder whose story pointer names S1; its state dir."""
+    impl = folder / "_bmad-output" / "implementation-artifacts"
+    impl.mkdir(parents=True)
+    (impl / ".current-story").write_text("S1\n", encoding="utf-8")
+    return impl
+
+
+def _stop_proc(event: dict, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
+    """Run the hook on event, written as Claude Code writes it: UTF-8, every
+    character past ASCII left raw."""
+    data = json.dumps(event, ensure_ascii=False).encode("utf-8")
+    return subprocess.run([sys.executable, str(HOOK)], input=data, cwd=cwd, capture_output=True, env=env)
+
+
+@pytest.mark.parametrize("codec_env,codec", _NOT_UTF8_STDIN)
+@pytest.mark.parametrize("text", _PAST_ASCII)
+def test_a_stop_event_holding_text_past_ascii_counts_the_turn_whatever_the_stdin_codec(
+    tmp_path: Path, text: str, codec_env: dict[str, str], codec: str
+) -> None:
+    """With no state dir injected, the hook finds the story through the
+    event's cwd. An event holding the text in its last message counts the
+    turn under a stdin codec that is not UTF-8, as under UTF-8, and nothing
+    is said on stderr."""
+    env = _locale_env(tmp_path, codec_env)
+    _skip_unless_stdin_codec(env, codec)
+    project = tmp_path / "project"
+    impl = _story_project(project)
+    event = {"hook_event_name": "Stop", "cwd": str(project), "last_assistant_message": f"Fixed the {text} case."}
+    for turns, run_env in enumerate((_locale_env(tmp_path, {}), env), start=1):
+        proc = _stop_proc(event, tmp_path, run_env)
+        assert proc.returncode == 0 and proc.stdout == b""
+        assert proc.stderr == b"", proc.stderr.decode("utf-8", "replace")
+        assert _turns(impl, "S1") == turns
+
+
+@pytest.mark.parametrize("text", _PAST_ASCII)
+def test_a_stop_event_cwd_holding_text_past_ascii_is_read_as_written(tmp_path: Path, text: str) -> None:
+    """A project whose folder name holds the text has its turn counted with
+    stdin read as cp1252. Read in that codec, the name either did not decode,
+    and the event read as none, or decoded as other text, naming a folder
+    with no story pointer: the turn went uncounted either way. cp1252 is set
+    for stdio alone, so the filesystem encoding stays UTF-8 and the folder's
+    name is spelled as written."""
+    env = _locale_env(tmp_path, {"PYTHONIOENCODING": "cp1252"})
+    if _skip_unless_stdin_codec(env, "cp1252") != "utf-8":
+        pytest.skip("the filesystem encoding is not UTF-8 here")
+    project = tmp_path / f"project-{text}"
+    impl = _story_project(project)
+    proc = _stop_proc({"hook_event_name": "Stop", "cwd": str(project)}, tmp_path, env)
+    assert proc.returncode == 0, proc.stderr
+    assert _turns(impl, "S1") == 1
+
+
+@pytest.mark.parametrize("codec_env,codec", [pytest.param({}, "utf-8", id="utf8-locale"), *_NOT_UTF8_STDIN])
+def test_a_stop_event_that_is_not_utf8_reads_as_no_event_and_says_so(
+    tmp_path: Path, codec_env: dict[str, str], codec: str
+) -> None:
+    """Input that is not UTF-8 reads as no event, whatever codec stdin would
+    have read it with, and stderr names the first byte that is not; the
+    injected values still name the state dir and the story, so the turn
+    counts."""
+    env = _locale_env(tmp_path, codec_env)
+    _skip_unless_stdin_codec(env, codec)
+    impl = tmp_path / "impl"
+    impl.mkdir()
+    env.update(ULTRACODE_IMPL_ARTIFACTS=str(impl), ULTRACODE_STORY_ID="S1", ULTRACODE_MAX_TURNS="25")
+    data = b'{"hook_event_name": "Stop", "cwd": "\xff"}'
+    proc = subprocess.run([sys.executable, str(HOOK)], input=data, cwd=tmp_path, capture_output=True, env=env)
+    assert proc.returncode == 0 and proc.stdout == b""
+    assert _turns(impl, "S1") == 1
+    assert proc.stderr.decode("utf-8", "replace").splitlines() == [
+        "budget_stop: the Stop event is not UTF-8, which Claude Code always writes (byte 0xff at offset 36); "
+        "reading it as no event"
+    ]
+
+
+@pytest.mark.parametrize("codec", ["cp1252", "gb18030", "gbk", "big5", "euc_jp"])
+def test_the_stop_event_reader_decodes_utf8_whatever_the_stream_codec(monkeypatch, tmp_path: Path, codec: str) -> None:
+    """In-process, so it runs where no such locale is installed: the event
+    reader, given a stdin whose text codec is not UTF-8, reads the event
+    Claude Code wrote, each text past ASCII included, as the event it is."""
+    import importlib.util
+    import io
+
+    spec = importlib.util.spec_from_file_location("ucg_budget_stop_utf8_input", HOOK)
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    event = {
+        "hook_event_name": "Stop",
+        "cwd": str(tmp_path / "\u4fee\u590d"),
+        "last_assistant_message": "".join(param.values[0] for param in _PAST_ASCII),
+    }
+    data = json.dumps(event, ensure_ascii=False).encode("utf-8")
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data), encoding=codec))
+    assert hook._read_event() == event
+
+
+# Below Python 3.15, on Linux under a locale whose codec is not UTF-8, Python
+# spells file names in that codec, while the event, read as UTF-8, spells its
+# cwd as Claude Code wrote it. The hook spells the cwd back from its UTF-8
+# bytes there, so a project under a folder named past ASCII still has its turn
+# counted when no state dir is injected. The C locale with UTF-8 mode and
+# locale coercion off spells file names in ASCII on Linux, so that case runs
+# there; the others run where they are installed.
+_FILE_NAME_CODECS = [
+    pytest.param(
+        {"LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}, "ascii", id="c-locale"
+    ),
+    pytest.param({"LC_ALL": "zh_CN.gb18030", "LANG": "zh_CN.gb18030"}, "gb18030", id="gb18030-locale"),
+    pytest.param({"LC_ALL": "zh_TW.BIG5", "LANG": "zh_TW.BIG5"}, "big5", id="big5-locale"),
+    pytest.param({"LC_ALL": "ja_JP.eucjp", "LANG": "ja_JP.eucjp"}, "euc_jp", id="euc-jp-locale"),
+]
+
+
+def _file_name_codec(env: dict[str, str]) -> str:
+    probe = subprocess.run(
+        [sys.executable, "-c", "import codecs, sys; print(codecs.lookup(sys.getfilesystemencoding()).name)"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    return probe.stdout.strip()
+
+
+def _run_on_a_folder_named_past_ascii(hook: Path, tmp_path: Path, codec_env: dict[str, str], codec: str) -> Path:
+    """Run hook on a Stop event whose cwd is a project under a folder named
+    past ASCII, with no state dir injected; return that project's state dir."""
+    if os.name != "posix":
+        pytest.skip("Windows keeps file names as UTF-16")
+    env = _locale_env(tmp_path, codec_env)
+    found = _file_name_codec(env)
+    if found != codec:
+        pytest.skip(f"file names are spelled in {found or 'nothing'} here, not {codec}")
+    project = tmp_path / "\u9879\u76ee" / "project"
+    impl = _story_project(project)
+    data = json.dumps({"hook_event_name": "Stop", "cwd": str(project)}, ensure_ascii=False).encode("utf-8")
+    proc = subprocess.run([sys.executable, str(hook)], input=data, cwd=tmp_path, capture_output=True, env=env)
+    assert proc.returncode == 0 and proc.stdout == b"", proc.stderr
+    return impl
+
+
+@pytest.mark.parametrize("codec_env,codec", _FILE_NAME_CODECS)
+def test_a_stop_event_cwd_named_past_ascii_counts_the_turn_whatever_the_file_name_codec(
+    tmp_path: Path, codec_env: dict[str, str], codec: str
+) -> None:
+    """The turn is counted for a project under a folder named past ASCII, as
+    under a UTF-8 locale."""
+    impl = _run_on_a_folder_named_past_ascii(HOOK, tmp_path, codec_env, codec)
+    assert _turns(impl, "S1") == 1
+
+
+@pytest.mark.parametrize("codec_env,codec", _FILE_NAME_CODECS)
+def test_mutant_that_reads_the_cwd_as_text_loses_the_turn(
+    tmp_path: Path, codec_env: dict[str, str], codec: str
+) -> None:
+    """Twin: with the cwd used as the event spells it, the folder is not found
+    and the turn goes uncounted, so the spelling back is what counts it."""
+    src = HOOK.read_text(encoding="utf-8")
+    anchor = "impl = _impl_artifacts(_as_file_name(cwd) if cwd else cwd)"
+    assert anchor in src
+    mutant = tmp_path / "mutant_budget_stop.py"
+    mutant.write_text(src.replace(anchor, "impl = _impl_artifacts(cwd)", 1), encoding="utf-8")
+    impl = _run_on_a_folder_named_past_ascii(mutant, tmp_path, codec_env, codec)
+    assert not (impl / ".budget-S1.json").exists()
