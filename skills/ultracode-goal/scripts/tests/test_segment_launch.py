@@ -191,11 +191,14 @@ records it writes beside the pin.
   new start path.
 - A step log the operator wrote with a line that holds only white space (a
   lone line break before the first entry, a blank line between two, a line
-  of spaces) reads as holding its entries alone: a launch consumes the
-  boundary declaration it holds. A line there that does not read refuses
-  the launch in one line naming the line and the way out of mending or
-  removing it outside the session, where a segment record, which UCG
-  writes, with such a line names its lines put back as UCG wrote them.
+  of spaces, a line of ideographic or no-break spaces read as UTF-8 text)
+  reads as holding its entries alone: a launch consumes the boundary
+  declaration it holds. A line there that does not read (one whose bytes are
+  not UTF-8 and hold no ASCII white space alone, one nested deeper than
+  Python's JSON reader goes) refuses the launch in one line naming the line
+  and the way out of mending or removing it outside the session, where a
+  segment record, which UCG writes, with such a line names its lines put
+  back as UCG wrote them.
 - A run whose values protect a branch other than `main`, its start path then
   gone, with a launch due as a first launch stopped before pin copy 2 left
   it and with one due for a boundary declaration over a sound pin: the step
@@ -655,6 +658,11 @@ _OPERATOR_STEP_LOGS = {
     "a-lone-line-break-before-it": (b"\n", b"\n", None),
     "a-blank-line-between-it-and-an-earlier-entry": (b'{"schema": 1, "entry": "sample-note"}\n\n', b"\n", None),
     "a-line-of-spaces-after-it": (b"", b"\n   \n", None),
+    # White space past ASCII, as an editor or a CJK input method leaves it, read as UTF-8 text.
+    "a-line-of-ideographic-spaces-after-it": (b"", "\n\u3000\u3000\n".encode("utf-8"), None),
+    "a-line-of-no-break-spaces-before-it": ("\u00a0\u00a0\n".encode("utf-8"), b"\n", None),
+    # A line whose bytes are not UTF-8 is read as bytes: a Latin-1 no-break space is no white space there.
+    "a-line-that-is-not-utf8-before-it": (b"\xa0\n", b"\n", 1),
     "no-line-feed-after-it": (b"", b"", None),
     "no-line-feed-after-it-and-a-blank-line-before-it": (b"\n", b"", None),
     "a-line-that-does-not-read-before-it": (_UNREAD, b"\n", 1),
@@ -750,6 +758,43 @@ def test_a_step_log_entry_ucg_cannot_write_back(value, repository, tmp_path, mon
         assert str(raised.value) == refusal
     # A kernel script's gone-start-path refusal asks the same records which step to name: it reads the step log as
     # one it cannot read and names preflight's launch, which then names the line.
+    monkeypatch.chdir(fixture.repo)
+    assert start_check._launch_named() is True
+    assert _changed(before, _tree(_state_root(fixture))) == [], "a refused launch wrote something"
+
+
+# Deeper than Python's JSON reader goes on each version the kernel runs on: about 1,000 levels on 3.11, and on 3.14 and
+# 3.15, on the C stack, near 65,000.
+_PAST_THE_READER = 200_000
+
+
+def test_a_step_log_line_nested_past_what_python_reads(repository, tmp_path, monkeypatch):
+    """A step-log line nested deeper than Python's JSON reader goes is a line that does not read: preflight's launch,
+    a kernel script's gone start path and rearm.py's reading of the step log each refuse in one line naming it and
+    the step log's way out, with no traceback, and nothing is written."""
+    fixture = repository
+    _launched(fixture)
+    log = _path(fixture, "step-log")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    nested = b'{"schema": 1, "entry": "sample-note", "x": ' + b"[" * _PAST_THE_READER + b"]" * _PAST_THE_READER + b"}\n"
+    line = _lib().pin_common.step_log_line("boundary-declaration").encode("utf-8")
+    log.write_bytes(b'{"schema": 1, "entry": "sample-note"}\n\n' + nested + line + b"\n")
+    refusal = (
+        f"{log}: line 3 is not a whole entry, and no cut-line entry right after it names it; mend or remove that line, "
+        "outside the session"
+    )
+    before = _tree(_state_root(fixture))
+    done = fixture.run(kernel_form=True)
+    assert done.returncode == 1 and done.stderr.splitlines() == [
+        f"UCG could not launch the segment: {refusal}, then run preflight again."
+    ], done.stderr[-2000:]
+    from lib import launch_steps, record_io, start_check
+
+    common = _common_dir(fixture)
+    for reading in (lambda: launch_steps.refuse_unreadable_logs(common, None), lambda: launch_steps.pending_entries(common)):
+        with pytest.raises(record_io.RecordError) as raised:
+            reading()
+        assert str(raised.value) == refusal
     monkeypatch.chdir(fixture.repo)
     assert start_check._launch_named() is True
     assert _changed(before, _tree(_state_root(fixture))) == [], "a refused launch wrote something"

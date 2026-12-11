@@ -1255,3 +1255,77 @@ def test_cut_lines_read_and_damage_refused(case, tmp_path, capsys):
         assert read is not None, "the check reported nothing on a reader that skips every line that is not whole"
     else:
         assert read is None, f"the damaged log was read: {read}"
+
+
+# ---------------------------------------------------------------------------
+# A log only the operator writes: lines nested too deep, and lines of white space past ASCII
+# ---------------------------------------------------------------------------
+
+# Deeper than Python's JSON reader goes on each version the kernel runs on: about 1,000 levels on 3.11, and on 3.14 and
+# 3.15, on the C stack, near 65,000.
+_PAST_THE_READER = 200_000
+_NOTE = b'{"schema": 1, "entry": "sample-note"}\n'
+
+
+def _nested(depth: int) -> bytes:
+    return b'{"schema": 1, "entry": "sample-note", "x": ' + b"[" * depth + b"]" * depth + b"}\n"
+
+
+@pytest.mark.parametrize("reader", ["operator", "every-reader"])
+def test_a_line_nested_past_what_json_reads_is_one_that_does_not_read(reader, tmp_path):
+    """A line nested deeper than Python's JSON reader goes reads as a line that is not a whole entry: the step log's
+    reading refuses it naming its line in the file, as the hooks' and every other log reader refuse it, with no
+    RecursionError carried out."""
+    record_io = _record_io()
+    log = tmp_path / "step-log.jsonl"
+    log.write_bytes(_NOTE + b"\n" + _nested(_PAST_THE_READER) + _NOTE)
+    with pytest.raises(record_io.RecordError) as raised:
+        record_io.read_lines(log, schema=1, operator=reader == "operator")
+    assert str(raised.value) == f"{log}: line 3 is not a whole entry, and no cut-line entry right after it names it"
+
+
+def test_a_step_log_line_nested_past_what_json_writes_is_refused_naming_it(tmp_path, monkeypatch):
+    """A step-log line Python's JSON reader reads but its writer cannot write back, nested past the writer's depth (on
+    3.15, from about 58,000 levels, where the reader goes to about 65,000), is refused naming its line in the file,
+    like a number JSON does not carry. The writer's RecursionError is raised here for the nested entry alone, so the
+    case runs on every version."""
+    record_io = _record_io()
+    log = tmp_path / "step-log.jsonl"
+    log.write_bytes(_NOTE + b"\n" + _nested(8) + _NOTE)
+    written = record_io._encode_line
+
+    def writer(record: dict) -> bytes:
+        if "x" in record:
+            raise RecursionError("maximum recursion depth exceeded while encoding a JSON object")
+        return written(record)
+
+    monkeypatch.setattr(record_io, "_encode_line", writer)
+    with pytest.raises(record_io.RecordError) as raised:
+        record_io.read_lines(log, schema=1, operator=True)
+    assert str(raised.value) == (
+        f"{log}: line 3 holds a value nested deeper than Python's JSON writer goes, which UCG cannot write back as a line"
+    )
+
+
+# A line of white space as the operator's editor or input method leaves it, in UTF-8.
+_WHITE_SPACE_LINES = {
+    "ideographic-spaces": "　　",
+    "no-break-spaces": "   ",
+    "an-em-space-and-a-tab": " \t",
+    "a-next-line-character": "\u0085",
+}
+
+
+@pytest.mark.parametrize("white", list(_WHITE_SPACE_LINES))
+def test_a_step_log_line_of_white_space_past_ascii_is_no_entry(white, tmp_path):
+    """A step-log line that holds only white space, read as UTF-8 text, is no entry and is never refused, whatever
+    white space it holds; a line whose bytes are not UTF-8 is read as bytes, where only ASCII white space is white
+    space, and a no-break space in Latin-1 (byte 0xa0) is refused as a line that is not a whole entry."""
+    record_io = _record_io()
+    log = tmp_path / "step-log.jsonl"
+    log.write_bytes(_NOTE + _WHITE_SPACE_LINES[white].encode("utf-8") + b"\n" + _NOTE)
+    assert record_io.read_lines(log, schema=1, operator=True) == [json.loads(_NOTE)] * 2
+    log.write_bytes(_NOTE + b"\xa0\xa0\n" + _NOTE)
+    with pytest.raises(record_io.RecordError) as raised:
+        record_io.read_lines(log, schema=1, operator=True)
+    assert str(raised.value) == f"{log}: line 2 is not a whole entry, and no cut-line entry right after it names it"

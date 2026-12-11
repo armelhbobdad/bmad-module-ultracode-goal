@@ -1052,13 +1052,14 @@ def _schema_of(record: object) -> int:
 
 
 def _whole_entry(line: bytes) -> dict | None:
-    """The entry `line` holds when it is a whole entry: ended by a line break, a JSON object carrying schema."""
+    """The entry `line` holds when it is a whole entry: ended by a line break, a JSON object carrying schema. A line
+    nested past what Python's JSON reader reads (RecursionError) holds none, as one that does not parse."""
     if not line.endswith(b"\n"):
         return None
     try:
         entry = json.loads(line.decode("utf-8"))
         _schema_of(entry)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return entry
 

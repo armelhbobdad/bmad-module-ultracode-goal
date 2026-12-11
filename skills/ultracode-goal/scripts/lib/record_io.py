@@ -120,13 +120,14 @@ def _schema_of(record: object) -> int:
 
 
 def _whole_entry(line: bytes) -> dict | None:
-    """The entry `line` holds when it is a whole entry: ended by a line break, a JSON object carrying schema."""
+    """The entry `line` holds when it is a whole entry: ended by a line break, a JSON object carrying schema. A line
+    nested past what Python's JSON reader reads (RecursionError) holds none, as one that does not parse."""
     if not line.endswith(b"\n"):
         return None
     try:
         entry = json.loads(line.decode("utf-8"))
         _schema_of(entry)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     return entry
 
@@ -425,13 +426,23 @@ def read(path: str | os.PathLike, *, schema: int) -> dict:
     return _checked(path, _parse(Path(path).read_bytes()), schema)
 
 
+def _blank(line: bytes) -> bool:
+    """Whether `line` holds only white space: read as UTF-8 text where it is UTF-8, so a no-break space or an
+    ideographic space (U+3000, which a CJK input method types) counts as white space too, and as bytes where it is
+    not, where only ASCII white space does."""
+    try:
+        return not line.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        return not line.strip()
+
+
 def _operator_lines(data: bytes) -> tuple[bytes, list[int]]:
     """The bytes of a log only the operator writes, as the log rule then reads them, and the line number in the file
-    of each of their lines: a line that holds only white space passed over, and a last line no line feed ends given
-    one."""
+    of each of their lines: a line that holds only white space (_blank) passed over, and a last line no line feed
+    ends given one."""
     pieces = data.split(b"\n")
     lines = [piece + b"\n" for piece in pieces[:-1]] + ([pieces[-1] + b"\n"] if pieces[-1] else [])
-    kept = [(number, line) for number, line in enumerate(lines, 1) if line.strip()]
+    kept = [(number, line) for number, line in enumerate(lines, 1) if not _blank(line)]
     return b"".join(line for _number, line in kept), [number for number, _line in kept]
 
 
@@ -444,8 +455,9 @@ def _operator_entries(data: bytes, check, note) -> list[dict]:
     fenced log_entries keeps, read in the bytes _operator_lines gives: a line that holds only white space is no entry,
     and a last line no line feed ends is read as that line ended by one. A line after the last whole entry is no
     append under way, since UCG appends nothing there: it refuses the log, as does an entry UCG cannot write back as
-    a line (encode_line: a NaN or infinite number, or a lone surrogate). Each refusal and note names a line by its
-    number in the file."""
+    a line (encode_line: a NaN or infinite number, a lone surrogate, or a value nested deeper than Python's JSON
+    writer goes), and a line nested deeper than its JSON reader goes reads as one that is not a whole entry. Each
+    refusal and note names a line by its number in the file."""
     kept, numbers = _operator_lines(data)
 
     def in_file(text: str) -> str:
@@ -473,6 +485,11 @@ def _operator_entries(data: bytes, check, note) -> list[dict]:
             raise RecordError(
                 f"line {numbers[index]} holds a number JSON does not carry (NaN, Infinity, or one too large for a "
                 "float), which UCG cannot write back as a line"
+            ) from None
+        except RecursionError:
+            raise RecordError(
+                f"line {numbers[index]} holds a value nested deeper than Python's JSON writer goes, which UCG cannot "
+                "write back as a line"
             ) from None
     return [entries[index] for index in indexes]
 
