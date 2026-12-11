@@ -240,16 +240,21 @@ escapes, `$'...'` (its escapes decoded, its text ending at a NUL) and
 one taken out, _joined_lines), the `~` forms, brace lists and sequences
 (a sign on either end and on the step, zero padding, as bash reads them),
 and the globs `*`, `?`, `**` and bracket expressions (`[!...]`, `[^...]`,
-the POSIX classes). A `**` bash globs (unquoted and unescaped, in a
-command bash runs, `bash -c`, `sh -c`, `eval`, `source` and a heredoc
-body a shell runs among them) matches any run of folders, as bash's
+the POSIX classes). A `**` matches any run of folders, as bash's
 `globstar` reads it, crossing a folder led by a dot in every command,
-since `dotglob` can be on where the command does not show it. A `**` bash
-does not glob (in quotes handed to another program, in a comment, in a
-heredoc body handed to an interpreter or as a commit message) is the
-program's own glob: it crosses no folder led by a dot, and still counts
-where it spells a kept path without crossing one. An escaped `\\*` is a
-literal (_star_marks). Every other
+since `dotglob` can be on where the command does not show it, and the
+own `**` of many programs crosses one too. A `*` counts as a program's
+own glob, a `**` of which crosses no folder led by a dot, on a closed
+list of forms only (_star_marks, _GLOB_PROGRAMS): in quotes in an
+argument of git, rg (with no `--hidden`, `-.` or `-uu`), echo or printf,
+or in the body, under a quoted delimiter, of a heredoc handed to python
+or node, in a command whose every simple command is led by one of those
+or by a program that runs no text as code (_NO_CODE_PROGRAMS), with no
+here-string, subshell, group, substitution or compound command, and no
+parameter expanded outside quotes but `$?`, `$#`, `$$` and `$!`. It still
+counts where it spells a kept path without crossing one. An escaped
+`\\*` is a literal where the guard's lexer reads the command exactly.
+Every other
 spelling counts as a path built at run time: extglob patterns, parameter,
 arithmetic, command and process substitution, aliases and functions, and
 history expansion. It refuses:
@@ -4144,10 +4149,10 @@ def _reaches_through_stars(pattern: list[str], names: list[str]) -> bool:
     reads it, those led by a dot too: `dotglob` can be on where the command
     does not show it (a shell profile, a spelling of `shopt` the guard does
     not read), so such a `**` counts as crossing a folder led by a dot in
-    every command. A `**` bash does not glob (_globstar) is a program's own,
-    which reaches what a program's default `**` reaches: a run of names none
-    of them led by a dot. Its parts past the root's depth match what lies
-    under it."""
+    every command. A `**` that counts as a program's own (_globstar, on the
+    closed list of _star_marks) reaches what such a program's default `**`
+    reaches: a run of names none of them led by a dot. Its parts past the
+    root's depth match what lies under it."""
     reached = {0}
     for name in names:
         reach = set(reached)
@@ -6539,9 +6544,10 @@ def _kernel_start_gate(command: str) -> None:
 # its first NUL (_decode_ansi_c), and `$"..."`, read as a double-quoted word (_quote_readings); line continuations,
 # the command read as written and with each one taken out (_joined_lines); the `~` forms; brace lists and sequences,
 # with a sign on either end and on the step and zero padding (_brace_sequence); and the globs `*`, `?`, `**` and bracket
-# expressions, with `[!...]`, `[^...]` and the POSIX classes (_glob_part). A `**` bash globs is any run of folders, as
-# `globstar` reads it, those led by a dot too in every command; a `**` bash does not glob, a program's own, is a run of
-# folders none led by a dot, and an escaped `\*` is a literal (_star_marks, _reaches_through_stars). Every other
+# expressions, with `[!...]`, `[^...]` and the POSIX classes (_glob_part). A `**` is any run of folders, as `globstar`
+# reads it, those led by a dot too in every command, but one that counts as a program's own on the closed list of
+# _star_marks, a run of folders none led by a dot, and an escaped `\*` is a literal (_star_marks,
+# _reaches_through_stars). Every other
 # spelling counts as a path built at run time: extglob patterns, parameter, arithmetic, command and process
 # substitution, aliases and functions, and history expansion. It refuses:
 #   - a Write, Edit, MultiEdit or NotebookEdit call whose path lies under either folder, or holds one of those names;
@@ -6617,352 +6623,207 @@ def _record_names() -> tuple[tuple[str, str], ...]:
     return tuple(dict.fromkeys(names))
 
 
-# Which `*` of a command bash globs, for the records rule (_star_marks). A `*` bash globs stands unquoted and
-# unescaped in a word of a command bash runs. Any other is a program's own glob, if a glob at all: one in quotes
-# handed to a program, in a comment, or in a heredoc body handed to a program (an interpreter's, a commit message's),
-# and bash does not glob it. The exception is a pipeline that runs shell code, which reads its quoted text again as
-# a command: a shell by name (`bash -c '...'`, `sh -s`, `echo '...' | bash`, `bash <<'EOF'`), `eval`, `source` and
-# `.`, the commands that hand their arguments to a shell (`su -c`, `watch`, `ssh`, `sudo`, `script -c`, `flock -c`,
-# `parallel`, `tmux`, `screen`, `npm exec -c`, `git rebase --exec`), and a command name built from an expansion. In
-# such a pipeline every `*` counts as one bash globs. So does every `*` in a command or process substitution outside
-# double quotes, whose output bash globs, and every `*` of a command that expands a parameter outside double quotes
-# (`x='**/x'; rm $x`), since a quoted `*` can reach it through a binding. A `*` after a backslash outside quotes is a
-# literal, never a glob. Where the scan cannot tell (a construct it does not model: a function, an alias, an array,
-# an extglob group, a nested backquote), every `*` of the command counts as one bash globs.
-_SHELL_CODE = re.compile(
-    r"(?:ba|da|z|k|mk|a|ya|c|tc|rba|s)?sh[0-9.]*|fish|busybox|eval|source|su|runuser|sudo|doas|script|flock|watch"
-    r"|parallel|tmux|screen"
-)
-_SHELL_CODE_KEYWORDS = frozenset({"if", "then", "else", "elif", "fi", "while", "until", "for", "select", "do", "done",
-                                  "case", "esac", "{", "}", "!", "in"})  # fmt: skip
-_STAR_OPENERS = frozenset({"if", "while", "until", "for", "select", "case", "{"})
-_STAR_CLOSERS = frozenset({"fi", "done", "esac", "}"})
+# Which `*` of a command bash globs, for the records rule (_star_marks). Bash globs a `*` that stands unquoted and
+# unescaped in a word of a command it runs, and reads a `*` after a backslash outside quotes as a literal. A `*` in
+# quotes, or in a heredoc body, bash hands on as text, and the program it hands it to may glob it as it pleases: the
+# own `**` of many programs crosses a folder led by a dot by default, as bash's does with `dotglob` on. So a `*` counts
+# as a program's own glob, a `**` of which crosses no folder led by a dot, on a closed list of forms only, and keeps
+# bash's reading everywhere else:
+#   - it stands in quotes in an argument of a simple command whose program is one of _GLOB_PROGRAMS, whose own `**`
+#     crosses no folder led by a dot by default, or in the body, under a quoted delimiter, of a heredoc handed to one
+#     of _GLOB_INTERPRETERS, an interpreter that is not a shell, what that interpreter then does being a stated limit;
+#   - and every simple command of the whole command, as the one lexer that follows bash reads it exactly
+#     (_bash_lex), has as its first word a program of _GLOB_PROGRAMS, _GLOB_INTERPRETERS or _NO_CODE_PROGRAMS, which
+#     run no text as code, each meeting its own conditions (_plain_program), with no here-string; none of them stands
+#     in a subshell, a group, a substitution or a compound command, which the lexer does not read; and the command
+#     expands no parameter outside quotes but `$?`, `$#`, `$$` and `$!`, which can carry no `*`.
+# A `*` after a backslash outside quotes is a literal wherever the lexer reads the command exactly; where it does not,
+# every `*` of the command keeps bash's reading.
+#
+# The programs whose own `**` crosses no folder led by a dot by default, each checked by running it on a tree that
+# holds such folders (`x.md`, `a/x.md`, `.d/x.md`, `a/.e/x.md`), with the version checked:
+#   - git 2.47.3: its pathspecs (`git ls-files '**/x.md'`) match what its index holds, which `.git` never is in, and
+#     its messages (`-m '...'`) it globs not at all;
+#   - rg, ripgrep 14.1.1: `rg --files -g '**/*.md'` and `rg -l t -g '**/x.md'` give `x.md` and `a/x.md` only, unless
+#     `--hidden`, `-.` or `-uu` makes it read what is hidden (_plain_program);
+#   - echo and printf, bash 5.2's builtins: they print their arguments and glob nothing.
+# Left off, since their own `**` reached `.d/x.md` and `a/.e/x.md`: prettier 3.8.3, eslint 9.39.4, markdownlint-cli2
+# 0.19.1 and grep's `--include` (GNU grep 3.11, ugrep 7.8.4), and, as their patterns match names led by a dot, `find
+# -path`, rsync, `tar --wildcards` and cp.
+_GLOB_PROGRAMS = frozenset({"git", "rg", "echo", "printf"})
+# The interpreters that are not a shell whose body, under a quoted delimiter, holds their own `**`: Python's glob.glob
+# (3.13.5) and Node's fs.globSync (24.21.0) give `x.md` and `a/x.md` only.
+_GLOB_INTERPRETERS = re.compile(r"python(?:3(?:\.\d+)?)?|node")
+# The programs that run no text as code a word of theirs holds, which may stand beside them.
+_NO_CODE_PROGRAMS = frozenset(
+    {":", "true", "false", "test", "[", "cd", "pwd", "ls", "cat", "head", "tail", "wc", "sort", "uniq", "cut", "tr",
+     "tee", "grep", "jq", "basename", "dirname", "date"}
+)  # fmt: skip
+# The git subcommands that run no command a word of theirs names, the options before the subcommand git still reads
+# as plain (those in _GIT_VALUE_OPTIONS take the next word as their value), and the options of a subcommand that run a
+# command a word names (`git grep -O<command>`).
+_GIT_PLAIN = frozenset(
+    {"add", "blame", "branch", "cat-file", "check-ignore", "commit", "describe", "diff", "grep", "log", "ls-files",
+     "ls-tree", "mv", "notes", "restore", "rev-parse", "rm", "shortlog", "show", "status", "switch", "tag"}
+)  # fmt: skip
+_GIT_PLAIN_GLOBALS = frozenset(
+    {"-C", "--no-pager", "-P", "--no-optional-locks", "--literal-pathspecs", "--glob-pathspecs",
+     "--noglob-pathspecs", "--icase-pathspecs"}
+)  # fmt: skip
+_GIT_RUNS = ("-O", "--open-files-in-pager")
 
 
-def _runs_shell_code(words: list[str]) -> bool:
-    """True when a simple command, its words as bash reads them, can run text it is handed as shell code (the
-    comment above): a word, or a blank-separated piece of one (`env -S 'bash -c ...'`), that names such a command
-    (_SHELL_CODE) by bare name or by a path; `.` as the command; `npm`, `npx` or `pnpm` with `-c` or `--call`; `git
-    rebase` with `-x` or `--exec`; a command name that holds an expansion."""
-    heads = [word for word in words if word not in _SHELL_CODE_KEYWORDS and not _ASSIGNMENT.match(word)]
-    if heads and ("$" in heads[0] or "`" in heads[0] or heads[0] == "."):
-        return True
-    if heads[:1] in (["command"], ["builtin"]) and heads[1:2] == ["."]:
-        return True
-    names = {piece.rpartition("/")[2] for word in words for piece in word.split()}
-    if any(_SHELL_CODE.fullmatch(name) for name in names):
-        return True
-    if names & {"npm", "npx", "pnpm"} and names & {"-c", "--call"}:
-        return True
-    return "rebase" in names and bool(names & {"-x", "--exec"})
-
-
-class _StarPipe:
-    """A pipeline _StarScan reads: the `*`s in it bash does not glob, each with its mark, and the list they go to
-    when it ends, unless one of its commands runs shell code."""
-
-    def __init__(self, out: list[tuple[int, str]]) -> None:
-        self.out = out
-        self.stars: list[tuple[int, str]] = []
-        self.runs = False
-        self.done = False
-
-    def add(self, stars: list[tuple[int, str]]) -> None:
-        if not self.done:
-            self.stars += stars
-        elif not self.runs:
-            self.out += stars
-
-    def end(self) -> None:
-        if not self.done:
-            self.done = True
-            if not self.runs:
-                self.out += self.stars
-
-
-class _StarScan:
-    """One pass over a command that finds each `*` bash does not glob, with its mark (_star_marks), or raises _Unsure
-    where it cannot tell. It reads a heredoc's body where bash does: from the line break that ends its operator's line,
-    at whatever depth of substitution that line break stands."""
-
-    def __init__(self, text: str) -> None:
-        self.text = text
-        # The heredocs whose operator was read and whose body was not yet: delimiter, `<<-`, quoted, pipeline.
-        self.pending: list[tuple[str, bool, bool, _StarPipe]] = []
-        self.expands = False  # the command expands a parameter outside double quotes
-
-    def run(self) -> list[tuple[int, str]]:
-        index, out = self.command(0, "")
-        if index != len(self.text) or self.pending:
-            raise _Unsure
-        return [] if self.expands else out
-
-    def delimiter(self, index: int, pipe: _StarPipe, strip: bool) -> int:
-        """Read the delimiter word of a heredoc operator that ends at `index`; return where the word ends."""
-        text, size = self.text, len(self.text)
-        while index < size and text[index] in " \t":
-            index += 1
-        pieces: list[str] = []
-        quoted = False
-        while index < size and text[index] not in " \t\n;&|<>()":
-            char = text[index]
-            if char in "'\"":
-                end = text.find(char, index + 1)
-                if end < 0:
-                    raise _Unsure
-                pieces.append(text[index + 1 : end])
-                quoted, index = True, end + 1
-            elif char == "\\":
-                pieces.append(text[index + 1 : index + 2])
-                quoted, index = True, index + 2
-            elif char in "$`":
-                raise _Unsure
-            else:
-                pieces.append(char)
-                index += 1
-        if not pieces:
-            raise _Unsure
-        self.pending.append(("".join(pieces), strip, quoted, pipe))
-        return index
-
-    def bodies(self, index: int) -> int:
-        """Read the bodies of the pending heredocs, in order, from `index`, the start of the line after their
-        operators' line; return where the last delimiter line ends. A body's `*`s are a program's, but where its
-        delimiter is unquoted and it holds a substitution or a parameter (`$(`, a backquote, `${`, `$[`)."""
-        text, size = self.text, len(self.text)
-        pending, self.pending = self.pending, []
-        for word, strip, quoted, pipe in pending:
-            start = index
-            while True:
-                if index >= size:
-                    raise _Unsure
-                end = text.find("\n", index)
-                end = size if end < 0 else end
-                line = text[index:end]
-                if (line.lstrip("\t") if strip else line) == word:
-                    body = text[start:index]
-                    if quoted or not any(opener in body for opener in ("$(", "`", "${", "$[")):
-                        pipe.add([(start + offset, _PROGRAM_STAR) for offset, char in enumerate(body) if char == "*"])
-                    index = min(end + 1, size)
-                    break
-                index = end + 1
-        return index
-
-    def quoted(self, index: int, pipe: _StarPipe) -> tuple[int, str]:
-        """Read a quote that opens at `index` (`'`, `"`, `$'` or `$"`): return where it ends and its text, each `*`
-        in it bash does not glob added to `pipe`."""
-        text, size = self.text, len(self.text)
-        if text[index] == "'":
-            end = text.find("'", index + 1)
-            if end < 0:
-                raise _Unsure
-            pipe.add([(at, _PROGRAM_STAR) for at in range(index + 1, end) if text[at] == "*"])
-            return end + 1, text[index + 1 : end]
-        if text.startswith("$'", index):
-            end = index + 2
-            while end < size and text[end] != "'":
-                end += 2 if text[end] == "\\" else 1
-            if end >= size:
-                raise _Unsure
-            pipe.add([(at, _PROGRAM_STAR) for at in range(index + 2, end) if text[at] == "*"])
-            return end + 1, _ansi_c_text(text[index + 2 : end])
-        index += 2 if text[index] == "$" else 1
-        pieces: list[str] = []
-        while index < size:
-            char = text[index]
-            if char == '"':
-                return index + 1, "".join(pieces)
-            if char == "\\":
-                if text[index + 1 : index + 2] in ("$", "`", '"', "\\", "\n"):
-                    pieces.append(text[index + 1])
-                    index += 2
-                else:
-                    pieces.append(char)
-                    index += 1
-            elif text.startswith("$(", index) or char == "`":
-                index, stars = self.command(index + (2 if char == "$" else 1), ")" if char == "$" else "`")
-                pipe.add(stars)
-                pieces.append("$")
-            elif text.startswith("${", index):
-                index = self.parameter(index)
-                pieces.append("$")
-            else:
-                if char == "*":
-                    pipe.add([(index, _PROGRAM_STAR)])
-                pieces.append(char)
-                index += 1
-        raise _Unsure
-
-    def parameter(self, index: int) -> int:
-        """Skip a `${...}` that opens at `index`; return where it ends. Each `*` in it counts as one bash globs."""
-        depth = 0
-        for end in range(index + 1, len(self.text)):
-            char = self.text[end]
-            if char in "'\"`\\" or self.text.startswith("$(", end):
-                raise _Unsure
-            depth += {"{": 1, "}": -1}.get(char, 0)
-            if depth == 0:
-                return end + 1
-        raise _Unsure
-
-    def command(self, index: int, closer: str) -> tuple[int, list[tuple[int, str]]]:
-        """Read shell text from `index` up to its closer (`)` for a substitution or a subshell, a backquote, or the
-        text's end where `closer` is empty); return where it stops, past the closer, and the `*`s in it bash does not
-        glob, for the command around it to keep or drop."""
-        text, size = self.text, len(self.text)
-        out: list[tuple[int, str]] = []
-        pipe = _StarPipe(out)
-        words: list[str] = []
-        word: list[str] | None = None
-        depth = cases = 0
-        piped = False
-
-        def end_word() -> None:
-            nonlocal word, depth, cases
-            if word is None:
-                return
-            spelled = "".join(word)
-            word = None
-            if all(earlier in _SHELL_CODE_KEYWORDS or _ASSIGNMENT.match(earlier) for earlier in words):
-                if spelled in ("function", "coproc", "alias"):
-                    raise _Unsure
-                if spelled in _STAR_OPENERS:
-                    depth += 1
-                    cases += spelled == "case"
-                elif spelled in _STAR_CLOSERS:
-                    depth -= 1
-                    cases -= spelled == "esac"
-                    if depth < 0 or cases < 0:
-                        raise _Unsure
-            words.append(spelled)
-
-        def end_simple() -> None:
-            nonlocal words
-            end_word()
-            if words and _runs_shell_code(words):
-                pipe.runs = True
-            words = []
-
-        def end_pipe() -> None:
-            nonlocal pipe, piped
-            end_simple()
-            if depth == 0:
-                pipe.end()
-                pipe = _StarPipe(out)
-            piped = False
-
-        while index < size:
-            char = text[index]
-            if closer == "`" and char == "`":
-                end_pipe()
-                return index + 1, out
-            if char == ")" and cases:
-                end_word()
-                index += 1
-            elif char == ")":
-                if closer != ")":
-                    raise _Unsure
-                end_pipe()
-                if depth:
-                    raise _Unsure
-                return index + 1, out
-            elif char in " \t":
-                end_word()
-                index += 1
-            elif char == "\n":
-                if piped:
-                    end_simple()
-                else:
-                    end_pipe()
-                index += 1
-                if self.pending:
-                    index = self.bodies(index)
-            elif char == "#" and word is None:
-                end = text.find("\n", index)
-                end = size if end < 0 else end
-                out += [(at, _PROGRAM_STAR) for at in range(index, end) if text[at] == "*"]
-                index = end
-            elif char == ";":
-                end_pipe()
-                index += 3 if text.startswith(";;&", index) else 2 if text[index + 1 : index + 2] in (";", "&") else 1
-            elif char == "&" and text[index + 1 : index + 2] == ">":
-                end_word()
-                index += 3 if text.startswith("&>>", index) else 2
-            elif char == "&":
-                end_pipe()
-                index += 2 if text.startswith("&&", index) else 1
-            elif char == "|" and text.startswith("||", index):
-                end_pipe()
+def _plain_program(words: list[str]) -> bool:
+    """Whether a simple command, its words as bash reads them, its first word its program, runs no text a word of it
+    holds as code, and globs nothing past what its list (the comment above) says: git with a subcommand of
+    _GIT_PLAIN, before it no option but those of _GIT_PLAIN_GLOBALS and `--git-dir=`, `--work-tree=`, and no option
+    of _GIT_RUNS; rg with no `--hidden`, `-.`, `--pre` or two `u` in its short options; printf with no `-v`; sort
+    with no `--compress-program`; grep with no `--filter` (ugrep's); any other program of the lists as it stands."""
+    program, rest = words[0], words[1:]
+    if program == "git":
+        index = 0
+        while index < len(rest) and rest[index].startswith("-"):
+            option = rest[index]
+            if option == "-C":
                 index += 2
-            elif char == "|":
-                end_simple()
-                piped = True
-                index += 2 if text.startswith("|&", index) else 1
-            elif char == "(":
-                if word is not None:
-                    raise _Unsure
-                index, stars = self.command(index + 1, ")")
-                pipe.add(stars)
-            elif char in "<>" and text[index + 1 : index + 2] == "(":
-                end_word()
-                index, stars = self.command(index + 2, ")")
-                pipe.add(stars)
-            elif char in "<>":
-                end_word()
-                operator = re.match(r"<<<|<<-?|<>|<&|>>|>&|>\|", text[index:])
-                index += len(operator.group(0)) if operator is not None else 1
-                if operator is not None and operator.group(0) in ("<<", "<<-"):
-                    index = self.delimiter(index, pipe, operator.group(0) == "<<-")
-            else:
-                piped = False
-                if word is None:
-                    word = []
-                if char == "\\":
-                    following = text[index + 1 : index + 2]
-                    if following == "*":
-                        pipe.add([(index + 1, _LITERAL_STAR)])
-                    if following == "`" and closer == "`":
-                        raise _Unsure
-                    if following != "\n":
-                        word.append(following)
-                    index += 2
-                elif char in "'\"" or (char == "$" and text[index + 1 : index + 2] in ("'", '"')):
-                    index, spelled = self.quoted(index, pipe)
-                    word.append(spelled)
-                elif text.startswith("$(", index) or char == "`":
-                    # Bash globs what an unquoted substitution prints, so no `*` in it is kept as a program's.
-                    index, _stars = self.command(index + (2 if char == "$" else 1), ")" if char == "$" else "`")
-                    word.append("$")
-                elif text.startswith("${", index):
-                    self.expands = True
-                    index = self.parameter(index)
-                    word.append("$")
-                else:
-                    if char == "$" and re.match(r"[A-Za-z0-9_@*#?$!-]", text[index + 1 : index + 2]):
-                        self.expands = True
-                    word.append(char)
-                    index += 1
-        if closer:
-            raise _Unsure
-        end_pipe()
-        if depth:
-            raise _Unsure
-        return index, out
+                continue
+            if option not in _GIT_PLAIN_GLOBALS and not option.startswith(("--git-dir=", "--work-tree=")):
+                return False
+            index += 1
+        return (
+            index < len(rest)
+            and rest[index] in _GIT_PLAIN
+            and not any(word.startswith(_GIT_RUNS) for word in rest[index + 1 :])
+        )
+    if program == "rg":
+        shorts = "".join(word[1:] for word in rest if word.startswith("-") and not word.startswith("--"))
+        return "." not in shorts and shorts.count("u") < 2 and not any(
+            word == "--hidden" or word.startswith("--pre") for word in rest
+        )
+    if program == "printf":
+        return not any(word.startswith("-v") for word in rest)
+    if program == "sort":
+        return not any(word.startswith("--compress-program") for word in rest)
+    if program == "grep":
+        return not any(word.startswith("--filter") for word in rest)
+    return program in _GLOB_PROGRAMS or program in _NO_CODE_PROGRAMS or _GLOB_INTERPRETERS.fullmatch(program) is not None
+
+
+# The special parameters whose value is always a number, which can carry no `*` into an unquoted expansion.
+_STARLESS_PARAMETERS = re.compile(r"\$(?:[?#$!]|\{[?#$!]\})")
+
+
+def _word_stars(command: str, start: int, end: int) -> tuple[list[int], list[int], bool]:
+    """Read one word, `command[start:end]`, as _lex read it: where each `*` in quotes stands, where each `*` right
+    after a backslash outside quotes stands, and whether the word expands a parameter outside quotes but those of
+    _STARLESS_PARAMETERS."""
+    quoted: list[int] = []
+    escaped: list[int] = []
+    expands = False
+    index = start
+    while index < end:
+        char = command[index]
+        if char == "\\":
+            if command[index + 1 : index + 2] == "*":
+                escaped.append(index + 1)
+            index += 2
+        elif char == "'":
+            close = command.find("'", index + 1)
+            quoted += [at for at in range(index + 1, close) if command[at] == "*"]
+            index = close + 1
+        elif command.startswith("$'", index):
+            close = index + 2
+            while close < end and command[close] != "'":
+                close += 2 if command[close] == "\\" else 1
+            quoted += [at for at in range(index + 2, close) if command[at] == "*"]
+            index = close + 1
+        elif char == '"' or command.startswith('$"', index):
+            index += 2 if char == "$" else 1
+            while index < end and command[index] != '"':
+                if command[index] == "*":
+                    quoted.append(index)
+                escapes = command[index] == "\\" and command[index + 1 : index + 2] in ("$", "`", '"', "\\", "\n")
+                index += 2 if escapes else 1
+            index += 1
+        elif char == "$" and command.startswith("${", index):
+            close = command.index("}", index)
+            if not _STARLESS_PARAMETERS.fullmatch(command, index, close + 1):
+                expands = True
+            index = close + 1
+        elif char == "$" and re.match(r"[A-Za-z0-9_@*#?$!-]", command[index + 1 : index + 2]):
+            if not _STARLESS_PARAMETERS.match(command, index):
+                expands = True
+            index += 2
+        else:
+            index += 1
+    return quoted, escaped, expands
 
 
 @functools.lru_cache(maxsize=64)
 def _star_marks(text: str) -> str:
-    """The text with each `*` bash does not glob put as _PROGRAM_STAR, and each it reads as a literal as
-    _LITERAL_STAR (the comment above _SHELL_CODE): as written where the reading cannot tell."""
+    """The text with each `*` that counts as a program's own glob put as _PROGRAM_STAR, and each bash reads as a
+    literal as _LITERAL_STAR (the comment above _GLOB_PROGRAMS); every other `*` as written, bash's. Where the lexer
+    does not read the text exactly, every `*` is bash's."""
     if "*" not in text:
         return text
-    try:
-        marks = _StarScan(text).run()
-    except (_Unsure, RecursionError):
+    lexemes = _bash_lex(text)
+    if lexemes is None:
         return text
+    plain = True
+    expands = False
+    escaped: list[int] = []
+    programs: list[int] = []
+    heredocs: list[tuple[str, bool]] = []  # each heredoc's program and whether its delimiter is quoted, in order
+    words: list[str] = []
+    stars: list[list[int]] = []
+    index = 0
+
+    def end_simple() -> None:
+        nonlocal plain, words, stars
+        if words:
+            plain = plain and _plain_program(words)
+            if words[0] in _GLOB_PROGRAMS:
+                programs.extend(at for arg in stars[1:] for at in arg)
+        words, stars = [], []
+
+    while index < len(lexemes):
+        lexeme = lexemes[index]
+        if lexeme.kind == "body":
+            program, quoted = heredocs.pop(0) if heredocs else ("", False)
+            if quoted and _GLOB_INTERPRETERS.fullmatch(program):
+                programs.extend(at for at in range(lexeme.start, lexeme.end) if text[at] == "*")
+            index += 1
+            continue
+        if lexeme.kind == "op":
+            if lexeme.text in _LEX_CONTROL:
+                end_simple()
+                index += 1
+                continue
+            here_string = lexeme.text.endswith("<<<")
+            plain = plain and not here_string
+            target = lexemes[index + 1] if index + 1 < len(lexemes) else None
+            if target is not None and target.kind == "word":
+                quoted, literal, expanded = _word_stars(text, target.start, target.end)
+                escaped += literal
+                expands = expands or expanded
+                if not here_string and lexeme.text.endswith(("<<", "<<-")):
+                    raw = text[target.start : target.end]
+                    heredocs.append((words[0] if words else "", any(char in raw for char in "'\"\\")))
+            index += 2
+            continue
+        quoted, literal, expanded = _word_stars(text, lexeme.start, lexeme.end)
+        escaped += literal
+        expands = expands or expanded
+        words.append(lexeme.text)
+        stars.append(quoted)
+        index += 1
+    end_simple()
     chars = list(text)
-    for index, mark in marks:
-        chars[index] = mark
+    for at in escaped:
+        chars[at] = _LITERAL_STAR
+    if plain and not expands:
+        for at in programs:
+            chars[at] = _PROGRAM_STAR
     return "".join(chars)
 
 
@@ -7046,12 +6907,16 @@ def _record_folders_named() -> str:
 
 # What a deny of the records rule says of a glob, where the word that reached a folder holds a `*`.
 _RECORDS_GLOB_SAID = (
-    " A `**` bash globs (unquoted and unescaped, in a command bash runs, `bash -c`, `sh -c`, `eval`, `source` and a "
-    "heredoc body a shell runs among them) counts as crossing folders led by a dot, such as `.git`. A `**` bash does "
-    "not glob (in quotes handed to another program, in a comment, or in a heredoc body handed to an interpreter or "
-    "as a commit message) is that program's own glob and crosses none, though it still counts where it spells a kept "
-    "path, and an escaped `\\*` is a literal: quote a glob a program expands itself (`npx prettier --check "
-    "'**/*.md'`)."
+    " A `**` counts as crossing folders led by a dot, such as `.git`, as bash's does with `dotglob` on and as the own "
+    "`**` of many programs does (prettier, eslint, markdownlint-cli2, grep's `--include`, `find -path`, rsync, tar, "
+    "cp). A `*` counts as a program's own glob, whose `**` crosses none, only in quotes in an argument of git (its "
+    "pathspecs and messages), rg (with no `--hidden`, `-.` or `-uu`), echo or printf, or in the body, under a quoted "
+    "delimiter, of a heredoc handed to python or node, and only where every simple command of the command is led by "
+    "one of those or by a program that runs no text as code (cd, ls, cat, head, tail, wc, sort, uniq, cut, tr, tee, "
+    "grep, jq, test and the like), with no assignment, here-string, subshell, group, substitution or compound "
+    "command, and no parameter expanded outside quotes but `$?`, `$#`, `$$` and `$!`; it still counts where it spells "
+    "a kept path, and an escaped `\\*` is a literal. Name the folders a glob is to search (`npx prettier --check "
+    "'docs/**/*.md'`), or hand the program a folder it walks itself (`npx prettier --check .`)."
 )
 
 

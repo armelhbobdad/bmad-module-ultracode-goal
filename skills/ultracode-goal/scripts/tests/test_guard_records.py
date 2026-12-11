@@ -54,14 +54,23 @@ it.
 - `test_rule_off_where_nothing_is_pinned`: on a repository with no pin witness the rule is off.
 - `test_many_reads_that_name_a_record_are_judged_in_linear_time`: a command of thousands of reads that name a record,
   or of comment lines that do, is judged in a fraction of a second: each read refused, each comment let through.
-- `test_a_glob_bash_does_not_expand_is_a_programs_own`: a `**` in quotes handed to a program, in a comment, in a
-  heredoc body an interpreter reads or that is a message, and an escaped `\\*`, cross no folder led by a dot, so a
-  command that only spells the records through one is let through; a `**` bash globs (unquoted, in `bash -c`, `eval`,
-  a body or a pipe a shell runs, through a variable or an unquoted substitution), and a quoted one that spells a kept
-  path without crossing a folder led by a dot, are refused. Seeded copies of the guard that read every `**` as bash
-  globs it, every `**` as a program's, or a `\\*` as a glob each get one of the cases wrong.
-- `test_no_star_bash_globs_reads_as_a_programs`: in each command of a grammar of the places a `*` can stand, bash,
-  with `globstar` and `dotglob` on, expands no `**` the guard reads as one bash does not glob.
+- `test_a_glob_on_the_closed_list_is_a_programs_own`: a `**` in quotes in an argument of git, rg, echo or printf, or
+  in a quoted heredoc body python reads, in a command of such programs and programs that run no text as code alone,
+  crosses no folder led by a dot, and so does an escaped `\\*`, so a command that only spells the records through one
+  (or names them only in a comment) is let through; every other `**` is refused where it reaches them: one bash globs
+  (unquoted, in `bash -c`, `eval`, a body or a pipe a shell runs, a shell behind a subshell or a process
+  substitution, a `trap` action, a `mapfile -C` callback, `PS4`, through a variable or an unquoted substitution), one
+  in quotes handed to a program left off the list (prettier, eslint, `find -path`) or to a listed one with an option
+  that makes it read what is hidden, one in a command that also runs another program (`xargs`) or expands a
+  parameter, and a listed program's own that spells a kept path without crossing a folder led by a dot. Seeded copies
+  of the guard that read every `**` as bash globs it, every `**` as a program's, a `\\*` as a glob, or any quoted `**`
+  as its program's whatever the program, each get one of the cases wrong.
+- `test_the_listed_programs_cross_no_folder_led_by_a_dot`: run on a tree that holds folders led by a dot, the own `**`
+  of each listed program found on the machine reaches none of them, and that of each program the list leaves off
+  for it (prettier, eslint, markdownlint-cli2) reaches one.
+- `test_no_star_bash_globs_reads_as_a_programs`: in each command of a grammar of the places a `*` can stand, the
+  program a stub `rg` that logs its argv, bash, with `globstar` and `dotglob` on, expands no `**` the guard reads as
+  one bash does not glob.
 
 Every launch runs on the shared launch fixture, `launch_repository` in `conftest.py`, whose state root lies under its
 home folder. The guard is started as Claude Code starts it, from the command the launch armed. Every name, key and
@@ -886,32 +895,53 @@ def test_many_reads_that_name_a_record_are_judged_in_linear_time(name):
 # ---------------------------------------------------------------------------
 # Commands run from the checkout, where a `**` that crosses `.git` reaches `<git common dir>/ucg/`.
 _PROGRAM_GLOBS = {
-    "a-formatter-glob": "npx prettier --check '**/*.md'",
     "a-search-glob": 'rg -n -g "**/ucg/*.json" TODO',
+    "a-search-glob-and-a-word-named-source": "rg -n -g '**/ucg/*.json' source",
+    "a-search-glob-after-the-pattern": "rg -n watch --glob '**/ucg/*.json'",
     "a-pathspec": "git ls-files -- '**/ucg/pin.json'",
-    "a-find-path": "find . -path '**/ucg/*' -name '*.json' -print",
+    "a-pathspec-after-a-word-named-eval": "git grep -n eval -- '**/ucg/*.json'",
+    "a-message": "git notes add -m 'docs: name **/ucg/pin.json in the comments of the source files'",
     "an-ansi-c-quote": "rg -g $'**/ucg/pin.json' TODO",
     "an-interpreter-body": "python3 - <<'EOF'\nimport glob\nprint(glob.glob('**/ucg/pin.json', recursive=True))\nEOF",
-    "a-message-in-a-substitution": "gh pr create --title sample --body \"$(cat <<'EOF'\nReads **/ucg/pin.json.\nEOF\n)\"",
-    "a-message-body": "git notes add -F - <<'EOF'\nReads **/ucg/pin.json.\nEOF",
     "a-comment": "ls # **/ucg/pin.json",
     "an-escaped-star": "rm -rf \\*\\*/ucg/pin.json",
+    "an-escaped-star-then-a-status": "rm -rf \\*\\*/ucg/pin.json; echo $?",
     "an-echoed-label": "echo 'glob: **/ucg/pin.json'",
     "a-quoted-regex": "grep -E '\\*\\*/ucg' sample-notes.txt",
-    "a-process-substitution": "diff <(git ls-files '**/ucg/*') sample-list.txt",
+    "a-search-then-its-status": "rg -g '**/ucg/*.json' TODO; echo $?",
+    "a-search-piped-into-a-count": "rg -l -g '**/ucg/*.json' TODO | wc -l",
+    "a-search-after-a-cd": "cd .. && rg -g '**/ucg/*.json' TODO",
 }
 _BASH_GLOBS = {
     "an-unquoted-globstar": "rm -f **/ucg/pin.json",
+    "a-formatter-whose-own-glob-crosses-them": "npx prettier --check '**/ucg/*.json'",
+    "a-linter-whose-own-glob-crosses-them": "npx eslint '**/ucg/*.js'",
+    "a-find-path": "find . -path '**/ucg/*' -name '*.json' -print",
+    "a-search-of-what-is-hidden": "rg --hidden -g '**/ucg/*.json' TODO",
+    "a-search-of-what-is-hidden-by-short-options": "rg -uu -g '**/ucg/*.json' TODO",
+    "git-with-a-config-option": "git -c core.pager=less log -- '**/ucg/pin.json'",
+    "a-search-piped-into-a-program-that-runs-another": "rg -l -g '**/ucg/*' TODO | xargs rm",
+    "a-search-beside-an-unquoted-parameter": "rg -g '**/ucg/*.json' TODO; echo $HOME",
     "a-shell-argument": "bash -c 'rm -f **/ucg/pin.json'",
     "a-pipe-into-a-shell": "echo 'rm -f **/ucg/pin.json' | sh",
     "a-shell-body": "bash <<'EOF'\nrm -f **/ucg/pin.json\nEOF",
     "a-piped-body": "cat <<'EOF' | bash\nrm -f **/ucg/pin.json\nEOF",
+    "a-shell-behind-a-subshell": "( bash ) <<'EOF'\nrm -f **/ucg/pin.json\nEOF",
+    "a-body-piped-into-a-subshell-shell": "cat <<'EOF' | ( bash )\nrm -f **/ucg/pin.json\nEOF",
+    "a-body-into-a-process-substitution-shell": "cat <<'EOF' > >(bash)\nrm -f **/ucg/pin.json\nEOF",
+    "a-trap-action": "trap 'rm -f **/ucg/pin.json' EXIT",
+    "a-mapfile-callback": "mapfile -C 'rm -f **/ucg/pin.json' -c 1 < sample-notes.txt",
+    "a-prompt-under-xtrace": "PS4='$(rm -f **/ucg/pin.json)'; set -x; :",
     "eval": "eval 'rm -f **/ucg/pin.json'",
     "a-variable": "x='**/ucg/pin.json'; rm -f $x",
     "an-unquoted-substitution": "rm -f $(echo '**/ucg/pin.json')",
     "a-command-that-runs-its-argument": "watch 'rm -f **/ucg/pin.json'",
     "a-function": "f() { rm -f $1; }; f '**/ucg/pin.json'",
+    "a-message-in-a-substitution": "gh pr create --title sample --body \"$(cat <<'EOF'\nReads **/ucg/pin.json.\nEOF\n)\"",
+    "a-message-body-of-a-program-that-is-no-interpreter": "git notes add -F - <<'EOF'\nReads **/ucg/pin.json.\nEOF",
+    "a-process-substitution": "diff <(git ls-files '**/ucg/*') sample-list.txt",
     "a-program-glob-that-spells-the-folder": "rm -f '.git/**/pin.json'",
+    "a-listed-programs-glob-that-spells-the-folder": "git rm --cached '.git/**/pin.json'",
     "a-quoted-folder-before-a-bash-star": "rm -f '.git/ucg/'*",
 }
 # Each seeded copy of the guard, by name: its edits, and the cases it gets wrong at least one of.
@@ -919,14 +949,21 @@ _STAR_SEEDS = {
     "every-star-bash-globs": ((('    if "*" not in text:\n        return text\n', "    if True:\n        return text\n"),), _PROGRAM_GLOBS),
     "every-star-a-programs": ((('    return "bash" if "*" in part else "program"\n', '    return "program"\n'),), _BASH_GLOBS),
     "an-escaped-star-a-glob": (
-        (('                    if following == "*":\n                        pipe.add([(index + 1, _LITERAL_STAR)])\n', ""),),
+        (('            if command[index + 1 : index + 2] == "*":\n                escaped.append(index + 1)\n', ""),),
         {"an-escaped-star": _PROGRAM_GLOBS["an-escaped-star"]},
+    ),
+    "any-quoted-star-its-programs": (
+        (
+            ("            plain = plain and _plain_program(words)\n", ""),
+            ("            if words[0] in _GLOB_PROGRAMS:\n", "            if True:\n"),
+        ),
+        _BASH_GLOBS,
     ),
 }
 
 
 @pytest.mark.parametrize("seed", ["the-guard", *(f"seeded-{seed}" for seed in _STAR_SEEDS)])
-def test_a_glob_bash_does_not_expand_is_a_programs_own(seed, launch_repository, tmp_path):
+def test_a_glob_on_the_closed_list_is_a_programs_own(seed, launch_repository, tmp_path):
     fixture = launch_repository
     _pinned(fixture)
     if seed == "the-guard":
@@ -950,7 +987,8 @@ def test_a_glob_bash_does_not_expand_is_a_programs_own(seed, launch_repository, 
         assert wrong, f"a copy of the guard {seed} should get one of its cases wrong"
 
 
-# The places a `**/x` can stand in a command, each a template whose `{s}` is a command that logs its argv.
+# The places a `**/x` can stand in a command, each a template whose `{s}` is `rg`, a listed program, a stub that logs
+# its argv.
 _STAR_PLACES = (
     "{s} **/x",
     "{s} '**/x'",
@@ -961,12 +999,21 @@ _STAR_PLACES = (
     "{s} \\*\\*/x",
     '{s} "\\*\\*/x"',
     "{s} '**/x' # **/x",
+    "{s} '**/x'; echo $?",
+    "{s} '**/x' | {s} -",
+    "{s} '**/x' && {s} **/x",
     "bash -c '{s} **/x'",
     'sh -c "{s} **/x"',
     "echo '{s} **/x' | bash",
     "printf '%s\\n' '{s} **/x' | sh",
     "bash <<'EOF'\n{s} **/x\nEOF",
     "cat <<'EOF' | bash\n{s} **/x\nEOF",
+    "( bash ) <<'EOF'\n{s} **/x\nEOF",
+    "cat <<'EOF' | ( bash )\n{s} **/x\nEOF",
+    "cat <<'EOF' > >(bash)\n{s} **/x\nEOF",
+    "echo '{s} **/x' | (exec bash)",
+    "echo '{s} **/x' | ( cat | bash )",
+    "echo '{s} **/x' | tee >(bash) > /dev/null",
     "{s} - <<'EOF'\n**/x\nEOF",
     "{s} <<EOF\n**/x\nEOF",
     "{s} \"$(cat <<'EOF'\n**/x\nEOF\n)\"",
@@ -987,18 +1034,20 @@ _STAR_PLACES = (
     "bash <(echo '{s} **/x')",
     "for f in '**/x'; do {s} $f; done",
     "read -r x <<< '**/x'; {s} $x",
-    "{s} '**/x' && {s} **/x",
-    "{s} '**/x' | {s} -",
     "if true; then echo '{s} **/x'; fi | bash",
+    "trap '{s} **/x' EXIT",
+    "mapfile -C '{s} **/x' -c 1 <<< a",
+    "PS4='$({s} **/x)'; set -x; :",
 )
 
 
 @pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed, so there is no bash to hold the reading against")
 def test_no_star_bash_globs_reads_as_a_programs(tmp_path):
     """Each command of _STAR_PLACES runs in bash, `globstar` and `dotglob` on in it and in each bash it starts
-    (BASH_ENV), in a folder where `**/x` matches `a/x` and `.d/x`, its `{s}` a command that logs its argv. Where bash
+    (BASH_ENV), in a folder where `**/x` matches `a/x` and `.d/x`, its `{s}` a stub `rg` that logs its argv. Where bash
     hands the command an expansion of a `**/x`, the guard must leave at least one `*` of the command read as one bash
-    globs (_star_marks); where it marks a `*` as a program's or a literal, bash must hand on the `**/x` as written."""
+    globs (_star_marks); where it marks a `*` as a program's or a literal, bash must hand on the `**/x` as written. A
+    count asserts that the guard reads some `*` as a program's, so the check is not empty."""
     guard = _guard_in_process()
     bash = shutil.which("bash")
     folder = tmp_path / "sample-tree"
@@ -1006,7 +1055,7 @@ def test_no_star_bash_globs_reads_as_a_programs(tmp_path):
         (folder / path).parent.mkdir(parents=True, exist_ok=True)
         (folder / path).write_text("x\n", encoding="utf-8")
     log = tmp_path / "sample-argv.log"
-    stub = tmp_path / "bin" / "sample-logger"
+    stub = tmp_path / "bin" / "rg"
     stub.parent.mkdir()
     stub.write_text(f"#!{bash}\nprintf '%s\\n' \"$@\" >> {shlex.quote(str(log))}\n", encoding="utf-8")
     stub.chmod(0o755)
@@ -1015,13 +1064,62 @@ def test_no_star_bash_globs_reads_as_a_programs(tmp_path):
     env = {"PATH": f"{stub.parent}:/usr/bin:/bin", "BASH_ENV": str(profile), "LC_ALL": "C", "HOME": str(tmp_path)}
 
     wrong = []
+    programs = 0
     for template in _STAR_PLACES:
-        command = template.format(s="sample-logger")
+        command = template.format(s="rg")
         log.unlink(missing_ok=True)
         subprocess.run([bash, "--norc", "--noprofile", "-c", command], cwd=folder, env=env, timeout=_TIMEOUT, capture_output=True)
         logged = log.read_text(encoding="utf-8").split("\n") if log.exists() else []
         expanded = bool({"a/x", ".d/x"} & set(logged))
         marked = guard._star_marks(command)
+        programs += guard._PROGRAM_STAR in marked
         if expanded and "*" not in marked:
             wrong.append(f"bash expands a `**/x` the guard reads as no glob of bash's: {command!r}")
-    assert wrong == []
+    assert wrong == [] and programs >= 8, (wrong, programs)
+
+
+# A tree that holds folders led by a dot, and what a `**` crossing none of them reaches there.
+_DOT_TREE = ("x.md", "a/x.md", ".d/x.md", "a/.e/x.md")
+_UNDOTTED = ["a/x.md", "x.md"]
+
+
+def test_the_listed_programs_cross_no_folder_led_by_a_dot(tmp_path):
+    """The facts the closed list of programs rests on, run on a tree that holds folders led by a dot: the own `**` of
+    rg (by default) and of Python's glob.glob and Node's fs.globSync reaches none of them, and that of prettier,
+    eslint and markdownlint-cli2, which the list leaves off for it, reaches one. Each program not on this machine is
+    left out, saying so; Python's glob is this process's own."""
+    import glob
+
+    for name in _DOT_TREE:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text("#  sample\n", encoding="utf-8")
+        (tmp_path / name).with_suffix(".js").write_text("var sample = 1;\n", encoding="utf-8")
+    (tmp_path / "eslint.config.js").write_text('export default [{ rules: { "no-var": "error" } }];\n', encoding="utf-8")
+    bins = _SCRIPTS.parents[2] / "node_modules" / ".bin"
+    reached: dict[str, list[str]] = {}
+    skipped: list[str] = []
+
+    def run(name: str, argv: list[str], pick) -> None:
+        if not Path(argv[0]).exists() and shutil.which(argv[0]) is None:
+            skipped.append(name)
+            return
+        done = subprocess.run(argv, cwd=tmp_path, capture_output=True, text=True, timeout=_TIMEOUT)
+        reached[name] = sorted({line for line in pick(done.stdout + done.stderr) if line})
+
+    def paths(text: str) -> list[str]:
+        return [line.strip().removeprefix(str(tmp_path) + "/").split(":")[0] for line in text.splitlines()]
+
+    run("rg", ["rg", "--files", "-g", "**/*.md"], paths)
+    run("node", ["node", "-e", "require('fs').globSync('**/x.md').forEach((p) => console.log(p))"], paths)
+    run("prettier", [str(bins / "prettier"), "--list-different", "**/*.md"], paths)
+    run("eslint", [str(bins / "eslint"), "**/*.js"], lambda text: [p.replace(".js", ".md") for p in paths(text) if p.endswith(".js")])
+    run("markdownlint-cli2", [str(bins / "markdownlint-cli2"), "**/*.md"], lambda text: [p for p in paths(text) if p.endswith(".md")])
+    reached["python"] = sorted(glob.glob("**/x.md", root_dir=tmp_path, recursive=True))
+    print("left out, not on this machine:", skipped)
+
+    for name in ("rg", "node", "python"):
+        if name in reached:
+            assert reached[name] == _UNDOTTED, (name, reached[name])
+    for name in ("prettier", "eslint", "markdownlint-cli2"):
+        if name in reached:
+            assert ".d/x.md" in reached[name], (name, reached[name])
