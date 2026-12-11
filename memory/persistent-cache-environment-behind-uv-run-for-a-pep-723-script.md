@@ -1,0 +1,8 @@
+---
+created: "2026-11-22 00:18"
+session: "5b07f74c-c6ab-4198-89e2-8c44ba4ea42d"
+---
+
+# Persistent cache environment behind uv run for a PEP 723 script
+
+`uv run <script>` does not start a PEP 723 script on the interpreter's own tree when the header carries a `dependencies` key, even an empty one: uv 0.12.15 builds a virtual environment at `<uv cache>/environments-v2/<script-name>-<hash>/` and starts the script there with `include-system-site-packages = false`, so `sys.prefix` is that folder and its `site-packages` is the only one on `sys.path`. Later runs reuse the environment, and what sits in its `site-packages` is processed at start: a `.pth` line written there on 2026-11-22 ran before the script on 18 of 22 later starts, with `--no-config`, `--python <path>` and `PYTHONNOUSERSITE=1` set; on the other starts uv had rebuilt the environment (the file was gone in the one case inspected), so reuse is usual and not guaranteed. A header with `requires-python` and no `dependencies` key gave a throwaway environment under `<uv cache>/builds-v0/.tmp*`, and a script with no header ran on the interpreter's own prefix. Every UCG script declares `dependencies = []`, and the hooks are armed as `uv run '{skill-root}/scripts/hooks/guard_pretooluse.py'` (`skills/ultracode-goal/references/preflight.md`), so a hook starts from uv's cache folder, not from the interpreter's install folder, and a check or a protection aimed at the interpreter's tree does not cover where the code starts. Starting the same script as `<interpreter> -I -S -B <script>` kept `sys.prefix` on the interpreter and put no `site-packages` on `sys.path`.

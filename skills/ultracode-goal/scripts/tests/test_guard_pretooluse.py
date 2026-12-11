@@ -8849,3 +8849,321 @@ def test_one_long_path_word_under_a_latch_is_decided_in_time(store_world: _Store
     elapsed = time.perf_counter() - start
     assert code == 0, out
     assert elapsed < 300.0, f"took {elapsed:.1f}s"
+
+
+# --- Hook input read as UTF-8 whatever the locale -------------------------------
+# Claude Code writes a hook's input as UTF-8, every character past ASCII left
+# raw. Below Python 3.15 the guard read stdin as text in the locale's codec
+# (on Windows, the ANSI code page), and read input that codec could not decode
+# as no event, which let the call through: a curly quote, an em dash, a CJK
+# word or an emoji could turn every check off, depending on the codec (some of
+# the cases below decode in theirs, and were refused before too). Input the
+# codec did decode was read garbled, so where stdin's codec differs from the
+# file names' (on Windows), a folder named past ASCII in the event's cwd named
+# another folder. The guard reads stdin as bytes and decodes them as UTF-8 now, and
+# refuses input that is not UTF-8. These tests write the event as Claude Code
+# does (json.dumps with ensure_ascii=False, as UTF-8 bytes); the tests above
+# write it with every character past ASCII escaped, which reads the same in
+# any codec.
+
+_PAST_ASCII = [
+    pytest.param("\u201d", id="right-double-quote"),
+    pytest.param("\u2019", id="right-single-quote"),
+    pytest.param("\u2014", id="em-dash"),
+    pytest.param("\u4fee\u590d", id="cjk-word"),
+    pytest.param("\U0001f600", id="emoji"),
+]
+
+# The UTF-8 locale every case starts from, and the two stdin codecs that are
+# not UTF-8: cp1252 (a Western Windows' ANSI code page) set for stdio alone,
+# so the filesystem encoding stays UTF-8, and GB18030 set through the locale.
+_UTF8_LOCALE = {"LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+_NOT_UTF8_STDIN = [
+    pytest.param({"PYTHONIOENCODING": "cp1252"}, "cp1252", id="cp1252-stdin"),
+    pytest.param({"LC_ALL": "zh_CN.gb18030", "LANG": "zh_CN.gb18030"}, "gb18030", id="gb18030-locale"),
+]
+
+
+def _locale_env(tmp_path: Path, extra: dict[str, str]) -> dict[str, str]:
+    """The host environment with no locale or stdio codec of its own, a
+    stand-in home, Claude config folder and state root under tmp_path, the
+    UTF-8 locale, then extra."""
+    env = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith(("LC_", "LANG", "PYTHONIOENCODING", "PYTHONUTF8", "ULTRACODE_"))
+    }
+    for name in ("home", "claude", "state"):
+        (tmp_path / f"stand-in-{name}").mkdir(exist_ok=True)
+    env.update(
+        HOME=str(tmp_path / "stand-in-home"),
+        CLAUDE_CONFIG_DIR=str(tmp_path / "stand-in-claude"),
+        ULTRACODE_STATE_ROOT=str(tmp_path / "stand-in-state"),
+    )
+    return {**env, **_UTF8_LOCALE, **extra}
+
+
+def _stdin_codec(env: dict[str, str]) -> tuple[str, str]:
+    """The codec a Python started with env reads a piped stdin with, and its
+    filesystem encoding, each as the codecs module names it."""
+    probe = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import codecs, sys; print(codecs.lookup(sys.stdin.encoding).name, "
+            "codecs.lookup(sys.getfilesystemencoding()).name)",
+        ],
+        input="",
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    words = probe.stdout.split()
+    return (words[0], words[1]) if len(words) == 2 else ("", "")
+
+
+def _skip_unless_stdin_codec(env: dict[str, str], codec: str) -> str:
+    """Skip where this Python does not read stdin with codec under env (a
+    locale that is not installed, or Python 3.15's UTF-8 mode); return the
+    filesystem encoding it runs with."""
+    stdin_codec, fs_codec = _stdin_codec(env)
+    if stdin_codec != codec:
+        pytest.skip(f"stdin reads as {stdin_codec or 'nothing'} here, not {codec}")
+    return fs_codec
+
+
+def _as_claude_code_writes(event: dict) -> bytes:
+    return json.dumps(event, ensure_ascii=False).encode("utf-8")
+
+
+def _bytes_proc(data: bytes, cwd: Path, env: dict[str, str]) -> subprocess.CompletedProcess:
+    return subprocess.run([sys.executable, str(HOOK)], input=data, cwd=cwd, capture_output=True, env=env)
+
+
+def _decision(proc: subprocess.CompletedProcess) -> tuple[int, str]:
+    """The exit code and the deny reason ("" for none)."""
+    if not proc.stdout.strip():
+        return proc.returncode, ""
+    return proc.returncode, json.loads(proc.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
+
+
+@pytest.mark.parametrize("codec_env,codec", _NOT_UTF8_STDIN)
+@pytest.mark.parametrize("text", _PAST_ASCII)
+def test_a_call_holding_text_past_ascii_is_refused_whatever_the_stdin_codec(
+    tmp_path: Path, text: str, codec_env: dict[str, str], codec: str
+) -> None:
+    """A commit and a push on a protected branch, each holding the text in its
+    command, are refused under a stdin codec that is not UTF-8 as they are
+    under UTF-8. Read in the codec, input it could not decode was let
+    through."""
+    env = _locale_env(tmp_path, codec_env)
+    _skip_unless_stdin_codec(env, codec)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo, "main")
+    for command in (f"git commit -m 'fix {text} here'", f"git push origin main # {text}"):
+        data = _as_claude_code_writes(_commit_event(repo, command))
+        code, reason = _decision(_bytes_proc(data, repo, _locale_env(tmp_path, {})))
+        assert code == 2 and reason.startswith("Protected-branch guard:"), (command, code, reason)
+        code, reason = _decision(_bytes_proc(data, repo, env))
+        assert code == 2 and reason.startswith("Protected-branch guard:"), (command, code, reason)
+
+
+@pytest.mark.parametrize("text", _PAST_ASCII)
+def test_a_cwd_holding_text_past_ascii_is_read_as_written(tmp_path: Path, text: str) -> None:
+    """A push from a repository whose folder name holds the text, on its
+    protected branch, is refused with stdin read as cp1252. Read in that
+    codec, the name either did not decode, and the call was let through, or
+    decoded as other text, naming a folder that does not exist, so no branch
+    was read and the push went through. cp1252 is set for stdio alone, so the
+    filesystem encoding stays UTF-8 and the folder's name is spelled as
+    written."""
+    env = _locale_env(tmp_path, {"PYTHONIOENCODING": "cp1252"})
+    if _skip_unless_stdin_codec(env, "cp1252") != "utf-8":
+        pytest.skip("the filesystem encoding is not UTF-8 here")
+    repo = tmp_path / f"repo-{text}"
+    repo.mkdir()
+    _init_repo(repo, "main")
+    data = _as_claude_code_writes(_commit_event(repo, "git push origin main"))
+    code, reason = _decision(_bytes_proc(data, tmp_path, env))
+    assert code == 2 and reason.startswith("Protected-branch guard:"), (code, reason)
+
+
+# Each input, its cwd written in for %s, with the offset and the value of its
+# first byte that is not UTF-8.
+_NOT_UTF8_INPUT = [
+    pytest.param(
+        b'{"tool_name": "Bash", "tool_input": {"command": "git push origin main # \xff"}, "cwd": %s}',
+        72,
+        0xFF,
+        id="bash-call",
+    ),
+    pytest.param(
+        b'{"tool_name": "Write", "tool_input": {"file_path": "a\xe2\x80", "content": "x"}, "cwd": %s}',
+        53,
+        0xE2,
+        id="write-call-cut-sequence",
+    ),
+    pytest.param(
+        b'\xff\xfe{"tool_name": "Read", "tool_input": {"file_path": "a"}, "cwd": %s}',
+        0,
+        0xFF,
+        id="read-call-utf16-mark",
+    ),
+]
+
+
+@pytest.mark.parametrize("codec_env,codec", [pytest.param({}, "utf-8", id="utf8-locale"), *_NOT_UTF8_STDIN])
+@pytest.mark.parametrize("raw,offset,byte", _NOT_UTF8_INPUT)
+def test_input_that_is_not_utf8_is_refused(
+    tmp_path: Path, raw: bytes, offset: int, byte: int, codec_env: dict[str, str], codec: str
+) -> None:
+    """Input that is not UTF-8 is refused in one line naming the first byte
+    that is not, failing closed, whatever the tool and whatever the codec
+    stdin would have read it with: Claude Code always writes UTF-8."""
+    env = _locale_env(tmp_path, codec_env)
+    _skip_unless_stdin_codec(env, codec)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo, "main")
+    proc = _bytes_proc(raw % json.dumps(str(repo)).encode("utf-8"), repo, env)
+    code, reason = _decision(proc)
+    assert code == 2, (code, reason, proc.stderr)
+    assert reason == (
+        "UltraCode-Goal guard: refusing this tool call, because its hook input on stdin is not UTF-8, which "
+        f"Claude Code always writes (byte 0x{byte:02x} at offset {offset}), so the call it describes cannot be "
+        "read, and it is refused (failing closed) rather than let through unchecked."
+    )
+    stderr = proc.stderr.decode("utf-8", "replace")
+    assert reason in stderr and "Traceback" not in stderr
+
+
+@pytest.mark.parametrize("codec", ["cp1252", "gb18030", "gbk", "big5", "euc_jp"])
+def test_the_event_reader_decodes_utf8_whatever_the_stream_codec(
+    guard_module, monkeypatch, tmp_path: Path, codec: str
+) -> None:
+    """In-process, so it runs where no such locale is installed: the event
+    reader, given a stdin whose text codec is not UTF-8, reads the event
+    Claude Code wrote, each text past ASCII included, as the event it is."""
+    import io
+
+    event = {
+        "tool_name": "Bash",
+        "tool_input": {"command": "echo '" + "".join(param.values[0] for param in _PAST_ASCII) + "'"},
+        "cwd": str(tmp_path / "\u4fee\u590d"),
+    }
+    data = _as_claude_code_writes(event)
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data), encoding=codec))
+    assert guard_module._read_event() == event
+
+
+# On Linux below Python 3.15, under a locale whose codec is not UTF-8, Python
+# spells file names and the environment in that codec, while the event, now
+# read as UTF-8, spells a folder's name as Claude Code wrote it. The guard
+# starts itself again in Python's UTF-8 mode there, so a project under a folder
+# named past ASCII keeps every check. The C locale with UTF-8 mode and locale
+# coercion off spells file names in ASCII on Linux, so that case runs there
+# (macOS spells them in UTF-8 whatever the locale); the others run where they
+# are installed.
+_FILE_NAME_CODECS = [
+    pytest.param(
+        {"LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}, "ascii", id="c-locale"
+    ),
+    pytest.param({"LC_ALL": "zh_CN.gb18030", "LANG": "zh_CN.gb18030"}, "gb18030", id="gb18030-locale"),
+    pytest.param({"LC_ALL": "zh_CN.GBK", "LANG": "zh_CN.GBK"}, "gbk", id="gbk-locale"),
+    pytest.param({"LC_ALL": "zh_TW.BIG5", "LANG": "zh_TW.BIG5"}, "big5", id="big5-locale"),
+    pytest.param({"LC_ALL": "ja_JP.eucjp", "LANG": "ja_JP.eucjp"}, "euc_jp", id="euc-jp-locale"),
+]
+_FOLDER_NAMES = [
+    pytest.param("projet-été", id="accented-folder"),
+    pytest.param("项目", id="cjk-folder"),
+]
+
+
+def _skip_unless_file_names_in(env: dict[str, str], codec: str) -> None:
+    """Skip where this Python does not spell file names in codec under env:
+    Windows, a locale that is not installed, or Python 3.15's UTF-8 mode."""
+    if os.name != "posix":
+        pytest.skip("Windows keeps file names and the environment as UTF-16")
+    fs_codec = _stdin_codec(env)[1]
+    if fs_codec != codec:
+        pytest.skip(f"file names are spelled in {fs_codec or 'nothing'} here, not {codec}")
+
+
+@pytest.mark.parametrize("folder", _FOLDER_NAMES)
+@pytest.mark.parametrize("codec_env,codec", _FILE_NAME_CODECS)
+def test_a_project_under_a_folder_named_past_ascii_keeps_its_checks_whatever_the_file_name_codec(
+    tmp_path: Path, codec_env: dict[str, str], codec: str, folder: str
+) -> None:
+    """A push on the protected branch of a repository under the folder is
+    refused for that branch, and a Write to the run latch under it is refused
+    for the latch, as under a UTF-8 locale. With the event read as UTF-8 and
+    file names spelled in the locale's codec, the folder named in the event is
+    not found, git cannot start in it, and the push goes through, while the
+    latch path the environment holds no longer matches the one the call names;
+    the start in UTF-8 mode is what keeps both checks."""
+    env = _locale_env(tmp_path, codec_env)
+    _skip_unless_file_names_in(env, codec)
+    repo = tmp_path / folder / "repo"
+    repo.mkdir(parents=True)
+    _init_repo(repo, "main")
+    impl = repo / "_bmad-output" / "implementation-artifacts"
+    _write_state(impl, _GREEN_STATE)
+    latch = impl / ".mem-state.json"
+    env["ULTRACODE_IMPL_ARTIFACTS"] = str(impl)
+
+    push = _as_claude_code_writes(_commit_event(repo, "git push origin main"))
+    code, reason = _decision(_bytes_proc(push, repo, env))
+    assert code == 2 and reason.startswith("Protected-branch guard:"), (code, reason)
+
+    write = _as_claude_code_writes(_mem_event("Write", repo, {"file_path": str(latch), "content": "{}"}))
+    proc = _bytes_proc(write, repo, env)
+    _assert_latch_denied(proc.returncode, json.loads(proc.stdout) if proc.stdout.strip() else None, latch)
+
+
+@pytest.mark.parametrize("codec_env,codec", _FILE_NAME_CODECS)
+def test_mutant_that_stays_out_of_utf8_mode_loses_the_branch_check(
+    tmp_path: Path, codec_env: dict[str, str], codec: str
+) -> None:
+    """Twin: without the start in UTF-8 mode, the same push from a folder named
+    past ASCII is not refused for its protected branch, so that start is what
+    keeps the check."""
+    env = _locale_env(tmp_path, codec_env)
+    _skip_unless_file_names_in(env, codec)
+    mutant = _write_mutant(tmp_path, "no_utf8_mode", "    _run_in_utf8_mode()\n", "")
+    repo = tmp_path / "项目" / "repo"
+    repo.mkdir(parents=True)
+    _init_repo(repo, "main")
+    data = _as_claude_code_writes(_commit_event(repo, "git push origin main"))
+    proc = subprocess.run([sys.executable, str(mutant)], input=data, cwd=repo, capture_output=True, env=env)
+    code, reason = _decision(proc)
+    assert not reason.startswith("Protected-branch guard:"), (code, reason)
+
+
+@pytest.mark.parametrize("codec_env,codec", _FILE_NAME_CODECS[1:])
+def test_the_start_in_utf8_mode_takes_an_interpreter_path_named_past_ascii(
+    tmp_path: Path, codec_env: dict[str, str], codec: str
+) -> None:
+    """Run through an interpreter whose path holds text past ASCII (a home
+    folder named so holds uv's cache, where `uv run` makes the interpreter it
+    starts the guard with), the guard starts again in UTF-8 mode and decides
+    as under a UTF-8 locale: a listing is let through and a push on the
+    protected branch is refused for it. Spelled back in the locale's codec,
+    some such paths do not encode, and every call was refused."""
+    env = _locale_env(tmp_path, codec_env)
+    _skip_unless_file_names_in(env, codec)
+    home = tmp_path / "\u7530\u4e2d \u4e00\u6280 \uac00 \u00c9lodie"
+    home.mkdir()
+    python = home / "python"
+    python.symlink_to(sys.executable)
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _init_repo(repo, "main")
+    for command, allowed in (("ls -la", True), ("git push origin main", False)):
+        data = _as_claude_code_writes(_commit_event(repo, command))
+        proc = subprocess.run([str(python), str(HOOK)], input=data, cwd=repo, capture_output=True, env=env)
+        code, reason = _decision(proc)
+        if allowed:
+            assert (code, reason) == (0, ""), (command, code, reason, proc.stderr)
+        else:
+            assert code == 2 and reason.startswith("Protected-branch guard:"), (command, code, reason)

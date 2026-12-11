@@ -63,7 +63,10 @@ Stop, so a budget hook that exited 1 would only print a hook error, and the
 turn it should have counted would be lost. A Stop event that is not a JSON
 object, or that is nested past what Python reads, reads as no event: the
 injected ULTRACODE_* values still name the state dir and the story, so the
-turn is counted. Each such read-past is said on stderr, which Claude Code
+turn is counted. The event is read from stdin as bytes and decoded as UTF-8,
+which Claude Code always writes, whatever the locale's codec (below Python
+3.15, the stream's text would be the locale's); one that is not UTF-8 reads
+as no event too. Each such read-past is said on stderr, which Claude Code
 shows in its debug output, and any other error ends the hook with exit 0 and
 its name on stderr.
 
@@ -164,14 +167,37 @@ def _warn(message: str) -> None:
     print(f"budget_stop: {message}", file=sys.stderr)
 
 
+def _as_file_name(path: str) -> str:
+    """A path the event names, spelled as this Python spells file names.
+
+    The event is read as UTF-8. Below Python 3.15, on Linux and the other POSIX
+    systems where Python spells file names in a locale's codec that is not
+    UTF-8 (GB18030, say), the same text would name another folder, so it is
+    spelled back from its UTF-8 bytes. Windows and macOS need nothing.
+    """
+    if os.name != "posix" or sys.flags.utf8_mode:
+        return path
+    if sys.getfilesystemencoding().lower().replace("_", "-") in ("utf-8", "utf8"):
+        return path
+    return os.fsdecode(path.encode("utf-8", "surrogatepass"))
+
+
 def _read_event() -> dict:
-    """The Stop event, or {} for one that is absent or cannot be read as a JSON object."""
+    """The Stop event, read from stdin as bytes and decoded as UTF-8, which
+    Claude Code always writes, whatever the locale's codec; {} for one that is
+    absent, is not UTF-8, or cannot be read as a JSON object."""
     try:
-        raw = sys.stdin.read()
+        raw = sys.stdin.buffer.read().decode("utf-8")
         event = json.loads(raw) if raw.strip() else {}
+    except UnicodeDecodeError as error:
+        _warn(
+            "the Stop event is not UTF-8, which Claude Code always writes (byte "
+            f"0x{error.object[error.start]:02x} at offset {error.start}); reading it as no event"
+        )
+        return {}
     except (ValueError, RecursionError) as exc:
-        # ValueError covers JSON that does not parse and stdin that is not
-        # text; RecursionError, JSON nested past what Python reads.
+        # ValueError covers JSON that does not parse and a stdin already
+        # closed; RecursionError, JSON nested past what Python reads.
         _warn(f"the Stop event is not JSON it can read ({type(exc).__name__}); reading it as no event")
         return {}
     if not isinstance(event, dict):
@@ -403,7 +429,7 @@ def main() -> None:
     if cwd is not None and not isinstance(cwd, str):
         _warn(f"the Stop event's cwd is a JSON {type(cwd).__name__}, not a string; reading it as no cwd")
         cwd = None
-    impl = _impl_artifacts(cwd)
+    impl = _impl_artifacts(_as_file_name(cwd) if cwd else cwd)
 
     if impl is None:
         _emit(None)  # nowhere to keep state; proceed silently
