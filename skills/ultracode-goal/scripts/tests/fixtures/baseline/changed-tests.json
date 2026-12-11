@@ -954,6 +954,14 @@
       ],
       "outside": "99b1d8c939c17333895e7523d6c3fa7efc8c3fb25152519c2c539325d9af9dec",
       "words": "the text outside the test functions now holds both the kernel start form's helpers and the 8.1.3 helpers and codec lists that start the guard under a given stdin codec or file-name codec, since 8.1.3's fix for reading the hook input as UTF-8 was merged in beside them"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "7f950eebcdb970a6c0c32cbe29be8047501be0b6339d53cf6f6a8aab8adaa011",
+      "words": "the reviewed sentences of the locale entry of the troubleshooting page now say that the kernel scripts and the Stop hook refuse under a filesystem encoding that is not UTF-8, and the guard only where it cannot start itself again in UTF-8 mode"
     }
   ]
 }
