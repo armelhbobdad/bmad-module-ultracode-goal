@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-UCG is pre-1.0. Security fixes land on the latest `0.x` release only. There is no long-term support branch yet; upgrade to the newest published version before reporting a vulnerability.
+Security fixes land on the latest release only, the one npm serves under the `latest` tag. There is no long-term support branch; upgrade to the newest published version before reporting a vulnerability.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| latest `0.x` | yes           |
-| older `0.x`  | no, upgrade first |
+| Version        | Supported         |
+| -------------- | ----------------- |
+| latest release | yes               |
+| older releases | no, upgrade first |
 
 ## Reporting a Vulnerability
 
