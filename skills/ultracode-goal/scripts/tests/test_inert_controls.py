@@ -196,7 +196,9 @@ def test_the_latch_invariant_says_it_depends_on_the_matcher():
     assert "enforces nothing unless the matcher above covers every tool" in latch_bullet
     assert "recall store" in latch_bullet, "it says what the latch protects now"
     assert "change the latch itself" in latch_bullet
-    assert "Reading the latch stays allowed" in latch_bullet
+    assert "A Bash command that names the latch is refused too, a read included" in latch_bullet
+    assert "reading the latch with the Read tool stays allowed" in latch_bullet
+    assert "Reading the latch stays allowed" not in latch_bullet, "a Bash read of the latch is refused"
     assert "enforces nothing unless the matcher above covers MCP tools" not in latch_bullet
 
 

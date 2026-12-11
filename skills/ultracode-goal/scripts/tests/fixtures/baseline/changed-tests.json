@@ -962,6 +962,16 @@
       ],
       "outside": "7f950eebcdb970a6c0c32cbe29be8047501be0b6339d53cf6f6a8aab8adaa011",
       "words": "the reviewed sentences of the locale entry of the troubleshooting page now say that the kernel scripts and the Stop hook refuse under a filesystem encoding that is not UTF-8, and the guard only where it cannot start itself again in UTF-8 mode"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_inert_controls.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_the_latch_invariant_says_it_depends_on_the_matcher": "28ad42bae0becd3969d3b0ea4eac8ace175561032c7f75f103677d3df6f7b6bd"
+      },
+      "words": "the latch bullet of preflight's stage prose now says that a Bash command that names the latch is refused, a read included, and that reading it with the Read tool stays allowed, so the case pins those words and that the old unqualified sentence is gone"
     }
   ]
 }
