@@ -6335,6 +6335,56 @@ def _blind_pieces(text: str) -> list[tuple[bool, list[str]]]:
     return out
 
 
+def _substitution_texts(text: str) -> list[str]:
+    """Each command or process substitution's body in `text` and each backquote body, outside single quotes, nested
+    ones too, its end found with the quotes inside it read: a `(` in a quoted pattern inside `$(...)` ends nothing. A
+    body no closer ends runs to the end of the text."""
+    out: list[str] = []
+
+    def scan(index: int, closer: str) -> int:
+        quote = ""
+        depth = 0
+        while index < len(text):
+            char = text[index]
+            if quote == "'":
+                quote = "" if char == "'" else quote
+                index += 1
+                continue
+            if char == "\\":
+                index += 2
+                continue
+            if closer == "`" and char == "`":
+                return index + 1
+            if quote == '"':
+                if char == '"':
+                    quote = ""
+            elif char in "'\"":
+                quote = char
+            elif char == "(" and not text.startswith(("$(", "<(", ">("), index - 1 if index else index):
+                depth += 1
+            elif char == ")" and closer == ")":
+                if depth == 0:
+                    return index + 1
+                depth -= 1
+            if (text.startswith("$(", index) or (not quote and text.startswith(("<(", ">("), index))):
+                start = index + 2
+                end = scan(start, ")")
+                out.append(text[start : end - 1] if end <= len(text) and text[end - 1 : end] == ")" else text[start:end])
+                index = end
+                continue
+            if char == "`" and closer != "`":
+                start = index + 1
+                end = scan(start, "`")
+                out.append(text[start : end - 1] if text[end - 1 : end] == "`" else text[start:end])
+                index = end
+                continue
+            index += 1
+        return index
+
+    scan(0, "")
+    return out
+
+
 def _shell_payloads(text: str) -> list[str]:
     """The text a shell runs in `text`, as bash hands it over: each command or process substitution's body; the word
     after a shell's `-c` (or a cluster that holds `c`), or its here-string; `eval`'s words, joined; each later word of
@@ -6342,7 +6392,7 @@ def _shell_payloads(text: str) -> list[str]:
     such text reads its standard input (`... | bash`), each word of each segment of the command, read as code in case
     it is one. A command word counts only where _command_words finds one. Where the quoting does not parse, each word
     of the text quote-blind counts."""
-    payloads = list(_substitution_bodies(text))
+    payloads = _substitution_texts(text)
     segments = _quoted_segments(text)
     if not segments and text.strip():
         return payloads + [word for piece in _blind_pieces(text) for word in piece[1]]
