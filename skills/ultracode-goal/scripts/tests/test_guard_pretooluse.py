@@ -6845,7 +6845,15 @@ def test_an_interpreter_body_is_no_shell_text_beside_a_hand_off(latch_world: _St
     assert wrong == []
 
 
-# --- A command read as bash reads it ---------------------------------------------
+def test_the_text_a_shell_runs_is_found_beside_a_data_body(latch_world: _StoreWorld) -> None:
+    """Beside a `cat` heredoc whose body is data, the latch rule finds the text a shell runs in the command as written,
+    not in the command without that body, whose heredoc operator no delimiter line then ends: Python whose backquotes
+    hold an unclosed quote is let through, and a shell's payload that removes the latch is refused."""
+    latch = latch_world.latch.as_posix()
+    data = "cat >> notes.md <<'EOF'\nDone.\nEOF"
+    allowed = "python3 - <<'EOF'\nnote = \"\"\"Run `ls` then\n`sample:**\"\"\"\nprint(note)\nEOF\n" + data
+    _assert_allowed(*_bash(latch_world, allowed))
+    _assert_latch_denied(*_bash(latch_world, f"{data}\nbash -c 'rm -f {latch}'"), latch_world.latch)
 # A command that names the latch is refused, a read included, whatever bash
 # command names it; a command is read as written and with its line
 # continuations taken out; and a heredoc body a known interpreter other than a

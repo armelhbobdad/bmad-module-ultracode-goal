@@ -5927,6 +5927,16 @@ def _cut(text: str, cuts: list[tuple[int, int, str]]) -> str:
     return "".join(out)
 
 
+def _body_cuts(text: str, cuts: tuple[tuple[int, int, str], ...]) -> list[tuple[int, int, str]]:
+    """The cuts of _heredoc_data_cuts with each delimiter line kept: each runs from its body's start to where its
+    delimiter line starts, so the text it leaves still reads as heredocs (_shell_structure), each body data cut."""
+    out: list[tuple[int, int, str]] = []
+    for start, end, kept in cuts:
+        close = start + text[start:end].rstrip("\n").rfind("\n") + 1
+        out.append((start, close, kept if not kept or kept.endswith("\n") else kept + "\n"))
+    return out
+
+
 @functools.lru_cache(maxsize=64)
 def _without_heredoc_data(command: str) -> str:
     """The command as the latch and store rules read it: each heredoc body bash
@@ -6069,6 +6079,7 @@ def _store_segment(
             rebinds = _command_rebinds(command) or _lexed_command_rebinds(reading)
         return exempt and not rebinds and _exempt_segment(segment, cwd, command)
 
+    whole = command
     for reading in dict.fromkeys((command, _joined_lines(command))):
         cuts = list(_heredoc_data_cuts(reading)) if data else []
         command = _cut(reading, cuts)
@@ -6088,8 +6099,10 @@ def _store_segment(
         for segment, why in _whole_simple_commands(reading, command, lambda text: text):
             if names(segment) and not exempted(segment):
                 return _Segment(segment, why)
-    for reading in dict.fromkeys((command, _joined_lines(command))):
-        text = _cut(reading, list(_heredoc_data_cuts(reading))) if data else reading
+    # The text a shell runs is found in each reading of the command as given, its data bodies cut with their
+    # delimiter lines kept (_body_cuts), so _shell_structure still reads its heredocs.
+    for reading in dict.fromkeys((whole, _joined_lines(whole))):
+        text = _cut(reading, _body_cuts(reading, _heredoc_data_cuts(reading))) if data else reading
         unread = _unread_hand_off(text, depth)
         if unread:
             return _Segment(text, unread, unread=True)
@@ -8294,7 +8307,7 @@ def _record_segment(
             if found is not None:
                 return _unmarked(segment), _unmarked(found[0]), found[1], why
     for reading in dict.fromkeys((command, _joined_lines(command))):
-        text = _cut(reading, list(_heredoc_data_cuts(reading)))
+        text = _cut(reading, _body_cuts(reading, _heredoc_data_cuts(reading)))
         unread = _unread_hand_off(text, depth)
         if unread:
             return command, "", "", unread

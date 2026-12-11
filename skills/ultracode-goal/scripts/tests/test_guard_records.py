@@ -49,7 +49,8 @@ it.
   (`bash -c 'cd docs && ls'`, `timeout 60 bash -c 'ls; echo done'`, a `find -exec sh -c`) are let through, as is a
   Python heredoc body whose quoting bash cannot read beside a later command that may hand text to a shell (`uv run`
   with a parameter among its words, `bash -c`, a parameter as the command word), the same body refused where a shell
-  runs it (`bash <<'EOF'`, a pipe into `bash`). A seeded
+  runs it (`bash <<'EOF'`, a pipe into `bash`), and one beside a `cat` heredoc whose body is data, while a
+  substitution in an unquoted data body is refused. A seeded
   copy of the guard that refuses no hand-off it cannot read lets the fourth shell through.
 - `test_ways_around_the_rule`: a path written through a link the same command makes, after a `cd` the rule does not
   read, below a folder an option names, or through a hard-linked copy, and a moved checkout that spells pin copy 1's
@@ -702,7 +703,9 @@ _HAND_OFFS = {
 # only still holds a `$` or a quote, are read and let through, as are separators inside a payload whose pieces a split
 # blind to quotes cannot read. A heredoc body fed to a program that is no shell is that program's input, never text a
 # shell runs, whatever later command may hand text to one: Python whose quoting bash cannot read is let through beside
-# a runner whose word may be a shell, and refused only where a shell runs it.
+# a runner whose word may be a shell, and refused only where a shell runs it. Beside a `cat` heredoc whose body is
+# data, the text a shell runs is still found in the command as written: Python whose backquotes hold an unclosed
+# quote is let through, and a substitution in an unquoted data body, which bash runs, is refused.
 _INTERPRETER_BODY = "names = load(sample)[\"inputs\"][\".sample/notes\"][\"entries\"]\nold = '''it's'''\n"
 _NESTED = {
     "a-fourth-shell": ("deny", "bash -c \"bash -c \\\"bash -c 'bash -c ls'\\\"\""),
@@ -718,6 +721,11 @@ _NESTED = {
     "an-interpreter-body-beside-a-parameter-command": ("allow", f"python3 - <<'EOF'\n{_INTERPRETER_BODY}EOF\n$RUNNER sample"),
     "the-same-body-a-shell-runs": ("deny", f"bash <<'EOF'\n{_INTERPRETER_BODY}EOF"),
     "the-same-body-piped-into-a-shell": ("deny", f"cat <<'EOF' | bash\n{_INTERPRETER_BODY}EOF"),
+    "an-interpreter-body-beside-a-data-body": (
+        "allow",
+        "python3 - <<'EOF'\nnote = \"\"\"Run `ls` then\n`sample:**\"\"\"\nprint(note)\nEOF\ncat >> notes.md <<'EOF'\nDone.\nEOF",
+    ),
+    "a-substitution-in-an-unquoted-data-body": ("deny", "cat >> notes.md <<EOF\n$(rm -f .git/\"u\"cg/pin.json)\nEOF"),
 }
 
 
