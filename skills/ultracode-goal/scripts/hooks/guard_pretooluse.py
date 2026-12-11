@@ -1745,8 +1745,8 @@ def _current_story(impl: Path | None) -> str | None:
 
 # --- git write detection ----------------------------------------------------
 # `git commit` and `git push` are the targets. A shell segment counts as a git
-# write only when `git` is its LEADING token — once leading `VAR=val`
-# assignments and known exec wrappers are stripped — and the subcommand it would
+# write only when `git` is its LEADING token (once leading `VAR=val`
+# assignments and known exec wrappers are stripped) and the subcommand it would
 # run is exactly one of those verbs. Anchoring on the leading token is what
 # keeps a verb merely MENTIONED (inside an `echo`, a log line, a here-string)
 # from being read as a real commit; matching the verb by exact token equality is
@@ -1766,7 +1766,7 @@ _GIT_WRITE_ANYWHERE = re.compile(
 # Commands that exec another command, so the real leading token sits further
 # right. Extendable on purpose: add a name here and its prefixed form anchors
 # too. A wrapper NOT on this list leaves a non-`git` leading token and its
-# segment is allowed through — the accepted residual, stated in
+# segment is allowed through: the accepted residual, stated in
 # references/preflight.md rather than hidden.
 _EXEC_WRAPPERS = frozenset(
     {
@@ -2379,12 +2379,12 @@ def _shell_payload_verbs(
 ) -> set[str] | None:
     """Verbs written by the string payload of a `sh -c '…'`-style invocation.
 
-    Returns ``None`` — not an empty set — when the payload cannot be located at
+    Returns ``None`` (not an empty set) when the payload cannot be located at
     all, so the caller can fall back to the anywhere-scan instead of reading
     "no payload found" as "no git write here". A LISTED shell wrapper failing
     open is not part of the accepted residual (an UNLISTED one is; see
     test_unlisted_wrapper_is_an_accepted_fail_open), and every other lane that
-    cannot honestly read a segment — unbalanced quotes, `$(…)`/backticks —
+    cannot honestly read a segment (unbalanced quotes, `$(…)`/backticks)
     already biases toward the deny. This one now matches them.
     """
     if depth >= _MAX_SHELL_DEPTH:
@@ -2601,14 +2601,14 @@ def _command_write_verbs(command: str, depth: int, scope: _CommandScope | None =
     #
     #   - Without the newline, `printf ok > .tests-ran-1\ngit commit -m x` is one
     #     segment led by `printf`, which anchors to nothing and waves through a
-    #     real commit — bypassing the protected-branch, tests-ran, freshness AND
+    #     real commit, bypassing the protected-branch, tests-ran, freshness AND
     #     empty-index gates in a single Bash call.
     #   - With ONLY the newline set, the split is quote-blind, so a newline inside
     #     a quoted argument that sits between `git` and its verb
     #     (`git -c foo.bar="a\nb" commit -m x`, and every other
     #     `_GIT_VALUE_OPTIONS` form) tears the command into two fragments that
     #     each fail to tokenize and each miss the newline-anchored fallback
-    #     regex — a real commit, allowed.
+    #     regex: a real commit, allowed.
     #
     # Unioning makes the result a strict SUPERSET of what the separator-only set
     # detects, so this cannot classify less than it did before the newline was
@@ -2625,7 +2625,7 @@ def _command_write_verbs(command: str, depth: int, scope: _CommandScope | None =
     #     the newline did: splitting on `&` is quote-blind too, so
     #     `git -c a.b='x&y' commit -m z` would tear into two fragments that each
     #     fail to tokenize AND each miss the fallback regex (fragment one has no
-    #     verb, fragment two has no `git`) — turning a deny into an allow. Added
+    #     verb, fragment two has no `git`), turning a deny into an allow. Added
     #     as a third member of the union, it can only ever classify MORE.
     #
     # The `\|\|` alternative must precede `\|` so `||` is consumed whole, and
@@ -2693,7 +2693,7 @@ def _unknown_hint(names: list[str]) -> str:
 # clause requires it to equal the SHA the story recorded.
 #
 # Both sides are read as strings from files that already exist for other
-# reasons, so this costs two file reads and one comparison — no `git rev-parse`.
+# reasons, so this costs two file reads and one comparison, no `git rev-parse`.
 # That is not an optimization: recomputing the SHA here would compare against a
 # HEAD that has already moved on any story that commits more than once, and
 # would deny its second commit. Read, never derive.
@@ -2704,7 +2704,7 @@ _MARKER_BASELINE_RE = re.compile(r"^baseline=(.*)$", re.MULTILINE)
 def _marker_baseline_sha(marker: Path) -> str | None:
     """The SHA on the marker's FIRST `baseline=` line, whitespace-stripped.
 
-    None when the marker cannot be read at all or carries no such line — both
+    None when the marker cannot be read at all or carries no such line, both
     of which the caller treats as a deny, not as "check not applicable".
     """
     try:
@@ -2739,7 +2739,7 @@ def _marker_freshness_gate(marker: Path, baseline: Path) -> None:
     marker_sha = _marker_baseline_sha(marker)
     if marker_sha is None:
         _deny(
-            "Marker-freshness guard: refusing `git commit` — the tests-ran "
+            "Marker-freshness guard: refusing `git commit` \u2014 the tests-ran "
             f"marker {marker} carries no `baseline=<sha>` line, so it cannot be "
             f"tied to the commit this story started from ({baseline}) and may "
             "be a marker replayed from an earlier code state. Failing closed. "
@@ -2753,28 +2753,28 @@ def _marker_freshness_gate(marker: Path, baseline: Path) -> None:
     baseline_sha = _recorded_baseline_sha(_Bounded(baseline))
     if baseline_sha is None:
         _deny(
-            "Marker-freshness guard: refusing `git commit` — this story's "
+            "Marker-freshness guard: refusing `git commit` \u2014 this story's "
             f"recorded baseline {baseline} is missing or unreadable, so the "
             f"tests-ran marker {marker} cannot be checked against it. Failing "
             "closed. If this story has already committed, restore that file "
             "(the full 40-hex commit this story started from, one line); if it "
-            "has not yet committed — a fresh story at a resume boundary never "
-            "had one — write it now from `git rev-parse HEAD` exactly as step 0 "
+            "has not yet committed \u2014 a fresh story at a resume boundary never "
+            "had one \u2014 write it now from `git rev-parse HEAD` exactly as step 0 "
             "does. Then re-run the story's test/lint/build to green, rewrite "
             f"{marker} with a `baseline=<sha>` line copied verbatim from it, "
-            "and commit — each write its own, prior tool call, never chained "
+            "and commit \u2014 each write its own, prior tool call, never chained "
             "into the commit command."
         )
     if marker_sha != baseline_sha:
         _deny(
-            "Marker-freshness guard: refusing `git commit` — the tests-ran "
+            "Marker-freshness guard: refusing `git commit` \u2014 the tests-ran "
             f"marker {marker} records baseline={marker_sha}, but this story's "
             f"recorded baseline {baseline} is {baseline_sha}. The marker was "
             "written against a different code state, so it proves nothing "
             "about the tree being committed now. Re-run the story's "
             f"test/lint/build to green, then rewrite {marker} with a "
             f"`baseline=<sha>` line copied verbatim from {baseline} (copied, "
-            "never re-derived from `git rev-parse HEAD` — the baseline does "
+            "never re-derived from `git rev-parse HEAD` \u2014 the baseline does "
             "not move while the story runs), then commit. The rewrite must be "
             "its own, prior tool call: the guard pre-evaluates the command "
             "string, so a marker written in the same compound command as the "
@@ -3035,7 +3035,7 @@ def _unskip_gate(cwd: str | None, story: str | None) -> None:
         text = _Bounded(checklist).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         _deny(
-            "Un-skip proof: refusing `git commit` — the acceptance-test "
+            "Un-skip proof: refusing `git commit` \u2014 the acceptance-test "
             f"checklist {checklist} exists but could not be read, so the staged "
             "acceptance tests cannot be verified un-skipped. Failing closed. "
             "Repair or regenerate the checklist, then commit."
@@ -3064,7 +3064,7 @@ def _unskip_gate(cwd: str | None, story: str | None) -> None:
         readable, blob = _staged_blob(rel, cwd)
         if not readable:
             _deny(
-                "Un-skip proof: refusing `git commit` — `git show :"
+                "Un-skip proof: refusing `git commit` \u2014 `git show :"
                 f"{rel}` failed, or that content is larger than {_READ_BOUND:,} "
                 "bytes, the most the guard reads, so the staged content of an acceptance-test "
                 f"file named by {source} could not be read. Failing "
@@ -3075,7 +3075,7 @@ def _unskip_gate(cwd: str | None, story: str | None) -> None:
             still_skipped.append(rel)
     if still_skipped:
         _deny(
-            "Un-skip proof: refusing `git commit` — the staged content of "
+            "Un-skip proof: refusing `git commit` \u2014 the staged content of "
             f"{', '.join(still_skipped)} still contains `{_SKIP_TOKEN}`, so this "
             "commit would capture a story whose acceptance tests are skipped "
             "rather than green. Un-skip every acceptance test the checklist "
@@ -8581,7 +8581,7 @@ def _git_write_gates(cwd: str | None, verbs: set[str], unknown: list[str]) -> No
         if marker is None or baseline is None or not marker.is_file():
             target = str(marker) if marker else "<impl-artifacts>/.tests-ran-<story>"
             _deny(
-                "Tests-ran guard: refusing `git commit` — no tests-ran marker "
+                "Tests-ran guard: refusing `git commit` \u2014 no tests-ran marker "
                 f"for the current story ({story or 'unknown'}). Run the story's "
                 f"test/lint/build to green and write {target} before committing. "
                 "Commit only at a verified-green story boundary.",
@@ -8590,7 +8590,7 @@ def _git_write_gates(cwd: str | None, verbs: set[str], unknown: list[str]) -> No
         _marker_freshness_gate(marker, baseline)
         if not _staged_index_nonempty(cwd):
             _deny(
-                "Empty-index guard: refusing `git commit` — the staged index is "
+                "Empty-index guard: refusing `git commit` \u2014 the staged index is "
                 "empty (or could not be read), so this commit would capture no "
                 "work. Stage this story's paths in a prior, SEPARATE tool call "
                 "(`git add <this story's paths>`), then commit as a second, "

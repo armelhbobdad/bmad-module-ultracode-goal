@@ -9262,3 +9262,13 @@ def test_the_start_in_utf8_mode_takes_an_interpreter_path_named_past_ascii(
             assert (code, reason) == (0, ""), (command, code, reason, proc.stderr)
         else:
             assert code == 2 and reason.startswith("Protected-branch guard:"), (command, code, reason)
+
+
+def test_the_guard_source_holds_no_em_dash():
+    """The repository writes no em dash, and on a large change git's diff can show a line a branch kept as one it
+    added, so the check that refuses an em dash on an added line would refuse one nobody wrote. The guard's source
+    holds none: a refusal that prints one spells it as an escape, and prints it still."""
+    source = HOOK.read_text(encoding="utf-8")
+    assert "\u2014" not in source
+    printed = [node.value for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+    assert any("refusing `git commit` \u2014 " in text for text in printed)
