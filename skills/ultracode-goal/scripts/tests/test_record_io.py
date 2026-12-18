@@ -1284,27 +1284,25 @@ def test_a_line_nested_past_what_json_reads_is_one_that_does_not_read(reader, tm
     assert str(raised.value) == f"{log}: line 3 is not a whole entry, and no cut-line entry right after it names it"
 
 
-def test_a_step_log_line_nested_past_what_json_writes_is_refused_naming_it(tmp_path, monkeypatch):
-    """A step-log line Python's JSON reader reads but its writer cannot write back, nested past the writer's depth (on
-    3.15, from about 58,000 levels, where the reader goes to about 65,000), is refused naming its line in the file,
-    like a number JSON does not carry. The writer's RecursionError is raised here for the nested entry alone, so the
-    case runs on every version."""
+def test_a_step_log_line_nested_past_a_fixed_depth_is_refused_naming_it(tmp_path):
+    """A step-log entry nested 100 levels deep, the entry itself the first, is read, and one of 101 is refused naming
+    its line in the file, like a number JSON does not carry, on every version: UCG writes a step-log entry back inside
+    a record of its own, so one Python's JSON reader reads just short of where it stops would fail a later write. In
+    any other log such an entry reads."""
     record_io = _record_io()
     log = tmp_path / "step-log.jsonl"
-    log.write_bytes(_NOTE + b"\n" + _nested(8) + _NOTE)
-    written = record_io._encode_line
-
-    def writer(record: dict) -> bytes:
-        if "x" in record:
-            raise RecursionError("maximum recursion depth exceeded while encoding a JSON object")
-        return written(record)
-
-    monkeypatch.setattr(record_io, "_encode_line", writer)
-    with pytest.raises(record_io.RecordError) as raised:
-        record_io.read_lines(log, schema=1, operator=True)
-    assert str(raised.value) == (
-        f"{log}: line 3 holds a value nested deeper than Python's JSON writer goes, which UCG cannot write back as a line"
-    )
+    log.write_bytes(_NOTE + b"\n" + _nested(99) + _NOTE)
+    entries = record_io.read_lines(log, schema=1, operator=True)
+    assert len(entries) == 3 and record_io.encode_line({"schema": 1, "entries": entries})
+    for data in (_nested(100), _nested(900), b'{"schema": 1, "entry": "sample-note", "x": ' + b'{"y": [' * 50 + b"]}" * 50 + b"}\n"):
+        log.write_bytes(_NOTE + b"\n" + data + _NOTE)
+        with pytest.raises(record_io.RecordError) as raised:
+            record_io.read_lines(log, schema=1, operator=True)
+        assert str(raised.value) == (
+            f"{log}: line 3 holds a value nested deeper than 100 levels, which UCG cannot write back as a line"
+        )
+    log.write_bytes(_NOTE + _nested(100) + _NOTE)
+    assert len(record_io.read_lines(log, schema=1)) == 3
 
 
 # A line of white space as the operator's editor or input method leaves it, in UTF-8.

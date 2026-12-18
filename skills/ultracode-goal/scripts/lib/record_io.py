@@ -450,14 +450,33 @@ def _operator_lines(data: bytes) -> tuple[bytes, list[int]]:
 _LINE_NUMBER = re.compile(r"line (\d+)")
 
 
+# The deepest an entry of a log only the operator writes nests its lists and objects, the entry itself the first level.
+# A fixed depth, far short of where Python's JSON reader and writer stop: UCG writes such an entry back inside a record
+# of its own, a few levels deeper, so one read just short of that stop would fail a write after the first.
+_OPERATOR_LEVELS = 100
+
+
+def _nested_past(value: object, levels: int) -> bool:
+    """Whether `value` nests lists and objects more than `levels` deep, read without recursion."""
+    pending = [(value, 1)]
+    while pending:
+        item, depth = pending.pop()
+        if not isinstance(item, (dict, list)):
+            continue
+        if depth > levels:
+            return True
+        pending.extend((inner, depth + 1) for inner in (item.values() if isinstance(item, dict) else item))
+    return False
+
+
 def _operator_entries(data: bytes, check, note) -> list[dict]:
     """Every entry of a log holding `data` that only the operator writes, the step log, in order, by the rule the
     fenced log_entries keeps, read in the bytes _operator_lines gives: a line that holds only white space is no entry,
     and a last line no line feed ends is read as that line ended by one. A line after the last whole entry is no
     append under way, since UCG appends nothing there: it refuses the log, as does an entry UCG cannot write back as
-    a line (encode_line: a NaN or infinite number, a lone surrogate, or a value nested deeper than Python's JSON
-    writer goes), and a line nested deeper than its JSON reader goes reads as one that is not a whole entry. Each
-    refusal and note names a line by its number in the file."""
+    a line (encode_line: a NaN or infinite number, or a lone surrogate) or one nested more than _OPERATOR_LEVELS deep,
+    and a line nested deeper than Python's JSON reader goes reads as one that is not a whole entry. Each refusal and
+    note names a line by its number in the file."""
     kept, numbers = _operator_lines(data)
 
     def in_file(text: str) -> str:
@@ -474,6 +493,11 @@ def _operator_entries(data: bytes, check, note) -> list[dict]:
     except RecordError as error:
         raise RecordError(in_file(str(error))) from None
     for index in indexes:
+        if _nested_past(entries[index], _OPERATOR_LEVELS):
+            raise RecordError(
+                f"line {numbers[index]} holds a value nested deeper than {_OPERATOR_LEVELS} levels, which UCG cannot "
+                "write back as a line"
+            )
         try:
             encode_line(entries[index])
         except UnicodeEncodeError:
@@ -485,11 +509,6 @@ def _operator_entries(data: bytes, check, note) -> list[dict]:
             raise RecordError(
                 f"line {numbers[index]} holds a number JSON does not carry (NaN, Infinity, or one too large for a "
                 "float), which UCG cannot write back as a line"
-            ) from None
-        except RecursionError:
-            raise RecordError(
-                f"line {numbers[index]} holds a value nested deeper than Python's JSON writer goes, which UCG cannot "
-                "write back as a line"
             ) from None
     return [entries[index] for index in indexes]
 

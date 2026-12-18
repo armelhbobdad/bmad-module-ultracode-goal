@@ -195,7 +195,8 @@ records it writes beside the pin.
   reads as holding its entries alone: a launch consumes the boundary
   declaration it holds. A line there that does not read (one whose bytes are
   not UTF-8 and hold no ASCII white space alone, one nested deeper than
-  Python's JSON reader goes) refuses the launch in one line naming the line
+  Python's JSON reader goes), or whose entry is nested deeper than 100
+  levels, refuses the launch in one line naming the line
   and the way out of mending or removing it outside the session, where a
   segment record, which UCG writes, with such a line names its lines put
   back as UCG wrote them.
@@ -768,20 +769,28 @@ def test_a_step_log_entry_ucg_cannot_write_back(value, repository, tmp_path, mon
 _PAST_THE_READER = 200_000
 
 
-def test_a_step_log_line_nested_past_what_python_reads(repository, tmp_path, monkeypatch):
-    """A step-log line nested deeper than Python's JSON reader goes is a line that does not read: preflight's launch,
-    a kernel script's gone start path and rearm.py's reading of the step log each refuse in one line naming it and
-    the step log's way out, with no traceback, and nothing is written."""
+@pytest.mark.parametrize(
+    ("depth", "why"),
+    [
+        (_PAST_THE_READER, "is not a whole entry, and no cut-line entry right after it names it"),
+        (900, "holds a value nested deeper than 100 levels, which UCG cannot write back as a line"),
+    ],
+    ids=["past-what-python-reads", "past-a-fixed-depth"],
+)
+def test_a_step_log_line_nested_too_deep(depth, why, repository, tmp_path, monkeypatch):
+    """A step-log line nested deeper than Python's JSON reader goes is a line that does not read, and one nested past a
+    fixed depth is one UCG cannot write back: preflight's launch, a kernel script's gone start path and rearm.py's
+    reading of the step log each refuse in one line naming it and the step log's way out, with no traceback, and
+    nothing is written."""
     fixture = repository
     _launched(fixture)
     log = _path(fixture, "step-log")
     log.parent.mkdir(parents=True, exist_ok=True)
-    nested = b'{"schema": 1, "entry": "sample-note", "x": ' + b"[" * _PAST_THE_READER + b"]" * _PAST_THE_READER + b"}\n"
+    nested = b'{"schema": 1, "entry": "sample-note", "x": ' + b"[" * depth + b"]" * depth + b"}\n"
     line = _lib().pin_common.step_log_line("boundary-declaration").encode("utf-8")
     log.write_bytes(b'{"schema": 1, "entry": "sample-note"}\n\n' + nested + line + b"\n")
     refusal = (
-        f"{log}: line 3 is not a whole entry, and no cut-line entry right after it names it; mend or remove that line, "
-        "outside the session"
+        f"{log}: line 3 {why}; mend or remove that line, outside the session"
     )
     before = _tree(_state_root(fixture))
     done = fixture.run(kernel_form=True)
