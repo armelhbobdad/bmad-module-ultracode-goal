@@ -141,9 +141,26 @@ its ``session_id``, and the session's ``claude`` process:
   Epic-close record it reads ``epic``, the Epic id as the run record holds it,
   and ``written_at``.
 
+A segment's tip record, ``tip/<segment id>.jsonl``, holds one story-start entry
+for each story start ``preflight_check.py --assert-armed`` made. Such an entry
+names the run, the story and, where no closing entry of the run carries it, the
+outcome of the story before it; a closing entry, which the end of a run leaves,
+names the run and the outcome of its last story. The functions below read both
+kinds, and never ``.current-story``, a file the session writes. A record of
+theirs that cannot be read raises, naming the file and the way out:
+
+- ``run_entries`` is every entry of one run, from the record of the segment it was
+  launched in to the latest one, since a re-pin opens a segment inside a run;
+- ``current_story`` is the story a session is on, the one the latest start of its
+  run names; ``previous_story`` the one whose outcome a start has to record;
+- ``gated_stories`` is the outcome of each story a segment gated, the latest one
+  recorded, across every run and every Epic of the segment;
+- ``starts_with_entries`` sets the starts a run made beside their entries.
+
 Stdlib only, and, inside the functions that need them, ``lib/vocab.py`` for that
-bound and ``lib/record_io.py`` for the writing of a run record and the one rule a
-log is read by; POSIX only (``pwd``).
+bound, ``lib/record_io.py`` for the writing of a run record and the one rule a
+log is read by, and ``lib/ids.py`` and ``lib/launch_steps.py`` for a segment id's
+form and the reading of a tip record; POSIX only (``pwd``).
 """
 
 from __future__ import annotations
@@ -790,3 +807,97 @@ def run_rules_apply(common_dir: str | os.PathLike, hook_input: dict, process: Pr
     if process is None or not isinstance(session_id, str) or not session_id:
         runs += still_open
     return any(not _epic_closed(common_dir, run) for run in runs)
+
+
+# ---------------------------------------------------------------------------
+# The story starts
+# ---------------------------------------------------------------------------
+
+# The highest schema this release reads of an entry of a tip record.
+TIP_SCHEMA = 1
+# The entries of a tip record that a segment's launch, a story's start and the end of a run leave.
+SEGMENT_OPEN_ENTRY = "segment-open"
+STORY_START_ENTRY = "story-start"
+CLOSING_ENTRY = "closing"
+# The key under which a story-start or a closing entry holds a story's outcome: its `story` and its `outcome`.
+STORY_OUTCOME = "story_outcome"
+# The outcomes a gate's verdict gives a story, and the one of a story whose outcome cannot be recomputed.
+GATED_OUTCOMES = ("advance", "defer", "reloop")
+UNREADABLE = "unreadable"
+
+
+class StartsWithEntries(NamedTuple):
+    """The starts a run made, beside their entries: the entry of each start, None for one that left none, and the share
+    of the starts that have one, None where there was no start."""
+
+    entries: list[dict | None]
+    ratio: float | None
+
+
+def tip_entries(common_dir: str | os.PathLike, segment: str) -> list[dict]:
+    """Every entry of the tip record of the segment `segment`, in order; none where it has none."""
+    from lib import launch_steps  # noqa: PLC0415
+
+    return launch_steps.read_log(record_path("tip-record", common_dir, segment_id=segment), TIP_SCHEMA)
+
+
+def run_entries(common_dir: str | os.PathLike, run: dict) -> list[dict]:
+    """Every entry of the run `run`, a run record, the latest last. The tip records of the segments before the one the
+    run was launched in are not read: they hold none of it."""
+    from lib.ids import SEGMENT_ID  # noqa: PLC0415
+
+    folder = record_path("tip-record", common_dir, segment_id="any").parent
+    segments = sorted(path.stem for path in folder.glob("*.jsonl") if SEGMENT_ID.fullmatch(path.stem) and path.stem >= run["segment"])
+    entries = [entry for segment in segments for entry in tip_entries(common_dir, segment)]
+    return [entry for entry in entries if entry.get("run_id") == run["run_id"]]
+
+
+def _starts(entries: list[dict]) -> list[dict]:
+    return [entry for entry in entries if entry.get("entry") == STORY_START_ENTRY]
+
+
+def current_story(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> str | None:
+    """The story the session of `hook_input` is on, `hook_input` and `process` given as run_of takes them: the one the
+    latest story-start entry of its run names. None where the session is in no run, or its run started no story."""
+    run = run_of(common_dir, hook_input, process)
+    starts = [] if run is None else _starts(run_entries(common_dir, run))
+    return starts[-1].get("story") if starts else None
+
+
+def previous_story(entries: list[dict], story: str) -> str | None:
+    """The story whose outcome a start of `story` made now has to record, from the entries of its run (run_entries):
+    the latest story with a start among them other than `story` itself. None where there is none, and where a closing
+    entry after that story's latest start carries its outcome already."""
+    for index in range(len(entries) - 1, -1, -1):
+        entry = entries[index]
+        if entry.get("entry") != STORY_START_ENTRY or entry.get("story") == story:
+            continue
+        closings = [later.get(STORY_OUTCOME) for later in entries[index:] if later.get("entry") == CLOSING_ENTRY]
+        carried = any(isinstance(held, dict) and held.get("story") == entry.get("story") for held in closings)
+        return None if carried else entry.get("story")
+    return None
+
+
+def gated_stories(common_dir: str | os.PathLike, segment: str) -> dict[str, str]:
+    """The outcome of each story the segment `segment` gated, by its story id, in the order the outcomes were first
+    recorded: one for each story, the latest. A story whose latest outcome is no gate's verdict is none of them. The
+    close of an Epic ends nothing here: the next Epic's first gated story is the segment's next one."""
+    latest: dict[str, str] = {}
+    for entry in tip_entries(common_dir, segment):
+        held = entry.get(STORY_OUTCOME)
+        if isinstance(held, dict):
+            latest[held.get("story")] = held.get("outcome")
+    return {story: outcome for story, outcome in latest.items() if outcome in GATED_OUTCOMES}
+
+
+def starts_with_entries(common_dir: str | os.PathLike, run: dict, starts: list[str]) -> StartsWithEntries:
+    """The entry of each start in `starts`, the story ids of the starts the run `run` made, in order: a story started
+    again has an entry for each of its starts, taken in their order."""
+    left = _starts(run_entries(common_dir, run))
+    found: list[dict | None] = []
+    for story in starts:
+        entry = next((entry for entry in left if entry.get("story") == story), None)
+        if entry is not None:
+            left.remove(entry)
+        found.append(entry)
+    return StartsWithEntries(found, sum(entry is not None for entry in found) / len(found) if found else None)

@@ -29,6 +29,8 @@ equal to this module, value for value. A change here is made there too.
   stood as it was written, or was missing, unreadable or changed.
 - ``HANDOFF_FRESH_SECONDS``: how long a handoff slot counts after the guard wrote
   it: past that it stops no call, and no kernel script takes it.
+- ``GIT_PROGRAM_KEYS``: the keys of a git configuration whose value is a program, as
+  patterns: the ones a story start lists from the repository's own configuration.
 - ``KERNEL_SCRIPTS``: the top-level kernel scripts, every script directly under
   ``scripts/`` but the three install-time ones (``merge_config.py``,
   ``merge_customization.py`` and ``merge_help_csv.py``), which run through uv.
@@ -101,6 +103,62 @@ RUN_END_REASONS = ("session-gone", "record-lost")
 
 # How long a handoff slot counts after the guard wrote it, in seconds.
 HANDOFF_FRESH_SECONDS = 120
+
+# The keys of a git configuration whose value is a program git runs, or a file git reads further keys from. Each is
+# lowercase, `*` standing for any text, so a key matches once it is lowered.
+GIT_PROGRAM_KEYS = (
+    "alias.*",
+    "browser.*.cmd",
+    "browser.*.path",
+    "core.alternaterefscommand",
+    "core.askpass",
+    "core.editor",
+    "core.fsmonitor",
+    "core.gitproxy",
+    "core.hookspath",
+    "core.pager",
+    "core.sshcommand",
+    "credential.helper",
+    "credential.*.helper",
+    "diff.external",
+    "diff.*.command",
+    "diff.*.textconv",
+    "difftool.*.cmd",
+    "difftool.*.path",
+    "filter.*.clean",
+    "filter.*.process",
+    "filter.*.smudge",
+    "gc.recentobjectshook",
+    "gpg.program",
+    "gpg.*.program",
+    "gpg.ssh.defaultkeycommand",
+    "guitool.*.cmd",
+    "hook.*.command",
+    "include.path",
+    "includeif.*.path",
+    "instaweb.browser",
+    "instaweb.httpd",
+    "interactive.difffilter",
+    "man.*.cmd",
+    "man.*.path",
+    "merge.*.driver",
+    "mergetool.*.cmd",
+    "mergetool.*.path",
+    "pager.*",
+    "remote.*.receivepack",
+    "remote.*.uploadpack",
+    "remote.*.vcs",
+    "sendemail.cccmd",
+    "sendemail.headercmd",
+    "sendemail.sendmailcmd",
+    "sendemail.tocmd",
+    "sequence.editor",
+    "submodule.*.update",
+    "tar.*.command",
+    "trailer.*.cmd",
+    "trailer.*.command",
+    "uploadpack.packobjectshook",
+)
 
 KERNEL_SCRIPTS = (
     "carry_build_cache.py",

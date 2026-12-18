@@ -7,6 +7,12 @@
     { "phase": "gate", "bytes": 2138, "fragment": "stage-prose-kernel-form.yaml" },
     { "phase": "gate", "bytes": 112, "fragment": "search-without-a-grep-tool.yaml" },
     { "phase": "builder", "bytes": 525, "fragment": "stage-prose-kernel-form.yaml" },
-    { "phase": "gate", "bytes": 473, "fragment": "stage-prose-kernel-form.yaml" }
+    { "phase": "gate", "bytes": 473, "fragment": "stage-prose-kernel-form.yaml" },
+    { "phase": "builder", "bytes": 727, "fragment": "assert-armed-every-story-start.yaml" },
+    { "phase": "builder", "bytes": 176, "fragment": "max-stories-terminal-verdict.yaml" },
+    { "phase": "builder", "bytes": 571, "fragment": "stage-deleted-paths-before-sweep.yaml" },
+    { "phase": "builder", "bytes": 458, "fragment": "delegated-runs-end-in-reply.yaml" },
+    { "phase": "builder", "bytes": 733, "fragment": "heartbeat-counts-epic-stories.yaml" },
+    { "phase": "gate", "bytes": 235, "fragment": "assert-armed-every-story-start.yaml" }
   ]
 }

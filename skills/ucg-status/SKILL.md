@@ -183,7 +183,7 @@ Three things are worth saying out loud alongside it:
 | re-loops this run | how many times this run re-entered a story, from the heartbeat |
 | profile | the profile the run is on, from the heartbeat |
 | updated | when the heartbeat was last written: this with `phase` is how a reader judges liveness |
-| stories | one row per in-scope story: phase, verdict, attempts, re-loops; a story that still owes its gate evidence commit or a re-gate says so (see below) |
+| stories | one row per story the heartbeat lists (the stories the run invocation that last wrote it reached, and the Epic's other stories whose entries the heartbeat held when that invocation began, less an earlier invocation's entry for a story whose split is recorded, which that invocation's first heartbeat write drops): phase, verdict, attempts, re-loops; a story that still owes its gate evidence commit or a re-gate says so (see below) |
 | escalations | one block per escalation on disk (see below) |
 | deferred work | every row of the ledger, across every run it has accumulated |
 | decision log tail | the run's own account of itself, last lines - only when `--run-dir` was passed (§1) |
@@ -209,8 +209,9 @@ the block carries one of two lines, and they mean different things:
 A raw marker for a story the gate advanced is not an escalation at all: the gate decided
 completion and the overrun is a sizing note in the decision log. A story counts as
 advanced when its heartbeat entry's verdict is `advance` or `defer`, or when its
-`sprint-status.yaml` row reads `done` (a later invocation's heartbeat no longer lists
-it). It renders under stories as `turn ceiling reached; the story advanced at its gate,
+`sprint-status.yaml` row reads `done` (the heartbeat does not list a story the gate
+advanced in an 8.x invocation before the last one, or before another Epic's run last
+wrote the heartbeat). It renders under stories as `turn ceiling reached; the story advanced at its gate,
 so this is a sizing note and nothing is pending`, on that story's row, or on a line of
 its own when the heartbeat no longer lists it, and not under escalations.
 

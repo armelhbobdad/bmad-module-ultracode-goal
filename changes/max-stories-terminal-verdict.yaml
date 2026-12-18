@@ -1,0 +1,5 @@
+type: fixed
+scope: ultracode-goal
+summary: |
+  The work bound of `--max-stories N` now counts only a story's terminal verdict, `advance`, `defer` or `escalate`, and a `reloop` runs to its re-gate inside the same invocation before the bound is checked. The finding: the Execute stage counted the stories an invocation had taken to a gate verdict, and a `reloop` is one, so an invocation could reach its bound on it and stop, leaving the story between its failed gate and its re-gate for the next invocation to pick up. The stage prose a builder reads grows by the clause that says so. A script that counts the verdicts was rejected, since the bound is the conductor's own to check between two stories and the verdict it counts is the one it has just read; deleting the bound was rejected too, since a driver that starts one session per story relies on it.
+issues: [323]
