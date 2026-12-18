@@ -6455,7 +6455,7 @@ def _latch_gate(event: dict, state_path: Path) -> None:
                 state_path,
                 f"refusing a {tool_name} call whose {key} reaches into "
                 "'.claude-mem'. While a run latch is present, nothing reads or "
-                "writes claude-mem's files.",
+                "writes claude-mem's files." + (f" {_message_way('`.claude-mem`')}" if key == "command" else ""),
             )
 
     # 3) The latch-path rule (decision 11), whatever the latch holds: a call
@@ -7811,7 +7811,8 @@ def _hook_script_gate(command: str) -> None:
             f"UltraCode-Goal guard, rule {_HOOK_SCRIPT_RULE}: refusing this Bash command, because it runs "
             f"{', '.join(names)}, a script under scripts/hooks/, which no tool call runs on this repository, which a "
             "segment launch pinned. The way out: Claude Code starts the hooks itself, from the hook commands in the "
-            "local settings file, and a test run exercises one (the hook's tests start it on a sample input)."
+            "local settings file, and a test run exercises one (the hook's tests start it on a sample input). "
+            + _message_way("a hook script")
         )
 
 
@@ -8522,8 +8523,9 @@ def _unread_hand_off(text: str, depth: int) -> str:
         )
     if depth <= 0 and _hands_text_to_a_shell(text, blind=True):
         return (
-            f"it hands text to a shell more than {_PAYLOAD_DEPTH} levels down (a shell's `-c`, `eval`, a here-string "
-            "or a pipe into a shell, nested), past where the guard reads the text a shell runs"
+            f"it hands text to a shell more than {_PAYLOAD_DEPTH} levels down (a shell's `-c`, `eval`, a here-string, "
+            "a pipe into a shell, a `$(...)`, `<(...)` or `>(...)` or a backquote substitution, nested), past where the "
+            "guard reads the text a shell runs"
         )
     return ""
 

@@ -518,8 +518,21 @@ _MESSAGE_WAY = (
 )
 
 
-@pytest.mark.parametrize("case", ["a-record-a-body-names", "the-run-latch-a-body-names", "the-store-a-body-names", "a-kernel-script-a-body-runs"])
+@pytest.mark.parametrize(
+    "case",
+    [
+        "a-record-a-body-names",
+        "the-run-latch-a-body-names",
+        "the-store-a-body-names",
+        "a-kernel-script-a-body-runs",
+        "a-hook-script-a-body-runs",
+        "a-hook-script-a-message-names-beside-a-runner",
+        "the-claude-mem-folder-a-body-names",
+    ],
+)
 def test_a_deny_a_message_meets_names_the_file_way_out(case, launch_repository, tmp_path):
+    """Each deny a commit message or a pull request's body meets names the way out for one, and that way out, followed
+    as it reads (the text written with the Write tool, then its file passed), is let through."""
     fixture = launch_repository
     env = _python_folder(fixture, "sample-python")
     start, common = _pin(fixture, env, _impl_values(fixture))
@@ -532,9 +545,15 @@ def test_a_deny_a_message_meets_names_the_file_way_out(case, launch_repository, 
         "a-record-a-body-names": "Reads **/ucg/pin.json first.",
         "the-run-latch-a-body-names": f"Reads {impl / '.mem-state.json'} first.",
         "the-store-a-body-names": f"Reads {store / 'runs' / 'sample.jsonl'} first.",
-    }.get(case)
-    if body is None:
-        command = 'gh pr create --title sample --body "Runs `python3 gate_eval.py` first."'
+        "a-kernel-script-a-body-runs": "Runs `python3 gate_eval.py` first.",
+        "a-hook-script-a-body-runs": f"Runs `python3 {_GUARD}` first.",
+        "a-hook-script-a-message-names-beside-a-runner": f"fix(sample): {_GUARD} reads its input once",
+        "the-claude-mem-folder-a-body-names": "Reads ~/.claude-mem first.",
+    }[case]
+    if case.endswith("-body-runs"):
+        command = f'gh pr create --title sample --body "{body}"'
+    elif case.endswith("-beside-a-runner"):
+        command = f"uv run pytest -q && git commit -m \"$(cat <<'EOF'\n{body}\nEOF\n)\""
     else:
         command = f"gh pr create --title sample --body \"$(cat <<'EOF'\n{body}\nEOF\n)\""
 
@@ -543,6 +562,13 @@ def test_a_deny_a_message_meets_names_the_file_way_out(case, launch_repository, 
     decision, reason = _decision(done)
     assert done.returncode == 2 and decision == "deny", (done.returncode, done.stdout, done.stderr)
     assert _MESSAGE_WAY in reason, reason
+    message = tmp_path / "sample-message.txt"
+    write = {"hook_event_name": "PreToolUse", "tool_name": "Write", "tool_input": {"file_path": str(message), "content": body}, "cwd": str(fixture.repo)}
+    argv = [start, *_KERNEL_FLAGS, str(hooks / _GUARD), common]
+    wrote = subprocess.run(argv, cwd=fixture.repo, env=env, input=json.dumps(write), capture_output=True, text=True, timeout=_TIMEOUT)
+    assert _not_allowed("the Write call", wrote) == []
+    passed = f"gh pr create --title sample --body-file {shlex.quote(str(message))}"
+    assert _not_allowed("the file passed", _guard(hooks, start, common, passed, fixture.repo, env)) == []
 
 
 # ---------------------------------------------------------------------------
@@ -682,6 +708,7 @@ def test_hooks_script_deny_names_exit(launch_repository, tmp_path):
     assert _kernel_form_rules(reason), reason
     assert "Claude Code starts the hooks" in reason, reason
     assert "a test run exercises one" in reason, reason
+    assert f"{_MESSAGE_WAY})" in reason, reason
 
 
 # ---------------------------------------------------------------------------

@@ -736,6 +736,7 @@ _NESTED = {
     ),
     "a-payload-read-twice-after-a-data-body": ("deny", "cat >> notes.md <<'EOF'\n- it's done\nEOF\neval 'rm .git/\"u\"*/pin.json'"),
     "a-substitution-in-an-unquoted-data-body": ("deny", "cat >> notes.md <<EOF\n$(rm -f .git/\"u\"cg/pin.json)\nEOF"),
+    "a-backquote-below-three-substitutions": ("deny", "echo $(cat $(cat $(cat `echo x`)))"),
 }
 
 
@@ -769,6 +770,12 @@ def test_each_way_a_command_hands_text_to_a_shell_is_read(launch_repository, tmp
         decision, reason = _judge(fixture, guard, "Bash", {"command": command})
         if decision != expected or (expected == "deny" and _RULE not in reason):
             wrong.append(f"{name}: {decision} ({reason[:160]})")
+
+    # The refusal past the depth names each thing it counts as a level, a substitution and a backquote among them.
+    reason = _judge(fixture, guard, "Bash", {"command": _NESTED["a-backquote-below-three-substitutions"][1]})[1]
+    for counted in ("a shell's `-c`", "`eval`", "a here-string", "a pipe into a shell", "a `$(...)`", "`<(...)`", "`>(...)`", "a backquote substitution"):
+        if counted not in reason:
+            wrong.append(f"the refusal past the depth names no {counted}: {reason[:400]}")
 
     seeded = _seeded_guard(fixture, tmp_path, (("        unread = _unread_hand_off(text, depth)\n        if unread:\n            return command, \"\", \"\", unread\n", ""),))
     if _judge(fixture, seeded, "Bash", {"command": _NESTED["a-fourth-shell"][1]})[0] != "allow":
