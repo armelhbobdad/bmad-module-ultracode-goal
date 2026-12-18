@@ -24,12 +24,15 @@ equal to this module, value for value. A change here is made there too.
   the stage text write.
 - ``PIN_HISTORY_CLASSES``: the classes of a pin-history entry, each with the
   reasons an entry of that class gives.
+- ``HANDOFF_FRESH_SECONDS``: how long a handoff slot counts after the guard wrote
+  it: past that it stops no call, and no kernel script takes it.
 - ``KERNEL_SCRIPTS``: the top-level kernel scripts, every script directly under
   ``scripts/`` but the three install-time ones (``merge_config.py``,
   ``merge_customization.py`` and ``merge_help_csv.py``), which run through uv.
 
 Every class, kind and reason is lowercase kebab-case. Each table here is plain
-data: tuples and dicts of strings, so the guard's copy reads as the same values.
+data, tuples and dicts of strings, and the bound is a number, so the guard's copy
+reads as the same values.
 
 Stdlib only.
 """
@@ -53,6 +56,7 @@ RULE_CLASSES = (
 RULE_IDS: dict[str, str] = {
     "G-kernel-form-02": "kernel-form",
     "G-kernel-form-03": "kernel-form",
+    "G-kernel-form-04": "kernel-form",
     "G-protected-record-01": "protected-record",
 }
 
@@ -89,6 +93,9 @@ PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
     "opt-in": ("broken-state-ruling",),
     "ruling": ("pin-break", "interpreter-gone", "hooks-rearmed"),
 }
+
+# How long a handoff slot counts after the guard wrote it, in seconds.
+HANDOFF_FRESH_SECONDS = 120
 
 KERNEL_SCRIPTS = (
     "carry_build_cache.py",

@@ -228,6 +228,14 @@ them. `armed` certifies what `.claude/settings.local.json` holds, not that
 the running Claude Code session loaded those hooks, which no script can see:
 preflight step 5's last bullet proves that with a `git commit --dry-run` the
 guard must refuse (references/preflight.md).
+On a repository that holds a pin witness, it first takes the handoff slot UCG's
+guard wrote for this very call (lib/ucg_records.py, take_handoff) and reports
+under `handoff` the `session_id`, `tool_use_id` and `agent_id` the guard read
+from the hook input. With no fresh slot to take it reads nothing else: it names
+the key it looked for and the ways out on stderr and exits 1, with nothing on
+stdout and no file written. It never reads CLAUDE_CODE_SESSION_ID, and takes no
+session id as an argument. Elsewhere it asks for no slot and prints no
+`handoff`.
 
   uv run preflight_check.py --assert-armed --project-root <path> \
       --impl-artifacts <path> [--story <id>] [--run-id <rid>] \
@@ -1913,6 +1921,14 @@ def _pinned_start(project_root: Path) -> tuple[str | None, Path] | None:
         return None
 
 
+def _handoff(project_root: Path) -> ucg_records.Handoff | None:
+    """On a repository that holds a pin witness, the session, tool call and agent UCG's guard read from the hook input
+    of this very call, its handoff slot taken; None on a repository with no pin witness, or none at all, where no slot
+    is asked for. Raises ucg_records.HandoffMissing when there is none to take."""
+    pinned = _pinned_start(project_root)
+    return None if pinned is None else ucg_records.take_handoff(pinned[1])
+
+
 def _in_eight_x_form(command: str) -> bool:
     """Whether `command` is in 8.0.0's command form, `<env> uv run <script>`, as far as its first words tell: a
     leading assignment, or `uv` as the command. A command whose quoting does not parse, or that starts with no
@@ -3246,8 +3262,10 @@ def main(argv: list[str] | None = None) -> int:
         "(reported, never certified), and, with --story, the story's "
         "artifact-derived resume route. Exit 0 iff branch+hooks+env+skills are "
         "armed and the version is not below a minimum (one it cannot read "
-        "fails nothing). When set, --epic, --tea-config, and the other "
-        "mechanical preflight checks do not run.",
+        "fails nothing). On a pinned repository it first takes the handoff "
+        "slot UCG's guard wrote for this call, and exits 1 with nothing on "
+        "stdout where there is none. When set, --epic, --tea-config, and the "
+        "other mechanical preflight checks do not run.",
     )
     parser.add_argument(
         "--story",
@@ -3321,6 +3339,11 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.assert_armed:
+        try:
+            handoff = _handoff(project_root)
+        except ucg_records.HandoffMissing as missing:
+            print(missing, file=sys.stderr)
+            return 1
         manifest = build_assert_armed(
             project_root=project_root,
             impl_artifacts=impl_artifacts,
@@ -3334,6 +3357,8 @@ def main(argv: list[str] | None = None) -> int:
             if args.trace_output
             else None,
         )
+        if handoff is not None:
+            manifest["handoff"] = handoff._asdict()
         print(json.dumps(manifest, indent=2))
         return 0 if manifest["armed"] else 1
 

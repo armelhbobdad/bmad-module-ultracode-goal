@@ -95,11 +95,31 @@ its first process started in would read as that process.
 On both, the start time is an integer, and its digits are a part a record's
 path takes.
 
-Stdlib only; POSIX only (``pwd``).
+A kernel script learns the session it runs in from a handoff slot, the one
+record UCG's guard writes for each call it lets through, in the kernel start
+form, of a script that takes one: the session id, the tool call id and the
+agent id of the hook input, under a key both sides build on their own:
+
+- the ``claude`` process: the guard reads its pid from CLAUDE_PID, the script
+  from the walk above;
+- ``command_hash`` over the command's words from the script path onward: the
+  guard's from the command as the shell splits it, the script's from
+  ``sys.orig_argv``.
+
+``take_handoff(common_dir)`` takes the fresh slot of the calling script and
+removes it, once for each slot, and raises ``HandoffMissing`` where there is
+none: its message names the key and, in the one wording every script prints, the
+ways out. It never reads CLAUDE_CODE_SESSION_ID, which can name another session
+than the one whose call the guard read. ``fresh_handoff`` reads a slot written
+within the bound ``lib/vocab.py`` holds, and one whose time cannot be read as
+none.
+
+Stdlib only, and ``lib/vocab.py`` for that bound; POSIX only (``pwd``).
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -478,3 +498,90 @@ def walk_to_claude() -> ProcessWalk:
     except ProcessTableError:
         pass  # what was walked is returned below, with no ancestor
     return ProcessWalk(tuple(chain), None)
+
+
+# ---------------------------------------------------------------------------
+# The handoff slots
+# ---------------------------------------------------------------------------
+
+
+def command_hash(words: list[str]) -> str:
+    """The hash of a kernel call: the sha256 of its words from the script path onward, as the shell splits them, in
+    one JSON list whose characters past ASCII are escaped, so no word runs into the next."""
+    return hashlib.sha256(json.dumps(words).encode("ascii")).hexdigest()
+
+
+def fresh_handoff(path: Path, bound: int) -> dict | None:
+    """The handoff slot at `path` while its time lies no more than `bound` seconds from now; None past that, and
+    where no slot can be read there."""
+    try:
+        with open(path, "rb") as handle:
+            slot = json.loads(handle.read())
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(slot["written_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return slot if abs(age.total_seconds()) <= bound else None
+
+
+# What every kernel script that refuses without a slot prints after what it looked for: the ways out.
+_NO_HANDOFF_WAYS_OUT = (
+    "The way out: run the command again, and if it refuses again, start a new Claude Code session at the root of a "
+    "checkout UCG armed and run it there. A call sent through the `PowerShell` tool has no slot outside a run, since "
+    "the guard does not read that tool there: send it through the `Bash` tool."
+)
+
+
+class HandoffMissing(Exception):
+    """No fresh handoff slot for the call that started this process: the message names the key looked for and the
+    ways out."""
+
+
+class Handoff(NamedTuple):
+    """What the guard read from the hook input of the call that started this process: the session, the tool call and
+    the subagent that made it (None for a call the session made itself)."""
+
+    session_id: str
+    tool_use_id: str | None
+    agent_id: str | None
+
+
+def take_handoff(common_dir: str | os.PathLike) -> Handoff:
+    """Take the handoff slot UCG's guard wrote for the call that started this process, on the pinned repository whose
+    git common dir is `common_dir`, and remove it.
+
+    The slot's key is the nearest `claude` process above this one and the hash of this process's own command line from
+    the script path onward. Raises HandoffMissing, having written nothing, when no fresh slot of that key is there,
+    or another script removes it first.
+    """
+    # Here and not above, so this file loads on its own, as it always has: only a script that takes a slot needs it.
+    from lib.vocab import HANDOFF_FRESH_SECONDS  # noqa: PLC0415
+
+    words = sys.orig_argv[-len(sys.argv) :]
+    hashed = command_hash(words)
+    chain, claude = walk_to_claude()
+    slot: dict = {}
+    if claude is not None:
+        path = record_path(
+            "handoff-slot", common_dir, pid=claude.pid, start_time=claude.start_time, command_hash=hashed
+        )
+        sought = f"it looked for {path.stem} in {path.parent}"
+        found = fresh_handoff(path, HANDOFF_FRESH_SECONDS)
+        if found is not None:
+            # The removal takes the slot: of two scripts that read it, one removes it.
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+                slot = found
+    else:
+        walked = ", ".join(f"{entry.pid} {entry.name}" for entry in chain) or "none"
+        sought = (
+            "a slot's key is the pid and the start time of the `claude` process above the script, then the command's "
+            f"hash, here {hashed}, and no `claude` process runs above this one (the processes walked: {walked})"
+        )
+    session_id = slot.get("session_id") or ""
+    if not session_id:
+        raise HandoffMissing(
+            f"{os.path.basename(words[0])} found no fresh handoff slot for this call, so it cannot tell the session it "
+            f"runs in and stops before it writes anything: {sought}. UCG's guard writes one slot for each kernel call "
+            f"it lets through, for one script to take within {HANDOFF_FRESH_SECONDS} seconds. {_NO_HANDOFF_WAYS_OUT}"
+        )
+    return Handoff(session_id, slot.get("tool_use_id"), slot.get("agent_id"))

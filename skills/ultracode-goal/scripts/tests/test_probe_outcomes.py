@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest"]
 # ///
-"""The outcomes two probe records state, read as the code that rests on them needs them.
+"""The outcomes three probe records state, read as the code that rests on them needs them.
 
 The segment launch writes an allow rule for the kernel start form in the form
 the allow-rule probe recorded as matching: the recorded start path, written as
@@ -31,6 +31,19 @@ walked, whose pid is the CLAUDE_PID the hook saw.
   cases whose ids start with `seeded` each read a copy of the record, written
   to a temporary folder at test time, with one cell changed in one way, and
   the same check reports that cell alone.
+
+UCG's guard hands a kernel script the session's identity from its own hook
+input, and the first segment launch arms that guard moments before the call
+that needs it. The record of the probe that armed a hook inside a session and
+made one more tool call, `fixtures/probes/first-launch-hook-handoff.json`, must
+therefore read `fired` for the version the round ran on, in default and in
+acceptEdits mode, in the outcome table and in each cell's own row, and each
+row's hook input must have held `session_id` and `tool_use_id`.
+
+- `test_handoff_hook_fired_with_ids`: the real record reads so. Its cases whose
+  ids start with `seeded` each read a copy of the record, written to a
+  temporary folder at test time, with one cell changed in one way, and the same
+  check reports that cell alone.
 
 Stdlib + pytest only.
 """
@@ -169,3 +182,85 @@ def test_process_walk_finds_the_claude_ancestor(case, tmp_path):
     copy = tmp_path / _WALK_RECORD.name
     copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
     assert _walk_problems(json.loads(copy.read_text(encoding="utf-8"))) == expected
+
+
+_HANDOFF_RECORD = _PROBES / "first-launch-hook-handoff.json"
+_HANDED_FIELDS = ("session_id", "tool_use_id")
+_FIRED = "fired"
+
+
+def _handoff_problems(record: dict) -> list[str]:
+    """Each mode of the version the round ran on whose outcome is not `fired`, in the table or in the cell's row, and
+    each row whose hook did not fire or whose input held no session id or no tool call id."""
+    problems = []
+    version = record.get("claude_code_version")
+    table = record.get("outcome")
+    rows = record.get("cells")
+    for mode in _MODES:
+        stated = (table.get(version) or {}).get(mode) if isinstance(table, dict) else None
+        if stated != _FIRED:
+            problems.append(f"the outcome table reads {stated!r} for {mode}")
+        found = [
+            row for row in rows or () if isinstance(row, dict) and (row.get("claude_code_version"), row.get("mode")) == (version, mode)
+        ]
+        if len(found) != 1:
+            problems.append(f"{len(found)} rows for {mode}, not one")
+            continue
+        row = found[0]
+        if row.get("outcome") != _FIRED or row.get("fired") is not True:
+            problems.append(f"the row for {mode} reads {row.get('outcome')!r}, fired {row.get('fired')!r}")
+        missing = [name for name in _HANDED_FIELDS if name not in (row.get("hook_input_fields") or ())]
+        if missing:
+            problems.append(f"the hook input of the row for {mode} held no {' and no '.join(missing)}")
+    return problems
+
+
+def _hook_not_fired(record: dict, row: dict) -> None:
+    record["outcome"][row["claude_code_version"]][row["mode"]] = row["outcome"] = "not-fired"
+    row["fired"] = False
+
+
+def _input_without_a_session_id(record: dict, row: dict) -> None:
+    row["hook_input_fields"].remove("session_id")
+
+
+def _input_without_a_tool_call_id(record: dict, row: dict) -> None:
+    row["hook_input_fields"].remove("tool_use_id")
+
+
+def _row_left_out(record: dict, row: dict) -> None:
+    record["cells"].remove(row)
+
+
+_HANDOFF_SEEDS = {
+    "seeded-hook-not-fired-in-accept-edits-mode": (
+        _hook_not_fired,
+        [
+            "the outcome table reads 'not-fired' for acceptEdits",
+            "the row for acceptEdits reads 'not-fired', fired False",
+        ],
+    ),
+    "seeded-hook-input-without-a-session-id": (
+        _input_without_a_session_id,
+        ["the hook input of the row for acceptEdits held no session_id"],
+    ),
+    "seeded-hook-input-without-a-tool-call-id": (
+        _input_without_a_tool_call_id,
+        ["the hook input of the row for acceptEdits held no tool_use_id"],
+    ),
+    "seeded-row-left-out": (_row_left_out, ["0 rows for acceptEdits, not one"]),
+}
+
+
+@pytest.mark.parametrize("case", ["the-probe-record", *_HANDOFF_SEEDS])
+def test_handoff_hook_fired_with_ids(case, tmp_path):
+    record = json.loads(_HANDOFF_RECORD.read_text(encoding="utf-8"))
+    if case == "the-probe-record":
+        assert _handoff_problems(record) == []
+        return
+    change, expected = _HANDOFF_SEEDS[case]
+    version = record["claude_code_version"]
+    change(record, next(row for row in record["cells"] if (row["claude_code_version"], row["mode"]) == (version, "acceptEdits")))
+    copy = tmp_path / _HANDOFF_RECORD.name
+    copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    assert _handoff_problems(json.loads(copy.read_text(encoding="utf-8"))) == expected

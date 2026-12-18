@@ -202,7 +202,16 @@ kernel-form class:
     found by their file names, so they are refused too;
   - a Bash command that runs a script under scripts/hooks/, in any form
     (G-kernel-form-03): Claude Code starts the hooks, and a test run
-    exercises one.
+    exercises one;
+  - a Bash command that repeats a kernel call whose handoff slot is fresh and
+    not taken yet (G-kernel-form-04): for each call it lets through, in the
+    kernel start form, of a script that takes a slot (_HANDOFF_SCRIPTS), the
+    guard writes the session id, tool call id and agent id of its hook input
+    to `runs/handoff/<pid>-<start time>-<command hash>.json` under the state
+    root, keyed by the `claude` process CLAUDE_PID names and by the command's
+    words from the script path onward, and that script takes it (_hand_off,
+    whose section comment says what happens where no slot can be written).
+    The deny says to run the call again and when.
   Where no segment folder holds a readable record with a start path, the
   kernel-form rule fails closed: it refuses every Bash command that runs a
   top-level kernel script but preflight in the kernel start form on the
@@ -552,6 +561,8 @@ if tuple(sys.version_info[:2]) < LOWEST:
 
 import bisect
 import codecs
+import contextlib
+import fcntl
 import fnmatch
 import functools
 import hashlib
@@ -564,6 +575,8 @@ import stat
 import subprocess
 import time
 import unicodedata
+from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
 from typing import NamedTuple, NoReturn
@@ -595,6 +608,7 @@ RULE_CLASSES = (
 RULE_IDS: dict[str, str] = {
     "G-kernel-form-02": "kernel-form",
     "G-kernel-form-03": "kernel-form",
+    "G-kernel-form-04": "kernel-form",
     "G-protected-record-01": "protected-record",
 }
 
@@ -631,6 +645,9 @@ PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
     "opt-in": ("broken-state-ruling",),
     "ruling": ("pin-break", "interpreter-gone", "hooks-rearmed"),
 }
+
+# How long a handoff slot counts after the guard wrote it, in seconds.
+HANDOFF_FRESH_SECONDS = 120
 
 KERNEL_SCRIPTS = (
     "carry_build_cache.py",
@@ -749,8 +766,8 @@ def git_call(
 
 # This hook imports nothing from lib/ (module docstring), so it keeps its own
 # copy of the record resolver, lib/ucg_records.py, between the two fence
-# lines below: the parts of it the start-time self-check calls, each line
-# the module's own, in the module's order, its reader of `.git` left out,
+# lines below: the parts of it the start-time self-check and the handoff slots
+# need, each line the module's own, in the module's order, its reader of `.git` left out,
 # since the hook is handed its common dir.
 # --- ucg_records copy begin: lib/ucg_records.py, line for line ---
 STATE_ROOT_VARIABLE = "ULTRACODE_STATE_ROOT"
@@ -901,6 +918,126 @@ def record_path(kind: str, common_dir: str | os.PathLike, **parts: object) -> Pa
         raise ValueError(f"{relative} is another record's path")
     base = state_root(common_dir) if home == STATE_ROOT else common_dir_home(common_dir)
     return base / relative
+
+
+# ---------------------------------------------------------------------------
+# The process a run belongs to
+# ---------------------------------------------------------------------------
+
+_PROC = "/proc"
+_PS = "/bin/ps"
+# One `-o` per column: a BSD `ps` takes all that follows a column's `=` as its heading, commas included. The name
+# comes last, since it can hold spaces, and `-ww` keeps it whole.
+_PS_ARGUMENTS = ("-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "lstart=", "-o", "comm=")
+_PS_VARIABLES = {"LC_ALL": "C", "TZ": "UTC0"}
+_PS_TIMEOUT = 10  # seconds
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+# The states of a process that ended and whose entry is still there.
+_ENDED = ("Z", "X")
+
+
+class ProcessTableError(Exception):
+    """A reading of the process table that decides nothing: the message says what could not be read."""
+
+
+class Process(NamedTuple):
+    """A live process, as the process table shows it."""
+
+    pid: int
+    parent: int
+    name: str
+    start_time: int
+
+
+def _proc_entry(pid: int | str) -> Process | None:
+    """The live process `/proc` shows under `pid`, from one read of its entry; None when it shows none."""
+    path = f"{_PROC}/{pid}/stat"
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except (FileNotFoundError, ProcessLookupError):  # the second: reaped between the opening and the read
+        return None
+    except OSError as error:
+        raise ProcessTableError(f"{path} cannot be read ({error})") from None
+    # `<pid> (<name>) <state> <parent> ...`, and the name can hold spaces and parentheses.
+    head, _, rest = data.rpartition(b")")
+    number, _, name = head.partition(b"(")
+    fields = os.fsdecode(rest).split()
+    try:
+        entry = Process(int(number), int(fields[1]), os.fsdecode(name), int(fields[19]))
+    except (IndexError, ValueError):
+        raise ProcessTableError(f"{path} reads {data[:200]!r}, which is no entry UCG knows") from None
+    return None if fields[0] in _ENDED else entry
+
+
+def _ps_entry(line: str) -> Process | None:
+    """The live process a line of `ps` shows; None for one that ended."""
+    fields = line.split(None, 8)
+    if fields[2:3] and fields[2].startswith(_ENDED):
+        return None
+    try:
+        pid, parent, _, _, month, day, clock, year, name = fields
+        hour, minute, second = clock.split(":")
+        numbers = [int(number) for number in (year, _MONTHS.index(month) + 1, day, hour, minute, second)]
+        started = datetime(*numbers, tzinfo=timezone.utc)
+        return Process(int(pid), int(parent), os.path.basename(name), int(started.timestamp()))
+    except ValueError:
+        raise ProcessTableError(f"{_PS} printed {line!r}, which is no entry UCG knows") from None
+
+
+def _process_reader() -> Callable[[int], Process | None]:
+    """What gives the live process of a pid, or None, from the system's process table; refused when the table does
+    not show the process that asks, since no pid missing from it could then be told from one that is gone."""
+    if sys.platform == "linux":
+        own = _proc_entry("self")
+        if own is None or own.pid != os.getpid():
+            raise ProcessTableError(f"{_PROC} does not show process {os.getpid()}, which reads it")
+        return _proc_entry
+    try:
+        done = subprocess.run(
+            [_PS, *_PS_ARGUMENTS], env=_PS_VARIABLES, stdin=subprocess.DEVNULL, capture_output=True, timeout=_PS_TIMEOUT
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ProcessTableError(f"{_PS} gave no process table ({error})") from None
+    if done.returncode != 0:
+        raise ProcessTableError(f"{_PS} gave no process table (exit {done.returncode})")
+    lines = {line.split(None, 1)[0]: line for line in os.fsdecode(done.stdout).split("\n") if line.strip()}
+    if str(os.getpid()) not in lines:
+        raise ProcessTableError(f"{_PS} does not show process {os.getpid()}, which reads it")
+    return lambda pid: _ps_entry(lines[str(pid)]) if str(pid) in lines else None
+
+
+def process_entry(pid: int) -> Process | None:
+    """The live process of `pid`, from one reading of the process table; None when no live process has that pid.
+
+    Raises ProcessTableError when the reading decides nothing, or `pid` is no process id.
+    """
+    if type(pid) is not int or pid < 1:
+        raise ProcessTableError(f"{pid!r} is no process id")
+    return _process_reader()(pid)
+
+
+# ---------------------------------------------------------------------------
+# The handoff slots
+# ---------------------------------------------------------------------------
+
+
+def command_hash(words: list[str]) -> str:
+    """The hash of a kernel call: the sha256 of its words from the script path onward, as the shell splits them, in
+    one JSON list whose characters past ASCII are escaped, so no word runs into the next."""
+    return hashlib.sha256(json.dumps(words).encode("ascii")).hexdigest()
+
+
+def fresh_handoff(path: Path, bound: int) -> dict | None:
+    """The handoff slot at `path` while its time lies no more than `bound` seconds from now; None past that, and
+    where no slot can be read there."""
+    try:
+        with open(path, "rb") as handle:
+            slot = json.loads(handle.read())
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(slot["written_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return slot if abs(age.total_seconds()) <= bound else None
 # --- ucg_records copy end ---
 
 
@@ -1537,7 +1674,10 @@ def _read_event() -> object:
 
 
 def _allow() -> NoReturn:
-    """No decision needed: stay silent, let the normal permission flow run."""
+    """No decision needed: stay silent, let the normal permission flow run. A kernel call that takes a handoff slot
+    gets it here (_hand_off), once every gate let the call through, so a call the guard refuses leaves none."""
+    if _handoff_calls:
+        _hand_off(*_handoff_calls.pop())
     sys.exit(0)
 
 
@@ -6652,6 +6792,7 @@ def _mem_gate(event: dict, impl: Path | None) -> None:
 # Each way of reading can only add a script run, never take one away.
 _KERNEL_FORM_RULE = "G-kernel-form-02"
 _HOOK_SCRIPT_RULE = "G-kernel-form-03"
+_HANDOFF_RULE = "G-kernel-form-04"
 _KERNEL_START_FLAGS = ("-I", "-S", "-B")
 
 # The command words that run what their arguments name.
@@ -7968,6 +8109,105 @@ def _kernel_start_gate(command: str) -> None:
         )
 
 
+# --- Handoff slots ------------------------------------------------------------------
+# A kernel script needs the session it runs in, and only this hook's input names it. So when the guard lets through a
+# kernel call, in the kernel start form, of a script that takes a slot (_HANDOFF_SCRIPTS), it writes that input's
+# session id, tool call id and agent id to one record, the handoff slot, whose name is its key: the pid and the start
+# time of the `claude` process CLAUDE_PID names in the guard's own environment, and the hash of the command's words
+# from the script path onward (command_hash, fenced above). The script the call starts builds the same key from the
+# process it runs under and its own command line, takes the slot and removes it (take_handoff, lib/ucg_records.py).
+#
+# A slot nobody took counts for HANDOFF_FRESH_SECONDS. While one is there, a second call with the same key is refused:
+# the two scripts could not be told apart by it. A slot past that time is replaced. Reading the slot and writing it are
+# one step for two guards at once, under a lock on `runs/handoff.lock`, which lies beside the folder and not in it.
+#
+# Where the guard can write no slot (CLAUDE_PID names no live process, the hook input holds no session id, the folder
+# cannot be written), it lets the call through, as it always has: a script that needs the slot then refuses, and its
+# refusal names the ways out.
+_HANDOFF_SCRIPTS = ("run_launch.py", "resolve_write.py", _PREFLIGHT, "remediation_commit.py")
+_UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+# The call being decided, when it is one that takes a slot: the hook event, and its words from the script path onward.
+_handoff_calls: list[tuple[dict, list[str]]] = []
+
+
+def _handoff_words(command: str) -> list[str] | None:
+    """The words of `command` from the script path onward when it is a kernel call, in the kernel start form on a
+    pinned repository, of a script that takes a handoff slot; None for any other command. Where no segment folder
+    holds a readable record with a start path, the form is the one _no_start_gate lets through, on the start path the
+    guard's own hook command names."""
+    if _pinned_common_dir() is None:
+        return None
+    start = _kernel_start() or _own_start()
+    if start is None or not _exact_kernel_call(command, start):
+        return None
+    words = _exact_words(command)[4:]
+    return words if os.path.basename(words[0]) in _HANDOFF_SCRIPTS else None
+
+
+def _session_process() -> Process | None:
+    """The live process CLAUDE_PID names in the guard's own environment; None where it names none, or the process
+    table cannot be read."""
+    try:
+        return process_entry(int(os.environ.get("CLAUDE_PID", "")))
+    except (ValueError, ProcessTableError):
+        return None
+
+
+def _hand_off(event: dict, words: list[str]) -> None:
+    """Write the handoff slot of the kernel call `words`, which the guard lets through, or refuse the call while a
+    fresh slot of the same key is there."""
+    claude, session_id = _session_process(), event.get("session_id")
+    if claude is None or not isinstance(session_id, str) or not session_id:
+        return
+    identity = {"pid": claude.pid, "start_time": claude.start_time, "command_hash": command_hash(words)}
+    try:
+        slot = record_path("handoff-slot", _pinned_common_dir(), **identity)
+        slot.parent.mkdir(parents=True, exist_ok=True)
+        with _handoff_lock(slot.parent):
+            held = fresh_handoff(slot, HANDOFF_FRESH_SECONDS)
+            if held is not None:
+                _deny_unconsumed(os.path.basename(words[0]), held)
+            names = {name: event.get(name) for name in ("session_id", "tool_use_id", "agent_id")}
+            written_at = datetime.now(timezone.utc).strftime(_UTC_FORMAT)
+            _write_slot(slot, {"schema": 1, **names, **identity, "written_at": written_at})
+    except OSError as error:
+        _note(f"UltraCode-Goal guard: no handoff slot written for this kernel call ({error}).")
+
+
+@contextlib.contextmanager
+def _handoff_lock(folder: Path):
+    """Hold the lock of the slots folder `folder` for the body of a `with`; another guard that holds it is waited for."""
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC  # only ever locked, so nothing in it is written over
+    lock = os.open(folder.with_name(folder.name + ".lock"), flags, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(lock)
+
+
+def _write_slot(slot: Path, record: dict) -> None:
+    """Write `record` as the slot at `slot`, in place of one past its time or a file that holds none. The script that
+    takes it starts once the guard has ended, so it meets the slot whole; a slot cut off part-way reads as none."""
+    slot.unlink(missing_ok=True)
+    handle = os.open(slot, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    with os.fdopen(handle, "a", encoding="utf-8") as out:
+        out.write(json.dumps(record) + "\n")
+
+
+def _deny_unconsumed(script: str, held: dict) -> NoReturn:
+    """Refuse the call of `script` whose key the fresh slot `held` has."""
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(held["written_at"])
+    left = int(HANDOFF_FRESH_SECONDS - age.total_seconds()) + 1
+    _deny(
+        f"UltraCode-Goal guard, rule {_HANDOFF_RULE}: refusing this Bash command, because the guard let the same call "
+        f"of the kernel script {script} through from this Claude Code process at {held['written_at']}, and the handoff "
+        "slot it wrote then, by which that call's script learns its session, is still there: no script took it yet. "
+        "The way out: run it again, once the call before it has ended, or, where no script takes that slot, in about "
+        f"{left} seconds, when it stops counting."
+    )
+
+
 # --- UCG's records ------------------------------------------------------------------
 # On a repository a segment launch pinned, the guard takes its run values (the protected branches, the
 # implementation-artifacts folder, TEA's test-artifacts root, the `git` path) from the current segment's record under
@@ -8866,6 +9106,9 @@ def _decide() -> None:
     _hook_script_gate(command)
     _kernel_start_gate(command)
     _bash_records_gate(event)
+    words = _handoff_words(command)
+    if words is not None:
+        _handoff_calls.append((event, words))
 
     try:
         verbs, unknown = _classify(command)

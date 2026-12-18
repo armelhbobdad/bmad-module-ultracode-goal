@@ -48,8 +48,13 @@ pinned as the kernel's start-time self-check accepts there: the start path
 the current segment's record holds, then `-I -S -B`, from the top of the
 checkout; it reads that start path from the record's JSON lines, through the
 state root pin copy 1 names, and on a repository with no such record starts
-it as it does otherwise. The fixture makes its baseline commit through
-`tests/ucg_git.py`, which it imports inside its body.
+it as it does otherwise. Asked for a story start (`--assert-armed`) on a
+repository that holds pin copy 1, `run` stands in for the guard a session's
+call meets first: it starts preflight below a process named `claude` that
+writes the call's handoff slot before it, so the story start finds the slot of
+its call on any host, with a real `claude` above the suite or with none. The
+fixture makes its baseline commit through `tests/ucg_git.py` and that start
+through `tests/stand_in_claude.py`, each imported inside its body.
 
 Stdlib + pytest only.
 """
@@ -386,10 +391,12 @@ def _launch_repository(base: Path):
     passes, and returns the finished process; with `trace`, through the driver
     that writes the record writer's calls there; with `kernel_form`, once a
     launch pinned `repo`, in the kernel start form, from `repo` unless `cwd`
-    names another folder.
+    names another folder; with `--assert-armed` in `args`, once a launch pinned
+    the repository it names, with the handoff slot of its call there.
     """
     if str(_TESTS) not in sys.path:
         sys.path.insert(0, str(_TESTS))
+    import stand_in_claude
     import ucg_git
 
     repo = ucg_git.init(base / "repository")
@@ -450,19 +457,23 @@ def _launch_repository(base: Path):
         head = [sys.executable] if recorded is None else [recorded, *KERNEL_FLAGS]
         where = (home if recorded is None else repo) if cwd is None else cwd
         start = [*head, str(script)] if trace is None else [*head, "-c", _TRACED, str(script), str(trace)]
+        project = repo if project_root is None else project_root
+        argv = [
+            *start,
+            "--project-root",
+            str(project),
+            "--epic",
+            _EPIC,
+            "--tea-config",
+            "{project-root}/_bmad/tea/config.yaml",
+            "--impl-artifacts",
+            "{project-root}/_bmad-output/implementation-artifacts",
+            *args,
+        ]
+        if "--assert-armed" in args and os.path.lexists(project / ".git" / "ucg" / "pin.json"):
+            argv = stand_in_claude.handed(base, project, argv, len(head))
         return subprocess.run(
-            [
-                *start,
-                "--project-root",
-                str(repo if project_root is None else project_root),
-                "--epic",
-                _EPIC,
-                "--tea-config",
-                "{project-root}/_bmad/tea/config.yaml",
-                "--impl-artifacts",
-                "{project-root}/_bmad-output/implementation-artifacts",
-                *args,
-            ],
+            argv,
             env=fixture.env if env is None else env,
             cwd=where,
             stdin=stdin,

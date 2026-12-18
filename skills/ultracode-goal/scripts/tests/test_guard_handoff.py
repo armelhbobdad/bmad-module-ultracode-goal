@@ -1,0 +1,623 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pytest"]
+# ///
+"""Tests for the handoff slots UCG's guard writes for the kernel calls it lets through.
+
+A kernel script needs the session it runs in, and only a hook's input names
+it. So on a repository a segment launch pinned, when the guard lets through a
+call, in the kernel start form, of a script that takes a slot, it writes one
+record for it under the state root, `runs/handoff/<pid>-<start time>-<command
+hash>.json`: the hook input's session id, tool call id and agent id, the
+`claude` process CLAUDE_PID names in the guard's own environment, the hash of
+the command's words from the script path onward, and the time. The script the
+call starts takes that slot (`test_handoff_consume.py`). While a fresh one
+nobody took is there, a second call with the same key is refused.
+
+- `test_slot_written_from_hook_input`: the one slot of a call, with each of
+  its values, for each script that takes one.
+- `test_slot_of_a_call_the_session_made_itself`: its agent id is null.
+- `test_slot_key_and_hash`: the slot's name, for a command written bare, in
+  quotes, over two lines and sent through the Monitor tool, with the process
+  CLAUDE_PID names and not the one that started the guard.
+- `test_another_key_gets_its_own_slot`: a call with another argument, and the
+  same call from another `claude` process, are let through beside a fresh slot.
+- `test_fresh_slot_denied`: the same call again, the slot fresh and still
+  there, is refused with a rule id of the kernel-form class, and the slot stays
+  as it was: right after the first call, and 90 seconds after it.
+- `test_fresh_slot_twin`: a copy of the guard with the fresh-slot test taken
+  out writes a second slot over the first, and the check above fails for it,
+  where it holds for the copy as it was.
+- `test_fresh_slot_says_run_again`: that deny says to run the call again and
+  when at the latest, and the call runs once the slot was taken.
+- `test_stale_slot_ignored`: a slot written 121 seconds ago, past the bound
+  `lib/vocab.py` holds, does not stop the guard, which writes a new one in its
+  place, and a kernel script does not take it.
+- `test_two_guards_at_once_write_one_slot`: a guard that meets another one at
+  work on the slots waits for it, then finds the slot that one wrote.
+- `test_a_slot_that_reads_as_none_is_replaced`: a file under the slot's name
+  that holds no slot stops no call.
+- `test_calls_that_get_no_slot`: a kernel script that takes none, a command
+  that runs none, the guard in 8.0.0's command form, a guard whose
+  environment names no live `claude` process, a hook input with no session id
+  and a slots folder that cannot be made are let through as before, with no
+  slot; a call another rule refuses leaves none either. Its case whose id
+  starts with `seeded` reads a copy of the guard that writes a file there for
+  every command, and reports it.
+- `test_a_repository_no_launch_pinned_gets_no_slot`: the guard in the kernel
+  start form lets preflight through there and writes nothing under the state
+  root's base; its case whose id starts with `seeded` reads that copy.
+- `test_each_script_that_takes_a_slot_gets_one`: a copy of the guard that
+  counts the three other scripts on its list as kernel scripts writes a slot
+  for a call of each.
+- `test_preflight_before_a_readable_record_gets_a_slot`: on a pinned repository
+  with no readable segment record, where the guard lets through preflight on its
+  own start path alone, that call gets its slot too.
+
+The guard runs as Claude Code starts it, in the kernel start form, with its
+hook input on stdin; a process of the test's own stands in for `claude` as the
+one CLAUDE_PID names. Every launch runs on the shared launch fixture,
+`launch_repository` in `conftest.py`; a mutated copy of the guard is built in a
+temporary folder. Every name, key and value is invented.
+
+Stdlib + pytest only.
+"""
+
+from __future__ import annotations
+
+import ast
+import fcntl
+import importlib
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+_SCRIPTS = Path(__file__).resolve().parents[1]
+_HOOKS = _SCRIPTS / "hooks"
+_GUARD = "guard_pretooluse.py"
+_PREFLIGHT = "preflight_check.py"
+_KERNEL_FLAGS = ("-I", "-S", "-B")
+_TIMEOUT = 180
+_UTC = "%Y-%m-%dT%H:%M:%SZ"
+# A rule id as the guard writes one in a deny reason.
+_RULE_ID = re.compile(r"(?<![\w-])G-[a-z]+(?:-[a-z]+)*-[0-9]{2}(?![\w-])")
+# The line of the guard a seeded copy adds its own after: the command a Bash call runs, read from its input.
+_COMMAND_READ = '    command = tool_input.get("command") or ""\n'
+# The guard's test for a fresh slot nobody took, and the twin's, which finds none.
+_FRESH_TEST = "            if held is not None:\n"
+_NO_FRESH_TEST = "            if False:\n"
+
+
+def _stand_in():
+    if str(_SCRIPTS / "tests") not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS / "tests"))
+    import stand_in_claude
+
+    return stand_in_claude
+
+
+def _library(name: str):
+    """A module of the kernel's `lib/`, loaded inside a test's body."""
+    if str(_SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS))
+    return importlib.import_module(f"lib.{name}")
+
+
+@pytest.fixture
+def process():
+    """Start a process that stands in for the one CLAUDE_PID names; each one is ended and reaped when the test ends."""
+    processes = []
+
+    def start() -> subprocess.Popen:
+        processes.append(subprocess.Popen(["/bin/sleep", str(2 * _TIMEOUT)], stdin=subprocess.DEVNULL))
+        return processes[-1]
+
+    yield start
+    for started in processes:
+        started.kill()
+        started.wait()
+
+
+class _Armed:
+    """A repository a launch pinned, and UCG's guard as Claude Code starts it there."""
+
+    def __init__(self, fixture):
+        done = fixture.run()
+        assert done.returncode == 0, done.stderr
+        self.repo = fixture.repo
+        self.env = {name: value for name, value in fixture.env.items() if name != "CLAUDE_PID"}
+        self.start = json.loads(done.stdout)["launch"]["interpreter"]["start_path"]
+        self.common = os.path.realpath(fixture.repo / ".git")
+        self.folder = _stand_in().slots_folder(fixture.repo)
+
+    def words(self, *args: str, script: Path | None = None) -> list[str]:
+        """The words of a call from the script path onward: a story start, or `script`, with `args` at its end."""
+        given = ["--project-root", str(self.repo), "--impl-artifacts", "sample-artifacts", "--assert-armed"]
+        return [str(script or _SCRIPTS / _PREFLIGHT), *given, *args]
+
+    def command(self, words: list[str]) -> str:
+        return shlex.join([self.start, *_KERNEL_FLAGS, *words])
+
+    def argv(self, hooks: Path = _HOOKS, scalar: bool = True) -> list[str]:
+        return [self.start, *_KERNEL_FLAGS, str(hooks / _GUARD), *([self.common] if scalar else [])]
+
+    def guard(self, command: str, pid: int | str | None, *, hooks: Path = _HOOKS, scalar: bool = True, **changed):
+        """The guard on a Bash call of `command`, with CLAUDE_PID `pid`, the hook input changed by `changed`."""
+        return subprocess.run(
+            self.argv(hooks, scalar),
+            cwd=self.repo,
+            env=self.environment(pid),
+            input=json.dumps(_stand_in().hook_input(command, self.repo, **changed)),
+            capture_output=True,
+            text=True,
+            timeout=_TIMEOUT,
+        )
+
+    def environment(self, pid: int | str | None) -> dict:
+        return dict(self.env, **({} if pid is None else {"CLAUDE_PID": str(pid)}))
+
+    def slots(self) -> dict[str, dict]:
+        return _stand_in().slots(self.folder)
+
+
+@pytest.fixture
+def armed(launch_repository):
+    return _Armed(launch_repository)
+
+
+def _identity(pid: int) -> tuple[int, int]:
+    """The pid and the start time of a live process."""
+    entry = _library("ucg_records").process_entry(pid)
+    return entry.pid, entry.start_time
+
+
+def _ago(seconds: int) -> str:
+    return (datetime.now(timezone.utc) - timedelta(seconds=seconds)).strftime(_UTC)
+
+
+def _write_slot(armed: _Armed, name: str, written_at: str, tool_use_id: str = "another-tool-use") -> None:
+    """A slot under `name`, as the guard writes one, with its time set."""
+    pid, start_time, command_hash = name.removesuffix(".json").split("-")
+    armed.folder.mkdir(parents=True, exist_ok=True)
+    record = {
+        "schema": 1,
+        "session_id": "sample-session",
+        "tool_use_id": tool_use_id,
+        "agent_id": None,
+        "pid": int(pid),
+        "start_time": int(start_time),
+        "command_hash": command_hash,
+        "written_at": written_at,
+    }
+    (armed.folder / name).write_text(json.dumps(record), encoding="utf-8")
+
+
+def _decision(done: subprocess.CompletedProcess) -> tuple[str | None, str]:
+    try:
+        output = json.loads(done.stdout)["hookSpecificOutput"]
+        return output["permissionDecision"], output["permissionDecisionReason"]
+    except (ValueError, KeyError, TypeError):
+        return None, ""
+
+
+def _rule_classes() -> dict[str, str]:
+    """The rule-id table of lib/vocab.py, read from its source."""
+    for node in ast.parse((_SCRIPTS / "lib" / "vocab.py").read_text(encoding="utf-8")).body:
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == "RULE_IDS":
+            return ast.literal_eval(node.value)
+    raise AssertionError("lib/vocab.py holds no RULE_IDS")
+
+
+def _not_denied(label: str, done: subprocess.CompletedProcess) -> list[str]:
+    """What the guard did other than deny with a rule id of the kernel-form class."""
+    decision, reason = _decision(done)
+    if done.returncode != 2 or decision != "deny":
+        return [f"{label}: exit {done.returncode}, decision {decision}: {done.stdout[:300]!r} {done.stderr[-300:]!r}"]
+    classes = _rule_classes()
+    if not [rule for rule in _RULE_ID.findall(reason) if classes.get(rule) == "kernel-form"]:
+        return [f"{label}: the deny names no rule id of the kernel-form class: {reason[:600]!r}"]
+    return []
+
+
+def _not_allowed(label: str, done: subprocess.CompletedProcess) -> list[str]:
+    """What the guard did other than let the call through, with nothing on stdout."""
+    if done.returncode != 0 or done.stdout.strip():
+        return [f"{label}: exit {done.returncode}: {done.stdout[:600]!r} {done.stderr[-300:]!r}"]
+    return []
+
+
+def _hooks_copy(root: Path) -> Path:
+    """The hooks folder of a skill root at `root`: a copy of the guard, beside links to the skill's other scripts."""
+    scripts = root / "scripts"
+    (scripts / "hooks").mkdir(parents=True)
+    shutil.copyfile(_HOOKS / _GUARD, scripts / "hooks" / _GUARD)
+    os.symlink(_SCRIPTS / "lib", scripts / "lib", target_is_directory=True)
+    for script in sorted(_SCRIPTS.glob("*.py")):
+        os.symlink(script, scripts / script.name)
+    return scripts / "hooks"
+
+
+def _change_guard(hooks: Path, old: str, new: str) -> None:
+    source = (hooks / _GUARD).read_text(encoding="utf-8")
+    assert source.count(old) == 1, f"the guard holds {old!r} {source.count(old)} times, not once"
+    (hooks / _GUARD).write_text(source.replace(old, new), encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# The slot, and its key
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("script", [pytest.param(_PREFLIGHT, id="preflight_check")])
+def test_slot_written_from_hook_input(script, armed, process):
+    stand_in = _stand_in()
+    words = armed.words(script=_SCRIPTS / script)
+    pid, start_time = _identity(process().pid)
+    before = datetime.now(timezone.utc).replace(microsecond=0)
+    done = armed.guard(armed.command(words), pid)
+    after = datetime.now(timezone.utc)
+    assert _not_allowed("the call", done) == []
+    assert done.stderr == ""
+    [(name, slot)] = armed.slots().items()
+    assert name == stand_in.slot_name(pid, start_time, words)
+    written = datetime.strptime(slot.pop("written_at"), _UTC).replace(tzinfo=timezone.utc)
+    assert before <= written <= after
+    assert slot == {
+        "schema": 1,
+        "session_id": stand_in.SESSION_ID,
+        "tool_use_id": stand_in.TOOL_USE_ID,
+        "agent_id": stand_in.AGENT_ID,
+        "pid": pid,
+        "start_time": start_time,
+        "command_hash": stand_in.words_hash(words),
+    }
+
+
+def test_slot_of_a_call_the_session_made_itself(armed, process):
+    done = armed.guard(armed.command(armed.words()), process().pid, agent_id=None, agent_type=None)
+    assert _not_allowed("the call", done) == []
+    [slot] = armed.slots().values()
+    assert (slot["session_id"], slot["agent_id"]) == (_stand_in().SESSION_ID, None)
+
+
+# Each spelling of one call: its arguments after the story start's own, and the command that writes the words.
+_SPELLINGS = {
+    "written-bare": ((), lambda armed, words: armed.command(words)),
+    "arguments-in-quotes": (
+        ("--run-id", "sample run", "--story", "it's \u9879\u76ee"),
+        lambda armed, words: armed.command(words),
+    ),
+    "over-two-lines": (
+        ("--run-id", "sample-run"),
+        lambda armed, words: armed.command(words[:-2]) + " \\\n  " + shlex.join(words[-2:]),
+    ),
+    "double-quoted-and-escaped": (
+        ("--run-id", "sample run", "--story", "a b"),
+        lambda armed, words: armed.command(words[:-4]) + ' --run-id "sample run" --story a\\ b',
+    ),
+    "through-the-monitor-tool": ((), lambda armed, words: armed.command(words)),
+}
+
+
+@pytest.mark.parametrize("spelling", list(_SPELLINGS))
+def test_slot_key_and_hash(spelling, armed, process):
+    args, written = _SPELLINGS[spelling]
+    words = armed.words(*args)
+    changed = {"tool_name": "Monitor"} if spelling == "through-the-monitor-tool" else {}
+    pid, start_time = _identity(process().pid)
+    assert pid != os.getpid()  # the guard's own parent is this process
+    assert _not_allowed("the call", armed.guard(written(armed, words), pid, **changed)) == []
+    assert list(armed.slots()) == [_stand_in().slot_name(pid, start_time, words)]
+
+
+@pytest.mark.parametrize("case", ["another-argument", "another-claude-process"])
+def test_another_key_gets_its_own_slot(case, armed, process):
+    stand_in = _stand_in()
+    first, second = process().pid, process().pid
+    words, others = armed.words(), armed.words("--run-id", "sample-run")
+    calls = [(first, words), (first, others)] if case == "another-argument" else [(first, words), (second, words)]
+    for pid, given in calls:
+        assert _not_allowed(case, armed.guard(armed.command(given), pid)) == []
+    assert sorted(armed.slots()) == sorted(stand_in.slot_name(*_identity(pid), given) for pid, given in calls)
+
+
+# ---------------------------------------------------------------------------
+# A fresh slot nobody took
+# ---------------------------------------------------------------------------
+
+
+def _second_call_problems(armed: _Armed, pid: int, hooks: Path, age: int = 0) -> tuple[list[str], list[dict]]:
+    """How the guard in `hooks` differs from one that lets a kernel call through, then refuses the same call again
+    while the slot of the first, written `age` seconds ago, is there, and leaves that slot as it was; and the slots
+    after both calls."""
+    command = armed.command(armed.words(script=hooks.parent / _PREFLIGHT))
+    problems = _not_allowed("the first call", armed.guard(command, pid, hooks=hooks, tool_use_id="first-tool-use"))
+    slots = armed.slots()
+    if [slot["tool_use_id"] for slot in slots.values()] != ["first-tool-use"]:
+        problems.append(f"the first call left {slots}")
+    if age:
+        for name in slots:
+            _write_slot(armed, name, _ago(age), "first-tool-use")
+        slots = armed.slots()
+    second = armed.guard(command, pid, hooks=hooks, tool_use_id="second-tool-use")
+    problems += _not_denied("the second call", second)
+    after = armed.slots()
+    if after != slots:
+        problems.append(f"the second call left {after}, not {slots}")
+    return problems, list(after.values())
+
+
+@pytest.mark.parametrize("age", [pytest.param(0, id="written-by-the-last-call"), pytest.param(90, id="written-90-seconds-ago")])
+def test_fresh_slot_denied(age, armed, process):
+    problems, _ = _second_call_problems(armed, process().pid, _HOOKS, age)
+    assert problems == []
+
+
+def test_fresh_slot_twin(armed, process, tmp_path):
+    hooks = _hooks_copy(tmp_path / "sample-skill-root")
+    problems, _ = _second_call_problems(armed, process().pid, hooks)
+    assert problems == []
+    _change_guard(hooks, _FRESH_TEST, _NO_FRESH_TEST)
+    problems, slots = _second_call_problems(armed, process().pid, hooks)
+    # The second call went through and wrote its own slot under the same key.
+    assert [problem.split(":")[0] for problem in problems if problem.startswith("the second call:")] == ["the second call"]
+    assert "second-tool-use" in [slot["tool_use_id"] for slot in slots]
+
+
+def test_fresh_slot_says_run_again(armed, process):
+    pid = process().pid
+    command = armed.command(armed.words())
+    assert _not_allowed("the first call", armed.guard(command, pid)) == []
+    denied = armed.guard(command, pid)
+    assert _not_denied("the second call", denied) == []
+    _, reason = _decision(denied)
+    assert "run it again" in reason
+    # When the slot stops counting at the latest, in seconds from now.
+    left = re.search(r"in about (\d+) seconds", reason)
+    assert left and _stand_in().FRESH_SECONDS - 60 < int(left[1]) <= _stand_in().FRESH_SECONDS + 1, reason
+    # The way out is one: the first call's script took its slot, and the call runs.
+    for name in armed.slots():
+        (armed.folder / name).unlink()
+    assert _not_allowed("the call run again", armed.guard(command, pid)) == []
+
+
+# ---------------------------------------------------------------------------
+# A slot past its time
+# ---------------------------------------------------------------------------
+
+# Sets back the time of every slot in the folder given.
+_AGED = """\
+import json
+import sys
+from pathlib import Path
+
+for path in Path(sys.argv[1]).iterdir():
+    path.write_text(json.dumps(dict(json.loads(path.read_text()), written_at="{written_at}")))
+"""
+
+
+@pytest.mark.parametrize("reader", ["guard", "kernel-script"])
+def test_stale_slot_ignored(reader, armed, process, tmp_path):
+    words = armed.words()
+    command = armed.command(words)
+    stale = _ago(_stand_in().FRESH_SECONDS + 1)
+    if reader == "guard":
+        pid, start_time = _identity(process().pid)
+        name = _stand_in().slot_name(pid, start_time, words)
+        _write_slot(armed, name, stale)
+        assert _not_allowed("the call", armed.guard(command, pid)) == []
+        [(found, slot)] = armed.slots().items()
+        assert (found, slot["tool_use_id"]) == (name, _stand_in().TOOL_USE_ID)
+        assert slot["written_at"] > stale
+        assert _library("vocab").HANDOFF_FRESH_SECONDS == _stand_in().FRESH_SECONDS
+        return
+    seen = _stand_in().session(
+        tmp_path, armed.repo, armed.env, command, guard=shlex.join(armed.argv()), edit=_AGED.format(written_at=stale)
+    )
+    assert seen.guard_exit == 0
+    assert list(seen.slots) == [_stand_in().slot_name(seen.pid, seen.start_time, words)]
+    assert (seen.done.returncode, seen.done.stdout) == (1, "")
+    assert armed.slots() == seen.slots
+
+
+# ---------------------------------------------------------------------------
+# Two guards on one key, and slots that are none
+# ---------------------------------------------------------------------------
+
+
+def _wait_for_the_lock(waiting: subprocess.Popen, lock: Path) -> None:
+    """Return once the process `waiting` holds the file `lock` open, or ended."""
+    deadline = time.monotonic() + 60
+    if sys.platform != "linux":  # no table of a process's open files to read
+        deadline = time.monotonic() + 3
+    while waiting.poll() is None and time.monotonic() < deadline:
+        try:
+            opened = [os.readlink(entry) for entry in Path(f"/proc/{waiting.pid}/fd").iterdir()]
+        except OSError:
+            opened = []
+        if str(lock) in opened:
+            return
+        time.sleep(0.01)
+
+
+def test_two_guards_at_once_write_one_slot(armed, process):
+    words = armed.words()
+    pid, start_time = _identity(process().pid)
+    name = _stand_in().slot_name(pid, start_time, words)
+    armed.folder.mkdir(parents=True)
+    lock = armed.folder.with_name(armed.folder.name + ".lock")
+    # This process is the other guard: it holds the lock, and writes its slot before it lets go.
+    with open(lock, "w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX)
+        waiting = subprocess.Popen(
+            armed.argv(),
+            cwd=armed.repo,
+            env=armed.environment(pid),
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        waiting.stdin.write(json.dumps(_stand_in().hook_input(armed.command(words), armed.repo)))
+        waiting.stdin.close()
+        waiting.stdin = None
+        _wait_for_the_lock(waiting, lock)
+        _write_slot(armed, name, _ago(0))
+    out, err = waiting.communicate(timeout=_TIMEOUT)
+    assert _not_denied("the guard that waited", subprocess.CompletedProcess([], waiting.returncode, out, err)) == []
+    assert [slot["tool_use_id"] for slot in armed.slots().values()] == ["another-tool-use"]
+
+
+_NO_SLOTS = {
+    "an-empty-file": "",
+    "no-json": "{",
+    "no-object": "[]",
+    "no-time": '{"schema": 1}',
+    "a-time-that-is-none": '{"schema": 1, "written_at": "sample"}',
+    "a-time-with-no-zone": '{"schema": 1, "written_at": "2026-12-18T14:02:03"}',
+    "a-time-to-come": '{"schema": 1, "written_at": "2999-12-18T14:02:03Z"}',
+}
+
+
+@pytest.mark.parametrize("content", list(_NO_SLOTS))
+def test_a_slot_that_reads_as_none_is_replaced(content, armed, process):
+    words = armed.words()
+    pid, start_time = _identity(process().pid)
+    path = armed.folder / _stand_in().slot_name(pid, start_time, words)
+    armed.folder.mkdir(parents=True)
+    path.write_text(_NO_SLOTS[content], encoding="utf-8")
+    assert _not_allowed("the call", armed.guard(armed.command(words), pid)) == []
+    assert [slot["tool_use_id"] for slot in armed.slots().values()] == [_stand_in().TOOL_USE_ID]
+
+
+# ---------------------------------------------------------------------------
+# Calls that get no slot
+# ---------------------------------------------------------------------------
+
+# What a seeded copy of the guard does with every Bash command: write a file where the slots lie.
+_SEEDED_WRITE = """\
+    Path(os.environ["SAMPLE_SLOTS"]).mkdir(parents=True, exist_ok=True)
+    (Path(os.environ["SAMPLE_SLOTS"]) / "sample.json").write_text("{}", encoding="utf-8")
+"""
+_SEEDED_SLOT = "seeded-guard-that-writes-a-file-for-every-command"
+_NO_SLOT_CASES = (
+    "a-kernel-script-that-takes-none",
+    "a-command-that-runs-no-kernel-script",
+    "the-guard-in-the-8-0-0-form",
+    "no-claude-pid",
+    "a-claude-pid-that-is-no-number",
+    "a-claude-pid-that-is-no-process-id",
+    "a-claude-process-that-is-gone",
+    "a-hook-input-with-no-session-id",
+    "a-hook-input-with-an-empty-session-id",
+    "a-hook-input-whose-session-id-is-no-text",
+    "a-slots-folder-that-cannot-be-made",
+    "a-call-another-rule-refuses",
+)
+
+
+def _left(label: str, folder: Path) -> list[str]:
+    """What the guard left where the slots lie."""
+    left = sorted(path.name for path in folder.iterdir()) if folder.is_dir() else []
+    return [f"{label}: the guard left {left}"] if left else []
+
+
+@pytest.mark.parametrize("case", [*_NO_SLOT_CASES, _SEEDED_SLOT])
+def test_calls_that_get_no_slot(case, armed, process, tmp_path):
+    pid: int | str | None = process().pid
+    hooks, options = _HOOKS, {}
+    command = armed.command(armed.words())
+    if case in ("a-kernel-script-that-takes-none", _SEEDED_SLOT):
+        command = armed.command([str(_SCRIPTS / "gate_eval.py"), "--help"])
+    elif case == "a-command-that-runs-no-kernel-script":
+        command = "ls sample-folder"
+    elif case == "the-guard-in-the-8-0-0-form":
+        options = {"scalar": False}
+    elif case == "no-claude-pid":
+        pid = None
+    elif case == "a-claude-pid-that-is-no-number":
+        pid = "sample"
+    elif case == "a-claude-pid-that-is-no-process-id":
+        pid = 0
+    elif case == "a-claude-process-that-is-gone":
+        ended = subprocess.Popen([sys.executable, "-c", ""])
+        ended.wait()
+        pid = ended.pid
+    elif case == "a-hook-input-with-no-session-id":
+        options = {"session_id": None}
+    elif case == "a-hook-input-with-an-empty-session-id":
+        options = {"session_id": ""}
+    elif case == "a-hook-input-whose-session-id-is-no-text":
+        options = {"session_id": 7}
+    elif case == "a-slots-folder-that-cannot-be-made":
+        armed.folder.parent.parent.mkdir(parents=True, exist_ok=True)
+        armed.folder.parent.write_text("a file where a folder goes", encoding="utf-8")
+    elif case == "a-call-another-rule-refuses":  # the script started in another form than the kernel's
+        command = shlex.join(["uv", "run", *armed.words()])
+    if case == _SEEDED_SLOT:
+        hooks = _hooks_copy(tmp_path / "sample-skill-root")
+        _change_guard(hooks, _COMMAND_READ, _COMMAND_READ + _SEEDED_WRITE)
+        command = armed.command([str(hooks.parent / "gate_eval.py"), "--help"])
+        armed.env["SAMPLE_SLOTS"] = str(armed.folder)
+    answered = _not_denied if case == "a-call-another-rule-refuses" else _not_allowed
+    problems = [*answered(case, armed.guard(command, pid, hooks=hooks, **options)), *_left(case, armed.folder)]
+    assert problems == ([f"{case}: the guard left ['sample.json']"] if case == _SEEDED_SLOT else [])
+
+
+@pytest.mark.parametrize("case", ["no-pin-witness", _SEEDED_SLOT])
+def test_a_repository_no_launch_pinned_gets_no_slot(case, launch_repository, process, tmp_path):
+    fixture = launch_repository
+    common = os.path.realpath(fixture.repo / ".git")
+    hooks, seeded = _HOOKS, case != "no-pin-witness"
+    if seeded:
+        hooks = _hooks_copy(tmp_path / "sample-skill-root")
+        _change_guard(hooks, _COMMAND_READ, _COMMAND_READ + _SEEDED_WRITE)
+    start = str(fixture.python / fixture.minor)
+    words = [str(hooks.parent / _PREFLIGHT), "--project-root", str(fixture.repo), "--impl-artifacts", "sample", "--assert-armed"]
+    before = sorted(str(path) for path in fixture.state_base.rglob("*"))
+    done = subprocess.run(
+        [start, *_KERNEL_FLAGS, str(hooks / _GUARD), common],
+        cwd=fixture.repo,
+        env=dict(fixture.env, CLAUDE_PID=str(process().pid), SAMPLE_SLOTS=str(fixture.state_base / "runs" / "handoff")),
+        input=json.dumps(_stand_in().hook_input(shlex.join([start, *_KERNEL_FLAGS, *words]), fixture.repo)),
+        capture_output=True,
+        text=True,
+        timeout=_TIMEOUT,
+    )
+    assert _not_allowed(case, done) == []
+    written = [path for path in sorted(str(path) for path in fixture.state_base.rglob("*")) if path not in before]
+    assert bool(written) == seeded, written
+
+
+# ---------------------------------------------------------------------------
+# The scripts that take one, and the two start paths
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("script", ["run_launch.py", "resolve_write.py", "remediation_commit.py"])
+def test_each_script_that_takes_a_slot_gets_one(script, armed, process, tmp_path):
+    hooks = _hooks_copy(tmp_path / "sample-skill-root")
+    # The guard counts as a kernel script what the skill ships: this copy counts the sample script among them.
+    _change_guard(hooks, '    "red_ids.py",\n', f'    "red_ids.py",\n    "{script}",\n')
+    words = [str(hooks.parent / script), "--sample-option"]
+    pid, start_time = _identity(process().pid)
+    assert _not_allowed(script, armed.guard(armed.command(words), pid, hooks=hooks)) == []
+    assert list(armed.slots()) == [_stand_in().slot_name(pid, start_time, words)]
+
+
+def test_preflight_before_a_readable_record_gets_a_slot(armed, process):
+    shutil.rmtree(armed.folder.parents[1] / "segments")
+    words = armed.words()
+    pid, start_time = _identity(process().pid)
+    assert _not_allowed("preflight", armed.guard(armed.command(words), pid)) == []
+    assert list(armed.slots()) == [_stand_in().slot_name(pid, start_time, words)]
