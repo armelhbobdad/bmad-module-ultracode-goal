@@ -1302,7 +1302,7 @@ _STAR_SEEDS = {
     ),
     "a-git-star-never-moved": (
         (("    git_star = _GIT_STAR_MOVED if moved or _GIT_MOVED.search(text) else _GIT_STAR\n", "    git_star = _GIT_STAR\n"),),
-        {"a-pathspec-moved-by-an-assignment", "a-pathspec-moved-by-an-option"},
+        {"a-pathspec-moved-by-an-assignment", "a-pathspec-moved-by-an-option", "a-pathspec-from-the-repository-folder"},
     ),
     "any-folder-an-option-names-moves-git": (
         (('        if word == "-C":\n            value = ', '        if word == "-C":\n            return None\n            value = '),),

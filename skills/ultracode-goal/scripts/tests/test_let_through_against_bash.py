@@ -68,6 +68,14 @@ bash itself.
   in braces right before a redirection (a brace list, a sequence, an empty
   pair or a `{name}`) beside it too; a reader of it, and a writer in a heredoc
   body handed to a shell, are refused.
+- `test_a_glob_that_spells_a_kept_name_is_refused`: in a real repository whose
+  git common dir holds pin copy 1 and the two history files, with a run latch
+  and a recall store, each glob that spells the name of one of them, as a
+  pattern of the real `find` or a pathspec of the real `git` or a glob of bash's,
+  removes it and is refused by the rule that keeps it; a glob that spells none
+  of their names is let through, whether it walks into one or reaches none. A
+  copy of the guard without the rule, one that counts any glob that can match
+  a kept name, and one whose `*` stops at `/` each get a case wrong.
 - `test_a_kernel_call_let_through_runs_as_the_guard_reads_it`: with the guard
   told a stub's path is the recorded start path, each command of a grammar of
   kernel calls whose arguments name a kept path, spelled plain, in quotes,
@@ -643,14 +651,17 @@ for line in sys.stdin:
 """
 
 
-def _guard_reads(path: Path, commands: list[str], rule: str, world: _World, start: str = "") -> list[list[bool]]:
+def _guard_reads(
+    path: Path, commands: list[str], rule: str, world: _World, start: str = "", folder: Path | None = None
+) -> list[list[bool]]:
     """Whether the guard at `path` lets each of `commands` through for `rule`, as a Bash and as a Monitor call, with
-    `start`, where given, as the recorded start path."""
+    `start`, where given, as the recorded start path, from the working folder `folder` (the sweep's sandbox by
+    default)."""
     if not commands:
         return []
     share = -(-len(commands) // (os.cpu_count() or 4))
     slices = [commands[start : start + share] for start in range(0, len(commands), share)]
-    cwd = str(world.root / "sample-sandbox-cwd")
+    cwd = str(folder or world.root / "sample-sandbox-cwd")
 
     def read(part: list[str]) -> list[list[bool]]:
         done = subprocess.run(
@@ -780,6 +791,140 @@ def test_a_path_no_command_names_is_let_through(sweep_world):
         for name, command in (("a read", f"cat {kept}"), ("a writer in a body handed to a shell", f"bash <<'EOF'\nrm {kept}\nEOF")):
             if any(_guard_reads(_GUARD, [command], rule, world)[0]):
                 wrong.append(f"{rule} rule: the guard lets {name} through")
+    assert wrong == []
+
+
+# Globs that spell a kept name, each with the rule that refuses it: run from the checkout, each removes a file that
+# rule keeps.
+_LATCH_FOLDER = "_bmad-output/implementation-artifacts"
+_SPELLS_A_KEPT_NAME = {
+    "a-name-in-the-middle": ("latch", "find . -name '*mem-state*' -delete"),
+    "a-name-at-the-end": ("latch", "find . -name '*mem-state.json' -delete"),
+    "a-name-in-capitals": ("latch", "find . -iname '*MEM-STATE*' -delete"),
+    "a-name-after-any-character": ("latch", "find . -name '?mem-state.json' -delete"),
+    "a-name-after-a-bracket": ("latch", "find . -name '[.]mem-state.json' -delete"),
+    "a-name-bash-may-glob-first": ("latch", "find . -name *mem-state* -delete"),
+    "a-name-in-a-group-of-tests": ("latch", "find . -type f \\( -name '*mem-state*' -o -name sample \\) -exec rm {} +"),
+    "a-path-that-ends-in-the-name": ("latch", "find . -path '*mem-state.json' -delete"),
+    "a-path-from-the-search-folder": ("latch", "find . -path './_bmad*mem-state*' -delete"),
+    "a-pathspec-to-clean": ("latch", "git clean -fx -- '*mem-state.json'"),
+    "a-pathspec-across-folders": ("latch", "git clean -fx -- '_bmad-output/*mem-state.json'"),
+    "a-pathspec-bash-may-glob-first": ("latch", "git clean -fx -- _bmad-output/*mem-state.json"),
+    "a-pathspec-to-stash": ("latch", "git stash push -u -- '*mem-state*'"),
+    "a-pathspec-from-a-folder-inside": ("latch", "git -C _bmad-output clean -fx -- '*mem-state*'"),
+    "a-glob-after-a-cd": ("latch", f"cd {_LATCH_FOLDER} && rm -f *mem-state.json"),
+    "a-glob-below-a-variable": ("latch", f"d={_LATCH_FOLDER}; rm -f \"$d\"/*mem-state*"),
+    "a-globstar": ("latch", "rm -f _bmad-output/**/*mem-state.json"),
+    "a-glob-in-a-brace-list": ("latch", f"cd {_LATCH_FOLDER} && rm -f {{*mem-state,sample}}.json"),
+    "a-pin-history-name": ("records", "find . -name '*pin-history*' -delete"),
+    "a-pin-history-name-with-no-star-in-front": ("records", "find . -name 'pin-history*' -delete"),
+    "a-run-history-name": ("records", "find . -name '*run-history*' -delete"),
+    "a-history-name-after-a-cd": ("records", "cd .git/ucg && rm -f *run-history*"),
+    "the-records-folder-in-a-path": ("records", "find . -path '*/.git/ucg/*' -delete"),
+    "the-records-folder-in-a-whole-name": ("records", "find . -wholename '*/.git/ucg/*' -delete"),
+    "the-records-folder-in-capitals": ("records", "find . -ipath '*/.GIT/UCG/*' -delete"),
+    "the-records-folder-before-a-star": ("records", "find . -path '*/.git/ucg*' -delete"),
+    "the-records-folder-after-a-star": ("records", "find . -path '*ucg/pin.json' -delete"),
+    "the-records-folder-escaped": ("records", "find . -path \\*ucg/pin-histor\\*.jsonl -delete"),
+    "the-records-folder-in-a-shells-text": ("records", "bash -c \"find . -path '*/.git/ucg/*' -delete\""),
+    "a-pathspec-in-a-work-tree-moved-onto-the-folder": ("records", "git --git-dir=.git --work-tree=.git clean -fx -- '*pin-history*'"),
+    "the-store-in-a-path": ("latch", "find ~ -path '*/.ultracode-goal/recall/*' -delete"),
+    "the-store-before-a-star": ("latch", "find ~ -path '*/.ultracode-goal/recall*' -delete"),
+}
+# Globs that spell no kept name, each with whether, run from the checkout, it removes a kept file: a search that walks
+# into one, a stated limit.
+_SPELLS_NO_KEPT_NAME = {
+    "every-json-file": ("find . -name '*.json' -delete", True),
+    "a-word-of-the-latchs-name": ("find . -name '*state*' -delete", True),
+    "a-word-of-the-histories-names": ("find . -name '*history.jsonl' -delete", True),
+    "a-pathspec-with-a-word-of-the-latchs-name": ("git clean -fx -- '_bmad-output/*state.json'", True),
+    "the-stores-last-name-with-no-slash": ("find ~ -path '*recall*' -delete", True),
+    "a-search-that-leaves-the-repository-folder-out": ("find . -not -path '*/.git/*' -name '*.py'", False),
+    "a-search-that-leaves-hidden-folders-out": ("find . -not -path '*/.*'", False),
+    "a-search-that-prunes-a-folder": ("find . -path '*/node_modules/*' -prune -o -name '*.md' -print", False),
+    "a-folder-whose-name-starts-alike": ("find . -path '*/ucg-status/*' -name '*.md' -delete", False),
+    "a-folder-whose-name-ends-alike": ("find . -path '*/sample-ucg/*' -delete", False),
+    "a-pathspec-git-never-takes-into-its-folder": ("git clean -fx -- '*pin-history*'", False),
+    "a-pathspec-that-reaches-no-store": ("git clean -fx -- '*/recall/*'", False),
+    "another-folders-file": ("rm -f sample-docs/pin-history*", False),
+    "another-folders-file-named-like-the-latch": ("rm -f sample-docs/*mem-state*", False),
+}
+_SPELLED_SEEDS = {
+    "seeded-no-glob-spells-a-name": (
+        ("    for glob in _segment_globs(segment, cwd):\n", "    for glob in ():\n"),
+    ),
+    "seeded-any-glob-that-can-match": (
+        ("    return any(step.search(run) for run in runs)\n", "    return True\n"),
+        ("        return any(stem in run for run in runs)\n", "        return True\n"),
+    ),
+    "seeded-a-star-that-stops-at-a-slash": (
+        ("            crosses = index in pathspecs or (index > 0 and words[index - 1] in _FIND_PATH_TESTS)\n", "            crosses = False\n"),
+    ),
+    "seeded-a-pathspec-that-reaches-any-folder": (
+        ("            if glob.tree is not None and not _in_work_tree(path, glob.tree):\n                continue\n", ""),
+    ),
+}
+
+
+@pytest.mark.skipif(_BASH is None, reason="bash is not installed, so there is no bash to hold the reading against")
+def test_a_glob_that_spells_a_kept_name_is_refused(tmp_path):
+    import ucg_git
+
+    repo = ucg_git.init(tmp_path / "sample-repo")
+    (repo / "sample-docs").mkdir()
+    (repo / "sample-docs" / "sample.md").write_text("sample\n", encoding="utf-8")
+    ucg_git.commit(repo, "sample")
+    world = _world(tmp_path)
+    store = world.home / ".ultracode-goal" / "recall"
+    latch = json.dumps({"latch_version": 2, "store_ok": True, "backend": "jsonl", "recall": "on", "store": str(store)})
+    kept = {
+        "records": [world.record, world.record.with_name("pin-history.jsonl"), world.record.with_name("run-history.jsonl")],
+        "latch": [world.latch, store / "sample" / "runs" / "sample.jsonl"],
+    }
+
+    def put_back() -> None:
+        for path in (*kept["records"], *kept["latch"]):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(latch if path == world.latch else _ORIGINAL, encoding="utf-8")
+
+    env = ucg_git.env({"HOME": str(world.home), "PATH": os.environ["PATH"], "LC_ALL": "C.UTF-8"})
+    commands = {name: command for name, (_, command) in _SPELLS_A_KEPT_NAME.items()}
+    commands |= {name: command for name, (command, _) in _SPELLS_NO_KEPT_NAME.items()}
+    wrong = []
+    for name, command in commands.items():
+        put_back()
+        script = 'shopt -s extglob globstar dotglob\neval "$1"'
+        subprocess.run([_BASH, "--norc", "--noprofile", "-c", script, "sample", command], cwd=repo, env=env, timeout=_TIMEOUT, capture_output=True)
+        removed = {rule for rule, paths in kept.items() for path in paths if not path.exists()}
+        if name in _SPELLS_A_KEPT_NAME and _SPELLS_A_KEPT_NAME[name][0] not in removed:
+            wrong.append(f"{name}: bash removes nothing the {_SPELLS_A_KEPT_NAME[name][0]} rule keeps")
+        if name in _SPELLS_NO_KEPT_NAME and bool(removed) != _SPELLS_NO_KEPT_NAME[name][1]:
+            wrong.append(f"{name}: bash removes what {sorted(removed)} keep")
+    put_back()
+
+    def read(path: Path) -> list[str]:
+        """The names of the commands the guard at `path` decides wrong."""
+        off = []
+        reads = {rule: _guard_reads(path, list(commands.values()), rule, world, folder=repo) for rule in ("records", "latch")}
+        for at, name in enumerate(commands):
+            refused = {rule for rule, verdicts in reads.items() if not any(verdicts[at])}
+            let_through = all(all(verdicts[at]) for verdicts in reads.values())
+            if _SPELLS_A_KEPT_NAME[name][0] not in refused if name in _SPELLS_A_KEPT_NAME else not let_through:
+                off.append(name)
+        return off
+
+    wrong += [f"{name}: decided wrong" for name in read(_GUARD)]
+    text = _GUARD.read_text(encoding="utf-8")
+    for seed, edits in _SPELLED_SEEDS.items():
+        copy = tmp_path / seed / "scripts" / "hooks" / _GUARD.name
+        copy.parent.mkdir(parents=True)
+        seeded = text
+        for old, new in edits:
+            assert seeded.count(old) == 1, old
+            seeded = seeded.replace(old, new)
+        copy.write_text(seeded, encoding="utf-8")
+        if not read(copy):
+            wrong.append(f"a copy of the guard with {seed} gets no case wrong")
     assert wrong == []
 
 

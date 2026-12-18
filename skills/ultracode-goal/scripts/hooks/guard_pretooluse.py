@@ -247,8 +247,15 @@ expansion read as the store rule reads them, its links resolved where they
 exist when the call is checked; and a name on its own counts, as the
 latch's file name does (_record_names: the repository key, the state
 root's own folder name, `.git/ucg/pin.json`, and `pin-history.jsonl` and
-`run-history.jsonl` after a `/`). It reads a word in the spellings of a
-closed list only: plain text, single and double quotes, backslash
+`run-history.jsonl` after a `/`). A glob names what a rule keeps, the latch
+and the recall store too, where it can match it, a leading dot matched like
+any other character and, in the pattern of a path test of find's and in
+git's pathspecs, its `*` crossing `/`, and where its literal text holds a
+distinctive part of the name: `mem-state`, `pin-history` or `run-history`
+for a file, a kept folder's last two names or its last one with a `/` beside
+it (`.git/ucg`, `ucg/`, `.ultracode-goal/recall`). So `'*mem-state*'` is
+refused, and `'*.json'`, which names nothing kept, is not seen
+(_glob_spells). It reads a word in the spellings of a closed list only: plain text, single and double quotes, backslash
 escapes, `$'...'` (its escapes decoded, its text ending at a NUL) and
 `$"..."`, line continuations (a command is read as written and with each
 one taken out, _joined_lines), the `~` forms, brace lists and sequences
@@ -5378,7 +5385,8 @@ def _split_at(separators: str, text: str) -> list[tuple[int, str]]:
 # The latch's file name on its own, beside its path: a `cd` into the artifacts
 # folder and then `rm .mem-state.json`, a `find -name .mem-state.json -delete`,
 # a path an interpreter joins at run time (`os.path.join(dir, '.mem-state.json')`)
-# and a `**/` glob all name the file without spelling its path. The name
+# and a `**/` glob all name the file without spelling its path, and so does a
+# glob that spells the name (_glob_spells). The name
 # counts when nothing that could extend it (a letter, digit, `_`, `.` or `-`)
 # sits right before it and nothing that would continue it sits right after,
 # past any trailing dots: Windows drops those from a file name, so there
@@ -5429,6 +5437,127 @@ def _names_file_name(segment: str, name: str) -> bool:
                         if _dot_glob(last) and _glob_matches_name(target, last):
                             return True
     return False
+
+
+# --- A glob that spells a kept name -----------------------------------------------
+# A glob names a kept file, led by a dot or not, where both hold:
+#   - it can match the kept file, its `*`, `?` and brackets matching a leading dot, and crossing `/` in the pattern of a
+#     path test of find's (_FIND_PATH_TESTS) and in a pathspec of git's;
+#   - its literal text holds a distinctive part of the name: for a kept file (the latch, the two history files), its
+#     name without its leading dot and its extension (`mem-state`, `pin-history`, `run-history`); for a kept folder, its
+#     last two names (`.git/ucg`, `.ultracode-goal/recall`), or its last name with a `/` beside it (`ucg/`)
+#     (_spells_part).
+# So `find . -name '*mem-state*' -delete` names the latch, and `find . -path '*/.git/ucg/*' -delete` the folder that
+# holds pin copy 1, while `find . -name '*.json' -delete` names nothing kept: it walks into them, a stated limit.
+_FIND_PATH_TESTS = frozenset({"-path", "-ipath", "-wholename", "-iwholename"})
+_FIND_ANY_CASE = re.compile(r"(?<!\S)-i(?:name|path|wholename)(?!\S)")
+_WILDCARD = re.compile(r"\[[!^]?\]?[^\]]*\]|[*?\ue02a\ue02c\ue02d]")
+
+
+class _Glob(NamedTuple):
+    """A glob of a shell segment (_segment_globs)."""
+
+    text: str
+    crosses: bool  # its wildcards cross `/`: the pattern of a path test of find's, or a pathspec of git's
+    tree: str | None  # for a pathspec, the checkout that holds all it can match; None for any other glob
+
+
+@functools.lru_cache(maxsize=1024)
+def _segment_globs(segment: str, cwd: str) -> tuple[_Glob, ...]:
+    """The globs a shell segment holds, each as bash hands it on, in each of its _quote_readings, each extglob group
+    read as a `*` and each brace expansion expanded: the pattern of each path test of find's and each pathspec of
+    git's whole, and each path piece of every other word, or of the raw text where its quoting does not parse."""
+    found: dict[_Glob, None] = {}
+    for text in _quote_readings(segment):
+        if not _GLOB_CHARS.search(text):
+            continue
+        words = list(_words(text)) or [_QUOTING.sub("", chunk) for chunk in text.split()]
+        git = _git_word(words)
+        pathspecs = frozenset(_git_pathspec_words(words, git)) if git is not None else frozenset()
+        # Where something moves git's work tree or repository, what a pathspec can match is not known.
+        moved = git is None or _GIT_MOVED.search(text) is not None or _git_folder(words, git, cwd) is None
+        tree = None if moved else _checkout(cwd)
+        for index, word in enumerate(words):
+            crosses = index in pathspecs or (index > 0 and words[index - 1] in _FIND_PATH_TESTS)
+            if index in pathspecs:
+                word = _PATHSPEC_MAGIC.sub("", word, count=1)
+            for spelling in dict.fromkeys((word, _EXTGLOB.sub("*", word))):
+                for variant in _brace_variants(spelling):
+                    for piece in (variant,) if crosses else _PATH_BREAK.split(variant):
+                        if _GLOB_CHARS.search(piece):
+                            own = tree if index in pathspecs and _GIT_STAR_MOVED not in piece else None
+                            found[_Glob(piece, crosses, own)] = None
+    return tuple(found)
+
+
+def _spells_part(glob: str, names: list[str], folder: bool) -> bool:
+    """Whether a glob's literal text, between two of its wildcards, holds the distinctive part of a kept path, given by
+    its names: of a file, its name without its leading dot and its extension; of a folder (`folder`), its last two
+    names, or its last one with a `/` beside it, as whole steps (`ucg-status/` holds no `ucg/`)."""
+    runs = _WILDCARD.split(glob.replace("\\", ""))
+    last = names[-1]
+    if not folder:
+        stem = last.lstrip(".").partition(".")[0]
+        return any(stem in run for run in runs)
+    name = re.escape(last)
+    step = re.compile(rf"(?:^|/)(?:{name}/|{re.escape('/'.join(names[-2:]))}(?:/|$))|/{name}(?:/|$)")
+    return any(step.search(run) for run in runs)
+
+
+def _glob_ends(glob: str, names: list[str]) -> bool:
+    """Whether a glob whose wildcards stop at `/` can match the last of a path's names, read past its last `..`: a
+    `**`, and a part the guard cannot read (`~`, one that holds a `$` or a backquote), matches any run of them."""
+    reached = {len(names)}
+    for part in reversed([part for part in glob.split("/") if part not in ("", ".")]):
+        if part == "..":
+            break
+        if _globstar(part) or part[0] == "~" or "$" in part or "`" in part:
+            reached = set(range(max(reached) + 1))
+        else:
+            reached = {at - 1 for at in reached if at and _glob_matches_name(names[at - 1], part)}
+        if not reached:
+            return False
+    return True
+
+
+def _glob_enters(glob: str, names: list[str], folder: bool) -> bool:
+    """Whether a glob whose wildcards cross `/` can match a path, given by its names, from any folder on the way to
+    it, or, for a kept folder (`folder`), that path or one under it."""
+    glob = re.sub(r"^(?:\.{1,2}/+)+", "", glob)
+    if glob.startswith("~/"):
+        glob = "*" + glob[1:]
+    tails = ["/" + "/".join(names)] + ["/".join(names[at:]) for at in range(len(names))]
+    stars = ("*", _PROGRAM_STAR, _GIT_STAR, _GIT_STAR_MOVED)
+    for cut in range(1, len(glob) + 1) if folder else (len(glob),):
+        # A kept folder is reached where the glob's text up to `cut` matches its path, and the rest can go on below it.
+        goes_on = cut == len(glob) or glob[cut] in ("/", "?", *stars) or glob[cut - 1] in stars
+        if goes_on and any(_glob_matches_name(tail, glob[:cut]) for tail in tails):
+            return True
+    return False
+
+
+def _glob_spells(segment: str, cwd: str, paths: tuple[str, ...], folder: bool) -> str | None:
+    """The glob of a shell segment that names a kept file, or (`folder`) a kept folder or what lies under it, as the
+    section comment above reads one, the file or folder given by its path in each form (_roots); None when none does. A
+    glob of bash's on a kept folder is left to _under."""
+    for glob in _segment_globs(segment, cwd):
+        if folder and not glob.crosses:
+            continue
+        for path in paths:
+            if glob.tree is not None and not _in_work_tree(path, glob.tree):
+                continue
+            pattern, spelled = (text.replace(os.sep, "/") for text in (_fold(glob.text), path))
+            if _FIND_ANY_CASE.search(segment):
+                pattern, spelled = pattern.casefold(), spelled.casefold()
+            names = [name for name in spelled.split("/") if name]
+            if not names:
+                continue
+            if glob.crosses:
+                if _spells_part(pattern, names, folder) and _glob_enters(pattern, names, folder):
+                    return glob.text
+            elif _spells_part(pattern.rpartition("/")[2], names, folder) and _glob_ends(pattern, names):
+                return glob.text
+    return None
 
 
 # --- Heredoc bodies that are data ---------------------------------------------
@@ -6050,7 +6179,9 @@ def _store_segment(
     of its segments either. With `unnamed` true (the latch), a segment that
     no command bash runs names the root in is let through as well
     (_named_by_bash). With a `name` (the latch's file name), a segment that
-    holds that name on its own (_names_file_name) counts as naming the root.
+    holds that name on its own (_names_file_name) counts as naming the root,
+    and so, with or without one, does a glob that spells its name
+    (_glob_spells).
     With `data` true (the latch and the store), the command is read without
     the heredoc bodies bash only hands to `cat` or `tee`
     (_without_heredoc_data), by every check here: bash runs none of that
@@ -6069,7 +6200,11 @@ def _store_segment(
     home_key = tuple(homes)
 
     def names(segment: str) -> bool:
-        return _bash_names(segment, roots, cwd, home_key, 0, inner) or bool(name and _names_file_name(segment, name))
+        return (
+            _bash_names(segment, roots, cwd, home_key, 0, inner)
+            or bool(name and _names_file_name(segment, name))
+            or _glob_spells(segment, cwd, roots, folder=name is None) is not None
+        )
 
     inner = False
     rebinds = None
@@ -7814,6 +7949,15 @@ def _record_names() -> tuple[tuple[str, str], ...]:
     return tuple(dict.fromkeys(names))
 
 
+@functools.lru_cache(maxsize=1)
+def _history_files() -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """The files of `<git common dir>/ucg/` whose names count on their own after a `/` (_COMMON_DIR_NAMES), each as the
+    folder a deny names it under and its path in each form, for a glob that spells its name (_glob_spells)."""
+    ucg = str(common_dir_home(_pinned_common_dir()))
+    names = [name for name in _COMMON_DIR_NAMES if name.startswith("/")]
+    return tuple((ucg, tuple(root + _fold(name.replace("/", os.sep)) for root in _roots(ucg))) for name in names)
+
+
 # Which `*` of a command bash globs, for the records rule (_star_marks). Bash globs a `*` that stands unquoted and
 # unescaped in a word of a command it runs, and reads a `*` after a backslash outside quotes as a literal. A `*` in
 # quotes, or in a heredoc body, bash hands on as text, and the program it hands it to may glob it as it pleases: the
@@ -8265,6 +8409,14 @@ def _record_match(
     for name, folder in _record_names():
         if _names_file_name(segment, name):
             return name, folder
+    for folder, roots in _record_folders():
+        glob = _glob_spells(segment, cwd, roots, folder=True)
+        if glob is not None:
+            return glob, folder
+    for folder, paths in _history_files():
+        glob = _glob_spells(segment, cwd, paths, folder=False)
+        if glob is not None:
+            return glob, folder
     return None
 
 
