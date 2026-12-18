@@ -2283,6 +2283,7 @@ def _operators(token: str) -> list[str] | None:
 _HEREDOC_START = re.compile(r"<<-?[ \t]*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 
 
+@functools.lru_cache(maxsize=1024)
 def _lexable(command: str) -> str:
     """The command with what shlex reads unlike bash taken out, for a reading
     of its own.
@@ -2361,6 +2362,13 @@ def _quoted_segments(command: str) -> list[list[str]]:
     `|` apart (`git ci -m 'fix: a; b'`), and each fragment then tokenizes to
     nothing. shlex in punctuation mode keeps it inside its word.
     """
+    return [list(segment) for segment in _cut_segments(command)]
+
+
+@functools.lru_cache(maxsize=1024)
+def _cut_segments(command: str) -> tuple[tuple[str, ...], ...]:
+    """The segments _quoted_segments gives, kept: the rules read one text
+    several times, and a text nested in others stands in each of them."""
     lexer = _Lexer(_mask_quoted(command), posix=True, punctuation_chars=_PUNCTUATION)
     lexer.whitespace = " \t\r"  # a newline is punctuation, so it ends a segment
     lexer.whitespace_split = True
@@ -2368,7 +2376,7 @@ def _quoted_segments(command: str) -> list[list[str]]:
     try:
         tokens = list(lexer)
     except ValueError:
-        return []
+        return ()
     segments: list[list[str]] = [[]]
     for token in tokens:
         operators = _operators(token)
@@ -2380,7 +2388,7 @@ def _quoted_segments(command: str) -> list[list[str]]:
                 segments.append([])
             else:
                 segments[-1].append(operator)
-    return [segment for segment in segments if segment]
+    return tuple(tuple(segment) for segment in segments if segment)
 
 
 def _shell_payload_verbs(
@@ -6175,6 +6183,7 @@ def _store_segment(
     name: str | None = None,
     data: bool = False,
     depth: int = _PAYLOAD_DEPTH,
+    read: set[tuple[str, int]] | None = None,
 ) -> str | None:
     """The first shell segment that names a root and is not let through.
 
@@ -6199,8 +6208,14 @@ def _store_segment(
     a shell runs in the command (_shell_payloads) is read so in turn, `depth`
     levels down, none of its segments exempt; where the guard cannot read the
     words a shell is handed (_unread_hand_off), the command is refused, as a
-    _Segment marked unread.
+    _Segment marked unread. `read` holds each text already read, with its
+    `depth`, and nothing found in it: a text several others hold (a nested
+    `$(...)`) is read once a level.
     """
+    read = set() if read is None else read
+    if (command, depth) in read:
+        return None
+    read.add((command, depth))
     home_key = tuple(homes)
 
     def names(segment: str) -> bool:
@@ -6248,7 +6263,7 @@ def _store_segment(
             return _Segment(text, unread, unread=True)
         for payload in _payloads_below(text, depth):
             found = _store_segment(
-                payload, roots, cwd, homes, exempt=False, unnamed=unnamed, name=name, data=data, depth=depth - 1
+                payload, roots, cwd, homes, exempt=False, unnamed=unnamed, name=name, data=data, depth=depth - 1, read=read
             )
             if found is not None:
                 return found
@@ -7369,7 +7384,8 @@ def _shell_payloads(text: str) -> list[str]:
     return [payload for payload, _package in _payload_texts(text)]
 
 
-def _payload_texts(text: str) -> list[tuple[str, bool]]:
+@functools.lru_cache(maxsize=1024)
+def _payload_texts(text: str) -> tuple[tuple[str, bool], ...]:
     """The text a shell runs in `text`, as bash hands it over, each with whether the simple command of a package
     manager hands it on (_package_runner): each command or process substitution's body; the word
     after a shell's `-c` (or a cluster that holds `c`), or its here-string; `eval`'s words, joined; each later word of
@@ -7420,7 +7436,7 @@ def _payload_texts(text: str) -> list[tuple[str, bool]]:
     for at in readers:
         sources = range(len(segments)) if fed is None or len(fed) != len(segments) else fed[at]
         payloads += [(word, False) for source in sources if source not in readers for word in segments[source]]
-    return payloads
+    return tuple(payloads)
 
 
 def _piped_from(text: str) -> list[list[int]] | None:
@@ -7464,16 +7480,52 @@ def _piped_from(text: str) -> list[list[int]] | None:
 
 
 def _kernel_segments(
-    command: str, depth: int = _PAYLOAD_DEPTH
+    command: str, depth: int = _PAYLOAD_DEPTH, read: set[tuple[str, int]] | None = None
 ) -> tuple[list[list[str]], list[list[str]], list[tuple[str, int]]]:
     """The segments of a command whose first word is a command word, and every segment, each as words, and each text a
     package manager's own simple command hands to a shell, with the levels left to read in it, whose segments are in
-    neither, read as the section comment above says: the command's readings cut quote-aware, or quote-blind where no reading's quoting
-    parses; then the text a shell runs in it (_shell_payloads), taken from the command before its glob characters are
-    read as text, `depth` levels down, cut quote-aware, and quote-blind where _shell_structure is unsure of it, a
-    quote-blind piece that starts inside quotes counting for its words alone; past the depth cap, the words of text
-    that still hands some to a shell, quote-blind, its quotes taken out. Each heredoc body that is only data is left
-    out, its delimiter line kept (_body_cuts), so the rest still reads as heredocs."""
+    neither, read as the section comment above says: the command's own segments (_text_segments); then the text a shell
+    runs in it (_payload_texts), taken from the command before its glob characters are read as text, `depth` levels
+    down, cut quote-aware, and quote-blind where _shell_structure is unsure of it (_unsure_pieces), a quote-blind piece
+    that starts inside quotes counting for its words alone; past the depth cap, the words of text that still hands some
+    to a shell, quote-blind, its quotes taken out. `read` holds each text read already, with its `depth`, whose
+    segments are then in the caller's, so a text several others hold (a nested `$(...)`) is read once a level."""
+    read = set() if read is None else read
+    raw, own_heads, own_every, payloads = _text_segments(command)
+    heads, every = list(own_heads), list(own_every)
+    calls: list[tuple[str, int]] = []
+    if depth:
+        for payload, package in payloads:
+            if package:
+                calls.append((payload, depth - 1))
+                continue
+            if (payload, depth - 1) in read:
+                continue
+            read.add((payload, depth - 1))
+            inner_heads, inner_every, inner_calls = _kernel_segments(payload, depth - 1, read)
+            heads += inner_heads
+            every += inner_every
+            calls += inner_calls
+            for inside, words in _unsure_pieces(payload):
+                every.append(words)
+                if not inside:
+                    heads.append(words)
+    elif _hands_text_to_a_shell(raw, blind=True):
+        # Past the depth cap the text a shell runs here is read no further: its words count quote-blind, with every
+        # quote and backslash taken out, so a script it names counts however deep it is spelled.
+        for _inside, words in _blind_pieces(re.sub(r"""['"\\]""", "", raw)):
+            every.append(words)
+            heads.append(words)
+    return heads, every, list(dict.fromkeys(calls))
+
+
+@functools.lru_cache(maxsize=1024)
+def _text_segments(command: str) -> tuple[str, tuple[list[str], ...], tuple[list[str], ...], tuple[tuple[str, bool], ...]]:
+    """One text as the kernel-form reading reads it, kept, so a text that stands in several others is lexed once: the
+    text without each heredoc body that is only data, its delimiter line kept (_body_cuts), so the rest still reads as
+    heredocs; its segments whose first word is a command word, and every segment, in its readings cut quote-aware, or
+    quote-blind where no reading's quoting parses; and the text a shell runs in it (_payload_texts). No caller changes
+    a segment."""
     raw = _cut(command, _body_cuts(command, _heredoc_data_cuts(command)))
     text = _glob_chars_as_text(raw)
     structure = _shell_structure(raw)
@@ -7490,30 +7542,19 @@ def _kernel_segments(
             if not inside:
                 heads.append(words)
     every += _xargs_input(heads)
-    calls: list[tuple[str, int]] = []
-    if depth:
-        raws = dict.fromkeys((raw, _lexable(raw), _extglob_reading(raw), _decode_ansi_c(raw)))
-        for payload, package in dict.fromkeys(pair for reading in raws for pair in _payload_texts(reading)):
-            if package:
-                calls.append((payload, depth - 1))
-                continue
-            inner_heads, inner_every, inner_calls = _kernel_segments(payload, depth - 1)
-            heads += inner_heads
-            every += inner_every
-            calls += inner_calls
-            inner = _shell_structure(payload)
-            if inner is None or not _quoted_segments(_skeleton(payload, inner)):
-                for inside, words in _blind_pieces(_glob_chars_as_text(payload)):
-                    every.append(words)
-                    if not inside:
-                        heads.append(words)
-    elif _hands_text_to_a_shell(raw, blind=True):
-        # Past the depth cap the text a shell runs here is read no further: its words count quote-blind, with every
-        # quote and backslash taken out, so a script it names counts however deep it is spelled.
-        for _inside, words in _blind_pieces(re.sub(r"""['"\\]""", "", raw)):
-            every.append(words)
-            heads.append(words)
-    return heads, every, calls
+    raws = dict.fromkeys((raw, _lexable(raw), _extglob_reading(raw), _decode_ansi_c(raw)))
+    payloads = dict.fromkeys(pair for reading in raws for pair in _payload_texts(reading))
+    return raw, tuple(heads), tuple(every), tuple(payloads)
+
+
+@functools.lru_cache(maxsize=1024)
+def _unsure_pieces(payload: str) -> tuple[tuple[bool, list[str]], ...]:
+    """The quote-blind pieces of a text a shell runs (_blind_pieces), its glob characters read as text, where
+    _shell_structure is unsure of it or what it leaves does not parse; none elsewhere."""
+    structure = _shell_structure(payload)
+    if structure is not None and _quoted_segments(_skeleton(payload, structure)):
+        return ()
+    return tuple(_blind_pieces(_glob_chars_as_text(payload)))
 
 
 def _xargs_input(heads: list[list[str]]) -> list[list[str]]:
@@ -7555,13 +7596,22 @@ def _extglob_reading(text: str) -> str:
 
 
 def _scripts_run(
-    command: str, names: tuple[dict[str, str], dict[str, str]], folder: str, depth: int = _PAYLOAD_DEPTH
+    command: str,
+    names: tuple[dict[str, str], dict[str, str]],
+    folder: str,
+    depth: int = _PAYLOAD_DEPTH,
+    read: set[tuple[str, int]] | None = None,
 ) -> list[str]:
     """The scripts of `names` (by file name, by module name) the command runs, read toward the deny (see the
-    section comment above), `depth` levels down, sorted; none when it runs none."""
+    section comment above), `depth` levels down, sorted; none when it runs none. `read` holds each text of a package
+    manager read already, with its `depth`, whose scripts are then in the caller's."""
     files, modules = names
+    read = set() if read is None else read
+    if (command, depth) in read:
+        return []
+    read.add((command, depth))
     heads, every, calls = _kernel_segments(command, depth)
-    found = [name for call, levels in calls for name in _scripts_run(call, names, folder, levels)]
+    found = [name for call, levels in calls for name in _scripts_run(call, names, folder, levels, read)]
     runs = False
     packages: list[list[str]] = []
     for words in heads:
@@ -7726,6 +7776,7 @@ def _digit_pairs_text(command: str) -> str:
     )
 
 
+@functools.lru_cache(maxsize=1024)
 def _joined_lines(text: str) -> str:
     """`text` with each backslash-newline pair taken out where bash takes it out before it splits words: outside
     quotes and inside double quotes, never inside single quotes. Quotes are read as plain quoting; from a `$`, a
@@ -8543,7 +8594,7 @@ _PATHSPEC_MAGIC = re.compile(r"^:(?:\([^)]*\)|[!^/]+:?|:)")
 
 
 def _record_segment(
-    command: str, cwd: str, homes: list[str], depth: int = _PAYLOAD_DEPTH
+    command: str, cwd: str, homes: list[str], depth: int = _PAYLOAD_DEPTH, read: set[tuple[str, int]] | None = None
 ) -> tuple[str, str, str, str] | None:
     """The first segment of a Bash command that names UCG's records where a command bash runs names them, with the
     word that named them, the folder it reaches and why the segment is refused as _named_by_bash says it; None when
@@ -8554,7 +8605,13 @@ def _record_segment(
     down (_payload_segment). Each segment is matched with each `*` bash does not glob marked (_star_marks), and
     returned, with its word, as written. Where the command may hand text to a shell (_hands_text_to_a_shell), each
     word is read as that shell reads it too: `eval 'rm .git/"u"*/pin.json'` names pin copy 1. Where the guard cannot
-    read the words a shell is handed (_unread_hand_off), the segment is the command, its word and folder empty."""
+    read the words a shell is handed (_unread_hand_off), the segment is the command, its word and folder empty. `read`
+    holds each text already read, with its `depth`, and nothing found in it, so a text several others hold (a nested
+    `$(...)`) is read once a level."""
+    read = set() if read is None else read
+    if (command, depth) in read:
+        return None
+    read.add((command, depth))
     stars = 2
     home_key = tuple(homes)
 
@@ -8587,7 +8644,7 @@ def _record_segment(
         if unread:
             return command, "", "", unread
         for payload in _payloads_below(text, depth):
-            found = _record_segment(payload, cwd, homes, depth - 1)
+            found = _record_segment(payload, cwd, homes, depth - 1, read)
             if found is not None:
                 return found
     return None

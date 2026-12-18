@@ -82,6 +82,9 @@ it.
 - `test_rule_off_where_nothing_is_pinned`: on a repository with no pin witness the rule is off.
 - `test_many_reads_that_name_a_record_are_judged_in_linear_time`: a command of thousands of reads that name a record,
   or of comment lines that do, is judged in a fraction of a second: each read refused, each comment let through.
+- `test_a_nested_substitution_is_read_once_a_level`: substitutions nested 60 deep, in double quotes, bare and as
+  process substitutions, are read by the records, latch, store and kernel-form rules in a number of readings and of
+  lexings that grows with the depth, not with its cube. A seeded copy that keeps no text it has read goes past it.
 - `test_a_glob_on_the_closed_list_is_a_programs_own`: a `**` in quotes in an argument of rg, echo or printf, in a git
   message, or in a quoted heredoc body python reads, in a command of such programs and programs that run no text as
   code alone, crosses no folder led by a dot, and a git pathspec reaches no kept folder through the work tree's own
@@ -1188,6 +1191,96 @@ def test_many_reads_that_name_a_record_are_judged_in_linear_time(name):
         if spent[-1] < bound or spent[-1] > 2 * bound:
             break
     assert min(spent) < bound, f"CPU seconds per try: {spent}"
+
+
+# Substitutions nested in one another: the text of each holds every one inside it, so each stands in all those above.
+_NESTS = {
+    "in-double-quotes": ('"$(echo ', '"x"', ')"'),
+    "bare": ("$(echo ", "x", ")"),
+    "process-substitutions": ("<(cat ", "x", ")"),
+}
+_NEST_DEPTH = 60
+# The lines of the guard that keep a text it has read from being read again at the same level.
+_READ_ONCE = (
+    ("    if (command, depth) in read:\n        return None\n", "", 2),
+    ("            if (payload, depth - 1) in read:\n                continue\n", "", 1),
+)
+
+
+def _nested_readings(path: Path, shape: str, depth: int, tmp_path: Path, most: int) -> dict[str, int]:
+    """How often the guard at `path`, in this process, reads a text for each rule, and how often it lexes one, for a
+    command of `depth` nested substitutions; a rule past `most` readings is stopped there."""
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("ucg_guard_nested_under_test", path)
+    guard = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(guard)
+    common = str(tmp_path / "sample-repo" / ".git")
+    guard._pinned_common_dir = lambda: common
+    opening, inmost, closing = _NESTS[shape]
+    command = f"echo {opening * depth}{inmost}{closing * depth}"
+
+    class Enough(Exception):
+        pass
+
+    counts = {"lexings": 0}
+    rule = ""
+
+    def counted(name: str, key: str | None):
+        plain = getattr(guard, name)
+
+        def call(*args, **kwargs):
+            at = key or rule
+            counts[at] = counts.get(at, 0) + 1
+            if key is None and counts[at] > most:
+                raise Enough
+            return plain(*args, **kwargs)
+
+        setattr(guard, name, call)
+
+    counted("_Lexer", "lexings")
+    counted("_unread_hand_off", None)
+    counted("_text_segments", None)
+    cwd, homes = str(tmp_path / "sample-repo"), [str(tmp_path / "sample-home")]
+    latch, store = guard._roots(f"{cwd}/.mem-state.json"), guard._roots(f"{homes[0]}/recall")
+    readers = {
+        "records": lambda: guard._record_segment(command, cwd, homes),
+        "latch": lambda: guard._store_segment(command, latch, cwd, homes, unnamed=True, name=".mem-state.json", data=True),
+        "store": lambda: guard._store_segment(command, store, cwd, homes, data=True),
+        "kernel-form": lambda: guard._scripts_run(command, guard._kernel_names(), "scripts"),
+    }
+    for rule, read in readers.items():
+        try:
+            assert not read(), (rule, shape)
+        except Enough:
+            pass
+    return counts
+
+
+@pytest.mark.parametrize("shape", _NESTS)
+def test_a_nested_substitution_is_read_once_a_level(shape, tmp_path):
+    """Each of the nested texts is read at most once at each of the levels the guard reads down to, by each rule, and
+    lexed a fixed number of times, whatever the depth. Each reading is counted, not timed. A copy of the guard that
+    keeps no text it has read goes past the bound for every rule."""
+    texts = _NEST_DEPTH + 1
+    levels = _guard_in_process()._PAYLOAD_DEPTH + 1
+    bound = texts * levels
+
+    counts = _nested_readings(_GUARD, shape, _NEST_DEPTH, tmp_path, bound)
+
+    rules = ("records", "latch", "store", "kernel-form")
+    assert all(0 < counts[rule] <= bound for rule in rules), (counts, bound)
+    assert counts["lexings"] <= 20 * texts, (counts, texts)
+
+    copy = tmp_path / "seeded-skill" / "scripts" / "hooks" / _GUARD.name
+    copy.parent.mkdir(parents=True)
+    text = _GUARD.read_text(encoding="utf-8")
+    for old, new, times in _READ_ONCE:
+        assert text.count(old) == times, old
+        text = text.replace(old, new)
+    copy.write_text(text, encoding="utf-8")
+    seeded = _nested_readings(copy, shape, _NEST_DEPTH, tmp_path, bound)
+    assert all(seeded[rule] > bound for rule in rules), (seeded, bound)
 
 
 # ---------------------------------------------------------------------------

@@ -1001,7 +1001,7 @@ _READING_COPIES = {
     "the-text-a-package-manager-hands-a-shell": (
         (
             (
-                "    found = [name for call, levels in calls for name in _scripts_run(call, names, folder, levels)]\n",
+                "    found = [name for call, levels in calls for name in _scripts_run(call, names, folder, levels, read)]\n",
                 "    found: list[str] = []\n",
             ),
         ),
