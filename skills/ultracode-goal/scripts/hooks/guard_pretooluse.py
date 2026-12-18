@@ -222,7 +222,8 @@ kernel-form class:
   command it reads elsewhere (a git alias, a script the worker wrote); and
   on the deny side, a command that names a kernel script's file name and
   starts a runner is refused even where the name is only data (a linter run
-  on it through `uv run`), and so are a glob that could match one in a folder
+  on it through `uv run`), but for `npm`, `pnpm`, `yarn` and `bun run`, which
+  count for their own simple command alone, and so are a glob that could match one in a folder
   that could be the scripts folder (`uv run pytest *.py`) and a project's own
   script that bears a kernel script's file name. The git the guard's git calls
   start is then the `git` path the armed repository's current segment record
@@ -6605,7 +6606,10 @@ def _mem_gate(event: dict, impl: Path | None) -> None:
 # word is a runner: an interpreter (_INTERPRETER_HEAD), `uv` and the other
 # runners and wrappers (_RUNNER_HEADS), a shell, `find` with `-exec`, a script
 # file (_SCRIPT_HEAD), or a word the reading cannot name (a path, a variable, a
-# substitution or a glob). A word names a script when the last step of a piece
+# substitution or a glob). Of these `npm`, `pnpm`, `yarn` and `bun run` run only
+# what their own simple command names, the text it hands to a shell (`npm exec
+# -c`) read as a command of its own, so `git add gate_eval.py && npm test` runs
+# no script (_package_runner). A word names a script when the last step of a piece
 # of it (_PATH_BREAK, after each brace expansion) is the script's file name,
 # any case; a glob step does when it matches that name in a folder that could
 # be the script's own (no folder, `.`, `..`, an expansion, or a name matching
@@ -6644,6 +6648,9 @@ _RUNNER_HEADS = frozenset(
         *("awk", "gawk", "mawk", "nawk"),
     }
 )
+# Those of them that run a package's scripts, `bun` where its first argument is `run`: what such a command runs, its own
+# words and its `-c` text name, so it makes no word of another command count (_package_runner).
+_PACKAGE_HEADS = frozenset({"npm", "pnpm", "yarn"})
 _INTERPRETER_HEAD = re.compile(r"(?:python|pypy|ipython|py)[0-9.]*[a-z]?(?:\.exe)?")
 # The endings of a command word that is a script file, run by its path or its name.
 _SCRIPT_HEAD = (".py", ".pyw", ".pyz", ".pyc", ".sh", ".bash")
@@ -6723,6 +6730,16 @@ def _runner(words: list[str]) -> bool:
     if name in _RUNNER_HEADS or _INTERPRETER_HEAD.fullmatch(name) or name.endswith(_SCRIPT_HEAD):
         return True
     return name == "find" and any(word in _FIND_RUNS for word in words)
+
+
+def _package_runner(words: list[str]) -> bool:
+    """Whether a segment's command word, the first of `words`, is a package manager that runs only what its own simple
+    command names (_PACKAGE_HEADS). One whose segment an unquoted `$(...)` cut short (a word that ends in `$`) is none:
+    the words the substitution gives it stand in another segment."""
+    if not words or any(word.endswith("$") for word in words):
+        return False
+    name = re.sub(r"""['"\\]""", "", words[0]).casefold()
+    return name in _PACKAGE_HEADS or (name == "bun" and next((word for word in words[1:] if word[:1] != "-"), "") == "run")
 
 
 # A glob character or a brace bash does not expand, as the kernel-form reading writes it: text, matching only itself,
@@ -7318,7 +7335,13 @@ def _later_substitutions(text: str) -> list[str]:
 
 
 def _shell_payloads(text: str) -> list[str]:
-    """The text a shell runs in `text`, as bash hands it over: each command or process substitution's body; the word
+    """The text a shell runs in `text` (_payload_texts)."""
+    return [payload for payload, _package in _payload_texts(text)]
+
+
+def _payload_texts(text: str) -> list[tuple[str, bool]]:
+    """The text a shell runs in `text`, as bash hands it over, each with whether the simple command of a package
+    manager hands it on (_package_runner): each command or process substitution's body; the word
     after a shell's `-c` (or a cluster that holds `c`), or its here-string; `eval`'s words, joined; each later word of
     a command that hands its arguments to a shell (`watch`, `su`, `ssh` and the others); the text a command hands on
     as code (_code_words: env's `-S`, trap's action, mapfile's `-C`); and, where a shell given no such text reads its
@@ -7328,42 +7351,45 @@ def _shell_payloads(text: str) -> list[str]:
     shell. The segments are those of the text without its comments and heredoc bodies where _shell_structure reads
     them; where it is unsure, those of the text as written and, beside them, of the text as _lexable reads it, and
     where the text as written does not parse, each word of it quote-blind counts too."""
-    payloads = _substitution_texts(text) + _later_substitutions(text)
+    payloads = [(body, False) for body in _substitution_texts(text) + _later_substitutions(text)]
     structure = _shell_structure(text)
     segments = _quoted_segments(_skeleton(text, structure)) if structure is not None else []
     if not segments:
         segments = _quoted_segments(text)
         if not segments and text.strip():
-            payloads += [word for piece in _blind_pieces(text) for word in piece[1]]
+            payloads += [(word, False) for piece in _blind_pieces(text) for word in piece[1]]
         segments += _quoted_segments(_lexable(text))
     readers: list[int] = []  # the segments that hold a shell reading its standard input
     fed = _piped_from(_skeleton(text, structure)) if structure is not None else None
     for at, words in enumerate(segments):
+        handed: list[str] = []
         for index in _command_words(words):
             word = words[index]
             name = word.rpartition("/")[2]
             rest = words[index + 1 :]
             code = _code_words(words, index)
             if name == "eval":
-                payloads.append(" ".join(rest[1:] if rest[:1] == ["--"] else rest))
+                handed.append(" ".join(rest[1:] if rest[:1] == ["--"] else rest))
             elif _SHELL_NAME.fullmatch(name) or _unnamed(words, index):
                 flag = next((at for at, word in enumerate(rest) if _PAYLOAD_FLAG.match(word)), None)
                 if flag is not None:
-                    payloads += rest[flag + 1 : flag + 2]
+                    handed += rest[flag + 1 : flag + 2]
                 elif "<<<" in rest:
-                    payloads += rest[rest.index("<<<") + 1 : rest.index("<<<") + 2]
+                    handed += rest[rest.index("<<<") + 1 : rest.index("<<<") + 2]
                 elif all(word.startswith("-") for word in rest):
                     readers.append(at)
             elif _SHELL_RUNNERS.fullmatch(name) and name not in ("source", "."):
-                payloads += rest
+                handed += rest
             elif code:
-                payloads += code
+                handed += code
             else:
                 continue
             break
+        package = bool(handed) and _package_runner(_strip_leading_noise(words))
+        payloads += [(payload, package) for payload in handed]
     for at in readers:
         sources = range(len(segments)) if fed is None or len(fed) != len(segments) else fed[at]
-        payloads += [word for source in sources if source not in readers for word in segments[source]]
+        payloads += [(word, False) for source in sources if source not in readers for word in segments[source]]
     return payloads
 
 
@@ -7407,9 +7433,12 @@ def _piped_from(text: str) -> list[list[int]] | None:
     return fed
 
 
-def _kernel_segments(command: str, depth: int = _PAYLOAD_DEPTH) -> tuple[list[list[str]], list[list[str]]]:
-    """The segments of a command whose first word is a command word, and every segment, each as words, read as the
-    section comment above says: the command's readings cut quote-aware, or quote-blind where no reading's quoting
+def _kernel_segments(
+    command: str, depth: int = _PAYLOAD_DEPTH
+) -> tuple[list[list[str]], list[list[str]], list[tuple[str, int]]]:
+    """The segments of a command whose first word is a command word, and every segment, each as words, and each text a
+    package manager's own simple command hands to a shell, with the levels left to read in it, whose segments are in
+    neither, read as the section comment above says: the command's readings cut quote-aware, or quote-blind where no reading's quoting
     parses; then the text a shell runs in it (_shell_payloads), taken from the command before its glob characters are
     read as text, `depth` levels down, cut quote-aware, and quote-blind where _shell_structure is unsure of it, a
     quote-blind piece that starts inside quotes counting for its words alone; past the depth cap, the words of text
@@ -7430,12 +7459,17 @@ def _kernel_segments(command: str, depth: int = _PAYLOAD_DEPTH) -> tuple[list[li
             if not inside:
                 heads.append(words)
     every += _xargs_input(heads)
+    calls: list[tuple[str, int]] = []
     if depth:
         raws = dict.fromkeys((raw, _lexable(raw), _extglob_reading(raw), _decode_ansi_c(raw)))
-        for payload in dict.fromkeys(payload for reading in raws for payload in _shell_payloads(reading)):
-            inner_heads, inner_every = _kernel_segments(payload, depth - 1)
+        for payload, package in dict.fromkeys(pair for reading in raws for pair in _payload_texts(reading)):
+            if package:
+                calls.append((payload, depth - 1))
+                continue
+            inner_heads, inner_every, inner_calls = _kernel_segments(payload, depth - 1)
             heads += inner_heads
             every += inner_every
+            calls += inner_calls
             inner = _shell_structure(payload)
             if inner is None or not _quoted_segments(_skeleton(payload, inner)):
                 for inside, words in _blind_pieces(_glob_chars_as_text(payload)):
@@ -7448,7 +7482,7 @@ def _kernel_segments(command: str, depth: int = _PAYLOAD_DEPTH) -> tuple[list[li
         for _inside, words in _blind_pieces(re.sub(r"""['"\\]""", "", raw)):
             every.append(words)
             heads.append(words)
-    return heads, every
+    return heads, every, calls
 
 
 def _xargs_input(heads: list[list[str]]) -> list[list[str]]:
@@ -7489,19 +7523,23 @@ def _extglob_reading(text: str) -> str:
     return _EXTGLOB.sub(read, text)
 
 
-def _scripts_run(command: str, names: tuple[dict[str, str], dict[str, str]], folder: str) -> list[str]:
+def _scripts_run(
+    command: str, names: tuple[dict[str, str], dict[str, str]], folder: str, depth: int = _PAYLOAD_DEPTH
+) -> list[str]:
     """The scripts of `names` (by file name, by module name) the command runs, read toward the deny (see the
-    section comment above), sorted; none when it runs none."""
+    section comment above), `depth` levels down, sorted; none when it runs none."""
     files, modules = names
-    heads, every = _kernel_segments(command)
+    heads, every, calls = _kernel_segments(command, depth)
+    found = [name for call, levels in calls for name in _scripts_run(call, names, folder, levels)]
     runs = False
+    packages: list[list[str]] = []
     for words in heads:
         rest = _strip_leading_noise(words)
+        if _package_runner(rest) and not _braced_head(words, rest):
+            packages.append(words)
+            continue
         runs = runs or (bool(rest) and (bool(_named(rest[0], files, folder)) or _runner(rest))) or _braced_head(words, rest)
-    if not runs:
-        return []
-    found: list[str] = []
-    for words in every:
+    for words in every if runs else packages:
         rest = _strip_leading_noise(words)
         runner = bool(rest) and (bool(_named(rest[0], files, folder)) or _runner(rest)) or _braced_head(words, rest)
         for index, word in enumerate(words):

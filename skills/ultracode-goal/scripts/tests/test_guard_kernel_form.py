@@ -900,12 +900,55 @@ _READINGS = {
     "an-extglob-in-a-quoted-pattern": ("python3 -c 'import re; print(re.compile(\"@(gate_eval).py\"))'", ""),
     "an-extglob-in-a-body": ("python3 - <<'EOF'\nprint('@(gate_eval).py')\nEOF", ""),
     "a-glob-after-an-equals-sign": ("python3 sample.py --file=gate_*.py", ""),
+    # A package manager runs what its own simple command names, its `-c` text and the text it hands a shell included,
+    # and nothing another command of the call names.
+    "a-staged-name-before-a-package-script": ("git add scripts/gate_eval.py && npm run quality", ""),
+    "a-shown-name-before-a-package-test": ("git diff --stat scripts/gate_eval.py; npm test", ""),
+    "a-message-naming-a-script-after-a-package-test": (
+        "npm test && git commit -m \"$(cat <<'EOF'\nfix(sample): gate_eval.py reads its input once\nEOF\n)\"",
+        "",
+    ),
+    "a-message-naming-a-script-before-a-package-test": ("git commit -m 'fix: gate_eval.py reads once' && pnpm test", ""),
+    "a-staged-name-after-a-yarn-script": ("yarn lint && git add scripts/gate_eval.py", ""),
+    "a-staged-name-after-a-bun-script": ("bun --silent run lint && git add scripts/gate_eval.py", ""),
+    "a-copied-name-before-a-package-call": (
+        'cp scripts/gate_eval.py sample.py; npm exec -c "uv run pytest -q tests/test_gate_eval.py" | tail -3',
+        "",
+    ),
+    "a-staged-name-before-a-shell-a-package-manager-starts": (
+        "git add scripts/gate_eval.py && npm exec -- bash -c 'uv run pytest -q'",
+        "",
+    ),
+    "a-package-call": ("npm exec -c 'python3 gate_eval.py'", "gate_eval.py"),
+    "a-package-call-by-its-long-option": ("npm exec --call='python3 gate_eval.py'", "gate_eval.py"),
+    "a-package-call-holding-a-glob": ("git add sample && npm exec -c 'python3 gate_e*.py'", "gate_eval.py"),
+    "a-package-call-that-assigns-the-name": ("npm exec -c 'S=gate_eval.py; python3 $S'", "gate_eval.py"),
+    "a-package-call-inside-a-shells-text": ("bash -c \"npm exec -c 'python3 gate_e*.py'\"", "gate_eval.py"),
+    "a-package-manager-starting-an-interpreter": ("npm exec -- python3 gate_eval.py", "gate_eval.py"),
+    "a-package-manager-starting-a-module": ("pnpm exec python3 -m gate_eval", "gate_eval.py"),
+    "a-package-manager-starting-a-shell": ("npm exec -- bash -c 'python3 gate_e*.py'", "gate_eval.py"),
+    "a-package-manager-given-a-name-by-a-substitution": ("npm exec -- python3 $(echo gate_eval.py)", "gate_eval.py"),
+    "a-package-manager-after-an-assignment": ("S=gate_eval.py npm exec -c 'python3 $S'", "gate_eval.py"),
+    "a-yarn-command": ("yarn exec python3 gate_eval.py", "gate_eval.py"),
+    "a-bun-script": ("bun run gate_eval.py", "gate_eval.py"),
+    "a-package-script-beside-an-interpreter": ("npm test; python3 gate_eval.py", "gate_eval.py"),
+    "a-staged-name-before-another-runner": ("git add scripts/gate_eval.py && npx sample --check .", "gate_eval.py"),
+    "a-staged-name-before-bun-itself": ("git add scripts/gate_eval.py && bun sample.ts", "gate_eval.py"),
 }
 
 # A copy of the guard without one of its readings, the edits that make it, and the cases of _READINGS it misses:
-# a line a pipe feeds a shell (_shell_payloads), and a shell past an assignment, a redirection or a keyword
-# (_command_words).
+# a line a pipe feeds a shell (_shell_payloads), a shell past an assignment, a redirection or a keyword
+# (_command_words), and the text a package manager hands a shell (_payload_texts).
 _READING_COPIES = {
+    "the-text-a-package-manager-hands-a-shell": (
+        (
+            (
+                "    found = [name for call, levels in calls for name in _scripts_run(call, names, folder, levels)]\n",
+                "    found: list[str] = []\n",
+            ),
+        ),
+        ("a-package-call-holding-a-glob", "a-package-call-inside-a-shells-text", "a-package-manager-starting-a-shell"),
+    ),
     "a-line-a-pipe-feeds-a-shell": (
         (("    for at in readers:\n", "    for at in ():\n"),),
         ("a-glob-in-a-line-piped-into-a-shell", "a-glob-in-a-line-printf-pipes-into-bash", "a-group-piped-into-a-shell"),
