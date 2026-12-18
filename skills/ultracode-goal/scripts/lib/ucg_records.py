@@ -61,6 +61,40 @@ So a test whose first launch ran under a moved base keeps that base.
 The records kept as they were before the state root existed (the health-check
 seen cache, the split records beside the story files) are not served here.
 
+The records of a run name the ``claude`` process it belongs to, by its pid and
+its start time, and this module reads both from the process table:
+
+- ``walk_to_claude()`` goes up the parent chain of the process that calls it
+  and stops at the nearest process named ``claude`` above it. It returns the
+  processes it walked, whether it found one or not, so a refusal can print
+  them. A parent that is gone, a loop, or an entry or a table that cannot be
+  read ends the walk with no ancestor;
+- ``process_entry(pid)`` is one live process, or None when the table was read
+  and no live process has that pid. A process that ended and is not yet reaped
+  (Linux's states Z and X) runs no more, so it is none. A table or an entry
+  that cannot be read or understood raises ``ProcessTableError``;
+- ``process_is_live(pid, start_time)`` is False only when one reading shows
+  that no live process has both. Whatever cannot be decided reads live.
+
+On Linux the table is ``/proc``, each process one read of its ``stat`` entry.
+The name is the kernel's, the base name of the path the process was started
+by unless the process changed it, and the start time counts clock ticks
+(hundredths of a second) since the boot. A process started after a reboot
+would read as one recorded before it only with the same pid and the same tick
+of its own boot. A pid namespace whose ``/proc`` is another's shows this
+process by another pid, and is then no table to decide from.
+
+On any other system, macOS among them, the table is one run of ``/bin/ps``, in
+the C locale and in UTC, since ``lstart`` prints in its caller's language and
+time zone and two callers would read two start times for one process. The name
+is the base name of the path the process was started by, not the short
+accounting name, which on macOS can be that of the file a link leads to. The
+start time counts seconds since 1970, so a pid used again within the second
+its first process started in would read as that process.
+
+On both, the start time is an integer, and its digits are a part a record's
+path takes.
+
 Stdlib only; POSIX only (``pwd``).
 """
 
@@ -72,8 +106,13 @@ import os
 import pwd
 import re
 import stat
+import subprocess
+import sys
+from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
+from typing import NamedTuple
 
 STATE_ROOT_VARIABLE = "ULTRACODE_STATE_ROOT"
 
@@ -306,3 +345,136 @@ def record_path(kind: str, common_dir: str | os.PathLike, **parts: object) -> Pa
         raise ValueError(f"{relative} is another record's path")
     base = state_root(common_dir) if home == STATE_ROOT else common_dir_home(common_dir)
     return base / relative
+
+
+# ---------------------------------------------------------------------------
+# The process a run belongs to
+# ---------------------------------------------------------------------------
+
+_CLAUDE = "claude"
+_PROC = "/proc"
+_PS = "/bin/ps"
+# One `-o` per column: a BSD `ps` takes all that follows a column's `=` as its heading, commas included. The name
+# comes last, since it can hold spaces, and `-ww` keeps it whole.
+_PS_ARGUMENTS = ("-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "lstart=", "-o", "comm=")
+_PS_VARIABLES = {"LC_ALL": "C", "TZ": "UTC0"}
+_PS_TIMEOUT = 10  # seconds
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+# The states of a process that ended and whose entry is still there.
+_ENDED = ("Z", "X")
+
+
+class ProcessTableError(Exception):
+    """A reading of the process table that decides nothing: the message says what could not be read."""
+
+
+class Process(NamedTuple):
+    """A live process, as the process table shows it."""
+
+    pid: int
+    parent: int
+    name: str
+    start_time: int
+
+
+class ProcessWalk(NamedTuple):
+    """The processes a walk went through, the one it started from first, and the `claude` process it ended at."""
+
+    chain: tuple[Process, ...]
+    ancestor: Process | None
+
+
+def _proc_entry(pid: int | str) -> Process | None:
+    """The live process `/proc` shows under `pid`, from one read of its entry; None when it shows none."""
+    path = f"{_PROC}/{pid}/stat"
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except (FileNotFoundError, ProcessLookupError):  # the second: reaped between the opening and the read
+        return None
+    except OSError as error:
+        raise ProcessTableError(f"{path} cannot be read ({error})") from None
+    # `<pid> (<name>) <state> <parent> ...`, and the name can hold spaces and parentheses.
+    head, _, rest = data.rpartition(b")")
+    number, _, name = head.partition(b"(")
+    fields = os.fsdecode(rest).split()
+    try:
+        entry = Process(int(number), int(fields[1]), os.fsdecode(name), int(fields[19]))
+    except (IndexError, ValueError):
+        raise ProcessTableError(f"{path} reads {data[:200]!r}, which is no entry UCG knows") from None
+    return None if fields[0] in _ENDED else entry
+
+
+def _ps_entry(line: str) -> Process | None:
+    """The live process a line of `ps` shows; None for one that ended."""
+    fields = line.split(None, 8)
+    if fields[2:3] and fields[2].startswith(_ENDED):
+        return None
+    try:
+        pid, parent, _, _, month, day, clock, year, name = fields
+        hour, minute, second = clock.split(":")
+        numbers = [int(number) for number in (year, _MONTHS.index(month) + 1, day, hour, minute, second)]
+        started = datetime(*numbers, tzinfo=timezone.utc)
+        return Process(int(pid), int(parent), os.path.basename(name), int(started.timestamp()))
+    except ValueError:
+        raise ProcessTableError(f"{_PS} printed {line!r}, which is no entry UCG knows") from None
+
+
+def _process_reader() -> Callable[[int], Process | None]:
+    """What gives the live process of a pid, or None, from the system's process table; refused when the table does
+    not show the process that asks, since no pid missing from it could then be told from one that is gone."""
+    if sys.platform == "linux":
+        own = _proc_entry("self")
+        if own is None or own.pid != os.getpid():
+            raise ProcessTableError(f"{_PROC} does not show process {os.getpid()}, which reads it")
+        return _proc_entry
+    try:
+        done = subprocess.run(
+            [_PS, *_PS_ARGUMENTS], env=_PS_VARIABLES, stdin=subprocess.DEVNULL, capture_output=True, timeout=_PS_TIMEOUT
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ProcessTableError(f"{_PS} gave no process table ({error})") from None
+    if done.returncode != 0:
+        raise ProcessTableError(f"{_PS} gave no process table (exit {done.returncode})")
+    lines = {line.split(None, 1)[0]: line for line in os.fsdecode(done.stdout).split("\n") if line.strip()}
+    if str(os.getpid()) not in lines:
+        raise ProcessTableError(f"{_PS} does not show process {os.getpid()}, which reads it")
+    return lambda pid: _ps_entry(lines[str(pid)]) if str(pid) in lines else None
+
+
+def process_entry(pid: int) -> Process | None:
+    """The live process of `pid`, from one reading of the process table; None when no live process has that pid.
+
+    Raises ProcessTableError when the reading decides nothing, or `pid` is no process id.
+    """
+    if type(pid) is not int or pid < 1:
+        raise ProcessTableError(f"{pid!r} is no process id")
+    return _process_reader()(pid)
+
+
+def process_is_live(pid: int, start_time: int) -> bool:
+    """Whether a process recorded by its pid and start time still runs: False only when one reading shows that no
+    live process has both. What cannot be decided, a recorded value that is no number included, reads live."""
+    try:
+        entry = process_entry(pid)
+    except ProcessTableError:
+        return True
+    if entry is None:
+        return False
+    return type(start_time) is not int or entry.start_time == start_time
+
+
+def walk_to_claude() -> ProcessWalk:
+    """The walk from the process that calls this up its parent chain, to the nearest `claude` process above it."""
+    chain: list[Process] = []
+    try:
+        read = _process_reader()
+        entry = read(os.getpid())
+        while entry is not None and entry.pid not in {walked.pid for walked in chain}:
+            chain.append(entry)
+            if len(chain) > 1 and entry.name == _CLAUDE:
+                return ProcessWalk(tuple(chain), entry)
+            entry = read(entry.parent)
+    except ProcessTableError:
+        pass  # what was walked is returned below, with no ancestor
+    return ProcessWalk(tuple(chain), None)

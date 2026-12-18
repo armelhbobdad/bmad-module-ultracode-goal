@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest"]
 # ///
-"""The outcome a probe record states, read as the rules the launch writes need it.
+"""The outcomes two probe records state, read as the code that rests on them needs them.
 
 The segment launch writes an allow rule for the kernel start form in the form
 the allow-rule probe recorded as matching: the recorded start path, written as
@@ -18,6 +18,19 @@ mode: in the outcome table and in each cell's own row alike.
   temporary folder at test time, whose quoted cell in acceptEdits mode reads
   `prompts`, and the same check reports that cell. The record itself is never
   changed.
+
+A kernel script finds the Claude Code process it runs under by walking its own
+parent chain in the process table. The record of the probe that tried it in
+real sessions, `fixtures/probes/process-walk-linux.json`, must therefore read
+`ancestor-found` for both versions the round ran on, in default and in
+acceptEdits mode, in the outcome table and in each cell's own row, and each
+row's ancestor must be a `claude` process above the script in the chain it
+walked, whose pid is the CLAUDE_PID the hook saw.
+
+- `test_process_walk_finds_the_claude_ancestor`: the real record reads so. Its
+  cases whose ids start with `seeded` each read a copy of the record, written
+  to a temporary folder at test time, with one cell changed in one way, and
+  the same check reports that cell alone.
 
 Stdlib + pytest only.
 """
@@ -72,3 +85,87 @@ def test_allowlist_rule_matches_without_prompt(case, tmp_path):
         "the outcome table reads 'prompts' for acceptEdits quoted",
         "the row for acceptEdits quoted reads 'prompts'",
     ]
+
+
+_WALK_RECORD = _PROBES / "process-walk-linux.json"
+_WALK_VERSIONS = ("2.1.337", "2.1.295")
+_FOUND = "ancestor-found"
+
+
+def _walk_problems(record: dict) -> list[str]:
+    """Each version and mode whose outcome is not `ancestor-found`, in the table or in the cell's row, and each row
+    whose ancestor is not the `claude` process CLAUDE_PID names, found above the script in the row's chain."""
+    problems = []
+    table = record.get("outcome")
+    rows = record.get("cells")
+    for version in _WALK_VERSIONS:
+        for mode in _MODES:
+            where = f"{version} {mode}"
+            stated = (table.get(version) or {}).get(mode) if isinstance(table, dict) else None
+            if stated != _FOUND:
+                problems.append(f"the outcome table reads {stated!r} for {where}")
+            found = [
+                row
+                for row in rows or ()
+                if isinstance(row, dict) and (row.get("claude_code_version"), row.get("mode")) == (version, mode)
+            ]
+            if len(found) != 1:
+                problems.append(f"{len(found)} rows for {where}, not one")
+                continue
+            row = found[0]
+            if row.get("outcome") != _FOUND:
+                problems.append(f"the row for {where} reads {row.get('outcome')!r}")
+            ancestor = row.get("ancestor") or {}
+            if ancestor.get("name") != "claude" or str(ancestor.get("pid")) != row.get("claude_pid"):
+                problems.append(f"the ancestor of the row for {where} is not the claude process CLAUDE_PID names")
+            if ancestor not in (row.get("chain") or [])[1:]:
+                problems.append(f"the chain of the row for {where} does not hold its ancestor above the script")
+    return problems
+
+
+def _no_ancestor(record: dict, row: dict) -> None:
+    record["outcome"]["2.1.295"]["acceptEdits"] = row["outcome"] = "no-ancestor"
+
+
+def _ancestor_of_another_name(record: dict, row: dict) -> None:
+    row["chain"][2]["name"] = row["ancestor"]["name"] = "sample-shell"
+
+
+def _script_as_its_own_ancestor(record: dict, row: dict) -> None:
+    del row["chain"][:2]
+
+
+_NOT_THE_PROCESS = "the ancestor of the row for 2.1.295 acceptEdits is not the claude process CLAUDE_PID names"
+# Each change to the row for the floor version in acceptEdits mode, and what the check says of it.
+_WALK_SEEDS = {
+    "seeded-a-cell-with-no-ancestor": (
+        _no_ancestor,
+        [
+            "the outcome table reads 'no-ancestor' for 2.1.295 acceptEdits",
+            "the row for 2.1.295 acceptEdits reads 'no-ancestor'",
+        ],
+    ),
+    "seeded-a-cell-left-out": (
+        lambda record, row: record["cells"].remove(row),
+        ["0 rows for 2.1.295 acceptEdits, not one"],
+    ),
+    "seeded-an-ancestor-of-another-name": (_ancestor_of_another_name, [_NOT_THE_PROCESS]),
+    "seeded-an-ancestor-claude-pid-does-not-name": (lambda record, row: row.update(claude_pid="424299"), [_NOT_THE_PROCESS]),
+    "seeded-the-script-as-its-own-ancestor": (
+        _script_as_its_own_ancestor,
+        ["the chain of the row for 2.1.295 acceptEdits does not hold its ancestor above the script"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ["the-probe-record", *_WALK_SEEDS])
+def test_process_walk_finds_the_claude_ancestor(case, tmp_path):
+    record = json.loads(_WALK_RECORD.read_text(encoding="utf-8"))
+    if case == "the-probe-record":
+        assert _walk_problems(record) == []
+        return
+    change, expected = _WALK_SEEDS[case]
+    change(record, next(row for row in record["cells"] if (row["claude_code_version"], row["mode"]) == ("2.1.295", "acceptEdits")))
+    copy = tmp_path / _WALK_RECORD.name
+    copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    assert _walk_problems(json.loads(copy.read_text(encoding="utf-8"))) == expected

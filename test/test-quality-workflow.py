@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""quality.yaml: the legs that run the Python tests.
+"""quality.yaml: the legs that run the Python tests, the Windows legs and the macOS job.
 
 The scripts' headers declare the Python range `>=3.11,<3.16`, and the quality
 workflow runs the Python tests on every minor in it, on Linux. The `python`
@@ -23,21 +23,38 @@ a last step of each job prints a warning naming each test step that failed,
 and their checkout and install steps carry no such setting. No leg that runs
 on Linux carries it.
 
+One job runs on macOS, and reports the check `macos`. It runs the tests that
+need that system, on one minor of the range: the process walk's
+(`test_process_walk.py`), since macOS has no /proc, and, named by id, the
+three of `test_claim_check.py` that need a file system that ignores letter
+case. Each of its two pytest runs uses the pytest the suite's own script pins
+and prints why a test was skipped, since the three skip themselves on a volume
+where case counts. The job reports without being required as the Windows legs
+do: its test steps carry `continue-on-error: true`, its checkout and install
+steps do not, and its last step prints a warning naming each test step that
+failed. No other leg runs on a system that is neither Linux nor Windows.
+
 `python_leg_problems`, `windows_leg_run_problems` and
 `windows_leg_report_problems` read a parsed workflow and return one line per
-problem. Each test runs its function on quality.yaml and on copies of it
-written to a temporary folder, each with one problem seeded, on which it must
-report that problem.
+problem, and so do the functions in MACOS_RUNS and MACOS_REPORTS, one per rule
+of the macOS job. Each test runs its function on quality.yaml and on copies of
+it written to a temporary folder, each with one problem seeded, on which it
+must report that problem. The macOS job's warning step is also run, in bash,
+with each outcome its test steps can have.
 
 Needs PyYAML (`npm run test:python` provides it).
 """
 
 from __future__ import annotations
 
+import ast
 import copy
+import itertools
 import json
+import os
 import re
 import shlex
+import subprocess
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
@@ -55,6 +72,9 @@ CHECKOUT = "actions/checkout@"
 SETUP_UV = "astral-sh/setup-uv@"
 LINUX = "ubuntu-latest"
 WINDOWS = "windows-latest"
+MACOS = "macos-latest"
+# The one macOS job: its key, which is also the check it reports.
+MACOS_JOB = "macos"
 # The python job's two legs: their check names, and where each runs.
 KEPT = {f"python ({LINUX})": LINUX, f"python ({WINDOWS})": WINDOWS}
 MATRIX_OS = re.compile(r"\$\{\{\s*matrix\.os\s*\}\}")
@@ -491,7 +511,8 @@ def native_windows_script_problems(scripts: dict) -> list[str]:
 
 
 def windows_leg_run_problems(workflow: dict, scripts: dict) -> list[str]:
-    """What the two Windows legs run, and that every other leg runs as before."""
+    """What the two Windows legs run, that every other leg but the macOS job's runs on Linux, and that each Linux leg
+    runs as before."""
     jobs = workflow["jobs"]
     legs = workflow_legs(workflow)
     problems = []
@@ -510,10 +531,10 @@ def windows_leg_run_problems(workflow: dict, scripts: dict) -> list[str]:
                 for command in commands:
                     if command not in expected:
                         problems.append(f"the leg {check} also runs {command.splitlines()[0]}")
-    windows_checks = {f"{job_id} ({WINDOWS})" for job_id in WINDOWS_RUNS}
+    off_linux = {*((f"{job_id} ({WINDOWS})", WINDOWS) for job_id in WINDOWS_RUNS), (MACOS_JOB, MACOS)}
     for leg in legs:
         if leg.context["runner.os"] != "Linux":
-            if leg.check not in windows_checks:
+            if (leg.check, leg.runner) not in off_linux:
                 problems.append(f"the leg {leg.check} runs on {leg.runner}")
             continue
         windows = [other for other in legs if other.job == leg.job and other.context["runner.os"] == "Windows"]
@@ -659,6 +680,22 @@ RUN_SEEDS = {
         lambda w, s: w["jobs"]["eslint"].update({"runs-on": WINDOWS}),
         ("the leg eslint runs on windows-latest",),
     ),
+    "seeded-a-linux-job-moved-to-macos": WorkflowSeed(
+        lambda w, s: w["jobs"]["eslint"].update({"runs-on": MACOS}),
+        ("the leg eslint runs on macos-latest",),
+    ),
+    "seeded-a-python-leg-on-macos-beside-its-linux-one": WorkflowSeed(
+        lambda w, s: w["jobs"]["python312"]["strategy"]["matrix"].update(os=[LINUX, MACOS]),
+        ("the leg python 3.12 (macos-latest) runs on macos-latest",),
+    ),
+    "seeded-the-macos-job-moved-to-windows": WorkflowSeed(
+        lambda w, s: w["jobs"][MACOS_JOB].update({"runs-on": WINDOWS}),
+        ("the leg macos runs on windows-latest",),
+    ),
+    "seeded-the-macos-job-renamed": WorkflowSeed(
+        lambda w, s: w["jobs"][MACOS_JOB].update(name="macos tests"),
+        ("the leg macos tests runs on macos-latest",),
+    ),
 }
 
 REPORT_SEEDS = {
@@ -771,3 +808,325 @@ def test_windows_legs_report_only(seed, tmp_path):
     problems = _seeded_problems(REPORT_SEEDS[seed], lambda workflow, scripts: windows_leg_report_problems(workflow), tmp_path)
     for expected in REPORT_SEEDS[seed].expected:
         assert any(expected in problem for problem in problems), problems
+
+
+# --- The macOS job -----------------------------------------------------------
+
+KERNEL_TESTS = "skills/ultracode-goal/scripts/tests"
+PROCESS_WALK_MODULE = f"{KERNEL_TESTS}/test_process_walk.py"
+CLAIM_CHECK_MODULE = f"{KERNEL_TESTS}/test_claim_check.py"
+# What a test that needs a file system that ignores letter case says when it skips itself.
+IGNORED_CASE_SKIP = "needs a case-insensitive filesystem"
+SKIP_REASONS = "-rs"
+
+
+def _pytest_selection(step: dict) -> list[str]:
+    """The files and test ids a step hands pytest; none for a step that runs no pytest."""
+    words = shlex.split(_command(step))
+    return [word for word in words[words.index("pytest") + 1 :] if not word.startswith("-")] if "pytest" in words else []
+
+
+def _pinned_pytest(command: str) -> str | None:
+    """The `pytest==<version>` a uv command line asks for."""
+    return next((word for word in shlex.split(command) if word.startswith("pytest==")), None)
+
+
+def _ignored_case_tests() -> list[str]:
+    """The ids of test_claim_check.py's tests that skip themselves where letter case counts."""
+    source = (REPO_ROOT / CLAIM_CHECK_MODULE).read_text(encoding="utf-8")
+    lines = source.splitlines()
+    tests = [node for node in ast.parse(source).body if isinstance(node, ast.FunctionDef) and node.name.startswith("test_")]
+    return [
+        f"{CLAIM_CHECK_MODULE}::{test.name}"
+        for test in tests
+        if IGNORED_CASE_SKIP in "\n".join(lines[test.lineno - 1 : test.end_lineno])
+    ]
+
+
+def _process_walk_problems(job: dict, leg: WorkflowLeg, python: dict, scripts: dict) -> list[str]:
+    if [PROCESS_WALK_MODULE] in [_pytest_selection(step) for step in _checks(job, leg)]:
+        return []
+    return [f"no test step of the macOS job runs {PROCESS_WALK_MODULE}"]
+
+
+def _claim_check_problems(job: dict, leg: WorkflowLeg, python: dict, scripts: dict) -> list[str]:
+    found = [selection for selection in map(_pytest_selection, _checks(job, leg)) if CLAIM_CHECK_MODULE in " ".join(selection)]
+    if [sorted(selection) for selection in found] == [sorted(_ignored_case_tests())]:
+        return []
+    return [f"the macOS job runs {found}, not by id the tests of {CLAIM_CHECK_MODULE} that need a file system ignoring case"]
+
+
+def _macos_pytest_problems(job: dict, leg: WorkflowLeg, python: dict, scripts: dict) -> list[str]:
+    """Each check the job runs is one of the two pytest runs, on the suite's pytest, printing why a test was skipped."""
+    problems = []
+    pinned = _pinned_pytest(scripts["test:python"])
+    for step in _checks(job, leg):
+        if not any(word.startswith((PROCESS_WALK_MODULE, CLAIM_CHECK_MODULE)) for word in _pytest_selection(step)):
+            problems.append(f"the macOS job also runs {_command(step).splitlines()[0]}")
+            continue
+        if _pinned_pytest(_command(step)) != pinned:
+            problems.append(f"the test step {_name(step)} does not run {pinned}")
+        if SKIP_REASONS not in shlex.split(_command(step)):
+            problems.append(f"the test step {_name(step)} prints no skip reason")
+    return problems
+
+
+def _macos_python_problems(job: dict, leg: WorkflowLeg, python: dict, scripts: dict) -> list[str]:
+    """The job's checkout and setup-uv steps are the python job's, but for the minor, which is one of the range."""
+    problems = []
+    for prefix, action in ((CHECKOUT, "checkout"), (SETUP_UV, "setup-uv")):
+        if step_of(job, prefix) != step_of(python, prefix):
+            problems.append(f"the macOS job's {action} step is not the python job's")
+    minor = (_uses({"jobs": {MACOS_JOB: job}}, MACOS_JOB, SETUP_UV).get("with") or {}).get("python-version")
+    if minor not in MINORS:
+        problems.append(f"the macOS job runs {minor}, outside the range")
+    return problems
+
+
+def _macos_setting_problems(job: dict, leg: WorkflowLeg, python: dict, scripts: dict) -> list[str]:
+    bare = [_name(step) for step in _checks(job, leg) if step.get("continue-on-error") is not True]
+    return [f"the test step {name} of the macOS job does not carry continue-on-error: true" for name in bare]
+
+
+def _macos_setup_problems(job: dict, leg: WorkflowLeg, python: dict, scripts: dict) -> list[str]:
+    problems = []
+    if _carries(job.get("continue-on-error"), leg) is not False:
+        problems.append("the macOS job carries continue-on-error for the whole job, its checkout and install steps too")
+    setup = [step for step in job.get("steps", []) if _is_setup(step)]
+    for step in setup:
+        if _carries(step.get("continue-on-error"), leg) is not False:
+            problems.append(f"the step {_name(step)} of the macOS job carries continue-on-error")
+    for prefix in (CHECKOUT, SETUP_UV):
+        if not any(str(step.get("uses", "")).startswith(prefix) for step in setup):
+            problems.append(f"the macOS job has no {prefix[:-1]} step")
+    return problems
+
+
+def _printed_warnings(step: dict, leg: WorkflowLeg, outcomes: dict[str, str]) -> tuple[int, list[str]]:
+    """The exit status of a warning step and the warnings it prints, its script run in bash as a runner starts it,
+    when the steps before it ended with `outcomes`; none where its `if:` keeps it from running."""
+    if _runs(step, leg, outcomes) is not True:
+        return 0, []
+    context = {**leg.context, **outcomes}
+    given = {name: str(_Expression(str(value), context)._or()) for name, value in (step.get("env") or {}).items()}
+    done = subprocess.run(
+        ["bash", "--noprofile", "--norc", "-eo", "pipefail", "-c", _command(step)],
+        env={"PATH": os.environ["PATH"], **given},
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    return done.returncode, [line for line in done.stdout.splitlines() if line.startswith(WARNING)]
+
+
+def _macos_warning_problems(job: dict, leg: WorkflowLeg, python: dict, scripts: dict) -> list[str]:
+    tests, last = _checks(job, leg), job["steps"][-1]
+    if not _is_warning(last):
+        return ["the macOS job's last step prints no warning"]
+    unread = [_name(step) for step in tests if not step.get("id")]
+    if unread:
+        return [f"the test step {name} of the macOS job has no id, so no step reads its outcome" for name in unread]
+    problems = []
+    for outcomes in itertools.product(("success", "failure"), repeat=len(tests)):
+        ended = {f"steps.{step['id']}.outcome".lower(): outcome for step, outcome in zip(tests, outcomes)}
+        failed = [_name(step) for step, outcome in zip(tests, outcomes) if outcome == "failure"]
+        status, warnings = _printed_warnings(last, leg, ended)
+        if status != 0:
+            problems.append(f"the macOS job's warning step exits {status} when {failed} failed")
+        if len(warnings) != len(failed) or not all(name in warning for name, warning in zip(failed, warnings)):
+            problems.append(f"when {failed} failed, the macOS job warns {warnings}")
+    return problems
+
+
+MACOS_RUNS = {
+    "the-process-walk-tests": _process_walk_problems,
+    "the-claim-check-tests-by-id": _claim_check_problems,
+    "the-suites-pytest-with-skip-reasons": _macos_pytest_problems,
+    "the-python-jobs-checkout-and-setup": _macos_python_problems,
+}
+MACOS_REPORTS = {
+    "each-test-step-carries-the-setting": _macos_setting_problems,
+    "the-last-step-warns-of-what-failed": _macos_warning_problems,
+    "the-checkout-and-install-steps-carry-no-setting": _macos_setup_problems,
+}
+
+
+def macos_job_problems(rule: Callable[..., list[str]], workflow: dict, scripts: dict) -> list[str]:
+    """What one rule of the macOS job finds, or that no leg on macOS reports its check."""
+    leg = _leg(workflow_legs(workflow), MACOS_JOB, MACOS)
+    if leg is None:
+        return [f"no leg on {MACOS} reports the check {MACOS_JOB}"]
+    return rule(workflow["jobs"][leg.job], leg, workflow["jobs"]["python"], scripts)
+
+
+def _macos_step(workflow: dict, module: str) -> dict:
+    """The macOS job's test step that runs tests of `module`."""
+    return next(step for step in workflow["jobs"][MACOS_JOB]["steps"] if module in _command(step))
+
+
+def _rewritten(step: dict, old: str, new: str) -> None:
+    assert old in step["run"]
+    step["run"] = step["run"].replace(old, new)
+
+
+class MacosSeed(NamedTuple):
+    rule: str
+    change: Callable[[dict, dict], None]
+    expected: str
+
+
+MACOS_RUN_SEEDS = {
+    "seeded-no-macos-job": MacosSeed(
+        "the-process-walk-tests",
+        lambda w, s: w["jobs"].pop(MACOS_JOB),
+        "no leg on macos-latest reports the check macos",
+    ),
+    "seeded-the-macos-job-on-linux": MacosSeed(
+        "the-process-walk-tests",
+        lambda w, s: w["jobs"][MACOS_JOB].update({"runs-on": LINUX}),
+        "no leg on macos-latest reports the check macos",
+    ),
+    "seeded-the-process-walk-step-skipped-on-macos": MacosSeed(
+        "the-process-walk-tests",
+        lambda w, s: _macos_step(w, PROCESS_WALK_MODULE).update({"if": "runner.os == 'Linux'"}),
+        "no test step of the macOS job runs skills/ultracode-goal/scripts/tests/test_process_walk.py",
+    ),
+    "seeded-one-test-of-the-process-walk-alone": MacosSeed(
+        "the-process-walk-tests",
+        lambda w, s: _rewritten(
+            _macos_step(w, PROCESS_WALK_MODULE), PROCESS_WALK_MODULE, f"{PROCESS_WALK_MODULE}::test_pid_reuse_reads_gone"
+        ),
+        "no test step of the macOS job runs skills/ultracode-goal/scripts/tests/test_process_walk.py",
+    ),
+    "seeded-one-claim-check-test-left-out": MacosSeed(
+        "the-claim-check-tests-by-id",
+        lambda w, s: _rewritten(_macos_step(w, CLAIM_CHECK_MODULE), _ignored_case_tests()[-1], ""),
+        "not by id the tests of skills/ultracode-goal/scripts/tests/test_claim_check.py",
+    ),
+    "seeded-the-whole-claim-check-module": MacosSeed(
+        "the-claim-check-tests-by-id",
+        lambda w, s: _macos_step(w, CLAIM_CHECK_MODULE).update(run=f"uv run --with pytest==9.1.1 pytest -rs {CLAIM_CHECK_MODULE}"),
+        "not by id the tests of skills/ultracode-goal/scripts/tests/test_claim_check.py",
+    ),
+    "seeded-another-pytest": MacosSeed(
+        "the-suites-pytest-with-skip-reasons",
+        lambda w, s: s.update({"test:python": s["test:python"].replace("pytest==", "pytest==99.")}),
+        "does not run pytest==99.",
+    ),
+    "seeded-a-test-step-hiding-its-skips": MacosSeed(
+        "the-suites-pytest-with-skip-reasons",
+        lambda w, s: _rewritten(_macos_step(w, CLAIM_CHECK_MODULE), " -rs", ""),
+        "prints no skip reason",
+    ),
+    "seeded-a-further-check": MacosSeed(
+        "the-suites-pytest-with-skip-reasons",
+        lambda w, s: _insert_before_last(w, MACOS_JOB, {"name": "More tests", "run": SUITE}),
+        "the macOS job also runs npm run test:python",
+    ),
+    "seeded-a-minor-past-the-range": MacosSeed(
+        "the-python-jobs-checkout-and-setup",
+        lambda w, s: _set_version(w, MACOS_JOB, "3.16"),
+        "the macOS job runs 3.16, outside the range",
+    ),
+    "seeded-another-setup-uv": MacosSeed(
+        "the-python-jobs-checkout-and-setup",
+        lambda w, s: _uses(w, MACOS_JOB, SETUP_UV)["with"].pop("cache-dependency-glob"),
+        "the macOS job's setup-uv step is not the python job's",
+    ),
+    "seeded-another-checkout": MacosSeed(
+        "the-python-jobs-checkout-and-setup",
+        lambda w, s: _uses(w, MACOS_JOB, CHECKOUT).update({"with": {"fetch-depth": 0}}),
+        "the macOS job's checkout step is not the python job's",
+    ),
+}
+
+MACOS_REPORT_SEEDS = {
+    "seeded-the-process-walk-step-without-the-setting": MacosSeed(
+        "each-test-step-carries-the-setting",
+        lambda w, s: _macos_step(w, PROCESS_WALK_MODULE).pop("continue-on-error"),
+        "does not carry continue-on-error: true",
+    ),
+    "seeded-the-claim-check-step-without-the-setting": MacosSeed(
+        "each-test-step-carries-the-setting",
+        lambda w, s: _macos_step(w, CLAIM_CHECK_MODULE).pop("continue-on-error"),
+        "does not carry continue-on-error: true",
+    ),
+    "seeded-a-checkout-with-the-setting": MacosSeed(
+        "the-checkout-and-install-steps-carry-no-setting",
+        lambda w, s: _uses(w, MACOS_JOB, CHECKOUT).update({"continue-on-error": True}),
+        "the step Checkout of the macOS job carries continue-on-error",
+    ),
+    "seeded-an-install-step-with-the-setting": MacosSeed(
+        "the-checkout-and-install-steps-carry-no-setting",
+        lambda w, s: _uses(w, MACOS_JOB, SETUP_UV).update({"continue-on-error": True}),
+        "the step Install uv of the macOS job carries continue-on-error",
+    ),
+    "seeded-the-whole-job-with-the-setting": MacosSeed(
+        "the-checkout-and-install-steps-carry-no-setting",
+        lambda w, s: w["jobs"][MACOS_JOB].update({"continue-on-error": True}),
+        "the macOS job carries continue-on-error for the whole job",
+    ),
+    "seeded-no-install-step": MacosSeed(
+        "the-checkout-and-install-steps-carry-no-setting",
+        lambda w, s: w["jobs"][MACOS_JOB]["steps"].remove(_uses(w, MACOS_JOB, SETUP_UV)),
+        "the macOS job has no astral-sh/setup-uv step",
+    ),
+    "seeded-no-warning-step": MacosSeed(
+        "the-last-step-warns-of-what-failed",
+        lambda w, s: w["jobs"][MACOS_JOB]["steps"].pop(),
+        "the macOS job's last step prints no warning",
+    ),
+    "seeded-a-warning-that-reads-one-test-step-only": MacosSeed(
+        "the-last-step-warns-of-what-failed",
+        lambda w, s: w["jobs"][MACOS_JOB]["steps"][-1].update(
+            {"if": f"steps.{_macos_step(w, PROCESS_WALK_MODULE)['id']}.outcome == 'failure'"}
+        ),
+        "failed, the macOS job warns []",
+    ),
+    "seeded-a-warning-that-names-no-step": MacosSeed(
+        "the-last-step-warns-of-what-failed",
+        lambda w, s: _rewritten(
+            w["jobs"][MACOS_JOB]["steps"][-1], _name(_macos_step(w, CLAIM_CHECK_MODULE)), "A test step"
+        ),
+        "failed, the macOS job warns ['::warning",
+    ),
+    "seeded-a-warning-printed-when-nothing-failed": MacosSeed(
+        "the-last-step-warns-of-what-failed",
+        lambda w, s: w["jobs"][MACOS_JOB]["steps"][-1].update({"if": "always()", "run": 'echo "::warning::a test step failed"'}),
+        "when [] failed, the macOS job warns ['::warning",
+    ),
+    "seeded-a-warning-step-that-fails": MacosSeed(
+        "the-last-step-warns-of-what-failed",
+        lambda w, s: w["jobs"][MACOS_JOB]["steps"][-1].update(run=_command(w["jobs"][MACOS_JOB]["steps"][-1]) + "\nexit 3"),
+        "the macOS job's warning step exits 3",
+    ),
+    "seeded-a-test-step-without-an-id": MacosSeed(
+        "the-last-step-warns-of-what-failed",
+        lambda w, s: _macos_step(w, PROCESS_WALK_MODULE).pop("id"),
+        "of the macOS job has no id",
+    ),
+}
+
+
+def _check_macos_case(case: str, rules: dict, seeds: dict[str, MacosSeed], tmp_path: Path) -> None:
+    """One rule on quality.yaml, where it finds nothing, or a seed's rule on the seed's copy, where it reports it."""
+    if case in rules:
+        workflow = yaml.safe_load(QUALITY.read_text(encoding="utf-8"))
+        scripts = json.loads(PACKAGE.read_text(encoding="utf-8"))["scripts"]
+        assert macos_job_problems(rules[case], workflow, scripts) == []
+        return
+    seed = seeds[case]
+    change = WorkflowSeed(seed.change, (seed.expected,))
+    problems = _seeded_problems(change, lambda workflow, scripts: macos_job_problems(rules[seed.rule], workflow, scripts), tmp_path)
+    assert any(seed.expected in problem for problem in problems), problems
+
+
+@pytest.mark.parametrize("case", [*MACOS_RUNS, *MACOS_RUN_SEEDS])
+def test_macos_job_runs_process_walk(case, tmp_path):
+    _check_macos_case(case, MACOS_RUNS, MACOS_RUN_SEEDS, tmp_path)
+
+
+@pytest.mark.parametrize("case", [*MACOS_REPORTS, *MACOS_REPORT_SEEDS])
+def test_macos_job_reports_only(case, tmp_path):
+    _check_macos_case(case, MACOS_REPORTS, MACOS_REPORT_SEEDS, tmp_path)
