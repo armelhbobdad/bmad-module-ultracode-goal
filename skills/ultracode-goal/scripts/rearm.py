@@ -520,15 +520,29 @@ def _armed_roots(settings: dict) -> list[str]:
 
 
 def _hook_script_fault(path: str) -> str | None:
-    """Why the hook script at `path` cannot be started: "missing" where no regular file stands there, "unreadable"
-    where this account cannot open it to read; None where it can be started."""
+    """Why the hook script at `path` cannot be started: "hidden" where this account cannot search a folder on the way
+    to it (_unsearchable), so whether it stands there cannot be told, "missing" where no regular file stands there,
+    "unreadable" where this account cannot open it to read; None where it can be started."""
     if not os.path.isfile(path):
-        return "missing"
+        return "hidden" if _unsearchable(path) is not None else "missing"
     try:
         with open(path, "rb"):
             pass
     except OSError:
         return "unreadable"
+    return None
+
+
+def _unsearchable(path: str) -> str | None:
+    """The first folder on the way to `path` this account cannot search, a lookup of what `path` names in it refused
+    for want of permission; None where there is none."""
+    for step in (*reversed(Path(path).parents[:-1]), Path(path)):
+        try:
+            os.stat(step)
+        except PermissionError:
+            return str(step.parent)
+        except OSError:
+            return None
     return None
 
 
@@ -600,13 +614,18 @@ def _no_hook_scripts(root: str, settings: dict, entries: list[dict], project_roo
     fell back to, nor any copy UCG's hook commands in `settings` or the segment record `entries` name. A re-arm would
     point the hooks at a file that is not there, or that this account cannot read, so the way out is the skill
     installed again, typed in `project_root`, the folder whose local settings file the re-arm works on: the install
-    updates the project of the folder it is typed in, and nothing below it."""
+    updates the project of the folder it is typed in, and nothing below it. Where this account cannot search a folder
+    on the way to a script, the install could not write there either, so giving that folder back its permissions comes
+    first."""
     faults = {path: _hook_script_fault(path) for path in _hook_scripts(root)}
     missing = [path for path, fault in faults.items() if fault == "missing"]
     unreadable = [path for path, fault in faults.items() if fault == "unreadable"]
+    hidden = [path for path, fault in faults.items() if fault == "hidden"]
+    folders = " and ".join(_unique(filter(None, map(_unsearchable, hidden))))
     found = [
         *([f"no file stands at {' or at '.join(missing)}"] if missing else []),
         *([f"this account cannot read {' or '.join(unreadable)}"] if unreadable else []),
+        *([f"this account cannot search {folders}, so it cannot tell whether {' and '.join(hidden)} are there"] if hidden else []),
     ]
     named = [*_armed_roots(settings), *filter(None, [_latest(entries, launch_steps.SKILL_ROOT_KEY)])]
     others = [other for other in _unique(named) if not _same_root(other, root)]
@@ -620,10 +639,17 @@ def _no_hook_scripts(root: str, settings: dict, entries: list[dict], project_roo
         if unreadable
         else ""
     )
+    lacks = "gives this account none of UCG's hook scripts" if hidden else "lacks UCG's hook scripts"
+    first = (
+        f"give {folders} back the permissions it had (this account must be able to search it), then, where the hook "
+        "scripts are not there, "
+        if hidden
+        else ""
+    )
     return (
-        f"{'; '.join(found)}: this skill copy at {root} lacks UCG's hook scripts{elsewhere}, so hooks re-armed from it "
+        f"{'; '.join(found)}: this skill copy at {root} {lacks}{elsewhere}, so hooks re-armed from it "
         "would name a script that is not there or cannot be read, and could not start. It re-arms nothing and writes "
-        "nothing. The way out: install the skill again (`npx bmad-module-ultracode-goal update`, typed in a terminal "
+        f"nothing. The way out: {first}install the skill again (`npx bmad-module-ultracode-goal update`, typed in a terminal "
         f"outside the session, in the project root {project_root}){permissions}, then type `{_rearm_command(root)}` "
         "again where the hooks still do not start."
     )

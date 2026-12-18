@@ -77,6 +77,10 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
 - `test_copy_with_hook_scripts_and_no_rearm`: UCG's hook commands name a
   skill copy holding its hook scripts and no `rearm.py`; typed from another
   copy, `rearm.py` re-arms on the copy the hooks name, so they still name it.
+- `test_a_hooks_folder_this_account_cannot_search`: the hooks folder of the
+  only skill copy is one this account cannot search; `rearm.py` names the
+  folder, not missing files, and the folder's permissions given back before
+  the skill installed again, and writes nothing; it re-arms once they are.
 - `test_probe_that_never_ends`: with the probe's timeout lowered and a
   recorded start path whose stand-in interpreter sleeps past it, the probe
   is stopped and read as one that does not pass: it shows that, and the word
@@ -2185,6 +2189,44 @@ def test_no_copy_holds_the_hook_scripts(case, launch_repository, tmp_path):
             hook.chmod(0o644)
     assert _recorded_start_path(fixture) == start
     assert _ucg_commands(_read(_settings_file(fixture)), "PreToolUse", _GUARD) == [_kernel_form(start, _GUARD, common, copy / "scripts")]
+
+
+def test_a_hooks_folder_this_account_cannot_search(launch_repository, tmp_path):
+    """The hooks folder of the only skill copy is one this account cannot search, so whether a hook script stands in it
+    cannot be told: `rearm.py` names the folder and no missing file, and as the way out, before the skill installed
+    again, which could not write there, the folder's permissions given back; it writes nothing. With the permissions
+    given back, typed again as it says, it re-arms."""
+    if os.geteuid() == 0:  # pragma: no cover - the account searches every folder
+        pytest.skip("the superuser searches a folder whatever its mode")
+    fixture = launch_repository
+    env = _without_run_values(fixture.env)
+    copy = tmp_path / "sample-only-skill-copy"
+    _copy_of_scripts(copy)
+    start, common = _pin(fixture, script=copy / "scripts" / "preflight_check.py", env=dict(env, PYTHONDONTWRITEBYTECODE="1"))
+    env, found = _with_found(fixture, tmp_path, env)
+    os.unlink(start)
+    hooks = copy / "scripts" / "hooks"
+    mode = stat.S_IMODE(os.stat(hooks).st_mode)
+    before = _snapshot(fixture)
+    hooks.chmod(0o600)
+    try:
+        done = _rearm(fixture, script=copy / "scripts" / "rearm.py", env=env, answer=_TYPED)
+    finally:
+        hooks.chmod(mode)
+
+    said = _words(done.stderr)
+    assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, said)
+    assert said.startswith(
+        f"UltraCode-Goal: rearm.py refuses: this account cannot search {hooks}, so it cannot tell whether "
+        f"{hooks / _GUARD} and {hooks / _STOP_HOOK} are there:"
+    ), said
+    assert "no file stands at" not in said and "lacks UCG's hook scripts" not in said, said
+    given_back = said.index(f"give {hooks} back the permissions it had")
+    assert given_back < said.index("install the skill again (`npx bmad-module-ultracode-goal update`"), said
+    assert _PROMPT not in said and _snapshot(fixture) == before, said
+
+    done = _rearm(fixture, script=copy / "scripts" / "rearm.py", env=env, answer=_TYPED)
+    assert _rearmed_problems(done, _settings_file(fixture), str(found), common, copy / "scripts") == []
 
 
 # Loads rearm.py with the probe's timeout lowered, then runs it as typed.
