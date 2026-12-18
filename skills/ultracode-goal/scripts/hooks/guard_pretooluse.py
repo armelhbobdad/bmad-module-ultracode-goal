@@ -4494,9 +4494,10 @@ _NPX_CALL = re.compile(r"-c|--call(?:=.*)?", re.DOTALL)
 # make's `--eval` (`-E`), whose text make reads as a makefile, its recipes run by a shell.
 _MAKE_EVAL = re.compile(r"-E.*|--eval(?:=.*)?|--ev(?:a)?(?:=.*)?", re.DOTALL)
 # What makes bash evaluate text in single quotes later, a `$(...)` in it included: a prompt it expands (`PS4` under
-# `set -x`, `${x@P}`), arithmetic (`((`, `$[`, `let`, a subscript), a `-v` or `-R` test of a subscript, and a
-# declaration that evaluates a value as arithmetic. The words of _EVALUATING_WORDS count as a command word and `-v` and
-# `-R` as an operand of `test`, `[` or `[[` (_evaluates_later); in a text whose quoting does not parse, anywhere.
+# `set -x`, `${x@P}`), arithmetic (`((`, `$[`, `let`, a subscript), a `-v` or `-R` test of a subscript, the subscript
+# `printf -v` assigns to, and a declaration that evaluates a value as arithmetic. The words of _EVALUATING_WORDS count
+# as a command word, `-v` and `-R` as an operand of `test`, `[` or `[[`, and `-v` as one of `printf` (_evaluates_later);
+# in a text whose quoting does not parse, anywhere.
 _EVALUATED_LATER = re.compile(r"PS[0-4]|@P|\(\(|\$\[")
 _EVALUATING_WORDS = frozenset({"let", "declare", "typeset", "local", "readonly"})
 _EVALUATED_ANYWHERE = re.compile(r"\blet\b|\s-[vR]\s|\b(?:declare|typeset|local|readonly)\b")
@@ -7342,8 +7343,8 @@ def _rough_substitution_texts(text: str) -> list[str]:
 def _evaluates_later(text: str) -> bool:
     """Whether `text` holds what makes bash evaluate a word of it later (_EVALUATED_LATER): the marks of a prompt or of
     arithmetic anywhere, a word of _EVALUATING_WORDS where a command's word stands, after `command` or `builtin` too, or
-    a `-v` or `-R` among the operands of `test`, `[` or `[[`, whose `&&`, `||` and parens start no command. Anywhere in
-    a text whose quoting does not parse."""
+    a `-v` or `-R` among the operands of `test`, `[` or `[[`, whose `&&`, `||` and parens start no command, or a `-v`
+    among those of `printf`. Anywhere in a text whose quoting does not parse."""
     if _EVALUATED_LATER.search(text):
         return True
     if not _EVALUATED_ANYWHERE.search(text):
@@ -7361,6 +7362,8 @@ def _evaluates_later(text: str) -> bool:
             return True
         open_test = open_test or rest[:1] == ["[["]
         if (open_test or rest[:1] in (["test"], ["["])) and ("-v" in words or "-R" in words):
+            return True
+        if rest[:1] == ["printf"] and "-v" in words:
             return True
         open_test = open_test and "]]" not in words
     return False

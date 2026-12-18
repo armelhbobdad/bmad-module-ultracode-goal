@@ -905,11 +905,13 @@ _READINGS = {
     "a-name-in-a-subscript-a-bracket-reads": ("[ ! -v 'a[$(python3 gate_eval.py)]' ] && echo x", "gate_eval.py"),
     "a-name-in-a-subscript-a-double-bracket-reads": ("[[ -n x && -v 'a[$(python3 gate_eval.py)]' ]]", "gate_eval.py"),
     "a-name-in-a-subscript-test-reads-as-a-reference": ("test -R 'a[$(python3 gate_eval.py)]'", "gate_eval.py"),
+    "a-name-in-a-subscript-printf-assigns-to": ("printf -v 'a[$(python3 gate_eval.py)]' x", "gate_eval.py"),
     # A word that makes bash evaluate text is only a word in a message or a pattern, and `-v` another command's option.
     "a-message-holding-let-and-a-code-span": ("git commit -m 'let `drive_epic.py` read once'", ""),
     "a-message-holding-local-and-a-code-span": ("git commit -m 'keep the local `drive_epic.py --resume` form'", ""),
     "a-message-holding-declare-and-an-escaped-code-span": ('git commit -m "declare \\`gate_eval.py\\` done"', ""),
     "a-grep-of-code-spans-piped-into-an-inverted-grep": ("grep -n \"\\`[a-z]*\\`\" src/sample.py | grep -v '^#'", ""),
+    "a-stamp-printf-assigns-to-a-plain-name": ('printf -v stamp "%(%F)T" -1; echo "gate_eval.py read on $stamp"', ""),
     "a-name-in-a-make-eval": ("make -f /dev/null --eval='x:\n\tpython3 gate_eval.py' x", "gate_eval.py"),
     "a-name-past-an-arithmetic-shift": ("echo $((1<<EOF)) # it's\npython3 gate_eval.py\nEOF", "gate_eval.py"),
     "a-name-past-a-shift-in-a-compound": ("(( y = 1 <<EOF )) # it's\npython3 gate_eval.py\nEOF", "gate_eval.py"),
