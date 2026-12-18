@@ -262,7 +262,8 @@ pathspecs itself (_GIT_STAR): in quotes or after a backslash in an
 argument after its subcommand, but a message, a `*` crosses `/` and a
 `**` crosses folders led by a dot, but the work tree's own `.git`, unless
 an option, a setting or a variable moves the work tree or the repository
-(_GIT_STAR_MOVED). A `*` counts as a program's own glob, a `**` of which
+(_GIT_STAR_MOVED), which a `-C` to the call's own checkout or a folder
+inside it, by a literal path, does not (_git_folder). A `*` counts as a program's own glob, a `**` of which
 crosses no folder led by a dot, on a closed list of forms only
 (_star_marks, _GLOB_PROGRAMS): in quotes in an argument of rg (with no
 `--hidden`, `-.` or two of `-u` and `--unrestricted`), echo or printf, in
@@ -7821,9 +7822,10 @@ def _record_names() -> tuple[tuple[str, str], ...]:
 #   - one bash hands to git, in quotes or after a backslash in an argument of any git command, plain or not, but a
 #     message (`-m`, `--message`): git globs it as its pathspecs read a `*` (_GIT_STAR), crossing `/` and every
 #     folder led by a dot, as git 2.47.3 does in `git clean -x`, `git stash -u`, `git add` and `git ls-files`, but a
-#     folder named `.git`, which git's own walk skips; where a `--work-tree`, `--git-dir` or `-C` option, a
-#     `core.worktree` setting or a `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` assignment moves the work tree or
-#     the repository, that one too (_GIT_STAR_MOVED);
+#     folder named `.git`, which git's own walk skips; where a `--work-tree` or `--git-dir` option, a `-C` but one
+#     that names the call's own checkout or a folder inside it by a literal path (_git_folder: git then reads its
+#     pathspecs from that folder), a `core.worktree` setting or a `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR`
+#     assignment moves the work tree or the repository, that one too (_GIT_STAR_MOVED);
 #   - one in quotes in an argument of a simple command whose program is one of _GLOB_PROGRAMS, whose own `**` crosses
 #     no folder led by a dot by default, or in git's message, or in the body, under a quoted delimiter, of a heredoc
 #     handed to one of _GLOB_INTERPRETERS, an interpreter that is not a shell, what that interpreter then does being a
@@ -7873,6 +7875,8 @@ _GIT_PLAIN_GLOBALS = frozenset(
 # The options before git's subcommand that move its work tree or repository, and the settings and variables that do.
 _GIT_MOVES = re.compile(r"-C|--git-dir(?:=.*)?|--work-tree(?:=.*)?", re.DOTALL)
 _GIT_MOVED = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR)\b|core\.worktree", re.IGNORECASE)
+# What makes a `-C` value more than a literal path: a `~` in front, an expansion, a glob, a brace or a backslash.
+_NOT_LITERAL = re.compile(r"^~|[$`*?\[\]{}\\\ue02a-\ue02d\ue03b\ue03d]")
 
 
 def _option_by_part(word: str, option: str, shortest: int) -> bool:
@@ -7951,6 +7955,49 @@ def _git_subcommand(words: list[str], git: int) -> int:
     while index < len(words) and words[index].startswith("-"):
         index += 2 if words[index] in _GIT_VALUE_OPTIONS else 1
     return min(index, len(words))
+
+
+@functools.lru_cache(maxsize=64)
+def _checkout(folder: str) -> str | None:
+    """The checkout `folder` stands in: the nearest folder at or above its real path that holds a `.git`; None where
+    none does."""
+    path = _real(os.path.abspath(folder))
+    while not os.path.lexists(os.path.join(path, ".git")):
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
+    return path
+
+
+def _in_work_tree(path: str, tree: str) -> bool:
+    """Whether git's walk of the checkout `tree` can reach `path` (both real, `path` folded): it lies in it, under no
+    folder named `.git`, which that walk skips."""
+    top = _fold(tree).rstrip(os.sep) + os.sep
+    return path.startswith(top) and ".git" not in _components(path[len(top) :])
+
+
+def _git_folder(words: list[str], git: int, cwd: str) -> str | None:
+    """The folder a git command reads its pathspecs from: the working folder, or the one its `-C` options name, each a
+    literal path to the call's own checkout or a folder inside it, outside its `.git`; None where another `-C`, or a
+    `--git-dir` or `--work-tree`, may move the work tree or the repository (_GIT_MOVES)."""
+    folder = cwd
+    index, end = git + 1, _git_subcommand(words, git)
+    while index < end:
+        word = words[index]
+        if word == "-C":
+            value = words[index + 1] if index + 1 < len(words) else ""
+            top = _checkout(cwd)
+            if top is None or _NOT_LITERAL.search(value):
+                return None
+            folder = os.path.abspath(os.path.join(folder, value))
+            real = _real(folder)
+            if real != top and not _in_work_tree(_fold(real), top):
+                return None
+        elif _GIT_MOVES.fullmatch(word):
+            return None
+        index += 2 if word in _GIT_VALUE_OPTIONS else 1
+    return folder
 
 
 def _git_pathspec_words(words: list[str], git: int) -> list[int]:
@@ -8034,9 +8081,9 @@ def _word_stars(command: str, start: int, end: int) -> tuple[list[int], list[int
 
 
 @functools.lru_cache(maxsize=64)
-def _star_marks(text: str) -> str:
-    """The text with each `*` git globs put as _GIT_STAR or _GIT_STAR_MOVED, each that counts as a program's own glob
-    as _PROGRAM_STAR, and each bash reads as a literal as _LITERAL_STAR (the comment above _GLOB_PROGRAMS); every other
+def _star_marks(text: str, cwd: str) -> str:
+    """The text with each `*` git globs put as _GIT_STAR, or as _GIT_STAR_MOVED where a git command of it may move the
+    work tree or the repository (_git_folder, from `cwd`), each that counts as a program's own glob as _PROGRAM_STAR, and each bash reads as a literal as _LITERAL_STAR (the comment above _GLOB_PROGRAMS); every other
     `*` as written, bash's. Each brace bash expands no group with is put as _LITERAL_OPEN or _LITERAL_CLOSE. Where the
     lexer does not read the text exactly, every `*` is bash's and every brace as written."""
     if "*" not in text and "{" not in text:
@@ -8066,9 +8113,7 @@ def _star_marks(text: str) -> str:
                     programs.extend(stars[at][0] if at < len(stars) else ())
                 for at in _git_pathspec_words(words, git):
                     gits.extend(stars[at][0] + stars[at][1])
-                moved = moved or any(
-                    _GIT_MOVES.fullmatch(word) for word in words[git + 1 : _git_subcommand(words, git)]
-                )
+                moved = moved or _git_folder(words, git, cwd) is None
             elif words[0] in _GLOB_PROGRAMS:
                 programs.extend(at for quoted, _literal in stars[1:] for at in quoted)
             if words[0] == "rg":
@@ -8191,16 +8236,23 @@ def _record_match(
     `stars` set: a `**` bash globs is any run of folders, those led by a dot too, and one the segment marks as bash
     not globbing it (_star_marks) is a run of folders none led by a dot. With `inner` (a command that hands text to a
     shell, _hands_text_to_a_shell), each word is read as that shell reads it too (_inner_words): its quotes removed,
-    then its globs matched."""
+    then its globs matched. A word that holds a `*` git globs is read from the folder the segment's git command reads
+    its pathspecs from (_git_folder)."""
     texts = _quote_readings(segment)
+    base = cwd
+    if _GIT_STAR in segment:
+        words = list(_words(segment))
+        git = _git_word(words)
+        base = (_git_folder(words, git, cwd) if git is not None else None) or cwd
     for text in texts:
         for word in _words(text):
+            at = base if _GIT_STAR in word else cwd
             for form in dict.fromkeys((word, _PATHSPEC_MAGIC.sub("", word, count=1))):
-                folder = _record_reach(form, cwd, list(homes), whole=True, stars=stars)
+                folder = _record_reach(form, at, list(homes), whole=True, stars=stars)
                 if folder is not None:
                     return word, folder
         for chunk in text.split():
-            folder = _record_reach(chunk, cwd, list(homes), whole=False, stars=stars)
+            folder = _record_reach(chunk, base if _GIT_STAR in chunk else cwd, list(homes), whole=False, stars=stars)
             if folder is not None:
                 return chunk, folder
         for word in _inner_words(text) if inner else ():
@@ -8208,7 +8260,7 @@ def _record_match(
             if folder is not None:
                 return word, folder
     for folder, roots in _record_folders():
-        if _bash_names(segment, roots, cwd, homes, stars, inner):
+        if _bash_names(segment, roots, base, homes, stars, inner):
             return segment.strip(), folder
     for name, folder in _record_names():
         if _names_file_name(segment, name):
@@ -8290,7 +8342,7 @@ def _record_segment(
 
     for reading in dict.fromkeys((command, _joined_lines(command))):
         cuts = list(_heredoc_data_cuts(reading))
-        marked = _star_marks(reading)
+        marked = _star_marks(reading, cwd)
         inner = _hands_text_to_a_shell(_cut(reading, cuts))
         for separators in _STORE_SEPARATOR_SETS:
             for start, segment in _split_at(separators, _cut(marked, cuts)):
@@ -8302,7 +8354,7 @@ def _record_segment(
                 if why is None:
                     continue
                 return _unmarked(segment), _unmarked(found[0]), found[1], why
-        for segment, why in _whole_simple_commands(reading, _cut(reading, cuts), _star_marks):
+        for segment, why in _whole_simple_commands(reading, _cut(reading, cuts), lambda text: _star_marks(text, cwd)):
             found = _record_match(segment, cwd, home_key, stars, inner)
             if found is not None:
                 return _unmarked(segment), _unmarked(found[0]), found[1], why
@@ -8329,8 +8381,8 @@ _RECORDS_GLOB_SAID = (
     "`**` of many programs does (prettier, eslint, markdownlint-cli2, grep's `--include`, `find -path`, rsync, tar, "
     "cp). git reads a `*` of its pathspecs itself, in quotes or after a backslash in an argument after its subcommand "
     "but a message: there a `*` crosses `/` and a `**` crosses folders led by a dot, but the work tree's own `.git` "
-    "unless `--work-tree`, `--git-dir`, `-C`, `core.worktree`, `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` moves "
-    "it. A `*` counts as a program's own glob, whose `**` crosses none, only in quotes in an argument of rg (with no "
+    "unless `--work-tree`, `--git-dir`, `-C` (but to this checkout or a folder inside it, by a literal path), "
+    "`core.worktree`, `GIT_DIR`, `GIT_WORK_TREE` or `GIT_COMMON_DIR` moves it. A `*` counts as a program's own glob, whose `**` crosses none, only in quotes in an argument of rg (with no "
     "`--hidden`, `-.` or two of `-u` and `--unrestricted`), echo or printf, in git's message (`-m`, `--message`), or "
     "in the body, under a quoted delimiter, of a heredoc handed to python or node, and only where every simple command "
     "of the command is led by one of those, by git with a subcommand that runs no command, or by a program that runs "

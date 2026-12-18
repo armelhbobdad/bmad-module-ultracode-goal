@@ -1196,6 +1196,10 @@ _PROGRAM_GLOBS = {
     "a-pathspec-in-glob-magic": "git ls-files ':(glob)**/*.py'",
     "a-pathspec-to-add": "git add -- '**/*.md'",
     "a-pathspec-to-clean": "git clean -n -- '**/ucg/*.json'",
+    "a-pathspec-from-the-checkout-an-option-names": 'git -C "{checkout}" ls-files \'*.md\'',
+    "a-globstar-pathspec-from-the-checkout-an-option-names": "git -C {checkout} ls-files '**/*.md'",
+    "a-pathspec-from-a-folder-an-option-names": "git -C sample-docs log --oneline -- '*.md'",
+    "a-pathspec-from-a-folder-two-options-name": "git -C sample-docs -C .. log --oneline -- '*.json'",
     "a-search-by-one-unrestricted": "rg --unrestricted -g '**/ucg/*.json' TODO",
     "an-echoed-label": "echo 'glob: **/ucg/pin.json'",
     "a-quoted-regex": "grep -E '\\*\\*/ucg' sample-notes.txt",
@@ -1243,6 +1247,13 @@ _BASH_GLOBS = {
     "a-pathspec-in-a-work-tree-moved-onto-the-folder": 'git --git-dir=.git --work-tree=.git clean -fx -- "$PWD/.git/*pin.json"',
     "a-pathspec-moved-by-an-assignment": "GIT_WORK_TREE=.git git clean -fx -- '*/ucg/pin.json'",
     "a-pathspec-moved-by-an-option": "git -C .git --work-tree=. clean -fx -- '*/ucg/pin.json'",
+    "a-pathspec-from-the-repository-folder": "git -C .git ls-files '*pin.json'",
+    "a-pathspec-from-a-folder-above-the-checkout": "git -C .. ls-files '*/ucg/pin.json'",
+    "a-pathspec-from-a-folder-two-options-climb-above": "git -C sample-docs -C ../.. ls-files '*pin.json'",
+    "a-pathspec-from-a-folder-a-link-leads-out-to": "git -C sample-link ls-files '*pin.json'",
+    "a-pathspec-from-a-folder-a-parameter-names": "git -C \"$SAMPLE\" ls-files '*.md'",
+    "a-pathspec-from-a-folder-a-glob-names": "git -C sample-d* ls-files '*.md'",
+    "a-pathspec-from-a-folder-of-a-moved-work-tree": "git -C sample-docs --work-tree=.. ls-files '*pin.json'",
     "a-search-beside-a-test-of-a-subscript": "rg -g '**/ucg/*.json' TODO; test -v 'a[1]'",
     "a-search-beside-a-bracket-test": "rg -g '**/ucg/*.json' TODO; [ -v 'a[1]' ]",
     "a-search-into-a-sort-that-compresses": "rg -l -g '**/ucg/*.json' TODO | sort --compress=gzip",
@@ -1293,6 +1304,19 @@ _STAR_SEEDS = {
         (("    git_star = _GIT_STAR_MOVED if moved or _GIT_MOVED.search(text) else _GIT_STAR\n", "    git_star = _GIT_STAR\n"),),
         {"a-pathspec-moved-by-an-assignment", "a-pathspec-moved-by-an-option"},
     ),
+    "any-folder-an-option-names-moves-git": (
+        (('        if word == "-C":\n            value = ', '        if word == "-C":\n            return None\n            value = '),),
+        {name for name in _PROGRAM_GLOBS if "an-option" in name or "two-options" in name},
+    ),
+    "no-folder-an-option-names-moves-git": (
+        (
+            (
+                "            if real != top and not _in_work_tree(_fold(real), top):\n                return None\n",
+                "            return cwd\n",
+            ),
+        ),
+        {name for name in _BASH_GLOBS if name.startswith("a-pathspec-from-a-folder-") or name.endswith("-repository-folder")},
+    ),
     "a-git-star-takes-the-repository-folder": (
         (('    if _GIT_STAR_MOVED not in part and name == ".git":\n        return []\n', ""),),
         {"a-pathspec", "a-pathspec-to-restore", "a-pathspec-to-stash", "a-pathspec-to-clean", "an-escaped-pathspec"},
@@ -1323,6 +1347,8 @@ _STAR_SEEDS = {
 def test_a_glob_on_the_closed_list_is_a_programs_own(seed, launch_repository, tmp_path):
     fixture = launch_repository
     _pinned(fixture)
+    (fixture.repo / "sample-docs").mkdir()
+    (fixture.repo / "sample-link").symlink_to(tmp_path)
     if seed == "the-guard":
         guard = _armed_guard(fixture)
     else:
@@ -1334,6 +1360,7 @@ def test_a_glob_on_the_closed_list_is_a_programs_own(seed, launch_repository, tm
         for name, command in group.items():
             if seed != "the-guard" and name not in cases:
                 continue
+            command = command.replace("{checkout}", str(fixture.repo))
             decision, reason = _judge(fixture, guard, "Bash", {"command": command})
             if decision != expected or (expected == "deny" and _RULE not in reason):
                 wrong.append(f"{name}: {decision} ({reason[:160]})")
@@ -1348,21 +1375,28 @@ def test_a_git_star_reaches_a_state_root_inside_the_work_tree(launch_repository,
     """git reads a pathspec's `*` across `/` and its `**` across folders led by a dot: with the state root inside
     the checkout, `git clean -fx -- '*history.jsonl'` reaches its pin history and is refused, and so is a `**` that
     reaches into the state root's folders (`git add -- '**/*.md'`); a work tree moved onto the home folder reaches a
-    state root there. A message git globs nothing in is let through; a copy of the guard that reads git's `*` as a
-    program's own lets the first through."""
+    state root there. A pathspec is read from the folder `-C` names inside the checkout: from the state root's it
+    reaches the history, from another folder it reaches none. A message git globs nothing in is let through; a copy of
+    the guard that reads git's `*` as a program's own lets the first through, and one that reads every pathspec from
+    the working folder gets a `-C` wrong."""
     fixture = launch_repository
     fixture.env["ULTRACODE_STATE_ROOT"] = str(fixture.repo / "sample-state")
     pinned = _pinned(fixture)
     assert Path(pinned["root"]).is_relative_to(fixture.repo / "sample-state"), pinned["root"]
     guard = _armed_guard(fixture)
+    (fixture.repo / "sample-docs").mkdir()
     home_root = os.path.relpath(fixture.repo / "sample-state", fixture.home)
     refused = {
         "a-pathspec-to-clean-the-history": "git clean -fx -- '*history.jsonl'",
         "a-pathspec-to-clean-under-a-moved-work-tree": f'git --work-tree="$HOME" clean -fx -- "$HOME/{home_root}/repos/*pin.json"',
         "a-pathspec-in-glob-magic": "git ls-files ':(glob)**/*.py'",
         "a-pathspec-to-add": "git add -- '**/*.md'",
+        "a-pathspec-from-the-state-root's-folder": "git -C sample-state clean -fx -- 'repos/*history.jsonl'",
     }
-    let_through = {"a-message": "git tag -a -m 'reads *history.jsonl again' sample-tag"}
+    let_through = {
+        "a-message": "git tag -a -m 'reads *history.jsonl again' sample-tag",
+        "a-pathspec-from-another-folder": "git -C sample-docs clean -fx -- '*history.jsonl'",
+    }
 
     wrong = []
     for name, command in refused.items():
@@ -1376,6 +1410,13 @@ def test_a_git_star_reaches_a_state_root_inside_the_work_tree(launch_repository,
     seeded = _seeded_guard(fixture, tmp_path, (("                    gits.extend(stars[at][0] + stars[at][1])\n", "                    programs.extend(stars[at][0])\n"),))
     if _judge(fixture, seeded, "Bash", {"command": refused["a-pathspec-to-clean-the-history"]})[0] != "allow":
         wrong.append("a copy of the guard that reads git's star as a program's own still refuses the history pathspec")
+    edit = ("        base = (_git_folder(words, git, cwd) if git is not None else None) or cwd\n", "")
+    seeded = _seeded_guard(fixture, tmp_path / "another-copy", (edit,))
+    for name, command in {**refused, **let_through}.items():
+        expected = "deny" if name in refused else "allow"
+        if "another-folder" in name or "state-root's" in name:
+            if _judge(fixture, seeded, "Bash", {"command": command})[0] == expected:
+                wrong.append(f"a copy of the guard that reads every pathspec from the working folder still gets {name} right")
     assert wrong == []
 
 
@@ -1472,7 +1513,7 @@ def test_no_star_bash_globs_reads_as_a_programs(tmp_path):
         subprocess.run([bash, "--norc", "--noprofile", "-c", command], cwd=folder, env=env, timeout=_TIMEOUT, capture_output=True)
         logged = log.read_text(encoding="utf-8").split("\n") if log.exists() else []
         expanded = bool({"a/x", ".d/x"} & set(logged))
-        marked = guard._star_marks(command)
+        marked = guard._star_marks(command, str(folder))
         programs += guard._PROGRAM_STAR in marked
         if expanded and "*" not in marked:
             wrong.append(f"bash expands a `**/x` the guard reads as no glob of bash's: {command!r}")
