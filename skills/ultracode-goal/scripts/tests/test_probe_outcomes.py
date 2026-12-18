@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest"]
 # ///
-"""The outcomes three probe records state, read as the code that rests on them needs them.
+"""The outcomes four probe records state, read as the code that rests on them needs them.
 
 The segment launch writes an allow rule for the kernel start form in the form
 the allow-rule probe recorded as matching: the recorded start path, written as
@@ -54,6 +54,18 @@ round ran on and the walk `ancestor-found` there too, on Linux.
   cases whose ids start with `seeded` each read a copy of both, written to a
   temporary folder at test time, with one of them changed in one way, and the
   same check reports that change alone.
+
+A session belongs to the run whose record holds its session id or its `claude`
+process. `/clear` must not take it out of its run, so the record of the probe
+that cleared a session, `fixtures/probes/claude-pid-across-clear.json`, must
+state that one of the two stayed: the hook input kept its `session_id`, or the
+outcome reads `same-pid` and the hook saw one CLAUDE_PID, with one start time,
+before and after.
+
+- `test_clear_keeps_session_id_or_process`: the real record reads so, and so
+  does a copy whose session id stayed while the process changed. Its cases
+  whose ids start with `seeded` each read a copy, written to a temporary folder
+  at test time, changed in one way, and the same check reports that change.
 
 Stdlib + pytest only.
 """
@@ -333,3 +345,67 @@ def test_launch_handoff_and_walk_outcomes(case, tmp_path):
     for copy, record in zip(copies, records, strict=True):
         copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
     assert _launch_problems(*(json.loads(copy.read_text(encoding="utf-8")) for copy in copies)) == expected
+
+
+_CLEAR_RECORD = _PROBES / "claude-pid-across-clear.json"
+_SAME_PID = "same-pid"
+
+
+def _clear_problems(record: dict) -> list[str]:
+    """What the record of the `/clear` probe says changed, when neither the session id nor the process stayed."""
+    before, after = record.get("before_clear") or {}, record.get("after_clear") or {}
+    if before.get("session_id") and before["session_id"] == after.get("session_id"):
+        return []
+    problems = []
+    if record.get("outcome") != _SAME_PID:
+        problems.append(f"the outcome reads {record.get('outcome')!r}")
+    for name in ("claude_pid", "claude_start_time"):
+        if not before.get(name) or before[name] != after.get(name):
+            problems.append(f"{name} reads {before.get(name)!r} before the clear and {after.get(name)!r} after it")
+    return problems
+
+
+def _another_process(record: dict) -> None:
+    record["after_clear"].update(claude_pid="424224", claude_start_time=500030999)
+
+
+def _another_process_under_the_same_session(record: dict) -> None:
+    _another_process(record)
+    record["outcome"] = "pid-changed"
+    record["after_clear"]["session_id"] = record["before_clear"]["session_id"]
+
+
+def _no_session_id_and_another_process(record: dict) -> None:
+    _another_process(record)
+    for side in ("before_clear", "after_clear"):
+        record[side]["session_id"] = None
+
+
+_CLEAR_PID_CHANGED = "claude_pid reads '424223' before the clear and '424224' after it"
+_CLEAR_START_CHANGED = "claude_start_time reads 500030553 before the clear and 500030999 after it"
+_CLEAR_SEEDS = {
+    "seeded-outcome-pid-changed": (lambda record: record.update(outcome="pid-changed"), ["the outcome reads 'pid-changed'"]),
+    "seeded-another-process-under-the-outcome-same-pid": (_another_process, [_CLEAR_PID_CHANGED, _CLEAR_START_CHANGED]),
+    "seeded-the-pid-used-again": (
+        lambda record: record["after_clear"].update(claude_start_time=500030999),
+        [_CLEAR_START_CHANGED],
+    ),
+    "seeded-no-session-id-and-another-process": (_no_session_id_and_another_process, [_CLEAR_PID_CHANGED, _CLEAR_START_CHANGED]),
+    "seeded-no-process-recorded": (
+        lambda record: [record[side].pop("claude_pid") for side in ("before_clear", "after_clear")],
+        ["claude_pid reads None before the clear and None after it"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ["the-probe-record", "the-session-id-kept-under-another-process", *_CLEAR_SEEDS])
+def test_clear_keeps_session_id_or_process(case, tmp_path):
+    record = json.loads(_CLEAR_RECORD.read_text(encoding="utf-8"))
+    if case == "the-probe-record":
+        assert _clear_problems(record) == []
+        return
+    change, expected = _CLEAR_SEEDS.get(case, (_another_process_under_the_same_session, []))
+    change(record)
+    copy = tmp_path / _CLEAR_RECORD.name
+    copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    assert _clear_problems(json.loads(copy.read_text(encoding="utf-8"))) == expected

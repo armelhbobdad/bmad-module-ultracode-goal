@@ -118,10 +118,32 @@ a refusal to print.
 A run has one record, ``runs/<run id>.json``, which ``run_launch.py`` writes
 through ``write_run_record``, the one function here that makes a folder: the
 one that record lies in. ``read_run_record`` reads one run's, None where it is
-missing or cannot be read, and ``run_records`` every one that reads.
+missing, cannot be read or is malformed, and ``run_records`` every one that
+reads. ``launched_record`` reads the one a launch entry of the run-history chain
+stands for, and a record that differs from its entry is lost, as a missing one
+is.
+
+Which session belongs to which run, and whether the run rules apply to a
+session, are two questions with one answer each, here and in the guard, which
+holds both functions line for line. Both take a hook input, or a mapping with
+its ``session_id``, and the session's ``claude`` process:
+
+- ``run_of`` is the record of the run the session belongs to: the one that
+  holds its session id, which a resumed session keeps, or its process, which
+  ``/clear`` keeps. Any other session belongs to none;
+- ``run_rules_apply`` says whether the run rules apply: to a run's session, its
+  subagents and workflow agents among it, from the run's launch until the
+  Epic-close log (``logs/epic-close.jsonl``) holds a record of its Epic written
+  after that launch, whether or not the run ended; and to every session while a
+  run whose record is lost has no run-end entry. What cannot be told reads as
+  applying: the chain that does not read, and, while a run is open, a session
+  that gives no session id or no process to tell it from the run's. Of an
+  Epic-close record it reads ``epic``, the Epic id as the run record holds it,
+  and ``written_at``.
 
 Stdlib only, and, inside the functions that need them, ``lib/vocab.py`` for that
-bound and ``lib/record_io.py`` for the run records; POSIX only (``pwd``).
+bound and ``lib/record_io.py`` for the writing of a run record and the one rule a
+log is read by; POSIX only (``pwd``).
 """
 
 from __future__ import annotations
@@ -607,7 +629,16 @@ def take_handoff(common_dir: str | os.PathLike, walk: ProcessWalk | None = None)
 # The run records
 # ---------------------------------------------------------------------------
 
+# The highest schema this release reads of a run record, of an entry of the run-history chain and of an Epic-close
+# record.
 _RUN_SCHEMA = 1
+# The entries of the run-history chain that open a run and that end it.
+RUN_LAUNCH_ENTRY = "run-launch"
+RUN_END_ENTRY = "run-end"
+# The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost.
+LAUNCH_FIELDS = ("run_id", "segment", "session_id", "pid", "start_time", "mode", "written_at")
+# The kind of each value the rules below read of a run record, its run id and its time apart.
+_RUN_RECORD_KINDS = {"schema": int, "epic": str, "session_id": str, "pid": int, "start_time": int}
 
 
 def write_run_record(common_dir: str | os.PathLike, record: dict) -> None:
@@ -619,14 +650,36 @@ def write_run_record(common_dir: str | os.PathLike, record: dict) -> None:
     record_io.replace(path, record)
 
 
-def read_run_record(common_dir: str | os.PathLike, run_id: str) -> dict | None:
-    """The record of the run `run_id`; None where it is missing or cannot be read."""
+def log_entries(data: bytes, check: Callable, note: Callable) -> list[dict]:
+    """Every entry of a log holding `data`, as lib/record_io.py's log_entries reads it. The guard holds that function
+    itself under this name, so its copies of the functions below read a log by the same rule."""
     from lib import record_io  # noqa: PLC0415
 
+    return record_io.log_entries(data, check, note)
+
+
+def _written_at(record: dict) -> datetime | None:
+    """The time `record` was written at; None where it holds none that reads, one that names no zone included."""
     try:
-        return record_io.read(record_path("run-record", common_dir, run_id=run_id), schema=_RUN_SCHEMA)
-    except (OSError, ValueError):
+        moment = datetime.fromisoformat(record["written_at"])
+    except (KeyError, TypeError, ValueError):
         return None
+    return moment if moment.tzinfo is not None else None
+
+
+def read_run_record(common_dir: str | os.PathLike, run_id: str) -> dict | None:
+    """The record of the run `run_id`; None where it is missing, cannot be read or is malformed: no JSON object of a
+    schema this release reads, another run's record, or one that lacks what says whose run it is."""
+    try:
+        with open(record_path("run-record", common_dir, run_id=run_id), "rb") as handle:
+            record = json.loads(handle.read().decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(record, dict) or record.get("run_id") != run_id or _written_at(record) is None:
+        return None
+    if any(type(record.get(name)) is not kind for name, kind in _RUN_RECORD_KINDS.items()):
+        return None
+    return record if 1 <= record["schema"] <= _RUN_SCHEMA and record["session_id"] else None
 
 
 def run_records(common_dir: str | os.PathLike) -> list[dict]:
@@ -634,3 +687,106 @@ def run_records(common_dir: str | os.PathLike) -> list[dict]:
     folder = record_path("run-record", common_dir, run_id="any").parent
     records = [read_run_record(common_dir, path.stem) for path in sorted(folder.glob("*.json"))]
     return [record for record in records if record is not None]
+
+
+def launched_record(common_dir: str | os.PathLike, entry: dict) -> dict | None:
+    """The record of the run the launch entry `entry` opened; None where it is lost: it does not read
+    (read_run_record), or it differs from the entry in a field the entry repeats."""
+    record = read_run_record(common_dir, entry.get("run_id"))
+    if record is None or any(record.get(name) != entry.get(name) for name in LAUNCH_FIELDS):
+        return None
+    return record
+
+
+# ---------------------------------------------------------------------------
+# Which session belongs to which run, and the run rules
+# ---------------------------------------------------------------------------
+
+
+def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:
+    """Every entry of the log of `kind`, the run-history chain or the Epic-close log; none where it is missing, and
+    None where it cannot be read or a newer release wrote one of its entries."""
+    try:
+        with open(record_path(kind, common_dir), "rb") as handle:
+            entries = log_entries(handle.read(), lambda entry: None, lambda text: None)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        return None
+    return entries if all(entry["schema"] <= _RUN_SCHEMA for entry in entries) else None
+
+
+def _names_session(run: dict, hook_input: dict, process: Process | None) -> bool:
+    """Whether `run`, a run record or a launch entry, holds the session id of `hook_input`, or the process `process` by
+    its pid and its start time."""
+    if run.get("session_id") == hook_input.get("session_id"):
+        return True
+    return process is not None and (run.get("pid"), run.get("start_time")) == (process.pid, process.start_time)
+
+
+def _launches(chain: list[dict]) -> list[dict]:
+    """The launch entries of the run-history chain `chain`, the latest last."""
+    return [entry for entry in chain if entry.get("entry") == RUN_LAUNCH_ENTRY]
+
+
+def _runs_of(common_dir: str | os.PathLike, launches: list[dict], hook_input: dict, process: Process | None) -> list[dict]:
+    """The record of each run that names the session, the latest launch last. Of the runs the launch entries `launches`
+    opened, only the records whose entry names the session are read, since a record that differs from its entry is
+    lost. A record with no launch entry, as where the chain was lost, is read too, and comes before them, by its time."""
+    launched = [entry.get("run_id") for entry in launches]
+    folder = record_path("run-record", common_dir, run_id="any").parent
+    unlisted = [read_run_record(common_dir, path.stem) for path in folder.glob("*.json") if path.stem not in launched]
+    records = sorted((record for record in unlisted if record is not None), key=_written_at)
+    records += [launched_record(common_dir, entry) for entry in launches if _names_session(entry, hook_input, process)]
+    return [record for record in records if record is not None and _names_session(record, hook_input, process)]
+
+
+def _epic_closed(common_dir: str | os.PathLike, run: dict) -> bool:
+    """Whether the Epic-close log holds a record of the Epic of `run` written after its launch. One written in the
+    launch's own second is not known to come after it, and a log that cannot be read closes nothing."""
+    launched = _written_at(run)
+    closes = [close for close in _run_log("epic-close", common_dir) or [] if close.get("epic") == run["epic"]]
+    return any(closed is not None and closed > launched for closed in map(_written_at, closes))
+
+
+def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> dict | None:
+    """The record of the run the session of `hook_input` belongs to, on the repository whose git common dir is
+    `common_dir`; None where it belongs to none.
+
+    `hook_input` is a hook's input, or any mapping that holds the session's `session_id`, as a kernel script has it
+    from its handoff slot. `process` is the session's `claude` process, the one CLAUDE_PID names for a hook and the one
+    walk_to_claude ends at for a script; None where it cannot be told, and then the session id alone decides.
+
+    A session belongs to a run when its session id is the one the run's record holds, or its process is the one the
+    record holds. Of several such runs it is the latest launched, among those that hold its session id where one does.
+    A lost record (launched_record) names no session. Whether the run ended or its Epic was closed is not asked here.
+    """
+    chain = _run_log("run-history", common_dir) or []
+    runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+    by_id = [run for run in runs if run["session_id"] == hook_input.get("session_id")]
+    return (by_id or runs or [None])[-1]
+
+
+def run_rules_apply(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> bool:
+    """Whether the run rules apply to the session of `hook_input`, whose `claude` process is `process`, on the
+    repository whose git common dir is `common_dir`, each given as run_of takes it.
+
+    They apply while a run the session belongs to has no Epic-close record of its Epic after its launch: the end of the
+    run alone lifts nothing. They apply to every session while the run-history chain cannot be read, or holds a launch
+    with no run-end entry whose run record is lost. And where the session gives no session id or no process, so that it
+    may be the one a record names, they apply to it as to that one while the run has no run-end entry. Every other
+    session keeps the behaviour it has outside a run.
+    """
+    chain = _run_log("run-history", common_dir)
+    if chain is None:
+        return True
+    ended = [entry.get("run_id") for entry in chain if entry.get("entry") == RUN_END_ENTRY]
+    launches = _launches(chain)
+    still_open = [launched_record(common_dir, entry) for entry in launches if entry.get("run_id") not in ended]
+    if None in still_open:
+        return True
+    runs = _runs_of(common_dir, launches, hook_input, process)
+    session_id = hook_input.get("session_id")
+    if process is None or not isinstance(session_id, str) or not session_id:
+        runs += still_open
+    return any(not _epic_closed(common_dir, run) for run in runs)

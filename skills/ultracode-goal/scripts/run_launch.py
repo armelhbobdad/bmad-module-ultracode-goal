@@ -27,13 +27,13 @@ repository run one after the other, it writes, in this order:
    gone when no live process has the pid and the start time its launch entry
    holds; a reading that decides nothing leaves the run open. The reason is
    ``session-gone``, or ``record-lost`` where the run's record is missing,
-   cannot be read or differs from its launch entry. No open run refuses a
-   launch.
+   cannot be read, is malformed or differs from its launch entry. No open run
+   refuses a launch.
 2. This run's launch entry in the chain, which repeats the fields of the run
-   record that say whose run it is (_LAUNCH_FIELDS) and holds the pin digest.
-   It comes before the record, so a launch cut off between the two leaves a
-   run whose record is lost, which a later launch closes, and never a record
-   the chain does not know.
+   record that say whose run it is (LAUNCH_FIELDS in ``lib/ucg_records.py``)
+   and holds the pin digest. It comes before the record, so a launch cut off
+   between the two leaves a run whose record is lost, which a later launch
+   closes, and never a record the chain does not know.
 3. The run record, ``runs/<run id>.json`` under the state root: the run id this
    script mints, the segment, the Epic, the session id, the process's pid and
    start time, the checkout it was launched in, the mode, the Claude Code
@@ -86,10 +86,6 @@ ATTENDED, HEADLESS = "attended", "headless"
 SESSION_GONE, RECORD_LOST = RUN_END_REASONS
 
 _CHAIN_SCHEMA = 1
-_LAUNCH_ENTRY = "run-launch"
-_END_ENTRY = "run-end"
-# The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost.
-_LAUNCH_FIELDS = ("run_id", "segment", "session_id", "pid", "start_time", "mode", "written_at")
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
 _VERSION_TIMEOUT = 30  # seconds
 # The last 8.x release's runs need no handoff.
@@ -135,18 +131,18 @@ def _refusal(missing: ucg_records.HandoffMissing, common_dir: Path, walk: ucg_re
 
 def _close_gone_runs(common_dir: Path, chain_file: Path, chain: list[dict]) -> list[dict]:
     """Append the run-end entry of each open run of `chain` whose process is gone; the id and the reason of each."""
-    ended = {entry.get("run_id") for entry in chain if entry.get("entry") == _END_ENTRY}
+    ended = {entry.get("run_id") for entry in chain if entry.get("entry") == ucg_records.RUN_END_ENTRY}
     closed = []
     for entry in chain:
         run_id = entry.get("run_id")
-        if entry.get("entry") != _LAUNCH_ENTRY or run_id in ended:
+        if entry.get("entry") != ucg_records.RUN_LAUNCH_ENTRY or run_id in ended:
             continue
         if ucg_records.process_is_live(entry.get("pid"), entry.get("start_time")):
             continue
-        record = ucg_records.read_run_record(common_dir, run_id) or {}
-        stands = all(record.get(name) == entry.get(name) for name in _LAUNCH_FIELDS)
+        stands = ucg_records.launched_record(common_dir, entry) is not None
         end = {"run_id": run_id, "reason": SESSION_GONE if stands else RECORD_LOST}
-        record_io.append(chain_file, {"schema": _CHAIN_SCHEMA, "entry": _END_ENTRY, **end, "written_at": record_io.utc_time()})
+        written = {"entry": ucg_records.RUN_END_ENTRY, **end, "written_at": record_io.utc_time()}
+        record_io.append(chain_file, {"schema": _CHAIN_SCHEMA, **written})
         closed.append(end)
     return closed
 
@@ -199,9 +195,10 @@ def _launch(args: argparse.Namespace, common_dir: Path, session_id: str, claude:
             "gate_profile": args.profile,
             "written_at": record_io.utc_time(),
         }
-        repeated = {name: record[name] for name in _LAUNCH_FIELDS}
+        repeated = {name: record[name] for name in ucg_records.LAUNCH_FIELDS}
         digest = {pin_common.PIN_DIGEST_KEY: pin[pin_common.PIN_DIGEST_KEY]}
-        record_io.append(chain_file, {"schema": _CHAIN_SCHEMA, "entry": _LAUNCH_ENTRY, **repeated, **digest})
+        launch = {"entry": ucg_records.RUN_LAUNCH_ENTRY, **repeated, **digest}
+        record_io.append(chain_file, {"schema": _CHAIN_SCHEMA, **launch})
         ucg_records.write_run_record(common_dir, record)
     return {"run": record, "closed": closed}
 
