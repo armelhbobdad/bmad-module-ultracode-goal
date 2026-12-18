@@ -84,22 +84,12 @@ So the only way to gate story B behind story A is to **put A above B in `sprint-
 
 Two consequences:
 
-- **Verify a sequencing change by asking the driver, not by reading the file.** Reading `sprint-status.yaml` tells you what you wrote, not what the driver will pick. `--dry-run` ([introduced in getting started](./getting-started.md)) prints one line per story it would spawn, in the order it would take them, and starts nothing. Add `--limit 1` to print exactly the row that gets picked next. That makes it the cheap check to run after every edit to that file. For a stronger assertion, import the driver's own functions from the project root and read the index directly. These are `@internal` (see the stability policy) and can change without a deprecation note:
+- **Verify a sequencing change by asking the driver, not by reading the file.** Reading `sprint-status.yaml` tells you what you wrote, not what the driver will pick. `--dry-run` ([introduced in getting started](./getting-started.md)) prints one line per story it would spawn, in the order it would take them, and starts nothing. Add `--limit 1` to print exactly the row that gets picked next. That makes it the cheap check to run after every edit to that file. From the project root, with `<start path>` the start path preflight printed (on a repository no 9.0.0 launch has pinned yet, `uv run` in place of `<start path> -I -S -B`, the first-launch form), this prints the next three rows the driver would pick:
 
   ```bash
-  python3 - <<'PY'
-  import sys, pathlib
-  sys.path.insert(0, ".claude/skills/ultracode-goal/scripts")
-  import preflight_check, drive_epic
-  root = pathlib.Path(".")                                       # edit these two
-  arts = pathlib.Path("_bmad-output/implementation-artifacts")    # to match your project
-  st = drive_epic.epic_stories(
-      preflight_check.build_rollup(root, arts), drive_epic.normalise_epic("7")) or []
-  print(drive_epic.pending_ids(st)[:3])
-  PY
+  <start path> -I -S -B .claude/skills/ultracode-goal/scripts/drive_epic.py --epic 7 \
+    --impl-artifacts _bmad-output/implementation-artifacts --dry-run --limit 3
   ```
-
-  Keep the `or []`: it is what turns a mistyped epic id into an empty list instead of a traceback.
 
 - **Umbrella stories belong last.** A story that "ships nothing of its own" and only completes when its children do will otherwise be picked, burn a full spawn discovering it has no work, and stop with `no-progress`.
 
@@ -143,7 +133,7 @@ The gate is a real verdict and worth trusting. The prose around it is not eviden
 
 **Prefer executed mutation over a modeled mutant.** A hand-written mutant that differs from the real pre-fix code proves nothing about the real branch. Where a story claims a mutation-proof, re-run one yourself against the shipped code.
 
-**Use the shipped runner rather than hand-rolling the harness.** `uv run <skill-root>/scripts/mutate_check.py --table <rows.json>` builds the properties every hand-rolled harness eventually lost in as refusals: a green-baseline precheck, per-row anchor uniqueness (a missing anchor is reported as STALE, the formatter-reflow signature, never silently skipped), an attributable red, a byte-identical restore, and a generated `mutation-ledger-<story_id>.md` that leads with GREEN survivors. The two tips below are what the runner automates; they remain worth knowing for reading its output and for the rare harness it cannot drive.
+**Use the shipped runner rather than hand-rolling the harness.** `<start path> -I -S -B <skill-root>/scripts/mutate_check.py --table <rows.json>` builds the properties every hand-rolled harness eventually lost in as refusals: a green-baseline precheck, per-row anchor uniqueness (a missing anchor is reported as STALE, the formatter-reflow signature, never silently skipped), an attributable red, a byte-identical restore, and a generated `mutation-ledger-<story_id>.md` that leads with GREEN survivors. The two tips below are what the runner automates; they remain worth knowing for reading its output and for the rare harness it cannot drive.
 
 **Make any hand-rolled harness hard-error on a missing anchor.** Observed: a harness silently skipped its mutation twice when a refactor moved the anchor, and reported the suite's ordinary green as a passing twin.
 

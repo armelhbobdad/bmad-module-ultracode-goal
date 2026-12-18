@@ -32,18 +32,23 @@ dev checkout and an installed `_bmad/` tree.
 
 Subcommands:
   fingerprint --severity S --stage T
-              (--section-slug SLUG | --stdin) (--defect-key KEY | --stdin)
+              (--section-slug SLUG | --names-file PATH | --stdin)
+              (--defect-key KEY | --names-file PATH | --stdin)
       Validate S against the 3 severities and T against the 7 stages (the six
       run stages and `health-check`, the health check's own). The
       section comes from --section-slug or from `section_heading` in the JSON
-      object --stdin reads, never both; the defect from --defect-key or from
-      that object's `defect_name`, never both. Without --stdin both flags are
-      required (an argparse usage error, exit 2); with it, a pair given twice
-      or not at all, a key other than those two and `short_description`, or
-      a value that is not a non-empty string exits 1. The two flags stay for
-      tests and old calls: --section-slug skips the check that the heading is
-      one of the stage file's own, and without --stdin the flags print a null
-      title, regression_title and body_header.
+      object --names-file reads from the file PATH (or --stdin from stdin),
+      never both; the defect from --defect-key or from that object's
+      `defect_name`, never both. The stage text names a file: on
+      a repository a segment launch pinned, the guard refuses a kernel call
+      fed on stdin. Without --names-file or --stdin both flags are required
+      (an argparse usage error, exit 2); with one, a file it cannot read, a
+      pair given twice or not at all, a key other than those two and
+      `short_description`, or a value that is not a non-empty string exits 1.
+      The two flags stay for tests and old calls: --section-slug skips the
+      check that the heading is one of the stage file's own, and without
+      --names-file or --stdin the flags print a null title, regression_title
+      and body_header.
         section_heading: must equal, after its leading `#`s, the text of an
           ATX heading line of references/{T}.md beside this script (outside
           fenced code and the frontmatter). Its slug: drop the leading `#`s,
@@ -263,6 +268,13 @@ if sys.path[:1] != [__file__.rpartition("\\" if __file__.rfind("\\") > __file__.
 from lib import native_windows
 
 native_windows.refuse(1)
+
+# Then it refuses on a Python outside the tested range and, on a repository
+# a launch pinned, any start but the kernel start form (lib/start_check.py).
+from lib import start_check
+
+start_check.version(1, __file__)
+start_check.self_check(1, __file__)
 
 import argparse
 import errno
@@ -580,45 +592,55 @@ def _title_unsafe(text: str) -> bool:
     return any(ch in TITLE_UNSAFE or not ch.isprintable() for ch in text)
 
 
-def _read_stdin_names() -> tuple[dict | None, str | None]:
-    """The JSON object --stdin reads, or the rule it breaks.
+def _read_names(source: str, path: str | None = None) -> tuple[dict | None, str | None]:
+    """The JSON object `source` reads (`--names-file` from the file at `path`, `--stdin` from stdin), or the rule
+    it breaks.
 
     Read as UTF-8 bytes, so a heading's non-ASCII character survives whatever
     the locale is.
     """
-    raw = getattr(sys.stdin, "buffer", None)
+    if path is not None:
+        try:
+            raw_bytes = Path(path).read_bytes()
+        except OSError as exc:
+            return None, "%s could not read %s: %s" % (source, path, exc.strerror or exc)
     try:
-        text = raw.read().decode("utf-8-sig") if raw is not None else sys.stdin.read()
+        if path is not None:
+            text = raw_bytes.decode("utf-8-sig")
+        else:
+            raw = getattr(sys.stdin, "buffer", None)
+            text = raw.read().decode("utf-8-sig") if raw is not None else sys.stdin.read()
         data = json.loads(text)
     except (OSError, ValueError, RecursionError):  # UnicodeDecodeError is a ValueError
-        return None, "--stdin did not read a JSON object"
+        return None, "%s did not read a JSON object" % source
     if not isinstance(data, dict):
-        return None, "--stdin did not read a JSON object"
+        return None, "%s did not read a JSON object" % source
     unknown = sorted(set(data) - set(STDIN_KEYS))
     if unknown:
-        return None, "unknown --stdin key(s) %s; expected only %s and %s" % (
+        return None, "unknown %s key(s) %s; expected only %s and %s" % (
+            source,
             ", ".join(map(repr, unknown)),
             ", ".join(STDIN_KEYS[:-1]),
             STDIN_KEYS[-1],
         )
     for key, value in data.items():
         if not isinstance(value, str) or not value.strip():
-            return None, "--stdin %s must be a non-empty string" % key
+            return None, "%s %s must be a non-empty string" % (source, key)
     if _title_unsafe(data.get("short_description", "")):
         return None, (
-            "--stdin short_description %r holds a backtick, `$`, double quote, backslash, `!` or a character that is "
+            "%s short_description %r holds a backtick, `$`, double quote, backslash, `!` or a character that is "
             "not printable (a tab or a line break included); the title goes on a command line, so it may hold none"
-            % data["short_description"]
+            % (source, data["short_description"])
         )
     return data, None
 
 
-def _one_of(flag: str, flag_value: str | None, key: str, names: dict) -> str | None:
+def _one_of(flag: str, flag_value: str | None, key: str, names: dict, source: str) -> str | None:
     """The rule a section or defect pair breaks: given twice, or not at all."""
     if flag_value is not None and key in names:
-        return "give %s or a --stdin %s, not both" % (flag, key)
+        return "give %s or a %s %s, not both" % (flag, source, key)
     if flag_value is None and key not in names:
-        return "give %s or a --stdin %s" % (flag, key)
+        return "give %s or a %s %s" % (flag, source, key)
     return None
 
 
@@ -634,12 +656,13 @@ def cmd_fingerprint(args: argparse.Namespace) -> int:
         )
 
     names: dict = {}
-    if args.stdin:
-        names, problem = _read_stdin_names()
+    source = "--names-file" if args.names_file is not None else "--stdin" if args.stdin else None
+    if source is not None:
+        names, problem = _read_names(source, args.names_file)
         if problem:
             return _fail(problem)
-        problem = _one_of("--section-slug", args.section_slug, "section_heading", names) or _one_of(
-            "--defect-key", args.defect_key, "defect_name", names
+        problem = _one_of("--section-slug", args.section_slug, "section_heading", names, source) or _one_of(
+            "--defect-key", args.defect_key, "defect_name", names, source
         )
         if problem:
             return _fail(problem)
@@ -1444,22 +1467,30 @@ def main(argv: list[str] | None = None) -> int:
     fp_parser.add_argument(
         "--section-slug",
         dest="section_slug",
-        help="The section's kebab-case slug, in place of a --stdin section_heading: it skips the check that the "
-        "heading is one of the stage file's own. Without --stdin, title, regression_title and body_header print "
-        "null.",
+        help="The section's kebab-case slug, in place of a --names-file or --stdin section_heading: it skips the "
+        "check that the heading is one of the stage file's own. Without --names-file or --stdin, title, "
+        "regression_title and body_header print null.",
     )
     fp_parser.add_argument(
         "--defect-key",
         dest="defect_key",
-        help="One to four kebab-case words naming the thing the fix would change, in place of a --stdin "
-        "defect_name. Without --stdin, title, regression_title and body_header print null.",
+        help="One to four kebab-case words naming the thing the fix would change, in place of a --names-file or "
+        "--stdin defect_name. Without --names-file or --stdin, title, regression_title and body_header print null.",
     )
-    fp_parser.add_argument(
+    names_source = fp_parser.add_mutually_exclusive_group()
+    names_source.add_argument(
+        "--names-file",
+        dest="names_file",
+        metavar="PATH",
+        help='Read {"section_heading": ..., "defect_name": ..., "short_description": ...} from the file PATH: the '
+        "first two in place of --section-slug and --defect-key respectively, the optional third for the "
+        "issue title and body header. The form the stage text uses: on a repository a segment launch pinned, "
+        "a kernel call fed on stdin is refused.",
+    )
+    names_source.add_argument(
         "--stdin",
         action="store_true",
-        help='Read {"section_heading": ..., "defect_name": ..., "short_description": ...} from stdin: the '
-        "first two in place of --section-slug and --defect-key respectively, the optional third for the "
-        "issue title and body header.",
+        help="Read the same object from stdin, in place of --names-file.",
     )
     fp_parser.set_defaults(func=cmd_fingerprint)
 
@@ -1516,8 +1547,8 @@ def main(argv: list[str] | None = None) -> int:
     queue_parser.set_defaults(func=cmd_queue)
 
     args = parser.parse_args(argv)
-    if args.command == "fingerprint" and not args.stdin:
-        # Without --stdin both flags stay required, as before --stdin existed.
+    if args.command == "fingerprint" and not args.stdin and args.names_file is None:
+        # Without --names-file or --stdin both flags stay required, as before either existed.
         missing = [
             flag
             for flag, value in (("--section-slug", args.section_slug), ("--defect-key", args.defect_key))
@@ -1525,7 +1556,7 @@ def main(argv: list[str] | None = None) -> int:
         ]
         if missing:
             fp_parser.error(
-                "the following arguments are required without --stdin: %s" % ", ".join(missing)
+                "the following arguments are required without --names-file or --stdin: %s" % ", ".join(missing)
             )
     return args.func(args)
 

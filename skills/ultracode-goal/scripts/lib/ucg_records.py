@@ -36,14 +36,27 @@ the ``.git`` and what was found there, and the way out: run UCG from the
 repository's main checkout or one of its linked worktrees. A linked worktree
 whose ``commondir`` file was removed is refused so, as git refuses it.
 
-``<base>`` is ``ULTRACODE_STATE_ROOT`` while it is set, else ``.ultracode-goal``
-under the home folder of the OS account record, read from the account database
-and never from ``HOME``. Pin copy 1 is not read yet: no script writes it, so
-every repository is one with no pin copy 1 and gets that base. A base that
+A repository with no pin copy 1 gets ``<base>``: ``ULTRACODE_STATE_ROOT`` while
+it is set, else ``.ultracode-goal`` under the home folder of the OS account
+record, read from the account database and never from ``HOME``. A base that
 cannot be placed is refused with ``StateRootError``: an ``ULTRACODE_STATE_ROOT``
 that is not an absolute path (a relative one, or one starting with ``~``, would
 be read against each process's working folder), and a user id the account
 database holds no record for.
+
+Once the segment launch has written pin copy 1, which records the state-root
+path and the common dir it serves, the state root comes from it:
+
+- while it names the current common dir, the state root is the path it
+  records, whatever ``ULTRACODE_STATE_ROOT`` and the account home say;
+- while it names another common dir (a moved or a copied repository folder),
+  the state root is ``<base>/repos/<key>/`` for the current common dir,
+  ``<base>`` being the folder its state-root path lies under;
+- while it cannot be read (no JSON object, or no absolute state-root path or no
+  common dir in it), no base can come from it, and the state root is the one a
+  repository with no pin copy 1 gets.
+
+So a test whose first launch ran under a moved base keeps that base.
 
 The records kept as they were before the state root existed (the health-check
 seen cache, the split records beside the story files) are not served here.
@@ -54,6 +67,7 @@ Stdlib only; POSIX only (``pwd``).
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import pwd
 import re
@@ -234,9 +248,38 @@ def state_root_base() -> Path:
     return account_home() / _BASE_NAME
 
 
+def same_common_dir(first: str | os.PathLike, second: str | os.PathLike) -> bool:
+    """Whether two paths name one git common dir, read as the key reads them."""
+    return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
+
+
+def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
+    """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read."""
+    path = common_dir_home(common_dir) / RECORD_KINDS["pin-copy-1"][1]
+    try:
+        with open(path, "rb") as handle:
+            record = json.loads(handle.read())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict):
+        return None
+    root, served = record.get("state_root"), record.get("common_dir")
+    if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
+        return None
+    return Path(root), served
+
+
 def state_root(common_dir: str | os.PathLike) -> Path:
-    """`<base>/repos/<key>/` for the repository whose git common dir is `common_dir`."""
-    return state_root_base() / _REPOS / repo_key(common_dir)
+    """The state root of the repository whose git common dir is `common_dir`: the one pin copy 1 names
+    while it names that common dir, else `<base>/repos/<key>/`."""
+    pinned = _pinned_location(common_dir)
+    if pinned is None:
+        return state_root_base() / _REPOS / repo_key(common_dir)
+    root, served = pinned
+    if same_common_dir(served, common_dir):
+        return root
+    # A moved or a copied repository folder: the base pin copy 1's state-root path lies under.
+    return root.parent.parent / _REPOS / repo_key(common_dir)
 
 
 def common_dir_home(common_dir: str | os.PathLike) -> Path:

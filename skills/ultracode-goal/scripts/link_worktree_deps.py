@@ -10,8 +10,8 @@ absent there, and the gate (references/gate.md) links each one in from the
 main tree. A bare `ln -s` is not among the commands Claude Code's
 `acceptEdits` mode runs without asking (`mkdir`, `touch`, `rm`, `rmdir`, `mv`,
 `cp`, `sed`), nor on the run's allowlist, so an unattended gate under
-drive_epic's default mode would have it refused. This script runs under
-`uv run`, which the allowlist covers, and makes the links itself.
+drive_epic's default mode would have it refused. This script runs in the
+kernel start form, which the allowlist covers, and makes the links itself.
 
 Which folders. Every `node_modules` folder in the main tree, the root's and
 the nested ones (a workspace package's), but never one inside another
@@ -92,7 +92,7 @@ already holds (a link a resumed gate made, a folder the install made, or a
 tracked folder of that name).
 
 Usage:
-    uv run link_worktree_deps.py --project-root <main tree> --worktree <path>
+    <start path> -I -S -B <skill-root>/scripts/link_worktree_deps.py --project-root <main tree> --worktree <path>
         [--dir <relpath> ...] [--install --impl-artifacts <path> | --link-workspace]
 
 Output: JSON on stdout, `{"linked": [...], "skipped": [{"path", "reason"}],
@@ -131,6 +131,13 @@ if sys.path[:1] != [__file__.rpartition("\\" if __file__.rfind("\\") > __file__.
 from lib import native_windows
 
 native_windows.refuse(1)
+
+# Then it refuses on a Python outside the tested range and, on a repository
+# a launch pinned, any start but the kernel start form (lib/start_check.py).
+from lib import start_check
+
+start_check.version(1, __file__)
+start_check.self_check(1, __file__)
 
 import argparse
 import json

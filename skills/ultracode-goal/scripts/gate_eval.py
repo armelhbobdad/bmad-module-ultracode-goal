@@ -65,8 +65,9 @@ Artifact resolution:
     and then to the fail-closed rule above. Following one verbatim let a story
     advance on a neighbour's gate, and on files outside the directory entirely.
 
-    python3 gate_eval.py --trace-output DIR --profile production --story 61-6 \
-        --nfr DIR/nfr-assessment.md --test-review DIR/test-review.md
+    <start path> -I -S -B <skill-root>/scripts/gate_eval.py --trace-output DIR \
+        --profile production --story 61-6 --nfr DIR/nfr-assessment.md \
+        --test-review DIR/test-review.md
 """
 
 from __future__ import annotations
@@ -83,6 +84,13 @@ from lib import native_windows
 
 native_windows.refuse(1)
 
+# Then it refuses on a Python outside the tested range and, on a repository
+# a launch pinned, any start but the kernel start form (lib/start_check.py).
+from lib import start_check
+
+start_check.version(1, __file__)
+start_check.self_check(1, __file__)
+
 import argparse
 import json
 import re
@@ -95,6 +103,11 @@ GATE_VERDICT = {
     "FAIL": "reloop",
     "NOT_EVALUATED": "escalate",
 }
+
+# The placeholders of the call the roll-up prints to record a split: the parent's criterion ids, and the ids a child
+# row claims. The rows and the folder the record goes to are the roll-up's own, so the call writes them out.
+SPLIT_PARENT_IDS = "<parent criterion ids>"
+SPLIT_CHILD_IDS = "<criterion ids it claims>"
 
 # Frontmatter keys a trace report may use to point at its slim gate file.
 _FRONTMATTER_GATE_KEYS = ("gateDecisionFile", "gateDecisionPath", "gate_decision_path")
@@ -1355,11 +1368,15 @@ def rollup_gate(
             # resolve it, record or not.
             above = _rows_extending_above(stories, key)
             if above:
+                record = start_check.printed_command(__file__, "story_sizing.py")
+                children = " ".join(f"--child {start_check.quoted(row + '=' + SPLIT_CHILD_IDS)}" for row in above)
                 reasons.append(
                     f"story {key}: rows above it extend its id ({', '.join(above)}) "
                     "and no split record is beside sprint-status.yaml; if it was "
-                    "decomposed, record the split with story_sizing.py --parent "
-                    f"{key} --record and re-run the roll-up"
+                    f"decomposed, record the split with {record} --parent {start_check.quoted(key)} "
+                    f"--parent-acs {start_check.quoted(SPLIT_PARENT_IDS)} {children} "
+                    f"--record {start_check.quoted(str(sprint_status.parent))}, each `<...>` filled in "
+                    "and a --child left out for a row that is no child of it, and re-run the roll-up"
                 )
         if status not in _ROLLUP_SEVERITY:
             reasons.append(
@@ -1553,7 +1570,7 @@ def main(argv: list[str] | None = None) -> int:
         "--sprint-status. Fail-closed: any not-done story, and any done story "
         "with no resolvable gate artifact of its own, refuses to NOT_EVALUATED, "
         "except a decomposed parent whose split record (.split-<key>.json beside "
-        "--sprint-status, written by story_sizing.py --record) names children that "
+        "--sprint-status, which story_sizing.py writes) names children that "
         "are each another story row of the epic, with no chain of records back to "
         "it, and which has no trace report, gate decision or trace summary of its "
         "own: its children's gates stand in for it.",

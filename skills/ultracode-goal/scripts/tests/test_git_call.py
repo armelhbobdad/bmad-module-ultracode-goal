@@ -6,8 +6,12 @@
 """Tests for lib/git_call.py, the one entry point of every kernel git call, and
 for the guard's copy of it.
 
-`git_call(args, cwd, write)` starts git by an absolute path it resolves once per
-process among the absolute folders of PATH, never the current folder. It drops
+`git_call(args, cwd, write)` starts git by an absolute path. On a repository
+whose segment launch pinned it, the repository of the process's working
+folder, that is the `git` path the current segment's record holds in its
+latest entry that has one, whatever PATH holds first; elsewhere it is the path
+resolved once per process among the absolute folders of PATH, never the
+current folder. It drops
 every `GIT_*` variable it inherits and sets `GIT_TERMINAL_PROMPT=0`. A read also
 runs with no repository hook, no file-system monitor, no replace ref, no optional
 lock, no external diff, no textconv program and no signature check; a write
@@ -16,7 +20,10 @@ the module's code between two fence lines, and every kernel script, `lib/`
 module and hook reaches git through one of the two.
 
 The module, the resolver and the scripts are loaded inside each test's body,
-never at import time. The two source scans (no git subprocess outside the
+never at import time, the scripts folder first on `sys.path` for the `lib`
+package the module imports; each test runs in its own temporary folder, so no
+call made in the test process reads the records of the checkout the suite
+runs in. The two source scans (no git subprocess outside the
 entry point, every call site a read) and the parity check stand in this file.
 The first counts the entry point's own lookup, `git_path()`, as git, and both
 read a name a file imports under another name as the name it stands for;
@@ -88,7 +95,8 @@ _COUNTER = itertools.count()
 
 @pytest.fixture(autouse=True)
 def _isolated(monkeypatch, tmp_path):
-    """No inherited `GIT_*` variable, and a home holding no git configuration."""
+    """No inherited `GIT_*` variable, a home holding no git configuration, and the test's own folder as the
+    working folder."""
     for name in [name for name in os.environ if name.startswith("GIT_")]:
         monkeypatch.delenv(name)
     home = tmp_path / "home"
@@ -98,6 +106,7 @@ def _isolated(monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
     monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(tmp_path / "state-base"))
+    monkeypatch.chdir(tmp_path)
 
 
 def _load(path: Path, name: str):
@@ -108,7 +117,10 @@ def _load(path: Path, name: str):
 
 
 def _git_call():
-    """A fresh copy of the module, so it resolves git again in this test."""
+    """A fresh copy of the module, so it resolves git again in this test; the scripts folder goes first on
+    `sys.path`, for the `lib` package the module imports."""
+    if sys.path[:1] != [str(_SCRIPTS)]:
+        sys.path.insert(0, str(_SCRIPTS))
     return _load(_GIT_CALL_FILE, "git_call_under_test")
 
 
@@ -233,8 +245,9 @@ def test_strips_git_env(tmp_path, monkeypatch):
 
 
 _STDIN_DRIVER = """\
-import importlib.util, sys
+import importlib.util, os, sys
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[1]))))
 spec = importlib.util.spec_from_file_location("git_call_reading", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
@@ -283,6 +296,7 @@ def test_an_argv_not_led_by_git_is_refused(tmp_path, args):
 _RESOLVE_DRIVER = """\
 import importlib.util, json, os, sys
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[1]))))
 spec = importlib.util.spec_from_file_location("git_call_resolving", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)
@@ -1456,6 +1470,110 @@ def _resolve_with_a_pin(tmp_path: Path, work: Path) -> tuple[dict, Path, list[st
     )
     assert proc.returncode == 0, proc.stderr
     return json.loads(proc.stdout), canary, [os.path.realpath(pinned)], _ran(canary)
+
+
+# ---------------------------------------------------------------------------
+# The git a pinned repository's record holds
+# ---------------------------------------------------------------------------
+
+_RECORDED_CASES = [
+    "recorded-at-the-launch",
+    "later-entry-holding-another-git",
+    "later-entry-holding-no-git",
+    "recorded-git-removed-since",
+    "repository-with-no-pin-copy-1",
+    "working-folder-in-no-repository",
+    "repository-holding-only-pin-copy-1",
+    "pin-copy-1-unreadable-under-a-relative-state-root-base",
+    "launched-repository-with-pin-copy-1-gone",
+    "launched-repository-whose-segment-record-cannot-be-read",
+    "seeded-planted-git-started",
+]
+# The launched repositories where no record can be read, or the git it holds is gone, and a call starts PATH's first git.
+_UNREAD_RECORD = (
+    "launched-repository-with-pin-copy-1-gone",
+    "launched-repository-whose-segment-record-cannot-be-read",
+    "recorded-git-removed-since",
+)
+
+
+@pytest.mark.parametrize("case", _RECORDED_CASES)
+def test_uses_recorded_path(case, tmp_path, monkeypatch, request):
+    """On a repository the launch pinned, a call starts the `git` the current segment's record holds in its
+    latest entry that has one, a `git` planted first on PATH never; elsewhere, where that record cannot be read, and
+    where the git it holds is gone, it starts PATH's first."""
+    canary = tmp_path / "planted-ran"
+    planted = _plant(tmp_path / "planted-first", canary)
+    if case == "seeded-planted-git-started":
+        # The planted git, started: the check reports it.
+        subprocess.run([str(planted)], capture_output=True, check=True)
+        assert _ran(canary)
+        return
+    expected = str(planted)
+    if case == "repository-with-no-pin-copy-1":
+        monkeypatch.chdir(_repo(tmp_path / "plain-repository", "first commit"))
+    elif case == "working-folder-in-no-repository":
+        (tmp_path / "plain-folder").mkdir()
+        monkeypatch.chdir(tmp_path / "plain-folder")
+    elif case in ("repository-holding-only-pin-copy-1", "pin-copy-1-unreadable-under-a-relative-state-root-base"):
+        repo = _repo(tmp_path / "plain-repository", "first commit")
+        monkeypatch.syspath_prepend(str(_SCRIPTS))
+        from lib import ucg_records
+
+        pin = ucg_records.record_path("pin-copy-1", ucg_records.find_common_dir(repo))
+        pin.parent.mkdir(parents=True)
+        if case == "repository-holding-only-pin-copy-1":
+            # A pin copy and no segment under the state root.
+            pin.write_text('{"schema": 1}\n', encoding="utf-8")
+        else:
+            # No state root pin copy 1 names, and a base no state root can lie under.
+            pin.write_text("a damaged sample pin\n", encoding="utf-8")
+            monkeypatch.setenv("ULTRACODE_STATE_ROOT", "sample-relative-base")
+        monkeypatch.chdir(repo)
+    else:
+        fixture = request.getfixturevalue("launch_repository")
+        done = fixture.run()
+        assert done.returncode == 0, done.stderr
+        segment = json.loads(done.stdout)["launch"]["segment"]
+        monkeypatch.syspath_prepend(str(_SCRIPTS))
+        from lib import record_io, ucg_records
+
+        record = ucg_records.record_path("segment-record", ucg_records.find_common_dir(fixture.repo), segment_id=segment, name="segment")
+        tools = [entry for entry in record_io.read_lines(record, schema=1) if entry["entry"] == "tool-paths"]
+        assert tools and tools[-1]["git"] == str(fixture.bin / "git")
+        expected = tools[-1]["git"]
+        if case != "recorded-at-the-launch":
+            other = _program(tmp_path / "recorded-later", "git", tmp_path / "recorded-ran", f'exec {shlex.quote(_ucg_git().git_path())} "$@"\n')
+            record_io.append(record, {"schema": 1, "entry": "tool-paths", "segment": segment, "git": str(other)})
+            expected = str(other)
+        if case == "recorded-git-removed-since":
+            # The git the latest entry holds, removed after the launch recorded it.
+            other.unlink()
+        elif case == "later-entry-holding-no-git":
+            record_io.append(record, {"schema": 1, "entry": "tool-paths", "segment": segment, "git": None})
+            record_io.append(record, {"schema": 1, "entry": "verdict", "segment": segment, "story": "61-1-sample-story"})
+        elif case == "launched-repository-with-pin-copy-1-gone":
+            # The record still lies under the base this process reads: only pin copy 1 is gone.
+            monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(fixture.state_base))
+            ucg_records.record_path("pin-copy-1", ucg_records.find_common_dir(fixture.repo)).unlink()
+        elif case == "launched-repository-whose-segment-record-cannot-be-read":
+            # A damaged line before whole entries: the reader refuses the record.
+            record.write_bytes(b"{damaged\n" + record.read_bytes())
+        if case in _UNREAD_RECORD:
+            expected = str(planted)
+        monkeypatch.chdir(fixture.repo / ".claude")
+    monkeypatch.setenv("PATH", f"{planted.parent}{os.pathsep}{_real_git_folder()}")
+    gc = _git_call()
+
+    assert gc.git_path() == expected
+    done = gc.git_call(["git", "rev-parse", "--is-inside-work-tree"], cwd=os.getcwd(), write=False, text=True)
+    if expected == str(planted):
+        assert done.stdout.strip() == _MARKER and _ran(canary)
+        return
+    assert done.returncode == 0 and done.stdout.strip() == "true", done.stderr
+    assert not _ran(canary), "the git planted first on PATH ran"
+    if case != "recorded-at-the-launch":
+        assert _ran(tmp_path / "recorded-ran"), "the git the latest entry holds did not run"
 
 
 # ---------------------------------------------------------------------------

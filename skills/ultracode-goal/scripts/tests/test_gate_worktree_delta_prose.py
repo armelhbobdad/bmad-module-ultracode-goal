@@ -300,7 +300,7 @@ _REUSED_SAYS = (
     "Read each runner config the declared gate commands load, list each URL it may reuse (`http://localhost:<port>` "
     "for an entry that gives only a port)",
     "and check them before the first run in the worktree and again after the rebuild, with "
-    "`uv run {skill-root}/scripts/probe_servers.py --url <url>`",
+    "`<start path> -I -S -B {skill-root}/scripts/probe_servers.py --url <url>`",
     # None answering settles nothing: a server a launcher such as turbo starts outlives the run that started it.
     "When none answers, the runner starts its own server from the worktree, and that server can stay up:",
     "the runner stops only the process group its start command runs in, so a server that a launcher such as turbo "
@@ -2707,7 +2707,9 @@ _HOOK_REJECTION_SENTENCES = {
         ("Before the next story's step 0, or before Stage 6 on that route, remove ", "bec9b3e00208"),
         ("Check every `.evidence-owed-<story_id>` of this Epic's stories this way,", "ca850de04101"),
         ("Evaluate it only after the story's Stage-5 verdict has landed, and after", "502e14ca0ed3"),
-        ("Exit 0 asserts the branch, both hooks with the all-tools matcher and the", "78e63e004d78"),
+        # Reviewed again: it now names the kernel start form a launch armed
+        # beside 8.0.0's hook commands; nothing of the evidence commit's bound.
+        ("Exit 0 asserts the branch, both hooks with the all-tools matcher and the", "a052ba0c8789"),
         # Reviewed (#196): the story's evidence folder stays untracked on a
         # tracked artifact tree, so the evidence commit's list of paths is
         # unchanged; it answers no hook and widens nothing.
@@ -2734,7 +2736,11 @@ _HOOK_REJECTION_SENTENCES = {
         ("A story whose escalation is still open (`escalation-<story_id>.json` on ", "e3f7c53b9b93"),
         ("On a `blocked` run (a story escalated, so the Epic never advanced or the", "b59ae034f8db"),
         ("This hook fires **only on a `blocked` run** (a story escalated, so the E", "168e3ecabf77"),
-        ("`status` is `complete` when the Epic-level gate advanced and its evidenc", "db204ac9c025"),
+        # Reviewed: the sentence ends before the one that has the blocker list
+        # written to a file the blocked call names, so it no longer runs into
+        # the adapter's two command lines; the shape each status takes is
+        # unchanged, and it answers no hook and commits nothing.
+        ("`status` is `complete` when the Epic-level gate advanced and its evidenc", "db457b090bc0"),
     ),
     "gate.md": (
         ("**A red backfill sweep ends the cycle at a re-loop.** A red in step 2's ", "2413be2b7f02"),
@@ -2822,10 +2828,36 @@ _HOOK_REJECTION_SENTENCES = {
         # before uv starts: still what the check fails in a command as
         # written, and nothing of a hook's rejection or the evidence commit.
         ("`--assert-armed` reads each UCG hook command the way the shell splits it", "1aee77e4219b"),
+        # Reviewed: the un-skip proof now says where the guard takes TEA's
+        # test-artifacts root in each hook form; the staged `test.skip(` it
+        # denies is unchanged, and it says nothing of the evidence commit.
+        ("- **Un-skip proof (production only).** With TEA's test-artifacts root kn", "f4e67a76f572"),
+        # Reviewed: the way out of a guard that cannot start on a repository a
+        # launch pinned, `rearm.py` typed in a terminal; a hook that cannot
+        # start, and nothing of a hook's rejection of the evidence commit.
+        ("Where the guard hook command cannot start, refuses its own start or is n", "81df328433cd"),
+        # Reviewed: the recall latch's exemption, now naming the kernel start
+        # form beside `uv run` and python; nothing of the evidence commit.
+        ("While a latch is present, whatever its version or colour, it denies ever", "cb79a7656221"),
+        # Reviewed: the baseline check of a launch due on an unfinished
+        # segment, which reads the local settings file with UCG's own hook
+        # commands left out and refuses the launch where another pinned file
+        # changed; it refuses a launch, not a commit, and says nothing of the
+        # evidence commit or of a hook's rejection of one.
+        ("A launch due on a latest segment with no completed launch and no step-lo", "b4ec8815afc6"),
     ),
     "SKILL.md": (
         ("An Epic whose stories all read `done` while a story's `.evidence-owed-<s", "a5bb6b9a9f94"),
         ("The hook-enforced latch (`.mem-state.json`) fails closed while it is pre", "ed3ddc055043"),
+        # Reviewed: on native Windows, hook entries that cannot start refuse
+        # every call, and the way out is removing them by hand or installing
+        # Git for Windows; nothing of a hook's rejection of the evidence commit.
+        ("Where every tool call is refused, UCG's hook entries in the local settin", "edfe701bff11"),
+        # Reviewed: a kernel script that refuses the first-launch form on a
+        # pinned repository, its start path read from the command the refusal
+        # prints, and the hooks put back by rearm.py from outside the session;
+        # nothing of a hook's rejection of the evidence commit.
+        ("Where a script refuses the first-launch form because a launch pinned the", "8487d4bcc07f"),
     ),
     # Reviewed (#190): the symptom flowchart, which gained a node for a dev
     # server the gate stopped, and the last sentence of that new section, which
@@ -2866,6 +2898,10 @@ _HOOK_REJECTION_SENTENCES = {
         # stopping, and nothing of the evidence commit.
         ("`uv` exits 2 when it cannot find the script, which on a `Stop` hook Clau", "4341789b0ad0"),
         ("When that project fails to build, or its requirements cannot be satisfie", "ddb8784447bb"),
+        # Reviewed: under a locale whose codec cannot open the script's path, Python's own exit 2 refuses every
+        # call through the guard and sends each stop back through the Stop hook, up to Claude Code's cap; a hook
+        # that cannot start, cleared by the locale, and nothing of the evidence commit.
+        ("The guard's exit 2 still refuses every call, and the Stop hook's exit 2 ", "8e2ab5440932"),
         ("Most read like `PreToolUse:Bash hook error: [<command>]: failed; blockin", "03a6eaa3f853"),
         ("It names each primitive the version lacks. 2.1.295 is the floor, the rel", "d3fb84ee20ae"),
         # Reviewed (#186 review, 4.1.0, final pass): the resume after a Claude
@@ -2881,6 +2917,18 @@ _HOOK_REJECTION_SENTENCES = {
         # start, and nothing of a hook's rejection of the evidence commit.
         ("- **Native Windows without Git for Windows, or with a Git Bash that Clau", "1c8b0d9e6b74"),
         ("Claude Code's changelog lists this refusal under 2.1.299: before that ve", "377916b50bf3"),
+        # Reviewed: `rearm.py` typed in a terminal, the way out of a guard that
+        # cannot start on a repository a launch pinned; a hook that cannot
+        # start, and nothing of a hook's rejection of the evidence commit.
+        ("On a repository a 9.0.0 launch pinned, where the guard's command cannot ", "3d26dfae756b"),
+        # Reviewed: the kernel scripts refusing their start, the Stop hook its
+        # count, and the guard every call only where it cannot start itself again
+        # in UTF-8 mode, under a filesystem encoding that is not UTF-8 (the
+        # sentence before that section runs into its heading and symptom); a
+        # refusal cleared by a UTF-8 locale or a Python 3.15 start path, and
+        # nothing of a hook's rejection of the evidence commit.
+        ("On a repository a 9.0.0 launch pinned, nothing in the session puts it ba", "0cf5acba4c17"),
+        ("Rather than read them wrong, the kernel scripts and the Stop hook refuse", "4f7ba1e4a123"),
     ),
     # Reviewed (#211): Stage 2's arming, which now ends with the probe the
     # guard must refuse or preflight stops; a check before the launch, and
@@ -2896,6 +2944,15 @@ _HOOK_REJECTION_SENTENCES = {
         ("**Closing an `evidence-commit-rejected` escalation makes no commit.** Re", "c6b0813fb562"),
         ("Leave the staged evidence and `{workflow.implementation_artifacts}/.evid", "b44b7cb32271"),
         ("When every story advanced and a story's `.evidence-owed-<story_id>` is o", "04dd1f1b7b30"),
+        # Reviewed: the native Windows way out, as in SKILL.md; nothing of a
+        # hook's rejection of the evidence commit.
+        ("Where every tool call is refused, UCG's hook entries in the local settin", "edfe701bff11"),
+        # Reviewed: a kernel script's refusal on a pinned repository, as in
+        # SKILL.md, and the way back through the rearm.py of the skill copy
+        # rearm.py chooses (the one UCG's hook commands name, else the one the
+        # last arming recorded); nothing of a hook's rejection of the evidence
+        # commit.
+        ("Where a script refuses the first-launch form because a launch pinned the", "4d2749444680"),
     ),
     # Reviewed: the table's stories row runs into the sentence before the table,
     # and the hunk paragraph's evidence commit into the sentence before its
@@ -2906,6 +2963,15 @@ _HOOK_REJECTION_SENTENCES = {
         ("The one recency signal is the heartbeat's `Updated` row, and it belongs ", "f6d245c9b78e"),
         ("The render does not read `HEAD`, so it does not say which of the two hol", "8dc561829a92"),
         ("The story renders under stories as `gate evidence commit owed when its m", "8f107ecf7571"),
+        # Reviewed: the native Windows way out, as in SKILL.md; nothing of a
+        # hook's rejection of the evidence commit.
+        ("Where every tool call is refused, UCG's hook entries in the local settin", "edfe701bff11"),
+        # Reviewed: a kernel script's refusal on a pinned repository, as in
+        # SKILL.md, and the way back through the rearm.py of the skill copy
+        # rearm.py chooses (the one UCG's hook commands name, else the one the
+        # last arming recorded); nothing of a hook's rejection of the evidence
+        # commit.
+        ("Where a script refuses the first-launch form because a launch pinned the", "4d2749444680"),
     ),
     "backfill fragment": (
         ("A repo commit hook that rejects the advance route's evidence commit is a", "a26bde51243e"),

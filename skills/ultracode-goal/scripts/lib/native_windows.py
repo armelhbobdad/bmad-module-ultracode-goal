@@ -31,7 +31,9 @@ reads it from a flag, an environment variable or a file. A test seeds it in a
 process of its own, through a launcher that sets ``sys.platform`` before it
 runs a script.
 
-Imports only ``sys``, so it loads before anything a script imports.
+Imports only ``sys``, so it loads before anything a script imports, and
+holds no annotation, so a Python below the range that cannot evaluate one
+loads it too.
 """
 
 import sys
@@ -66,7 +68,7 @@ LAUNCH_SENTENCE = (
 )
 
 
-def refuse(status: int, *, launch: bool = False) -> None:
+def refuse(status, *, launch=False):
     """On native Windows, print the refusal on stderr and exit with ``status``,
     the calling script's lane; ``launch`` adds the launch's sentence. Anywhere
     else, return and change nothing."""

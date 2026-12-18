@@ -230,8 +230,9 @@ def test_a_commit_starts_no_background_maintenance(tmp_path, monkeypatch, live):
 
 
 _KERNEL_READ = r"""
-import importlib.util, sys
+import importlib.util, os, sys
 
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(sys.argv[1]))))
 spec = importlib.util.spec_from_file_location("git_call_under_test", sys.argv[1])
 module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(module)

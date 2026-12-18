@@ -17,7 +17,7 @@ _UCG_FORMALIZE_SKILL = _SKILL_ROOT.parent / "ucg-formalize" / "SKILL.md"
 _STEP1B_HEADING_RE = re.compile(r"^## 1b\..*$", re.MULTILINE)
 _STEP1_HEADING = "## 1. Run the mechanical check"
 _STEP2_HEADING = "## 2. Auto-remediation pass"
-_QUALIFIED_INVOCATION = "uv run {skill-root}/scripts/formalize_check.py"
+_QUALIFIED_INVOCATION = "<start path> -I -S -B {skill-root}/scripts/formalize_check.py"
 # The two entry points name the SAME kernel, each qualified so it resolves from
 # any cwd — but they no longer spell the root identically, and that is correct.
 # preflight.md lives inside the module, so its root is `{skill-root}`;
@@ -49,12 +49,12 @@ def _step1b_block(text: str) -> str:
 
 
 def _formalize_token(text: str) -> str:
-    """The '{skill-root}/scripts/<name>' token following 'uv run' on the formalize line."""
+    """The '{skill-root}/scripts/<name>' token following the kernel flags on the formalize line."""
     for line in text.splitlines():
-        if "uv run" in line and "formalize_check.py" in line:
-            after = line.split("uv run", 1)[1].strip()
+        if "<start path> -I -S -B" in line and "formalize_check.py" in line:
+            after = line.split("<start path> -I -S -B", 1)[1].strip()
             return after.split()[0]
-    raise AssertionError("no 'uv run … formalize_check.py' line found")
+    raise AssertionError("no '<start path> -I -S -B … formalize_check.py' line found")
 
 
 def test_step1b_heading_between_step1_and_step2():

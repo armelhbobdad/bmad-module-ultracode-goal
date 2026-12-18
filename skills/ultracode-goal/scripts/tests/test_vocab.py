@@ -387,9 +387,8 @@ _LAST_LISTED = '    "story_sizing.py",\n'
     ("tree", "edits", "expect"),
     [
         pytest.param(None, (), None, id="real-tree"),
-        pytest.param({"add": ("rearm.py",)}, ((_LAST_LISTED, _LAST_LISTED + '    "rearm.py",\n'),), None, id="rearm-listed-once-it-exists"),
         pytest.param({"add": ("extra_tool.py",)}, (), "extra_tool.py", id="seeded-script-not-listed"),
-        pytest.param({"add": ("rearm.py",)}, (), "rearm.py", id="seeded-rearm-not-listed"),
+        pytest.param(None, (('    "rearm.py",\n', ""),), "rearm.py", id="seeded-rearm-not-listed"),
         pytest.param({}, ((_LAST_LISTED, _LAST_LISTED + '    "merge_config.py",\n'),), "merge_config.py", id="seeded-install-time-script-listed"),
         pytest.param({"drop": ("gate_eval.py",)}, (), "gate_eval.py", id="seeded-listed-script-gone"),
     ],

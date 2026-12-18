@@ -1,0 +1,6 @@
+type: breaking
+scope: ultracode-goal
+summary: |
+  The `PreToolUse` guard now refuses hook input that is empty, blank or not JSON, in one line naming the cause, failing closed, as 8.1.3 refuses input that is not UTF-8 and a JSON value that is not an object: 8.1.3 read empty input and input that is not JSON as no event and let the call through unchecked. Claude Code always sends a hook one JSON object in UTF-8, so nothing a session does relies on that. The `Stop` budget hook still reads input that is not UTF-8, is not JSON or is not an object as no event and says so on stderr, counting the turn where the run injects `ULTRACODE_IMPL_ARTIFACTS`, as 8.0.0's hook form does; armed in the kernel start form, whose command injects nothing, it counts no turn for such input, since the event names no working folder to find the story in.
+migration: |
+  Nothing changes for a session. A script that starts the guard by hand must send it one JSON object: empty input is refused now, and `echo '{}' | <the guard's command>` still exits 0.

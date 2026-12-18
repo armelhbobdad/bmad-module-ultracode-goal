@@ -1,4 +1,12 @@
 {
   "description": "The growth of stage prose each pending change fragment allows, for the stage-prose budget: an entry names a phase of stage-prose-sets.json, the bytes of growth it allows that phase on top of the 10% every phase may grow, and the fragment under changes/ that states that growth in words with \"stage prose\". Read by tests only.",
-  "allowances": []
+  "allowances": [
+    { "phase": "builder", "bytes": 2391, "fragment": "stage-prose-kernel-form.yaml" },
+    { "phase": "builder", "bytes": 140, "fragment": "search-without-a-grep-tool.yaml" },
+    { "phase": "builder", "bytes": 390, "fragment": "claim-pass-edits-retested.yaml" },
+    { "phase": "gate", "bytes": 2138, "fragment": "stage-prose-kernel-form.yaml" },
+    { "phase": "gate", "bytes": 112, "fragment": "search-without-a-grep-tool.yaml" },
+    { "phase": "builder", "bytes": 525, "fragment": "stage-prose-kernel-form.yaml" },
+    { "phase": "gate", "bytes": 473, "fragment": "stage-prose-kernel-form.yaml" }
+  ]
 }

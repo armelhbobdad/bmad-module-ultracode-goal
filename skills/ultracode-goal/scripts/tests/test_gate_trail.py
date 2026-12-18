@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -2873,3 +2874,718 @@ def test_the_fragment_pin_reds_on_the_claim_it_replaced(name, claim, replaced):
     text = _release_notes(name)
     assert claim in text
     assert _fragment_failures(name, text.replace(claim, replaced))
+
+
+# The lock file invocations on one run folder take turns under. It stays behind, so a listing of the run folder
+# leaves it out, by this name alone: a lock under any other name shows up among the trails.
+_LOCK = ".gate-trail.md.lock"
+
+
+def _run_folder(run_dir: Path) -> dict[str, bytes]:
+    """Each file of the run folder, by name, with its bytes, the lock file left out."""
+    return {path.name: path.read_bytes() for path in run_dir.iterdir() if path.name != _LOCK}
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "a-second-invocation",
+        "a-third-invocation",
+        "a-folder-holding-the-first-and-the-third",
+        "an-invocation-that-fails",
+        "seeded-a-copy-that-writes-over-the-trail",
+        "seeded-a-copy-that-prints-the-moved-path-too",
+        "seeded-a-copy-that-moves-the-trail-before-it-fails",
+    ],
+)
+def test_a_second_invocation_keeps_the_first_trail(case, tmp_path):
+    """Once it has built the trail, and before it writes `gate-trail.md`, the
+    script moves a trail already there to `gate-trail-<n>.md` in the same
+    folder, `<n>` one past the highest number such a file there carries, from
+    1, and prints only the path it wrote: a second invocation leaves the first
+    trail in `gate-trail-1.md`, a third the second in `gate-trail-2.md`, and in
+    a folder holding `gate-trail-1.md` and `gate-trail-3.md` the trail moves to
+    `gate-trail-4.md`. An invocation that fails moves nothing and writes
+    nothing. Each seeded case runs a copy of the scripts whose `gate_trail.py`
+    writes over the trail, prints the moved trail's path too, or moves the
+    trail before it fails, and is reported."""
+    # Each seeded copy: the statement of gate_trail.py it changes, and what it becomes.
+    seeds = {
+        "seeded-a-copy-that-writes-over-the-trail": (
+            'if __name__ == "__main__":',
+            '_keep_earlier_trail = lambda out: None\n\n\nif __name__ == "__main__":',
+        ),
+        "seeded-a-copy-that-prints-the-moved-path-too": (
+            "    print(str(out))\n",
+            '    print(str(out))\n    print(str(out.with_name("gate-trail-1.md")))\n',
+        ),
+        "seeded-a-copy-that-moves-the-trail-before-it-fails": (
+            "    args = parser.parse_args(argv)\n",
+            "    args = parser.parse_args(argv)\n"
+            '    _trail = Path(args.run_dir) / "gate-trail.md"\n'
+            "    if _trail.exists():\n"
+            '        _trail.replace(_trail.with_name("gate-trail-1.md"))\n',
+        ),
+    }
+    script = SCRIPT
+    if case in seeds:
+        copy = tmp_path / "scripts"
+        shutil.copytree(SCRIPTS, copy, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+        script = copy / "gate_trail.py"
+        source = script.read_text(encoding="utf-8")
+        old, new = seeds[case]
+        assert source.count(old) == 1, old
+        script.write_text(source.replace(old, new), encoding="utf-8")
+    run_dir = tmp_path / "run"
+
+    def invoke(folder: Path, *stories: str) -> subprocess.CompletedProcess:
+        argv = [sys.executable, str(script), "--run-dir", str(folder), "--profile", "light", "--epic", "61"]
+        for story in stories:
+            argv += ["--story", story]
+        return subprocess.run([*argv, "--repo", str(tmp_path)], capture_output=True, text=True, cwd=tmp_path, check=False)
+
+    def trail(*stories: str) -> bytes:
+        """The trail an invocation with `stories` writes into an empty folder."""
+        folder = tmp_path / ("reference-" + "-".join(stories))
+        assert invoke(folder, *stories).returncode == 0
+        return (folder / "gate-trail.md").read_bytes()
+
+    def problems(done: subprocess.CompletedProcess, wrote: bool, expected: dict[str, bytes]) -> list[str]:
+        """What the invocation `done` and the run folder lack: the path written alone on stdout (nothing when it
+        wrote nothing), and each file of `expected` with its bytes, and no other file."""
+        found = _run_folder(run_dir)
+        out = []
+        if done.stdout != (f"{run_dir / 'gate-trail.md'}\n" if wrote else ""):
+            out.append(f"stdout {done.stdout!r}, stderr {done.stderr!r}")
+        if found != expected:
+            out.append(f"the run folder holds {sorted(found)}, with these bytes, not {sorted(expected)}")
+        return out
+
+    first, second, third = (f"61-{n}-sample-story" for n in (1, 2, 3))
+    if case == "a-third-invocation":
+        assert invoke(run_dir, first).returncode == 0
+        assert invoke(run_dir, second).returncode == 0
+        expected = {"gate-trail-1.md": trail(first), "gate-trail-2.md": trail(second), "gate-trail.md": trail(third)}
+        found = problems(invoke(run_dir, third), True, expected)
+    elif case == "a-folder-holding-the-first-and-the-third":
+        run_dir.mkdir()
+        earlier = {"gate-trail-1.md": b"# Gate trail: a first sample\n", "gate-trail-3.md": b"# Gate trail: a third sample\n"}
+        for name, text in earlier.items():
+            (run_dir / name).write_bytes(text)
+        assert invoke(run_dir, first).returncode == 0
+        expected = {**earlier, "gate-trail-4.md": trail(first), "gate-trail.md": trail(second)}
+        found = problems(invoke(run_dir, second), True, expected)
+    elif case in ("an-invocation-that-fails", "seeded-a-copy-that-moves-the-trail-before-it-fails"):
+        assert invoke(run_dir, first).returncode == 0
+        found = problems(invoke(run_dir, " "), False, {"gate-trail.md": trail(first)})
+    else:
+        assert invoke(run_dir, first).returncode == 0
+        found = problems(invoke(run_dir, second), True, {"gate-trail-1.md": trail(first), "gate-trail.md": trail(second)})
+    if case in seeds:
+        assert found, case
+    else:
+        assert found == []
+
+
+@pytest.mark.parametrize(
+    "fails",
+    [
+        "the-write-of-the-new-trail",
+        "the-rename-onto-the-trail",
+        "a-trail-text-utf-8-cannot-encode",
+        "seeded-a-write-after-the-earlier-trail-moved",
+        "seeded-a-copy-that-cleans-up-after-an-os-error-only",
+    ],
+)
+def test_a_write_that_fails_keeps_the_earlier_trail(fails, tmp_path, monkeypatch, capsys):
+    """Past argument checking and rendering, a write that fails leaves the
+    run folder as it was: the earlier `gate-trail.md` where it was, no
+    `gate-trail-1.md`, no temporary file; the script prints one line on stderr,
+    no traceback, nothing on stdout, and exits 1. The write fails as a full
+    disk fails it, every file opened for writing in the run folder refused, at
+    the move that puts the new trail in place, or on a trail text UTF-8
+    cannot encode (a value argv decoded from a byte that is no UTF-8). `main`
+    runs in this process, `render` answering a sample trail. Its seeded cases,
+    the earlier trail moved aside before the new one is written, as the script
+    once did, and a copy that removes its temporary file after an OSError
+    alone, are reported."""
+    import builtins
+    import errno
+    import io
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    earlier = b"# Gate trail: an earlier sample\n"
+    (run_dir / "gate-trail.md").write_bytes(earlier)
+    later = "# Gate trail: a later sample\n"
+    if fails in ("a-trail-text-utf-8-cannot-encode", "seeded-a-copy-that-cleans-up-after-an-os-error-only"):
+        later = "# Gate trail: 61-1-sample-\udcff\n"
+    monkeypatch.setattr(gate_trail, "render", lambda *args, **kwargs: later)
+    if fails == "seeded-a-copy-that-cleans-up-after-an-os-error-only":
+
+        def write_trail(out, text):
+            temporary = out.with_name(f".{out.name}.sample.tmp")
+            try:
+                with open(temporary, "x", encoding="utf-8") as handle:
+                    handle.write(text)
+                os.replace(temporary, out)
+            except OSError:
+                temporary.unlink()
+                raise
+
+        monkeypatch.setattr(gate_trail, "_write_trail", write_trail)
+    elif fails == "a-trail-text-utf-8-cannot-encode":
+        pass
+    elif fails == "the-rename-onto-the-trail":
+        real_rename = os.rename
+
+        def rename(source, target, *args, **kwargs):
+            # The rename that puts the temporary trail in place is refused; the one that keeps the earlier trail is not.
+            if Path(source).name.endswith(".tmp"):
+                raise OSError(errno.EXDEV, "the sample rename is refused")
+            return real_rename(source, target, *args, **kwargs)
+
+        monkeypatch.setattr(gate_trail.os, "rename", rename)
+    else:
+        real = io.open
+
+        def refusing(file, mode="r", *args, **kwargs):
+            # A path in the run folder, or a descriptor a temporary file was made under, opened for writing.
+            named = isinstance(file, (str, Path)) and Path(file).parent == run_dir
+            if (named or isinstance(file, int)) and any(flag in mode for flag in "wax+"):
+                raise OSError(errno.ENOSPC, "No space left on device (sample)")
+            return real(file, mode, *args, **kwargs)
+
+        monkeypatch.setattr(builtins, "open", refusing)
+        monkeypatch.setattr(io, "open", refusing)
+        if fails.startswith("seeded-"):
+            monkeypatch.setattr(
+                gate_trail,
+                "_write_trail",
+                lambda out, text: (gate_trail._keep_earlier_trail(out), out.write_text(text, encoding="utf-8")),
+            )
+
+    try:
+        code = gate_trail.main(
+            ["--run-dir", str(run_dir), "--profile", "light", "--epic", "61", "--story", "61-1-sample-story", "--repo", str(tmp_path)]
+        )
+    except UnicodeError as error:
+        code = f"raised {error!r}"
+    said = capsys.readouterr()
+    found = _run_folder(run_dir)
+    problems = []
+    if found != {"gate-trail.md": earlier}:
+        problems.append(f"the run folder holds {sorted(found)}, not the earlier trail alone")
+    if code != 1 or said.out or "Traceback" in said.err or len(said.err.strip().splitlines()) != 1:
+        problems.append(f"exit {code}, stdout {said.out!r}, stderr {said.err!r}")
+    elif "could not write the gate trail" not in said.err:
+        problems.append(f"stderr does not say the trail could not be written: {said.err!r}")
+    if fails.startswith("seeded-"):
+        assert problems, fails
+    else:
+        assert problems == []
+
+
+@pytest.mark.parametrize("stopped_by", ["an-interrupt", "an-error-of-another-kind"])
+def test_a_stopped_write_leaves_no_temporary_file(stopped_by, tmp_path, monkeypatch):
+    """An invocation stopped while it writes the new trail, by an interrupt or
+    by an error that is no OSError, raises it again with no temporary file
+    left in the run folder and the earlier trail where it was."""
+    import io
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    earlier = b"# Gate trail: an earlier sample\n"
+    (run_dir / "gate-trail.md").write_bytes(earlier)
+    monkeypatch.setattr(gate_trail, "render", lambda *args, **kwargs: "# Gate trail: a later sample\n")
+    stop = KeyboardInterrupt() if stopped_by == "an-interrupt" else RuntimeError("a sample stop")
+
+    class Stopping:
+        """The file the temporary trail is written to, stopped at its first write."""
+
+        def __init__(self, handle):
+            self.handle = handle
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *raised):
+            self.handle.close()
+            return False
+
+        def write(self, text):
+            raise stop
+
+    def stopping_open(file, mode="r", *args, **kwargs):
+        handle = io.open(file, mode, *args, **kwargs)
+        # A descriptor a temporary file was made under, or a path in the run folder, opened for writing.
+        named = isinstance(file, (str, Path)) and Path(file).parent == run_dir
+        return Stopping(handle) if (named or isinstance(file, int)) and any(flag in mode for flag in "wx") else handle
+
+    monkeypatch.setattr(gate_trail, "open", stopping_open, raising=False)
+
+    with pytest.raises(type(stop)):
+        gate_trail.main(
+            ["--run-dir", str(run_dir), "--profile", "light", "--epic", "61", "--story", "61-1-sample-story", "--repo", str(tmp_path)]
+        )
+
+    assert {path.name: path.read_bytes() for path in run_dir.iterdir()} == {"gate-trail.md": earlier}
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the mode bits a umask sets are POSIX ones")
+@pytest.mark.parametrize(("umask", "mode"), [pytest.param(0o022, 0o644, id="umask-022"), pytest.param(0o027, 0o640, id="umask-027")])
+def test_the_trail_takes_the_mode_the_umask_gives_a_new_file(umask, mode, tmp_path, monkeypatch, capsys):
+    """The trail an invocation writes over an earlier one takes the mode the
+    umask gives a file `open` creates, `0o666` less the umask, not the
+    owner-only mode of the temporary file it is first written to; the earlier
+    trail, kept beside it, keeps its own mode. `main` runs in this process,
+    `render` answering a sample trail."""
+    import stat
+
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    earlier = run_dir / "gate-trail.md"
+    earlier.write_bytes(b"# Gate trail: an earlier sample\n")
+    earlier.chmod(0o604)
+    monkeypatch.setattr(gate_trail, "render", lambda *args, **kwargs: "# Gate trail: a later sample\n")
+    previous = os.umask(umask)
+    try:
+        code = gate_trail.main(
+            ["--run-dir", str(run_dir), "--profile", "light", "--epic", "61", "--story", "61-1-sample-story", "--repo", str(tmp_path)]
+        )
+    finally:
+        os.umask(previous)
+    assert code == 0, capsys.readouterr().err
+    modes = {path.name: stat.S_IMODE(path.stat().st_mode) for path in run_dir.iterdir() if path.name != _LOCK}
+    assert modes == {"gate-trail.md": mode, "gate-trail-1.md": 0o604}, {name: oct(found) for name, found in modes.items()}
+
+
+@pytest.mark.parametrize("standing", ["a-folder", "a-link-to-no-file"])
+def test_something_that_is_no_trail_at_the_trail_name_ends_the_write_cleanly(standing, tmp_path, monkeypatch, capsys):
+    """Something that is no trail standing at `gate-trail.md`, a folder or a
+    link to no file, is neither kept aside nor written over: the script
+    prints one line on stderr, nothing on stdout, exits 1, and leaves it as
+    it was and no temporary file. `main` runs in this process, `render`
+    answering a sample trail."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    there = run_dir / "gate-trail.md"
+    nowhere = run_dir / "no-such-sample.md"
+    if standing == "a-folder":
+        there.mkdir()
+    else:
+        there.symlink_to(nowhere)
+    monkeypatch.setattr(gate_trail, "render", lambda *args, **kwargs: "# Gate trail: a later sample\n")
+
+    code = gate_trail.main(
+        ["--run-dir", str(run_dir), "--profile", "light", "--epic", "61", "--story", "61-1-sample-story", "--repo", str(tmp_path)]
+    )
+
+    said = capsys.readouterr()
+    assert code == 1 and said.out == "" and len(said.err.strip().splitlines()) == 1, (code, said.out, said.err)
+    assert [path.name for path in run_dir.iterdir() if path.name != _LOCK] == ["gate-trail.md"]
+    if standing == "a-folder":
+        assert there.is_dir() and not there.is_symlink()
+    else:
+        assert there.is_symlink() and os.readlink(there) == str(nowhere)
+
+
+# ---------------------------------------------------------------------------
+# Invocations in processes of their own, one paused at a step of its write
+# ---------------------------------------------------------------------------
+
+# A process that runs, once, the `_write_trail` of the gate_trail.py in the scripts folder it is given, writing the
+# trail text it is given into the run folder. Each call that gives a file a name or takes one away (a rename, a
+# replace, a link, an unlink) is a move. With a step from 0 the process pauses before its first move (step 0) or
+# right after the move of that number, marks that in its marks folder and reads one byte from stdin: the test then
+# lets it go on, or kills it. Where it finds the run folder's lock held, it marks that before it waits for the lock.
+_PAUSING_WRITE = r'''
+import fcntl
+import importlib.util
+import os
+import sys
+from pathlib import Path
+
+scripts, run_dir, text, step, marks = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3], int(sys.argv[4]), Path(sys.argv[5])
+sys.path.insert(0, str(scripts))
+spec = importlib.util.spec_from_file_location("gate_trail", scripts / "gate_trail.py")
+gate_trail = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(gate_trail)
+moves = 0
+
+
+def pause():
+    (marks / "paused").touch()
+    sys.stdin.buffer.read(1)
+
+
+def counted(real):
+    def move(*args, **kwargs):
+        global moves
+        if step == 0 and moves == 0:
+            pause()
+        done = real(*args, **kwargs)
+        moves += 1
+        if moves == step:
+            pause()
+        return done
+
+    return move
+
+
+for name in ("rename", "replace", "link", "unlink"):
+    setattr(os, name, counted(getattr(os, name)))
+real_flock = fcntl.flock
+
+
+def flock(handle, operation):
+    try:
+        real_flock(handle, operation | fcntl.LOCK_NB)
+    except BlockingIOError:
+        (marks / "waiting").touch()
+        real_flock(handle, operation)
+
+
+fcntl.flock = flock
+gate_trail._write_trail(run_dir / "gate-trail.md", text)
+'''
+# The step of a process that never pauses.
+_NO_PAUSE = -1
+
+# Each seeded copy of gate_trail.py the process tests run: the statements it changes, and what each becomes.
+_MOVE_SEEDS = {
+    # The lock taken out: invocations at once no longer take turns.
+    "seeded-a-copy-with-the-lock-taken-out": (
+        ("record_io.held_lock(out.with_name(_LOCK_NAME))", '__import__("contextlib").nullcontext()'),
+    ),
+    # Each move a hard link and then the old name removed: a kill between the two leaves one trail under two names.
+    "seeded-a-copy-whose-moves-link-then-unlink": (
+        ("    os.rename(out, target)\n", "    os.link(out, target)\n    os.unlink(out)\n"),
+        (
+            "                os.rename(temporary, out)\n",
+            "                os.link(temporary, out)\n                os.unlink(temporary)\n",
+        ),
+    ),
+}
+
+
+def _scripts_for(case: str, tmp_path: Path) -> Path:
+    """The scripts folder a case runs: the real one, or for a seeded case a copy whose gate_trail.py its seed changes."""
+    seed = next((changes for name, changes in _MOVE_SEEDS.items() if case.startswith(name)), None)
+    if seed is None:
+        return SCRIPTS
+    copy = tmp_path / "scripts"
+    shutil.copytree(SCRIPTS, copy, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    script = copy / "gate_trail.py"
+    source = script.read_text(encoding="utf-8")
+    for old, new in seed:
+        assert source.count(old) == 1, old
+        source = source.replace(old, new)
+    script.write_text(source, encoding="utf-8")
+    return copy
+
+
+def _start_write(tmp_path: Path, scripts: Path, run_dir: Path, text: bytes, step: int, name: str):
+    """Start the pausing write of `text` in a process of its own, from the wrapper in `tmp_path`; return the process
+    and its marks folder."""
+    wrapper = tmp_path / "pausing_write.py"
+    if not wrapper.exists():
+        wrapper.write_text(_PAUSING_WRITE, encoding="utf-8")
+    marks = tmp_path / f"marks-{name}"
+    marks.mkdir()
+    process = subprocess.Popen(
+        [sys.executable, "-I", str(wrapper), str(scripts), str(run_dir), text.decode("utf-8"), str(step), str(marks)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=tmp_path,
+    )
+    return process, marks
+
+
+def _until(mark: Path, process: subprocess.Popen) -> bool:
+    """Wait until `mark` exists, True, or until `process` has ended without it, False."""
+    for _ in range(120_000):
+        if mark.exists():
+            return True
+        if process.poll() is not None:
+            return mark.exists()
+        time.sleep(0.001)
+    return mark.exists()
+
+
+def _layout(run_dir: Path, texts: dict[str, bytes]) -> tuple[list[tuple[str, str]], list[list[str]]]:
+    """The run folder, the lock file left out: each file's name (`<temporary>` for a temporary trail's) beside the
+    key in `texts` of the trail it holds (`<other>` for none), and each group of names that hold one file."""
+    layout, names_of = [], {}
+    for path in run_dir.iterdir():
+        if path.name == _LOCK:
+            continue
+        data = path.read_bytes()
+        held = next((key for key, text in texts.items() if text == data), "<other>")
+        temporary = path.name.startswith(".gate-trail.md.") and path.name.endswith(".tmp")
+        layout.append(("<temporary>" if temporary else path.name, held))
+        names_of.setdefault(path.stat().st_ino, []).append(path.name)
+    return sorted(layout), sorted(sorted(names) for names in names_of.values() if len(names) > 1)
+
+
+def _ended(process: subprocess.Popen | None) -> None:
+    """Kill `process` where it still runs."""
+    if process is not None and process.poll() is None:
+        process.kill()
+        process.communicate()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="the lock is a POSIX flock")
+@pytest.mark.parametrize(
+    ("case", "step"),
+    [
+        pytest.param("paused-before-anything-moved", 0, id="paused-before-anything-moved"),
+        pytest.param("paused-between-the-two-moves", 1, id="paused-between-the-two-moves"),
+        pytest.param("paused-after-its-trail-is-in-place", 2, id="paused-after-its-trail-is-in-place"),
+        pytest.param("seeded-a-copy-with-the-lock-taken-out", 0, id="seeded-a-copy-with-the-lock-taken-out"),
+    ],
+)
+def test_an_invocation_started_inside_anothers_lock_waits_its_turn(case, step, tmp_path):
+    """A second invocation started while a first one holds the run folder's
+    lock, paused before anything moved, between its two moves or after its
+    trail is in place, waits for that lock, and once the first one ends keeps
+    the first one's trail aside: the earlier trail, the first one's and the
+    second one's are each kept once, under names of their own, the second
+    one's at `gate-trail.md`, and the lock file stays behind. Each invocation
+    runs the script's own `_write_trail` in a process of its own. Its seeded
+    case, a copy with the lock taken out, whose second invocation goes ahead
+    and whose first one then moves the second one's trail over the earlier
+    one, is reported."""
+    scripts = _scripts_for(case, tmp_path)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    texts = {
+        "earlier": b"# Gate trail: an earlier sample\n",
+        "first": b"# Gate trail: a first invocation's sample\n",
+        "second": b"# Gate trail: a second invocation's sample\n",
+    }
+    (run_dir / "gate-trail.md").write_bytes(texts["earlier"])
+    problems = []
+    first, first_marks = _start_write(tmp_path, scripts, run_dir, texts["first"], step, "first")
+    second = None
+    try:
+        assert _until(first_marks / "paused", first), first.communicate(timeout=60)
+        second, second_marks = _start_write(tmp_path, scripts, run_dir, texts["second"], _NO_PAUSE, "second")
+        if not _until(second_marks / "waiting", second) or second.poll() is not None:
+            problems.append("the second invocation went ahead while the first one held the lock")
+        _, first_err = first.communicate(b"g", timeout=60)
+        _, second_err = second.communicate(timeout=60)
+    finally:
+        _ended(first)
+        _ended(second)
+    for name, process, err in (("first", first, first_err), ("second", second, second_err)):
+        if process.returncode != 0:
+            problems.append(f"the {name} invocation exited {process.returncode}: {err.decode('utf-8', 'replace')}")
+    layout, shared = _layout(run_dir, texts)
+    expected = [("gate-trail-1.md", "earlier"), ("gate-trail-2.md", "first"), ("gate-trail.md", "second")]
+    if layout != expected or shared:
+        problems.append(f"the run folder holds {layout}, names sharing one file {shared}, not {expected}")
+    if case.startswith("seeded-"):
+        assert problems, case
+    else:
+        assert problems == [], problems
+        assert (run_dir / _LOCK).is_file()
+
+
+# What a kill at each step leaves in the run folder, and what the next invocation then leaves there: each file's
+# name (`<temporary>` for a temporary trail's) beside the trail it holds. The step is the one the killed process
+# pauses at.
+_KILLS = {
+    "killed-before-anything-moved": (
+        0,
+        [("<temporary>", "killed"), ("gate-trail.md", "earlier")],
+        [("<temporary>", "killed"), ("gate-trail-1.md", "earlier"), ("gate-trail.md", "next")],
+    ),
+    "killed-after-the-earlier-trail-moved-aside": (
+        1,
+        [("<temporary>", "killed"), ("gate-trail-1.md", "earlier")],
+        [("<temporary>", "killed"), ("gate-trail-1.md", "earlier"), ("gate-trail.md", "next")],
+    ),
+    "killed-after-its-trail-is-in-place": (
+        2,
+        [("gate-trail-1.md", "earlier"), ("gate-trail.md", "killed")],
+        [("gate-trail-1.md", "earlier"), ("gate-trail-2.md", "killed"), ("gate-trail.md", "next")],
+    ),
+}
+_KILLS["seeded-a-copy-whose-moves-link-then-unlink-killed-between-the-two"] = _KILLS[
+    "killed-after-the-earlier-trail-moved-aside"
+]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="SIGKILL and the lock are POSIX ones")
+@pytest.mark.parametrize("case", list(_KILLS))
+def test_a_killed_invocation_leaves_every_trail_under_one_name(case, tmp_path):
+    """An invocation killed with SIGKILL at any step of its write, before
+    anything moved, after the earlier trail moved aside or after its own
+    trail is in place, leaves every trail under one name: no two names hold
+    one file, the earlier trail is kept once, and its own trail once, in
+    place or in its temporary file. Its lock goes with its process, so the
+    next invocation then runs to its end and keeps each trail once. The
+    killed invocation runs the script's own `_write_trail` in a process of
+    its own, paused at that step. Its seeded case, a copy whose moves are a
+    hard link and then the old name removed, killed between the two, is
+    reported."""
+    step, after_kill, after_next = _KILLS[case]
+    scripts = _scripts_for(case, tmp_path)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    texts = {
+        "earlier": b"# Gate trail: an earlier sample\n",
+        "killed": b"# Gate trail: a killed invocation's sample\n",
+        "next": b"# Gate trail: the next invocation's sample\n",
+    }
+    (run_dir / "gate-trail.md").write_bytes(texts["earlier"])
+    killed, marks = _start_write(tmp_path, scripts, run_dir, texts["killed"], step, "killed")
+    try:
+        paused = _until(marks / "paused", killed)
+    finally:
+        _ended(killed)
+    assert paused, "the invocation ended before it reached the step"
+    problems = []
+    layout, shared = _layout(run_dir, texts)
+    if layout != after_kill or shared:
+        problems.append(f"after the kill the run folder holds {layout}, names sharing one file {shared}, not {after_kill}")
+    following, _ = _start_write(tmp_path, scripts, run_dir, texts["next"], _NO_PAUSE, "next")
+    try:
+        _, err = following.communicate(timeout=60)
+    except subprocess.TimeoutExpired:
+        problems.append("the next invocation never ended: the killed invocation's lock outlived its process")
+        err = b""
+    finally:
+        _ended(following)
+    if following.returncode != 0:
+        problems.append(f"the next invocation exited {following.returncode}: {err.decode('utf-8', 'replace')}")
+    layout, shared = _layout(run_dir, texts)
+    if layout != after_next or shared:
+        problems.append(f"after the next invocation the run folder holds {layout}, names sharing one file {shared}")
+    if case.startswith("seeded-"):
+        assert problems, case
+    else:
+        assert problems == [], problems
+
+
+# Each leftover temporary trail an invocation killed before its clean-up could leave: its name, beside the trail.
+_LEFTOVERS = {
+    "one-named-by-this-process-id": lambda: f".gate-trail.md.{os.getpid()}.tmp",
+    "one-named-as-a-temporary-file-is-now": lambda: ".gate-trail.md.sampleab.tmp",
+}
+
+
+@pytest.mark.parametrize("leftover", list(_LEFTOVERS))
+def test_a_leftover_temporary_trail_neither_blocks_nor_is_read(leftover, tmp_path, monkeypatch, capsys):
+    """A temporary trail an earlier invocation left behind when it was killed
+    stays as it was: the next invocation writes its own trail, under a name of
+    its own, moves the earlier trail aside and exits 0, and the trail it writes
+    holds nothing of the leftover."""
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    earlier = b"# Gate trail: an earlier sample\n"
+    (run_dir / "gate-trail.md").write_bytes(earlier)
+    stale = b"# Gate trail: a sample left half-written"
+    (run_dir / _LEFTOVERS[leftover]()).write_bytes(stale)
+    later = "# Gate trail: a later sample\n"
+    monkeypatch.setattr(gate_trail, "render", lambda *args, **kwargs: later)
+
+    code = gate_trail.main(
+        ["--run-dir", str(run_dir), "--profile", "light", "--epic", "61", "--story", "61-1-sample-story", "--repo", str(tmp_path)]
+    )
+
+    said = capsys.readouterr()
+    assert code == 0 and said.err == "", (code, said.err)
+    found = _run_folder(run_dir)
+    assert found == {
+        "gate-trail.md": later.encode("utf-8"),
+        "gate-trail-1.md": earlier,
+        _LEFTOVERS[leftover](): stale,
+    }, sorted(found)
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "a-header-with-a-suffix",
+        "a-header-it-reads-with-no-suffix",
+        "a-header-it-does-not-read-with-a-suffix",
+        "a-bold-header-with-a-suffix",
+        "a-node-header-beside-a-tests-header",
+        "seeded-a-copy-that-matches-whole-headers-only",
+        "seeded-a-copy-that-reads-no-tests-header",
+        "seeded-a-copy-that-reads-every-suffixed-header-as-tests",
+        "seeded-a-copy-that-reads-the-node-header-as-test",
+    ],
+)
+def test_a_test_header_with_a_suffix_is_read(case, tmp_path):
+    """A matrix's test column is read under a header whose name before a
+    parenthesized suffix is one the trail reads: ``Tests (`path:line`)``
+    gives the trail its planned tests, and so does ``**Tests** (`path:line`)``;
+    `Tests`, with no suffix, still does (a control); ``Notes (`path:line`)``,
+    whose name is none the trail reads, gives no test column, every
+    planned-test cell `n/a`, as before (a control); and a header the trail
+    reads whole keeps its own place in the preference, so `Test (node)` beside
+    `Tests` leaves `Tests` the test column, as before (a control). Each seeded
+    case renders with a copy of the script, one that matches whole headers
+    only, one that reads no `tests` header, one that reads every suffixed
+    header as `tests` and one that reads `Test (node)` as `test`, and is
+    reported."""
+    # Each case: the headers between the criterion and the result, the one the trail reads as the test column
+    # (None for none), and the copy's change, if any.
+    cases = {
+        "a-header-with-a-suffix": (("Tests (`path:line`)",), 0, None),
+        "a-header-it-reads-with-no-suffix": (("Tests",), 0, None),
+        "a-header-it-does-not-read-with-a-suffix": (("Notes (`path:line`)",), None, None),
+        "a-bold-header-with-a-suffix": (("**Tests** (`path:line`)",), 0, None),
+        "a-node-header-beside-a-tests-header": (("Test (node)", "Tests"), 1, None),
+        "seeded-a-copy-that-matches-whole-headers-only": (
+            ("Tests (`path:line`)",),
+            0,
+            "_header_name = lambda header: header",
+        ),
+        "seeded-a-copy-that-reads-no-tests-header": (
+            ("Tests",),
+            0,
+            '_TEST_HEADER_PREFERENCE = tuple(name for name in _TEST_HEADER_PREFERENCE if name != "tests")',
+        ),
+        "seeded-a-copy-that-reads-every-suffixed-header-as-tests": (
+            ("Notes (`path:line`)",),
+            None,
+            '_normalize_header = lambda cell, _read=_normalize_header: "tests" if "(" in cell else _read(cell)',
+        ),
+        "seeded-a-copy-that-reads-the-node-header-as-test": (
+            ("Test (node)", "Tests"),
+            1,
+            '_normalize_header = lambda cell, _read=_normalize_header: "test" if _read(cell) == "test (node)" else _read(cell)',
+        ),
+    }
+    headers, read, change = cases[case]
+    module = gate_trail
+    if change is not None:
+        module = _mutant('if __name__ == "__main__":', change + '\n\n\nif __name__ == "__main__":')
+    story = "61-1-sample-story"
+    trace = tmp_path / "test-artifacts" / "traceability"
+    trace.mkdir(parents=True)
+    columns = [[f"`tests/test_sample.py:{n}{at}`" for n in (1, 2)] for at in range(len(headers))]
+    body = "".join(f"| AC-{n} | " + " | ".join(column[n - 1] for column in columns) + " | PASS |\n" for n in (1, 2))
+    (trace / f"trace-{story}.md").write_text(
+        "---\nworkflowType: 'testarch-trace'\n---\n\n"
+        f"| AC | {' | '.join(headers)} | Result |\n|{' -- |' * (len(headers) + 2)}\n{body}",
+        encoding="utf-8",
+    )
+    text = module.render(
+        [story],
+        epic="61",
+        profile="light",
+        impl_artifacts=tmp_path / "impl-artifacts",
+        test_artifacts=trace.parent,
+        trace_output=trace,
+        decision_log=None,
+        repo=tmp_path,
+    )
+    planned = [row[1] for row in rows(section(text, story))]
+    reported = planned != (columns[read] if read is not None else ["n/a", "n/a"])
+    assert reported == case.startswith("seeded"), (case, planned)

@@ -79,6 +79,13 @@ them or keys its table only by a bare `ID`, `Criterion` or `Criteria` with no
 test column (a table `criterion_rows` skips), leaves them to the trace report,
 so it adds none either.
 
+A table's test column is found by its header's name, never by its position,
+the most preferred of the names `_TEST_HEADER_PREFERENCE` holds. A header that
+is not itself one of them reads as its name before a parenthesized suffix set
+apart from it by a blank, so ``Tests (`path:line`)`` reads as `tests`; one
+whose name before the suffix is none of them gives no test column, and a
+parenthesis that ends a word (`planned test(s)`) is part of the name.
+
 A decomposed child's section keeps only the rows of the criteria it claims, as
 the split record `.split-<parent key>.json` beside sprint-status.yaml gives
 them (`story_sizing.py --record` writes it, the machine record of the row
@@ -107,11 +114,38 @@ are refused up front - exit 2, nothing written - which is the invocation-error
 lane `--run-dir` and `--profile` already occupy, and costs a re-issued command
 rather than a run.
 
+A run folder can already hold the trail an earlier invocation wrote. Once the
+new trail is built and written to a temporary file in the run folder, the
+script takes an exclusive lock on `.gate-trail.md.lock` in that folder
+(`record_io.held_lock`, a `fcntl.flock` it holds until the new trail is in
+place, or until its process dies), moves the trail there to `gate-trail-<n>.md`
+in the same folder, `<n>` one past the highest number such a file there
+carries, from 1, and then renames the temporary file to `gate-trail.md`; it
+prints only the path it wrote. Two invocations at once on one run folder take
+turns under the lock, and each move is one rename to a name no file holds, so
+no trail is lost, kept twice or written over, and an invocation killed at any
+step leaves every trail under one name: its lock goes with its process, and
+only its temporary file may stay. Where something that is no trail stands at
+`gate-trail.md` (a folder, a dangling link), the write fails. The lock file's
+name starts with a dot, so no reader takes it for a trail, and it stays
+behind. The new trail takes the mode the umask gives a new file (`0o666` less
+the umask), not the owner-only mode of the temporary file. An invocation
+refused before that moves nothing and writes nothing. One that cannot write
+the new trail, take the lock, move the earlier one or put the new one in
+place, a trail text UTF-8 cannot encode among them, leaves the earlier trail
+where it was, removes its temporary file, prints one line on stderr and exits
+1; an invocation stopped by any other error or an interrupt removes its
+temporary file too. The temporary file takes a name no other invocation holds
+(`tempfile.mkstemp` in the run folder), so a leftover one, from an invocation
+killed before it could remove it, neither blocks a later invocation nor is
+read by it.
+
 Gate-artifact resolution is imported from `gate_eval.py` rather than
 re-implemented, so the trail always describes the same file that decided.
 
-    python3 gate_trail.py --run-dir DIR --impl-artifacts DIR --trace-output DIR \
-        --profile light --story 4-1 --story 4-2
+    <start path> -I -S -B <skill-root>/scripts/gate_trail.py --run-dir DIR \
+        --impl-artifacts DIR --trace-output DIR --profile light \
+        --story 61-1 --story 61-2
 """
 
 from __future__ import annotations
@@ -128,18 +162,33 @@ from lib import native_windows
 
 native_windows.refuse(1)
 
+# Then it refuses on a Python outside the tested range and, on a repository
+# a launch pinned, any start but the kernel start form (lib/start_check.py).
+from lib import start_check
+
+start_check.version(1, __file__)
+start_check.self_check(1, __file__)
+
 import argparse
 import json
+import os
 import re
 import subprocess
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gate_eval  # noqa: E402  (sibling script, path set above)
+from lib import record_io  # noqa: E402  (the scripts folder, set above)
 from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
 
 OUTPUT_NAME = "gate-trail.md"
+# The lock two invocations on one run folder take turns under, beside the trail. Its name starts with a dot, so no
+# reader takes it for a trail, and it stays behind.
+_LOCK_NAME = f".{OUTPUT_NAME}.lock"
+# The name an earlier invocation's trail is moved to, beside the new one: `gate-trail-<n>.md`.
+_KEPT_TRAIL = re.compile(r"gate-trail-(\d+)\.md")
 
 # The five columns this trail exists to trace. Every rendered row carries all
 # five: drop one and the trail stops being an audit trail.
@@ -350,6 +399,25 @@ def _column(headers: list[str], preference: tuple[str, ...]) -> int | None:
     return None
 
 
+# A header's name and a parenthesized suffix set apart from it by a blank: ``tests (`path:line`)``. A
+# parenthesis that ends a word (`planned test(s)`) is part of the name.
+_HEADER_SUFFIX = re.compile(r"(?P<name>.*?\S)\s+\([^()]*\)")
+
+
+def _header_name(header: str) -> str:
+    """The name a normalized header reads as for the test column: itself when `_TEST_HEADER_PREFERENCE` names it,
+    else its name before a parenthesized suffix, else itself."""
+    if header in _TEST_HEADER_PREFERENCE:
+        return header
+    suffixed = _HEADER_SUFFIX.fullmatch(header)
+    return _normalize_header(suffixed.group("name")) if suffixed else header
+
+
+def _test_column(headers: list[str]) -> int | None:
+    """The test column: the most preferred header name present, each header read by `_header_name`."""
+    return _column([_header_name(header) for header in headers], _TEST_HEADER_PREFERENCE)
+
+
 def _result_column(headers: list[str]) -> int | None:
     """The result column: an exact result name, else a pass count, else coverage.
 
@@ -414,7 +482,7 @@ def _criterion_table(
         # alone skipped the one table that names the acceptance criteria.
         ac_at = ac_cols[0]
         keys = {headers[i] for i in ac_cols}
-        test_at = _column(headers, _TEST_HEADER_PREFERENCE)
+        test_at = _test_column(headers)
         result_at = _result_column(headers)
         # Coverage is not a pass: where it is the only result-like column, its
         # cells are labelled so `FULL` cannot read as a passing result.
@@ -1385,11 +1453,73 @@ def main(argv: list[str] | None = None) -> int:
         repo=Path(args.repo),
     )
 
-    run_dir.mkdir(parents=True, exist_ok=True)
     out = run_dir / OUTPUT_NAME
-    out.write_text(text, encoding="utf-8")
+    try:
+        run_dir.mkdir(parents=True, exist_ok=True)
+        _write_trail(out, text)
+    except (OSError, UnicodeError) as error:
+        print(
+            f"gate_trail.py could not write the gate trail at {out} ({error}); an earlier trail there is where it "
+            "was. Free the run folder (its space, its permissions) and run gate_trail.py again.",
+            file=sys.stderr,
+        )
+        return 1
     print(str(out))
     return 0
+
+
+def _write_trail(out: Path, text: str) -> None:
+    """Write the trail `text` at `out`: first to a temporary file beside it, under a name no other invocation holds,
+    given the mode the umask gives a new file; then, under the run folder's lock, the earlier trail renamed aside and
+    the temporary file renamed to `out`, each move to a name no file holds. A write that fails leaves the earlier
+    trail where it was, and a move into place that fails puts it back; whatever stops it, an error of any kind or an
+    interrupt, raises again once the temporary file is gone."""
+    descriptor, name = tempfile.mkstemp(prefix=f".{out.name}.", suffix=".tmp", dir=out.parent)
+    temporary = Path(name)
+    try:
+        try:
+            handle = open(descriptor, "w", encoding="utf-8")
+        except BaseException:
+            os.close(descriptor)
+            raise
+        with handle:
+            handle.write(text)
+        # mkstemp makes the file for its owner alone; the trail takes the mode a file `open` creates.
+        os.chmod(temporary, _new_file_mode())
+        # Invocations on one run folder take turns here: no other one moves a name while this one holds the lock.
+        with record_io.held_lock(out.with_name(_LOCK_NAME)):
+            kept = _keep_earlier_trail(out)
+            try:
+                if os.path.lexists(out):
+                    raise FileExistsError(f"{out} holds something that is no trail, so the trail does not go there")
+                os.rename(temporary, out)
+            except BaseException:
+                if kept is not None and not os.path.lexists(out):
+                    os.rename(kept, out)
+                raise
+    except BaseException:
+        if os.path.lexists(temporary):
+            temporary.unlink()
+        raise
+
+
+def _new_file_mode() -> int:
+    """The mode the umask gives a file `open` creates: `0o666` less the umask."""
+    mask = os.umask(0o022)
+    os.umask(mask)
+    return 0o666 & ~mask
+
+
+def _keep_earlier_trail(out: Path) -> Path | None:
+    """Rename the trail an earlier invocation wrote at `out` to `gate-trail-<n>.md` beside it, `<n>` one past the
+    highest number such a file there carries, from 1, so a name no file holds; return where it went, or None when
+    `out` holds no trail. Its caller holds the run folder's lock, so no other invocation moves a name meanwhile."""
+    if not out.is_file():
+        return None
+    numbers = [int(kept.group(1)) for kept in map(_KEPT_TRAIL.fullmatch, os.listdir(out.parent)) if kept]
+    target = out.with_name(f"gate-trail-{max(numbers, default=0) + 1}.md")
+    os.rename(out, target)
+    return target
 
 
 if __name__ == "__main__":

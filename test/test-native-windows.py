@@ -28,9 +28,13 @@ condition.
 - `test_refusal_names_ways_out`: each sentence of the refusal, in every
   kernel script's refusal, and the sentence `preflight_check.py` adds.
 - `test_refusal_comes_first`: read from the source, the refusal call comes
-  first in every top-level kernel script, the pass-through first in both
-  hooks, `lib/native_windows.py` imports only `sys`, and none of them reads
-  the platform from a flag, an environment variable or a file.
+  first in every top-level kernel script (after its imports of `sys`, the
+  line that sets its folder on sys.path and, alone of statements,
+  `sys.dont_write_bytecode = True`, which reads nothing and keeps a script
+  started with no `-B` from writing the library's compiled modules), the
+  pass-through first in both hooks, `lib/native_windows.py` imports only
+  `sys`, and none of them reads the platform from a flag, an environment
+  variable or a file.
 - `test_hooks_let_calls_through_with_warning`: with the platform seeded to
   `win32`, the guard answers a `git commit` and a `Read` with its warning
   alone, and the Stop hook prints and books nothing; on Linux and macOS the
@@ -490,6 +494,18 @@ def _is_path_line(statement: ast.stmt) -> bool:
     )
 
 
+def _is_bytecode_switch(statement: ast.stmt) -> bool:
+    """`sys.dont_write_bytecode = True`, whole: it reads nothing, and a script started with no `-B` then writes no
+    compiled module of the library it imports next."""
+    return (
+        isinstance(statement, ast.Assign)
+        and len(statement.targets) == 1
+        and _dotted(statement.targets[0]) == "sys.dont_write_bytecode"
+        and isinstance(statement.value, ast.Constant)
+        and statement.value.value is True
+    )
+
+
 def _is_refusal_call(statement: ast.stmt) -> bool:
     return (
         isinstance(statement, ast.Expr)
@@ -509,7 +525,7 @@ def _script_problems(text: str) -> list[str]:
     for index, statement in enumerate(body):
         if (index == 0 and _is_docstring(statement)) or _is_future(statement) or _imports_only(statement, frozenset({"sys"})):
             continue
-        if _is_library_import(statement):
+        if _is_library_import(statement) or _is_bytecode_switch(statement):
             continue
         if _is_path_line(statement):
             # The line that sets the script's own folder on sys.path, from sys and __file__ alone.
@@ -635,6 +651,12 @@ _ORDER_SEEDS = {
         _REFUSE_AUTHORITY,
         "_STARTED = True\n" + _REFUSE_AUTHORITY,
         "'_STARTED = True' comes before the refusal call",
+    ),
+    "seeded-a-script-switching-bytecode-on-a-platform-read": (
+        "rearm.py",
+        "sys.dont_write_bytecode = True\n",
+        'sys.dont_write_bytecode = sys.platform != "win32"\n',
+        "comes before the refusal call",
     ),
     "seeded-a-script-path-line-reaching-os": (
         "gate_eval.py",

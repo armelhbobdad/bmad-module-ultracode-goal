@@ -1,0 +1,5 @@
+type: fixed
+scope: ultracode-goal
+summary: |
+  The gate trail now reads a trace matrix's test column under a header with a parenthesized suffix, such as ``Tests (`path:line`)``, which reads as `Tests`. Before, `gate_trail.py` matched whole headers only, so such a matrix gave its rows no planned test and every planned-test cell of the trail read `n/a`. A header whose name before the suffix is none the trail reads still gives no test column, and a header the trail reads as it stands, such as `Test (node)`, keeps its place among the test-column names.
+issues: [331]

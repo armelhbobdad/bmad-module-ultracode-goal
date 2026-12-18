@@ -513,33 +513,6 @@ def test_a_story_id_holding_bytes_that_are_not_utf8_counts_against_unknown(tmp_p
     assert "not UTF-8" in proc.stderr.decode("utf-8", "replace")
 
 
-_ASCII_FILE_NAMES = {"LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}
-
-
-def test_a_story_id_the_file_system_cannot_spell_counts_against_unknown(tmp_path: Path) -> None:
-    """Under a file system encoding that has no bytes for a character of the
-    id (ASCII, with Python's UTF-8 mode and locale coercion off), no counter
-    can be named after it. The turn counts against `unknown`, and stderr says
-    the id cannot be spelled rather than that it is too long."""
-    probe = subprocess.run(
-        [sys.executable, "-c", "import sys; print(sys.getfilesystemencoding())"],
-        env={**os.environ, **_ASCII_FILE_NAMES},
-        capture_output=True,
-        text=True,
-    )
-    if probe.stdout.strip() != "ascii":
-        pytest.skip(f"the file system encoding stays {probe.stdout.strip()!r} under the C locale here")
-    impl = tmp_path / "impl"
-    impl.mkdir()
-    (impl / ".current-story").write_text("story-é\n", encoding="utf-8")
-    env = {**_no_story_env(impl, "25"), **_ASCII_FILE_NAMES}
-    proc = _run_raw(json.dumps({"hook_event_name": "Stop", "cwd": str(tmp_path)}), tmp_path, env)
-    assert proc.returncode == 0, proc.stderr
-    assert _turns(impl, "unknown") == 1
-    stderr = proc.stderr.decode("utf-8", "replace")
-    assert "cannot spell" in stderr and "too long" not in stderr, stderr
-
-
 # --- A link or a special file at the counter's or the marker's name ----------
 # The hook read and wrote its counter and its marker by name, following a
 # symlink there, so one to a file outside the state dir had that file's
@@ -1015,9 +988,11 @@ _PAST_ASCII = [
 # not UTF-8: cp1252 (a Western Windows' ANSI code page) set for stdio alone,
 # so the filesystem encoding stays UTF-8, and GB18030 set through the locale.
 _UTF8_LOCALE = {"LC_ALL": "C.UTF-8", "LANG": "C.UTF-8"}
+# A stdin codec that is not UTF-8 while file names stay UTF-8: under a locale
+# whose codec is not UTF-8, below Python 3.15, the hook counts no turn and
+# reads nothing (test_hook_input_and_locale.py).
 _NOT_UTF8_STDIN = [
     pytest.param({"PYTHONIOENCODING": "cp1252"}, "cp1252", id="cp1252-stdin"),
-    pytest.param({"LC_ALL": "zh_CN.gb18030", "LANG": "zh_CN.gb18030"}, "gb18030", id="gb18030-locale"),
 ]
 
 
@@ -1158,72 +1133,3 @@ def test_the_stop_event_reader_decodes_utf8_whatever_the_stream_codec(monkeypatc
     data = json.dumps(event, ensure_ascii=False).encode("utf-8")
     monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(data), encoding=codec))
     assert hook._read_event() == event
-
-
-# Below Python 3.15, on Linux under a locale whose codec is not UTF-8, Python
-# spells file names in that codec, while the event, read as UTF-8, spells its
-# cwd as Claude Code wrote it. The hook spells the cwd back from its UTF-8
-# bytes there, so a project under a folder named past ASCII still has its turn
-# counted when no state dir is injected. The C locale with UTF-8 mode and
-# locale coercion off spells file names in ASCII on Linux, so that case runs
-# there; the others run where they are installed.
-_FILE_NAME_CODECS = [
-    pytest.param(
-        {"LC_ALL": "C", "LANG": "C", "PYTHONUTF8": "0", "PYTHONCOERCECLOCALE": "0"}, "ascii", id="c-locale"
-    ),
-    pytest.param({"LC_ALL": "zh_CN.gb18030", "LANG": "zh_CN.gb18030"}, "gb18030", id="gb18030-locale"),
-    pytest.param({"LC_ALL": "zh_TW.BIG5", "LANG": "zh_TW.BIG5"}, "big5", id="big5-locale"),
-    pytest.param({"LC_ALL": "ja_JP.eucjp", "LANG": "ja_JP.eucjp"}, "euc_jp", id="euc-jp-locale"),
-]
-
-
-def _file_name_codec(env: dict[str, str]) -> str:
-    probe = subprocess.run(
-        [sys.executable, "-c", "import codecs, sys; print(codecs.lookup(sys.getfilesystemencoding()).name)"],
-        env=env,
-        capture_output=True,
-        text=True,
-    )
-    return probe.stdout.strip()
-
-
-def _run_on_a_folder_named_past_ascii(hook: Path, tmp_path: Path, codec_env: dict[str, str], codec: str) -> Path:
-    """Run hook on a Stop event whose cwd is a project under a folder named
-    past ASCII, with no state dir injected; return that project's state dir."""
-    if os.name != "posix":
-        pytest.skip("Windows keeps file names as UTF-16")
-    env = _locale_env(tmp_path, codec_env)
-    found = _file_name_codec(env)
-    if found != codec:
-        pytest.skip(f"file names are spelled in {found or 'nothing'} here, not {codec}")
-    project = tmp_path / "\u9879\u76ee" / "project"
-    impl = _story_project(project)
-    data = json.dumps({"hook_event_name": "Stop", "cwd": str(project)}, ensure_ascii=False).encode("utf-8")
-    proc = subprocess.run([sys.executable, str(hook)], input=data, cwd=tmp_path, capture_output=True, env=env)
-    assert proc.returncode == 0 and proc.stdout == b"", proc.stderr
-    return impl
-
-
-@pytest.mark.parametrize("codec_env,codec", _FILE_NAME_CODECS)
-def test_a_stop_event_cwd_named_past_ascii_counts_the_turn_whatever_the_file_name_codec(
-    tmp_path: Path, codec_env: dict[str, str], codec: str
-) -> None:
-    """The turn is counted for a project under a folder named past ASCII, as
-    under a UTF-8 locale."""
-    impl = _run_on_a_folder_named_past_ascii(HOOK, tmp_path, codec_env, codec)
-    assert _turns(impl, "S1") == 1
-
-
-@pytest.mark.parametrize("codec_env,codec", _FILE_NAME_CODECS)
-def test_mutant_that_reads_the_cwd_as_text_loses_the_turn(
-    tmp_path: Path, codec_env: dict[str, str], codec: str
-) -> None:
-    """Twin: with the cwd used as the event spells it, the folder is not found
-    and the turn goes uncounted, so the spelling back is what counts it."""
-    src = HOOK.read_text(encoding="utf-8")
-    anchor = "impl = _impl_artifacts(_as_file_name(cwd) if cwd else cwd)"
-    assert anchor in src
-    mutant = tmp_path / "mutant_budget_stop.py"
-    mutant.write_text(src.replace(anchor, "impl = _impl_artifacts(cwd)", 1), encoding="utf-8")
-    impl = _run_on_a_folder_named_past_ascii(mutant, tmp_path, codec_env, codec)
-    assert not (impl / ".budget-S1.json").exists()

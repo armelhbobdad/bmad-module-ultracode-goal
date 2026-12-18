@@ -1,8 +1,9 @@
 """Real git repositories for the tests, with no global and no system git configuration.
 
-A test file that needs a repository imports this module itself; `conftest.py`
-does not. It is the one place a test starts git (a kernel script's own git
-calls go through `lib/git_call.py`):
+A test file that needs a repository imports this module itself; in
+`conftest.py` only the shared launch fixture does, inside its body. It is the
+one place a test starts git (a kernel script's own git calls go through
+`lib/git_call.py`):
 
 - `env(extra)` is the environment of every git this module starts: the
   process's own less every `GIT_*` variable, with `GIT_CONFIG_GLOBAL` at the
@@ -134,13 +135,17 @@ def commit(repo: str | os.PathLike, message: str) -> str:
 
 
 def kernel_env(folder: str | os.PathLike, extra: dict[str, str] | None = None) -> dict[str, str]:
-    """The environment of a process that runs a kernel script: an empty home, a state root below it."""
+    """The environment of a process that runs a kernel script: an empty home, Claude Code's configuration folder and
+    a state root below it, and no `CLAUDECODE`, which a Claude Code session running the suite sets and the operator's
+    terminal does not."""
     home = Path(folder)
     home.mkdir(parents=True, exist_ok=True)
     environment = _without_git_variables()
+    environment.pop("CLAUDECODE", None)
     environment.update(
         HOME=str(home),
         XDG_CONFIG_HOME=str(home),
+        CLAUDE_CONFIG_DIR=str(home / ".claude"),
         ULTRACODE_STATE_ROOT=str(home / "state-root"),
     )
     environment.update(extra or {})

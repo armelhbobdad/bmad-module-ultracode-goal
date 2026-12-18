@@ -43,8 +43,8 @@ refused up front (exit 2, nothing rendered), because a render rooted at a
 directory nobody named would describe some other run, or no run, while looking
 exactly like a real answer.
 
-    python3 status_render.py --impl-artifacts DIR [--deferred-work FILE] \
-        [--run-dir DIR] [--runs-root DIR] [--repo DIR]
+    <start path> -I -S -B <skill-root>/scripts/status_render.py --impl-artifacts DIR \
+        [--deferred-work FILE] [--run-dir DIR] [--runs-root DIR] [--repo DIR]
 """
 
 from __future__ import annotations
@@ -60,6 +60,13 @@ if sys.path[:1] != [__file__.rpartition("\\" if __file__.rfind("\\") > __file__.
 from lib import native_windows
 
 native_windows.refuse(0)
+
+# Then it refuses on a Python outside the tested range and, on a repository
+# a launch pinned, any start but the kernel start form (lib/start_check.py).
+from lib import start_check
+
+start_check.version(0, __file__)
+start_check.self_check(0, __file__)
 
 import argparse
 import json

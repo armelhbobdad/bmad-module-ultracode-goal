@@ -50,7 +50,11 @@ RULE_CLASSES = (
     "kernel-form",
 )
 
-RULE_IDS: dict[str, str] = {}
+RULE_IDS: dict[str, str] = {
+    "G-kernel-form-02": "kernel-form",
+    "G-kernel-form-03": "kernel-form",
+    "G-protected-record-01": "protected-record",
+}
 
 DENY_KINDS: dict[str, str | None] = {
     "settings-file-write": "settings",
@@ -59,6 +63,7 @@ DENY_KINDS: dict[str, str | None] = {
     "kernel-form-expansion": "kernel-form",
     "unconsumed-handoff-slot": "kernel-form",
     "health-check-file-call": "attended-step",
+    "ucg-record-write": "protected-record",
     "missing-handoff": None,
     "start-self-check": None,
 }
@@ -102,6 +107,7 @@ KERNEL_SCRIPTS = (
     "operator_owed.py",
     "preflight_check.py",
     "probe_servers.py",
+    "rearm.py",
     "red_ids.py",
     "status_render.py",
     "story_sizing.py",

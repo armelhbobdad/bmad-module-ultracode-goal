@@ -50,6 +50,13 @@ from lib import native_windows
 
 native_windows.refuse(1)
 
+# Then it refuses on a Python outside the tested range and, on a repository
+# a launch pinned, any start but the kernel start form (lib/start_check.py).
+from lib import start_check
+
+start_check.version(1, __file__)
+start_check.self_check(1, __file__)
+
 import argparse
 import contextlib
 import json
@@ -214,16 +221,19 @@ def _record_parent(
 
 
 def build_parser() -> argparse.ArgumentParser:
+    # The example names this script as the operator starts it, so its lines are kept as written: a wrapped line
+    # could break a path that holds a space.
     parser = argparse.ArgumentParser(
         description=(
-            "Size a story row and reconcile a decomposition's parent-AC claim "
+            "Size a story row and reconcile a decomposition's parent-AC claim\n"
             "map. Every parent AC must be claimed exactly once."
         ),
         epilog=(
-            "example: story_sizing.py --parent-acs 'AC-1,AC-2,REQ-1' "
-            "--child '7-1a=AC-1,AC-2' --child '7-1b=REQ-1' --tasks 4 "
-            "--turn-ceiling 25"
+            f"example: {start_check.printed_command(__file__, 'story_sizing.py')} "
+            "--parent-acs 'AC-1,AC-2,REQ-1' \\\n"
+            "    --child '61-1a=AC-1,AC-2' --child '61-1b=REQ-1' --tasks 4 --turn-ceiling 25"
         ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument(
         "--parent-acs",
@@ -261,8 +271,8 @@ def build_parser() -> argparse.ArgumentParser:
         default=None,
         metavar="DIR",
         help="{workflow.implementation_artifacts}: when the claim map reconciles, "
-        "write the split record .split-<parent>.json there, which gate_eval.py "
-        "--rollup reads the parent through its children by; needs --parent, "
+        "write the split record .split-<parent>.json there, by which the roll-up "
+        "of gate_eval.py reads the parent through its children; needs --parent, "
         "--parent-acs, and --child rows that each claim an AC",
     )
     return parser

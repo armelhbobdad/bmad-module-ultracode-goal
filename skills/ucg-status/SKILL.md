@@ -16,14 +16,38 @@ useful against a run that is currently going, and a reader that touched the run'
 artifacts would be changing the thing it claims to describe. So this skill has exactly
 one move: run the renderer and show what came back.
 
+## Native Windows
+
+A session on native Windows calls no tool, prints the refusal below and stops. WSL reads
+as Linux and is not refused.
+
+> UltraCode-Goal: UCG 9.0.0 does not run on native Windows yet, because nobody could
+> try it there. Ways out: stay on the last 8.x release, or install it with
+> `npx bmad-module-ultracode-goal@8 install`, which on native Windows needs Git for
+> Windows by Claude Code's documentation and was not tried there either; or work in WSL,
+> where Claude Code runs its Linux build, not tried either. To say that native Windows
+> is needed, open an issue at
+> <https://github.com/armelhbobdad/bmad-module-ultracode-goal/issues>.
+
+Where every tool call is refused, UCG's hook entries in the local settings file cannot
+start on this machine: remove them by hand outside the session, as `SECURITY.md`
+describes ("How to remove them"), or install Git for Windows and start a new session;
+installing 8.x again does not remove them. This text is not what stops a run: the kernel
+scripts hold the stop.
+
 ## Conventions
 
 - This skill ships no `scripts/` or `customize.toml` of its own: the renderer
   (`status_render.py`), `customize.toml`, and `references/` all live in the **parent
-  `ultracode-goal` module**. `{ucg-root}` names that module directory:
-  `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
-  `{project-root}/skills/ultracode-goal` in a source checkout of the module itself.
-  Resolve it once (first of those two that exists) and qualify every script path with
+  `ultracode-goal` module**. `{ucg-root}` names that module directory.
+  Where UCG's guard hook command in `{project-root}/.claude/settings.local.json` (the
+  `command` that names `guard_pretooluse.py`) is in the kernel start form (a start path,
+  then `-I -S -B`), `{ucg-root}` is the folder whose `scripts/hooks/guard_pretooluse.py`
+  that command names, its single quotes removed as a shell splits words: the armed guard
+  lets a kernel call run from that copy alone, and an installed project holds two.
+  Elsewhere it is `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
+  `{project-root}/skills/ultracode-goal` in a source checkout of the module itself, the
+  first of those two that exists. Resolve it once and qualify every script path with
   it, so `{ucg-root}/scripts/…` and `{ucg-root}/customize.toml` resolve from any cwd.
   It is deliberately **not** `{skill-root}`: this is a top-level skill, so `{skill-root}`
   would resolve to this skill's own directory, which holds none of those files.
@@ -39,6 +63,28 @@ one move: run the renderer and show what came back.
 - This skill writes nothing, including no decision-log entry. A status read is not an
   event in the run's history, and recording every glance at a run would bury the
   decisions the log exists to carry.
+- `<start path>` begins every kernel call, in the kernel start form
+  `<start path> -I -S -B {ucg-root}/scripts/<name>.py`. Before your first kernel call,
+  read it from the first word of UCG's guard hook command in
+  `{project-root}/.claude/settings.local.json` (the `command` that names
+  `guard_pretooluse.py`), its single quotes removed as a shell splits words, and write it
+  in every kernel call exactly as preflight prints the quoted form (`start_path_quoted`):
+  bare when `shlex.quote` leaves it bare, else in single quotes, with an empty quote pair
+  (`''`) between a character past ASCII and an ASCII digit right after it (`第''3`), as
+  UCG's hook commands spell it too. When that command is
+  absent or in 8.0.0's form (`uv run` and the script, after any `KEY='value'` words), use
+  the first-launch form, `uv run {ucg-root}/scripts/<name>.py`. Where a script refuses the
+  first-launch form because a launch pinned the repository, take the start path from the
+  command its refusal prints and use the kernel start form; UCG's hooks are then not
+  armed, and `rearm.py`, typed by the operator in a terminal outside the session, puts
+  them back from the copy it chooses: the copy UCG's hook commands name, where any left
+  names one, else the copy the last arming recorded, which is the copy the launch ran
+  from unless a later re-arm ran from another. After a launch that is
+  `uv run --no-config {project-root}/.claude/skills/ultracode-goal/scripts/rearm.py` in
+  an installed project, whose launch arms the hooks from that copy, or
+  `uv run --no-config {ucg-root}/scripts/rearm.py` in a source checkout. Typed from
+  another copy, `rearm.py` refuses and names the command of the copy it chose: type that
+  one.
 
 ## On Activation
 
@@ -58,7 +104,7 @@ some other run, or no run, while looking exactly like a real answer.
 ## 1. Run the renderer
 
 ```
-uv run {ucg-root}/scripts/status_render.py --impl-artifacts {workflow.implementation_artifacts} --deferred-work {workflow.deferred_work_path} --runs-root {project-root}/_bmad-output/ultracode-goal --repo {project-root}
+<start path> -I -S -B {ucg-root}/scripts/status_render.py --impl-artifacts {workflow.implementation_artifacts} --deferred-work {workflow.deferred_work_path} --runs-root {project-root}/_bmad-output/ultracode-goal --repo {project-root}
 ```
 
 `--deferred-work` carries the scalar Conventions told you to resolve. The two paths are

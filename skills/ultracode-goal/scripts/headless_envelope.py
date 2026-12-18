@@ -28,6 +28,23 @@ emits on stdout, so the two are byte-identical by construction rather than by
 convention. The write is best-effort: it never raises, because a terminal emit that
 died on an unwritable directory would convert a clean exit into a crash.
 
+The command-line entry prints the same bytes as the library call:
+
+    <start path> -I -S -B <skill-root>/scripts/headless_envelope.py complete --decision-log FILE \
+        [--report FILE] [--deferred-work FILE] [--impl-artifacts DIR]
+    <start path> -I -S -B <skill-root>/scripts/headless_envelope.py blocked --decision-log FILE \
+        --blockers FILE|- [--report FILE] [--deferred-work FILE] [--impl-artifacts DIR]
+
+`complete` calls `build_complete_envelope`; `blocked` calls `build_headless_envelope`
+with the blockers read as JSON from the file `--blockers` names, or from stdin for
+`-`: an ordered blocker list, or a formalize verdict. Blockers that cannot be read or
+parsed are handed on as None, which the adapter reads as an unreadable verdict, a
+block. Each writes what its call writes, and prints `render_envelope` of the envelope
+on stdout as UTF-8 with no line end, so stdout and `run-result.json` hold the same
+bytes. A complete-shaped mapping given to `blocked` is refused as the call refuses
+it: exit 2, the reason on stderr, nothing written; so is `--blockers` given to
+`complete` or left out of `blocked`.
+
 Stdlib-only. Fail-closed (mirroring gate_eval.py `nfr_status is None -> failing`):
 a missing / unparseable formalize verdict is treated as a blocking signal, never neutral.
 """
@@ -46,6 +63,14 @@ from lib import native_windows
 
 native_windows.refuse(1)
 
+# Then it refuses on a Python outside the tested range and, on a repository
+# a launch pinned, any start but the kernel start form (lib/start_check.py).
+from lib import start_check
+
+start_check.version(1, __file__)
+start_check.self_check(1, __file__)
+
+import argparse
 import json
 import re
 from pathlib import Path
@@ -287,3 +312,42 @@ def build_complete_envelope(decision_log, *, report=None, deferred_work=None, im
     }
     write_run_result(render_envelope(envelope), impl_artifacts, envelope["decision_log"])
     return envelope
+
+
+def _read_blockers(where: str) -> object:
+    """The blockers `--blockers` names, parsed from JSON: the file at `where`, or stdin for `-`; None when they
+    cannot be read or parsed, which the adapter reads as an unreadable verdict."""
+    try:
+        text = sys.stdin.buffer.read().decode("utf-8") if where == "-" else Path(where).read_text(encoding="utf-8")
+        return json.loads(text)
+    except (OSError, ValueError):
+        return None
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Build the headless envelope and print it, as the library call does.")
+    shapes = parser.add_subparsers(dest="shape", required=True)
+    for shape, what in (("complete", "the complete envelope"), ("blocked", "the blocked envelope")):
+        sub = shapes.add_parser(shape, help=what)
+        sub.add_argument("--decision-log", required=True, help="This run's decision log.")
+        if shape == "blocked":
+            sub.add_argument("--blockers", required=True, help="A JSON file of the blockers, or - for stdin.")
+        sub.add_argument("--report", help="The run report, when one was written.")
+        sub.add_argument("--deferred-work", help="The deferred-work file, when one was written.")
+        sub.add_argument("--impl-artifacts", help="The folder run-result.json is written to.")
+    args = parser.parse_args(argv)
+    options = {"report": args.report, "deferred_work": args.deferred_work, "impl_artifacts": args.impl_artifacts}
+    if args.shape == "complete":
+        envelope = build_complete_envelope(args.decision_log, **options)
+    else:
+        try:
+            envelope = build_headless_envelope(_read_blockers(args.blockers), args.decision_log, **options)
+        except ValueError as refusal:
+            parser.error(str(refusal))
+    sys.stdout.buffer.write(render_envelope(envelope).encode("utf-8"))
+    sys.stdout.buffer.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

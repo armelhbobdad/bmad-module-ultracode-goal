@@ -1,0 +1,969 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11,<3.16"
+# dependencies = []
+# ///
+"""The steps of the segment launch, some of which `rearm.py` runs too, as functions.
+
+A shared kernel module, not a command: scripts import it as
+``from lib import launch_steps``. `preflight_check.py` runs the launch from its
+default mode; the code a launch step and `rearm.py` share lives here (step 3,
+the chooser, step 4 and the checkout's top, ``top_level(project_root)``).
+The tested range and the command that installs a Python inside it are
+``lib/start_check.py``'s, which every kernel script's version check reads.
+
+Step 3, ``interpreter_and_tool_paths(project_root, common_dir, recorded=None)``,
+makes the state root when it is absent, chooses the interpreter, and takes the
+``git`` and ``gh`` paths. ``recorded`` is what a later launch keeps: the
+fields of step 3 (``RECORDED_FIELDS``) the record of the previous segment, or
+at a pin break of the current one, holds (``recorded_fields``), or the start
+path alone, which ``rearm.py`` hands it. The chooser gets its interpreter when
+it holds a start path; each of ``git`` and ``gh`` is the path it holds while
+a program can still start there (an absolute path to an executable file, the
+rule every kernel git call and the guard read the recorded ``git`` by), and
+otherwise the one PATH gives, so a tool with no recorded path, one recorded
+as absent and one whose recorded path is gone or cannot start (a link to
+nothing, a folder or a file that cannot run among them) are looked for on
+PATH again, and the path recorded is the one that runs. It returns the
+chosen interpreter's start path, real path and version (``interpreter``),
+whether the account can write the start path and the real path
+(``account_can_write``), and the ``git`` and ``gh`` paths and real paths with
+the real path of git's ``--exec-path`` folder (``tool_paths``), a tool neither
+gives recorded as absent (None). When no candidate is inside the range it
+removes each folder it made on the way to the state root, deepest first, while
+it is empty, one non-recursive ``rmdir`` each and never a tree delete, so the
+refusal writes nothing, and raises ``NoInterpreter``.
+
+``recorded_fields(common_dir, segment_id)`` reads the fields of step 3 the
+segment record of ``segment_id`` holds, each from the latest entry that holds
+it, a field whose value is null held by none; none where that segment has no
+record (a first launch); with ``nulls=True``, each from the latest entry that
+names it, a null value included, which is what the last launch recorded.
+``changed_fields(recorded, found)`` is what a later launch prints of step 3's
+result ``found``, told against that reading: each of those fields whose value
+differs from the one ``recorded`` holds, so a tool recorded as absent is
+printed once as gone and once as found again, the interpreter's start path, real
+path and version and the ``git`` and ``gh`` paths and real paths, with the old
+and the new value; none where ``recorded`` holds no field.
+
+The chooser, ``choose_interpreter(repository, state_root, recorded=None)``:
+
+- keeps ``recorded`` while its start path runs and reports a version inside
+  the range, on the terms a search's answer is taken on;
+- otherwise runs ``uv python find --system --no-project --no-config
+  --python-preference only-system '>=3.11,<3.16'``, then the same with uv's
+  default preference, each from the state root as its working folder, so no
+  project file (``.venv``, ``.python-version``, ``uv.toml``, ``pyvenv.cfg``)
+  steers the search, and takes the first answer that reports a version inside
+  the range when it runs, is no virtual environment (one whose ``sys.prefix``
+  differs from its ``sys.base_prefix``), and whose real path, and the folder
+  uv found it in, lie outside the repository; an answer inside the repository
+  is never started;
+- when the account can write the executable that answer's start path leads
+  to, or the folder that holds the start path, runs the same search once more
+  with PATH cut to the folders of PATH the account cannot write, and takes
+  that answer when there is one;
+- raises ``NoInterpreter`` when no answer is taken, a uv that cannot start or
+  never answers among the causes: its words name the range and the command
+  that installs a Python inside it, typed in a terminal.
+
+The start path is absolute and named for the minor version: the path uv
+returned when it is named ``python3.<minor>``, else its sibling of that name
+with the same real path, else the real path. A version is inside the range by
+its minor, so a pre-release of a minor inside it is inside it. The chooser runs
+each candidate isolated (``-I -B``) to read its version and prefixes; uv is
+found on PATH as ``git`` is, and neither is pinned.
+
+``on_path(name)`` reads PATH as every kernel git call does on a repository
+with no pin copy 1 (``lib/git_call.py``): only an absolute folder counts,
+other than the current folder.
+
+Step 4, ``arm(project_root, common_dir, start_path)``, is the one function
+that writes UCG's hook wiring and its allow rule into the local settings file,
+``.claude/settings.local.json`` of the checkout at ``project_root``. It
+removes every hook item whose command names ``guard_pretooluse.py`` or
+``budget_stop.py``, under any event, 8.0.0's command form included, with each
+group that held only those, and arms both hooks in the kernel start
+form, the common dir as the one argument each hook command passes
+(``hook_command``)::
+
+    <start path> -I -S -B <skill-root>/scripts/hooks/<name>.py <common dir>
+
+each path as a kernel call writes it (``start_check.quoted``): as
+``shlex.quote`` writes it, bare where that function leaves it bare and else in
+single quotes, a single quote inside one written ``'"'"'``, with an empty quote
+pair between a character past ASCII and an ASCII digit right after it, which a
+shell under a GB18030 locale would otherwise read, with the quote after the
+digit, as one character. A session that takes the start path from the guard's
+hook command so writes it as the allow rule and the guard's kernel-form rule
+read it. With
+no environment assignment, so the guard reads its values from the segment
+record: the guard in a group of its own on the all-tools matcher ``*`` with
+``"onFailure": "block"``, the Stop hook in a group of its own with no
+``onFailure``, which Claude Code ignores there. The skill root is the one this
+module lies in. In ``permissions.allow`` it keeps every rule but those of an
+earlier arming of this repository, the kernel-form rule of each start path an
+entry of any of its segment records holds (``recorded_start_paths``), and
+the rule it writes, so a rule of that form for another interpreter, which no
+record holds, is the operator's own and stays; it appends the rule of the
+kernel start form (``allow_rule``), in the form the allow-rule probe recorded
+as matching: ``Bash(<start path> -I -S -B:*)``, the start path as
+``shlex.quote`` writes it, bare where that function leaves it bare and else in
+single quotes, with an empty quote pair between a character past ASCII and an
+ASCII digit right after it (``start_check.quoted``), as a kernel call writes
+it; the ``uv run`` rule the first launch is started under stays
+beside it. Every other key stays as it was. It writes the file whole, through
+a new file in its folder renamed onto it, with the mode of the file it
+replaces (a new file is readable by its owner alone). A file that is no JSON
+object, or whose ``hooks``, an event's list, a group, a hook item,
+``permissions.allow`` or a rule in it has another type than the one Claude
+Code reads, is refused with ``ArmingError``, which names the file and the way out:
+``read_settings(project_root)`` reads it so before a launch writes anything,
+and ``arm`` takes what it read. ``armed_settings(settings, start_path,
+common_dir, skill_root)`` is what ``arm`` writes, computed and not written, so
+``rearm.py`` can hash the file as a re-arm on the recorded start path would
+leave it, naming this copy's hook scripts or another copy's.
+
+Step 7, ``write_segment_record(common_dir, segment_id, entries)``, is the one
+function that writes the segment record, ``segments/<segment id>/segment.jsonl``
+under the state root: it appends each entry in order, each carrying the schema
+and the segment. A launch writes the result of step 3 there as the entries
+``interpreter`` and ``tool-paths``, and a pin break one entry of its own; every
+reader of a field takes it from the latest entry that holds it, a field whose
+value is null held by none.
+
+``read_log(path, schema)`` reads a log the launch reads: every entry in order,
+and none where the log is absent. Where it cannot be read, or an entry of it
+carries a schema a newer UCG release wrote, it raises, naming the file and the
+reason or that release: it never reads such a log as holding no entry, which
+would set what a launch consumed pending again. ``refuse_unreadable_logs(common_dir, since)``
+reads, so, every log the launch and ``rearm.py`` read: the step log, the record
+of each segment, and the step-log listings of the segment they list the step
+log from; both call it under the launch lock before they write anything.
+The step log, ``resolve/step-log.jsonl`` under the state root, is
+read so by ``step_log_entries(common_dir)``. Its entries
+of the kinds ``boundary-declaration``, ``pin-break-ruling`` and
+``broken-state-ruling`` (``TRIGGER_KINDS``, by the key ``entry``) are the ones
+a launch consumes, by writing the sha256 of each entry's line, as the record
+writer writes it, under ``consumed_step_log_entries`` (``CONSUMED_KEY``) in its
+carrier. No kernel script writes the step log: the operator appends each entry
+in a terminal outside the session, as the line a refusal names
+(``pin_common.operator_appends``). So a line there that holds only white
+space (a file made with ``echo >``, a blank line an editor leaves) is no
+entry, a last line an editor saved with no line feed is read as a whole line,
+and a line that does not read, after the last whole entry too, or that UCG
+cannot write back as a line (a NaN, a lone surrogate), refuses naming the line
+by its place in the file and the way out of mending or removing it outside the
+session (``STEP_LOG_WAY_OUT``), where a
+log UCG writes names its lines put back as UCG wrote them (``LOG_WAY_OUT``).
+``pending_entries(common_dir)`` gives the
+entries no carrier holds the hash of, ``unfinished(common_dir, current)``
+whether the latest segment holds no completed launch, and
+``launch_due(common_dir)`` whether preflight's segment launch is due, as
+preflight and ``rearm.py`` both tell it.
+
+Step 10, ``list_step_log(common_dir, segment_id, since=...)``, lists every
+step-log entry since the last pin: from where the latest listing of the
+segment ``since`` that says where it ended, by an integer ``to``, and whose
+pin completed, names (the previous segment's at a new segment's launch, the
+current one's at a pin break; the first entry when there is none, or when the
+log is now shorter) to the log's end. A listing's pin completed where the
+segment's record holds its digest in the ``launch`` entry, in a ``pin-break``
+entry the ``pin-break-consumed`` entry that closes it follows, or in another
+entry (a ``rearm.py`` one) whose pin-history lines both copies hold
+(``completed_listings``): a pin break or a re-arm stopped after its listing
+leaves the entries it listed to the next one. It appends that listing, its positions
+``from`` and ``to`` and its entries, to ``segments/<segment id>/step-log-listing.jsonl``
+and returns it with its digest, the sha256 of its line.
+``step_log_since(common_dir, since)`` reads where that listing would start,
+and every entry, and writes nothing: ``rearm.py`` prints the entries since
+the last pin before it writes.
+
+Stdlib only; POSIX only.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import json
+import os
+import re
+import shlex
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from lib import pin_common, record_io
+from lib.ids import SEGMENT_ID
+from lib.git_call import can_start, git_call
+from lib.start_check import FIRST_UNTESTED, INSTALL, KERNEL_FLAGS, LOWEST, RANGE, quoted
+from lib.ucg_records import STATE_ROOT_VARIABLE, record_path, state_root
+
+# The search, its preferences in the order they run, and what a candidate reports when it runs.
+_SEARCH = ("python", "find", "--system", "--no-project", "--no-config")
+_PREFERENCES = (("--python-preference", "only-system"), ())
+_PROBE = (
+    "import json, platform, sys; "
+    'print(json.dumps({"version": platform.python_version(), "prefix": sys.prefix, "base_prefix": sys.base_prefix}))'
+)
+_TIMEOUT = 120
+_MINOR = re.compile(r"(\d+)\.(\d+)")
+
+
+class NoInterpreter(Exception):
+    """No candidate inside the range: the refusal, its words naming the range and the way out."""
+
+
+class StateRootUnmade(Exception):
+    """The state root cannot be made: the refusal, its words naming the folder and the way out."""
+
+
+def _refusal() -> NoInterpreter:
+    return NoInterpreter(
+        f"UCG found no Python inside the tested range {RANGE} to record: uv's search, run from the state root "
+        "with no project and no configuration, found none inside it that is no virtual environment and lies "
+        f"outside the repository. Install a Python inside the range, typed in a terminal (for example `{INSTALL}`), "
+        "then run preflight again."
+    )
+
+
+def in_range(version: str) -> bool:
+    """Whether `version`, as `platform.python_version()` writes it, is inside the tested range, by its minor."""
+    match = _MINOR.match(version)
+    return match is not None and LOWEST <= (int(match[1]), int(match[2])) < FIRST_UNTESTED
+
+
+def on_path(name: str) -> str | None:
+    """The executable `name` in the first absolute folder of PATH that holds one, the current folder left out."""
+    here = os.path.realpath(os.getcwd())
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        if not os.path.isabs(folder) or os.path.realpath(folder) == here:
+            continue
+        candidate = os.path.join(folder, name)
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def account_can_write(path: str) -> bool:
+    """Whether the account can write the file `path` names or the folder that holds it."""
+    return os.access(path, os.W_OK) or os.access(os.path.dirname(path), os.W_OK)
+
+
+def start_path(found: str, version: str) -> str:
+    """The start path of the interpreter uv found at `found`, whose version is `version`: `found`'s sibling
+    named for the minor, `found` itself when it is so named, while it has `found`'s real path; else that real
+    path."""
+    match = _MINOR.match(version)
+    sibling = os.path.join(os.path.dirname(found), f"python{match[1]}.{match[2]}")
+    real = os.path.realpath(found)
+    return sibling if os.path.realpath(sibling) == real else real
+
+
+# ---------------------------------------------------------------------------
+# The chooser
+# ---------------------------------------------------------------------------
+
+
+def _probe(path: str, cwd) -> dict:
+    """What the interpreter at `path` reports when it runs isolated; empty when it does not answer."""
+    try:
+        done = subprocess.run(
+            [path, "-I", "-B", "-c", _PROBE],
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=_TIMEOUT,
+        )
+        answer = json.loads(done.stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return {}
+    return answer if done.returncode == 0 and isinstance(answer, dict) else {}
+
+
+def _inside(path: str, folder: str) -> bool:
+    return os.path.commonpath([path, folder]) == folder
+
+
+def _taken(found: str, repository: str, cwd) -> dict | None:
+    """The interpreter at `found`, when the chooser can take it; None when it refuses it. One inside the
+    repository is refused before it is started."""
+    real = os.path.realpath(found)
+    if _inside(real, repository) or _inside(os.path.realpath(os.path.dirname(found)), repository):
+        return None
+    answer = _probe(found, cwd)
+    if not in_range(str(answer.get("version"))) or answer.get("prefix") != answer.get("base_prefix"):
+        return None
+    return {"start_path": start_path(found, answer["version"]), "real_path": real, "version": answer["version"]}
+
+
+def _search(uv: str, repository: str, cwd, env) -> dict | None:
+    """The first answer of the search, system interpreters only, then uv's default preference, that the chooser
+    takes; None when it takes none."""
+    for preference in _PREFERENCES:
+        try:
+            done = subprocess.run(
+                [uv, *_SEARCH, *preference, RANGE],
+                cwd=cwd,
+                env=env,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=_TIMEOUT,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        for found in done.stdout.splitlines():
+            taken = _taken(found, repository, cwd)
+            if taken is not None:
+                return taken
+    return None
+
+
+def _unwritable_path() -> str:
+    """PATH cut to its folders the account cannot write."""
+    folders = os.environ.get("PATH", "").split(os.pathsep)
+    return os.pathsep.join(folder for folder in folders if not os.access(folder, os.W_OK))
+
+
+def choose_interpreter(repository, state_root, recorded: dict | None = None) -> dict:
+    """The interpreter to record: its start path, real path and version. Raises NoInterpreter."""
+    repository = os.path.realpath(repository)
+    if recorded is not None:
+        kept = _taken(recorded["start_path"], repository, state_root)
+        if kept is not None:
+            return kept
+    uv = on_path("uv")
+    if uv is None:
+        raise _refusal()
+    chosen = _search(uv, repository, state_root, None)
+    if chosen is not None and account_can_write(chosen["start_path"]):
+        again = _search(uv, repository, state_root, dict(os.environ, PATH=_unwritable_path()))
+        if again is not None:
+            chosen = again
+    if chosen is None:
+        raise _refusal()
+    return chosen
+
+
+# ---------------------------------------------------------------------------
+# The git and gh paths
+# ---------------------------------------------------------------------------
+
+
+def _real(path: str | None) -> str | None:
+    return os.path.realpath(path) if path is not None else None
+
+
+def _kept(path: str | None) -> str | None:
+    """`path`, a recorded path, while a program can still start there (can_start); None otherwise."""
+    return path if can_start(path) else None
+
+
+def tool_paths(recorded: dict | None = None) -> dict:
+    """The `git` and `gh` paths and their real paths, and the real path of git's `--exec-path` folder: each tool at
+    the path `recorded` holds while a program can still start there, else the one PATH gives; a tool neither gives,
+    None."""
+    recorded = recorded or {}
+    git, gh = (_kept(recorded.get(name)) or on_path(name) for name in ("git", "gh"))
+    exec_path = None
+    if git is not None:
+        exec_path = _real(git_call(["git", "--exec-path"], cwd=None, write=False, text=True, timeout=_TIMEOUT).stdout.strip())
+    return {"git": git, "git_real_path": _real(git), "gh": gh, "gh_real_path": _real(gh), "git_exec_path": exec_path}
+
+
+# ---------------------------------------------------------------------------
+# Step 3
+# ---------------------------------------------------------------------------
+
+
+def top_level(project_root) -> str:
+    """The checkout that holds `project_root`: the first folder at or above its real path that holds a `.git`."""
+    folder = Path(os.path.realpath(project_root))
+    return str(next(candidate for candidate in (folder, *folder.parents) if os.path.lexists(candidate / ".git")))
+
+
+def _make(folder: Path) -> list[Path]:
+    """Make `folder` and each missing folder above it; the folders made, the topmost first. One that another process
+    made between finding it absent and making it (two first launches started together, say), a folder and no link
+    where `mkdir` finds it there, counts as made, by that process, not this one."""
+    missing = []
+    while not os.path.lexists(folder):
+        missing.append(folder)
+        folder = folder.parent
+    made = []
+    for path in reversed(missing):
+        try:
+            path.mkdir()
+        except FileExistsError:
+            if path.is_symlink() or not path.is_dir():
+                raise
+            continue
+        made.append(path)
+    return made
+
+
+def make_folders(folder) -> list:
+    """Make `folder` and each folder above it that is absent; the folders made, the topmost first."""
+    return _make(Path(folder))
+
+
+# The file a launch holds a lock on under the state root, from its first reading of the segment folders to its last
+# write: two preflights started together on one repository launch one after the other, the second reading what the
+# first wrote, and a re-arm takes it after the operator's word, before it reads the records again and writes.
+LAUNCH_LOCK = "launch.lock"
+
+
+@contextlib.contextmanager
+def launch_lock(common_dir):
+    """Hold the launch lock of the repository whose git common dir is `common_dir`: an exclusive lock on LAUNCH_LOCK
+    under its state root (record_io.held_lock), the state root made where it is absent. Where this made the state
+    root and the work under the lock then ends in an error, the lock file and each folder this made that is left
+    empty are removed again, as a first launch refused before it writes leaves no state root; a process that waited
+    on that file then takes the lock on the one at its name. Raises StateRootUnmade where the state root cannot be
+    made."""
+    root = state_root(common_dir)
+    lock = root / LAUNCH_LOCK
+    while True:
+        try:
+            made = make_folders(root)
+        except OSError as error:
+            raise StateRootUnmade(unmade(root, error)) from None
+        with record_io.held_lock(lock) as held:
+            try:
+                taken = os.path.samestat(os.fstat(held), os.stat(lock))
+            except FileNotFoundError:
+                taken = False
+            if not taken:
+                continue
+            try:
+                yield
+            except BaseException:
+                if made:
+                    with contextlib.suppress(OSError):
+                        lock.unlink()
+                    for folder in reversed(made):
+                        with contextlib.suppress(OSError):
+                            os.rmdir(folder)
+                raise
+            return
+
+
+def unmade(root, error: OSError) -> str:
+    """The words of StateRootUnmade for the state root `root`, which `error` kept from being made."""
+    return (
+        f"UCG could not make its state root {root}: {error.strerror or error} on {error.filename or root}. Make "
+        f"the folder above it one this account can write, or set {STATE_ROOT_VARIABLE} to the absolute path of "
+        "such a folder, then run preflight again."
+    )
+
+
+def interpreter_and_tool_paths(project_root, common_dir, recorded: dict | None = None) -> dict:
+    """Launch step 3 on the repository at `project_root`, whose git common dir is `common_dir`, keeping what
+    `recorded` holds: the chooser keeps its interpreter on its terms when it holds a start path, and each `git` and
+    `gh` path it holds is kept while a program can still start there. Raises NoInterpreter, having removed each folder it
+    made, and StateRootUnmade where the state root cannot be made."""
+    recorded = recorded or {}
+    root = state_root(common_dir)
+    try:
+        made = _make(root)
+    except OSError as error:
+        raise StateRootUnmade(unmade(root, error)) from None
+    try:
+        chosen = choose_interpreter(top_level(project_root), root, recorded if recorded.get("start_path") else None)
+    except NoInterpreter:
+        for folder in reversed(made):
+            with contextlib.suppress(OSError):
+                os.rmdir(folder)
+        raise
+    return {
+        "interpreter": chosen,
+        "account_can_write": {
+            "start_path": account_can_write(chosen["start_path"]),
+            "real_path": account_can_write(chosen["real_path"]),
+        },
+        "tool_paths": tool_paths(recorded),
+    }
+
+
+# The fields of step 3 a later launch keeps and compares, as the segment record holds them: the interpreter's, then
+# the git and gh paths and real paths.
+RECORDED_FIELDS = ("start_path", "real_path", "version", "git", "git_real_path", "gh", "gh_real_path")
+
+
+def recorded_fields(common_dir, segment_id: str | None, *, nulls: bool = False) -> dict:
+    """The fields of step 3 the segment record of `segment_id` holds, each from the latest entry that holds it, a
+    field whose value is null held by none; none where that segment has no record. With `nulls`, each from the latest
+    entry that names it, a null value included: what the last launch recorded, which its changes are told against."""
+    # With no segment there is no record to read: its path names none, and it is absent.
+    path = record_path("segment-record", common_dir, segment_id=str(segment_id), name=pin_common.SEGMENT_RECORD)
+    found = {}
+    for entry in read_log(path, pin_common.SEGMENT_SCHEMA):
+        for name in RECORDED_FIELDS:
+            if isinstance(entry.get(name), str) or (nulls and name in entry and entry[name] is None):
+                found[name] = entry[name]
+    return found
+
+
+# The key of a segment-record entry's run values: the object a segment launch writes from preflight's
+# `--workflow-values`, which the guard reads.
+WORKFLOW_VALUES = "workflow_values"
+
+
+def recorded_workflow_values(common_dir, segment_id: str | None) -> dict:
+    """The run values the segment record of `segment_id` holds, as the guard reads them: for each key of a
+    `workflow_values` object among its entries, the value the latest entry whose object holds it gives; none where that
+    segment has no record or holds no such object. A segment launch given no `--workflow-values` carries them into the
+    new segment's record."""
+    if segment_id is None:
+        return {}
+    path = record_path("segment-record", common_dir, segment_id=str(segment_id), name=pin_common.SEGMENT_RECORD)
+    values: dict = {}
+    for entry in read_log(path, pin_common.SEGMENT_SCHEMA):
+        held = entry.get(WORKFLOW_VALUES)
+        if isinstance(held, dict):
+            values.update(held)
+    return values
+
+
+def changed_fields(recorded: dict, found: dict) -> list[dict]:
+    """Each field of step 3 whose value in `found`, step 3's result, differs from the one `recorded` holds, with its
+    old and its new value, in the order of RECORDED_FIELDS; none where `recorded` holds no field, as at a first
+    launch."""
+    if not recorded:
+        return []
+    now = {**found["interpreter"], **found["tool_paths"]}
+    return [
+        {"field": name, "old": recorded.get(name), "new": now.get(name)}
+        for name in RECORDED_FIELDS
+        if recorded.get(name) != now.get(name)
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Step 4: UCG's hooks and the allow rule, in the kernel start form
+# ---------------------------------------------------------------------------
+
+GUARD_HOOK = "guard_pretooluse.py"
+STOP_HOOK = "budget_stop.py"
+# The skill root this module lies in: <skill-root>/scripts/lib/launch_steps.py.
+SKILL_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+# The end of an allow rule of the kernel start form: an earlier arming's is replaced.
+_RULE_END = " " + " ".join(KERNEL_FLAGS) + ":*)"
+_WAY_OUT = "Mend the file by hand, or move it aside, outside the session, then run preflight again."
+
+
+class ArmingError(Exception):
+    """A local settings file the arming cannot rewrite: the message names it, what was found and the way out."""
+
+
+def hook_command(start_path: str, hook: str, common_dir, skill_root: str = SKILL_ROOT) -> str:
+    """The command that starts the hook `hook` in the kernel start form, with `common_dir` as its one argument, each
+    path as a kernel call writes it (`quoted`)."""
+    script = os.path.join(skill_root, "scripts", "hooks", hook)
+    return " ".join([quoted(start_path), *KERNEL_FLAGS, quoted(script), quoted(str(common_dir))])
+
+
+def allow_rule(start_path: str) -> str:
+    """The allow rule for every call in the kernel start form on the start path `start_path`, written as a kernel call
+    writes it (`quoted`)."""
+    return f"Bash({quoted(start_path)}{_RULE_END}"
+
+
+def allowed_start_paths(settings: dict) -> list[str]:
+    """The start path each allow rule of the kernel start form in `settings`, as `read_settings` read it, names (the
+    rule `allow_rule` writes for it), in file order."""
+    found = []
+    for rule in settings.get("permissions", {}).get("allow", []):
+        if not (rule.startswith("Bash(") and rule.endswith(_RULE_END)):
+            continue
+        try:
+            words = shlex.split(rule[len("Bash(") : -len(_RULE_END)])
+        except ValueError:
+            continue
+        if len(words) == 1 and os.path.isabs(words[0]) and allow_rule(words[0]) == rule:
+            found.append(words[0])
+    return found
+
+
+def hook_roots(settings: dict) -> list[str]:
+    """The skill root each of UCG's hook commands in `settings` names by an absolute path to its hook script
+    (`<root>/scripts/hooks/<hook>`), in file order, the guard's first. A relative path, 8.0.0's form, names none."""
+    roots: list[str] = []
+    for event, hook in (("PreToolUse", GUARD_HOOK), ("Stop", STOP_HOOK)):
+        tail = "/scripts/hooks/" + hook
+        for group in settings.get("hooks", {}).get(event, []):
+            for item in group.get("hooks", []):
+                command = item.get("command")
+                if not isinstance(command, str) or hook not in command:
+                    continue
+                try:
+                    words = shlex.split(command)
+                except ValueError:
+                    continue
+                roots += [word[: -len(tail)] for word in words if os.path.isabs(word) and word.endswith(tail)]
+    return roots
+
+
+def rearmed_hashes(settings: dict, common_dir) -> frozenset[str]:
+    """The hashes the manifest gives the local settings file that holds `settings`, as `read_settings` read it, armed
+    again (armed_settings) on each start path and from each skill copy an arming of the repository whose git common
+    dir is `common_dir` may have pinned it with: every start path a segment record holds or a kernel-form allow rule
+    in `settings` names, since an arming keeps the rule of a start path no record holds, so a record lost since
+    leaves it there; and this skill copy, every one a segment record names and every one UCG's hook commands in
+    `settings` name. A file that differs from one an arming wrote only in UCG's hook commands, which every arming
+    rewrites, hashes as that one did under one of them."""
+    starts = sorted(recorded_start_paths(common_dir) | set(allowed_start_paths(settings)))
+    roots = sorted({SKILL_ROOT, *_recorded(common_dir, SKILL_ROOT_KEY), *hook_roots(settings)})
+    return frozenset(
+        pin_common.local_settings_hash(json.dumps(armed_settings(settings, start, common_dir, root)).encode())
+        for start in starts
+        for root in roots
+    )
+
+
+def recorded_start_paths(common_dir) -> frozenset[str]:
+    """Every start path an entry of a segment record of the repository whose git common dir is `common_dir` holds,
+    in any segment: those an arming of this repository wrote an allow rule for. A record that cannot be read adds
+    none."""
+    return _recorded(common_dir, "start_path")
+
+
+def _recorded(common_dir, key: str) -> frozenset[str]:
+    """Every text an entry of a segment record of the repository whose git common dir is `common_dir` holds under
+    `key`, in any segment. A record that cannot be read adds none."""
+    segments = record_path("segment-record", common_dir, segment_id="any", name=pin_common.SEGMENT_RECORD).parent.parent
+    try:
+        names = os.listdir(segments)
+    except OSError:
+        return frozenset()
+    found: set[str] = set()
+    for name in names:
+        if not pin_common.SEGMENT_ID.fullmatch(name):
+            continue
+        path = record_path("segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD)
+        try:
+            entries = record_io.read_lines(path, schema=pin_common.SEGMENT_SCHEMA)
+        except (OSError, record_io.RecordError):
+            continue
+        found.update(entry[key] for entry in entries if isinstance(entry.get(key), str))
+    return frozenset(found)
+
+
+def _settings_path(project_root) -> Path:
+    return Path(project_root) / pin_common.LOCAL_SETTINGS
+
+
+def _refused(settings_file: Path, found: str) -> ArmingError:
+    return ArmingError(f"UCG cannot arm its hooks in {settings_file}: {found}. {_WAY_OUT}")
+
+
+def read_settings(project_root) -> dict:
+    """The local settings file of the checkout at `project_root`, an empty object where there is none. Raises
+    ArmingError for a file the arming cannot rewrite."""
+    settings_file = _settings_path(project_root)
+    try:
+        text = settings_file.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeDecodeError) as error:
+        raise _refused(settings_file, f"it cannot be read ({type(error).__name__})") from None
+    try:
+        settings = json.loads(text)
+    except ValueError:
+        raise _refused(settings_file, "it is no JSON") from None
+    if not isinstance(settings, dict):
+        raise _refused(settings_file, "it holds no JSON object")
+    hooks = settings.get("hooks", {})
+    if not isinstance(hooks, dict):
+        raise _refused(settings_file, "its hooks are no object")
+    for event, groups in hooks.items():
+        if not isinstance(groups, list) or not all(isinstance(group, dict) for group in groups):
+            raise _refused(settings_file, f"its {event} hooks are no list of objects")
+        for group in groups:
+            items = group.get("hooks", [])
+            if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+                raise _refused(settings_file, f"a group of its {event} hooks holds no list of objects")
+    permissions = settings.get("permissions", {})
+    allow = permissions.get("allow", []) if isinstance(permissions, dict) else None
+    if not isinstance(allow, list) or not all(isinstance(rule, str) for rule in allow):
+        raise _refused(settings_file, "its permissions.allow is no list of strings")
+    return settings
+
+
+def _is_ucg_item(item: dict) -> bool:
+    command = item.get("command")
+    return isinstance(command, str) and (GUARD_HOOK in command or STOP_HOOK in command)
+
+
+def _write(settings_file: Path, settings: dict) -> None:
+    """Write `settings` whole at `settings_file`, through a new file beside it renamed onto it, with the mode of the
+    file it replaces (a new file is readable by its owner alone)."""
+    try:
+        mode = stat.S_IMODE(os.stat(settings_file).st_mode)
+    except FileNotFoundError:
+        mode = None
+    settings_file.parent.mkdir(parents=True, exist_ok=True)
+    handle, new_file = tempfile.mkstemp(prefix=f".{settings_file.name}.", suffix=".new", dir=settings_file.parent)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps(settings, indent=2) + "\n")
+        if mode is not None:
+            os.chmod(new_file, mode)
+        os.replace(new_file, settings_file)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            os.unlink(new_file)
+        raise
+
+
+def armed_settings(settings: dict, start_path: str, common_dir, skill_root: str = SKILL_ROOT) -> dict:
+    """What step 4 writes in the local settings file that holds `settings`, as `read_settings` read it: UCG's hooks
+    armed in the kernel start form on `start_path`, naming the hook scripts of `skill_root`, and its allow rule."""
+    hooks = {}
+    for event, groups in settings.get("hooks", {}).items():
+        kept = []
+        for group in groups:
+            items = group.get("hooks", [])
+            left = [item for item in items if not _is_ucg_item(item)]
+            if len(left) == len(items):
+                kept.append(group)
+            elif left:
+                kept.append({**group, "hooks": left})
+        hooks[event] = kept
+    guard, stop = (hook_command(start_path, hook, common_dir, skill_root) for hook in (GUARD_HOOK, STOP_HOOK))
+    hooks.setdefault("PreToolUse", []).append({"matcher": "*", "hooks": [{"type": "command", "command": guard, "onFailure": "block"}]})
+    hooks.setdefault("Stop", []).append({"hooks": [{"type": "command", "command": stop}]})
+    permissions = dict(settings.get("permissions", {}))
+    rule = allow_rule(start_path)
+    # An earlier arming's rule is replaced: the rule of a start path a segment record of this repository holds. One of
+    # the same form for another interpreter, which no record holds, is the operator's own and stays.
+    earlier = {allow_rule(path) for path in recorded_start_paths(common_dir)} | {rule}
+    permissions["allow"] = [entry for entry in permissions.get("allow", []) if entry not in earlier] + [rule]
+    return {**settings, "hooks": hooks, "permissions": permissions}
+
+
+# The keys of a segment-record entry that arms UCG's hooks (a launch's first entry, a pin break's, a re-arm's): the
+# real path of the checkout whose local settings file it armed, and the skill root its hook commands name.
+ARMED_CHECKOUT_KEY = "armed_checkout"
+SKILL_ROOT_KEY = "skill_root"
+
+
+def armed_fields(project_root, skill_root: str = SKILL_ROOT) -> dict:
+    """What a segment-record entry records of an arming of the checkout at `project_root` from the skill copy at
+    `skill_root`: the checkout whose local settings file it armed, and the skill root its hook commands name."""
+    return {ARMED_CHECKOUT_KEY: os.path.realpath(project_root), SKILL_ROOT_KEY: skill_root}
+
+
+def arm(project_root, common_dir, start_path: str, settings: dict | None = None, skill_root: str = SKILL_ROOT) -> dict:
+    """Launch step 4: arm UCG's hooks in the kernel start form and the allow rule of `start_path` in the local settings
+    file of the checkout at `project_root`, starting from `settings` as `read_settings` read it (read now when None),
+    the hook commands naming the hook scripts of the skill copy at `skill_root` (this copy unless given); the hook
+    commands and the rule written. Raises ArmingError."""
+    settings_file = _settings_path(project_root)
+    settings = read_settings(project_root) if settings is None else settings
+    guard, stop = (hook_command(start_path, hook, common_dir, skill_root) for hook in (GUARD_HOOK, STOP_HOOK))
+    try:
+        _write(settings_file, armed_settings(settings, start_path, common_dir, skill_root))
+    except OSError as error:
+        raise _refused(settings_file, f"writing it failed ({type(error).__name__}: {error})") from None
+    return {"settings": str(settings_file), "guard": guard, "stop": stop, "allow_rule": allow_rule(start_path)}
+
+
+# ---------------------------------------------------------------------------
+# Step 7: the segment record
+# ---------------------------------------------------------------------------
+
+
+def write_segment_record(common_dir, segment_id: str, entries: list[dict]) -> None:
+    """Launch step 7: append `entries`, in order, to the segment record of `segment_id`, each carrying the schema and
+    the segment; the one function that writes the segment record."""
+    path = record_path("segment-record", common_dir, segment_id=segment_id, name=pin_common.SEGMENT_RECORD)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    for entry in entries:
+        record_io.append(path, {**entry, "schema": pin_common.SEGMENT_SCHEMA, "segment": segment_id})
+
+
+# ---------------------------------------------------------------------------
+# The step log, and step 10: its listing since the last pin
+# ---------------------------------------------------------------------------
+
+# The step-log entry kinds a launch consumes, by the key `entry`.
+BOUNDARY_DECLARATION = "boundary-declaration"
+PIN_BREAK_RULING = "pin-break-ruling"
+BROKEN_STATE_RULING = "broken-state-ruling"
+TRIGGER_KINDS = (BOUNDARY_DECLARATION, PIN_BREAK_RULING, BROKEN_STATE_RULING)
+# The key a carrier holds the hashes of the step-log entries it consumes under.
+CONSUMED_KEY = "consumed_step_log_entries"
+# The listing's name in its segment's folder, and the key its digest stands under in the segment record.
+STEP_LOG_LISTING = "step-log-listing"
+LISTING_DIGEST_KEY = "step_log_listing_digest"
+STEP_LOG_SCHEMA = 1
+LISTING_SCHEMA = 1
+
+
+# What a refusal on a log that does not read as one names as the way out: for a log UCG writes, its lines put back;
+# for the step log, which only the operator writes, the line it names mended or removed.
+LOG_WAY_OUT = "put its lines back as UCG wrote them, outside the session"
+STEP_LOG_WAY_OUT = "mend or remove that line, outside the session"
+
+
+def read_log(path, schema: int, *, operator: bool = False) -> list[dict]:
+    """Every entry of the log at `path`; none when it is absent. Raises record_io.NewerSchemaError, naming the file and
+    that release, where an entry carries a schema a newer UCG release wrote; record_io.RecordError, naming the file,
+    the line and the way out, where it does not read as a log; and the OSError of a read that fails otherwise, which
+    names the file. A log a launch reads as holding no entry sets what it consumed pending again. With `operator`, the
+    log is one only the operator writes, the step log (record_io.read_lines): a line that holds only white space is no
+    entry, a last line with no line feed is read as a whole line, a line after the last whole entry and an entry UCG
+    cannot write back refuse it, each refusal naming the line by its place in the file, and the way out is the line
+    mended or removed (STEP_LOG_WAY_OUT), not put back as UCG wrote it (LOG_WAY_OUT)."""
+    try:
+        return record_io.read_lines(path, schema=schema, operator=operator)
+    except FileNotFoundError:
+        return []
+    except record_io.NewerSchemaError:
+        raise
+    except record_io.RecordError as error:
+        raise record_io.RecordError(f"{error}; {STEP_LOG_WAY_OUT if operator else LOG_WAY_OUT}") from None
+
+
+def _segment_names(common_dir) -> list[str]:
+    """The names in the state root's segments folder that name a segment, in order; none where that folder is absent.
+    A stray name there (a dot-file a file manager leaves, say) names none."""
+    # The folder every segment's folder lies in, found through a segment id that stands for any.
+    segments = record_path("segment-record", common_dir, segment_id="any", name="any").parent.parent
+    return sorted(name for name in os.listdir(segments) if SEGMENT_ID.fullmatch(name)) if segments.is_dir() else []
+
+
+def refuse_unreadable_logs(common_dir, since: str | None) -> None:
+    """Read, by read_log, every log a launch or a re-arm reads to tell what is pending, what each segment consumed and
+    where the step log was last listed: the step log, the record of each segment, and the step-log listings of the
+    segment `since`, which it lists the step log from (step_log_since; none where `since` is None). Raises as read_log
+    does, so a launch and a re-arm that call it before they write anything refuse in one line naming the file, never
+    reading it as holding no entry."""
+    step_log_entries(common_dir)
+    for name in _segment_names(common_dir):
+        read_log(record_path("segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD), pin_common.SEGMENT_SCHEMA)
+    if since is not None:
+        read_log(record_path("segment-record", common_dir, segment_id=since, name=STEP_LOG_LISTING), LISTING_SCHEMA)
+
+
+def step_log_entries(common_dir) -> list[dict]:
+    """Every entry of the step log, in order, read as a log only the operator writes (read_log's `operator`): a line
+    that holds only white space is no entry, and a line that does not read is named with the way out of mending or
+    removing it."""
+    return read_log(record_path("step-log", common_dir), STEP_LOG_SCHEMA, operator=True)
+
+
+# The segment-record entries of a pin break: the first, which records its listing's digest, and the closing one, which
+# it writes last once its pin is written.
+PIN_BREAK_ENTRY = "pin-break"
+PIN_BREAK_CLOSING = "pin-break-consumed"
+
+
+def completed_listings(common_dir, segment: str) -> set[str]:
+    """The digests of the step-log listings of the segment `segment` whose pin completed, as its record holds them:
+    the one its `launch` entry records; each one a `pin-break` entry records once the `pin-break-consumed` entry that
+    closes it follows; and each one another entry records (a rearm.py entry, which it writes before its pin) once both
+    pin-history copies hold every line that entry carries. A listing a launch, a pin break or a re-arm stopped after
+    left is none of them."""
+    done: set[str] = set()
+    opened = None
+    pinned = None
+    for entry in pin_common.segment_entries(common_dir, segment) or ():
+        kind, digest = entry.get("entry"), entry.get(LISTING_DIGEST_KEY)
+        if kind == PIN_BREAK_ENTRY:
+            opened = digest
+        elif kind == PIN_BREAK_CLOSING:
+            if isinstance(opened, str):
+                done.add(opened)
+            opened = None
+        elif not isinstance(digest, str):
+            continue
+        elif kind == pin_common.LAUNCH_ENTRY:
+            done.add(digest)
+        else:
+            carried = entry.get(pin_common.CARRIED_KEY)
+            pinned = pin_common.history_hashes(common_dir) if pinned is None else pinned
+            if isinstance(carried, list) and carried and set(carried) <= pinned:
+                done.add(digest)
+    return done
+
+
+def step_log_since(common_dir, since: str | None) -> tuple[int, list[dict]]:
+    """Where the step-log entries since the last pin start, the last pin being the latest listing of the segment
+    `since` that says where it ended (an integer `to`) and whose pin completed (completed_listings), and every entry
+    of the step log; it writes nothing. With no such listing, every entry is listed."""
+    entries = step_log_entries(common_dir)
+    start = 0
+    # With no segment `since` there is no listing to read: its path names none, and it is absent.
+    listed = read_log(record_path("segment-record", common_dir, segment_id=str(since), name=STEP_LOG_LISTING), LISTING_SCHEMA)
+    completed = completed_listings(common_dir, since) if since is not None else set()
+    ends = [
+        entry["to"]
+        for entry in listed
+        if isinstance(entry.get("to"), int) and not isinstance(entry["to"], bool) and pin_common.entry_hash(entry) in completed
+    ]
+    # A log now shorter than the last listing names no place to start from: every entry is listed.
+    if ends and 0 <= ends[-1] <= len(entries):
+        start = ends[-1]
+    return start, entries
+
+
+def pending_entries(common_dir) -> list[tuple[dict, str]]:
+    """The step-log entries a launch consumes that no carrier holds the hash of, each with its hash."""
+    consumed: set[str] = set()
+    for name in _segment_names(common_dir):
+        for carrier in read_log(record_path("segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD), pin_common.SEGMENT_SCHEMA):
+            hashes = carrier.get(CONSUMED_KEY)
+            if isinstance(hashes, list):
+                consumed.update(hashes)
+    pending = []
+    for entry in step_log_entries(common_dir):
+        if entry.get("entry") in TRIGGER_KINDS:
+            digest = pin_common.entry_hash(entry)
+            if digest not in consumed:
+                pending.append((entry, digest))
+    return pending
+
+
+def unfinished(common_dir, current: str | None) -> bool:
+    """Whether the latest segment holds no completed launch: no segment folder holds a record that reads, the current
+    segment's record holds no start path (the guard then refuses every kernel call but preflight), or it holds no
+    `launch` entry (a launch stopped or refused past its first write)."""
+    if current is None:
+        return True
+    entries = pin_common.segment_entries(common_dir, current) or []
+    if not any(isinstance(entry.get("start_path"), str) for entry in entries):
+        return True
+    return not any(entry.get("entry") == pin_common.LAUNCH_ENTRY for entry in entries)
+
+
+def launch_due(common_dir) -> bool:
+    """Whether preflight's segment launch is due on the repository whose git common dir is `common_dir`, as preflight
+    tells it: the repository holds no pin witness, its step log holds an entry a launch consumes that no launch has
+    consumed, or its latest segment holds no completed launch."""
+    if not pin_common.has_pin(common_dir):
+        return True
+    return bool(pending_entries(common_dir)) or unfinished(common_dir, pin_common.current_segment(common_dir))
+
+
+def list_step_log(common_dir, segment_id: str, *, since: str | None) -> tuple[dict, str]:
+    """Launch step 10: store the listing of every step-log entry since the last pin in the folder of `segment_id`,
+    the last pin being the latest listing of the segment `since` whose pin completed; the listing, and its digest."""
+    start, entries = step_log_since(common_dir, since)
+    listing = {
+        "schema": LISTING_SCHEMA,
+        "segment": segment_id,
+        "listed_at": record_io.utc_time(),
+        "from": start,
+        "to": len(entries),
+        "entries": entries[start:],
+    }
+    path = record_path("segment-record", common_dir, segment_id=segment_id, name=STEP_LOG_LISTING)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record_io.append(path, listing)
+    return listing, pin_common.entry_hash(listing)

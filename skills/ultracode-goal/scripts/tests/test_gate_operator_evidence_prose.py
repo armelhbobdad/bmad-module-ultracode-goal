@@ -109,7 +109,7 @@ def test_the_operator_route_comes_before_the_reloop_route():
 
 _ROUTE_CHECKS = {
     "runs on every FAIL": lambda s: "On every gate_status FAIL, first run" in s,
-    "names the script": lambda s: "uv run {skill-root}/scripts/operator_owed.py" in s,
+    "names the script": lambda s: "<start path> -I -S -B {skill-root}/scripts/operator_owed.py" in s,
     "escalates with the kind on owed: true": lambda s: bool(
         re.search(r"On `owed: true`, take `escalate` with `kind` `operator-evidence-owed`", s)
     ),
@@ -136,8 +136,8 @@ def test_the_operator_route_states_its_contract():
 
 def test_the_documented_command_parses_with_the_scripts_own_parser():
     route = _operator_route()
-    line = next(ln for ln in route.splitlines() if ln.startswith("uv run {skill-root}/scripts/operator_owed.py"))
-    argv = shlex.split(re.sub(r"\{[^}]+\}|<[^>]+>", "x", line))[3:]
+    line = next(ln for ln in route.splitlines() if ln.startswith("<start path> -I -S -B {skill-root}/scripts/operator_owed.py"))
+    argv = shlex.split(re.sub(r"\{[^}]+\}|<[^>]+>", "x", line))[5:]
     args = _load_script().build_parser().parse_args(argv)
     assert args.profile == "production" and args.nfr and args.test_review and args.tests_ran
 

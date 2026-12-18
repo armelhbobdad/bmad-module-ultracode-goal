@@ -4917,8 +4917,11 @@ def test_csr_store_segment_denied_under_each_separator_set(
 
 
 def test_csr_each_separator_set_is_load_bearing(guard_module, tmp_path: Path, monkeypatch) -> None:
-    """CSR-UNIT-010 twin: drop the sets that expose a tail and it hides behind
-    the exempt lead, so each set is what denies its own case."""
+    """CSR-UNIT-010 twin: drop the sets that expose a tail, and the lexer's
+    reading of the whole command beside them (_whole_simple_commands), and it
+    hides behind the exempt lead, so each set is what denies its own case where
+    the lexer's reading is gone; with the sets gone, that reading alone denies
+    it too."""
     store = tmp_path / "home" / ".ultracode-goal" / "recall"
     root = (os.path.normcase(os.path.abspath(store)),)
     cwd = str(tmp_path)
@@ -4926,6 +4929,7 @@ def test_csr_each_separator_set_is_load_bearing(guard_module, tmp_path: Path, mo
     lead = f"uv run {_PINNED_RECALL.as_posix()} filter --store {store.as_posix()}"
     tail = f"cat {store.as_posix()}/runs/x.jsonl"
     shipped = guard_module._STORE_SEPARATOR_SETS
+    lexer_reading = guard_module._whole_simple_commands
     for command, without_its_sets in (
         (f"{lead} ; {tail}", (r"(?!)",)),  # no split at all
         (f"{lead}\n{tail}", shipped[:1]),  # no newline set
@@ -4933,8 +4937,11 @@ def test_csr_each_separator_set_is_load_bearing(guard_module, tmp_path: Path, mo
     ):
         assert guard_module._store_segment(command, root, cwd, homes) is not None, command
         monkeypatch.setattr(guard_module, "_STORE_SEPARATOR_SETS", without_its_sets)
+        assert guard_module._store_segment(command, root, cwd, homes) is not None, command
+        monkeypatch.setattr(guard_module, "_whole_simple_commands", lambda *_args: [])
         assert guard_module._store_segment(command, root, cwd, homes) is None, command
         monkeypatch.setattr(guard_module, "_STORE_SEPARATOR_SETS", shipped)
+        monkeypatch.setattr(guard_module, "_whole_simple_commands", lexer_reading)
 
 
 def _git_classifier_separator_sets() -> tuple[str, ...]:
@@ -6237,7 +6244,8 @@ def test_csr_latch_spelling_denied(latch_world: _StoreWorld, spelling: str, chan
 
 def test_csr_latch_reached_through_a_symlink_denied(latch_world: _StoreWorld) -> None:
     """AC-29: a link to the latch, and a link to its folder, lead to the latch,
-    so writing through either is a change; reading through one is not."""
+    so writing through either is a change, and a Bash read through one names
+    the latch too; the Read tool reads through one."""
     to_latch = latch_world.tmp / "latch-link.json"
     to_folder = latch_world.tmp / "impl-link"
     _symlink_or_skip(to_latch, latch_world.latch)
@@ -6249,7 +6257,8 @@ def test_csr_latch_reached_through_a_symlink_denied(latch_world: _StoreWorld) ->
             ("Write", {"file_path": path, "content": "{}"}),
         ):
             _assert_latch_denied(*_run_in(latch_world, tool, tool_input), latch_world.latch)
-    _assert_allowed(*_bash(latch_world, f"cat {to_latch.as_posix()}"))
+    _assert_latch_denied(*_bash(latch_world, f"cat {to_latch.as_posix()}"), latch_world.latch)
+    _assert_allowed(*_run_in(latch_world, "Read", {"file_path": to_latch.as_posix()}))
 
 
 @pytest.mark.parametrize(
@@ -6434,9 +6443,6 @@ def _latch_unsure_reads(world: _StoreWorld) -> dict[str, str]:
         "rematch": f'[[ {latch} =~ .* ]] && rm -f "$BASH_REMATCH"',
         "rematch-group": f'[[ {_LATCH_REL} =~ (.*) ]] && rm -f "${{BASH_REMATCH[1]}}"',
         "rematch-newline": f'[[ {latch} =~ .* ]]\nmv "$BASH_REMATCH" {other}',
-        # The guard splits at `|` whatever the quoting, so a quoted pipe in a
-        # read's pattern makes a "pipe" into a piece that is not a read.
-        "quoted-pipe-in-a-pattern": f"grep -E 'run_id|recall' {latch}",
         # The file name alone, in a command that is not a read, is denied.
         "name-mention": "echo 'the latch is .mem-state.json'",
     }
@@ -6471,7 +6477,6 @@ _LATCH_UNSURE_READS = (
     "rematch",
     "rematch-group",
     "rematch-newline",
-    "quoted-pipe-in-a-pattern",
     "name-mention",
 )
 
@@ -6503,7 +6508,6 @@ def _latch_reads(world: _StoreWorld) -> dict[str, str]:
         "double-bracket": f"[[ -f {latch} ]]",
         "cat-piped-into-jq": f"cat {latch} | jq -r .run_id",
         "read-then-other-work": f"cat {latch} && echo done",
-        "if-test": f"if [ -e {latch} ]; then echo present; fi",
         "safe-assignment": f"LC_ALL=C grep run_id {latch}",
         "glob-listing": "ls _bmad-output/implementation-artifacts/.mem*",
         "cd-then-cat-by-name": f"cd {_LATCH_DIR} && cat .mem-state.json",
@@ -6528,7 +6532,6 @@ _LATCH_READS = (
     "double-bracket",
     "cat-piped-into-jq",
     "read-then-other-work",
-    "if-test",
     "safe-assignment",
     "glob-listing",
     "cd-then-cat-by-name",
@@ -6537,9 +6540,13 @@ _LATCH_READS = (
 
 
 @pytest.mark.parametrize("name", _LATCH_READS)
-def test_csr_bash_read_of_the_latch_allowed(latch_world: _StoreWorld, name: str) -> None:
-    """AC-30: a Bash read of the latch passes, so Finalize can read it."""
-    _assert_allowed(*_bash(latch_world, _latch_reads(latch_world)[name]))
+def test_csr_bash_read_of_the_latch_denied(latch_world: _StoreWorld, name: str) -> None:
+    """A Bash read of the latch is refused, a read in a pipeline of reads too:
+    the guard cannot tell from a command's text all that bash does with a path
+    it names. The deny names the tools that read it, which Finalize uses."""
+    reason = _assert_latch_denied(*_bash(latch_world, _latch_reads(latch_world)[name]), latch_world.latch)
+    assert "names the run latch and may change it." in reason
+    assert "read it with the Read tool, or list it with the Glob tool; the guard leaves those alone" in reason
 
 
 def test_csr_read_tools_on_the_latch_allowed(latch_world: _StoreWorld) -> None:
@@ -6644,8 +6651,9 @@ def test_csr_compound_whose_second_segment_changes_the_latch_denied(
 @pytest.mark.parametrize("latch", sorted(_PRESENT_LATCHES))
 def test_csr_latch_path_rule_holds_under_every_present_latch(latch_world: _StoreWorld, latch: str) -> None:
     """AC-29: whatever the latch holds (v1, v2 of any colour, unreadable,
-    another version), changing it is denied and reading it is not. The rule
-    reads no latch, so the no-store latches of C-2 are covered too."""
+    another version), changing it is denied, a Bash read of it too, and the
+    Read tool is not. The rule reads no latch, so the no-store latches of C-2
+    are covered too."""
     _write_state(latch_world.impl, _PRESENT_LATCHES[latch](latch_world.store))
     path = latch_world.latch.as_posix()
 
@@ -6654,7 +6662,7 @@ def test_csr_latch_path_rule_holds_under_every_present_latch(latch_world: _Store
         ("Write", {"file_path": path, "content": "{}"}),
     ):
         _assert_latch_denied(*_run_in(latch_world, tool, tool_input), latch_world.latch)
-    _assert_allowed(*_bash(latch_world, f"cat {path}"))
+    _assert_latch_denied(*_bash(latch_world, f"cat {path}"), latch_world.latch)
     _assert_allowed(*_run_in(latch_world, "Read", {"file_path": path}))
 
 
@@ -6671,10 +6679,10 @@ def test_csr_no_latch_leaves_the_latch_path_alone(latch_world: _StoreWorld) -> N
 
 def test_csr_latch_path_deny_reason_states_the_rule(guard_module, latch_world: _StoreWorld) -> None:
     """The reason quotes the segment, says the model may read the latch but not
-    change it and what counts as a read, with the reader list taken from the
-    guard itself, then ends with the note for the person (AC-33). It gives no
-    recipe for changing the latch (PR 3 review D1): the pinned `latch` and
-    `unlatch` calls are exempt by path, so a reason that named them would
+    change it, that a Bash command that names it is refused, a read included,
+    and how to read it, then ends with the note for the person (AC-33). It
+    gives no recipe for changing the latch (PR 3 review D1): the pinned `latch`
+    and `unlatch` calls are exempt by path, so a reason that named them would
     hand the model the one way past the rule it was just told not to take."""
     latch = latch_world.latch.as_posix()
     reason = _assert_latch_denied(*_bash(latch_world, f"rm -f {latch}"), latch_world.latch)
@@ -6683,77 +6691,36 @@ def test_csr_latch_path_deny_reason_states_the_rule(guard_module, latch_world: _
     # that the 160-character cut falls inside the latch path.
     assert f"segment {guard_module._shown('rm -f ' + latch)} names the run latch and may change it." in reason
     assert "the model's tool calls may read it but not change it" in reason
-    assert "a `|` counts as a pipe even inside quotes" in reason
-    for name in guard_module._LATCH_READERS:
-        assert f"`{name}`" in reason
+    assert "a Bash or Monitor command that names it is refused, a read included" in reason
+    assert "read it with the Read tool, or list it with the Glob tool; the guard leaves those alone" in reason
+    for gone in ("plain read", "pipeline of such reads", "`cat`"):
+        assert gone not in reason, f"the deny still says {gone!r}"
     for recipe in ("unlatch", "mem_recall.py", "`latch` writes"):
         assert recipe not in reason, f"the deny names {recipe!r}"
 
 
-_PIPE_CHECK = "    if not _PIPE.search(command):\n        return True\n"
-_BARE_READER = "    return not rest or rest[0] in _LATCH_READERS"
-_READ_REFUSED_LINE = '_READ_REFUSED = (">", "`", "$(", "<(", "=~")'
+_NAMED_CHECK = "        if names(spelled[start:end]):\n            return \"\"\n"
+# The store rule's lexer reading of the whole command, which finds a name the split reading finds as well.
+_WHOLE_READING = (
+    "        for segment, why in _whole_simple_commands(reading, command, lambda text: text):\n",
+    "        for segment, why in ():\n",
+)
 _NAME_PASSED = "                name=state_path.name,\n"
 
 
-def test_mutant_without_the_pipe_check_lets_a_read_hand_the_path_on(
-    latch_world: _StoreWorld, tmp_path: Path
-) -> None:
-    """Twin: drop the pipe check and `ls <latch> | xargs rm` reads as a read;
-    the controls still hold, so it is the pipe check the deny rests on."""
-    mutant = _write_mutant(tmp_path, "no_pipe_check", _PIPE_CHECK, "    return True\n")
+def test_mutant_without_the_named_check_lets_a_read_through(latch_world: _StoreWorld, tmp_path: Path) -> None:
+    """Twin: drop the check that a command bash runs names the latch, with the
+    lexer's reading of the whole command the store rule makes beside it
+    (_whole_simple_commands), and a read of it, and a removal too, pass as a
+    name bash runs no command on; the check is what refuses them, while a name
+    only a comment holds passes either way."""
+    mutant = _write_mutant_multi(tmp_path, "no_named_check", [(_NAMED_CHECK, "        pass\n"), _WHOLE_READING])
     latch = latch_world.latch.as_posix()
 
-    _assert_allowed(*_bash(latch_world, f"ls {latch} | xargs rm", hook=mutant))
     _assert_allowed(*_bash(latch_world, f"cat {latch}", hook=mutant))
-    _assert_latch_denied(*_bash(latch_world, f"rm -f {latch}", hook=mutant), latch_world.latch)
-
-
-def test_mutant_reader_by_basename_lets_a_written_cat_through(
-    latch_world: _StoreWorld, tmp_path: Path
-) -> None:
-    """Twin: match the reader by basename and a `./cat` the model wrote counts
-    as a read; the bare name is what keeps it out."""
-    mutant = _write_mutant(
-        tmp_path,
-        "reader_by_basename",
-        _BARE_READER,
-        "    return not rest or os.path.basename(rest[0]) in _LATCH_READERS",
-    )
-    latch = latch_world.latch.as_posix()
-
-    _assert_allowed(*_bash(latch_world, f"./cat {latch}", hook=mutant))
-    _assert_latch_denied(*_bash(latch_world, f"rm -f {latch}", hook=mutant), latch_world.latch)
-
-
-def test_mutant_read_allowing_redirection_lets_cat_overwrite_the_latch(
-    latch_world: _StoreWorld, tmp_path: Path
-) -> None:
-    """Twin: let a read carry `>` and `cat <other> > <latch>` overwrites the
-    latch as a "read"; refusing `>` is what denies it."""
-    mutant = _write_mutant(
-        tmp_path, "read_allows_redirection", _READ_REFUSED_LINE, '_READ_REFUSED = ("`", "$(", "<(", "=~")'
-    )
-    latch = latch_world.latch.as_posix()
-    other = (latch_world.tmp / "other.json").as_posix()
-
-    _assert_allowed(*_bash(latch_world, f"cat {other} > {latch}", hook=mutant))
-    _assert_latch_denied(*_bash(latch_world, f"rm -f {latch}", hook=mutant), latch_world.latch)
-
-
-def test_mutant_read_allowing_a_regex_match_hands_the_path_on(
-    latch_world: _StoreWorld, tmp_path: Path
-) -> None:
-    """Twin: let a read carry `=~` and `[[ <latch> =~ .* ]] && rm
-    "$BASH_REMATCH"` passes, its `rm` never naming the latch; refusing `=~`
-    is what denies it."""
-    mutant = _write_mutant(
-        tmp_path, "read_allows_regex_match", _READ_REFUSED_LINE, '_READ_REFUSED = (">", "`", "$(", "<(")'
-    )
-    latch = latch_world.latch.as_posix()
-
-    _assert_allowed(*_bash(latch_world, f'[[ {latch} =~ .* ]] && rm -f "$BASH_REMATCH"', hook=mutant))
-    _assert_allowed(*_bash(latch_world, f"[[ -f {latch} ]]", hook=mutant))
+    _assert_allowed(*_bash(latch_world, f"rm -f {latch}", hook=mutant))
+    _assert_latch_denied(*_bash(latch_world, f"cat {latch}"), latch_world.latch)
+    _assert_allowed(*_bash(latch_world, f"echo sample # {latch}"))
 
 
 def test_mutant_without_the_file_name_lets_a_cd_reach_the_latch(
@@ -6770,6 +6737,186 @@ def test_mutant_without_the_file_name_lets_a_cd_reach_the_latch(
     _assert_latch_denied(
         *_bash(latch_world, f"rm -f {latch_world.latch.as_posix()}", hook=mutant), latch_world.latch
     )
+
+
+# --- Text handed to a shell, read a second time ------------------------------------
+# A payload a shell runs names the latch or the store with a quote beside a glob, a separator (`;`, `&&`, `||`, `|`)
+# inside the payload or inside another quoted argument, a `find -exec sh -c ... \;`, a trailing comment that holds an
+# apostrophe, a variable handed to eval, an ANSI-C quote inside the payload and a prompt bash expands under `set -x`
+# among them. Each is refused, and real bash removes the file each one names; a copy of the guard that reads no word a
+# second time (_inner_words), and one that reads no payload as a command of its own (_payloads_below), each let one
+# through.
+_SECOND_READING_COPIES = {
+    "a-word-read-again": [("        inner = _hands_text_to_a_shell(command)\n", "        inner = False\n")],
+    "a-payload-read-again": [
+        (
+            "        for payload in _payloads_below(text, depth):\n            found = _store_segment(\n",
+            "        for payload in ():\n            found = _store_segment(\n",
+        )
+    ],
+}
+
+
+def _second_readings() -> dict[str, tuple[str, str]]:
+    """Each command, with what it removes: the latch or the store's sample file."""
+    cases: dict[str, tuple[str, str]] = {}
+    for kept, spelled in (("latch", f'{_LATCH_DIR}/".mem"*'), ("store", '~/.ultracode-goal/"re"c*/sample.jsonl')):
+        for name, command in {
+            "a-shell-payload": f"bash -c 'rm -f {spelled}'",
+            "a-separator-in-the-payload": f"bash -c 'true; rm -f {spelled}'",
+            "an-and-in-the-payload": f"eval 'cd . && rm -f {spelled}'",
+            "an-or-in-the-payload": f"bash -c 'false || rm -f {spelled}'",
+            "a-pipe-in-the-payload": f"bash -c 'echo sample | rm -f {spelled}'",
+            "a-separator-piped-into-a-shell": f"printf '%s\\n' 'true; rm -f {spelled}' | bash",
+            "a-separator-in-another-quoted-argument": f"rm -f 'sample;tail' {spelled}",
+            "a-find-exec": f"find . -maxdepth 0 -exec sh -c 'rm -f {spelled}' \\;",
+            "a-trailing-comment-with-an-apostrophe": f"bash -c 'rm -f {spelled}' # it's the sample",
+        }.items():
+            cases[f"{name}-{kept}"] = (command, kept)
+    cases["a-variable-handed-to-eval-store"] = ("x='rm -f ~/.ultracode-goal/\"re\"c*/sample.jsonl'; eval \"$x\"", "store")
+    cases["a-prompt-under-xtrace-store"] = ("PS4='$(rm -f ~/.ultracode-goal/\"re\"c*/sample.jsonl)'; set -x; :", "store")
+    cases["an-ansi-c-quote-in-the-payload-latch"] = (f"bash -c \"rm -f {_LATCH_DIR}/\\$'\\\\x2e'mem-state.json\"", "latch")
+    cases["an-ansi-c-quote-in-the-payload-store"] = ("bash -c \"rm -f ~/.ultracode-goal/\\$'\\\\x72'ecall/sample.jsonl\"", "store")
+    return cases
+
+
+@pytest.mark.skipif(shutil.which("bash") is None, reason="bash is not installed, so there is no bash to hold the reading against")
+def test_text_handed_to_a_shell_is_read_a_second_time(latch_world: _StoreWorld, tmp_path: Path) -> None:
+    store_file = latch_world.store / "sample.jsonl"
+    cases = _second_readings()
+    state = latch_world.latch.read_bytes()
+
+    wrong = []
+    bash = shutil.which("bash")
+    for name, (command, kept) in cases.items():
+        store_file.write_text("{}\n", encoding="utf-8")
+        subprocess.run(
+            [bash, "--norc", "--noprofile", "-c", command],
+            cwd=latch_world.cwd,
+            env={"PATH": "/usr/bin:/bin", "HOME": str(latch_world.home), "LC_ALL": "C"},
+            timeout=60,
+            capture_output=True,
+        )
+        if (latch_world.latch if kept == "latch" else store_file).exists():
+            wrong.append(f"{name}: bash removes no {kept} for {command!r}")
+        latch_world.latch.write_bytes(state)
+    store_file.write_text("{}\n", encoding="utf-8")
+
+    for name, (command, _kept) in cases.items():
+        code, out = _bash(latch_world, command)
+        if code != 2:
+            wrong.append(f"{name}: let through")
+        else:
+            _assert_latch_denied(code, out, latch_world.latch)
+    for reading, edits in _SECOND_READING_COPIES.items():
+        mutant = _write_mutant_multi(tmp_path, reading, edits)
+        let_through = [name for name, (command, _kept) in cases.items() if _bash(latch_world, command, hook=mutant)[0] != 2]
+        if not let_through:
+            wrong.append(f"a copy of the guard without {reading} still refuses every command")
+    assert wrong == []
+
+
+def test_an_interpreter_body_is_no_shell_text_beside_a_hand_off(latch_world: _StoreWorld) -> None:
+    """A heredoc body fed to a program that is no shell is that program's input, never text a shell runs, whatever
+    later command may hand text to one: Python whose quoting bash cannot read is let through beside a runner whose word
+    may be a shell, a `bash -c` or a parameter as the command word, and the same body is refused where a shell runs
+    it."""
+    body = "names = load(sample)[\"inputs\"][\".sample/notes\"][\"entries\"]\nold = '''it's'''\n"
+    allowed = {
+        "beside-a-runner": f"python3 - <<'EOF'\n{body}EOF\nuv run pytest $T/test_sample.py",
+        "beside-a-shell-payload": f"python3 - <<'EOF'\n{body}EOF\nbash -c 'ls'",
+        "beside-a-parameter-command": f"python3 - <<'EOF'\n{body}EOF\n$RUNNER sample",
+        "with-a-hand-off-on-its-own-line": f"python3 - <<'EOF' && bash -c 'ls'\n{body}EOF",
+    }
+    refused = {
+        "a-body-a-shell-runs": f"bash <<'EOF'\n{body}EOF",
+        "a-body-piped-into-a-shell": f"cat <<'EOF' | bash\n{body}EOF",
+    }
+    wrong = []
+    for name, command in allowed.items():
+        code, out = _bash(latch_world, command)
+        if (code, out) != (0, None):
+            wrong.append(f"{name}: refused ({out})")
+    for name, command in refused.items():
+        code, out = _bash(latch_world, command)
+        reason = (out or {}).get("hookSpecificOutput", {}).get("permissionDecisionReason", "")
+        if code != 2 or not reason.startswith("Cross-Session Recall guard: "):
+            wrong.append(f"{name}: {code} ({reason[:160]})")
+    assert wrong == []
+
+
+def test_the_text_a_shell_runs_is_found_beside_a_data_body(latch_world: _StoreWorld) -> None:
+    """Beside a `cat` heredoc whose body is data, the latch rule finds the text a shell runs in the command as written,
+    not in the command without that body, whose heredoc operator no delimiter line then ends: Python whose backquotes
+    hold an unclosed quote is let through, and a shell's payload that removes the latch is refused."""
+    latch = latch_world.latch.as_posix()
+    data = "cat >> notes.md <<'EOF'\nDone.\nEOF"
+    allowed = "python3 - <<'EOF'\nnote = \"\"\"Run `ls` then\n`sample:**\"\"\"\nprint(note)\nEOF\n" + data
+    _assert_allowed(*_bash(latch_world, allowed))
+    _assert_latch_denied(*_bash(latch_world, f"{data}\nbash -c 'rm -f {latch}'"), latch_world.latch)
+# A command that names the latch is refused, a read included, whatever bash
+# command names it; a command is read as written and with its line
+# continuations taken out; and a heredoc body a known interpreter other than a
+# shell runs changes nothing a later `cat` or `tee` runs, while the paths it
+# names still count.
+
+
+def _bash_readings(world: _StoreWorld) -> dict[str, tuple[str, str]]:
+    """Each case: the rule that refuses it (`latch`, `store`) or `allow`, and its command."""
+    latch = world.latch.as_posix()
+    report = _report(world)
+    return {
+        "a-case-pattern": ("latch", f"case cat in cat) rm -f {latch};; esac"),
+        "a-for-variable": ("latch", f'for cat in {latch}; do rm -f "$cat"; done'),
+        "a-select-variable": ("latch", f'select cat in {latch}; do rm -f "$cat"; break; done'),
+        "a-test-in-an-if": ("latch", f"if [ -e {latch} ]; then echo present; fi"),
+        "a-read-in-a-subshell": ("latch", f"(cat {latch})"),
+        "a-read-piped-into-tee": ("latch", f"cat {latch} | tee {world.tmp.as_posix()}/sample.txt"),
+        "the-latch-name-split-by-a-continuation": ("latch", f"rm -f {world.impl.as_posix()}/.mem-sta\\\nte.json"),
+        "the-store-split-by-a-continuation": ("store", f"cat {world.home.as_posix()}/.ultracode-goal/rec\\\nall/x.jsonl"),
+        "an-interpreter-heredoc-that-removes-the-latch": ("latch", f"python3 - <<'EOF'\nimport os\nos.remove({latch!r})\nEOF"),
+        "a-quoted-pipe-in-a-pattern": ("latch", f"grep -E 'run_id|recall' {latch}"),
+        "a-test-then-an-echo": ("latch", f"[ -e {latch} ] && echo present"),
+        "a-read-then-a-pipeline-of-other-work": ("latch", f"cat {latch}; git log --oneline | head -3"),
+        "a-latch-name-after-an-interpreter-heredoc": (
+            "allow",
+            f"python3 - <<'EOF'\nsample=1\nEOF\ncat >> {report} <<'EOF'\nThe latch is .mem-state.json.\nEOF",
+        ),
+        "a-store-path-after-an-interpreter-heredoc": (
+            "allow",
+            f"node <<'EOF'\nsample=1\nEOF\ncat >> {report} <<'EOF'\nThe store is {world.s}.\nEOF",
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "a-case-pattern",
+        "a-for-variable",
+        "a-select-variable",
+        "a-test-in-an-if",
+        "a-read-in-a-subshell",
+        "a-read-piped-into-tee",
+        "the-latch-name-split-by-a-continuation",
+        "the-store-split-by-a-continuation",
+        "an-interpreter-heredoc-that-removes-the-latch",
+        "a-quoted-pipe-in-a-pattern",
+        "a-test-then-an-echo",
+        "a-read-then-a-pipeline-of-other-work",
+        "a-latch-name-after-an-interpreter-heredoc",
+        "a-store-path-after-an-interpreter-heredoc",
+    ],
+)
+def test_csr_a_command_read_as_bash_reads_it(latch_world: _StoreWorld, name: str) -> None:
+    rule, command = _bash_readings(latch_world)[name]
+    code, out = _bash(latch_world, command)
+    if rule == "latch":
+        _assert_latch_denied(code, out, latch_world.latch)
+    elif rule == "store":
+        _assert_mem_denied(code, out)
+    else:
+        _assert_allowed(code, out)
 
 
 # --- Heredoc bodies that are data (issue #176) -----------------------------------
@@ -6874,16 +7021,6 @@ def test_csr_the_report_body_still_denies_where_bash_runs_it(latch_world: _Store
     ):
         reason = _assert_latch_denied(*_bash(latch_world, command, cwd=latch_world.impl), latch_world.latch)
         assert "names the run latch and may change it." in reason
-
-
-def test_csr_data_heredoc_keeps_reads_of_the_latch_a_read(latch_world: _StoreWorld) -> None:
-    """A body's table `|` no longer makes the command count as piped, so a
-    read of the latch beside the report stays a read. (`tee -a`, not `cat >>`:
-    the separator set without the newline reads the two lines as one segment,
-    and a `>` in it is no read.)"""
-    latch = latch_world.latch.as_posix()
-    command = f"cat {latch}\ntee -a {_report(latch_world)} <<'EOF'\n{_REPORT_BODY}EOF"
-    _assert_allowed(*_bash(latch_world, command, cwd=latch_world.impl))
 
 
 def test_csr_unquoted_heredoc_prose_passes_and_its_substitutions_are_read(latch_world: _StoreWorld) -> None:
@@ -7159,8 +7296,9 @@ def test_mutant_without_a_narrowed_check_a_shell_runs_the_body(
 # _command_rebinds reads a command's segment heads split at blanks, so it used
 # to miss a rebinding dressed as arithmetic, as a hash-array entry, or as an
 # assignment whose value opens a substitution (shlex splits it). Each of these
-# changes what a later `cat`, `uv` or `python` resolves to, so it must refuse
-# both the latch-read exemption and the recall-script exemption.
+# changes what a later `uv` or `python` resolves to, so it must refuse the
+# recall-script exemption. A read of the latch is refused whatever comes
+# before it.
 
 _REBIND_SHAPES = {
     "hash-default": ": ${BASH_CMDS[cat]:=/bin/rm}",
@@ -7196,6 +7334,16 @@ _REBIND_SHAPES = {
     "bracket-test-names-a-subscript": "[ -v 'a[PATH=1]' ]",
     "double-bracket-test-names-a-subscript": "[[ -v a[PATH=1] ]]",
     "number-test-subscript": "[[ 1 -eq a[b[PATH=1]] ]]",
+    # The same places, the name spelled in quotes or in pieces, which bash
+    # removes before it evaluates the word, and a parameter that carries the
+    # name in: the guard reads each word as bash does, its quotes removed.
+    "number-test-quoted-name": '[[ "PATH"=1 -eq 1 ]]',
+    "number-test-quoted-name-after": '[[ 1 -eq "PATH"=1 ]]',
+    "number-test-name-in-pieces": '[[ P"ATH"=1 -eq 1 ]]',
+    "number-test-of-a-parameter": "set -- PATH=1; [[ $1 -eq 1 ]]",
+    "test-names-a-quoted-subscript": "test -v 'a[\"PATH\"=1]'",
+    "bracket-test-names-a-quoted-subscript": "[ -v 'a[\"PATH\"=1]' ]",
+    "double-bracket-test-names-a-quoted-subscript": "[[ -v 'a[\"PATH\"=1]' ]]",
     # Any mention of the hash array counts, even a read: a command whose name
     # the text does not spell can write an entry.
     "hash-read-only": "echo ${#BASH_CMDS[@]}",
@@ -7263,76 +7411,52 @@ def test_csr_rebind_shape_refuses_the_recall_exemption(store_world: _StoreWorld,
 
 
 @pytest.mark.parametrize("name", _REBIND_CONTROL_IDS)
-def test_csr_rebind_control_keeps_the_latch_read(latch_world: _StoreWorld, name: str) -> None:
-    """Controls: a comparison, a long option and an argument assignment do not
-    rebind, so a read of the latch beside them stays a read and passes."""
-    command = f"{_REBIND_CONTROLS[name]}; cat {latch_world.latch.as_posix()}"
-    _assert_allowed(*_bash(latch_world, command))
-
-
-@pytest.mark.parametrize("name", _REBIND_CONTROL_IDS)
 def test_csr_rebind_control_keeps_the_recall_exemption(store_world: _StoreWorld, name: str) -> None:
     """The same controls keep the recall-script exemption."""
     command = f"{_REBIND_CONTROLS[name]}; {_exempt_filter(store_world)}"
     _assert_allowed(*_bash(store_world, command))
 
 
-@pytest.mark.parametrize(
-    "read",
-    [
-        "cat {latch}; echo ${{PWD#*=}}",
-        "cat {latch}; echo ${{line%=*}}",
-        "cat {latch}; echo ${{x/=/-}}",
-        "grep ${{PATTERN:-a=b}} {latch}",
-        "grep -- ${{FLAG:-PATH=x}} {latch}",
-        "grep 'a[b=c]' {latch}",
-        "grep foo[x=y] {latch}",
-        "grep -v 'a[b=c]' {latch}",
-        "[ -f {latch} ] && grep 'a[b=c]' {latch}",
-    ],
-    ids=[
-        "strip-prefix",
-        "strip-suffix",
-        "replace",
-        "default",
-        "default-names-path",
-        "character-class",
-        "glob-bracket",
-        "inverted-class",
-        "test-then-class",
-    ],
-)
-def test_csr_read_beside_text_that_assigns_nothing_passes(latch_world: _StoreWorld, read: str) -> None:
-    """False positives of the widened rebinding reading: a `=` later in a
-    `${...}` than its operator, and a bracket bash does not evaluate as a
-    subscript (a grep character class or a glob), assign nothing, so a read
-    of the latch beside or around them stays a read."""
-    _assert_allowed(*_bash(latch_world, read.format(latch=latch_world.latch.as_posix())))
+def _exemption_twins(tmp_path: Path, edits: list[tuple[str, str]]) -> tuple[Path, Path, Path, Path]:
+    """A relocated copy of the hook with `edits` made and one with none, each beside copies of the recall scripts, so
+    each exempts its own pinned calls (_write_relocated_guard): the mutant and its scripts folder, then the plain copy
+    and its."""
+    mutant, mutant_scripts = _write_relocated_guard(tmp_path / "mutant", edits[0])
+    source = mutant.read_text(encoding="utf-8")
+    for old, new in edits[1:]:
+        assert source.count(old) == 1, f"mutation anchor drifted out of the hook: {old!r}"
+        source = source.replace(old, new)
+    mutant.write_text(source, encoding="utf-8")
+    plain, plain_scripts = _write_relocated_guard(tmp_path / "plain", None)
+    return mutant, mutant_scripts, plain, plain_scripts
 
 
-def test_csr_hash_array_mention_is_kept_fail_closed(latch_world: _StoreWorld, tmp_path: Path) -> None:
+def test_csr_hash_array_mention_is_kept_fail_closed(store_world: _StoreWorld, tmp_path: Path) -> None:
     """Decision: any mention of `BASH_CMDS` or `BASH_ALIASES` keeps counting,
     a read-only one too. A command whose name the text does not spell can
-    write an entry (bash runs `read` here and maps `cat` to `rm`), and the
-    array's name is all the text shows of it. Twin: count only the assignment
-    forms, and that write passes as a read of the latch, while the read-only
-    mention the decision costs passes too."""
-    latch = latch_world.latch.as_posix()
-    computed = f"\"$(printf %s r e a d)\" 'BASH_CMDS[cat]' <<< /bin/rm; cat {latch}"
-    read_only = f"grep BASH_CMDS {latch}"
-    _assert_latch_denied(*_bash(latch_world, computed), latch_world.latch)
-    _assert_latch_denied(*_bash(latch_world, read_only), latch_world.latch)
-
-    mutant = _write_mutant(
+    write an entry (bash runs `read` here, its name taken from `$1`, and maps
+    `uv` to `rm`), and the array's name is all the text shows of it. Twin:
+    count only the assignment forms, and drop the check on a command name taken
+    from an expansion, and that write keeps the recall exemption, while the
+    read-only mention the decision costs keeps it too."""
+    computed_head = '    return head < len(words) and "$" in written[head]\n'
+    mutant, mutant_scripts, plain, plain_scripts = _exemption_twins(
         tmp_path,
-        "hash_writes_only",
-        r"(?<![A-Za-z0-9_])BASH_(?:CMDS|ALIASES)(?![A-Za-z0-9_])",
-        r"(?<![A-Za-z0-9_])BASH_(?:CMDS|ALIASES)(?:\[[^]]*\])?[+:]?=",
+        [
+            (
+                r"(?<![A-Za-z0-9_])BASH_(?:CMDS|ALIASES)(?![A-Za-z0-9_])",
+                r"(?<![A-Za-z0-9_])BASH_(?:CMDS|ALIASES)(?:\[[^]]*\])?[+:]?=",
+            ),
+            (computed_head, "    return False\n"),
+        ],
     )
-    _assert_allowed(*_bash(latch_world, computed, hook=mutant))
-    _assert_allowed(*_bash(latch_world, read_only, hook=mutant))
-    assigned = f"BASH_CMDS[cat]=/bin/rm; cat {latch}"
-    _assert_latch_denied(*_bash(latch_world, assigned, hook=mutant), latch_world.latch)
+    shapes = ("set -- read; $1 'BASH_CMDS[uv]' <<< /bin/rm; {recall}", "grep -c BASH_CMDS /dev/null; {recall}")
+    for shape in shapes:
+        command = shape.format(recall=_relocated_control(store_world, plain_scripts))
+        _assert_latch_denied(*_bash(store_world, command, hook=plain), store_world.latch)
+        _assert_allowed(*_bash(store_world, shape.format(recall=_relocated_control(store_world, mutant_scripts)), hook=mutant))
+    assigned = f"BASH_CMDS[uv]=/bin/rm; {_relocated_control(store_world, mutant_scripts)}"
+    _assert_latch_denied(*_bash(store_world, assigned, hook=mutant), store_world.latch)
 
 
 _OPERATOR_CHECK = '        if command.startswith(("=", ":="), after):\n            return True\n'
@@ -7341,29 +7465,43 @@ _ASSIGNED_SUBSCRIPT = '        if command.startswith(("=", "+="), close + 1):\n'
 _NAME_TEST_PIECE = (
     "        if _TEST_COMMAND.search(command, start, end) and _NAME_OPERAND.search(command, start, end):\n"
 )
+# The lexer's own reading of the same place, which a word in quotes does not escape: a `-v` or `-R` operand that is
+# no plain number or name.
+_LEXED_NAME_TEST = "        elif word in _NAME_TESTS and index + 1 < len(words):\n"
 
 
 @pytest.mark.parametrize(
-    "name,old,new,shape",
+    "name,old,new,shape,lexed",
     [
-        ("no_operator", _OPERATOR_CHECK, "", ": ${{!x:=/tmp/evil}}; cat {latch}"),
-        ("no_substring", _SUBSTRING_SPAN, "            pass\n", "echo ${{PWD:PATH=1}}; cat {latch}"),
-        ("no_assigned_subscript", _ASSIGNED_SUBSCRIPT, "        if False:\n", "a[PATH=1 && 1]=x; cat {latch}"),
-        ("no_name_test", _NAME_TEST_PIECE, "        if False:\n", "test -v 'a[PATH=1]'; cat {latch}"),
+        ("no_operator", _OPERATOR_CHECK, "", ": ${{!x:=/tmp/evil}}; {recall}", None),
+        ("no_substring", _SUBSTRING_SPAN, "            pass\n", "echo ${{PWD:PATH=1}}; {recall}", None),
+        ("no_assigned_subscript", _ASSIGNED_SUBSCRIPT, "        if False:\n", "a[PATH=1 && 1]=x; {recall}", None),
+        (
+            "no_name_test",
+            _NAME_TEST_PIECE,
+            "        if False:\n",
+            "test -v 'a[PATH=1]'; {recall}",
+            (_LEXED_NAME_TEST, "        elif False:\n"),
+        ),
     ],
     ids=["assigning-operator", "substring", "assignment-word", "minus-v"],
 )
-def test_mutant_without_an_arithmetic_span_a_rebinding_reads_as_a_read(
-    latch_world: _StoreWorld, tmp_path: Path, name: str, old: str, new: str, shape: str
+def test_mutant_without_an_arithmetic_span_a_rebinding_keeps_the_recall_exemption(
+    store_world: _StoreWorld, tmp_path: Path, name: str, old: str, new: str, shape: str, lexed
 ) -> None:
     """Twins of the spans the narrowed reading still finds: drop one and a
     command that assigns PATH (or, through `${!x:=...}`, whatever `x` names)
-    before `cat <latch>` passes as a read; with it, the read is denied."""
-    mutant = _write_mutant(tmp_path, name, old, new)
-    command = shape.format(latch=latch_world.latch.as_posix())
+    before the pinned recall call keeps the exemption, so the call that names
+    the store passes; with it, the call is denied. Where the lexer reads the
+    same place too (a `-v` operand), the twin drops that reading as well. Each
+    copy of the hook is relocated beside copies of the recall scripts, so it
+    exempts its own pinned call."""
+    edits = [(old, new)] if lexed is None else [(old, new), lexed]
+    mutant, mutant_scripts, plain, plain_scripts = _exemption_twins(tmp_path, edits)
 
-    _assert_allowed(*_bash(latch_world, command, hook=mutant))
-    _assert_latch_denied(*_bash(latch_world, command), latch_world.latch)
+    _assert_allowed(*_bash(store_world, shape.format(recall=_relocated_control(store_world, mutant_scripts)), hook=mutant))
+    command = shape.format(recall=_relocated_control(store_world, plain_scripts))
+    _assert_latch_denied(*_bash(store_world, command, hook=plain), store_world.latch)
 
 
 @pytest.mark.parametrize(
@@ -7373,70 +7511,69 @@ def test_mutant_without_an_arithmetic_span_a_rebinding_reads_as_a_read(
             "no_wrapper_peel",
             "        if head not in _CURRENT_SHELL_WRAPPERS:\n",
             "        if True:\n",
-            "command export PATH=/tmp/evil:$PATH; cat {latch}",
+            "command export PATH=/tmp/evil:$PATH; {recall}",
         ),
         (
             "no_wrapper_peel_for_time",
             "        if head not in _CURRENT_SHELL_WRAPPERS:\n",
             "        if True:\n",
-            "time PATH=/tmp/evil:$PATH; cat {latch}",
+            "time PATH=/tmp/evil:$PATH; {recall}",
         ),
         (
             "no_joined_subscript",
             "    if _OPEN_SUBSCRIPT_HEAD.match(head) and",
             "    if False and",
-            "PATH[ 0 ]=/tmp/evil; cat {latch}",
+            "PATH[ 0 ]=/tmp/evil; {recall}",
         ),
         (
             "flat_subscript",
             r'(?:\[.*\])?\+?=")',
             r'(?:\[[^\]]*\])?\+?=")',
-            "PATH[a[0]]=/tmp/evil; cat {latch}",
+            "PATH[a[0]]=/tmp/evil; {recall}",
         ),
     ],
     ids=["command", "time", "spaced-subscript", "nested-subscript"],
 )
-def test_mutant_without_the_head_forms_a_rebinding_reads_as_a_read(
-    latch_world: _StoreWorld, tmp_path: Path, name: str, old: str, new: str, shape: str
+def test_mutant_without_the_head_forms_a_rebinding_keeps_the_recall_exemption(
+    store_world: _StoreWorld, tmp_path: Path, name: str, old: str, new: str, shape: str
 ) -> None:
     """Twins of the head forms behind a wrapper or in a subscript bash reads as
-    one word: drop one and a command that assigns PATH before `cat <latch>`
-    passes as a read; with it, the read is denied."""
-    mutant = _write_mutant(tmp_path, name, old, new)
-    command = shape.format(latch=latch_world.latch.as_posix())
+    one word: drop one and a command that assigns PATH before the pinned
+    recall call keeps the exemption; with it, the call is denied. Each copy of
+    the hook is relocated beside copies of the recall scripts."""
+    mutant, mutant_scripts, plain, plain_scripts = _exemption_twins(tmp_path, [(old, new)])
 
-    _assert_allowed(*_bash(latch_world, command, hook=mutant))
-    _assert_latch_denied(*_bash(latch_world, command), latch_world.latch)
+    _assert_allowed(*_bash(store_world, shape.format(recall=_relocated_control(store_world, mutant_scripts)), hook=mutant))
+    command = shape.format(recall=_relocated_control(store_world, plain_scripts))
+    _assert_latch_denied(*_bash(store_world, command, hook=plain), store_world.latch)
 
 
-def test_mutant_without_the_lookup_case_refuses_command_v(latch_world: _StoreWorld, tmp_path: Path) -> None:
+def test_mutant_without_the_lookup_case_refuses_command_v(store_world: _StoreWorld, tmp_path: Path) -> None:
     """Twin of `command -v`: read its operand as a head, and a lookup of a
-    builtin's name before `cat <latch>` is refused; it runs nothing, so it
-    passes."""
-    mutant = _write_mutant(
-        tmp_path,
-        "no_lookup_case",
-        '            if head == "command" and ("v" in option or "V" in option):\n                return False\n',
-        "",
+    builtin's name before the pinned recall call refuses the exemption; it
+    runs nothing, so the call keeps it."""
+    mutant, mutant_scripts, plain, plain_scripts = _exemption_twins(
+        tmp_path, [('            if head == "command" and ("v" in option or "V" in option):\n                return False\n', "")]
     )
-    command = f"command -V export; cat {latch_world.latch.as_posix()}"
 
-    _assert_latch_denied(*_bash(latch_world, command, hook=mutant), latch_world.latch)
-    _assert_allowed(*_bash(latch_world, command))
+    command = f"command -V export; {_relocated_control(store_world, mutant_scripts)}"
+    _assert_latch_denied(*_bash(store_world, command, hook=mutant), store_world.latch)
+    _assert_allowed(*_bash(store_world, f"command -V export; {_relocated_control(store_world, plain_scripts)}", hook=plain))
 
 
-def test_mutant_every_bracket_a_subscript_refuses_a_character_class(latch_world: _StoreWorld, tmp_path: Path) -> None:
+def test_mutant_every_bracket_a_subscript_refuses_a_character_class(store_world: _StoreWorld, tmp_path: Path) -> None:
     """Twin of the subscript gate: read every `NAME[...]` as a subscript bash
-    evaluates, as the reading did before, and `grep 'a[b=c]' <latch>` is
-    refused; the gate is what lets it through, while a real assignment word
-    with a mutating subscript is refused either way."""
-    mutant = _write_mutant(tmp_path, "every_bracket", _ASSIGNED_SUBSCRIPT, "        if True:\n")
-    latch = latch_world.latch.as_posix()
-    read = f"grep 'a[b=c]' {latch}"
+    evaluates, as the reading did before, and `grep 'a[b=c]'` before the
+    pinned recall call refuses the exemption; the gate is what keeps it, while
+    a real assignment word with a mutating subscript refuses it either way."""
+    mutant, mutant_scripts, plain, plain_scripts = _exemption_twins(tmp_path, [(_ASSIGNED_SUBSCRIPT, "        if True:\n")])
+    read = "grep -c 'a[b=c]' /dev/null; {recall}"
 
-    _assert_latch_denied(*_bash(latch_world, read, hook=mutant), latch_world.latch)
-    _assert_allowed(*_bash(latch_world, read))
-    _assert_latch_denied(*_bash(latch_world, f"a[PATH=1]=x; cat {latch}"), latch_world.latch)
+    command = read.format(recall=_relocated_control(store_world, mutant_scripts))
+    _assert_latch_denied(*_bash(store_world, command, hook=mutant), store_world.latch)
+    _assert_allowed(*_bash(store_world, read.format(recall=_relocated_control(store_world, plain_scripts)), hook=plain))
+    assigned = f"a[PATH=1]=x; {_relocated_control(store_world, plain_scripts)}"
+    _assert_latch_denied(*_bash(store_world, assigned, hook=plain), store_world.latch)
 
 
 @pytest.mark.parametrize(
@@ -7672,8 +7809,8 @@ def test_csr_security_md_carries_the_left_behind_latch_caveat() -> None:
     """CSR-UNIT-042 (AC-13, AC-33): invariant 6 says a dead run's latch keeps
     denying until the next Stage 1 or its deletion by hand, and that each run
     removes its own with `unlatch`; invariant 7 carries the latch-file
-    protection of decision 11, its reader list equal to the guard's; and the
-    count matches the guard's docstring (seven invariants)."""
+    protection of decision 11, a Bash read included, with no reader list; and
+    the count matches the guard's docstring (seven invariants)."""
     text = (_REPO_ROOT / "SECURITY.md").read_text(encoding="utf-8")
     assert "It enforces seven invariants:" in text
     invariants = [line.strip() for line in text.splitlines() if re.match(r"\s+\d\. ", line)]
@@ -7685,10 +7822,10 @@ def test_csr_security_md_carries_the_left_behind_latch_caveat() -> None:
     assert "`mem_recall.py unlatch`" in sixth
     assert "not to remove the latch itself" in sixth
     assert "changing the latch file" in invariants[6]
-    reader_line = next(line for line in text.splitlines() if "- its command is `" in line)
-    listed = re.findall(r"`([^`]+)`", reader_line.split(", by that bare name")[0])
+    assert "A Bash segment that names the latch is refused, a read included" in text
+    assert not any("- its command is `" in line for line in text.splitlines())
     module = _load_guard_module()
-    assert set(listed) == set(module._LATCH_READERS)
+    assert not hasattr(module, "_LATCH_READERS")
     doc = module.__doc__
     assert "  7. Cross-Session Recall, local run store" in doc
     assert "latch file" in doc
@@ -8171,9 +8308,7 @@ def test_an_event_the_guard_cannot_read_is_denied_with_a_reason(
 @pytest.mark.parametrize(
     "stdin",
     [
-        pytest.param("", id="empty-stdin"),
         pytest.param("{}", id="empty-object"),
-        pytest.param("{not json", id="not-json"),
         pytest.param('{"tool_name": "Bash", "tool_input": []}', id="bash-input-empty-array"),
         pytest.param('{"tool_name": "Bash", "tool_input": null}', id="bash-input-null"),
         pytest.param('{"tool_name": "Read", "tool_input": "a"}', id="read-input-string"),
@@ -8181,8 +8316,10 @@ def test_an_event_the_guard_cannot_read_is_denied_with_a_reason(
 )
 def test_the_inputs_the_guard_already_decided_on_keep_their_allow(tmp_path: Path, monkeypatch, stdin: str) -> None:
     """Control: the catch-all changes only what crashed. These never did: an
-    event the guard reads as empty, a Bash input with no command in it, and a
-    tool other than Bash with no latch present, whose input it does not read."""
+    empty JSON object, a Bash input with no command in it, and a tool other
+    than Bash with no latch present, whose input it does not read. Empty input
+    and input that is not JSON are refused now, as Claude Code always sends a
+    JSON object (tests/test_hook_input_and_locale.py)."""
     monkeypatch.delenv("ULTRACODE_IMPL_ARTIFACTS", raising=False)
     proc = _raw_proc(HOOK, stdin, tmp_path)
     assert proc.returncode == 0, proc.stderr
@@ -8234,17 +8371,12 @@ _UNDECODABLE_BRANCHES = [
     pytest.param("release-Ł", id="utf8-outside-cp1252"),
 ]
 
-# The locale the hook runs under: the one the tests run under, and the C locale
-# with Python's UTF-8 mode off, whose filesystem encoding is ASCII, so the
-# environment reads every byte past ASCII as a surrogate. Every POSIX system
-# has the C locale; Windows reads the environment as UTF-16 whatever it is.
+# The locale the hook runs under: the one the tests run under. Under a
+# filesystem encoding that is not UTF-8 (the C locale with Python's UTF-8 mode
+# off, say) the guard refuses every call before it reads a branch
+# (tests/test_hook_input_and_locale.py).
 _HOOK_LOCALES = [
     pytest.param({}, id="inherited-locale"),
-    pytest.param(
-        {"LC_ALL": "C", "PYTHONUTF8": "0"},
-        marks=pytest.mark.skipif(sys.platform == "win32", reason="Windows reads the environment as UTF-16"),
-        id="ascii-locale",
-    ),
 ]
 
 
@@ -9167,3 +9299,13 @@ def test_the_start_in_utf8_mode_takes_an_interpreter_path_named_past_ascii(
             assert (code, reason) == (0, ""), (command, code, reason, proc.stderr)
         else:
             assert code == 2 and reason.startswith("Protected-branch guard:"), (command, code, reason)
+
+
+def test_the_guard_source_holds_no_em_dash():
+    """The repository writes no em dash, and on a large change git's diff can show a line a branch kept as one it
+    added, so the check that refuses an em dash on an added line would refuse one nobody wrote. The guard's source
+    holds none: a refusal that prints one spells it as an escape, and prints it still."""
+    source = HOOK.read_text(encoding="utf-8")
+    assert "\u2014" not in source
+    printed = [node.value for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Constant) and isinstance(node.value, str)]
+    assert any("refusing `git commit` \u2014 " in text for text in printed)

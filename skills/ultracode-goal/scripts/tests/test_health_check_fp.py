@@ -305,6 +305,59 @@ def test_a_heading_of_the_stage_file_gives_its_slug(heading):
                                               "gate-status").stdout)
 
 
+# The names the stage text writes to a file, and the fingerprint they give through either reader.
+_NAMES = {
+    "section_heading": "1b. Run the formalize readiness check",
+    "defect_name": "gate_status",
+    "short_description": "Sample description of a defect",
+}
+
+
+def _names_file_problems(tmp_path: Path, case: str) -> list[str]:
+    """What `fingerprint --names-file` does other than the case asks."""
+    names = tmp_path / "hc-name-1.json"
+    names.write_text(json.dumps(_NAMES), encoding="utf-8")
+    head = ("fingerprint", "--severity", "bug", "--stage", "preflight")
+    if case == "reads-the-file-as-stdin-is-read":
+        done = _run(*head, "--names-file", str(names))
+        code, fed = _fingerprint_stdin("bug", "preflight", _NAMES)
+        if done.returncode != 0 or code != 0:
+            return [f"exit {done.returncode} and {code}: {done.stdout} {fed}"]
+        payload = json.loads(done.stdout)
+        problems = [] if payload == fed else [f"the file gave {payload}, stdin {fed}"]
+        return problems + ([] if payload["title"] and payload["body_header"] else [f"a null title: {payload}"])
+    if case == "a-file-it-cannot-read":
+        done = _run(*head, "--names-file", str(tmp_path / "absent.json"))
+        error = json.loads(done.stdout or "{}").get("error", "")
+        return [] if done.returncode == 1 and "--names-file could not read" in error and "absent.json" in error \
+            else [f"exit {done.returncode}: {done.stdout} {done.stderr}"]
+    if case == "a-file-holding-no-object":
+        names.write_text("[1]", encoding="utf-8")
+        done = _run(*head, "--names-file", str(names))
+        error = json.loads(done.stdout or "{}").get("error", "")
+        return [] if done.returncode == 1 and error == "--names-file did not read a JSON object" \
+            else [f"exit {done.returncode}: {done.stdout} {done.stderr}"]
+    if case == "a-pair-given-twice":
+        done = _run(*head, "--names-file", str(names), "--section-slug=sample-section")
+        error = json.loads(done.stdout or "{}").get("error", "")
+        return [] if done.returncode == 1 and error == "give --section-slug or a --names-file section_heading, not both" \
+            else [f"exit {done.returncode}: {done.stdout} {done.stderr}"]
+    assert case == "with-stdin-too", case
+    done = _run(*head, "--names-file", str(names), "--stdin")
+    return [] if done.returncode == 2 and "not allowed with argument" in done.stderr \
+        else [f"exit {done.returncode}: {done.stdout} {done.stderr}"]
+
+
+@pytest.mark.parametrize(
+    "case",
+    ["reads-the-file-as-stdin-is-read", "a-file-it-cannot-read", "a-file-holding-no-object", "a-pair-given-twice",
+     "with-stdin-too"],
+)
+def test_names_file_reads_the_names_from_a_file(tmp_path, case):
+    """The call the stage text makes names its file, so it runs where a kernel call fed on stdin is refused."""
+    assert _names_file_problems(tmp_path, case) == []
+
+
 @pytest.mark.parametrize(
     "stage, heading, slug",
     [
@@ -2052,9 +2105,13 @@ def test_every_call_passes_the_new_arguments():
     blocks = _fenced_blocks(_reference())
     fingerprint = [b for b in blocks if "health_check_fp.py fingerprint" in b]
     seen = [b for b in blocks if "health_check_fp.py seen" in b]
-    # The names go through a file on stdin, so no quote in a heading or a name ever meets the shell.
+    # The names go through a file the call names, so no quote in a heading or a name ever meets the shell, and
+    # the call reads nothing on stdin, which the guard refuses on a repository a segment launch pinned.
     assert len(fingerprint) == 1
-    assert '--stdin < "<run folder>/hc-name-{n}.json"' in fingerprint[0]
+    assert '--names-file "<run folder>/hc-name-{n}.json"' in fingerprint[0]
+    assert "--stdin" not in fingerprint[0] and "<" not in fingerprint[0].replace("<run folder>", "").replace(
+        "<start path>", ""
+    )
     assert "--section-slug" not in fingerprint[0] and "--defect-key" not in fingerprint[0]
     assert len(seen) == 1 and "--legacy-fp {legacy_fp}" in seen[0]
     # A record of an issue on another repository counts as none (customization-1).
@@ -2160,21 +2217,20 @@ def test_reflection_reads_the_friction_entries_no_health_check_reported():
     find = _flow(_section("## 2. Find the findings", "## 3."))
     assert find.startswith(
         "## 2. Find the findings First read the `friction:` entries no health check has reported yet: search "
-        "`.decision-log.md` with the Grep tool, with line numbers, for the regex `" + _READ_PATTERN + "`, which finds "
+        "`.decision-log.md`, with line numbers, for the regex `" + _READ_PATTERN + "`, with the Grep tool where the "
+        "session has one and otherwise a shell grep that makes the same search (`grep -nE`), which finds "
         "an entry or a marker only at the start of its line (after a list bullet at most), never one quoted inside "
         "another entry. Take the `friction:` entries after the last marker (all of them when there is none)."
     )
     # An upgrade between the run that logged an entry and this check can retire its instruction.
     assert ("Drop an entry whose section heading or instruction the current stage file no longer carries: an upgrade "
             "may sit between the run that logged it and this check.") in find
-    # The reason for the Grep tool holds: the default allowlist runs no shell grep (leanness-5).
-    assert ("Use the Grep tool, not a shell grep: it reads a log too large to Read, and a shell grep is outside the "
-            "headless allowlist.") in find
+    # The shipped allowlist still runs no shell grep.
     skill_root = Path(__file__).resolve().parents[2]
     allow = re.search(r"^allowlist_commands = \[(.*)\]$", (skill_root / "customize.toml").read_text(encoding="utf-8"),
                       re.MULTILINE)
     assert allow and not [c for c in re.findall(r'"([^"]+)"', allow.group(1)) if c.split()[0] in ("grep", "rg")]
-    for gone in ("this invocation", "dlog-slice", "grep -n"):
+    for gone in ("this invocation", "dlog-slice"):
         assert gone not in find, gone
     # Only what was actually hit is reported: stated once, in the anti-fabrication rules (leanness-2).
     assert "Report only what a logged entry or the live context shows." not in find
@@ -2198,7 +2254,8 @@ def test_finalize_hands_friction_to_the_health_check_only_when_it_is_on():
     assert ("A `friction:` entry is left for the health check when `{workflow.health_check_repo}` is set, since the "
             "check reports it. When that is empty, the check is off, and the `disabled` marker it appends closes every "
             "`friction:` entry after the log's last `health-check:` marker unreported, so list each of those in the "
-            "addendum: search `.decision-log.md` with the Grep tool for the regex `" + _READ_PATTERN + "` and take the "
+            "addendum: search `.decision-log.md` for the regex `" + _READ_PATTERN + "`, with the Grep tool where the "
+            "session has one and otherwise a shell grep that makes the same search (`grep -nE`), and take the "
             "`friction:` entries after the last marker it finds (all of them when there is none).") in finalize
     assert "A `friction:` entry is left for the health check, which reports it." not in finalize
     skill = _flow((skill_root / "SKILL.md").read_text(encoding="utf-8"))
@@ -2615,7 +2672,7 @@ def test_a_refused_gh_call_stops_every_gh_call_of_the_check():
             'health_check_autosubmit) to submit unattended." in an unattended one.') in refused
 
 
-_SPLIT_CALL = 'uv run {skill-root}/scripts/health_check_fp.py repo --repo "{workflow.health_check_repo}"'
+_SPLIT_CALL = '<start path> -I -S -B {skill-root}/scripts/health_check_fp.py repo --repo "{workflow.health_check_repo}"'
 
 
 def test_the_repository_is_split_once_before_the_gate_and_every_gh_call():
@@ -2710,11 +2767,11 @@ def test_the_flag_mode_says_it_skips_the_heading_check_and_prints_no_title():
     assert proc.returncode == 0
     flowed = _flow(proc.stdout)
     assert "it skips the check that the heading is one of the stage file's own" in flowed
-    assert flowed.count("Without --stdin, title, regression_title and body_header print null.") == 2
+    assert flowed.count("Without --names-file or --stdin, title, regression_title and body_header print null.") == 2
     doc = _flow(_load().__doc__)
     assert ("The two flags stay for tests and old calls: --section-slug skips the check that the heading is one of "
-            "the stage file's own, and without --stdin the flags print a null title, regression_title and "
-            "body_header.") in doc
+            "the stage file's own, and without --names-file or --stdin the flags print a null title, "
+            "regression_title and body_header.") in doc
     # Under --repo, every issue_url but an empty or missing one must sit under the prefix.
     assert ("any other record whose issue_url is not a string under https://github.com/OWNER/REPO/ "
             "(https://HOST/OWNER/REPO/ for a REPO that names a host, HOST normalised as `repo` prints it, so "
@@ -3248,9 +3305,13 @@ def test_an_empty_install_version_is_null(tmp_path):
 
 
 def _module_at(fake_path: str):
-    """The script's source run as a module whose __file__ is fake_path, which need not exist."""
+    """The script's source run as a module whose __file__ is fake_path, which need not exist. The real scripts folder
+    goes first on sys.path before it runs, as for any copy of a kernel script run outside that folder, so its `lib`
+    imports resolve whatever ran before it in the same process."""
     module = types.ModuleType("health_check_fp_at_a_fake_path")
     module.__file__ = fake_path
+    if sys.path[:1] != [str(SCRIPT.parent)]:
+        sys.path.insert(0, str(SCRIPT.parent))
     exec(compile(SCRIPT.read_text(encoding="utf-8"), fake_path, "exec"), module.__dict__)
     return module
 
@@ -3283,7 +3344,7 @@ def test_version_takes_no_skill_root(tmp_path):
     proc = _run("version", "--project-root", str(tmp_path), "--skill-root", str(tmp_path))
     assert proc.returncode == 2
     blocks = [b for b in _fenced_blocks(_reference()) if "health_check_fp.py version" in b]
-    assert blocks == ["uv run {skill-root}/scripts/health_check_fp.py version --project-root {project-root}\n"]
+    assert blocks == ["<start path> -I -S -B {skill-root}/scripts/health_check_fp.py version --project-root {project-root}\n"]
 
 
 # --- the health check's own stage -----------------------------------------------

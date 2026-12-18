@@ -79,7 +79,8 @@ _BASE_CAPTURE = (
 _MENTIONS = (
     "and no file but itself and the run's own records (under `{workflow.implementation_artifacts}` and "
     "`{workflow.trace_output_dir}`) mentions its name, the file name without its last extension (`a.test` for "
-    "`a.test.ts`), which you check with the Grep tool, searching for that name as a literal string, not a pattern, in "
+    "`a.test.ts`), which you check with the Grep tool where the session has one and otherwise a shell grep that makes "
+    "the same search (`grep -rF --exclude-dir=.git`), searching for that name as a literal string, not a pattern, in "
     "hidden files too (`.storybook/main.ts`, say), and a mention it finds in a file git does not track counts as well;"
 )
 _TEST_FILE = (

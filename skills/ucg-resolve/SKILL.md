@@ -18,14 +18,38 @@ intervention scan and does not re-fire. That consumption lives in
 `{ucg-root}/references/preflight.md`, step 3, and it is the half that makes this skill
 more than a note-taker.
 
+## Native Windows
+
+A session on native Windows calls no tool, prints the refusal below and stops. WSL reads
+as Linux and is not refused.
+
+> UltraCode-Goal: UCG 9.0.0 does not run on native Windows yet, because nobody could
+> try it there. Ways out: stay on the last 8.x release, or install it with
+> `npx bmad-module-ultracode-goal@8 install`, which on native Windows needs Git for
+> Windows by Claude Code's documentation and was not tried there either; or work in WSL,
+> where Claude Code runs its Linux build, not tried either. To say that native Windows
+> is needed, open an issue at
+> <https://github.com/armelhbobdad/bmad-module-ultracode-goal/issues>.
+
+Where every tool call is refused, UCG's hook entries in the local settings file cannot
+start on this machine: remove them by hand outside the session, as `SECURITY.md`
+describes ("How to remove them"), or install Git for Windows and start a new session;
+installing 8.x again does not remove them. This text is not what stops a run: the kernel
+scripts hold the stop.
+
 ## Conventions
 
 - This skill ships no `scripts/` or `customize.toml` of its own: the scripts,
   `customize.toml`, and `references/` all live in the **parent `ultracode-goal`
-  module**. `{ucg-root}` names that module directory:
-  `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
-  `{project-root}/skills/ultracode-goal` in a source checkout of the module itself.
-  Resolve it once (first of those two that exists) and qualify every script path with
+  module**. `{ucg-root}` names that module directory.
+  Where UCG's guard hook command in `{project-root}/.claude/settings.local.json` (the
+  `command` that names `guard_pretooluse.py`) is in the kernel start form (a start path,
+  then `-I -S -B`), `{ucg-root}` is the folder whose `scripts/hooks/guard_pretooluse.py`
+  that command names, its single quotes removed as a shell splits words: the armed guard
+  lets a kernel call run from that copy alone, and an installed project holds two.
+  Elsewhere it is `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
+  `{project-root}/skills/ultracode-goal` in a source checkout of the module itself, the
+  first of those two that exists. Resolve it once and qualify every script path with
   it, so `{ucg-root}/scripts/…` and `{ucg-root}/customize.toml` resolve from any cwd.
   It is deliberately **not** `{skill-root}`: this is a top-level skill, so `{skill-root}`
   would resolve to this skill's own directory, which holds none of those files.
@@ -41,6 +65,28 @@ more than a note-taker.
   and when none exists append nothing rather than create a stray log. Append to it with
   Write/Edit, never a Bash heredoc, as section 3 says, which also covers a log too large to
   Read.
+- `<start path>` begins every kernel call, in the kernel start form
+  `<start path> -I -S -B {ucg-root}/scripts/<name>.py`. Before your first kernel call,
+  read it from the first word of UCG's guard hook command in
+  `{project-root}/.claude/settings.local.json` (the `command` that names
+  `guard_pretooluse.py`), its single quotes removed as a shell splits words, and write it
+  in every kernel call exactly as preflight prints the quoted form (`start_path_quoted`):
+  bare when `shlex.quote` leaves it bare, else in single quotes, with an empty quote pair
+  (`''`) between a character past ASCII and an ASCII digit right after it (`第''3`), as
+  UCG's hook commands spell it too. When that command is
+  absent or in 8.0.0's form (`uv run` and the script, after any `KEY='value'` words), use
+  the first-launch form, `uv run {ucg-root}/scripts/<name>.py`. Where a script refuses the
+  first-launch form because a launch pinned the repository, take the start path from the
+  command its refusal prints and use the kernel start form; UCG's hooks are then not
+  armed, and `rearm.py`, typed by the operator in a terminal outside the session, puts
+  them back from the copy it chooses: the copy UCG's hook commands name, where any left
+  names one, else the copy the last arming recorded, which is the copy the launch ran
+  from unless a later re-arm ran from another. After a launch that is
+  `uv run --no-config {project-root}/.claude/skills/ultracode-goal/scripts/rearm.py` in
+  an installed project, whose launch arms the hooks from that copy, or
+  `uv run --no-config {ucg-root}/scripts/rearm.py` in a source checkout. Typed from
+  another copy, `rearm.py` refuses and names the command of the copy it chose: type that
+  one.
 
 ## On Activation
 
@@ -110,18 +156,22 @@ question the operator already answered.
 at four fields and cannot carry one, so its id is derived rather than read:
 
 ```
-uv run {ucg-root}/scripts/red_ids.py --mint-one <kind> <artifact path> <decision_needed>
+<start path> -I -S -B {ucg-root}/scripts/red_ids.py --mint-one <kind> <artifact path> <decision_needed>
 ```
 
 For a sidecar the three arguments are its own `kind`, `source` and `decision_needed`
 fields, each passed verbatim: `<artifact path>` is the sidecar's `source` field, its
 `:line` suffix and all (the id layer strips it), never the path of the sidecar file
-itself. The resume also reads a close keyed by the sidecar file's own path as closed,
+itself. Pass `<decision_needed>` as one shell word, with each run of whitespace in it,
+line breaks included, written as one space: the guard refuses a kernel call that holds
+a line break, even inside quotes, and the id layer folds each such run to one space
+before it digests, so the id is the same. The resume also reads a close keyed by the sidecar file's own path as closed,
 since earlier passes keyed some that way, but never key an answer by an id minted from
 that path: section 2 mints those ids only to recognize an entry already recorded.
 
 It prints the id and touches nothing. **A ledger `decision:` row is keyed by the same
-call** (kind `decision`, the ledger path, and the row's reason) because the row's own
+call** (kind `decision`, the ledger path, and the row's reason, its whitespace written
+as for `<decision_needed>`) because the row's own
 `id` column is unique only within its Epic heading, so `d1` under one Epic and `d1` under
 another would key to a single entry in a project-wide `.decisions.json` and one answer
 would silently suppress a decision the operator was never shown.
@@ -171,7 +221,7 @@ more for each spelling of the sidecar file's own path the resume reads a close b
 `{project-root}`, its absolute path, that absolute path with its folder's symlinks
 resolved, and the resolved path relative to `{project-root}`, each written with forward
 slashes and, on Windows, with backslashes too. Ask the id layer for each of those with the
-sidecar's own `kind` and `decision_needed`. Mint them only to recognize an entry already
+sidecar's own `kind` and `decision_needed`, its whitespace written as section 1 says. Mint them only to recognize an entry already
 recorded, never to key an answer: an entry keyed by any of them belongs to that sidecar's
 item.
 
@@ -257,7 +307,7 @@ The two dispositions are genuinely different things, not two names for one:
 
 - **`close`**: the decision is made. Apply it immediately, record the entry, and clear
   the artifact that carried it. For a preflight RED, record the entry and then re-apply the
-  override through the id layer with `uv run {ucg-root}/scripts/red_ids.py --from-sidecar
+  override through the id layer with `<start path> -I -S -B {ucg-root}/scripts/red_ids.py --from-sidecar
   --impl-artifacts {workflow.implementation_artifacts}`, which removes it and records the
   closed id in the sidecar's `resolved` audit list. For the other two sources, delete the answered typed
   escalation sidecar, or mark the ledger row resolved. Clearing the RED sidecar is

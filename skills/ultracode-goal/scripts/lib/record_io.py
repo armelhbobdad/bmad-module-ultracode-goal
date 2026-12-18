@@ -6,7 +6,10 @@
 """Writing, reading and hashing UCG's records: the one place each is done.
 
 A shared kernel module, not a command: scripts import it as
-``from lib import record_io``. Hooks import nothing of UCG's and never load it.
+``from lib import record_io``. Hooks import nothing of UCG's and never load it,
+but both hold its fenced block ``log_entries`` line for line, so a hook reads
+a log by the very rule ``read_lines`` keeps (a parity test in
+``tests/test_record_reader.py`` keeps the copies equal).
 
 Every record is UTF-8 JSON without a byte order mark, with LF line ends, and
 every object carries ``schema``, an integer from 1.
@@ -19,9 +22,9 @@ every object carries ``schema``, an integer from 1.
   record.
 - A log is JSONL, one object per line, and only ever grows: ``append`` adds one
   line while it holds an exclusive ``fcntl.flock`` on a sibling lock file
-  (``<log>.lock``). A correction is a new line, never a rewrite. The
-  top-level key ``cut_line`` is the append's own: ``encode_line``, and so
-  ``append``, refuse a caller's record that holds it.
+  (``<log>.lock``), through ``held_lock``. A correction is a new line, never
+  a rewrite. The top-level key ``cut_line`` is the append's own:
+  ``encode_line``, and so ``append``, refuse a caller's record that holds it.
 - A whole entry is a line, ended by a line break, that parses as a JSON object
   carrying ``schema``. An append cut off part-way (a full disk, a process
   killed between the writes of its line) leaves its line cut off at the log's
@@ -34,12 +37,19 @@ every object carries ``schema``, an integer from 1.
   piece before it never reads as a whole entry. No line is glued to a cut-off
   one, and a closing write cut off in turn is named, with the piece before it,
   by the next append.
+- ``log_lines`` gives the lines that hold the entries ``log_entries`` hands
+  on, as bytes, so two copies of one log compare by them; ``whole_part`` gives
+  a log's bytes up to the end of its last whole entry.
 - ``read_lines`` leaves out everything after the log's last whole entry, skips
   a run of lines a cut-line entry right after it names exactly, a whole entry
   among them included, each with a note on stderr naming the log and the
   offset, and hands on no cut-line entry. Any other line that is not a whole
   entry, and a cut-line entry naming other bytes than the run right before it,
-  refuse the log.
+  refuse the log. With ``operator``, it reads a log only the operator writes,
+  the step log, where nothing appends: a line that holds only white space is
+  no entry, a last line with no line feed reads as a whole line, a line after
+  the last whole entry and an entry ``encode_line`` cannot write refuse the
+  log, and a refusal names a line by its place in the file.
 - A hash is lowercase sha256 hex: ``file_hash`` over a file's raw bytes,
   ``canonical_hash`` over canonical JSON (sorted keys, ``,`` and ``:``
   separators, no ASCII escaping, every string in Unicode normal form C).
@@ -49,6 +59,10 @@ every object carries ``schema``, an integer from 1.
 - A time a record carries is UTC ISO 8601 to the second, ending in ``Z``
   (``utc_time``); an interval carries the seconds the monotonic clock measured
   between its two readings, beside their two times (``reading``, ``interval``).
+- ``held_lock(path)`` holds an exclusive ``fcntl.flock`` on the file at
+  ``path``, created with mode ``0o600`` where it is absent, for the body of a
+  ``with``, which gets the descriptor: a second holder waits until the first
+  one's body ends or its process dies, and the file stays behind.
 
 No folder is created here: a writer's caller makes the record's folder.
 
@@ -64,15 +78,15 @@ import hashlib
 import io
 import json
 import os
+import re
 import sys
 import tempfile
 import time
 import unicodedata
+from collections.abc import Iterator
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_KEY = "schema"
-CUT_LINE_KEY = "cut_line"
 UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 
 # One write call hands the file at most this many bytes. No file system
@@ -86,17 +100,14 @@ _TAIL_BLOCK = 1 << 16
 _CUT_END = b"#\n"
 
 
+# --- log_entries copy begin: hooks/guard_pretooluse.py and hooks/budget_stop.py hold this block line for line ---
+# The key every record carries its schema under, and the top-level key of an append's cut-line entry.
+SCHEMA_KEY = "schema"
+CUT_LINE_KEY = "cut_line"
+
+
 class RecordError(ValueError):
     """A record that cannot be read or written as a record."""
-
-
-class NewerSchemaError(RecordError):
-    """A record whose ``schema`` is higher than the reader knows."""
-
-
-# ---------------------------------------------------------------------------
-# Encoding
-# ---------------------------------------------------------------------------
 
 
 def _schema_of(record: object) -> int:
@@ -106,6 +117,118 @@ def _schema_of(record: object) -> int:
     if isinstance(schema, bool) or not isinstance(schema, int) or schema < 1:
         raise RecordError("a record carries schema, an integer from 1")
     return schema
+
+
+def _whole_entry(line: bytes) -> dict | None:
+    """The entry `line` holds when it is a whole entry: ended by a line break, a JSON object carrying schema. A line
+    nested past what Python's JSON reader reads (RecursionError) holds none, as one that does not parse."""
+    if not line.endswith(b"\n"):
+        return None
+    try:
+        entry = json.loads(line.decode("utf-8"))
+        _schema_of(entry)
+    except (ValueError, RecursionError):
+        return None
+    return entry
+
+
+def _lines(data: bytes) -> tuple[list[int], list[dict | None]]:
+    """Where each line of a log starts, and the entry each holds when it is a whole entry, else None."""
+    starts, entries = [], []
+    begin = 0
+    while begin < len(data):
+        stop = data.find(b"\n", begin) + 1 or len(data)
+        starts.append(begin)
+        entries.append(_whole_entry(data[begin:stop]))
+        begin = stop
+    return starts, entries
+
+
+def _named_run(entry: dict, data: bytes, starts: list[int], index: int) -> int | None:
+    """The line the run a cut-line entry names starts on, when it names exactly the bytes right before it."""
+    try:
+        named = entry[CUT_LINE_KEY]
+        offset = named["offset"]
+        run = data[offset : starts[index]]
+        first = bisect.bisect_left(starts, offset, 0, index)
+        # A key the entry carries beyond these three is one a later release added: it is not read.
+        if starts[first] == offset and (named["length"], named["sha256"]) == (len(run), hashlib.sha256(run).hexdigest()):
+            return first
+    except (TypeError, KeyError):
+        pass
+    return None
+
+
+def log_entries(data: bytes, check, note) -> list[dict]:
+    """Every entry of a log holding `data`, in order, by the one rule each reader of a log keeps, the kernel's and
+    the hooks': the bytes after the last whole entry left out, a run of lines a cut-line entry right after it names
+    exactly skipped, no cut-line entry handed on. Any other line that is not a whole entry, and a cut-line entry
+    naming other bytes than the run right before it, raise RecordError: the log cannot be read. `check` is called
+    on each entry read, the latest first, and `note` with the words of each piece left out or skipped."""
+    starts, entries = _lines(data)
+    return [entries[index] for index in _kept(data, starts, entries, check, note)]
+
+
+def log_lines(data: bytes) -> list[bytes]:
+    """The lines of a log holding `data` that hold the entries log_entries hands on, in order, each as its bytes,
+    its line break included; RecordError where log_entries raises it. Two copies of one log compare by these."""
+    starts, entries = _lines(data)
+    bounds = [*starts, len(data)]
+    kept = _kept(data, starts, entries, lambda entry: None, lambda text: None)
+    return [data[bounds[index] : bounds[index + 1]] for index in kept]
+
+
+def _kept(data: bytes, starts: list[int], entries: list[dict | None], check, note) -> list[int]:
+    """The indexes of the lines of a log holding `data` (lines `starts`, entries `entries`) whose entries
+    log_entries hands on, in order, by its rule."""
+    last = max((index for index, entry in enumerate(entries) if entry is not None), default=-1)
+    end = starts[last + 1] if last + 1 < len(starts) else len(data)
+    if end < len(data):
+        note(
+            f"left out the {len(data) - end} bytes after its last whole entry, from offset {end}: "
+            "an append under way or cut off, which the next append names"
+        )
+    kept = []
+    index = last
+    while index >= 0:
+        entry = entries[index]
+        if entry is None:
+            raise RecordError(f"line {index + 1} is not a whole entry, and no cut-line entry right after it names it")
+        check(entry)
+        if CUT_LINE_KEY not in entry:
+            kept.append(index)
+            index -= 1
+            continue
+        first = _named_run(entry, data, starts, index)
+        if first is None:
+            raise RecordError(f"the cut-line entry on line {index + 1} names other bytes than the run right before it")
+        note(
+            f"skipped the {starts[index] - starts[first]} bytes from offset {starts[first]}: "
+            f"an append cut off there, named by the cut-line entry on line {index + 1}"
+        )
+        index = first - 1
+    kept.reverse()
+    return kept
+
+
+# --- log_entries copy end ---
+
+
+def whole_part(data: bytes) -> bytes:
+    """The bytes of a log holding `data` up to the end of its last whole entry, as log_entries reads it: what follows
+    (an append under way or cut off part-way, which the next append names) left out."""
+    starts, entries = _lines(data)
+    last = max((index for index, entry in enumerate(entries) if entry is not None), default=-1)
+    return data[: starts[last + 1]] if last + 1 < len(starts) else data
+
+
+class NewerSchemaError(RecordError):
+    """A record whose ``schema`` is higher than the reader knows."""
+
+
+# ---------------------------------------------------------------------------
+# Encoding
+# ---------------------------------------------------------------------------
 
 
 def encode_record(record: dict) -> bytes:
@@ -160,18 +283,6 @@ def interval(start: dict, end: dict) -> dict:
 # ---------------------------------------------------------------------------
 # Whole entries and cut-line entries
 # ---------------------------------------------------------------------------
-
-
-def _whole_entry(line: bytes) -> dict | None:
-    """The entry `line` holds when it is a whole entry: ended by a line break, a JSON object carrying schema."""
-    if not line.endswith(b"\n"):
-        return None
-    try:
-        entry = json.loads(line.decode("utf-8"))
-        _schema_of(entry)
-    except ValueError:
-        return None
-    return entry
 
 
 def _cut_line_entry(run: bytes, offset: int) -> dict:
@@ -253,21 +364,30 @@ def _write_all(handle: int, data: bytes) -> None:
         view = view[written:]
 
 
+@contextlib.contextmanager
+def held_lock(path: str | os.PathLike) -> Iterator[int]:
+    """Hold an exclusive `fcntl.flock` on the file at `path`, created with mode 0o600 where it is absent, for the
+    body of a `with`, which gets the descriptor it locked. Another holder of it waits; the lock goes when the body
+    ends, or with the process that holds it, and the file stays behind."""
+    lock = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield lock
+    finally:
+        os.close(lock)
+
+
 def append(path: str | os.PathLike, record: dict) -> None:
     """Append `record` as one line to the log at `path`, under its lock, after naming any cut-off bytes at its end."""
     log = Path(path)
     data = encode_line(record)
-    lock = os.open(log.with_name(log.name + ".lock"), os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX)
+    with held_lock(log.with_name(log.name + ".lock")):
         out = os.open(log, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o600)
         try:
             _write_all(out, _closing_write(out))
             _write_all(out, data)
         finally:
             os.close(out)
-    finally:
-        os.close(lock)
 
 
 # ---------------------------------------------------------------------------
@@ -306,66 +426,113 @@ def read(path: str | os.PathLike, *, schema: int) -> dict:
     return _checked(path, _parse(Path(path).read_bytes()), schema)
 
 
-def _lines(data: bytes) -> tuple[list[int], list[dict | None]]:
-    """Where each line of a log starts, and the entry each holds when it is a whole entry, else None."""
-    starts, entries = [], []
-    begin = 0
-    while begin < len(data):
-        stop = data.find(b"\n", begin) + 1 or len(data)
-        starts.append(begin)
-        entries.append(_whole_entry(data[begin:stop]))
-        begin = stop
-    return starts, entries
-
-
-def _named_run(entry: dict, data: bytes, starts: list[int], index: int) -> int | None:
-    """The line the run a cut-line entry names starts on, when it names exactly the bytes right before it."""
+def _blank(line: bytes) -> bool:
+    """Whether `line` holds only white space: read as UTF-8 text where it is UTF-8, so a no-break space or an
+    ideographic space (U+3000, which a CJK input method types) counts as white space too, and as bytes where it is
+    not, where only ASCII white space does."""
     try:
-        named = entry[CUT_LINE_KEY]
-        offset = named["offset"]
-        run = data[offset : starts[index]]
-        first = bisect.bisect_left(starts, offset, 0, index)
-        # A key the entry carries beyond these three is one a later release added: it is not read.
-        if starts[first] == offset and (named["length"], named["sha256"]) == (len(run), hashlib.sha256(run).hexdigest()):
-            return first
-    except (TypeError, KeyError):
-        pass
-    return None
+        return not line.decode("utf-8").strip()
+    except UnicodeDecodeError:
+        return not line.strip()
 
 
-def read_lines(path: str | os.PathLike, *, schema: int) -> list[dict]:
-    """Every entry of the log at `path`, in order: cut-off bytes left out or skipped, no cut-line entry handed on."""
-    log = Path(path)
-    data = log.read_bytes()
-    starts, entries = _lines(data)
-    last = max((index for index, entry in enumerate(entries) if entry is not None), default=-1)
-    end = starts[last + 1] if last + 1 < len(starts) else len(data)
-    if end < len(data):
-        _note(
-            f"{log}: left out the {len(data) - end} bytes after its last whole entry, from offset {end}: "
-            "an append under way or cut off, which the next append names"
-        )
-    kept = []
-    index = last
-    while index >= 0:
-        entry = entries[index]
-        if entry is None:
-            raise RecordError(f"{log}: line {index + 1} is not a whole entry, and no cut-line entry right after it names it")
-        _checked(log, entry, schema)
-        if CUT_LINE_KEY not in entry:
-            kept.append(entry)
-            index -= 1
+def _operator_lines(data: bytes) -> tuple[bytes, list[int]]:
+    """The bytes of a log only the operator writes, as the log rule then reads them, and the line number in the file
+    of each of their lines: a line that holds only white space (_blank) passed over, and a last line no line feed
+    ends given one."""
+    pieces = data.split(b"\n")
+    lines = [piece + b"\n" for piece in pieces[:-1]] + ([pieces[-1] + b"\n"] if pieces[-1] else [])
+    kept = [(number, line) for number, line in enumerate(lines, 1) if not _blank(line)]
+    return b"".join(line for _number, line in kept), [number for number, _line in kept]
+
+
+# Where a refusal or a note of the log rule names a line by its number, read in the bytes _operator_lines gives.
+_LINE_NUMBER = re.compile(r"line (\d+)")
+
+
+# The deepest an entry of a log only the operator writes nests its lists and objects, the entry itself the first level.
+# A fixed depth, far short of where Python's JSON reader and writer stop: UCG writes such an entry back inside a record
+# of its own, a few levels deeper, so one read just short of that stop would fail a write after the first.
+_OPERATOR_LEVELS = 100
+
+
+def _nested_past(value: object, levels: int) -> bool:
+    """Whether `value` nests lists and objects more than `levels` deep, read without recursion."""
+    pending = [(value, 1)]
+    while pending:
+        item, depth = pending.pop()
+        if not isinstance(item, (dict, list)):
             continue
-        first = _named_run(entry, data, starts, index)
-        if first is None:
-            raise RecordError(f"{log}: the cut-line entry on line {index + 1} names other bytes than the run right before it")
-        _note(
-            f"{log}: skipped the {starts[index] - starts[first]} bytes from offset {starts[first]}: "
-            f"an append cut off there, named by the cut-line entry on line {index + 1}"
-        )
-        index = first - 1
-    kept.reverse()
-    return kept
+        if depth > levels:
+            return True
+        pending.extend((inner, depth + 1) for inner in (item.values() if isinstance(item, dict) else item))
+    return False
+
+
+def _operator_entries(data: bytes, check, note) -> list[dict]:
+    """Every entry of a log holding `data` that only the operator writes, the step log, in order, by the rule the
+    fenced log_entries keeps, read in the bytes _operator_lines gives: a line that holds only white space is no entry,
+    and a last line no line feed ends is read as that line ended by one. A line after the last whole entry is no
+    append under way, since UCG appends nothing there: it refuses the log, as does an entry UCG cannot write back as
+    a line (encode_line: a NaN or infinite number, or a lone surrogate) or one nested more than _OPERATOR_LEVELS deep,
+    and a line nested deeper than Python's JSON reader goes reads as one that is not a whole entry. Each refusal and
+    note names a line by its number in the file."""
+    kept, numbers = _operator_lines(data)
+
+    def in_file(text: str) -> str:
+        return _LINE_NUMBER.sub(lambda match: f"line {numbers[int(match.group(1)) - 1]}", text, count=1)
+
+    starts, entries = _lines(kept)
+    last = max((index for index, entry in enumerate(entries) if entry is not None), default=-1)
+    if last + 1 < len(entries):
+        raise RecordError(f"line {numbers[last + 1]} is not a whole entry, and no cut-line entry right after it names it")
+    try:
+        indexes = _kept(kept, starts, entries, check, lambda text: note(in_file(text)))
+    except NewerSchemaError:
+        raise
+    except RecordError as error:
+        raise RecordError(in_file(str(error))) from None
+    for index in indexes:
+        if _nested_past(entries[index], _OPERATOR_LEVELS):
+            raise RecordError(
+                f"line {numbers[index]} holds a value nested deeper than {_OPERATOR_LEVELS} levels, which UCG cannot "
+                "write back as a line"
+            )
+        try:
+            encode_line(entries[index])
+        except UnicodeEncodeError:
+            raise RecordError(
+                f"line {numbers[index]} holds a lone surrogate (an escape such as \\ud800 with no pair), which UCG "
+                "cannot write back as a line"
+            ) from None
+        except ValueError:
+            raise RecordError(
+                f"line {numbers[index]} holds a number JSON does not carry (NaN, Infinity, or one too large for a "
+                "float), which UCG cannot write back as a line"
+            ) from None
+    return [entries[index] for index in indexes]
+
+
+def read_lines(path: str | os.PathLike, *, schema: int, operator: bool = False) -> list[dict]:
+    """Every entry of the log at `path`, in order: cut-off bytes left out or skipped, no cut-line entry handed on, by
+    the rule the fenced log_entries keeps for every reader, each entry's schema checked against `schema`. With
+    `operator`, the log is one only the operator writes, by hand or in an editor, the step log, read as
+    _operator_entries reads it: a line that holds only white space is no entry, a last line with no line feed is read
+    as a whole line, a line after the last whole entry and an entry UCG cannot write back refuse the log, and a refusal
+    names a line by its place in the file. No UCG writer leaves a blank line in a log, and a blank line holds no entry
+    to lose."""
+    log = Path(path)
+    try:
+        data = log.read_bytes()
+        check = lambda entry: _checked(log, entry, schema)  # noqa: E731
+        note = lambda text: _note(f"{log}: {text}")  # noqa: E731
+        if operator:
+            return _operator_entries(data, check, note)
+        return log_entries(data, check, note)
+    except NewerSchemaError:
+        raise
+    except RecordError as error:
+        raise RecordError(f"{log}: {error}") from None
 
 
 # ---------------------------------------------------------------------------

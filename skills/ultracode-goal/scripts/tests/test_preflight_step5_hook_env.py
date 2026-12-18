@@ -16,6 +16,8 @@ stood before this contract existed. Stdlib + pytest only.
 import importlib.util
 from pathlib import Path
 
+import pytest
+
 _SKILL_ROOT = Path(__file__).resolve().parents[2]
 _PREFLIGHT = _SKILL_ROOT / "references" / "preflight.md"
 _PREFLIGHT_CHECK = _SKILL_ROOT / "scripts" / "preflight_check.py"
@@ -152,3 +154,60 @@ def test_step5_notes_test_skip_token_is_js_vitest_specific():
 
     # Anti-vacuous: the section as it stood before this contract says none of it.
     assert not _states_the_caveat(_BASELINE.read_text(encoding="utf-8"))
+
+
+# Where the guard takes its values in each hook form: step 5's hook-env bullet,
+# the un-skip proof and the TEA paragraph, one clause per case.
+_HOOK_ENV_WORDS = {
+    "kernel-form-command": (
+        "The launch arms the hooks in the kernel start form, whose command holds no environment assignment"
+    ),
+    "workflow-values": (
+        "the stage prose passes these values to the launch in `--workflow-values` (step 1), which records them in "
+        "the segment record"
+    ),
+    "read-from-the-record": (
+        "on a repository a 9.0.0 launch pinned and whose UCG hooks start in the kernel start form the guard reads "
+        "the protected branches, the implementation-artifacts folder, TEA's test-artifacts root and the Epic branch "
+        "prefix there"
+    ),
+    "hooks-through-uv-run": "Hooks an 8.x release armed, which start through `uv run`, read config from env first",
+    "env-in-8-0-0-form": "In 8.0.0's form, set these on the hook commands",
+    "un-skip-proof-root": (
+        "With TEA's test-artifacts root known to the guard (from the segment record on a repository a 9.0.0 launch "
+        "pinned and whose UCG hooks start in the kernel start form; from `ULTRACODE_TEST_ARTIFACTS` where its hooks "
+        "start through `uv run`)"
+    ),
+    "tea-root-resolved": "the root step 5 resolves as `ULTRACODE_TEST_ARTIFACTS`",
+}
+# What a seeded copy writes in place of a clause: the words before this change where there were some.
+_HOOK_ENV_OLD = {
+    "un-skip-proof-root": f"With `{_ENV_VAR}` injected",
+    "tea-root-resolved": f"the root step 5 injects as `{_ENV_VAR}`",
+}
+
+
+def _hook_env_problems(text: str) -> list[str]:
+    """Each clause of `_HOOK_ENV_WORDS` the text does not hold, step 5's own in step 5."""
+    flat, step5 = " ".join(text.split()), " ".join(_step5(text).split())
+    return [
+        name
+        for name, words in _HOOK_ENV_WORDS.items()
+        if words not in (flat if name == "tea-root-resolved" else step5)
+    ]
+
+
+@pytest.mark.parametrize(
+    "case", ["the-hook-env-words-hold", *(f"seeded-without-{name}" for name in _HOOK_ENV_WORDS)]
+)
+def test_step5_says_where_the_guard_takes_its_values_in_each_hook_form(case, tmp_path):
+    text = _PREFLIGHT.read_text(encoding="utf-8")
+    if not case.startswith("seeded"):
+        assert _hook_env_problems(text) == []
+        return
+    name = case.removeprefix("seeded-without-")
+    words = _HOOK_ENV_WORDS[name]
+    assert text.count(words) == 1, name
+    copy = tmp_path / "preflight.md"
+    copy.write_text(text.replace(words, _HOOK_ENV_OLD.get(name, "")), encoding="utf-8")
+    assert name in _hook_env_problems(copy.read_text(encoding="utf-8"))

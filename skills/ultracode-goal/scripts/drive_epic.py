@@ -164,7 +164,7 @@ own lines all carry the `ucg-drive:` prefix so the two are separable by eye and
 by grep. Capturing would buy a tidier log at the cost of hiding the only thing
 an operator has to diagnose a session that died.
 
-    python3 drive_epic.py --epic <id> --impl-artifacts DIR \\
+    <start path> -I -S -B <skill-root>/scripts/drive_epic.py --epic <id> --impl-artifacts DIR \\
         [--project-root DIR] [--profile production|light] \\
         [--permission-mode MODE] [--allow-full-autonomy] \\
         [--session-timeout SECONDS] [--skill-command CMD] \\
@@ -188,6 +188,13 @@ if sys.path[:1] != [__file__.rpartition("\\" if __file__.rfind("\\") > __file__.
 from lib import native_windows
 
 native_windows.refuse(1)
+
+# Then it refuses on a Python outside the tested range and, on a repository
+# a launch pinned, any start but the kernel start form (lib/start_check.py).
+from lib import start_check
+
+start_check.version(1, __file__)
+start_check.self_check(1, __file__)
 
 import argparse
 import json

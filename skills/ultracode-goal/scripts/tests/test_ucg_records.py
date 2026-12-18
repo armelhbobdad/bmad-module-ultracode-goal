@@ -19,14 +19,27 @@ never creates a folder. The layout refusal is also
 shown to fail on copies of the resolver with one rule changed, each written
 and loaded in a temporary folder.
 
-Two tests here check that something stays as it is, and so run on a tree that
-does not hold the resolver: the account-home guard of conftest.py (its
+Three tests here check that something stays as it is, and so run on a tree
+that does not hold the resolver: the account-home guard of conftest.py (its
 comparison on a stand-in home, and a child pytest session running conftest.py
-itself with the account record's home a stand-in folder), and the
+itself with the account record's home a stand-in folder), its guard of the
+folder of UCG's copies in the git common dir of the checkout the suite runs
+from (the common dir it reads for each layout, and a child session in a
+repository of its own), and the
 source scan that finds a record path built outside the resolver, whose
 patterns stand in this file; a name in a path stands for every value the file
-binds it to. Every other test loads the resolver inside its
-own body, never at import time.
+binds it to. The scan leaves out the resolver's own file and, in each hook,
+the text between the fence lines of the hook's copy of the resolver; a copy
+of each hook that builds a record path outside those fences is reported.
+Every other test loads the resolver inside its own body, never at import
+time.
+
+Once pin copy 1 exists, the state root is the one it names while it names the
+current common dir; while it names another (a moved or a copied repository
+folder), `<base>/repos/<key>/` for the current common dir, `<base>` being the
+folder its state-root path lies under; and while it cannot be read, the base a
+repository with no pin copy 1 gets. The refusals of the base name their way
+out, which a copy of the resolver whose message drops it fails to.
 
 Every repository here is a real one the shared helper `tests/ucg_git.py` makes
 in a temporary folder, with no global or system git configuration; every key,
@@ -727,6 +740,96 @@ def test_session_guard_fails_a_run_that_writes_under_the_account_home(case, tmp_
 
 
 # ---------------------------------------------------------------------------
+# The checkout's guard of conftest.py
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "layout",
+    [
+        "linked-worktree",
+        "worktree-with-an-absolute-commondir",
+        "worktree-with-a-relative-gitdir",
+        "repository-reached-through-a-symlink",
+        "from-a-subfolder-of-the-worktree",
+    ],
+)
+def test_checkout_guard_reads_the_common_dir(layout, tmp_path, checkout_guard):
+    """The guard reads the common dir git reads, from the main checkout and from each linked worktree's folder."""
+    common_dir, starts = _linked_worktree(tmp_path, layout)
+    for start in starts:
+        git_reads = os.path.realpath(_git(start, "rev-parse", "--path-format=absolute", "--git-common-dir").strip())
+        assert os.path.realpath(common_dir) == git_reads, start
+        assert os.path.realpath(checkout_guard.common_dir(start)) == git_reads, start
+    outside = tmp_path / "not-a-checkout"
+    outside.mkdir()
+    assert checkout_guard.common_dir(outside) is None
+
+
+# A test the child session runs: it writes under the common dir's `ucg/` folder, beside it, or nothing.
+_CHECKOUT_CHILD_TEST = """
+from pathlib import Path
+
+COMMON = Path({common!r})
+
+
+def test_sample():
+    if {write!r} == "a-pin-copy":
+        (COMMON / "ucg").mkdir(exist_ok=True)
+        (COMMON / "ucg" / "pin.json").write_text("{{}}\\n", encoding="utf-8")
+    elif {write!r} == "an-append":
+        with (COMMON / "ucg" / "pin-history.jsonl").open("a", encoding="utf-8") as history:
+            history.write('{{"schema":1,"note":"appended"}}\\n')
+    elif {write!r} == "beside-the-ucg-folder":
+        (COMMON / "sample-beside.txt").write_text("sample\\n", encoding="utf-8")
+"""
+
+# Each case: what the child's test writes, whether its folder is a checkout, and whether the common dir's `ucg` is a
+# link to a folder elsewhere, through which the pin library writes.
+_CHECKOUT_SESSION_CASES = {
+    "child-session-writing-nothing": ("nothing", True, False),
+    "child-session-writing-beside-the-ucg-folder": ("beside-the-ucg-folder", True, False),
+    "child-session-outside-a-checkout": ("a-pin-copy", False, False),
+    "child-session-writing-nothing-with-a-linked-ucg-folder": ("nothing", True, True),
+    "seeded-child-session-writing-a-pin-copy": ("a-pin-copy", True, False),
+    "seeded-child-session-appending-to-the-pin-history": ("an-append", True, False),
+    "seeded-child-session-writing-a-pin-copy-through-a-linked-ucg-folder": ("a-pin-copy", True, True),
+    "seeded-child-session-appending-through-a-linked-ucg-folder": ("an-append", True, True),
+}
+
+
+@pytest.mark.parametrize("case", list(_CHECKOUT_SESSION_CASES))
+def test_session_guard_fails_a_run_that_writes_under_the_checkouts_common_dir(case, tmp_path, monkeypatch, pytester):
+    """The real conftest.py, in a child session whose folder is a repository of its own, or no checkout."""
+    write, checkout, linked = _CHECKOUT_SESSION_CASES[case]
+    home = tmp_path / "stand-in-home"
+    home.mkdir()
+    _stand_in_account(monkeypatch, home)
+    if checkout:
+        _git(pytester.path, "init", "-q")
+        common = pytester.path / ".git"
+        folder = tmp_path / "sample-ucg-elsewhere" if linked else common / "ucg"
+        folder.mkdir()
+        (folder / "pin-history.jsonl").write_text('{"schema":1}\n', encoding="utf-8")
+        if linked:
+            os.symlink(folder, common / "ucg")
+    else:
+        common = pytester.path / "a-folder-of-no-checkout"
+        common.mkdir()
+    pytester.makeconftest((Path(__file__).resolve().parent / "conftest.py").read_text(encoding="utf-8"))
+    pytester.makepyfile(test_sample=_CHECKOUT_CHILD_TEST.format(common=str(common), write=write))
+    result = pytester.runpytest_inprocess("-p", "no:cacheprovider")
+    output = result.stdout.str()
+    if case.startswith("seeded-"):
+        written = common / "ucg" / ("pin.json" if write == "a-pin-copy" else "pin-history.jsonl")
+        result.assert_outcomes(passed=1, errors=1)
+        assert str(written) in output and "another session on this machine may have written it" in output, output
+    else:
+        result.assert_outcomes(passed=1)
+        assert result.ret == 0, output
+
+
+# ---------------------------------------------------------------------------
 # Every record kind the resolver serves, and nothing created
 # ---------------------------------------------------------------------------
 
@@ -1023,14 +1126,35 @@ def _record_path_findings_in_text(source: str, name: str) -> list[str]:
     return sorted(findings)
 
 
+# The fence lines between which each hook holds its copy of the resolver, which imports nothing of UCG's.
+_COPY_BEGIN = "# --- ucg_records copy begin"
+_COPY_END = "# --- ucg_records copy end"
+
+
+def _without_resolver_copy(source: str) -> str:
+    """A hook's source with each line between its resolver fences left empty, so every other line keeps its number."""
+    kept, inside = [], False
+    for line in source.split("\n"):
+        if line.startswith(_COPY_END):
+            inside = False
+        kept.append("" if inside else line)
+        if line.startswith(_COPY_BEGIN):
+            inside = True
+    return "\n".join(kept)
+
+
 def _record_path_findings(root: Path, resolver: Path | None) -> list[str]:
-    """Every record path a Python file under `root` builds, the resolver's own file and tests left out."""
+    """Every record path a Python file under `root` builds, the resolver's own file, each hook's copy of it and tests
+    left out."""
     findings = []
     for path in sorted(root.rglob("*.py")):
         relative = path.relative_to(root)
         if "tests" in relative.parts[:-1] or (resolver is not None and path == resolver):
             continue
-        findings += _record_path_findings_in_text(path.read_text(encoding="utf-8"), relative.as_posix())
+        source = path.read_text(encoding="utf-8")
+        if relative.parts[-2:-1] == ("hooks",):
+            source = _without_resolver_copy(source)
+        findings += _record_path_findings_in_text(source, relative.as_posix())
     return findings
 
 
@@ -1087,7 +1211,18 @@ _SEEDED_BUILDS = {
 }
 
 
-@pytest.mark.parametrize("case", ["the-real-tree", *_SEEDED_BUILDS])
+# Each hook's seeded copy, which builds the segment record's path outside its resolver fences.
+_SEEDED_HOOK_BUILDS = {
+    "seeded-guard-building-a-segment-record-path-outside-its-resolver-copy": "hooks/guard_pretooluse.py",
+    "seeded-stop-hook-building-a-segment-record-path-outside-its-resolver-copy": "hooks/budget_stop.py",
+}
+_HOOK_BUILD = (
+    "def _sample_segment_record(state_root, segment):\n"
+    "    return Path(state_root) / 'segments' / segment / 'segment.jsonl'\n"
+)
+
+
+@pytest.mark.parametrize("case", ["the-real-tree", *_SEEDED_BUILDS, *_SEEDED_HOOK_BUILDS])
 def test_no_script_builds_record_paths(case, tmp_path):
     if case == "the-real-tree":
         findings = _record_path_findings(_SKILLS, _RESOLVER_FILE)
@@ -1095,15 +1230,207 @@ def test_no_script_builds_record_paths(case, tmp_path):
         # The scan reads the scripts: it is not passing on an empty folder.
         assert (_SKILLS / "ultracode-goal" / "scripts" / "red_ids.py").is_file()
         return
+    script = _SEEDED_HOOK_BUILDS.get(case, "red_ids.py")
     copy_root = tmp_path / "skills"
-    copy = copy_root / "ultracode-goal" / "scripts" / "red_ids.py"
+    copy = copy_root / "ultracode-goal" / "scripts" / script
     copy.parent.mkdir(parents=True)
-    original = (_SCRIPTS / "red_ids.py").read_text(encoding="utf-8")
-    assert _record_path_findings_in_text(original, "red_ids.py") == []
-    copy.write_text(original + "\n\n" + _SEEDED_BUILDS[case], encoding="utf-8")
+    original = (_SCRIPTS / script).read_text(encoding="utf-8")
+    copy.write_text(original, encoding="utf-8")
+    assert _record_path_findings(copy_root, None) == []
+    copy.write_text(original + "\n\n" + _SEEDED_BUILDS.get(case, _HOOK_BUILD), encoding="utf-8")
     added_from = original.count("\n") + 3
     findings = _record_path_findings(copy_root, None)
     assert findings, f"the scan misses {case}"
     lines = {int(finding.split(":")[1]) for finding in findings}
     assert all(line >= added_from for line in lines), findings
-    assert all(finding.startswith("ultracode-goal/scripts/red_ids.py:") for finding in findings), findings
+    assert all(finding.startswith(f"ultracode-goal/scripts/{script}:") for finding in findings), findings
+
+
+# ---------------------------------------------------------------------------
+# The state root read from pin copy 1
+# ---------------------------------------------------------------------------
+
+# An invented segment id, as pin copy 1 records the segment that wrote it.
+_PINNED_SEGMENT = "seg-20260101T000000Z"
+
+
+def _write_pin_copy_1(common_dir: Path, fields: dict) -> Path:
+    """Pin copy 1 as the segment launch writes it, in the common dir's own folder: `fields` among its keys."""
+    path = _resolver().record_path("pin-copy-1", common_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"schema": 1, "segment": _PINNED_SEGMENT, **fields}) + "\n", encoding="utf-8")
+    return path
+
+
+# Pin copy 1 readable and naming the current common dir: what ULTRACODE_STATE_ROOT says then.
+_CURRENT_PIN = {
+    "pin-copy-1-naming-the-current-common-dir-the-variable-naming-another-base": "another-base",
+    "pin-copy-1-naming-the-current-common-dir-the-variable-unset": None,
+    "pin-copy-1-naming-the-current-common-dir-the-variable-not-absolute": "sample-state",
+}
+# Pin copy 1 that cannot be read, by what stands there; the base is then the variable's.
+_UNREADABLE_PIN = [
+    "pin-copy-1-not-json",
+    "pin-copy-1-no-json-object",
+    "pin-copy-1-a-folder",
+    "pin-copy-1-without-a-state-root",
+    "pin-copy-1-naming-a-state-root-that-is-not-absolute",
+    "pin-copy-1-without-the-common-dir-it-serves",
+]
+# A copy of the resolver with one rule changed, and the case it runs.
+_SEEDED_PIN_READS = {
+    "seeded-resolver-taking-the-account-home-while-pin-copy-1-cannot-be-read": (
+        (("moved = os.environ.get(STATE_ROOT_VARIABLE)", "moved = None"),),
+        "pin-copy-1-not-json",
+    ),
+}
+
+
+def _pin_copy_1_scenario(ucg_records, case: str, tmp_path: Path, monkeypatch) -> tuple[Path, Path]:
+    """Set the case up: the common dir to resolve, and the state root it must resolve to."""
+    first_base = tmp_path / "first-launch-base"
+    variable_base = tmp_path / "another-base"
+    account = tmp_path / "account-home"
+    _stand_in_account(monkeypatch, account)
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(variable_base))
+    repository = _repository(tmp_path / "first-folder")
+    common_dir = ucg_records.find_common_dir(repository)
+    recorded = first_base / "repos" / _expected_key(common_dir)
+    if case in _CURRENT_PIN:
+        # The state root pin copy 1 names, taken as it is: not the key's folder under the base it lies under.
+        named = first_base / "repos" / "sample-recorded-key"
+        _write_pin_copy_1(common_dir, {"common_dir": str(common_dir), "state_root": str(named)})
+        value = _CURRENT_PIN[case]
+        if value is None:
+            monkeypatch.delenv("ULTRACODE_STATE_ROOT")
+        elif value != "another-base":
+            monkeypatch.setenv("ULTRACODE_STATE_ROOT", value)
+        return common_dir, named
+    if case in ("moved-repository-folder", "copied-repository-folder"):
+        _write_pin_copy_1(common_dir, {"common_dir": str(common_dir), "state_root": str(recorded)})
+        other = tmp_path / "second-folder"
+        if case == "moved-repository-folder":
+            repository.rename(other)
+        else:
+            shutil.copytree(repository, other, symlinks=True)
+        current = ucg_records.find_common_dir(other)
+        assert current != common_dir
+        # The base pin copy 1's state-root path lies under, the key the current common dir's.
+        return current, first_base / "repos" / _expected_key(current)
+    path = ucg_records.record_path("pin-copy-1", common_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if case == "pin-copy-1-not-json":
+        path.write_bytes(b"{this is no record\n")
+    elif case == "pin-copy-1-no-json-object":
+        path.write_text(json.dumps([str(common_dir), str(recorded)]) + "\n", encoding="utf-8")
+    elif case == "pin-copy-1-a-folder":
+        path.mkdir()
+    elif case == "pin-copy-1-without-a-state-root":
+        _write_pin_copy_1(common_dir, {"common_dir": str(common_dir)})
+    elif case == "pin-copy-1-naming-a-state-root-that-is-not-absolute":
+        _write_pin_copy_1(common_dir, {"common_dir": str(common_dir), "state_root": f"repos/{_expected_key(common_dir)}"})
+    elif case == "pin-copy-1-without-the-common-dir-it-serves":
+        _write_pin_copy_1(common_dir, {"state_root": str(recorded)})
+    else:  # pragma: no cover - a table typo
+        raise AssertionError(case)
+    return common_dir, variable_base / "repos" / _expected_key(common_dir)
+
+
+def _pin_copy_1_problems(ucg_records, case: str, tmp_path: Path, monkeypatch) -> list[str]:
+    """How the state root the resolver gives on the case differs from the one it must give."""
+    common_dir, expected = _pin_copy_1_scenario(ucg_records, case, tmp_path, monkeypatch)
+    problems = []
+    found = ucg_records.state_root(common_dir)
+    if found != expected:
+        problems.append(f"state root {found}, not {expected}")
+    pin_copy_2 = ucg_records.record_path("pin-copy-2", common_dir)
+    if pin_copy_2.parent.parent != expected:
+        problems.append(f"pin copy 2 at {pin_copy_2}, outside {expected}")
+    if found.is_relative_to(tmp_path / "account-home"):
+        problems.append(f"state root {found} under the account home")
+    return problems
+
+
+@pytest.mark.parametrize(
+    "case", [*_CURRENT_PIN, "moved-repository-folder", "copied-repository-folder", *_UNREADABLE_PIN, *_SEEDED_PIN_READS]
+)
+def test_state_root_from_pin_copy_1(case, tmp_path, monkeypatch):
+    if case in _SEEDED_PIN_READS:
+        mutations, scenario = _SEEDED_PIN_READS[case]
+        copy = _resolver_copy(tmp_path / "copy", mutations)
+        problems = _pin_copy_1_problems(copy, scenario, tmp_path / "seeded", monkeypatch)
+        assert problems, "the check reported nothing on a resolver that takes the account home over the variable"
+        return
+    assert _pin_copy_1_problems(_resolver(), case, tmp_path, monkeypatch) == []
+
+
+# ---------------------------------------------------------------------------
+# The refusals of the state root's base name their way out
+# ---------------------------------------------------------------------------
+
+# Each refusal: the value of ULTRACODE_STATE_ROOT, or None for an account the account database holds no record for.
+_BASE_REFUSALS = {
+    "relative-path": "sample-state",
+    "dot-relative-path": "./sample-state",
+    "tilde-path": "~/sample-state",
+    "no-account-record": None,
+}
+# A copy of the resolver whose refusal drops its way out, and the refusal it runs.
+_SEEDED_WAYS_OUT = {
+    "seeded-not-absolute-refusal-without-its-way-out": (
+        (
+            (
+                'f"worktrees would get two state roots. Set {STATE_ROOT_VARIABLE} to an absolute path, or unset it"',
+                'f"worktrees would get two state roots."',
+            ),
+        ),
+        "relative-path",
+    ),
+    "seeded-no-account-refusal-without-its-way-out": (
+        (('"its state root under: run UCG as a user the account database holds"', '"its state root under."'),),
+        "no-account-record",
+    ),
+}
+
+
+def _refusal_problems(ucg_records, case: str, tmp_path: Path, monkeypatch) -> list[str]:
+    """What each refusal of the base on the case fails to name: what it refused, and the way out."""
+    common_dir = ucg_records.find_common_dir(_repository(tmp_path / "repository"))
+    value = _BASE_REFUSALS[case]
+    if value is None:
+        monkeypatch.delenv("ULTRACODE_STATE_ROOT", raising=False)
+        _stand_in_account(monkeypatch, None)
+        named, way_out = f"user id {os.getuid()}", "run UCG as a user the account database holds"
+    else:
+        monkeypatch.setenv("ULTRACODE_STATE_ROOT", value)
+        named, way_out = repr(value), "Set ULTRACODE_STATE_ROOT to an absolute path, or unset it"
+    problems = []
+    resolves = {
+        "the base": ucg_records.state_root_base,
+        "the state root": lambda: ucg_records.state_root(common_dir),
+        "a record path": lambda: ucg_records.record_path("guard-log", common_dir),
+    }
+    for name, resolve in resolves.items():
+        try:
+            resolve()
+        except ucg_records.StateRootError as refusal:
+            message = str(refusal)
+        else:
+            problems.append(f"{name}: nothing refused")
+            continue
+        if named not in message:
+            problems.append(f"{name}: the refusal does not name {named}: {message}")
+        if way_out.lower() not in message.lower():
+            problems.append(f"{name}: the refusal names no way out: {message}")
+    return problems
+
+
+@pytest.mark.parametrize("case", [*_BASE_REFUSALS, *_SEEDED_WAYS_OUT])
+def test_state_root_refusals_name_the_way_out(case, tmp_path, monkeypatch):
+    if case in _SEEDED_WAYS_OUT:
+        mutations, refusal = _SEEDED_WAYS_OUT[case]
+        copy = _resolver_copy(tmp_path / "copy", mutations)
+        problems = _refusal_problems(copy, refusal, tmp_path / "seeded", monkeypatch)
+        assert problems, "the check reported nothing on a resolver whose refusal names no way out"
+        return
+    assert _refusal_problems(_resolver(), case, tmp_path, monkeypatch) == []

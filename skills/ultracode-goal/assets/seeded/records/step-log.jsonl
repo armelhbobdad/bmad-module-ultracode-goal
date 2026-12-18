@@ -1,3 +1,6 @@
 {"answer":"accept","entry":"decision","schema":1,"segment":"seg-20260101T000000Z","story":"61-1-sample-story"}
 {"entry":"red-close","red":"pin-mismatch:_bmad-output/implementation-artifacts/61-1-sample-story.md:0123456789ab","run":"epic-61-20260101T000000Z","schema":1}
 {"entry":"rounds-granted","rounds":2,"run":"epic-61-20260101T000000Z","schema":1,"story":"61-1-sample-story"}
+{"entry":"boundary-declaration","schema":1,"segment":"seg-20260101T000000Z","written_at":"2026-01-01T00:00:05Z"}
+{"entry":"pin-break-ruling","schema":1,"segment":"seg-20260101T000000Z","story":"61-1-sample-story","written_at":"2026-01-01T00:00:06Z"}
+{"entries":[],"entry":"broken-state-ruling","schema":1,"standing":"pin-history-copy","written_at":"2026-01-01T00:00:07Z"}

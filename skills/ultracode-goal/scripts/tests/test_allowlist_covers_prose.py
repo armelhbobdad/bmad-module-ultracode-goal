@@ -30,8 +30,10 @@ What it ignores, and why:
   - A segment led by anything else. That covers an assignment
     (`FOO=bar git commit`), a wrapper Claude Code does not strip
     (`sudo git commit`, `xargs -0 git commit`), a shell keyword, and another
-    program. In this prose those are the guard's worked examples, the hook's own
-    command line (`KEY=value uv run ...`, which runs outside the Bash tool), or
+    program. In this prose those are the guard's worked examples, a kernel
+    script call in the kernel start form (`<start path> -I -S -B ...`, which the
+    rule the launch writes, `Bash(<start path> -I -S -B:*)`, covers), the hook's
+    own command line (`KEY=value uv run ...`, which runs outside the Bash tool), or
     commands outside this test's scope: `gh` at the health check, the opt-in
     graphify refresh (docs/knowledge-graph-refresh.md says how to allow it),
     `date` (test_mutation_heartbeat_prose.py pins it) and the project's own test
@@ -71,7 +73,7 @@ PRESCRIBED = {
     "git check-ignore": "preflight.md step 5 and execute.md ask which run outputs git ignores",
     "git status": "gate.md lists the tests automate backfilled with `git status --porcelain --untracked-files=all`",
     "git worktree": "gate.md adds, removes, rebuilds after automate and prunes the measurement worktree",
-    "uv run": "every script call, the customization resolver included",
+    "uv run": "the customization resolver, and a kernel script call before the first launch",
 }
 
 # Git subcommands the prose names in a code span that the armed run does not
@@ -228,7 +230,8 @@ def test_every_prescribed_form_is_on_the_default_allowlist(command):
 
 def test_no_scanned_prose_runs_a_script_with_python():
     """No allowlist entry covers `python3 <script>`. The scripts carry PEP 723
-    headers and run under `uv run`, which the list already covers. That is not
+    headers and run under `uv run` before the first launch, which the list
+    already covers, and in the kernel start form after it. That is not
     the narrower choice: `uv run` runs any program, so its rule already lets
     any Python or other command run through uv. It keeps one rule instead of
     two, and the scripts' headers pick their interpreter."""

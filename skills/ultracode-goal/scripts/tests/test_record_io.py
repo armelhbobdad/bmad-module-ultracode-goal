@@ -24,6 +24,10 @@ land a write whole: the lock alone keeps every line whole then, however the
 helper splits its writes, and the check reports a torn log for a copy with no
 lock, whether it writes a line in pieces or in one call.
 
+`held_lock` makes a second process that asks for the lock while a first one
+holds it wait, until the first one's `with` body ends or its process is
+killed; a copy of the module with the lock taken out is reported.
+
 The seeded segment-record and step-log lines under `assets/seeded/records/`
 are read here through the same reader, and each run, segment and RED id they
 give matches whole the pattern `lib/ids.py` holds for it. The source scan for
@@ -314,6 +318,106 @@ def test_locked_append_no_torn_lines(appender, tmp_path):
 def _append_and_return(module_root: Path, log: Path, go: Path) -> Path:
     _append_at_once(module_root, log, go, "pieces")
     return log
+
+
+# ---------------------------------------------------------------------------
+# A lock two processes take turns under
+# ---------------------------------------------------------------------------
+
+# A process that takes the lock at the path it is given through `held_lock`, marks that it holds it in its marks
+# folder, and keeps it until it reads one byte from stdin. Where another process holds the lock, it marks that
+# before it waits for it.
+_HOLDER = r"""
+import fcntl, os, sys
+sys.path.insert(0, sys.argv[1])
+from lib import record_io
+
+lock, marks = sys.argv[2], sys.argv[3]
+real_flock = fcntl.flock
+
+
+def flock(handle, operation):
+    try:
+        real_flock(handle, operation | fcntl.LOCK_NB)
+    except BlockingIOError:
+        open(os.path.join(marks, "waiting"), "w").close()
+        real_flock(handle, operation)
+
+
+fcntl.flock = flock
+with record_io.held_lock(lock):
+    open(os.path.join(marks, "held"), "w").close()
+    sys.stdin.buffer.read(1)
+"""
+
+
+def _holder(module_root: Path, lock: Path, marks: Path) -> subprocess.Popen:
+    marks.mkdir()
+    return subprocess.Popen(
+        [sys.executable, "-I", "-c", _HOLDER, str(module_root), str(lock), str(marks)],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+
+
+def _marked(mark: Path, process: subprocess.Popen) -> bool:
+    """Wait until `mark` exists, True, or until `process` has ended without it, False."""
+    for _ in range(120_000):
+        if mark.exists():
+            return True
+        if process.poll() is not None:
+            return mark.exists()
+        time.sleep(0.001)
+    return mark.exists()
+
+
+@pytest.mark.parametrize(
+    "release",
+    ["the-first-holder-ends-its-with", "the-first-holder-is-killed", "seeded-the-helper-without-its-lock"],
+)
+def test_held_lock_makes_a_second_holder_wait(release, tmp_path):
+    """`held_lock` holds an exclusive lock on a file it creates with mode
+    0o600: a second process that asks for it while a first one holds it
+    waits, and gets it once the first one's `with` body ends or the first
+    process is killed with SIGKILL; the file stays behind. Its seeded case, a
+    copy of the module with the lock taken out, whose second holder goes
+    ahead at once, is reported."""
+    import stat
+
+    root = _lockless_copy(tmp_path, one_call=False) if release.startswith("seeded-") else _SCRIPTS
+    lock = tmp_path / "state-root" / ".sample.lock"
+    lock.parent.mkdir(parents=True)
+    first_marks, second_marks = tmp_path / "marks-first", tmp_path / "marks-second"
+    problems = []
+    first = _holder(root, lock, first_marks)
+    second = None
+    try:
+        assert _marked(first_marks / "held", first), first.communicate(timeout=60)
+        second = _holder(root, lock, second_marks)
+        if not _marked(second_marks / "waiting", second) or (second_marks / "held").exists():
+            problems.append("the second holder went ahead while the first one held the lock")
+        if release == "the-first-holder-is-killed":
+            first.kill()
+            first.communicate(timeout=60)
+        else:
+            first.communicate(b"g", timeout=60)
+        if not _marked(second_marks / "held", second):
+            problems.append("the second holder never got the lock once the first one let it go")
+        _, err = second.communicate(b"g", timeout=60)
+    finally:
+        for process in (first, second):
+            if process is not None and process.poll() is None:
+                process.kill()
+                process.communicate()
+    if second.returncode != 0:
+        problems.append(f"the second holder exited {second.returncode}: {err.decode('utf-8', 'replace')}")
+    if not lock.is_file() or stat.S_IMODE(lock.stat().st_mode) != 0o600:
+        problems.append("the lock file is not left behind with mode 0o600")
+    if release.startswith("seeded-"):
+        assert problems, release
+    else:
+        assert problems == [], problems
 
 
 # ---------------------------------------------------------------------------
@@ -1103,7 +1207,7 @@ def _damaged_log(case: str, record_io) -> bytes:
 # The copy of the reader that skips every line that is not a whole entry, and drops every cut-line entry unread.
 _SKIPPING_READER = (
     (
-        'raise RecordError(f"{log}: line {index + 1} is not a whole entry, and no cut-line entry right after it names it")',
+        'raise RecordError(f"line {index + 1} is not a whole entry, and no cut-line entry right after it names it")',
         "index -= 1\n            continue",
     ),
     ("first = _named_run(entry, data, starts, index)", "first = index"),
@@ -1151,3 +1255,75 @@ def test_cut_lines_read_and_damage_refused(case, tmp_path, capsys):
         assert read is not None, "the check reported nothing on a reader that skips every line that is not whole"
     else:
         assert read is None, f"the damaged log was read: {read}"
+
+
+# ---------------------------------------------------------------------------
+# A log only the operator writes: lines nested too deep, and lines of white space past ASCII
+# ---------------------------------------------------------------------------
+
+# Deeper than Python's JSON reader goes on each version the kernel runs on: about 1,000 levels on 3.11, and on 3.14 and
+# 3.15, on the C stack, near 65,000.
+_PAST_THE_READER = 200_000
+_NOTE = b'{"schema": 1, "entry": "sample-note"}\n'
+
+
+def _nested(depth: int) -> bytes:
+    return b'{"schema": 1, "entry": "sample-note", "x": ' + b"[" * depth + b"]" * depth + b"}\n"
+
+
+@pytest.mark.parametrize("reader", ["operator", "every-reader"])
+def test_a_line_nested_past_what_json_reads_is_one_that_does_not_read(reader, tmp_path):
+    """A line nested deeper than Python's JSON reader goes reads as a line that is not a whole entry: the step log's
+    reading refuses it naming its line in the file, as the hooks' and every other log reader refuse it, with no
+    RecursionError carried out."""
+    record_io = _record_io()
+    log = tmp_path / "step-log.jsonl"
+    log.write_bytes(_NOTE + b"\n" + _nested(_PAST_THE_READER) + _NOTE)
+    with pytest.raises(record_io.RecordError) as raised:
+        record_io.read_lines(log, schema=1, operator=reader == "operator")
+    assert str(raised.value) == f"{log}: line 3 is not a whole entry, and no cut-line entry right after it names it"
+
+
+def test_a_step_log_line_nested_past_a_fixed_depth_is_refused_naming_it(tmp_path):
+    """A step-log entry nested 100 levels deep, the entry itself the first, is read, and one of 101 is refused naming
+    its line in the file, like a number JSON does not carry, on every version: UCG writes a step-log entry back inside
+    a record of its own, so one Python's JSON reader reads just short of where it stops would fail a later write. In
+    any other log such an entry reads."""
+    record_io = _record_io()
+    log = tmp_path / "step-log.jsonl"
+    log.write_bytes(_NOTE + b"\n" + _nested(99) + _NOTE)
+    entries = record_io.read_lines(log, schema=1, operator=True)
+    assert len(entries) == 3 and record_io.encode_line({"schema": 1, "entries": entries})
+    for data in (_nested(100), _nested(900), b'{"schema": 1, "entry": "sample-note", "x": ' + b'{"y": [' * 50 + b"]}" * 50 + b"}\n"):
+        log.write_bytes(_NOTE + b"\n" + data + _NOTE)
+        with pytest.raises(record_io.RecordError) as raised:
+            record_io.read_lines(log, schema=1, operator=True)
+        assert str(raised.value) == (
+            f"{log}: line 3 holds a value nested deeper than 100 levels, which UCG cannot write back as a line"
+        )
+    log.write_bytes(_NOTE + _nested(100) + _NOTE)
+    assert len(record_io.read_lines(log, schema=1)) == 3
+
+
+# A line of white space as the operator's editor or input method leaves it, in UTF-8.
+_WHITE_SPACE_LINES = {
+    "ideographic-spaces": "　　",
+    "no-break-spaces": "   ",
+    "an-em-space-and-a-tab": " \t",
+    "a-next-line-character": "\u0085",
+}
+
+
+@pytest.mark.parametrize("white", list(_WHITE_SPACE_LINES))
+def test_a_step_log_line_of_white_space_past_ascii_is_no_entry(white, tmp_path):
+    """A step-log line that holds only white space, read as UTF-8 text, is no entry and is never refused, whatever
+    white space it holds; a line whose bytes are not UTF-8 is read as bytes, where only ASCII white space is white
+    space, and a no-break space in Latin-1 (byte 0xa0) is refused as a line that is not a whole entry."""
+    record_io = _record_io()
+    log = tmp_path / "step-log.jsonl"
+    log.write_bytes(_NOTE + _WHITE_SPACE_LINES[white].encode("utf-8") + b"\n" + _NOTE)
+    assert record_io.read_lines(log, schema=1, operator=True) == [json.loads(_NOTE)] * 2
+    log.write_bytes(_NOTE + b"\xa0\xa0\n" + _NOTE)
+    with pytest.raises(record_io.RecordError) as raised:
+        record_io.read_lines(log, schema=1, operator=True)
+    assert str(raised.value) == f"{log}: line 2 is not a whole entry, and no cut-line entry right after it names it"

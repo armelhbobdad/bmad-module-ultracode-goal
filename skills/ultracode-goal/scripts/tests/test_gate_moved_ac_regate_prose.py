@@ -75,7 +75,7 @@ _CHECK_HEAD = "**After a move, check that trace scored no moved AC, in either pr
 _FORM_HEAD = "**A moved AC leaves the story's list.**"
 _ROUTE_BULLET = "- **A FAIL only operator evidence can change is not a re-loop.**"
 _COMMAND = (
-    "uv run {skill-root}/scripts/moved_ac_check.py --trace-output {workflow.trace_output_dir} --story <story_id> "
+    "<start path> -I -S -B {skill-root}/scripts/moved_ac_check.py --trace-output {workflow.trace_output_dir} --story <story_id> "
     "--commit <the full sha git rev-parse prints for the commit under assessment> --moved AC-<n>"
 )
 _COMMAND_BLOCK = "```\n" + _COMMAND + "\n```"
@@ -633,10 +633,10 @@ def test_the_documented_command_parses_with_the_scripts_own_parser():
     spec = importlib.util.spec_from_file_location("moved_ac_check", _SKILL_ROOT / "scripts" / "moved_ac_check.py")
     module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
     spec.loader.exec_module(module)  # type: ignore[union-attr]
-    line = next(ln for ln in _read(_GATE).splitlines() if ln.startswith("uv run {skill-root}/scripts/moved_ac_check"))
+    line = next(ln for ln in _read(_GATE).splitlines() if ln.startswith("<start path> -I -S -B {skill-root}/scripts/moved_ac_check"))
     sha = "3c7e1f0a9b2d4e6f8a0c1b3d5e7f9a2b4c6d8e0f"
     line = line.replace("AC-<n>", "AC-7").replace("<the full sha git rev-parse prints for the commit under assessment>", sha)
-    argv = shlex.split(re.sub(r"\{[^}]+\}|<[^>]+>", "x", line))[3:]
+    argv = shlex.split(re.sub(r"\{[^}]+\}|<[^>]+>", "x", line))[5:]
     args = module.build_parser().parse_args(argv)
     assert args.moved == ["AC-7"] and args.story == "x" and args.trace_output == "x" and args.commit == sha
 
@@ -792,7 +792,7 @@ def _form_is_in_the_route(gate: str) -> bool:
     route = _operator_route(gate)
     return bool(
         _FORM_HEAD in route
-        and route.index("uv run {skill-root}/scripts/operator_owed.py") < route.index(_FORM_HEAD)
+        and route.index("<start path> -I -S -B {skill-root}/scripts/operator_owed.py") < route.index(_FORM_HEAD)
     )
 
 

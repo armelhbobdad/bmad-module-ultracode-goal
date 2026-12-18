@@ -62,7 +62,7 @@ _REBUILD_HEAD = "**Rebuild the worktree once automate has finished (production).
 _CAVEAT_HEAD = "- **Dependency directories do not follow the commit.**"
 _HONESTY_HEAD = "Record in `.decision-log.md`, once per gated story"
 
-_OUT = "`uv run {skill-root}/scripts/carry_build_cache.py out --worktree <tmp-path> --stash <stash>`"
+_OUT = "`<start path> -I -S -B {skill-root}/scripts/carry_build_cache.py out --worktree <tmp-path> --stash <stash>`"
 _AFTER_THE_CEILING = (
     "the one once a `reloop` verdict is recorded and the turn-ceiling check of the `reloop` route under \"Route on "
     "the verdict\" has kept it a re-loop"
@@ -111,7 +111,7 @@ _EXIT_2 = "Its exit 2 means the call was wrong: fix the call or carry nothing, a
 # the sidecar, so the stash is emptied there.
 _DROP = (
     "So whenever you are about to write this sidecar and `<stash>` holds a build folder, run "
-    "`uv run {skill-root}/scripts/carry_build_cache.py drop --stash <stash>` right before you write it, so a session "
+    "`<start path> -I -S -B {skill-root}/scripts/carry_build_cache.py drop --stash <stash>` right before you write it, so a session "
     "that ends between the two leaves no build behind a story it escalated."
 )
 _DROP_HEAD = "**An escalated story keeps no gate build.**"

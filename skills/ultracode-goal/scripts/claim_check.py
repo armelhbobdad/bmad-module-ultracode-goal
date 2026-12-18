@@ -103,8 +103,8 @@ So `and/or`, `pass/fail`, `Node.js`, a URL, an e-mail address, a version
 string, an issue reference or a token holding a glob or a `$` is not a path.
 
 Usage:
-    uv run claim_check.py --message <file, or - for stdin> [--message <file> ...] [--project-root <dir>]
-        [--artifacts-root <dir> ...] [--tea-config <file>] [--amend]
+    <start path> -I -S -B <skill-root>/scripts/claim_check.py --message <file, or - for stdin>
+        [--message <file> ...] [--project-root <dir>] [--artifacts-root <dir> ...] [--tea-config <file>] [--amend]
 
 Output: JSON on stdout, `{"named": [...], "staged": [...], "not_in_diff":
 [...], "ignored": [...], "clean": bool}`, where `clean` means `not_in_diff`
@@ -135,6 +135,13 @@ if sys.path[:1] != [__file__.rpartition("\\" if __file__.rfind("\\") > __file__.
 from lib import native_windows
 
 native_windows.refuse(1)
+
+# Then it refuses on a Python outside the tested range and, on a repository
+# a launch pinned, any start but the kernel start form (lib/start_check.py).
+from lib import start_check
+
+start_check.version(1, __file__)
+start_check.self_check(1, __file__)
 
 import argparse
 import json
