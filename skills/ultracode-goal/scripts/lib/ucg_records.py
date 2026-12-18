@@ -7,7 +7,7 @@
 
 A shared kernel module, not a command: scripts import it as
 ``from lib import ucg_records``. No script builds a record path itself, and
-this module never creates a folder: it only says where a record lies.
+the resolver never creates a folder: it only says where a record lies.
 
 Two homes hold the records it serves:
 
@@ -112,9 +112,16 @@ none: its message names the key and, in the one wording every script prints, the
 ways out. It never reads CLAUDE_CODE_SESSION_ID, which can name another session
 than the one whose call the guard read. ``fresh_handoff`` reads a slot written
 within the bound ``lib/vocab.py`` holds, and one whose time cannot be read as
-none.
+none, and ``fresh_handoff_keys`` gives the key of each fresh slot there is, for
+a refusal to print.
 
-Stdlib only, and ``lib/vocab.py`` for that bound; POSIX only (``pwd``).
+A run has one record, ``runs/<run id>.json``, which ``run_launch.py`` writes
+through ``write_run_record``, the one function here that makes a folder: the
+one that record lies in. ``read_run_record`` reads one run's, None where it is
+missing or cannot be read, and ``run_records`` every one that reads.
+
+Stdlib only, and, inside the functions that need them, ``lib/vocab.py`` for that
+bound and ``lib/record_io.py`` for the run records; POSIX only (``pwd``).
 """
 
 from __future__ import annotations
@@ -545,9 +552,18 @@ class Handoff(NamedTuple):
     agent_id: str | None
 
 
-def take_handoff(common_dir: str | os.PathLike) -> Handoff:
+def fresh_handoff_keys(common_dir: str | os.PathLike) -> list[str]:
+    """The key of every fresh handoff slot of the repository whose git common dir is `common_dir`, sorted."""
+    from lib.vocab import HANDOFF_FRESH_SECONDS  # noqa: PLC0415
+
+    folder = record_path("handoff-slot", common_dir, pid=1, start_time=1, command_hash="any").parent
+    return sorted(path.stem for path in folder.glob("*.json") if fresh_handoff(path, HANDOFF_FRESH_SECONDS) is not None)
+
+
+def take_handoff(common_dir: str | os.PathLike, walk: ProcessWalk | None = None) -> Handoff:
     """Take the handoff slot UCG's guard wrote for the call that started this process, on the pinned repository whose
-    git common dir is `common_dir`, and remove it.
+    git common dir is `common_dir`, and remove it. `walk` is what walk_to_claude gave this process, for a script that
+    uses it too; made here when None.
 
     The slot's key is the nearest `claude` process above this one and the hash of this process's own command line from
     the script path onward. Raises HandoffMissing, having written nothing, when no fresh slot of that key is there,
@@ -558,7 +574,7 @@ def take_handoff(common_dir: str | os.PathLike) -> Handoff:
 
     words = sys.orig_argv[-len(sys.argv) :]
     hashed = command_hash(words)
-    chain, claude = walk_to_claude()
+    chain, claude = walk or walk_to_claude()
     slot: dict = {}
     if claude is not None:
         path = record_path(
@@ -585,3 +601,36 @@ def take_handoff(common_dir: str | os.PathLike) -> Handoff:
             f"it lets through, for one script to take within {HANDOFF_FRESH_SECONDS} seconds. {_NO_HANDOFF_WAYS_OUT}"
         )
     return Handoff(session_id, slot.get("tool_use_id"), slot.get("agent_id"))
+
+
+# ---------------------------------------------------------------------------
+# The run records
+# ---------------------------------------------------------------------------
+
+_RUN_SCHEMA = 1
+
+
+def write_run_record(common_dir: str | os.PathLike, record: dict) -> None:
+    """Write `record` as the record of the run its `run_id` names, in one atomic step."""
+    from lib import record_io  # noqa: PLC0415
+
+    path = record_path("run-record", common_dir, run_id=record["run_id"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record_io.replace(path, record)
+
+
+def read_run_record(common_dir: str | os.PathLike, run_id: str) -> dict | None:
+    """The record of the run `run_id`; None where it is missing or cannot be read."""
+    from lib import record_io  # noqa: PLC0415
+
+    try:
+        return record_io.read(record_path("run-record", common_dir, run_id=run_id), schema=_RUN_SCHEMA)
+    except (OSError, ValueError):
+        return None
+
+
+def run_records(common_dir: str | os.PathLike) -> list[dict]:
+    """Every run record that can be read, in the order of their run ids."""
+    folder = record_path("run-record", common_dir, run_id="any").parent
+    records = [read_run_record(common_dir, path.stem) for path in sorted(folder.glob("*.json"))]
+    return [record for record in records if record is not None]

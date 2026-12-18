@@ -646,6 +646,8 @@ PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
     "ruling": ("pin-break", "interpreter-gone", "hooks-rearmed"),
 }
 
+RUN_END_REASONS = ("session-gone", "record-lost")
+
 # How long a handoff slot counts after the guard wrote it, in seconds.
 HANDOFF_FRESH_SECONDS = 120
 
@@ -668,6 +670,7 @@ KERNEL_SCRIPTS = (
     "probe_servers.py",
     "rearm.py",
     "red_ids.py",
+    "run_launch.py",
     "status_render.py",
     "story_sizing.py",
 )

@@ -45,6 +45,16 @@ row's hook input must have held `session_id` and `tool_use_id`.
   temporary folder at test time, with one cell changed in one way, and the same
   check reports that cell alone.
 
+The launch of a run rests on both at once: the guard hands it the session's
+identity, and its own walk finds the `claude` process that identity belongs to.
+So both records must read so together, the handoff `fired` on the version the
+round ran on and the walk `ancestor-found` there too, on Linux.
+
+- `test_launch_handoff_and_walk_outcomes`: the two real records read so. Its
+  cases whose ids start with `seeded` each read a copy of both, written to a
+  temporary folder at test time, with one of them changed in one way, and the
+  same check reports that change alone.
+
 Stdlib + pytest only.
 """
 
@@ -264,3 +274,62 @@ def test_handoff_hook_fired_with_ids(case, tmp_path):
     copy = tmp_path / _HANDOFF_RECORD.name
     copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
     assert _handoff_problems(json.loads(copy.read_text(encoding="utf-8"))) == expected
+
+
+def _launch_problems(handoff: dict, walk: dict) -> list[str]:
+    """Where the two records do not state the outcomes a launch needs: the handoff `fired`, and the walk
+    `ancestor-found` on Linux, on the version the handoff's round ran on among others."""
+    problems = [*_handoff_problems(handoff), *_walk_problems(walk)]
+    if walk.get("platform") != "linux":
+        problems.append(f"the walk ran on {walk.get('platform')!r}, not on Linux")
+    version = handoff.get("claude_code_version")
+    if version not in walk["outcome"]:
+        problems.append(f"the walk has no outcome for {version!r}, the version the handoff's round ran on")
+    return problems
+
+
+def _handoff_not_fired(handoff: dict, walk: dict) -> None:
+    handoff["outcome"]["2.1.337"]["default"] = "not-fired"
+
+
+def _walk_found_no_ancestor(handoff: dict, walk: dict) -> None:
+    walk["outcome"]["2.1.337"]["default"] = "no-ancestor"
+
+
+def _handoff_on_a_version_the_walk_never_saw(handoff: dict, walk: dict) -> None:
+    handoff["claude_code_version"] = "9.9.9"
+    handoff["outcome"]["9.9.9"] = handoff["outcome"].pop("2.1.337")
+    for row in handoff["cells"]:
+        if row["claude_code_version"] == "2.1.337":
+            row["claude_code_version"] = "9.9.9"
+
+
+_LAUNCH_SEEDS = {
+    "seeded-handoff-not-fired": (_handoff_not_fired, ["the outcome table reads 'not-fired' for default"]),
+    "seeded-walk-with-no-ancestor": (
+        _walk_found_no_ancestor,
+        ["the outcome table reads 'no-ancestor' for 2.1.337 default"],
+    ),
+    "seeded-walk-on-another-platform": (
+        lambda handoff, walk: walk.update(platform="darwin"),
+        ["the walk ran on 'darwin', not on Linux"],
+    ),
+    "seeded-handoff-on-a-version-the-walk-never-saw": (
+        _handoff_on_a_version_the_walk_never_saw,
+        ["the walk has no outcome for '9.9.9', the version the handoff's round ran on"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ["the-probe-records", *_LAUNCH_SEEDS])
+def test_launch_handoff_and_walk_outcomes(case, tmp_path):
+    records = [json.loads(path.read_text(encoding="utf-8")) for path in (_HANDOFF_RECORD, _WALK_RECORD)]
+    if case == "the-probe-records":
+        assert _launch_problems(*records) == []
+        return
+    change, expected = _LAUNCH_SEEDS[case]
+    change(*records)
+    copies = [tmp_path / path.name for path in (_HANDOFF_RECORD, _WALK_RECORD)]
+    for copy, record in zip(copies, records, strict=True):
+        copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    assert _launch_problems(*(json.loads(copy.read_text(encoding="utf-8")) for copy in copies)) == expected

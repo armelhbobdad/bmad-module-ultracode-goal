@@ -24,6 +24,9 @@ equal to this module, value for value. A change here is made there too.
   the stage text write.
 - ``PIN_HISTORY_CLASSES``: the classes of a pin-history entry, each with the
   reasons an entry of that class gives.
+- ``RUN_END_REASONS``: the reasons of a run-end entry of the run-history chain a
+  later launch writes for a run whose ``claude`` process is gone: its record
+  stood as it was written, or was missing, unreadable or changed.
 - ``HANDOFF_FRESH_SECONDS``: how long a handoff slot counts after the guard wrote
   it: past that it stops no call, and no kernel script takes it.
 - ``KERNEL_SCRIPTS``: the top-level kernel scripts, every script directly under
@@ -94,6 +97,8 @@ PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
     "ruling": ("pin-break", "interpreter-gone", "hooks-rearmed"),
 }
 
+RUN_END_REASONS = ("session-gone", "record-lost")
+
 # How long a handoff slot counts after the guard wrote it, in seconds.
 HANDOFF_FRESH_SECONDS = 120
 
@@ -116,6 +121,7 @@ KERNEL_SCRIPTS = (
     "probe_servers.py",
     "rearm.py",
     "red_ids.py",
+    "run_launch.py",
     "status_render.py",
     "story_sizing.py",
 )

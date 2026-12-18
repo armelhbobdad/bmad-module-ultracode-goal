@@ -264,6 +264,18 @@ This is the moment the human leaves the loop. Before the first unattended action
 
 Then **one soft confirm** to cross the line. With `--yes`, skip the confirm and launch straight through, but **still print the briefing** so the operator has the record. Headless never reaches this subsection. If the operator declines, the run stops here: remove this run's recall latch first, with the unlatch command at the end of step 4, then stop.
 
+### Launch the run (attended and headless)
+
+Once step 5 is done, and on an attended run once the briefing is confirmed (or printed, with `--yes`), launch the run with one Bash call, alone, from inside the project's checkout:
+
+```
+<start path> -I -S -B {skill-root}/scripts/run_launch.py --epic <id> --profile <production|light> --mode <attended|headless>
+```
+
+Pass the profile Stage 1 confirmed, as in step 1, and `--mode headless` with `-H`, `--mode attended` otherwise. The launch records which Claude Code session and process this run is, from the handoff slot UCG's guard wrote for this very call, and records the end of each earlier run whose process is gone. No other open run stops it. It prints JSON: log `run.run_id`, `run.mode` and each entry of `closed` to `.decision-log.md`. The script mints that run id itself, and the one Stage 1 minted stays the id of every recall call. `run.mode` reads `headless` on an attended run when an earlier run of this session in the same segment was headless: log it, and go on.
+
+On a non-zero exit nothing is launched, and the reason is on stderr. Make the same call once more; when it fails again, log the whole message and stop. Attended, remove this run's recall latch first, with the unlatch command at the end of step 4, and show the operator the message: it names the ways out. Headless, record a **RED** blocker with the message's first line and stop through step 4's blocked exit; the way back is a new invocation, not `/ucg-resolve`.
+
 ## Progression
 
-Proceed to `references/define-done.md` only after the gate passed AND the Epic branch, both hooks (asserted in the file, and proven running by step 5's last bullet), and the allowlist are in place, all of it recorded in `.decision-log.md`, that bullet's result included. If the gate did not pass, the run has stopped here (interactive) or returned blocked JSON (headless); there is no progression.
+Proceed to `references/define-done.md` only after the gate passed AND the Epic branch, both hooks (asserted in the file, and proven running by step 5's last bullet), and the allowlist are in place, all of it recorded in `.decision-log.md`, that bullet's result included. The launch above comes last: go on only once it exited 0. If the gate did not pass, the run has stopped here (interactive) or returned blocked JSON (headless); there is no progression.
