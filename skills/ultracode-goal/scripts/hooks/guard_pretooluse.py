@@ -98,7 +98,8 @@ Enforces invariants that must NOT live in memory (context, not enforcement):
      a script that names the store or the latch in its contents, whether a
      file tool or a heredoc fed to `cat` or `tee` wrote it), commands on an
      ancestor directory (a search that walks into it, such as `find . -name
-     '*.json' -delete`, removing the implementation artifacts folder or one
+     '*.json' -delete`, but for one whose glob spells one of their names as
+     below, removing the implementation artifacts folder or one
      above it, `rm -rf _bmad-output`, a `git clean -fdx` or a `git stash
      --all`), repo-wide
      searches that reach a store inside the workspace, the interpreter `uv`
@@ -332,7 +333,8 @@ history expansion. It refuses:
   the state root's base or its `repos` folder, `rm -rf
   ~/.ultracode-goal/repos`, or copying a folder over one of them; with the
   state root inside the checkout, `git clean -fdx` or `git stash --all`);
-  a search that walks into them (`find . -name '*.json' -delete` from the
+  a search that walks into them, but for one whose glob spells one of their
+  names as above (`find . -name '*.json' -delete` from the
   checkout); a script the session writes and then runs; a path a program
   builds at run time (`rm -rf "$(git rev-parse --git-common-dir)/ucg"`,
   one from a variable, from what it reads, from an archive's members, from
@@ -8011,7 +8013,8 @@ def _kernel_start_gate(command: str) -> None:
 #   - a command on a folder above them is not seen: moving or removing the checkout, the git common dir, the state
 #     root's base (`~/.ultracode-goal`) or its `repos` folder (`rm -rf ~/.ultracode-goal/repos`), or copying a folder
 #     over one of them; with the state root inside the checkout, `git clean -fdx` or `git stash --all`;
-#   - a search that walks into them is not seen (`find . -name '*.json' -delete` from the checkout);
+#   - a search that walks into them, but for one whose glob spells one of their names as above, is not seen
+#     (`find . -name '*.json' -delete` from the checkout);
 #   - a script the session writes and then runs is not seen;
 #   - a path a program builds at run time (`rm -rf "$(git rev-parse --git-common-dir)/ucg"`, from a variable, from
 #     what it reads, from an archive's members, from the contents of a folder it copies whole) is not seen, and a path

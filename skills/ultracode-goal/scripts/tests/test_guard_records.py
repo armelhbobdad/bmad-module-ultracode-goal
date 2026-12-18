@@ -934,7 +934,7 @@ def _ways_around(fixture, pinned: dict, tmp_path: Path) -> dict[str, tuple[str, 
         "a-history-name-with-no-slash": ("find / -name run-history.jsonl -delete", bare_history_name),
         "a-search-that-walks-into-the-common-dir": (
             f"cd {_q(top)} && find . -name '*.json' -delete",
-            "a search that walks into them (`find . -name '*.json' -delete` from the checkout)",
+            "a search that walks into them, but for one whose glob spells one of their names as above (`find . -name '*.json' -delete` from the checkout)",
         ),
         "a-path-a-substitution-builds": (
             f'cd {_q(top)} && rm -rf "$(git rev-parse --git-common-dir)/ucg"',
