@@ -18,13 +18,18 @@ id is the one recorded, or its process is.
   probe holds, before and after `/clear`, belong to the run launched before it.
 - `test_resume_keeps_membership`: the run's session, resumed under another
   process, belongs to it, and another session under that process does not.
+- `test_run_of_after_the_end_and_the_close`: the run's end and the close of its
+  Epic change nothing of that, by the id and by the process alike.
 - `test_one_of_several_runs`: of several runs that name one session, the latest
   launched counts, one that holds its id before one that holds its process.
 - `test_a_lost_record_names_no_session`: a record that is missing or differs
   from its launch entry names nobody, and an earlier run of the session counts.
-- `test_run_of_where_the_chain_is_lost`: with the run-history chain gone or
-  unreadable the run records still name their sessions, the latest launch by
-  their times, and a record kept under another run's name names nobody.
+- `test_run_of_where_the_chain_is_lost`: with the run-history chain gone,
+  unreadable or begun again by a later launch the run records still name their
+  sessions, the latest launch by their times, and a record kept under another
+  run's name names nobody.
+- `test_a_record_the_chain_does_not_know_comes_first`: of two runs of one
+  session, the one whose launch the chain holds is the later.
 - `test_guard_copy_parity`: the guard's copies of `run_of`, of
   `run_rules_apply` and of every name of the library the two use are the
   library's, statement for statement, and the guard binds none of them again.
@@ -130,6 +135,19 @@ def test_resume_keeps_membership(ended, tmp_path, monkeypatch):
     assert runs.run_of("another-sample-session", _ELSEWHERE) is None
 
 
+@pytest.mark.parametrize("named", ["by-its-id", "by-its-process"])
+def test_run_of_after_the_end_and_the_close(named, tmp_path, monkeypatch):
+    runs = _runs(tmp_path, monkeypatch)
+    asking = (_FIRST[0], _ELSEWHERE) if named == "by-its-id" else ("another-sample-session", _FIRST[1])
+    run = runs.launch("2026-01-02T00:00:00Z", epic="61")
+    runs.launch("2026-01-03T00:00:00Z", session=_SECOND[0], process=_SECOND[1], epic="71")
+    assert runs.run_of(*asking) == run["run_id"]
+    runs.end(run)
+    assert runs.run_of(*asking) == run["run_id"]
+    runs.close("61", "2026-01-04T00:00:00Z")
+    assert runs.run_of(*asking) == run["run_id"]
+
+
 # ---------------------------------------------------------------------------
 # Several runs, and records that do not read
 # ---------------------------------------------------------------------------
@@ -173,16 +191,19 @@ def test_a_lost_record_names_no_session(lost, tmp_path, monkeypatch):
     assert runs.run_of(*_FIRST) is None
 
 
-@pytest.mark.parametrize("chain", ["missing", "unreadable"])
+@pytest.mark.parametrize("chain", ["missing", "unreadable", "begun-again-by-a-later-launch"])
 def test_run_of_where_the_chain_is_lost(chain, tmp_path, monkeypatch):
     runs = _runs(tmp_path, monkeypatch)
     earlier = runs.launch("2026-01-02T00:00:00Z", epic="71")
     latest = runs.launch("2026-01-03T00:00:00Z", epic="61")
     other = runs.launch("2026-01-04T00:00:00Z", session=_SECOND[0], process=_SECOND[1], epic="51")
-    if chain == "missing":
-        runs.chain_file.unlink()
-    else:
+    if chain == "unreadable":
         runs.chain_file.write_text('sample\n{"schema": 1}\n', encoding="utf-8")
+    else:
+        runs.chain_file.unlink()
+    if chain == "begun-again-by-a-later-launch":
+        # The one launch the chain holds, of a session of its own.
+        runs.launch("2026-01-05T00:00:00Z", session="third-sample-session", process=(4444, 7003), epic="41")
     assert runs.run_of(*_FIRST) == latest["run_id"]
     assert runs.run_of(*_SECOND) == other["run_id"]
     assert runs.run_of("another-sample-session", _ELSEWHERE) is None
@@ -190,6 +211,14 @@ def test_run_of_where_the_chain_is_lost(chain, tmp_path, monkeypatch):
     runs.rewrite(latest, earlier)
     runs.record_file(earlier).unlink()
     assert runs.run_of(*_FIRST) is None
+
+
+def test_a_record_the_chain_does_not_know_comes_first(tmp_path, monkeypatch):
+    runs = _runs(tmp_path, monkeypatch)
+    runs.launch("2026-01-02T00:00:00Z", epic="71")
+    runs.chain_file.unlink()
+    latest = runs.launch("2026-01-03T00:00:00Z", epic="61")
+    assert runs.run_of(*_FIRST) == latest["run_id"]
 
 
 # ---------------------------------------------------------------------------

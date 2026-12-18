@@ -19,22 +19,29 @@ to every session of the repository.
   that is no text, of a time before the launch or in its own second, with no
   time or one that cannot be read or names no zone; a log that cannot be
   read, that a newer release wrote or whose last append was cut off. Each leaves
-  the rules in force, and a later record of the Epic then lifts them.
+  the rules in force, while the run is open and once it ended. A later record
+  of the Epic then lifts them, and what lifts nothing, written after it, does
+  not bring them back.
 - `test_several_runs_of_one_session`: one run whose Epic is not closed is
   enough, whichever it is; a launch after the Epic's close opens a new window;
   one close lifts every run of its Epic launched before it.
 - `test_lost_record_all_sessions`: a run record that is missing, cannot be
   read, is malformed or differs from its launch entry in any field the entry
   repeats puts every session under the rules, the session of another run whose
-  Epic is closed among them, until the run's own run-end entry.
+  Epic is closed among them, until the run's own run-end entry: the end of a
+  run launched after it leaves it open, and so does an entry of another kind
+  that names it.
 - `test_other_session_keeps_7x`: while runs are open, a session each of their
-  records tells apart from its own keeps 7.x behaviour; so does every session
-  where no launch entry is open, the one a lost record named among them.
+  records tells apart from its own keeps 7.x behaviour, and no other does, also
+  once a later run ended; so does every session where no launch entry is open,
+  the one a lost record named among them.
 - `test_session_that_cannot_be_told_apart`: while a run is open, a session with
-  no process to compare or no session id may be the run's own.
+  no process to compare or no session id may be the run's own, whether or not
+  another run ended since.
 - `test_chain_that_cannot_be_read`: a chain that cannot be read puts every
   session under the rules; one that is missing puts under them the session a
-  run record still names, and no other; and an append cut off at its end is no
+  run record still names, also once a later launch began the chain again, and
+  no other that can be told apart; and an append cut off at its end is no
   entry.
 - `test_agents_inherit_run_rules`: the hook inputs of a subagent and of a
   workflow agent, as real sessions gave them, carry the session's id.
@@ -70,12 +77,13 @@ _BEFORE = "2026-01-02T03:04:04Z"
 _AFTER = "2026-01-02T03:04:06Z"
 _LATER = "2026-01-03T00:00:00Z"
 _LAST = "2026-01-04T00:00:00Z"
-# The run's session; the same one after /clear, and resumed under another process; and two sessions of no run.
+# The run's session; the same one after /clear, and resumed under another process; and three other sessions.
 _RUN = ("sample-session", (4242, 7001))
 _CLEARED = ("cleared-sample-session", _RUN[1])
 _RESUMED = (_RUN[0], (4243, 7501))
 _OTHER = ("another-sample-session", (5151, 9001))
 _THIRD = ("third-sample-session", (5252, 9002))
+_FOURTH = ("fourth-sample-session", (5353, 9003))
 
 
 def _helper():
@@ -145,7 +153,7 @@ _DAMAGED = {
 @pytest.mark.parametrize("case", [*_NO_CLOSE, *_DAMAGED, "a-folder-in-its-place"])
 def test_epic_close_that_lifts_nothing(case, tmp_path, monkeypatch):
     runs = _runs(tmp_path, monkeypatch)
-    runs.launch(_LAUNCHED)
+    run = runs.launch(_LAUNCHED)
     if case in _NO_CLOSE:
         _NO_CLOSE[case](runs)
     else:
@@ -158,8 +166,12 @@ def test_epic_close_that_lifts_nothing(case, tmp_path, monkeypatch):
             runs.close_file.mkdir()
     assert runs.rules(*_RUN) is True
     assert runs.rules(*_OTHER) is False
+    runs.end(run)
+    assert runs.rules(*_RUN) is True
     if case in _NO_CLOSE:
         runs.close("61", _LATER)
+        assert runs.rules(*_RUN) is False
+        _NO_CLOSE[case](runs)
         assert runs.rules(*_RUN) is False
 
 
@@ -245,6 +257,9 @@ def test_lost_record_all_sessions(lost, tmp_path, monkeypatch):
         runs.rewrite(run, _LOST[lost](run))
     else:
         run = runs.launch(_LAUNCHED, **_MALFORMED[lost])
+    # What ends another run, launched after it, does not end this one, nor does an entry of another kind that names it.
+    runs.end(runs.launch(_AFTER, session=_OTHER[0], process=_OTHER[1], epic="71"))
+    runs.add_to_chain({"entry": "sample-entry", "run_id": run["run_id"]})
     # The last launch is sound too: one lost record among several is enough.
     runs.launch(_LATER, session=_OTHER[0], process=_OTHER[1], epic="71")
     runs.close("71", _LAST)
@@ -262,10 +277,12 @@ def test_lost_record_all_sessions(lost, tmp_path, monkeypatch):
 
 
 def _open_runs(runs) -> list[tuple]:
-    """Two open runs of other sessions: each session told apart from both keeps 7.x behaviour."""
+    """Two open runs of other sessions, and one that ended since: each session told apart from the open two keeps 7.x
+    behaviour, and no other does."""
     runs.launch(_LAUNCHED)
     runs.launch(_LATER, session=_THIRD[0], process=_THIRD[1], epic="71")
-    assert [runs.rules(*_RUN), runs.rules(*_THIRD)] == [True, True]
+    runs.end(runs.launch(_LAST, session=_FOURTH[0], process=_FOURTH[1], epic="81"))
+    assert [runs.rules(*session) for session in (_RUN, _THIRD, (_OTHER[0], None), (None, _OTHER[1]))] == [True] * 4
     # The pid of one of them used again, and the start time of one of them alone, name another process.
     return [_OTHER, (_OTHER[0], (_RUN[1][0], 9001)), (_OTHER[0], (5151, _THIRD[1][1]))]
 
@@ -318,6 +335,9 @@ def test_session_that_cannot_be_told_apart(case, tmp_path, monkeypatch):
     session = _UNTOLD[case]
     runs.launch(_LAUNCHED)
     runs.launch(_LATER, session=_THIRD[0], process=_THIRD[1], epic="71")
+    assert [runs.rules(*session), runs.rules(*_OTHER)] == [True, False]
+    # The end of a later run ends neither of them.
+    runs.end(runs.launch("2026-01-03T12:00:00Z", session=_FOURTH[0], process=_FOURTH[1], epic="71"))
     assert [runs.rules(*session), runs.rules(*_OTHER)] == [True, False]
     # Any of the open runs may be its own for as long as that run's Epic is not closed: the first alone, then the last.
     runs.close("71", _LAST)
@@ -377,6 +397,10 @@ def test_chain_that_is_missing(tmp_path, monkeypatch):
     # A run record says a launch was made, and whose; nothing says that a launch is open.
     sessions = [_RUN, _CLEARED, _RESUMED, _THIRD, _OTHER, (_OTHER[0], None)]
     assert [runs.rules(*session) for session in sessions] == [True, True, True, False, False, False]
+    # A later launch begins the chain again, which knows nothing of those records: they still say whose they are. Only
+    # the session with no process is read otherwise now, since it may be the one of the run that is open.
+    runs.launch(_LAST, session=_FOURTH[0], process=_FOURTH[1], epic="81")
+    assert [runs.rules(*session) for session in sessions] == [True, True, True, False, False, True]
 
 
 @pytest.mark.parametrize("cut", ["a-launch-entry", "a-run-end-entry"])
