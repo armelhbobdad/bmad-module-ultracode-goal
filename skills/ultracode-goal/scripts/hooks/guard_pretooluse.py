@@ -651,8 +651,8 @@ RUN_END_REASONS = ("session-gone", "record-lost")
 # How long a handoff slot counts after the guard wrote it, in seconds.
 HANDOFF_FRESH_SECONDS = 120
 
-# The keys of a git configuration whose value is a program git runs, or a file git reads further keys from. Each is
-# lowercase, `*` standing for any text, so a key matches once it is lowered.
+# The keys of a git configuration whose value is a program git runs, the name of a tool git starts, or a file git reads
+# further keys from. Each is lowercase, `*` standing for any text, so a key matches once it is lowered.
 GIT_PROGRAM_KEYS = (
     "alias.*",
     "browser.*.cmd",
@@ -668,6 +668,8 @@ GIT_PROGRAM_KEYS = (
     "credential.helper",
     "credential.*.helper",
     "diff.external",
+    "diff.guitool",
+    "diff.tool",
     "diff.*.command",
     "diff.*.textconv",
     "difftool.*.cmd",
@@ -680,14 +682,19 @@ GIT_PROGRAM_KEYS = (
     "gpg.*.program",
     "gpg.ssh.defaultkeycommand",
     "guitool.*.cmd",
+    "help.browser",
     "hook.*.command",
+    "imap.tunnel",
     "include.path",
     "includeif.*.path",
     "instaweb.browser",
     "instaweb.httpd",
     "interactive.difffilter",
+    "man.viewer",
     "man.*.cmd",
     "man.*.path",
+    "merge.guitool",
+    "merge.tool",
     "merge.*.driver",
     "mergetool.*.cmd",
     "mergetool.*.path",
@@ -698,13 +705,21 @@ GIT_PROGRAM_KEYS = (
     "sendemail.cccmd",
     "sendemail.headercmd",
     "sendemail.sendmailcmd",
+    "sendemail.smtpserver",
     "sendemail.tocmd",
+    "sendemail.*.cccmd",
+    "sendemail.*.headercmd",
+    "sendemail.*.sendmailcmd",
+    "sendemail.*.smtpserver",
+    "sendemail.*.tocmd",
     "sequence.editor",
     "submodule.*.update",
+    "svn.authorsprog",
     "tar.*.command",
     "trailer.*.cmd",
     "trailer.*.command",
     "uploadpack.packobjectshook",
+    "web.browser",
 )
 
 KERNEL_SCRIPTS = (

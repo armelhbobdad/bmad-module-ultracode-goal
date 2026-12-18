@@ -380,8 +380,8 @@ def _touched(repo: Path, name: str) -> Path:
     return repo
 
 
-# Keys whose value git runs, or reads further keys from, as a configuration file writes them; the spelling git prints
-# lowers the section and the name, and leaves the part between them.
+# Keys whose value git runs, starts as a tool, or reads further keys from, as a configuration file writes them; the
+# spelling git prints lowers the section and the name, and leaves the part between them.
 _PROGRAMS = (
     "alias.Sample",
     "browser.sample.cmd",
@@ -397,8 +397,10 @@ _PROGRAMS = (
     "credential.helper",
     "credential.https://example.invalid.helper",
     "diff.external",
+    "diff.guitool",
     "diff.Sample.command",
     "diff.Sample.textconv",
+    "diff.tool",
     "difftool.sample.cmd",
     "difftool.sample.path",
     "filter.Sample.Driver.clean",
@@ -409,7 +411,9 @@ _PROGRAMS = (
     "gpg.ssh.defaultKeyCommand",
     "gpg.x509.program",
     "guitool.sample.cmd",
+    "help.browser",
     "hook.sample.command",
+    "imap.tunnel",
     "include.path",
     "includeIf.gitdir:/sample/.path",
     "instaweb.browser",
@@ -417,7 +421,10 @@ _PROGRAMS = (
     "interactive.diffFilter",
     "man.sample.cmd",
     "man.sample.path",
+    "man.viewer",
+    "merge.guitool",
     "merge.sample.driver",
+    "merge.tool",
     "mergetool.sample.cmd",
     "mergetool.sample.path",
     "pager.log",
@@ -426,17 +433,36 @@ _PROGRAMS = (
     "remote.sample.vcs",
     "sendemail.ccCmd",
     "sendemail.headerCmd",
+    "sendemail.Sample.ccCmd",
+    "sendemail.Sample.headerCmd",
+    "sendemail.Sample.sendmailCmd",
+    "sendemail.Sample.smtpServer",
+    "sendemail.Sample.toCmd",
     "sendemail.sendmailCmd",
+    "sendemail.smtpServer",
     "sendemail.toCmd",
     "sequence.editor",
     "submodule.sample.update",
+    "svn.authorsProg",
     "tar.tar.gz.command",
     "trailer.sample.cmd",
     "trailer.sample.command",
     "uploadpack.packObjectsHook",
+    "web.browser",
 )
 # Keys beside them whose value git does not run, two of which end as one of the others does.
-_OTHERS = ("color.pager", "core.quotePath", "diff.Sample.wordRegex", "merge.sample.name", "remote.sample.url", "sample.command")
+_OTHERS = (
+    "color.pager",
+    "core.quotePath",
+    "diff.Sample.wordRegex",
+    "imap.host",
+    "merge.sample.name",
+    "remote.sample.url",
+    "sample.command",
+    "sendemail.Sample.smtpUser",
+    "sendemail.smtpServerPort",
+    "svn.authorsFile",
+)
 # The keys of both lists git reads as a yes or a no.
 _BOOLEANS = ("color.pager", "core.fsmonitor", "core.quotePath")
 
