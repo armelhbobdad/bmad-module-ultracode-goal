@@ -6621,7 +6621,7 @@ def _mem_gate(event: dict, impl: Path | None) -> None:
 # script (_glob_chars_as_text). A glob counts as bash forms it, from a whole
 # word, or its part after the last `/` (_named). The
 # command is read as written, without the heredoc bodies only `cat` or `tee`
-# read (_without_heredoc_data), as _lexable gives it, with each extglob group
+# read (_heredoc_data_cuts), as _lexable gives it, with each extglob group
 # read as a `*`, and with each `$'...'` decoded; each reading is cut into
 # segments quote-aware, and only where no reading's quoting parses, quote-blind.
 # A segment's command word counts in those segments, and in the text a shell
@@ -7442,8 +7442,9 @@ def _kernel_segments(
     parses; then the text a shell runs in it (_shell_payloads), taken from the command before its glob characters are
     read as text, `depth` levels down, cut quote-aware, and quote-blind where _shell_structure is unsure of it, a
     quote-blind piece that starts inside quotes counting for its words alone; past the depth cap, the words of text
-    that still hands some to a shell, quote-blind, its quotes taken out."""
-    raw = _without_heredoc_data(command)
+    that still hands some to a shell, quote-blind, its quotes taken out. Each heredoc body that is only data is left
+    out, its delimiter line kept (_body_cuts), so the rest still reads as heredocs."""
+    raw = _cut(command, _body_cuts(command, _heredoc_data_cuts(command)))
     text = _glob_chars_as_text(raw)
     structure = _shell_structure(raw)
     readings = [text, _lexable(text), _extglob_reading(text), _decode_ansi_c(text)]
@@ -8533,7 +8534,7 @@ def _record_segment(
     for reading in dict.fromkeys((command, _joined_lines(command))):
         cuts = list(_heredoc_data_cuts(reading))
         marked = _star_marks(reading, cwd)
-        inner = _hands_text_to_a_shell(_cut(reading, cuts))
+        inner = _hands_text_to_a_shell(_cut(reading, _body_cuts(reading, _heredoc_data_cuts(reading))))
         for separators in _STORE_SEPARATOR_SETS:
             for start, segment in _split_at(separators, _cut(marked, cuts)):
                 found = _record_match(segment, cwd, home_key, stars, inner)

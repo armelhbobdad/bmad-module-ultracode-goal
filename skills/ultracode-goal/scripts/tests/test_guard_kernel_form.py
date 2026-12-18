@@ -900,6 +900,23 @@ _READINGS = {
     "an-extglob-in-a-quoted-pattern": ("python3 -c 'import re; print(re.compile(\"@(gate_eval).py\"))'", ""),
     "an-extglob-in-a-body": ("python3 - <<'EOF'\nprint('@(gate_eval).py')\nEOF", ""),
     "a-glob-after-an-equals-sign": ("python3 sample.py --file=gate_*.py", ""),
+    # Beside a body only `cat` or `tee` reads, another heredoc still reads as one: a glob in a Python body is its text,
+    # and a command after the data body is a command.
+    "a-glob-in-a-python-body-beside-a-data-body": (
+        "python3 - <<'EOF'\nfrom pathlib import Path\nfor p in Path('src').glob('*.py'):\n    print(p)  # it's one\nEOF\n"
+        "cat >> notes.md <<'EOF'\n- done\nEOF",
+        "",
+    ),
+    "a-glob-in-a-python-body-beside-a-tee-body": (
+        "python3 - <<'EOF'\nprint('**/*.py')\nEOF\ntee -a notes.md <<'X' >/dev/null\nok\nX",
+        "",
+    ),
+    "a-glob-after-a-data-body": ("cat >> notes.md <<'EOF'\n- it's done\nEOF\npython3 gate_e*.py", "gate_eval.py"),
+    "a-glob-in-a-body-a-shell-runs-after-a-data-body": (
+        "cat >> notes.md <<'EOF'\n- it's done\nEOF\nbash <<'EOF'\npython3 gate_e*.py\nEOF",
+        "gate_eval.py",
+    ),
+    "a-name-in-a-substitution-of-an-unquoted-data-body": ("cat >> notes.md <<EOF\n$(python3 gate_eval.py)\nEOF", "gate_eval.py"),
     # A package manager runs what its own simple command names, its `-c` text and the text it hands a shell included,
     # and nothing another command of the call names.
     "a-staged-name-before-a-package-script": ("git add scripts/gate_eval.py && npm run quality", ""),

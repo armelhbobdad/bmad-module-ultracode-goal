@@ -672,7 +672,7 @@ def test_a_payload_handed_to_a_shell_is_read_as_that_shell_reads_it(launch_repos
         if decision != "allow":
             wrong.append(f"{name}: {decision} ({reason[:160]})")
 
-    seeded = _seeded_guard(fixture, tmp_path, (("        inner = _hands_text_to_a_shell(_cut(reading, cuts))\n", ""),))
+    seeded = _seeded_guard(fixture, tmp_path, (("        inner = _hands_text_to_a_shell(_cut(reading, _body_cuts(reading, _heredoc_data_cuts(reading))))\n", ""),))
     let_through = [name for name, command in payloads.items() if _judge(fixture, seeded, "Bash", {"command": command})[0] == "allow"]
     if not let_through:
         wrong.append("a copy of the guard that reads no word a second time still refuses every payload")
@@ -705,7 +705,8 @@ _HAND_OFFS = {
 # shell runs, whatever later command may hand text to one: Python whose quoting bash cannot read is let through beside
 # a runner whose word may be a shell, and refused only where a shell runs it. Beside a `cat` heredoc whose body is
 # data, the text a shell runs is still found in the command as written: Python whose backquotes hold an unclosed
-# quote is let through, and a substitution in an unquoted data body, which bash runs, is refused.
+# quote is let through, as is Python whose string holds a glob that could reach a record, and a substitution in an
+# unquoted data body, which bash runs, is refused, as is a shell's payload read a second time after a data body.
 _INTERPRETER_BODY = "names = load(sample)[\"inputs\"][\".sample/notes\"][\"entries\"]\nold = '''it's'''\n"
 _NESTED = {
     "a-fourth-shell": ("deny", "bash -c \"bash -c \\\"bash -c 'bash -c ls'\\\"\""),
@@ -725,6 +726,15 @@ _NESTED = {
         "allow",
         "python3 - <<'EOF'\nnote = \"\"\"Run `ls` then\n`sample:**\"\"\"\nprint(note)\nEOF\ncat >> notes.md <<'EOF'\nDone.\nEOF",
     ),
+    "an-interpreter-body-holding-a-glob-beside-a-data-body": (
+        "allow",
+        "python3 - <<'EOF'\nd = {}\nd['a'] = 'x **/*.md'\nprint(d)\nEOF\ncat >> notes.md <<'EOF'\n- done\nEOF",
+    ),
+    "an-interpreter-body-holding-a-glob-beside-a-tee-body": (
+        "allow",
+        "python3 - <<'EOF'\nd = {}\nd['a'] = 'x **/*.md'\nprint(d)\nEOF\ntee -a notes.md <<'X' >/dev/null\nok\nX",
+    ),
+    "a-payload-read-twice-after-a-data-body": ("deny", "cat >> notes.md <<'EOF'\n- it's done\nEOF\neval 'rm .git/\"u\"*/pin.json'"),
     "a-substitution-in-an-unquoted-data-body": ("deny", "cat >> notes.md <<EOF\n$(rm -f .git/\"u\"cg/pin.json)\nEOF"),
 }
 
