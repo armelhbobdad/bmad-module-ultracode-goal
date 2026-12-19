@@ -107,8 +107,11 @@ refuses on a Python outside the tested range, with no exception.
   pin witness, and the check reports it.
 
 The guard armed in the kernel form takes its run values from the segment
-record, so it is given none through its environment here; the Stop hook still
-reads its own from there. Another interpreter is a copy of the one the tests
+record, so it is given none through its environment here. The Stop hook armed
+so takes its folder from that record too and books a turn in a run's session
+alone, so each case that starts it where a segment record reads names its
+folder there and has an open run of its session on record; the folder in its
+environment is what it reads where no segment record reads. Another interpreter is a copy of the one the tests
 run on, in a folder of its own: the same version, so only the comparison of
 the real paths fails. A version is seeded through a launcher that sets
 `sys.version_info` before it runs the script. Every launch runs on the shared
@@ -728,12 +731,22 @@ def _hook_heads(start: str, other: Path) -> dict[str, tuple[list, list[str]]]:
     }
 
 
+_SESSION = "sample-session"
+
+
 def _hook_env(fixture, hook: str, impl: Path) -> dict:
     """The environment a hook starts with: the Stop hook's carries the implementation-artifacts folder and the story;
-    the guard's carries no run value, since armed in the kernel form it takes its own from the segment record."""
+    the guard's carries no run value, since armed in the kernel form it takes its own from the segment record. Where a
+    segment record reads, the Stop hook takes its folder from it and books in a run's session alone, so `impl` goes
+    into that record and an open run of the event's session on record."""
     env = _without_run_values(fixture.env)
     if hook == _GUARD:
         return env
+    root = _state_root(fixture)
+    records = [path for path in (root / "segments").glob("seg-*/segment.jsonl") if path.is_file()]
+    if records:
+        _record_at(root, max(path.parent.name for path in records), json.dumps({"schema": 1, "workflow_values": {"implementation_artifacts": str(impl)}}))
+        fixture.open_run(_SESSION)
     return dict(env, ULTRACODE_IMPL_ARTIFACTS=str(impl), ULTRACODE_STORY_ID=_STORY)
 
 
@@ -743,7 +756,7 @@ def _hook_problems(fixture, hooks: Path, hook: str, head: list, common: str, wor
     if hook == _GUARD:
         event = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": str(fixture.repo / "pytest.ini")}, "cwd": str(fixture.repo)}
     else:
-        event = {"hook_event_name": "Stop", "session_id": "sample-session", "cwd": str(fixture.repo)}
+        event = {"hook_event_name": "Stop", "session_id": _SESSION, "cwd": str(fixture.repo)}
     impl.mkdir(exist_ok=True)
     done = _start([*head, hooks / hook, common], fixture.repo, env, event)
     problems = []
@@ -900,7 +913,7 @@ def _runs(fixture, head: list, common: str, tmp_path: Path, label: str, hooks: t
         if hook == _GUARD:
             event = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": str(fixture.repo / "pytest.ini")}, "cwd": str(fixture.repo)}
         else:
-            event = {"hook_event_name": "Stop", "session_id": "sample-session", "cwd": str(fixture.repo)}
+            event = {"hook_event_name": "Stop", "session_id": _SESSION, "cwd": str(fixture.repo)}
         ran = _start([*head, _HOOKS / hook, common], fixture.repo, env, event)
         booked = sorted(path.name for path in impl.iterdir())
         if ran.returncode != 0 or _START_FORM in ran.stderr or (hook == _STOP_HOOK and booked != [f".budget-{_STORY}.json"]):
@@ -979,7 +992,7 @@ def test_stop_hook_books_where_the_state_root_cannot_be_placed(launch_repository
     impl.mkdir()
     # A relative base on a repository with no pin copy 1: no state root, so no record to compare with.
     env = dict(_without_run_values(fixture.env), ULTRACODE_STATE_ROOT="sample-relative-root", ULTRACODE_IMPL_ARTIFACTS=str(impl), ULTRACODE_STORY_ID=_STORY)
-    event = {"hook_event_name": "Stop", "session_id": "sample-session", "cwd": str(fixture.repo)}
+    event = {"hook_event_name": "Stop", "session_id": _SESSION, "cwd": str(fixture.repo)}
 
     done = _start([os.path.realpath(other_interpreter), "-I", "-S", "-B", _HOOKS / _STOP_HOOK, common], fixture.repo, env, event)
 

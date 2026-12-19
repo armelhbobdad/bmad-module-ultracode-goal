@@ -278,21 +278,16 @@ def test_missing_scalar_is_not_silently_tolerated():
 
 
 # --- AC-3: every escalation reaches the hook, its sidecar written first -------
-def _hook_marker_affixes() -> tuple[str, str]:
-    """The marker filename budget_stop.py ACTUALLY writes, read from its source."""
+def _hook_marker_affixes() -> list[tuple[str, str]]:
+    """What stands before and after the story's id in each file name
+    budget_stop.py's source builds from it."""
     src = _HOOK.read_text(encoding="utf-8")
-    match = re.search(r'marker\s*=\s*impl\s*/\s*f"([^"]+)"', src)
-    assert match, "budget_stop.py no longer writes a marker under a recognizable name"
-    template = match.group(1)
-    assert "{story}" in template, f"unexpected marker template {template!r}"
-    prefix, suffix = template.split("{story}", 1)
-    return prefix, suffix
+    return re.findall(r'f"([^"{}]*)\{story\}([^"{}]*)"', src)
 
 
 def test_every_escalation_reaches_the_hook():
-    prefix, suffix = _hook_marker_affixes()
-    assert (prefix, suffix) == (".escalation-", ".md"), (
-        "control: the name the Stop hook gives the marker that records a count"
+    assert _hook_marker_affixes() == [(".budget-", ".json")], (
+        "control: the Stop hook names its counter after the story, and no marker that could pass for an escalation"
     )
 
     clause = _clause_a()
@@ -305,7 +300,8 @@ def test_every_escalation_reaches_the_hook():
 
     # and the Stop hook stays a recorder: it never resolves or fires this hook
     src = _HOOK.read_text(encoding="utf-8")
-    assert 'f".escalation-{story}.md"' in src, "control: the hook still writes its marker"
+    assert 'state["turns"] += 1' in src, "control: the hook still records the turn"
+    assert ".escalation-" not in src, "control: the hook names no marker of an escalation"
     for forbidden in ("on_escalation", "resolve_customization", ".on-escalation-fired-"):
         assert forbidden not in src, (
             f"the Stop hook must never fire the escalation hook; found {forbidden!r}. "

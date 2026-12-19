@@ -52,9 +52,12 @@ it as it does otherwise. Asked for a story start (`--assert-armed`) on a
 repository that holds pin copy 1, `run` stands in for the guard a session's
 call meets first: it starts preflight below a process named `claude` that
 writes the call's handoff slot before it, so the story start finds the slot of
-its call on any host, with a real `claude` above the suite or with none. The
-fixture makes its baseline commit through `tests/ucg_git.py` and that start
-through `tests/stand_in_claude.py`, each imported inside its body.
+its call on any host, with a real `claude` above the suite or with none. Its
+`open_run` puts an open run of a session on record on a repository a launch
+pinned, by the run record alone, written here as JSON: the Stop hook armed
+there books a turn in a run's session only. The fixture makes its baseline
+commit through `tests/ucg_git.py` and that start through
+`tests/stand_in_claude.py`, each imported inside its body.
 
 Stdlib + pytest only.
 """
@@ -392,7 +395,9 @@ def _launch_repository(base: Path):
     that writes the record writer's calls there; with `kernel_form`, once a
     launch pinned `repo`, in the kernel start form, from `repo` unless `cwd`
     names another folder; with `--assert-armed` in `args`, once a launch pinned
-    the repository it names, with the handoff slot of its call there.
+    the repository it names, with the handoff slot of its call there. And
+    `open_run(session)`, which puts the record of an open run of the session
+    `session` in the state root pin copy 1 of `repo` names.
     """
     if str(_TESTS) not in sys.path:
         sys.path.insert(0, str(_TESTS))
@@ -482,6 +487,15 @@ def _launch_repository(base: Path):
             timeout=180,
         )
 
+    def open_run(session: str) -> None:
+        pin = json.loads((repo / ".git" / "ucg" / "pin.json").read_text(encoding="utf-8"))
+        named = {"run_id": f"epic-{_EPIC}-20260101T000000Z", "epic": _EPIC, "session_id": session}
+        # No live process has this pid: the session is told by its id.
+        record = {"schema": 1, **named, "pid": 2**31 - 1, "start_time": 1, "written_at": "2026-01-01T00:00:00Z"}
+        runs = Path(pin["state_root"]) / "runs"
+        runs.mkdir(exist_ok=True)
+        (runs / f"{record['run_id']}.json").write_text(json.dumps(record), encoding="utf-8")
+
     fixture = types.SimpleNamespace(
         repo=repo,
         home=home,
@@ -492,5 +506,6 @@ def _launch_repository(base: Path):
         minor=minor,
         env=env,
         run=run,
+        open_run=open_run,
     )
     return fixture

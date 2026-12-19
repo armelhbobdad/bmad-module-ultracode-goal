@@ -346,7 +346,7 @@ _RECORD_ONLY = {
         ("Log to `.decision-log.md`: each story's recorded turns, the accepted-and", "e892e6de6561"),
         ('```json {"epic": "<epic id>", "story": "<current story id>", "index": <1', "306be136d53b"),
         ("`last_reasons` and `budget_used` are machine-derived, not narrated.", "9508c0ef2195"),
-        ("`budget_used` has exactly two sub-keys and no third: `turns`, copied fro", "62ab099741d5"),
+        ("`budget_used` has exactly two sub-keys and no third: `turns`, copied fro", "f7cfcda72398"),
         ("When the prior snapshot's `budget_used.turns` and the current `.budget-<", "cd1708e067a2"),
         ("Before the Stop hook has fired for a story, no `.budget-<story>.json` ex", "714540e58943"),
         ("That is a normal early-story state, not an error: render `budget_used` a", "da0ff98bc34c"),
@@ -389,6 +389,7 @@ _RECORD_ONLY = {
         ("The Stop budget hook carries no `onFailure`: Claude Code ignores the key", "63209639b79d"),
         ("Left unquoted, a project or skill path that holds a space (a project und", "d0797efaddc8"),
         ("- `ULTRACODE_MAX_TURNS='{workflow.max_turns_per_story}'`", "7f7bbc83cdfa"),
+        ("- **Inject the hook env from the resolved scalars.** The launch arms the", "816f8b194bba"),
         ("It stands for the Stop hook too by inference: the Hooks bullet above wri", "06512a82a148"),
         ("A second call the guard does not refuse means this session does not run ", "1102333b06d6"),
         # Another sense: a setting turned on.

@@ -13,8 +13,10 @@ and `test_req_1_does_not_collide_with_bare_1` is the fixture that pins it.
 
 from __future__ import annotations
 
+import ast
 import importlib.util
 import json
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -128,37 +130,49 @@ def test_duplicate_ids_in_the_parent_list_are_reported() -> None:
 # Sizing.
 
 
-@pytest.mark.parametrize(
-    ("ac", "task", "ceiling", "expected"),
-    [
-        (13, 5, 25, True),  # 13 criteria >= 12.5
-        (12, 5, 25, False),  # 12 < 12.5, though criteria plus tasks is 17
-        (1, 12, 25, False),  # criteria plus tasks is 13, over the old line
-        (15, 0, 30, True),  # the line moves with the ceiling: 15 >= 15
-        (14, 3, 30, False),  # 14 < 15, though criteria plus tasks is 17
-    ],
-)
-def test_implausibility_threshold_is_half_the_turn_ceiling_in_criteria(ac, task, ceiling, expected) -> None:
-    """Each row under the line carries tasks that would cross it if they were
-    added, so the summed rule fails here as well as in the cases below."""
-    assert mod.size(ac, task, ceiling)["implausible"] is expected
+_CEILING = 24
 
 
 @pytest.mark.parametrize(
-    ("ac", "task"),
+    "acs",
     [
-        (9, 7),  # criteria plus tasks 16: flagged before, a row driven whole in 6 turns
-        (12, 13),  # however long the task list, 12 criteria stay under 12.5
+        pytest.param(_CEILING // 2, id="half-the-ceiling"),
+        pytest.param(_CEILING // 2 + 1, id="past-half-the-ceiling"),
+        pytest.param(_CEILING, id="the-ceiling"),
+        pytest.param(3 * _CEILING, id="three-times-the-ceiling"),
     ],
 )
-def test_tasks_do_not_add_to_the_threshold(ac, task) -> None:
+def test_turn_ratio_retired(acs: int) -> None:
+    """Turns are recorded and bound no story, so the criteria count against the
+    turn ceiling judges none. A story whose criteria reach half the ceiling, or
+    pass it, gets what a story of one criterion gets: its counts, their ratio,
+    and no verdict. Nothing else in the output differs, and nothing is said
+    beside it."""
+    outputs = []
+    for count in (1, acs):
+        proc = subprocess.run(
+            [
+                sys.executable, str(SCRIPT), "--parent-acs", " ".join(str(n) for n in range(1, count + 1)),
+                "--tasks", "5", "--turn-ceiling", str(_CEILING),
+            ],
+            capture_output=True, text=True,
+        )
+        assert proc.returncode == 0 and proc.stderr == "", proc.stderr
+        outputs.append(json.loads(proc.stdout))
+    small, large = outputs
+    assert (large["ac_count"], large["ratio"]) == (acs, round(acs / _CEILING, 4))
+    assert {key for key in {**small, **large} if small.get(key, "absent") != large.get(key, "absent")} == {"ac_count", "ratio"}
+    assert large["implausible"] is None
+    assert [key for key, value in large.items() if isinstance(value, bool)] == ["reconciled"], large
+
+
+def test_tasks_are_reported_and_enter_no_ratio() -> None:
     """A task list is how the author sliced the work, and it lists steps every
-    row pays (read the skills, run the gates). Added to the criteria it flagged
-    most rows a real project then drove whole."""
-    sized = mod.size(ac, task, 25)
+    row pays (read the skills, run the gates)."""
+    sized = mod.size(9, 7, 25)
 
-    assert sized["implausible"] is False
-    assert sized["task_count"] == task
+    assert sized["task_count"] == 7
+    assert sized["ratio"] == 0.36
     assert "load" not in sized
 
 
@@ -166,8 +180,7 @@ def test_the_ratio_is_criteria_over_the_ceiling() -> None:
     assert mod.size(13, 9, 25)["ratio"] == 0.52
 
 
-def test_absent_ceiling_leaves_implausible_undecided_not_false() -> None:
-    """`False` would read as "checked, fine" on a row nobody sized."""
+def test_an_absent_ceiling_leaves_no_ratio() -> None:
     sized = mod.size(8, 8, None)
 
     assert sized["implausible"] is None
@@ -207,14 +220,14 @@ def test_sizing_alone_does_not_claim_a_reconciliation_it_never_ran() -> None:
 
 
 def test_the_sizing_call_reads_the_criteria_and_reports_the_tasks() -> None:
-    """The call execute.md runs before a split: 9 criteria and 7 tasks summed to
-    16 and flagged a row that was then driven whole in 6 turns."""
+    """The call execute.md runs before a split, on a row of 9 criteria and 7
+    tasks that was driven whole in 6 turns."""
     acs = ",".join("AC-%d" % n for n in range(1, 10))
     code, payload = _run("--parent-acs", acs, "--tasks", "7", "--turn-ceiling", "25")
 
     assert code == 0
     assert payload is not None
-    assert payload["implausible"] is False
+    assert payload["implausible"] is None
     assert payload["ratio"] == 0.36
     assert payload["task_count"] == 7
     assert "load" not in payload
@@ -418,3 +431,110 @@ def test_a_failed_rewrite_leaves_the_earlier_record_whole(tmp_path: Path) -> Non
     assert code == 2
     assert payload is None
     assert record.read_text(encoding="utf-8") == before
+
+
+# ---------------------------------------------------------------------------
+# The one writer of a split record.
+
+_SKILLS = SCRIPT.parents[2]
+# The calls that write or place a file: by their name alone, and, for a name a string or a list has too, by the module
+# they are called on.
+_WRITES = {"write_text", "write_bytes", "writelines", "write", "dump", "copyfile", "copy2", "symlink_to", "hardlink_to"}
+_MODULE_WRITES = {"os": {"write", "replace", "rename", "link", "symlink"}, "shutil": {"copy", "move"}, "record_io": {"append", "replace"}}
+_SPLIT_NAME = ".split-"
+
+
+def _literals(node: ast.AST) -> list[str]:
+    """The text of every string under `node`, the docstrings left out."""
+    documented = {
+        id(owner.body[0].value)
+        for owner in ast.walk(node)
+        if isinstance(owner, (ast.Module, ast.FunctionDef, ast.ClassDef)) and owner.body and isinstance(owner.body[0], ast.Expr)
+    }
+    return [found.value for found in ast.walk(node) if isinstance(found, ast.Constant) and isinstance(found.value, str) and id(found) not in documented]
+
+
+def _opens_to_write(call: ast.Call) -> bool:
+    given = [*call.args[1:], *(word.value for word in call.keywords if word.arg == "mode")]
+    return any(isinstance(mode, ast.Constant) and isinstance(mode.value, str) and set(mode.value) & set("wax+") for mode in given)
+
+
+def _writes(node: ast.AST, writers: set[str]) -> bool:
+    """Whether `node` holds a call that writes a file, itself or through a function of `writers`."""
+    for call in ast.walk(node):
+        if not isinstance(call, ast.Call):
+            continue
+        func = call.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        owner = getattr(func.value, "id", "") if isinstance(func, ast.Attribute) else ""
+        if name in writers or name in _WRITES or name in _MODULE_WRITES.get(owner, ()) or (name == "open" and _opens_to_write(call)):
+            return True
+    return False
+
+
+def _split_writers(skills: Path) -> list[str]:
+    """Each script of the skills under `skills`, its tests left out, with a function that names a split record and
+    writes a file, itself or through a function of its own."""
+    found = []
+    for script in sorted(skills.glob("*/scripts/**/*.py")):
+        relative = script.relative_to(skills)
+        if "tests" in relative.parts:
+            continue
+        tree = ast.parse(script.read_text(encoding="utf-8"))
+        functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
+        writers: set[str] = set()
+        while True:
+            more = {node.name for node in functions if _writes(node, writers)} - writers
+            if not more:
+                break
+            writers |= more
+        own = [statement for statement in tree.body if not isinstance(statement, (ast.FunctionDef, ast.ClassDef))]
+        blocks = [*functions, ast.Module(body=own, type_ignores=[])]
+        named = [node for node in blocks if any(_SPLIT_NAME in text for text in _literals(node))]
+        if any(_writes(node, writers) for node in named):
+            found.append(relative.as_posix())
+    return found
+
+
+_SOLE_WRITER = "ultracode-goal/scripts/story_sizing.py"
+# Each seeded writer: the script it stands in, and its source, put after what the script holds.
+_SPLIT_SEEDS = {
+    "seeded-the-gate-script-writing-one": (
+        "ultracode-goal/scripts/gate_eval.py",
+        "def _sample_split(folder, key):\n    (folder / f'.split-{key}.json').write_text('{}', encoding='utf-8')\n",
+    ),
+    "seeded-the-stop-hook-writing-one-through-its-own-writer": (
+        "ultracode-goal/scripts/hooks/budget_stop.py",
+        "def _sample_split(folder, key):\n    _write_text(folder / ('.split-%s.json' % key), '{}')\n",
+    ),
+    "seeded-a-new-script-opening-one-to-write": (
+        "ucg-status/scripts/sample_split.py",
+        "import sys\n\nwith open('.split-' + sys.argv[1] + '.json', 'w', encoding='utf-8') as handle:\n    handle.write('{}')\n",
+    ),
+    "seeded-a-script-moving-one-into-place": (
+        "ultracode-goal/scripts/gate_trail.py",
+        "import os as _sample_os\nimport os\n\ndef _sample_split(staged, key):\n    os.replace(staged, f'.split-{key}.json')\n",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ["the-skills", *_SPLIT_SEEDS])
+def test_sole_split_writer(case, tmp_path: Path) -> None:
+    """No script but this one writes a split record, the ones that read it
+    among them."""
+    if case == "the-skills":
+        readers = [name for name in ("gate_eval.py", "gate_trail.py") if _SPLIT_NAME in SCRIPT.with_name(name).read_text(encoding="utf-8")]
+        assert readers == ["gate_eval.py", "gate_trail.py"], "the readers the check tells from a writer"
+        assert _split_writers(_SKILLS) == [_SOLE_WRITER]
+        return
+    script, added = _SPLIT_SEEDS[case]
+    skills = tmp_path / "skills"
+    for skill in sorted(_SKILLS.iterdir()):
+        if (skill / "scripts").is_dir():
+            shutil.copytree(skill / "scripts", skills / skill.name / "scripts", ignore=shutil.ignore_patterns("tests", "__pycache__"))
+    assert _split_writers(skills) == [_SOLE_WRITER]
+    path = skills / script
+    path.parent.mkdir(parents=True, exist_ok=True)
+    before = path.read_text(encoding="utf-8") if path.exists() else ""
+    path.write_text(before + "\n\n" + added, encoding="utf-8")
+    assert _split_writers(skills) == sorted([_SOLE_WRITER, script])

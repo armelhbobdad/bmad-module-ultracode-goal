@@ -3,9 +3,10 @@
 `Runs(folder)` makes a git repository under `folder` and writes there, through
 the kernel's own writers, what a launch and the end of a run leave: the launch
 entry and the run record (`launch`), the run-end entry (`end`) and the
-Epic-close record (`close`). A test moves the state root's base with
-ULTRACODE_STATE_ROOT before it makes one. `test_run_rules_window.py` asks the
-same questions on what a real launch wrote, so the two forms cannot part.
+Epic-close record (`close`); given a `repository`, it writes them there
+instead. A test moves the state root's base with ULTRACODE_STATE_ROOT before
+it makes one. `test_run_rules_window.py` asks the same questions on what a real
+launch wrote, so the two forms cannot part.
 
 `run_of` and `rules` ask the library and the guard's copy the same question and
 fail the test when the two answer otherwise, so every case of every test holds
@@ -62,15 +63,15 @@ def ask(question: str, common_dir: Path, hook_input: dict, process: tuple[int, i
 
 
 class Runs:
-    """A repository and the runs a test records on it."""
+    """A repository and the runs a test records on it: one it makes under `folder`, or the one at `repository`."""
 
-    def __init__(self, folder: Path):
+    def __init__(self, folder: Path, repository: Path | None = None):
         tests = str(_SCRIPTS / "tests")
         if tests not in sys.path:
             sys.path.insert(0, tests)
         import ucg_git
 
-        self.common_dir = ucg_git.init(folder / "sample-repository") / ".git"
+        self.common_dir = (ucg_git.init(folder / "sample-repository") if repository is None else repository) / ".git"
         self.chain_file = library().record_path("run-history", self.common_dir)
         self.close_file = library().record_path("epic-close", self.common_dir)
 

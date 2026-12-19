@@ -67,12 +67,26 @@ before and after.
   whose ids start with `seeded` each read a copy, written to a temporary folder
   at test time, changed in one way, and the same check reports that change.
 
+The Stop hook books a turn only in a session of an open run, so a `claude -p`
+session a run's session starts must be told from it by its hook input. The two
+records of the Stop-input probes, `fixtures/probes/stop-input-interactive.json`
+(the version the round ran on) and `stop-input-floor-version.json` (2.1.295),
+must therefore state the outcome `own` for that child's `Stop`, and the hook
+inputs they list must hold it: each child's `Stop` carries the id its session
+started with, and no id a `Stop` of another session of the round carries.
+
+- `test_child_stop_carries_its_own_session_id`: both records and their hook
+  inputs read so. Its cases whose ids start with `seeded` each read a copy of
+  one record and of its hook inputs, written to a temporary folder at test
+  time, with one thing changed, and the same check reports that change alone.
+
 Stdlib + pytest only.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -409,3 +423,88 @@ def test_clear_keeps_session_id_or_process(case, tmp_path):
     copy = tmp_path / _CLEAR_RECORD.name
     copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
     assert _clear_problems(json.loads(copy.read_text(encoding="utf-8"))) == expected
+
+
+_HOOK_INPUTS = Path(__file__).resolve().parents[2] / "assets" / "seeded" / "hook-inputs"
+# Each record of the Stop-input probes, and the version it must name.
+_STOP_INPUTS = {"stop-input-interactive": "2.1.337", "stop-input-floor-version": "2.1.295"}
+_OWN = "own"
+
+
+def _child_stop_problems(probes: Path, inputs: Path, name: str) -> list[str]:
+    """What the record `name` in `probes`, or a hook input it lists, kept in the folder of that name in `inputs`, says
+    other than that a child session's Stop carries the child's own session id, on the version the record must name."""
+    record = json.loads((probes / f"{name}.json").read_text(encoding="utf-8"))
+    problems = []
+    if record.get("claude_code_version") != _STOP_INPUTS[name]:
+        problems.append(f"{name}: the record names the version {record.get('claude_code_version')!r}")
+    stated = (record.get("outcome") or {}).get("child_stop_session_id")
+    if stated != _OWN:
+        problems.append(f"{name}: the outcome reads {stated!r}")
+    ids: dict[tuple[str, str], set] = {}
+    for row in record.get("events") or ():
+        held = json.loads((inputs / name / row["fixture"]).read_text(encoding="utf-8"))
+        ids.setdefault((row["session"], row["hook_event_name"]), set()).add(held.get("session_id"))
+    stops = ids.get(("child", "Stop"), set())
+    if len(stops) != 1 or None in stops:
+        problems.append(f"{name}: the child's Stop inputs hold {len(stops - {None})} session ids, not one")
+    if stops != ids.get(("child", "SessionStart"), set()):
+        problems.append(f"{name}: the child's Stop does not hold the session id the child started with")
+    others = {held for (session, event), found in ids.items() if session != "child" and event == "Stop" for held in found}
+    if not others:
+        problems.append(f"{name}: no other session of the round has a Stop to tell the child's from")
+    if stops & others:
+        problems.append(f"{name}: the child's Stop holds the session id of another session's Stop")
+    return problems
+
+
+def _child_stop_row(record: dict) -> dict:
+    return next(row for row in record["events"] if (row["session"], row["hook_event_name"]) == ("child", "Stop"))
+
+
+def _parents_id(record: dict, inputs: Path) -> None:
+    """The child's Stop input given the session id of the main session's."""
+    main = next(row for row in record["events"] if (row["session"], row["hook_event_name"]) == ("main", "Stop"))
+    path = inputs / _child_stop_row(record)["fixture"]
+    held = json.loads(path.read_text(encoding="utf-8"))
+    held["session_id"] = json.loads((inputs / main["fixture"]).read_text(encoding="utf-8"))["session_id"]
+    path.write_text(json.dumps(held), encoding="utf-8")
+
+
+def _no_id(record: dict, inputs: Path) -> None:
+    path = inputs / _child_stop_row(record)["fixture"]
+    held = json.loads(path.read_text(encoding="utf-8"))
+    del held["session_id"]
+    path.write_text(json.dumps(held), encoding="utf-8")
+
+
+_STARTED_WITH = "{0}: the child's Stop does not hold the session id the child started with"
+_CHILD_SEEDS = {
+    "outcome-parent": (lambda record, inputs: record["outcome"].update(child_stop_session_id="parent"), ["{0}: the outcome reads 'parent'"]),
+    "outcome-no-stop": (lambda record, inputs: record["outcome"].update(child_stop_session_id="no-stop"), ["{0}: the outcome reads 'no-stop'"]),
+    "no-outcome": (lambda record, inputs: record.pop("outcome"), ["{0}: the outcome reads None"]),
+    "another-version": (lambda record, inputs: record.update(claude_code_version="9.9.9"), ["{0}: the record names the version '9.9.9'"]),
+    "the-parents-id-in-the-childs-stop": (_parents_id, [_STARTED_WITH, "{0}: the child's Stop holds the session id of another session's Stop"]),
+    "no-id-in-the-childs-stop": (_no_id, ["{0}: the child's Stop inputs hold 0 session ids, not one", _STARTED_WITH]),
+    "no-stop-of-the-child": (
+        lambda record, inputs: record["events"].remove(_child_stop_row(record)),
+        ["{0}: the child's Stop inputs hold 0 session ids, not one", _STARTED_WITH],
+    ),
+}
+# The record each seeded case changes, so both are.
+_CHILD_CASES = {f"seeded-{name}-{seed}": (name, seed) for name in _STOP_INPUTS for seed in _CHILD_SEEDS}
+
+
+@pytest.mark.parametrize("case", ["the-probe-records", *_CHILD_CASES])
+def test_child_stop_carries_its_own_session_id(case, tmp_path):
+    if case == "the-probe-records":
+        assert [problem for name in _STOP_INPUTS for problem in _child_stop_problems(_PROBES, _HOOK_INPUTS, name)] == []
+        return
+    name, seed = _CHILD_CASES[case]
+    change, expected = _CHILD_SEEDS[seed]
+    inputs = tmp_path / "hook-inputs"
+    shutil.copytree(_HOOK_INPUTS / name, inputs / name)
+    record = json.loads((_PROBES / f"{name}.json").read_text(encoding="utf-8"))
+    change(record, inputs / name)
+    (tmp_path / f"{name}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+    assert _child_stop_problems(tmp_path, inputs, name) == [problem.format(name) for problem in expected]

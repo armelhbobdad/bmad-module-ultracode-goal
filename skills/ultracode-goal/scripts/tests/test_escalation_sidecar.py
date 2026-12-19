@@ -2,10 +2,11 @@
 
 Static prose-contract assertions over execute.md's '### Escalation sidecar'
 section and gate.md's escalate route (the sidecar is a single JSON object with
-exactly four string fields; `kind` is open vocabulary; the turn-budget markdown
-is promoted by Execute alone and left in place), plus `ast`-level NEGATIVE
+exactly four string fields; `kind` is open vocabulary; nothing promotes the
+turn-budget markdown, which is left in place), plus `ast`-level NEGATIVE
 assertions over the real shipped `hooks/budget_stop.py` (no sidecar emission, no
-process launch) and a direct call into the headless adapter (the sidecar is a
+process launch but the process table's reader) and a direct call into the
+headless adapter (the sidecar is a
 file on disk, never an envelope key).
 
 Follows the prose-contract pattern of test_execute_baseline_marker.py and
@@ -289,7 +290,9 @@ def test_budget_marker_is_promoted_by_nothing():
 
 
 def test_promotion_mapping_matches_real_hook_output(tmp_path: Path):
-    """The mapping the prose pins is derivable from the hook's REAL output."""
+    """Nothing maps the hook's output to an escalation, and the hook's REAL
+    output holds nothing to map: past the ceiling it writes its counter alone,
+    and its message names no decision an operator owes."""
     impl = tmp_path / "impl"
     impl.mkdir()
     env_extra = {
@@ -299,8 +302,8 @@ def test_promotion_mapping_matches_real_hook_output(tmp_path: Path):
     }
     import os
 
-    def _run() -> int:
-        proc = subprocess.run(
+    def _run() -> subprocess.CompletedProcess:
+        return subprocess.run(
             [sys.executable, str(_HOOK)],
             input=json.dumps({"hook_event_name": "Stop", "cwd": str(tmp_path)}),
             cwd=tmp_path,
@@ -308,32 +311,18 @@ def test_promotion_mapping_matches_real_hook_output(tmp_path: Path):
             text=True,
             env={**os.environ, **env_extra},
         )
-        return proc.returncode
 
-    assert _run() == 0
-    assert _run() == 0  # second Stop crosses the ceiling
+    runs = [_run(), _run(), _run()]  # the second Stop reaches the ceiling, the third passes it
+    assert [run.returncode for run in runs] == [0, 0, 0]
 
-    marker = impl / ".escalation-S1.md"
-    assert marker.is_file(), "the hook must really write the dotted markdown marker"
+    # no dotted markdown marker and no typed sidecar: the counter is all there is
+    assert sorted(path.name for path in impl.iterdir()) == [".budget-S1.json"]
+    assert json.loads((impl / ".budget-S1.json").read_text(encoding="utf-8")) == {"turns": 3}
 
-    # `source` is that markdown's path -- a real file the promotion can name
-    assert marker.name == ".escalation-S1.md"
-
-    body = marker.read_text(encoding="utf-8")
-    quotable = [
-        ln
-        for ln in body.splitlines()
-        if re.search(r"turns \d+/\d+", ln)
-        and all(t in ln for t in ("re-scope", "split", "hand off"))
-    ]
-    assert len(quotable) == 1, (
-        "the marker must carry exactly one line naming the turn count AND the "
-        f"re-scope/split/hand-off decision, so `evidence` has something to quote; got {quotable}"
-    )
-    # and the hook emitted no typed sidecar of its own
-    assert not list(impl.glob("escalation-*.json")), (
-        "promotion is Execute's job; the hook must not have written the typed sidecar"
-    )
+    messages = [json.loads(run.stdout)["systemMessage"] for run in runs[1:]]
+    for turns, message in enumerate(messages, start=2):
+        assert f"turns {turns}/2" in message and "The count is a record" in message
+        assert not re.search(r"re-scope|hand off|sidecar|budget-overrun|\.md\b", message), message
 
 
 # --- the envelope is untouched by the sidecar --------------------------------
@@ -405,7 +394,7 @@ def test_budget_stop_emits_no_typed_sidecar_and_fires_nothing():
 
     # positive controls pinning the file's identity, so an emptied, truncated or
     # renamed hook shows up as a CONTROL failure, not as a negative that passed
-    assert 'f".escalation-{story}.md"' in src, "the hook must still write its markdown marker"
+    assert 'f".budget-{story}.json"' in src, "the hook must still name its counter after the story"
     assert "ULTRACODE_MAX_TURNS" in src, "the hook must still read its turn ceiling"
 
     roots: set[str] = set()
@@ -415,15 +404,33 @@ def test_budget_stop_emits_no_typed_sidecar_and_fires_nothing():
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
             roots.add(node.module.split(".")[0])
     # `stat` reads the file type, so the hook neither reads nor writes through
-    # a symlink or a FIFO at its counter's or its marker's name, and `errno`
-    # tells a marker path too long for the system from a missing one.
+    # a symlink or a FIFO at its counter's name, and `errno` tells a counter
+    # path too long for the system from a missing one.
     # `hashlib`, `pwd`, `re` and `types` serve the hook's fenced copy of the
     # record resolver, which finds the state root (the repository key, the
     # account home) through which the start-time self-check reads the start
     # path the segment record holds. `bisect` serves its fenced copy of the
     # log reader, which reads that record as UCG's kernel scripts read it.
+    # `subprocess`, `datetime` and `collections` (its `abc` alone) serve its
+    # fenced copy of run_of, the rule that says whose session stopped: a run
+    # record's time, and the session's process, which the copy reads from the
+    # system's process table, through `/bin/ps` where there is no /proc.
     allowed = {"errno", "json", "os", "stat", "sys", "pathlib", "typing", "hashlib", "pwd", "re", "types", "bisect"}
+    allowed |= {"subprocess", "datetime", "collections"}
     assert roots <= allowed, f"the Stop hook grew an import it has no business holding: {sorted(roots - allowed)}"
+
+    # that reader's is the one process the hook starts, and the program is fixed
+    starts = [
+        (function.name, ast.unparse(node.args[0]))
+        for function in ast.walk(tree)
+        if isinstance(function, ast.FunctionDef)
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call) and ast.unparse(node.func).startswith("subprocess.")
+    ]
+    assert starts == [("_process_reader", "[_PS, *_PS_ARGUMENTS]")], starts
+    uses = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute) and ast.unparse(node.value) == "subprocess"}
+    assert uses == {"run", "DEVNULL", "TimeoutExpired"}, uses
+    assert '_PS = "/bin/ps"\n' in src
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):

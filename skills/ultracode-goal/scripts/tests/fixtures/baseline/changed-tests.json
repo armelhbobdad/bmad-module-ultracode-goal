@@ -1363,6 +1363,81 @@
       ],
       "outside": "facec69046f1f8423e693ce85a0ef400258f061c0bcf36d8af62d2db8f2c77c6",
       "words": "the reviewed sentence that runs on through the deferred-work ledger's source list now names the source dev, a non-critical defect the dev step reports in code an earlier story committed, so its entry holds its new digest; it names no coverage gap and routes none"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_budget_stop.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_a_counter_in_a_folder_that_refuses_new_names_is_written_in_place": "d5a61565ebdfa8f234ddb345348963ee12012d222f4e61b95bd59e69a1b0655a",
+        "test_a_counter_is_replaced_whole_and_leaves_no_temporary_file": "cc6010af5d2a07f35cda0187e1d4558f5bd131aa246dea3d7aa96817f286cff2",
+        "test_a_counter_name_holding_a_link_or_a_special_file_counts_against_unknown": "0b57fb21e64eabf94576e190b27f1cdaf38bcbd07ae574fefe9f6a62c99cdbb3",
+        "test_a_marker_name_holding_a_link_or_a_special_file_is_not_written_through": null,
+        "test_a_nul_story_at_its_ceiling_still_exits_zero": "cbdc644f813b4b65bf345b968408742ed8afa8a1e19ab9f984a75d9642f7c4aa",
+        "test_a_short_story_near_the_longest_path_is_still_counted": "76e04f3da9a015e8e11e390d47d807e7a96af0894f46f1f105c4854eade2ffa8",
+        "test_a_story_id_holding_a_path_separator_counts_against_unknown": "6610db078d435020a45a41e77d1362e8d64a4c1db2661591e32a8643ef6ed1de",
+        "test_a_story_id_holding_bytes_that_are_not_utf8_counts_against_unknown": "106bbb01a59f60fd50fa3246bee340b6653b55837feace1063a727c081188c26",
+        "test_a_story_id_too_long_for_a_file_name_counts_against_unknown": "1a28759ac154f9828fafd9cb3b6b7f2e5d999178c7d47bbc47c97ac9a7656e47",
+        "test_a_story_whose_marker_path_is_the_longest_counts_as_itself": null,
+        "test_a_story_whose_marker_path_is_too_long_counts_against_unknown": null,
+        "test_hook_docstring_documents_turns_only_bound": "74433972a8be9fcff153ea452525c043bd73b19cac0ccb0f49c779a3e24bdba7",
+        "test_overrun_marker_and_message_defer_to_the_gate": null,
+        "test_the_longest_story_id_a_marker_name_holds_counts_as_itself": null,
+        "test_token_env_vars_are_inert": "09c0d9e68c95b459e910ec9d9f304bfc3efd943ba1e3e39cb49a40e0adac4cca",
+        "test_turn_overrun_escalates_but_proceeds": null
+      },
+      "outside": "8bd7670cf11e9c1820ca5567e5def866ac3dca1b6d7aa597f3ed339b71bb3835",
+      "words": "the Stop hook books a turn in the kernel start form only in a session of an open run, takes its folder and its ceiling from the segment record there, writes no marker in either form and says in one message that the count is a record, so the cases pinned on the marker name the counter or are gone"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_story_sizing.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_absent_ceiling_leaves_implausible_undecided_not_false": null,
+        "test_implausibility_threshold_is_half_the_turn_ceiling_in_criteria": null,
+        "test_tasks_do_not_add_to_the_threshold": null,
+        "test_the_sizing_call_reads_the_criteria_and_reports_the_tasks": "9898cc4bcb36e61e28c88d8c3f53531d867ddc873ae455a023e9e78635e96d57"
+      },
+      "outside": "c070cbba72aa2c9cf153d93f243d20e4185e74d98f3a5f83fcf16ba8ddfb045d",
+      "words": "the sizing call reports the turn ratio and never a split, so the cases on the implausible threshold are gone and the ones left pin the ratio alone"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_escalation_sidecar.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_budget_stop_emits_no_typed_sidecar_and_fires_nothing": "4cd15e6764598642fa4792d7b60737f7aed63781a846cfbc32a236ae25d9ec0a",
+        "test_promotion_mapping_matches_real_hook_output": "cf3a7d7fae6bd27956f179ca325e5184e7713cfe6baf0186757c46b7c13fbdb6"
+      },
+      "outside": "71b660ecc69b8fafc7ab7fd218ceb9aaa2c6ddc8986726a0d3b25b08b530acbf",
+      "words": "the Stop hook writes no marker any more, so the case on its real output holds that nothing is left there to promote"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_on_escalation_hook.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "af4edb05ca000ef73ef7848c52f022a78c6429d7ebb5b3e567965a494b991e81",
+      "words": "the Stop hook writes the counter and no marker, so the files read from its source are the counter alone and the control pins that"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "3bd4a4f773cadcc62fffccb98bbe07b150031cba17cc86c3da73ea5c796f5166",
+      "words": "the reviewed list of sentences on the turn count follows the two that now name the segment record as the source of the Stop hook's ceiling: the heartbeat's and the hook environment's"
     }
   ]
 }

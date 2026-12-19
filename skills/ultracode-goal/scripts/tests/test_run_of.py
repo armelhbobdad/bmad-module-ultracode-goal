@@ -4,7 +4,7 @@
 # dependencies = ["pytest"]
 # ///
 """Tests for the one rule that says which session belongs to which run: `run_of`, in `lib/ucg_records.py` and in the
-guard's copy of it.
+copies of it the guard and the Stop hook hold.
 
 A run's record names the session that launched it and that session's `claude`
 process, by its pid and its start time. A session belongs to the run when its
@@ -35,6 +35,10 @@ id is the one recorded, or its process is.
   library's, statement for statement, and the guard binds none of them again.
   Its cases whose ids start with `seeded` change one copy, and the check
   reports it.
+- `test_stop_hook_copy_parity`: the same of the Stop hook's copies of `run_of`,
+  of `_run_log`, which reads the chain, and of `RUN_END_ENTRY`, which tells a
+  run's end there, with its own `seeded` cases. `test_budget_stop.py` asks the
+  Stop hook itself which session it books a turn in.
 
 Every case asks the library and the guard's copy, which must answer alike
 (`run_history.py`). Every id, pid and time is invented.
@@ -55,6 +59,7 @@ _TESTS = Path(__file__).resolve().parent
 _SCRIPTS = _TESTS.parent
 _LIBRARY = _SCRIPTS / "lib" / "ucg_records.py"
 _GUARD = _SCRIPTS / "hooks" / "guard_pretooluse.py"
+_STOP_HOOK = _SCRIPTS / "hooks" / "budget_stop.py"
 _CLEAR_RECORD = _TESTS / "fixtures" / "probes" / "claude-pid-across-clear.json"
 
 
@@ -222,11 +227,12 @@ def test_a_record_the_chain_does_not_know_comes_first(tmp_path, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# The guard's copy
+# The hooks' copies
 # ---------------------------------------------------------------------------
 
-_PREDICATES = ("run_of", "run_rules_apply")
-# The one name of the two whose text differs: the library hands its call on to lib/record_io.py's reader, and the guard
+# What each hook takes from the library for the rule, by the name a problem gives the hook.
+_PREDICATES = {"the guard": ("run_of", "run_rules_apply"), "the Stop hook": ("run_of", "_run_log", "RUN_END_ENTRY")}
+# The one name they use whose text differs: the library hands its call on to lib/record_io.py's reader, and each hook
 # holds that reader itself, line for line, between fences of its own.
 _READER = "log_entries"
 
@@ -265,18 +271,27 @@ def _text(source_lines: list[str], node: ast.stmt) -> str:
     return "\n".join(source_lines[node.lineno - 1 : node.end_lineno])
 
 
-def _copy_problems(guard: str, library: str) -> list[str]:
-    """How the guard's copies of the two predicates, and of every name they use, differ from the library's."""
-    own, copied = _bindings(library), _bindings(guard)
-    library_lines, guard_lines = library.split("\n"), guard.split("\n")
-    problems = [f"the library binds no {name}" for name in _PREDICATES if name not in own]
-    for name in _used(_PREDICATES, own):
+def _copy_problems(hook: str, source: str, library: str) -> list[str]:
+    """How `source`, the text of `hook`, differs from the library in what it takes from it, and in every name that uses."""
+    own, copied = _bindings(library), _bindings(source)
+    library_lines, hook_lines = library.split("\n"), source.split("\n")
+    problems = [f"the library binds no {name}" for name in _PREDICATES[hook] if name not in own]
+    for name in _used(_PREDICATES[hook], own):
         found = copied.get(name, [])
         if len(found) != 1:
-            problems.append(f"the guard binds {name} {len(found)} times, not once")
-        elif name != _READER and _text(guard_lines, found[0]) != _text(library_lines, own[name][0]):
-            problems.append(f"the guard writes {name} otherwise than the library")
+            problems.append(f"{hook} binds {name} {len(found)} times, not once")
+        elif name != _READER and _text(hook_lines, found[0]) != _text(library_lines, own[name][0]):
+            problems.append(f"{hook} writes {name} otherwise than the library")
     return problems
+
+
+def _seeded_problems(hook: str, file: Path, change: tuple[str, str], library: str, tmp_path: Path) -> list[str]:
+    """The problems of a copy of `file` in `tmp_path` with `change` made in it; an empty text stands for the file's end."""
+    source, (old, new) = file.read_text(encoding="utf-8"), change
+    assert old == "" or source.count(old) == 1, f"{hook} holds {old!r} {source.count(old)} times, not once"
+    copy = tmp_path / file.name
+    copy.write_text(source.replace(old, new) if old else source + new, encoding="utf-8")
+    return _copy_problems(hook, copy.read_text(encoding="utf-8"), library)
 
 
 # Each change to the guard: a text of it, what it becomes, and what the check says.
@@ -312,15 +327,53 @@ _SEEDED_COPIES = {
 @pytest.mark.parametrize("case", ["the-guard", *_SEEDED_COPIES])
 def test_guard_copy_parity(case, tmp_path):
     library = _LIBRARY.read_text(encoding="utf-8")
-    source = _GUARD.read_text(encoding="utf-8")
     if case == "the-guard":
-        assert _copy_problems(source, library) == []
+        assert _copy_problems("the guard", _GUARD.read_text(encoding="utf-8"), library) == []
         # The check follows the names the two use: it is not passing on the two alone.
-        assert {"read_run_record", "record_path", "state_root", _READER} <= set(_used(_PREDICATES, _bindings(library)))
+        used = _used(_PREDICATES["the guard"], _bindings(library))
+        assert {"read_run_record", "record_path", "state_root", _READER} <= set(used)
         return
     old, new, expected = _SEEDED_COPIES[case]
-    assert old == "" or source.count(old) == 1, f"the guard holds {old!r} {source.count(old)} times, not once"
-    copy = tmp_path / _GUARD.name
-    # An empty text stands for the file's end.
-    copy.write_text(source.replace(old, new) if old else source + new, encoding="utf-8")
-    assert _copy_problems(copy.read_text(encoding="utf-8"), library) == expected
+    assert _seeded_problems("the guard", _GUARD, (old, new), library, tmp_path) == expected
+
+
+# The same of the Stop hook.
+_SEEDED_STOP_HOOKS = {
+    "seeded-a-changed-membership-rule": (
+        "    return (by_id or runs or [None])[-1]\n",
+        "    return (runs or [None])[-1]\n",
+        ["the Stop hook writes run_of otherwise than the library"],
+    ),
+    "seeded-a-changed-reading-of-the-chain": (
+        "def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:\n",
+        "def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:\n    return None\n",
+        ["the Stop hook writes _run_log otherwise than the library"],
+    ),
+    "seeded-a-changed-constant": (
+        'RUN_END_ENTRY = "run-end"\n',
+        'RUN_END_ENTRY = "run-launch"\n',
+        ["the Stop hook writes RUN_END_ENTRY otherwise than the library"],
+    ),
+    "seeded-a-function-left-out": (
+        "def _launches(",
+        "def _sample_launches(",
+        ["the Stop hook binds _launches 0 times, not once"],
+    ),
+    "seeded-a-name-bound-again": (
+        "",
+        "\n\ndef _written_at(record):\n    return None\n",
+        ["the Stop hook binds _written_at 2 times, not once"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ["the-stop-hook", *_SEEDED_STOP_HOOKS])
+def test_stop_hook_copy_parity(case, tmp_path):
+    library = _LIBRARY.read_text(encoding="utf-8")
+    if case == "the-stop-hook":
+        assert _copy_problems("the Stop hook", _STOP_HOOK.read_text(encoding="utf-8"), library) == []
+        used = _used(_PREDICATES["the Stop hook"], _bindings(library))
+        assert {"read_run_record", "record_path", "state_root", _READER} <= set(used)
+        return
+    old, new, expected = _SEEDED_STOP_HOOKS[case]
+    assert _seeded_problems("the Stop hook", _STOP_HOOK, (old, new), library, tmp_path) == expected
