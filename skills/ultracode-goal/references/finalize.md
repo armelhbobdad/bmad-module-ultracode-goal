@@ -157,7 +157,7 @@ With `--epic-close` the call closes the Epic too, which lifts the run rules from
 
 **Pass its `way_out` line on, as printed.** The end of a run does not lift the run rules from its session, and that line names what leaves them: a new Claude Code session, or, where the Epic was closed, that they no longer apply. Attended, show it to the operator now. Headless, add it as the last line of `run-report.md`, and never to the JSON, whose keys are fixed.
 
-**This never gates.** When the call is refused or exits non-zero, log what it printed and make it once more; when that fails too, log that and go on. The status, the recorded run-status and the emitted JSON stay what they were, and a later launch closes the run once this session's process is gone.
+**This never gates.** When the call is refused or exits non-zero, log what it printed and make it once more, a refusal under `G-kernel-form-04` waited out first, as the last bullet of the branch step in `references/preflight.md` says; when that fails too, log that and go on. The status, the recorded run-status and the emitted JSON stay what they were, and a later launch closes the run once this session's process is gone.
 
 ## Epic-complete hook
 

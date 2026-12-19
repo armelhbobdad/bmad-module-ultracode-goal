@@ -20,6 +20,11 @@
   these, and the check reports it.
 - `test_launch_comes_before_the_commit`: the remediation commit refuses on a
   protected branch, so the call that makes the Epic branch comes first.
+- `test_a_held_back_repeat_is_no_second_failure`: a call that failed is made
+  once more, and UCG's guard may hold that repeat back while the slot of the
+  first is fresh. The branch step says to wait the seconds the guard names and
+  then make the call, and the remediation commit and both run-end calls point
+  there. Each seeded case takes one of them out, and the check reports it.
 
 Every value here is invented.
 
@@ -34,6 +39,7 @@ from pathlib import Path
 import pytest
 
 _PREFLIGHT = Path(__file__).resolve().parents[2] / "references" / "preflight.md"
+_FINALIZE = _PREFLIGHT.with_name("finalize.md")
 
 _CALL = (
     "<start path> -I -S -B {skill-root}/scripts/run_launch.py --epic <id> --profile <production|light> "
@@ -189,3 +195,56 @@ def test_launch_comes_before_the_commit():
         "the launch call comes before the remediation commit, which is the `git_clean` clear and refuses on a protected "
         "branch" in ordering
     )
+
+
+# The repeat a failed call gets, held back by the guard while the slot of the first call is fresh.
+_WAIT = (
+    "A refusal by UCG's guard under `G-kernel-form-04`, which holds a call back while the slot of an earlier one is "
+    "still fresh, is not that second failure: wait the seconds it names, then make the call."
+)
+_WAITED_OUT = "once more, a refusal under `G-kernel-form-04` waited out first, as the branch step's last bullet says"
+_WAITED_OUT_AT_THE_END = (
+    "once more, a refusal under `G-kernel-form-04` waited out first, as the last bullet of the branch step in "
+    "`references/preflight.md` says"
+)
+
+
+def _wait_problems(preflight: str, finalize: str) -> list[str]:
+    """Each place that has a failed call made once more and does not tell a call held back from a second failure."""
+    step = _branch_step(preflight)
+    said = {
+        "the branch step": f"when it fails again, log the whole message and stop. {_WAIT}" in step[step.rindex(" - **") :],
+        "the remediation commit": _WAITED_OUT in _line(preflight, "- **When it exits non-zero,** it committed nothing"),
+        "the run-end call of a stop": _WAITED_OUT in _line(preflight, "**End the run before the STOP**"),
+        "the run-end call of the last stage": _WAITED_OUT_AT_THE_END
+        in _line(finalize, "**This never gates.** When the call is refused or exits non-zero,"),
+    }
+    return [place for place, found in said.items() if not found]
+
+
+_POINTER = ", a refusal under `G-kernel-form-04` waited out first, as the branch step's last bullet says"
+_SEEDED_WAIT = {
+    "seeded-the-branch-step-without-the-sentence": ("preflight", f" {_WAIT}", "", "the branch step"),
+    "seeded-the-wait-counted-as-a-failure": ("preflight", "is not that second failure", "is that second failure", "the branch step"),
+    "seeded-no-seconds-to-wait": ("preflight", "wait the seconds it names, then make the call", "stop", "the branch step"),
+    "seeded-the-remediation-commit-without-it": ("preflight", f"{_POINTER}. When", ". When", "the remediation commit"),
+    "seeded-a-stop-without-it": ("preflight", f"{_POINTER}; when", "; when", "the run-end call of a stop"),
+    "seeded-the-last-stage-without-it": (
+        "finalize",
+        _WAITED_OUT_AT_THE_END.removeprefix("once more"),
+        "",
+        "the run-end call of the last stage",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ["the-stages-as-they-are", *_SEEDED_WAIT])
+def test_a_held_back_repeat_is_no_second_failure(case):
+    texts = {"preflight": _PREFLIGHT.read_text(encoding="utf-8"), "finalize": _FINALIZE.read_text(encoding="utf-8")}
+    if case in _SEEDED_WAIT:
+        file, old, new, place = _SEEDED_WAIT[case]
+        assert texts[file].count(old) == 1, f"{file}.md no longer holds {old!r} once"
+        texts[file] = texts[file].replace(old, new)
+        assert _wait_problems(**texts) == [place]
+        return
+    assert _wait_problems(**texts) == []
