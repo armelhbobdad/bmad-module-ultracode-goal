@@ -195,6 +195,10 @@ kernel-form class:
     quote pair between the two (`项目''2`, _spelled), which bash reads as the
     same text in every locale, and the deny names each word that holds such a
     pair, the character, the digit and the spelled word (_digit_pairs_text).
+    A word of the call, from the script's path on, that holds an expansion (a
+    `$` or a backquote outside single quotes, or a bare `~`, `*`, `?`, `[` or
+    `{`) is named in the deny too, as written, with the way out: the command's
+    words written out in full (_expansion_text).
     The deny prints the accepted command, the start path and the script's
     path as `shlex.quote` writes them, each such pair spelled so (_quoted), as
     every command the guard prints for a session or the operator is. A script given by a relative path, by its bare name or after
@@ -8142,6 +8146,103 @@ def _digit_pairs_text(command: str) -> str:
     )
 
 
+# What a shell expands in a word outside every quote, beside a `$` and a backquote, which it reads inside double quotes
+# too: a tilde, a glob and a brace.
+_EXPANDS_BARE = frozenset("~*?[{")
+
+
+def _holds_expansion(word: str) -> bool:
+    """Whether `word`, as a command writes it, holds what the exact form refuses as an expansion: a `$` or a backquote
+    outside single quotes, an escaped one included, or a bare `~`, `*`, `?`, `[` or `{`."""
+    quote = ""
+    index, size = 0, len(word)
+    while index < size:
+        char = word[index]
+        escapes = char == "\\" and quote != "'"
+        read = word[index + 1 : index + 2] if escapes else char
+        if quote != "'" and read in ("$", "`"):
+            return True
+        if not quote and char in _EXPANDS_BARE:
+            return True
+        if char in "'\"" and quote in ("", char):
+            quote = "" if quote else char
+        index += 2 if escapes else 1
+    return False
+
+
+def _written_commands(command: str, depth: int = _PAYLOAD_DEPTH) -> list[list[str]]:
+    """The words of each simple command of `command` as written, quotes and escapes kept, and of those a substitution
+    in it runs, `depth` levels down. A redirection with its target, a heredoc's body and a comment are no words. From
+    text the scan is unsure of on, the words are those plain quoting gives, all of the command they stand in."""
+    text = _joined_lines(command)
+    commands: list[list[str]] = [[]]
+    scan = _ShellScan(text)
+    target = False  # the next word is a redirection's target
+    index, size = 0, len(text)
+    try:
+        while index < size:
+            char = text[index]
+            if char in " \t":
+                index += 1
+            elif char == "\n":
+                commands.append([])
+                index = scan.bodies(index + 1)
+            elif char == "#":
+                end = text.find("\n", index)
+                index = size if end == -1 else end
+            elif char in _SCAN_META and not text.startswith(("<(", ">("), index):
+                operator = next((op for op in _SCAN_OPERATORS if text.startswith(op, index)), char)
+                index += len(operator)
+                if operator in ("<<", "<<-"):
+                    index = scan.heredoc(index, index, operator == "<<-", index)
+                elif operator in _SCAN_REDIRECTIONS:
+                    target = True
+                else:
+                    commands.append([])
+            else:
+                end = scan.word(index)
+                if not target:
+                    commands[-1].append(text[index:end])
+                target = False
+                index = end
+    except (_ScanUnsure, RecursionError):
+        commands[-1] += _shell_words(text[index:])
+    if depth:
+        past = 0
+        for start, stop in sorted(scan.substitutions):
+            # The substitutions inside this one are read with its own text.
+            if start >= past:
+                commands += _written_commands(text[start:stop], depth - 1)
+                past = stop
+        for body in scan.backquotes:
+            commands += _written_commands(body, depth - 1)
+    return commands
+
+
+def _expansion_text(command: str) -> str:
+    """Where a call of a top-level kernel script in `command` holds an expansion in a word from the script's path on,
+    the sentences a kernel-form deny adds: each such word, as written, and the way out; empty where none does."""
+    names = _kernel_names()[0]
+    held: list[str] = []
+    for words in _written_commands(command):
+        at = next((index for index, word in enumerate(words) if _named(word, names, "scripts")), None)
+        head = _strip_leading_noise(words)
+        # A command that only carries text naming the script, such as a message, is no call of it.
+        if at is not None and head and _runner(head):
+            held += [word for word in words[at:] if _holds_expansion(word)]
+    if not held:
+        return ""
+    shown = [word if len(word) <= _SEGMENT_SHOWN else word[:_SEGMENT_SHOWN] + "..." for word in dict.fromkeys(held)]
+    return (
+        f"The command holds an expansion in the word{'s' if len(shown) > 1 else ''} "
+        + ", ".join(f"`{word}`" for word in shown)
+        + ". The shell may put other text in place of one before the script starts, so the guard lets through no kernel "
+        "call that holds a `$` or a backquote outside single quotes, or a `~`, `*`, `?`, `[` or `{` outside quotes. The "
+        "way out of an expansion: write the command's words out in full, each as the text the script is to get, in "
+        "single quotes where that text holds such a character. "
+    )
+
+
 @functools.lru_cache(maxsize=1024)
 def _joined_lines(text: str) -> str:
     """`text` with each backslash-newline pair taken out where bash takes it out before it splits words: outside
@@ -8286,6 +8387,7 @@ def _no_start_gate(command: str) -> None:
         "cannot tell the kernel start form its kernel calls run in, and it refuses them rather than keep 8.0.0's "
         "rules. A folder with no record, or with one that cannot be read, is no segment's. "
         + _digit_pairs_text(command)
+        + _expansion_text(command)
         + way_out[0].upper()
         + way_out[1:]
         + " "
@@ -8324,7 +8426,10 @@ def _kernel_start_gate(command: str) -> None:
             "a segment launch pinned. Here a kernel script runs only as a command of its own, one simple command: "
             "the recorded start path, then -I -S -B, then the script's path in this skill's scripts folder, then "
             "its arguments, with nothing before or after it (no assignment, wrapper, pipe, redirection, other "
-            "statement or substitution). " + _digit_pairs_text(command) + f"The way out: {'; and '.join(ways)}. "
+            "statement or substitution). "
+            + _digit_pairs_text(command)
+            + _expansion_text(command)
+            + f"The way out: {'; and '.join(ways)}. "
             + _message_way("a kernel script")
         )
 
