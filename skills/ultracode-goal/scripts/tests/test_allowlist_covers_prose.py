@@ -72,7 +72,6 @@ PRESCRIBED = {
     "git diff": "execute.md reads the staged diff with `git diff --cached`",
     "git check-ignore": "preflight.md step 5 and execute.md ask which run outputs git ignores",
     "git status": "gate.md lists the tests automate backfilled with `git status --porcelain --untracked-files=all`",
-    "git worktree": "gate.md adds, removes, rebuilds after automate and prunes the measurement worktree",
     "uv run": "the customization resolver, and a kernel script call before the first launch",
 }
 
@@ -81,10 +80,9 @@ PRESCRIBED = {
 NOT_RUN_UNDER_THE_ALLOWLIST = {
     "git push": "named only as the other verb the guard checks; the run never pushes",
     "git init": "names how an unborn HEAD comes about; the run never runs it",
-    "git checkout": (
-        "preflight step 2 cuts the Epic branch before step 5 writes the allowlist, "
-        "and a new Epic's preflight is attended (getting-started.md); an entry "
-        "would also let an unattended run discard work with `git checkout -- <path>`"
+    "git worktree": (
+        "gate.md names `git worktree list` only to say which worktree `link_worktree_deps.py` accepts; the gate "
+        "adds and removes its measurement worktree with `gate_worktree.py`, which starts git itself"
     ),
     "git show": "the guard runs `git show :<path>` itself, in the hook process, outside any permission rule",
     "git ls-files": "names the kind of project conformance gate execute.md warns about; the run never calls it",
@@ -291,8 +289,10 @@ def test_the_gate_rebuilds_its_worktree_with_commands_the_allowlist_runs():
     would need `git -C`, which no entry covers and none should."""
     entries = _allowlist()
     for command in (
-        "git worktree remove --force /p/_bmad-output/implementation-artifacts/.gate-worktree-4-2",
-        "git worktree add /p/_bmad-output/implementation-artifacts/.gate-worktree-4-2 0123abc",
+        "uv run /s/scripts/gate_worktree.py remove --project-root /p --story 4-2 "
+        "--impl-artifacts /p/_bmad-output/implementation-artifacts",
+        "uv run /s/scripts/gate_worktree.py add --project-root /p --story 4-2 --commit 0123abc "
+        "--impl-artifacts /p/_bmad-output/implementation-artifacts",
         "uv run /s/scripts/link_worktree_deps.py --project-root /p --worktree /w",
         # Issue #253: a workspace monorepo's offline install, which the script runs itself, and the
         # fallback when none can serve.

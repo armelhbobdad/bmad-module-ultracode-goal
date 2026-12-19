@@ -993,6 +993,60 @@
       ],
       "outside": "41508f863ffc92a405f94a2789b71a5af398e4f55436234fd1761dce9e75eef1",
       "words": "the status skill's stories row now says which stories the heartbeat lists, and the reviewed sentence that begins after the table takes the row in, so its digest follows; what it says of the evidence commit is as it was"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_allowlist_covers_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_gate_rebuilds_its_worktree_with_commands_the_allowlist_runs": "fb7978ba6b99128c720da9d2d67a416d03d3e6b87b4ce8a28340e2c91b937f4b"
+      },
+      "outside": "0c3d02308d1d14763b0c3df1dd5585941f914cf73f52dd8770e881c2c0babe82",
+      "words": "the gate's stage prose adds and removes its measurement worktree with `gate_worktree.py`, and preflight's creates the Epic branch with the launch call: `git worktree` moves to the forms the run does not issue, with its reason, `git checkout` leaves that list since no prose names it, and the rebuild test lists the script's calls"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_build_cache_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "d306296e0949631ba312ffc5c90c4c2c3c2e589b626ed9ce75305d17d573ad1f",
+      "words": "the gate's stage prose adds and removes its measurement worktree with `gate_worktree.py`, whose `add` takes a dead session's worktree away first: the pinned rebuild, removal and resume sentences, the mutants that hold their words and the replay's step names follow it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_nfr_inputs_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_the_gate_builds_its_worktree_at_the_commit_under_assessment": "4d98f873e11ec2a6c25989ab51541c3905f1a25835c337a05a35d5760161c834"
+      },
+      "words": "the gate creates its worktree with the `gate_worktree.py add` call, so the pinned sentence holds that call"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_nfr_measured_files_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_the_rebuild_and_the_removal_discard_what_was_copied_in": "50f5cdf7788dffd264389b7176b2e94e9614f78e1d22997394616e944eada9dd"
+      },
+      "words": "the rebuild and the removal once the verdict is recorded run through `gate_worktree.py`, which takes the worktree away with whatever it holds, so the pinned sentences follow it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_assessors_measure_a_worktree_of_the_commit": "21098842340454dd5cd62fe34d65adbeb3c756b54b52c7517e01f1c87ef77263",
+        "test_worktree_placement_and_teardown_are_pinned": "007cd411b98e938ecdddd00ce31a1e0269109f13bf53c0a1e3f77a3ac1f66830",
+        "test_the_worktree_is_rebuilt_from_the_commit_after_automate": "f928092fcff5131d4f3cc9839b22a5b58b0c14f01640ff987f90272ae1869f6d"
+      },
+      "outside": "352b93f114b6ecfedc055a6d8eefa29744fdcdb616baec67db171c9f7fc5aec0",
+      "words": "the gate adds, removes and rebuilds its worktree with `gate_worktree.py`, so the three pins hold its calls and no prune; the docs' sentence on arming now says that the launch call put the run on the Epic branch, and its digest in the reviewed list follows"
     }
   ]
 }

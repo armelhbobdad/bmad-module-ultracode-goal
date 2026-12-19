@@ -729,6 +729,7 @@ KERNEL_SCRIPTS = (
     "formalize_check.py",
     "gate_eval.py",
     "gate_trail.py",
+    "gate_worktree.py",
     "headless_envelope.py",
     "health_check_fp.py",
     "link_worktree_deps.py",

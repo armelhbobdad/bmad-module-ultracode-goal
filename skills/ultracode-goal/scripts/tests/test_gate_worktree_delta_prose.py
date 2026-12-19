@@ -265,8 +265,8 @@ def _delta_paragraph() -> str:
 
 def test_assessors_measure_a_worktree_of_the_commit():
     section = _worktree_section()
-    assert "`git worktree add <tmp-path> <commit>`" in section
-    assert "`git worktree remove --force <tmp-path>`" in section
+    assert "/scripts/gate_worktree.py add --project-root {project-root} --story <story_id> --commit <commit> " in section
+    assert "/scripts/gate_worktree.py remove --project-root {project-root} --story <story_id> " in section
     assert re.search(r"binds every assessor that runs or times anything", section)
 
 
@@ -1372,9 +1372,9 @@ def test_worktree_outputs_land_in_the_main_tree():
 
 def test_worktree_placement_and_teardown_are_pinned():
     section = _worktree_section()
-    assert ".gate-worktree-<story_id>" in section
-    assert "`git worktree remove --force <tmp-path>`" in section
-    assert "`git worktree prune`" in section
+    assert "at `<tmp-path>`, `{workflow.implementation_artifacts}/.gate-worktree-<story_id>` (" in section
+    assert "/scripts/gate_worktree.py remove --project-root {project-root} --story <story_id> " in section
+    assert "Make and remove the worktree with this script alone." in section
     assert re.search(r"never an improvised repo-root directory", section)
 
 
@@ -1826,9 +1826,7 @@ def test_the_worktree_is_rebuilt_from_the_commit_after_automate():
     """No allowlisted command reads another worktree's status, so the gate
     replaces the worktree a mutation run touched instead of checking it."""
     para = _rebuild()
-    assert para.index("`git worktree remove --force <tmp-path>`") < para.index(
-        "`git worktree add <tmp-path> <commit>`"
-    )
+    assert para.index("`gate_worktree.py remove` call") < para.index("`gate_worktree.py add` call")
     assert re.search(r"at the commit under assessment \(the backfill's commit when automate made one", para)
     assert re.search(
         r"the same `link_worktree_deps\.py` call and copy the same untracked inputs in again", para
@@ -2934,7 +2932,7 @@ _HOOK_REJECTION_SENTENCES = {
     # guard must refuse or preflight stops; a check before the launch, and
     # nothing of a hook's rejection of the evidence commit.
     "how-it-works.md": (
-        ("Then the skill arms the environment: asserts the Epic branch off `epic_b", "aa2eaecb7507"),
+        ("Then the skill arms the environment: asserts the Epic branch off `epic_b", "d6678183e93e"),
     ),
     "operating-tips.md": (
         ("The Epic is finished. | | `evidence-owed` | Every story is `done`, but a", "2dbc62bde6cc"),

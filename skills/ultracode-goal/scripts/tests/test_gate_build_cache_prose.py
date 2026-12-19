@@ -6,8 +6,8 @@
 """Prose contract for the gate worktree's build folders (issue #240).
 
 The production gate replaces its measurement worktree once automate has
-finished (`git worktree remove --force`, then `git worktree add`), and removes
-it once the verdict is recorded. The removal deleted every ignored folder the
+finished (a removal, then an add, both made by `scripts/gate_worktree.py`), and
+removes it once the verdict is recorded. The removal deleted every ignored folder the
 worktree held, Cargo's `target` among them, so a Rust or Tauri story paid two
 cold builds of several minutes each, one at the first setup and one after the
 rebuild, and each re-loop cycle paid again.
@@ -15,9 +15,9 @@ rebuild, and each re-loop cycle paid again.
 `references/gate.md` now has the gate carry the worktree's build folders out,
 with `scripts/carry_build_cache.py out`, into a stash in the story's scratch
 folder right before each removal after which the story is gated again (the
-rebuild, the removal once a `reloop` verdict is recorded, and a resume's
-removal of a dead session's worktree), and back with `back` right after every
-`git worktree add`, before the dependency links. After an `escalate`,
+rebuild, the removal once a `reloop` verdict is recorded, and a resume's `add`,
+which takes a dead session's worktree away first), and back with `back` right
+after every `gate_worktree.py add`, before the dependency links. After an `escalate`,
 `advance` or `defer` verdict it carries nothing, so the build folder goes with
 the worktree as it always did. The script never carries a test-result cache, a
 folder reached through a link or a path outside the worktree and the stash,
@@ -68,16 +68,17 @@ _AFTER_THE_CEILING = (
     "the verdict\" has kept it a re-loop"
 )
 _RESUME_REGATED = (
-    "and a resume's of a dead session's worktree when the story's last gate cycle logged no verdict or a `reloop`"
+    "and a resume's `add` over a dead session's worktree when the story's last gate cycle logged no verdict or a "
+    "`reloop`"
 )
 _WHEN_OUT = (
     "So carry the worktree's own across each replacement after which the story is gated again: right before the "
-    "rebuild's `git worktree remove --force <tmp-path>`, " + _AFTER_THE_CEILING + ", " + _RESUME_REGATED + ", run "
+    "rebuild's `gate_worktree.py remove`, " + _AFTER_THE_CEILING + ", " + _RESUME_REGATED + ", run "
     + _OUT + ","
 )
 _WHEN_BACK = (
-    "and right after every `git worktree add <tmp-path> <commit>`, before the links above, the same call with `back` "
-    "in place of `out`."
+    "and right after every `gate_worktree.py add`, before the links above, the same call with `back` in place of "
+    "`out`."
 )
 _NOTHING_AFTER = (
     "Once an `escalate`, `advance` or `defer` verdict is recorded, a `reloop` the turn-ceiling check turns into "
@@ -116,14 +117,15 @@ _DROP = (
 )
 _DROP_HEAD = "**An escalated story keeps no gate build.**"
 
-# Each #240 edit as (pre-edit text, live text).
+# Each #240 edit as (the live text without it, live text).
 _REMOVAL = (
-    "and a measurement surface holds nothing to preserve), then `git worktree prune`; a resume that finds a dead "
-    "session's stale `.gate-worktree-<story_id>` removes it the same way before creating its own.",
-    "and a measurement surface holds nothing to keep but the build folders the first caveat below carries out when "
-    "the verdict is a `reloop` the turn-ceiling check keeps), then `git worktree prune`; a resume that finds a dead "
-    "session's stale `.gate-worktree-<story_id>` removes it the same way before creating its own, carrying its build "
-    "folders out first only when the story's last gate cycle logged no verdict or a `reloop`.",
+    "a measurement surface holds nothing to preserve); a resume that finds a dead session's stale "
+    "`.gate-worktree-<story_id>` makes no removal of its own, since `add` takes away one left there first.",
+    "a measurement surface holds nothing to keep but the build folders the first caveat below carries out when the "
+    "verdict is a `reloop` the turn-ceiling check keeps); a resume that finds a dead session's stale "
+    "`.gate-worktree-<story_id>` makes no removal of its own, since `add` takes away one left there first, and "
+    "carries its build folders out before that `add` only when the story's last gate cycle logged no verdict or a "
+    "`reloop`.",
 )
 _CAVEAT = (
     "measure both once per repo before committing to one.",
@@ -134,12 +136,12 @@ _CAVEAT = (
     + " It prints what it carried, skipped and failed to move. " + _COLD + " " + _EXIT_2,
 )
 _REBUILD_STEPS = (
-    "replace the worktree instead of trusting it: remove it with `git worktree remove --force <tmp-path>`, add it "
-    "again with `git worktree add <tmp-path> <commit>` at the commit under assessment (the backfill's commit when "
-    "automate made one, per \"When automate backfills\" above), then link the dependency folders",
+    "replace the worktree instead of trusting it: remove it with the `gate_worktree.py remove` call, add it again "
+    "with the `gate_worktree.py add` call at the commit under assessment (the backfill's commit when automate made "
+    "one, per \"When automate backfills\" above), then link the dependency folders",
     "replace the worktree instead of trusting it: carry its build folders out with the `carry_build_cache.py` call "
-    "the first caveat above gives, remove it with `git worktree remove --force <tmp-path>`, add it again with "
-    "`git worktree add <tmp-path> <commit>` at the commit under assessment (the backfill's commit when automate made "
+    "the first caveat above gives, remove it with the `gate_worktree.py remove` call, add it again with the "
+    "`gate_worktree.py add` call at the commit under assessment (the backfill's commit when automate made "
     "one, per \"When automate backfills\" above), carry them back with the same call's `back` form, then link the "
     "dependency folders",
 )
@@ -231,8 +233,8 @@ def _rebuild_carries_around_the_removal_and_the_add(text: str) -> bool:
     rebuild = _flat(_paragraph(text, _REBUILD_HEAD))
     steps = (
         "carry its build folders out with the `carry_build_cache.py` call",
-        "remove it with `git worktree remove --force <tmp-path>`",
-        "add it again with `git worktree add <tmp-path> <commit>`",
+        "remove it with the `gate_worktree.py remove` call",
+        "add it again with the `gate_worktree.py add` call",
         "carry them back with the same call's `back` form",
         "then link the dependency folders with the same `link_worktree_deps.py` call",
     )
@@ -277,7 +279,7 @@ _MUTANTS = (
         "",
     ),
     ("when-out-and-back", " when the story's last gate cycle logged no verdict or a `reloop`, run", ", run"),
-    ("when-out-and-back", "and right after every `git worktree add", "and right after the rebuild's `git worktree add"),
+    ("when-out-and-back", "and right after every `gate_worktree.py add", "and right after the rebuild's `gate_worktree.py add"),
     ("when-out-and-back", "before the links above, the same call", "after the links above, the same call"),
     (
         "nothing-after-a-final-verdict",
@@ -291,8 +293,8 @@ _MUTANTS = (
     ),
     (
         "nothing-after-a-final-verdict",
-        ", carrying its build folders out first only when",
-        ", carrying its build folders out first even when",
+        "carries its build folders out before that `add` only when",
+        "carries its build folders out before that `add` even when",
     ),
     ("nothing-after-a-final-verdict", ", a `reloop` the turn-ceiling check turns into `escalate` included,", ","),
     ("nothing-after-a-final-verdict", "A story that escalates keeps none of them", "A story that escalates keeps them"),
@@ -425,7 +427,7 @@ def _carry(mode: str, worktree: Path, stash: Path) -> dict:
 
 
 def _add(worktree: Path) -> None:
-    """`git worktree add`: the commit's tracked files, and nothing else."""
+    """What the add leaves: the commit's tracked files, and nothing else."""
     (worktree / "src").mkdir(parents=True)
     (worktree / ".git").write_text("gitdir: elsewhere\n", encoding="utf-8")
     (worktree / "src" / "lib.rs").write_text("pub fn f() {}\n", encoding="utf-8")
@@ -448,8 +450,8 @@ def _replay_rebuild(gate: str, tmp_path: Path) -> tuple[bool, bool]:
     rebuild = _flat(_paragraph(gate, _REBUILD_HEAD))
     actions = {
         "carry its build folders out": lambda: _carry("out", worktree, stash),
-        "remove it with `git worktree remove --force <tmp-path>`": lambda: shutil.rmtree(worktree),
-        "add it again with `git worktree add <tmp-path> <commit>`": lambda: _add(worktree),
+        "remove it with the `gate_worktree.py remove` call": lambda: shutil.rmtree(worktree),
+        "add it again with the `gate_worktree.py add` call": lambda: _add(worktree),
         "carry them back": lambda: _carry("back", worktree, stash) if worktree.is_dir() else None,
     }
     for step in sorted((s for s in actions if s in rebuild), key=rebuild.index):

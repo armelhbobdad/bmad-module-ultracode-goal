@@ -380,10 +380,12 @@ def test_the_rebuild_and_the_removal_discard_what_was_copied_in():
     """The rebuild removes the worktree and adds it again from the commit, which
     holds that commit's tracked files and nothing else, before trace, NFR and
     test review start, so a copy made before it is gone. The removal once the
-    verdict is recorded is forced because copied-in untracked inputs make the
-    plain form refuse, so an untracked copy goes with it."""
+    verdict is recorded takes the worktree away with whatever it holds, the
+    copied-in untracked inputs among it, so an untracked copy goes with it."""
     rebuild = _flat(_paragraph(_section(GATE, "## Measure the commit, not the working tree"), _REBUILD_HEAD))
-    assert "remove it with `git worktree remove --force <tmp-path>`, add it again with `git worktree add" in rebuild
+    assert (
+        "remove it with the `gate_worktree.py remove` call, add it again with the `gate_worktree.py add` call" in rebuild
+    )
     assert "before trace, NFR and test review start" in rebuild
     assert (
         "A worktree just added from the commit holds that commit's tracked files and nothing a mutation or a copied "
@@ -392,8 +394,10 @@ def test_the_rebuild_and_the_removal_discard_what_was_copied_in():
     assert "then rebuild the gate worktree at the commit under assessment" in _flat(_backfill_section())
     measure = _flat(_section(GATE, "## Measure the commit, not the working tree"))
     assert (
-        "Once the story's verdict is recorded, remove the worktree with `git worktree remove --force <tmp-path>` (the "
-        "copied-in untracked inputs below make the unforced form refuse" in measure
+        "Once the story's verdict is recorded, remove the worktree with `<start path> -I -S -B "
+        "{skill-root}/scripts/gate_worktree.py remove --project-root {project-root} --story <story_id> --impl-artifacts "
+        "{workflow.implementation_artifacts}`, which takes it away with whatever it holds (the copied-in untracked "
+        "inputs below among it" in measure
     )
 
 

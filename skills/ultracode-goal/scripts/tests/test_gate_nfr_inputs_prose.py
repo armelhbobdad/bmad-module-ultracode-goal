@@ -316,7 +316,11 @@ def test_the_gate_builds_its_worktree_at_the_commit_under_assessment():
     at after automate, and moves to after a backfill commit."""
     flat = _flat(GATE)
     measure = _flat(_section(GATE, "## Measure the commit, not the working tree"))
-    assert "create a worktree of the commit under assessment with `git worktree add <tmp-path> <commit>`" in measure
+    assert (
+        "create a worktree of the commit under assessment with `<start path> -I -S -B "
+        "{skill-root}/scripts/gate_worktree.py add --project-root {project-root} --story <story_id> --commit <commit> "
+        in measure
+    )
     assert "then rebuild the gate worktree at the commit under assessment" in _flat(_backfill_section())
     assert (
         "The new commit is now the commit under assessment: the worktree is rebuilt at it, trace, NFR and test review "

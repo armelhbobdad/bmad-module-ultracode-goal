@@ -815,8 +815,10 @@ def run_rules_apply(common_dir: str | os.PathLike, hook_input: dict, process: Pr
 
 # The highest schema this release reads of an entry of a tip record.
 TIP_SCHEMA = 1
-# The entries of a tip record that a segment's launch, a story's start and the end of a run leave.
+# The entries of a tip record that a segment's launch, the Epic branch's creation, a story's start and the end of a run
+# leave.
 SEGMENT_OPEN_ENTRY = "segment-open"
+BRANCH_CREATION_ENTRY = "branch-creation"
 STORY_START_ENTRY = "story-start"
 CLOSING_ENTRY = "closing"
 # The key under which a story-start or a closing entry holds a story's outcome: its `story` and its `outcome`.

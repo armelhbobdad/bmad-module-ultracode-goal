@@ -10,7 +10,8 @@ UCG's guard wrote for its own call and records which session and which `claude`
 process the run is: one run record, `runs/<run id>.json` under the state root,
 and one launch entry in the run-history chain of the git common dir. It closes
 each open run whose process is gone, and refuses with nothing written where it
-finds no slot.
+finds no slot. Before it records the run it puts the checkout on the Epic
+branch, which it creates where it is absent.
 
 - `test_writes_run_record_and_chain`: every field of the record and of the
   launch entry, for each profile and each mode, and the JSON it prints.
@@ -53,6 +54,27 @@ finds no slot.
   that cannot be decided, and an entry that is no launch entry.
 - `test_record_outside_tree_and_pin`: the record lies outside the work tree,
   and no manifest input reads otherwise after the launch.
+- `test_creates_epic_branch_with_entry`: with no Epic branch, the launch
+  creates it at the run's base, switches to it and appends one creation entry to
+  the tip record, with the branch's name and tip. The base is the tip of the
+  protected branch HEAD is on, the one protected branch the repository has where
+  HEAD is on another branch or on none, or the branch `--base` names; never the
+  other branch HEAD is on.
+- `test_epic_branch_takes_the_default_name`: where the segment record holds no
+  prefix, the branch has the default one.
+- `test_epic_branch_that_exists_is_only_switched_to`: one that exists keeps its
+  tip and gets no creation entry, whatever `--base` names; nor does one at the
+  very commit the checkout is on, which the launch switches to all the same.
+- `test_refused_where_the_base_is_not_known`: with HEAD on another branch and
+  two protected branches, or none, or with a `--base` that names no commit, the
+  launch exits 1, names `--base` and writes nothing.
+- `test_refused_where_git_cannot_switch`: so does one whose checkout git cannot
+  move, with git's own words.
+- `test_branch_made_beside_a_failing_hook_keeps_its_entry`: where the
+  repository's own hook fails after git made the branch, the branch has its
+  entry and no run is recorded, and the same launch made again goes through.
+- `test_branch_comes_before_the_run`: a launch that cannot write its launch
+  entry leaves the branch with its entry, and no run.
 - `test_launch_entry_comes_before_the_record`: a launch that cannot write its
   record exits 1, its launch entry written, and a later one closes that run.
 - `test_refused_where_the_records_cannot_be_read`: no segment, no pin or no
@@ -62,7 +84,7 @@ finds no slot.
 - `test_two_launches_in_one_second_get_two_ids` and
   `test_waits_for_another_launch`: two launches mix nothing up.
 - `test_preflight_stage_makes_the_launch_call`: the Preflight stage makes the
-  call, with the arguments the script takes, once the launch is confirmed.
+  call once, with the arguments the script takes, in its remediation pass.
 
 A process named `claude` that the test starts stands in for Claude Code
 (`stand_in_claude.py`), and each call goes through the guard the segment launch
@@ -141,14 +163,17 @@ sys.exit(done.returncode)
 
 
 class _Pinned:
-    """A repository a segment launch pinned from the scripts folder `scripts`, on its Epic branch, and the calls a
-    session makes there."""
+    """A repository a segment launch pinned from the scripts folder `scripts`, on its Epic branch (on `main`, with no
+    Epic branch, where `branch` is false), and the calls a session makes there. `values` are the run values the segment
+    launch recorded, none where it is None."""
 
-    def __init__(self, fixture, tmp_path: Path, scripts: Path = _SCRIPTS):
-        done = fixture.run(script=scripts / "preflight_check.py")
+    def __init__(self, fixture, tmp_path: Path, scripts: Path = _SCRIPTS, *, branch: bool = True, values: dict | None = None):
+        args = () if values is None else ("--workflow-values", json.dumps(values))
+        done = fixture.run(script=scripts / "preflight_check.py", args=args)
         assert done.returncode == 0, done.stderr
         launch = json.loads(done.stdout)["launch"]
-        _git_helper().git(fixture.repo, "checkout", "-q", "-b", f"ultracode/epic-{_EPIC}")
+        if branch:
+            _git_helper().git(fixture.repo, "checkout", "-q", "-b", f"ultracode/epic-{_EPIC}")
         self.fixture, self.repo, self.tmp_path = fixture, fixture.repo, tmp_path
         self.script = scripts / _SCRIPT
         self.start, self.segment = launch["interpreter"]["start_path"], launch["segment"]
@@ -161,9 +186,9 @@ class _Pinned:
         settings = json.loads((fixture.repo / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
         self.hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
 
-    def words(self, *, mode: str = "attended", profile: str = "light") -> list[str]:
-        """The words of a launch from the script path onward."""
-        return [str(self.script), "--epic", _EPIC, "--profile", profile, "--mode", mode]
+    def words(self, *more: str, mode: str = "attended", profile: str = "light") -> list[str]:
+        """The words of a launch from the script path onward, `more` last."""
+        return [str(self.script), "--epic", _EPIC, "--profile", profile, "--mode", mode, *more]
 
     def command(self, words: list[str]) -> str:
         return shlex.join([self.start, *_KERNEL_FLAGS, *words])
@@ -207,6 +232,40 @@ class _Pinned:
         if not self.chain_file.exists():
             return []
         return [json.loads(line) for line in self.chain_file.read_text(encoding="utf-8").splitlines()]
+
+    def created(self) -> list[dict]:
+        """Every entry of the segment's tip record after the one the segment launch wrote."""
+        lines = (self.state_root / "tip" / f"{self.segment}.jsonl").read_text(encoding="utf-8").splitlines()
+        opened, *rest = [json.loads(line) for line in lines]
+        assert opened["entry"] == "segment-open"
+        return rest
+
+    def on(self) -> tuple[str, str]:
+        """The branch the checkout is on, `HEAD` where it is on none, and the commit."""
+        git = _git_helper().git
+        return git(self.repo, "rev-parse", "--abbrev-ref", "HEAD").strip(), git(self.repo, "rev-parse", "HEAD").strip()
+
+    def tips(self) -> dict[str, str]:
+        """The commit each branch of the repository points at."""
+        lines = _git_helper().git(self.repo, "for-each-ref", "--format=%(refname:lstrip=2) %(objectname)", "refs/heads").splitlines()
+        return dict(line.split(" ") for line in lines)
+
+    def branch_of_its_own(self, name: str) -> str:
+        """Make the branch `name` off the commit the checkout is on, with one commit of its own that holds `sample.txt`
+        alone, and stay on it; that commit."""
+        git = _git_helper().git
+        git(self.repo, "switch", "-q", "-c", name)
+        (self.repo / "sample.txt").write_text(f"on {name}\n", encoding="utf-8")
+        git(self.repo, "add", "sample.txt")
+        git(self.repo, "commit", "-q", "-m", f"Sample work on {name}")
+        return self.on()[1]
+
+    def checkout_hook(self, log: Path, exit_code: int) -> None:
+        """A `post-checkout` hook that appends a line to `log`, then exits `exit_code`."""
+        hook = self.repo / ".git" / "hooks" / "post-checkout"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\necho ran >> '{log}'\necho sample hook words >&2\nexit {exit_code}\n", encoding="utf-8")
+        hook.chmod(0o755)
 
     def change(self, *, record: bool = True, **fields) -> None:
         """Set `fields` in every entry of the chain that has them and, with `record`, in every run record."""
@@ -278,12 +337,16 @@ def test_writes_run_record_and_chain(profile, mode, launch_repository, tmp_path)
             "written_at": written_at,
         }
     ]
-    assert json.loads(seen.done.stdout) == {"run": record, "closed": []}
+    name, tip = pinned.on()
+    branch = {"name": name, "tip": tip, "created": False}
+    assert json.loads(seen.done.stdout) == {"run": record, "closed": [], "epic_branch": branch}
     assert _stand_in().slots(pinned.slots) == {}
 
 
 def test_checkout_is_the_top_of_the_one_it_ran_in(launch_repository, tmp_path):
     pinned = _Pinned(launch_repository, tmp_path)
+    # One checkout at a time can be on the Epic branch, and this run's is the worktree.
+    _git_helper().git(pinned.repo, "switch", "-q", "main")
     worktree = tmp_path / "sample-worktree"
     _git_helper().git(pinned.repo, "worktree", "add", "-q", "--detach", str(worktree))
     subfolder = worktree / "sample-folder"
@@ -291,6 +354,173 @@ def test_checkout_is_the_top_of_the_one_it_ran_in(launch_repository, tmp_path):
     pinned.launched(pinned.call(cwd=subfolder))
     [record] = pinned.records().values()
     assert record["checkout"] == os.path.realpath(worktree)
+
+
+# ---------------------------------------------------------------------------
+# The Epic branch
+# ---------------------------------------------------------------------------
+
+# The run values the segment record holds in these cases: neither is the default.
+_VALUES = {"epic_branch_prefix": "sample-epic/", "protected_branches": ["main", "sample-release"]}
+_BRANCH = f"sample-epic/{_EPIC}"
+
+# The branch the checkout is on when the launch starts (None for none), whether the repository holds the second
+# protected branch, the branch `--base` names, and the branch whose tip the Epic branch starts at.
+_STARTS = {
+    "on-a-protected-branch": ("main", False, None, "main"),
+    "on-the-second-protected-branch": ("sample-release", True, None, "sample-release"),
+    "on-another-branch": ("sample-work", False, None, "main"),
+    "on-no-branch": (None, False, None, "main"),
+    "on-another-branch-with-a-base-named": ("sample-work", True, "sample-release", "sample-release"),
+    "on-a-protected-branch-with-another-base-named": ("main", False, "sample-base", "sample-base"),
+}
+
+
+def _start(pinned: _Pinned, at: str | None, second: bool) -> dict[str, str]:
+    """Give the repository the branches `sample-work` and `sample-base`, with `second` the second protected branch too,
+    each at a commit of its own, and put the checkout on the branch `at`, or on the commit of `sample-work` and no
+    branch where it is None; the commit of every branch, no two of them the same."""
+    git = _git_helper().git
+    for name in ["sample-work", "sample-base", *(["sample-release"] if second else [])]:
+        git(pinned.repo, "switch", "-q", "main")
+        pinned.branch_of_its_own(name)
+    git(pinned.repo, "switch", "-q", *(["--detach", "sample-work"] if at is None else [at]))
+    tips = pinned.tips()
+    assert len(set(tips.values())) == len(tips)
+    return tips
+
+
+@pytest.mark.parametrize("case", list(_STARTS))
+def test_creates_epic_branch_with_entry(case, launch_repository, tmp_path):
+    at, second, base, expected = _STARTS[case]
+    pinned = _Pinned(launch_repository, tmp_path, branch=False, values=_VALUES)
+    before = _start(pinned, at, second)
+    # Work nobody committed goes with the checkout.
+    (pinned.repo / "pytest.ini").write_text("[pytest]\n# a sample change\n", encoding="utf-8")
+    (pinned.repo / "sample-new.txt").write_text("new\n", encoding="utf-8")
+    started = datetime.now(timezone.utc)
+    seen = pinned.launched(pinned.call(pinned.words(*([] if base is None else ["--base", base]))))
+    assert pinned.on() == (_BRANCH, before[expected])
+    assert pinned.tips() == {**before, _BRANCH: before[expected]}
+    [entry] = pinned.created()
+    branch = {"name": _BRANCH, "tip": before[expected]}
+    assert entry == {"schema": 1, "entry": "branch-creation", "epic_branch": branch, "written_at": _time_in(entry, started)}
+    assert json.loads(seen.done.stdout)["epic_branch"] == {**branch, "created": True}
+    assert len(pinned.records()) == 1 and len(pinned.chain()) == 1
+    assert (pinned.repo / "pytest.ini").read_text(encoding="utf-8").endswith("# a sample change\n")
+    assert (pinned.repo / "sample-new.txt").is_file()
+
+
+def test_epic_branch_takes_the_default_name(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path, branch=False)
+    tip = pinned.tips()["main"]
+    pinned.launched(pinned.call())
+    assert pinned.on() == (f"ultracode/epic-{_EPIC}", tip)
+    [entry] = pinned.created()
+    assert entry["epic_branch"] == {"name": f"ultracode/epic-{_EPIC}", "tip": tip}
+
+
+@pytest.mark.parametrize("at", ["main", "sample-work", _BRANCH])
+def test_epic_branch_that_exists_is_only_switched_to(at, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path, branch=False, values=_VALUES)
+    tip = pinned.branch_of_its_own(_BRANCH)
+    before = _start(pinned, at, False)
+    log = tmp_path / "hook-log"
+    pinned.checkout_hook(log, 0)
+    seen = pinned.launched(pinned.call(pinned.words("--base", "sample-base")))
+    assert pinned.on() == (_BRANCH, tip)
+    # The switch runs the repository's own hook; where the checkout is on the branch, git moves nothing.
+    assert log.exists() is (at != _BRANCH)
+    assert pinned.tips() == before
+    assert pinned.created() == []
+    assert json.loads(seen.done.stdout)["epic_branch"] == {"name": _BRANCH, "tip": tip, "created": False}
+    assert len(pinned.records()) == 1
+
+
+def test_epic_branch_at_the_commit_the_checkout_is_on_is_switched_to(launch_repository, tmp_path):
+    # A launch cut off after git made the branch leaves one with no commit of its own.
+    pinned = _Pinned(launch_repository, tmp_path, branch=False, values=_VALUES)
+    tip = pinned.tips()["main"]
+    _git_helper().git(pinned.repo, "branch", _BRANCH, "main")
+    pinned.launched(pinned.call())
+    assert pinned.on() == (_BRANCH, tip)
+    assert pinned.created() == []
+
+
+def test_another_epics_branch_is_not_this_ones(launch_repository, tmp_path):
+    # Its name starts with this Epic's branch, and the checkout is on it.
+    pinned = _Pinned(launch_repository, tmp_path, branch=False, values=_VALUES)
+    other = pinned.branch_of_its_own(f"{_BRANCH}2")
+    tip = pinned.tips()["main"]
+    pinned.launched(pinned.call())
+    assert pinned.on() == (_BRANCH, tip)
+    assert pinned.tips()[f"{_BRANCH}2"] == other
+    assert [entry["epic_branch"] for entry in pinned.created()] == [{"name": _BRANCH, "tip": tip}]
+
+
+def _changed_by_a_refused_launch(pinned: _Pinned, *more: str) -> tuple[list[str], str]:
+    """The files of the repository, its common dir among them, and of the state root that a launch with the words `more`
+    changed, what the guard makes for its slot aside, and what it said: it must exit 1."""
+    before = pinned.files()
+    done = pinned.session(pinned.call(pinned.words(*more))).done
+    after = pinned.files()
+    assert (done.returncode, done.stdout) == (1, ""), done.stderr
+    assert _SCRIPT in done.stderr and "Traceback" not in done.stderr
+    changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+    return sorted(changed - {str(pinned.runs), str(pinned.slots), f"{pinned.slots}.lock"}), done.stderr
+
+
+@pytest.mark.parametrize("case", ["two-protected-branches", "no-protected-branch", "a-base-that-names-nothing"])
+def test_refused_where_the_base_is_not_known(case, launch_repository, tmp_path):
+    values = dict(_VALUES, protected_branches=["sample-trunk"]) if case == "no-protected-branch" else _VALUES
+    pinned = _Pinned(launch_repository, tmp_path, branch=False, values=values)
+    _start(pinned, "main" if case == "a-base-that-names-nothing" else "sample-work", True)
+    more = ["--base", "sample-nowhere"] if case == "a-base-that-names-nothing" else []
+    changed, said = _changed_by_a_refused_launch(pinned, *more)
+    assert changed == []
+    named = {"two-protected-branches": ["main", "sample-release"], "no-protected-branch": ["sample-trunk"]}
+    assert [name for name in ["--base", *named.get(case, ["sample-nowhere"])] if name not in said] == []
+
+
+def test_refused_where_git_cannot_switch(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path, branch=False, values=_VALUES)
+    before = _start(pinned, "main", False)
+    # The base holds another file at this path, which git will not write over.
+    (pinned.repo / "sample.txt").write_text("nobody committed this\n", encoding="utf-8")
+    changed, said = _changed_by_a_refused_launch(pinned, "--base", "sample-base")
+    assert changed == []
+    assert "sample.txt" in said
+    assert pinned.on() == ("main", before["main"])
+
+
+def test_branch_made_beside_a_failing_hook_keeps_its_entry(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path, branch=False, values=_VALUES)
+    tip = pinned.tips()["main"]
+    pinned.checkout_hook(tmp_path / "hook-log", 3)
+    done = pinned.session(pinned.call()).done
+    assert (done.returncode, done.stdout) == (1, "")
+    assert "sample hook words" in done.stderr and "Traceback" not in done.stderr
+    assert pinned.on() == (_BRANCH, tip)
+    assert [entry["epic_branch"] for entry in pinned.created()] == [{"name": _BRANCH, "tip": tip}]
+    assert pinned.records() == {} and pinned.chain() == []
+    pinned.launched(pinned.call())
+    assert len(pinned.created()) == 1 and len(pinned.records()) == 1
+    # The checkout was on the branch already, so git moved nothing and ran no hook.
+    assert (tmp_path / "hook-log").read_text(encoding="utf-8") == "ran\n"
+
+
+def test_branch_comes_before_the_run(launch_repository, tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root writes to a file that refuses writes")
+    pinned = _Pinned(launch_repository, tmp_path, branch=False, values=_VALUES)
+    tip = pinned.tips()["main"]
+    pinned.chain_file.touch()
+    pinned.chain_file.chmod(0o444)
+    done = pinned.session(pinned.call()).done
+    assert (done.returncode, done.stdout) == (1, "")
+    assert pinned.records() == {} and pinned.chain() == []
+    assert pinned.on() == (_BRANCH, tip)
+    assert [entry["epic_branch"] for entry in pinned.created()] == [{"name": _BRANCH, "tip": tip}]
 
 
 # ---------------------------------------------------------------------------
@@ -800,4 +1030,4 @@ def test_preflight_stage_makes_the_launch_call():
         "--mode <attended|headless>"
     )
     assert text.count("/scripts/run_launch.py") == 1
-    assert text.index("Then **one soft confirm**") < text.index(f"\n{call}\n") < text.index("## Progression")
+    assert text.index("## 2. Auto-remediation pass") < text.index(f"\n{call}") < text.index("## 3. ")
