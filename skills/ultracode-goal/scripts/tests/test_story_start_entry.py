@@ -42,6 +42,10 @@ on, the stories a segment gated, and the entry of each start of a run.
 - `test_a_call_that_names_no_story_records_none` and
   `test_a_repository_with_no_pin_records_none`: no entry, the manifest as it is
   with one.
+- `test_a_check_of_a_story_records_none`: with `--no-start` the call prints what
+  a start of that story prints and records none, so the session stays on the
+  story it is on; `test_no_start_belongs_to_the_armed_check`: without
+  `--assert-armed` the option is refused.
 - `test_refused_where_the_start_cannot_be_recorded`: one line on stderr that
   names the cause and the way out, nothing on stdout, exit 1 and no entry.
 - `test_a_damaged_record_the_run_has_no_part_in`: an older segment's record,
@@ -897,6 +901,30 @@ def test_a_call_that_names_no_story_records_none(launch_repository, tmp_path):
     # The call that names one, beside it, is a start.
     pinned.made(pinned.start(_FIRST), pinned.start(None))
     assert [(entry["run_id"], entry["story"]) for entry in pinned.starts()] == [(run["run_id"], _FIRST)]
+
+
+def test_a_check_of_a_story_records_none(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    pinned.made(pinned.launch(), pinned.start(_FIRST), pinned.start(_SECOND))
+    held, count = pinned.tip_file().read_bytes(), len(pinned.entries())
+    (pinned.artifacts).mkdir(parents=True, exist_ok=True)
+    owed = {"kind": "evidence-commit-rejected", "story_id": _FIRST, "source": "sample", "decision_needed": "sample"}
+    (pinned.artifacts / f"escalation-{_FIRST}.json").write_text(json.dumps(owed), encoding="utf-8")
+    [checked] = pinned.made(pinned.start(_FIRST, "--no-start"))
+    assert checked["checks"]["story"]["escalation"]["state"] == "open" and set(checked) == _MANIFEST_KEYS
+    assert pinned.tip_file().read_bytes() == held and len(pinned.entries()) == count
+    assert _current(pinned) == _SECOND
+    # The same call without the option is a start, and prints the same.
+    [started] = pinned.made(pinned.start(_FIRST))
+    assert started == checked and len(pinned.entries()) == count + 1
+    assert _current(pinned) == _FIRST
+
+
+@pytest.mark.parametrize("mode", ["an-ordinary-call", "a-rollup"])
+def test_no_start_belongs_to_the_armed_check(mode, launch_repository):
+    done = launch_repository.run(args=("--no-start", *(("--rollup",) if mode == "a-rollup" else ())))
+    assert (done.returncode, done.stdout) == (2, "")
+    assert "--no-start goes with --assert-armed alone" in done.stderr
 
 
 # The line of preflight_check.py the armed check starts at, and the seeded copy's: one that leaves a tip record first.

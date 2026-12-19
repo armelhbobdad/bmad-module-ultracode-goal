@@ -231,12 +231,16 @@ guard must refuse (references/preflight.md).
 On a repository that holds a pin witness, it first takes the handoff slot UCG's
 guard wrote for this very call (lib/ucg_records.py, take_handoff) and reports
 under `handoff` the `session_id`, `tool_use_id` and `agent_id` the guard read
-from the hook input. With no fresh slot to take it reads nothing else: it names
-the key it looked for and the ways out on stderr and exits 1, with nothing on
-stdout and no file written. It never reads CLAUDE_CODE_SESSION_ID, and takes no
-session id as an argument. Elsewhere it asks for no slot and prints no
-`handoff`.
-With `--story`, on such a repository, the call is that story's start: once the
+from the hook input. With no fresh slot to take it exits 1 and writes no file:
+the manifest it prints has no `handoff`, `armed` is false, and the first of the
+`reasons`, on stderr too, names the key it looked for and the ways out; what
+the checks read, and their reasons, stand after it. It never reads
+CLAUDE_CODE_SESSION_ID, and takes no session id as an argument. Elsewhere it
+asks for no slot and prints no `handoff`. The other modes take the slot of
+their call too where there is one, so the guard lets the same call through
+again, and go on without one.
+With `--story`, on such a repository, the call is that story's start, unless
+`--no-start` is given, which prints the same and records nothing: once the
 checks are read, and whatever they read, it appends one story-start entry to
 the current segment's tip record, `tip/<segment id>.jsonl` under the state
 root. The entry holds:
@@ -263,7 +267,7 @@ on stderr and exits 1, with nothing on stdout and no entry. A call with no
 `--story` starts no story and appends nothing.
 
   uv run preflight_check.py --assert-armed --project-root <path> \
-      --impl-artifacts <path> [--story <id>] [--run-id <rid>] \
+      --impl-artifacts <path> [--story <id> [--no-start]] [--run-id <rid>] \
       [--trace-output <dir>] [--protected-branch <name>]...
 """
 
@@ -3409,10 +3413,11 @@ def main(argv: list[str] | None = None) -> int:
         "artifact-derived resume route. Exit 0 iff branch+hooks+env+skills are "
         "armed and the version is not below a minimum (one it cannot read "
         "fails nothing). On a pinned repository it first takes the handoff "
-        "slot UCG's guard wrote for this call, and exits 1 with nothing on "
-        "stdout where there is none; with --story it then appends the story's "
-        "start to the segment's tip record, and exits 1 the same way where it "
-        "cannot. When set, --epic, --tea-config, and the "
+        "slot UCG's guard wrote for this call, and exits 1, not armed, with "
+        "the refusal as the first of the reasons, where there is none; with "
+        "--story it then appends the story's start to the segment's tip "
+        "record, and exits 1 with nothing on stdout where it cannot. When "
+        "set, --epic, --tea-config, and the "
         "other mechanical preflight checks do not run.",
     )
     parser.add_argument(
@@ -3422,6 +3427,12 @@ def main(argv: list[str] | None = None) -> int:
         "artifact-derived route (decision-pending / story-boundary / mid-story / "
         "gate-owed), the story's escalation sidecar state and its re-gate "
         "marker state.",
+    )
+    parser.add_argument(
+        "--no-start",
+        action="store_true",
+        help="assert-armed only: --story names a story this call reads and "
+        "does not start. The manifest is the same, and no start is recorded.",
     )
     parser.add_argument(
         "--run-id",
@@ -3463,6 +3474,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(
                 "the following arguments are required: %s" % ", ".join(missing)
             )
+    if args.no_start and not args.assert_armed:
+        parser.error("--no-start goes with --assert-armed alone")
 
     # The self-check let preflight start on the interpreter it runs on, the recorded start path being gone: only a due
     # segment launch records a new one.
@@ -3482,17 +3495,20 @@ def main(argv: list[str] | None = None) -> int:
     project_root = project_root.resolve()
     impl_artifacts = _resolve(args.impl_artifacts, project_root)
 
+    # Every mode takes the slot of its call, or the guard refuses the same call for as long as the slot counts. Only
+    # --assert-armed needs one.
+    call, no_slot = None, None
+    try:
+        call = _this_call(project_root)
+    except ucg_records.HandoffMissing as missing:
+        no_slot = str(missing)
+
     if args.rollup:
         rollup = build_rollup(project_root=project_root, impl_artifacts=impl_artifacts)
         print(json.dumps(rollup, indent=2))
         return 0
 
     if args.assert_armed:
-        try:
-            call = _this_call(project_root)
-        except ucg_records.HandoffMissing as missing:
-            print(missing, file=sys.stderr)
-            return 1
         manifest = build_assert_armed(
             project_root=project_root,
             impl_artifacts=impl_artifacts,
@@ -3506,9 +3522,12 @@ def main(argv: list[str] | None = None) -> int:
             if args.trace_output
             else None,
         )
+        if no_slot is not None:
+            manifest.update(armed=False, reasons=[no_slot, *manifest["reasons"]])
+            print(no_slot, file=sys.stderr)
         if call is not None:
             manifest["handoff"] = call.handoff._asdict()
-        if call is not None and args.story:
+        if call is not None and args.story and not args.no_start:
             try:
                 _record_story_start(project_root, call, args.story, manifest["checks"])
             except (OSError, ValueError) as error:  # a RecordError, and a text no UTF-8 record can hold, are ValueErrors
