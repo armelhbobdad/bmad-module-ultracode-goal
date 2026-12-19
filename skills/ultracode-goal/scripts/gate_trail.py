@@ -37,10 +37,10 @@ applied at decision time.
 A story whose escalation is still open renders `escalate`, whatever verdict the
 log or the gate artifact holds. The `escalate` route stops AFTER logging the
 verdict it escalated from: a FAIL only operator evidence can change, or a
-re-loop past the turn ceiling, leaves `gate_eval.py`'s `reloop` as the only
-verdict JSON in the log, and FAIL maps to `reloop` too, so without this the
-trail showed a story waiting on operator evidence as one owing a code fix. Open
-is read exactly as a resume reads it (`preflight_check._escalation_of`): the
+finding the story's own criterion prescribes, leaves `gate_eval.py`'s `reloop`
+as the only verdict JSON in the log, and FAIL maps to `reloop` too, so without
+this the trail showed a story waiting on the operator as one owing a code fix.
+Open is read exactly as a resume reads it (`preflight_check._escalation_of`): the
 typed sidecar `escalation-<story>.json` is on disk, its id is not closed, and
 its kind is not a handoff. A story whose sprint-status row reads `done`
 advanced, so a sidecar beside it is not where it stopped: one an older run left
@@ -78,6 +78,18 @@ report, add no such line. A checklist that gives no criteria, because it lists
 them or keys its table only by a bare `ID`, `Criterion` or `Criteria` with no
 test column (a table `criterion_rows` skips), leaves them to the trace report,
 so it adds none either.
+
+TEA's own trace template maps each criterion under a heading of its own
+(`#### <id>: <text> (<priority>)`) with a `- **Coverage:**` entry and a
+`- **Tests:**` list. Where a trace report gives no criterion table, those
+headings are the criteria: the tests are the first line of each item of that
+list, and the coverage reads as a coverage column's does. A heading with no
+coverage entry under it is none. When a trace report was read and gives no
+criterion either way, the section says so on one `- Criteria:` line, so its
+`n/a` row is not taken for a story with no trace.
+
+A matrix may close with a total row. A row whose criterion cell reads `total`
+or `totals`, its emphasis marks aside, is no criterion, from either source.
 
 A table's test column is found by its header's name, never by its position,
 the most preferred of the names `_TEST_HEADER_PREFERENCE` holds. A header that
@@ -391,6 +403,59 @@ def _tables(text: str) -> list[tuple[list[str], list[list[str]]]]:
     return out
 
 
+_TOTALS = frozenset({"total", "totals"})
+
+# One criterion of TEA's trace template: a level-4 heading, and under it the two
+# entries that say what covers it, each with its colon inside the emphasis marks
+# or after them. The template's own samples open with `Example:`.
+_CRITERION_LEVEL, _SAMPLE = "#### ", "example:"
+_CRITERION_ENTRY = re.compile(r"[-*+][ \t]+\*\*(?P<name>coverage|tests)(?::\*\*|\*\*:)(?P<value>.*)", re.IGNORECASE)
+_TEST_ITEM = re.compile(r"(?P<indent>[ \t]+)[-*+][ \t](?P<item>.*)")
+
+
+def _criterion_headings(text: str | None) -> list[tuple[str, str, str]]:
+    """(criterion, planned tests, result) of each heading that holds a `Coverage` entry, in TEA's trace template.
+
+    A test is the first line of an item of the `Tests` list: the deeper items under it (the steps of the case) are not
+    read, and neither is any other list of the heading, such as its gaps.
+    """
+    out: list[tuple[str, str, str]] = []
+    criterion, coverage, tests, depth, in_tests, fenced = "", "", [], None, False, False
+
+    def close() -> None:
+        if criterion and coverage:
+            out.append((criterion, "; ".join(tests) or NA, f"coverage: {coverage}"))
+
+    for line in [*(text or "").splitlines(), "# "]:
+        if line.lstrip().startswith(("```", "~~~")):
+            fenced = not fenced
+        if fenced:
+            continue
+        if line.startswith("#"):
+            close()
+            heading = line.removeprefix(_CRITERION_LEVEL).strip() if line.startswith(_CRITERION_LEVEL) else ""
+            criterion = "" if heading.lower().startswith(_SAMPLE) else heading
+            coverage, tests, in_tests = "", [], False
+            continue
+        entry = _CRITERION_ENTRY.fullmatch(line)
+        if entry:
+            in_tests, depth = entry.group("name").lower() == "tests", None
+            value = entry.group("value").strip()
+            if not in_tests:
+                coverage = value
+            elif value:
+                tests.append(value)
+            continue
+        item = _TEST_ITEM.fullmatch(line)
+        if item and in_tests:
+            depth = len(item.group("indent")) if depth is None else depth
+            if len(item.group("indent")) <= depth and item.group("item").strip():
+                tests.append(item.group("item").strip())
+        elif line.strip() and not line[0].isspace():
+            in_tests = False
+    return out
+
+
 def _column(headers: list[str], preference: tuple[str, ...]) -> int | None:
     """The index of the most preferred header present, by name, never by position."""
     for name in preference:
@@ -506,7 +571,7 @@ def _criterion_table(
             if ac_at >= len(row):
                 continue
             criterion = row[ac_at].strip()
-            if not criterion:
+            if not criterion or _normalize_header(criterion) in _TOTALS:
                 continue
             result = pick(row, result_at)
             if coverage_only and result != NA:
@@ -1224,8 +1289,11 @@ def story_section(
     # under a column it reads, or criteria from the trace report, add no line.
     unread_test_column = bool(criteria_source) and not reads_tests
     if not rows:
-        rows = criterion_rows(trace_text, prefer_tested=True)
+        rows = criterion_rows(trace_text, prefer_tested=True) or _criterion_headings(trace_text)
         criteria_source = trace.name if (rows and trace is not None) else criteria_source
+    # A report was read and gave none: the one `n/a` row alone would read as a
+    # story with no trace at all.
+    gave_none = trace.name if (not rows and trace is not None and trace_text) else None
     # A decomposed child keeps the rows of the criteria its split record gives
     # it, from either source, and leaves out the rest (module docstring): a
     # sibling's criterion beside this story's verdict reads as gated by it.
@@ -1273,6 +1341,11 @@ def story_section(
 
     lines = [f"## Story {story}", ""]
     lines.append(f"- Criteria and planned tests: {criteria_source or NA}")
+    if gave_none:
+        lines.append(
+            f"- Criteria: none read. The trace report {gave_none} was read, and gives no criterion this trail "
+            "can read, in a table keyed by acceptance criterion or under a heading of its own with a `Coverage` entry"
+        )
     if claimed is not None:
         if left_out is None:
             tail = "none of the listed criteria matched the claimed ids, so none is shown"

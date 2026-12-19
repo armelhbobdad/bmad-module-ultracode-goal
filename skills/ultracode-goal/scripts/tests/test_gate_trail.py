@@ -1822,8 +1822,8 @@ def test_a_trace_report_does_not_buy_a_story_the_shared_summarys_verdict(tmp_pat
 # ---------------------------------------------------------------------------
 # A story the run escalated renders `escalate`, never the verdict it escalated
 # from. The `escalate` route stops after logging `gate_eval.py`'s `reloop` (a
-# FAIL only operator evidence can change, or a re-loop past the turn ceiling),
-# and FAIL maps to `reloop` too.
+# FAIL only operator evidence can change, or a finding the story's own
+# criterion prescribes), and FAIL maps to `reloop` too.
 # ---------------------------------------------------------------------------
 
 
