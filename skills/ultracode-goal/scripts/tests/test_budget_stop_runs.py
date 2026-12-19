@@ -12,6 +12,8 @@ meets a record that is lost, and a run another session's launch closed.
 - `test_a_lost_run_record_is_said`: an open run of this session whose record is
   damaged, or whose folder cannot be listed, counts no turn and says so on
   stderr; a session no launch names says nothing.
+- `test_a_clear_after_a_resume_books_nothing`: the run's session counts after a
+  resume, and after a `/clear` in the process that resumed it no longer.
 - `test_a_run_another_launch_closed`: an end whose reason is `session-gone` is
   none for the session the run record names by its id, which was resumed in
   another process; every other end is one, the run's own after it too.
@@ -73,6 +75,15 @@ def test_a_lost_run_record_is_said(lost, launched, processes, tmp_path):  # noqa
     # The control: the same Stop books its turn once the record reads.
     repository.runs.rewrite(run, run)
     assert repository.stop_of(_RUN_SESSION, other[0]).stderr == b"" and _booked(repository.impl) == _ONE_TURN
+
+
+def test_a_clear_after_a_resume_books_nothing(launched, processes, tmp_path):  # noqa: F811
+    repository, (own, other) = _armed(launched, tmp_path), processes
+    repository.runs.launch(_AT[0], session=_RUN_SESSION, process=own)
+    for session in (_RUN_SESSION, "cleared-sample-session"):  # each in the process that resumed the first
+        done = repository.stop_of(session, other[0])
+        assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
+        assert _booked(repository.impl) == _ONE_TURN
 
 
 # Each case: the reasons of the ends the chain holds of the run, None for the run's own, whose session stops and in which

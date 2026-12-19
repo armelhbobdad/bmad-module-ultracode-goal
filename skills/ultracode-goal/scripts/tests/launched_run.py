@@ -380,6 +380,12 @@ _OUTCOMES = {
         "unreadable",
         f"nfr-assessment-{_SECOND}.md",
     ),
+    "production-with-no-test-review": (
+        "production",
+        lambda p, run: (p.assessments / f"test-review-{_SECOND}.md").unlink(),
+        "unreadable",
+        f"test-review-{_SECOND}.md",
+    ),
     "no-gate-decision": ("light", lambda p, run: (p.trace / f"gate-decision-{_SECOND}.json").unlink(), "unreadable", "NOT_EVALUATED"),
     "no-trace-folder-in-the-segment-record": ("light", lambda p, run: p.record_values(trace_output_dir=""), "unreadable", "trace_output_dir"),
     "no-implementation-artifacts-folder-in-the-segment-record": (
@@ -387,6 +393,12 @@ _OUTCOMES = {
         lambda p, run: p.record_values(implementation_artifacts=""),
         "unreadable",
         "implementation_artifacts",
+    ),
+    "production-with-no-test-artifacts-folder-in-the-segment-record": (
+        "production",
+        lambda p, run: p.record_values(test_artifacts=""),
+        "unreadable",
+        "test_artifacts",
     ),
     "a-run-record-of-no-profile-ucg-knows": ("light", _bad_profile, "unreadable", "'sample-profile'"),
     "a-run-record-that-names-no-checkout": ("light", _no_checkout, "unreadable", "checkout"),

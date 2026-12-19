@@ -18,6 +18,8 @@ id is the one recorded, or its process is.
   probe holds, before and after `/clear`, belong to the run launched before it.
 - `test_resume_keeps_membership`: the run's session, resumed under another
   process, belongs to it, and another session under that process does not.
+- `test_a_clear_after_a_resume_leaves_the_run`: `/clear` in the process that
+  resumed the session gives it another id, and the run rules leave it.
 - `test_run_of_after_the_end_and_the_close`: the run's end and the close of its
   Epic change nothing of that, by the id and by the process alike.
 - `test_one_of_several_runs`: of several runs that name one session, the latest
@@ -138,6 +140,14 @@ def test_resume_keeps_membership(ended, tmp_path, monkeypatch):
     # The recorded id, under the process that resumed the session.
     assert runs.run_of(run["session_id"], _ELSEWHERE) == run["run_id"]
     assert runs.run_of("another-sample-session", _ELSEWHERE) is None
+
+
+def test_a_clear_after_a_resume_leaves_the_run(tmp_path, monkeypatch):
+    runs = _runs(tmp_path, monkeypatch)
+    run = runs.launch("2026-01-02T00:00:00Z")
+    resumed, cleared = (run["session_id"], _ELSEWHERE), ("cleared-sample-session", _ELSEWHERE)
+    assert (runs.run_of(*resumed), runs.rules(*resumed)) == (run["run_id"], True)
+    assert (runs.run_of(*cleared), runs.rules(*cleared)) == (None, False)
 
 
 @pytest.mark.parametrize("named", ["by-its-id", "by-its-process"])

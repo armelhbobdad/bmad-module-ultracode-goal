@@ -32,11 +32,12 @@ counts, the latest launched. A chain that is missing or cannot be read says of
 no run that it ended. Where an open run's launch entry names the session and
 its run record is lost (missing, unreadable, malformed, unlike its launch entry
 or in a folder that cannot be listed), the turn is not counted, and stderr says
-so. So after /clear, which changes the session id and keeps the process, the
-turns still count, and a `claude -p` session the run's session starts, a second
-window or any session after the run's own end books none. No Stop
-input is left out by its event name or by an agent_id: membership alone
-decides. In 8.0.0's command form, with no argument, the hook reads no record
+so. So the turns go on counting after /clear, which changes the session id and
+keeps the process, and after a resume, which keeps the id and changes the
+process, but not after a /clear of a resumed session, which has neither. A
+`claude -p` session the run's session starts, a second window and any session
+after the run's own end book none. No Stop input is left out by its event name
+or by an agent_id: membership alone decides. In 8.0.0's command form, with no argument, the hook reads no record
 and books every Stop with a current story, whichever session it ends, and so
 does it in the kernel start form where no segment record reads.
 

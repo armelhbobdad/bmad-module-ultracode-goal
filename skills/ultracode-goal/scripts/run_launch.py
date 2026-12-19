@@ -195,7 +195,7 @@ _WAY_BACK = "install the last 8.x release, `npx bmad-module-ultracode-goal@8 ins
 WAY_OUT = (
     "The run rules stay on the session of a run after the run has ended, until its Epic is closed. For any other work, "
     "start a new Claude Code session: quit this one and start `claude` again. `/clear` keeps this session's process, and "
-    "`--resume` and `--continue` keep its session id, so none of them leaves the rules."
+    "`--resume` and `--continue` keep its session id, so neither a cleared nor a resumed session is a new one."
 )
 # What it prints there once the close of an Epic lifted them.
 RULES_LIFTED = "The Epic is closed, and the run rules no longer apply to this session."

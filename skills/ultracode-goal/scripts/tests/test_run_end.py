@@ -18,6 +18,8 @@
   repository no launch pinned and outside any, it exits 0 and changes no file.
 - `test_end_names_new_session`: what it prints names the way out of the run
   rules, and that way leaves them, where a resumed or a cleared session stays.
+  It says of those two only that neither is a new session: a resumed session
+  that is cleared then has neither the id nor the process of the run.
 - `test_end_refused_writes_nothing` and
   `test_end_refused_in_a_repository_it_cannot_read`: with no slot while a run is
   open, or with a record or a repository it cannot read, it exits 1.
@@ -262,8 +264,9 @@ def test_end_names_new_session(case, launch_repository, tmp_path, monkeypatch):
     assert set(told) == {"ended", "story_outcome", "way_out"}
     said = told["way_out"]
     assert "start a new Claude Code session" in said and "\n" not in said
-    # What leaves the session under the rules is named too, since each of the two looks like a new one.
-    assert "`/clear`" in said and "`--resume`" in said and "`--continue`" in said
+    # What keeps the process or the id is named too, since a cleared and a resumed session each look like a new one.
+    kept = "`/clear` keeps this session's process, and `--resume` and `--continue` keep its session id"
+    assert said.endswith(f" {kept}, so neither a cleared nor a resumed session is a new one.")
     if case == "no-run-to-end":
         return
     # And each of these is so: the run rules go on for the session, resumed or cleared, and for no new one.
@@ -277,6 +280,8 @@ def test_end_names_new_session(case, launch_repository, tmp_path, monkeypatch):
 
     assert [rules("sample-session", resumed), rules("cleared-sample-session", process)] == [True, True]
     assert rules("new-sample-session", resumed) is False
+    # A resume, then `/clear` in the process that resumed it.
+    assert rules("cleared-sample-session", resumed) is False
 
 
 # ---------------------------------------------------------------------------

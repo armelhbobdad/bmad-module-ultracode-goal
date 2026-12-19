@@ -1274,9 +1274,9 @@ def run_rules_apply(common_dir: str | os.PathLike, hook_input: dict, process: Pr
 
     They apply while a run the session belongs to has no Epic-close record of its Epic after its launch: the end of the
     run alone lifts nothing. They apply to every session while the run-history chain cannot be read, or holds a launch
-    with no run-end entry whose run record is lost, and while the run records cannot be listed. And where the session gives no session id or no process, so that it
-    may be the one a record names, they apply to it as to that one while the run has no run-end entry. Every other
-    session keeps the behaviour it has outside a run.
+    with no run-end entry whose run record is lost, and while the run records cannot be listed. And where the session
+    gives no session id or no process, so that it may be the one a record names, they apply to it as to that one while
+    the run has no run-end entry. Every other session keeps the behaviour it has outside a run.
     """
     chain = _run_log("run-history", common_dir)
     if chain is None:
