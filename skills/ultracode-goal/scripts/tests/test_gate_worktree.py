@@ -37,6 +37,9 @@ taken away.
 - `test_one_git_itself_left_locked`: one whose git was killed while it checked
   the files out is locked by git, and goes all the same, a story's first one and
   one after an earlier gate.
+- `test_two_adds_at_once`: a second add of the story waits until the first, whose
+  git still checks the files out, has recorded its gate start, and then takes
+  that worktree away and makes its own: both exit 0.
 - `test_one_whose_git_file_is_gone`: git takes none of it away, the refusal names
   the folder to delete by hand, and the same call goes through once it is gone.
 - `test_acts_on_the_repository_it_is_given`: started inside another repository,
@@ -63,6 +66,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -117,6 +121,11 @@ class _Gate:
         env = {**self.env, **changed}
         argv = [sys.executable, "-I", "-S", "-B", str(_SCRIPT), *words]
         return subprocess.run(argv, cwd=cwd or self.repo, env=env, capture_output=True, text=True, timeout=120)
+
+    def start_add(self, commit: str) -> subprocess.Popen:
+        """An add of the story's worktree, started and not waited for."""
+        argv = [sys.executable, "-I", "-S", "-B", str(_SCRIPT), "add", *self._where(_STORY), "--commit", commit]
+        return subprocess.Popen(argv, cwd=self.repo, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     def _where(self, story: str) -> list[str]:
         return ["--project-root", str(self.repo), "--story", story, "--impl-artifacts", str(self.impl)]
@@ -448,6 +457,37 @@ def test_one_git_itself_left_locked(gated, call, tmp_path):
     after = ["gate-worktree-removed", *(["gate-start"] if call == "add" else [])]
     assert [entry["entry"] for entry in gate.entries()] == before + after
     assert not gate.locked() and (str(gate.path) in gate.listed()) is (call == "add")
+    assert gate.other_stands()
+
+
+def test_two_adds_at_once(tmp_path):
+    gate = _Gate(tmp_path)
+    checks_out, go = tmp_path / "checks-out", tmp_path / "go"
+    gate.filter(f"echo started >> '{checks_out}'; while [ ! -e '{go}' ]; do sleep 0.05; done; cat")
+    calls = [gate.start_add(gate.first)]
+    try:
+        until = time.monotonic() + 60
+        while not checks_out.exists():
+            assert calls[0].poll() is None and time.monotonic() < until, "the first add never came to its checkout"
+            time.sleep(0.02)
+        # The first add's git is at work, and stays so until `go` is there. The second one gets the time to reach the
+        # worktree; where nothing holds it back, it takes the first one's away, which the wait then ends on.
+        calls.append(gate.start_add(gate.second))
+        until = time.monotonic() + 3
+        while calls[1].poll() is None and not gate.entries() and time.monotonic() < until:
+            time.sleep(0.02)
+        assert calls[1].poll() is None and gate.entries() == []
+    finally:
+        go.touch()
+        said = [call.communicate(timeout=120) for call in calls]
+    assert [call.returncode for call in calls] == [0, 0], said
+    assert [json.loads(out)["removed"] for out, _ in said] == [False, True]
+    assert [(entry["entry"], entry.get("commit")) for entry in gate.entries()] == [
+        ("gate-start", gate.first),
+        ("gate-worktree-removed", None),
+        ("gate-start", gate.second),
+    ]
+    assert gate.head(gate.path) == (gate.second, "HEAD") and not gate.locked()
     assert gate.other_stands()
 
 

@@ -24,8 +24,11 @@ it too, unless the lock is git's own: git holds one while it checks the files
 out, and an ``add`` killed then leaves it. Such a worktree has no ``gate-start``
 entry after its last removal, which an ``add`` that ended always leaves, and the
 record tells the two apart, since git words its lock's reason in the caller's
-language. Where the worktree's own ``.git`` file is gone, git removes nothing,
-and the refusal names the folder to delete by hand.
+language. An ``add`` still at work leaves the same state, so each call holds
+``tip/gate-worktrees.lock`` from the removal to its entry: a second call waits
+for the first, and the lock of a killed one is free. Where the worktree's own
+``.git`` file is gone, git removes nothing, and the refusal names the folder to
+delete by hand.
 
 Each worktree made and each one taken away leaves one entry in
 ``tip/gate-worktrees.jsonl`` under the state root (``lib/ucg_records.py``),
@@ -84,6 +87,8 @@ GATE_START_ENTRY = "gate-start"
 REMOVAL_ENTRY = "gate-worktree-removed"
 
 _SCHEMA = 1
+# Not the record's own lock, which each entry's append takes.
+_LOCK = "gate-worktrees.lock"
 
 
 class GateWorktreeRefused(Exception):
@@ -202,10 +207,11 @@ def _run(args: argparse.Namespace) -> dict:
     record = ucg_records.record_path("gate-worktrees", ucg_records.find_common_dir(args.project_root))
     commit = _commit(args.project_root, args.commit) if args.action == "add" else None
     record.parent.mkdir(parents=True, exist_ok=True)
-    removed = remove_worktree(args.project_root, record, args.story, worktree)
-    if commit is None:
-        return {"worktree": worktree, "removed": removed}
-    hook_said = add_worktree(args.project_root, record, args.story, worktree, commit)
+    with record_io.held_lock(record.parent / _LOCK):
+        removed = remove_worktree(args.project_root, record, args.story, worktree)
+        if commit is None:
+            return {"worktree": worktree, "removed": removed}
+        hook_said = add_worktree(args.project_root, record, args.story, worktree, commit)
     return {"worktree": worktree, "commit": commit, "removed": removed, **({"hook_failed": hook_said} if hook_said else {})}
 
 
