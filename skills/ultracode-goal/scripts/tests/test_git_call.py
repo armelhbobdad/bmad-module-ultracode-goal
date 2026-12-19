@@ -86,6 +86,7 @@ _WRITE_SITES: frozenset[tuple[str, str]] = frozenset(
         ("remediation_commit.py", "_commit"),
         ("run_launch.py", "_create"),
         ("run_launch.py", "_switch"),
+        ("run_launch.py", "_move_submodules"),
     }
 )
 

@@ -19,6 +19,9 @@ absent, with a creation entry in the tip record, and switches to it.
 - `test_epic_branch_that_exists_is_only_switched_to`: one that exists keeps its
   tip and gets no creation entry, whatever `--base` names; nor does one at the
   very commit the checkout is on, which the launch switches to all the same.
+- `test_commits_only_a_detached_head_holds_are_named`: where HEAD was on no
+  branch, the launch prints what git says of the commits the switch left, with
+  the command that keeps them; where it was on one, nothing.
 - `test_refused_where_the_base_is_not_known`: with HEAD on another branch and
   two protected branches, or none, or with a `--base` that names no commit, the
   launch exits 1, names `--base` and writes nothing.
@@ -99,6 +102,26 @@ def test_creates_epic_branch_with_entry(case, launch_repository, tmp_path):
     assert len(pinned.records()) == 1 and len(pinned.chain()) == 1
     assert (pinned.repo / "pytest.ini").read_text(encoding="utf-8").endswith("# a sample change\n")
     assert (pinned.repo / "sample-new.txt").is_file()
+
+
+@pytest.mark.parametrize("at", ["on-no-branch", "on-a-branch"])
+def test_commits_only_a_detached_head_holds_are_named(at, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    git = _git_helper().git
+    if at == "on-no-branch":
+        git(pinned.repo, "switch", "-q", "--detach", "main")
+        (pinned.repo / "sample.txt").write_text("on no branch\n", encoding="utf-8")
+        git(pinned.repo, "add", "sample.txt")
+        git(pinned.repo, "commit", "-q", "-m", "Sample work on no branch")
+    else:
+        git(pinned.repo, "switch", "-q", "main")
+    left = git(pinned.repo, "rev-parse", "--short", "HEAD").strip()
+    seen = pinned.launched(pinned.call())
+    assert pinned.on()[0] == f"ultracode/epic-{_EPIC}"
+    if at == "on-a-branch":
+        assert seen.done.stderr == ""
+        return
+    assert f"{left} Sample work on no branch" in seen.done.stderr and f"git branch <new-branch-name> {left}" in seen.done.stderr
 
 
 def test_epic_branch_takes_the_default_name(launch_repository, tmp_path):

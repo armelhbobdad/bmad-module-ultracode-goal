@@ -36,7 +36,15 @@ repository run one after the other, it writes, in this order:
    commit ``--base`` names; with none, the tip of the protected branch HEAD is
    on, else of the one protected branch the repository has. It is never the
    place HEAD sits on any other branch: where no base is known, the launch
-   refuses and names ``--base``. git runs with the repository's own hooks. Where
+   refuses and names ``--base``. Where HEAD was on no branch, the launch prints
+   git's own words on stderr, which name the commits no branch holds and the
+   command that keeps them. A submodule checked out at the pointer of the commit
+   left moves to the one the branch records (``git submodule update --checkout
+   --no-fetch``), since the next commit on the branch would record the old one;
+   where it does not hold that commit, or holds changes to tracked files, the
+   launch refuses before the switch, with the way out. One the operator moved
+   stays, and so does one that is not checked out or that the branch does not
+   have. git runs with the repository's own hooks. Where
    one fails after git made the branch, the branch keeps its entry, and the
    launch refuses with what the hook said: made again, it finds the branch.
    Where the tip record is gone or closed to writes, the launch refuses before
@@ -305,6 +313,69 @@ def _switch(branch: str) -> subprocess.CompletedProcess:
     return git_call(["git", "switch", branch], cwd=None, write=True, encoding="utf-8", errors="replace")
 
 
+class _Submodule(NamedTuple):
+    """A submodule the switch to the Epic branch leaves behind: its path below the top of the checkout, the folder it is
+    checked out in, and the commit the branch records for it."""
+
+    path: str
+    folder: str
+    target: str
+
+
+def _pointers(commit: str) -> dict[str, str]:
+    """The commit `commit` records for each submodule, by the submodule's path from the top; none where it is empty."""
+    listed = _read_git("ls-tree", "-r", "-z", "--full-tree", commit) if commit else ""
+    entries = [entry.split("\t", 1) for entry in listed.split("\0") if entry.startswith("160000 ")]
+    return {path: held.split()[2] for held, path in entries}
+
+
+def _left_behind(top: str, left: str, target: str) -> list[_Submodule]:
+    """Each submodule whose pointer differs between the commits `left` and `target` and whose checkout below `top` stands
+    at the one of `left`, where nobody moved it. One that is not checked out here, or that `target` does not have, is
+    none of them."""
+    found, pointers = [], _pointers(target)
+    for path, held in _pointers(left).items():
+        folder = os.path.join(top, path)
+        if pointers.get(path, held) != held and os.path.lexists(os.path.join(folder, ".git")):
+            if _read_git("-C", folder, "rev-parse", "--verify", "--quiet", "HEAD") == held:
+                found.append(_Submodule(path, folder, pointers[path]))
+    return found
+
+
+def _submodules_to_move(top: str, branch: str, left: str, target: str) -> list[_Submodule]:
+    """The submodules _left_behind names, each of which can follow the checkout to `branch`, at the commit `target`. Refuses
+    the launch where one does not hold the commit it would move to, or holds changes to tracked files."""
+    moving = _left_behind(top, left, target)
+    for module in moving:
+        kept = f"git was not asked to put this checkout on the Epic branch {branch}, which records"
+        if not _read_git("-C", module.folder, "rev-parse", "--verify", "--quiet", f"{module.target}^{{commit}}"):
+            raise LaunchRefused(
+                f"{kept} the commit {module.target} for the submodule {module.path}, and the submodule does not hold it. Fetch "
+                f"it there, in a terminal outside the session: `git -C {start_check.quoted(module.folder)} fetch`"
+            )
+        if _read_git("-C", module.folder, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty"):
+            raise LaunchRefused(
+                f"{kept} another commit for the submodule {module.path} than the one it stands at, and {module.folder} holds "
+                "changes to tracked files, which would be in the way: commit or stash them there"
+            )
+    return moving
+
+
+def _move_submodules(top: str, branch: str, moving: list[_Submodule]) -> None:
+    """Move the checkout of each submodule of `moving` to the commit `branch` records: git's switch leaves it where it
+    stood, and the next commit on the branch would record that."""
+    for module in moving:
+        words = ["git", "-C", top, "submodule", "update", "--checkout", "--no-fetch", "--", module.path]
+        done = git_call(words, cwd=None, write=True, encoding="utf-8", errors="replace")
+        if done.returncode != 0:
+            said = " ".join(done.stderr.split()) or f"it exited {done.returncode} and said nothing"
+            raise LaunchRefused(
+                f"the checkout is on the Epic branch {branch}, and git could not move its submodule {module.path} to the commit the "
+                f"branch records ({said}). Settle that, and run by hand, in a terminal outside the session, "
+                f"`{' '.join(map(start_check.quoted, words))}`"
+            )
+
+
 def _epic_branch(values: dict, epic: str) -> str:
     """The name of the branch of the Epic `epic`, under the prefix the run values `values` hold, else the default one."""
     prefix = values.get("epic_branch_prefix")
@@ -320,13 +391,16 @@ def _on_epic_branch(common_dir: Path, segment: str, epic: str, named_base: str |
     tip = _commit(f"refs/heads/{branch}")
     if tip and current == branch:
         return {"name": branch, "tip": tip, "created": False}
+    top, left = launch_steps.top_level(os.getcwd()), _commit("HEAD")
     if tip:
+        moving = _submodules_to_move(top, branch, left, tip)
         created, done = False, _switch(branch)
     else:
         base = _base(branch, current, pin_common.recorded_protected_branches(values), named_base)
         record = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
         if closed := launch_steps.unwritable_tip_record(record, "the Epic branch's"):
             raise LaunchRefused(f"git was not asked to make the Epic branch {branch}: {closed}. Make it one this account can write")
+        moving = _submodules_to_move(top, branch, left, base)
         created, done = True, _create(branch, base)
         # A hook that fails after git made the branch leaves the branch there.
         if tip := _commit(f"refs/heads/{branch}"):
@@ -338,9 +412,15 @@ def _on_epic_branch(common_dir: Path, segment: str, epic: str, named_base: str |
                     f"git made the Epic branch {branch} at {tip}, and the entry that says so could not be written to "
                     f"{record}: {error}. The branch stands. Log its name and that commit, since no record of UCG's names them"
                 ) from None
+    # A hook that fails after git moved the checkout leaves it on the branch, so its submodules follow all the same.
+    if _read_git("symbolic-ref", "--quiet", "HEAD") == f"refs/heads/{branch}":
+        _move_submodules(top, branch, moving)
     if done.returncode != 0:
         said = " ".join(done.stderr.split()) or f"it exited {done.returncode} and said nothing"
         raise LaunchRefused(f"git could not put this checkout on the Epic branch {branch}: {said}")
+    if not current and done.stderr.strip():
+        # HEAD was on no branch: git names the commits no branch holds, with the command that keeps them.
+        print(f"UltraCode-Goal: HEAD was on no branch, and git said when it left it:\n{done.stderr.strip()}", file=sys.stderr)
     return {"name": branch, "tip": tip, "created": created}
 
 
