@@ -13,6 +13,11 @@ fail the test when the two answer otherwise, so every case of every test holds
 for both. `Process` there is a pid and a start time; None stands for a process
 that cannot be told.
 
+`after_the_close` waits until a launch made now comes after the latest
+Epic-close record. That record is stamped at least one second after its run's
+launch, so a launch made in the same second as the first would read as one the
+close ended. No real run is that short.
+
 Loaded inside a test's body. Every value is invented.
 
 Stdlib only.
@@ -24,6 +29,8 @@ import functools
 import importlib.util
 import json
 import sys
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 
 _SCRIPTS = Path(__file__).resolve().parents[1]
@@ -142,6 +149,14 @@ class Runs:
         answer = ask("run_rules_apply", self.common_dir, hook_input(session), process)
         assert answer in (True, False)
         return answer
+
+
+def after_the_close(common_dir: Path) -> None:
+    """Wait, by the clock, until the current second is the one of the latest Epic-close record, or a later one."""
+    lines = library().record_path("epic-close", common_dir).read_text(encoding="utf-8").splitlines()
+    closed = datetime.fromisoformat(json.loads(lines[-1])["written_at"])
+    while datetime.now(timezone.utc) < closed:
+        time.sleep(0.01)
 
 
 def hook_input(session: object) -> dict:

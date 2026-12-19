@@ -552,5 +552,7 @@ def test_epic_close_lifts(case, launch_repository, tmp_path):
     # What the call says of the rules is so.
     assert ("no longer apply" in told["way_out"]) is not apply
     # A later run of the same session opens the window again, until its own Epic is closed.
+    if not apply:
+        helper.after_the_close(common_dir)
     pinned.made(pinned.call())
     assert rules()[0] is True
