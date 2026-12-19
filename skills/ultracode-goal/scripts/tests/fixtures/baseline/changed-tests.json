@@ -1438,6 +1438,16 @@
       ],
       "outside": "3bd4a4f773cadcc62fffccb98bbe07b150031cba17cc86c3da73ea5c796f5166",
       "words": "the reviewed list of sentences on the turn count follows the two that now name the segment record as the source of the Stop hook's ceiling: the heartbeat's and the hook environment's"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_operator_comms_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_pre_edit_gate_fixture_differs_only_by_print": "24d748eb577c12edc6b037d05d2f90bf5cf6f5fa2c3eb76dfc17eba3d665d495"
+      },
+      "words": "the paragraph that resolves the production call's two assessment paths names the files kept for the story, so it counts among the paragraphs replaced since the fixture"
     }
   ]
 }

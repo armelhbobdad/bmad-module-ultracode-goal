@@ -17,6 +17,8 @@
     { "phase": "builder", "bytes": 269, "fragment": "gate-prescribed-finding-on-fail.yaml" },
     { "phase": "gate", "bytes": 1303, "fragment": "gate-prescribed-finding-on-fail.yaml" },
     { "phase": "gate", "bytes": 165, "fragment": "ledger-source-dev.yaml" },
-    { "phase": "builder", "bytes": 445, "fragment": "assert-armed-every-story-start.yaml" }
+    { "phase": "builder", "bytes": 445, "fragment": "assert-armed-every-story-start.yaml" },
+    { "phase": "gate", "bytes": 143, "fragment": "assert-armed-every-story-start.yaml" },
+    { "phase": "gate", "bytes": 117, "fragment": "flat-gate-decision-of-another-story.yaml" }
   ]
 }

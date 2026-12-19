@@ -784,6 +784,8 @@ def gate_status_for(trace_output: Path | None, story: str) -> tuple[str | None, 
         gate_file = gate_eval._resolve_gate_file(trace_output, scope)
         if gate_file is not None and belongs(gate_file, scope):
             slim = read_json(gate_file)
+            if slim is not None and gate_eval.names_another_story(slim, gate_file, scope):
+                return None, None  # the gate reads no decision of this story there, and no summary in its place
             if slim is not None and slim.get("gate_status"):
                 return str(slim["gate_status"]).strip(), gate_file.name
 

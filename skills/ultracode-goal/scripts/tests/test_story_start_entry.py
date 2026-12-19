@@ -53,8 +53,8 @@ on, the stories a segment gated, and the entry of each start of a run.
 - `test_a_damaged_record_the_run_has_no_part_in`: an older segment's record,
   and a file that is no segment's, stop no start.
 - `test_a_start_beside_a_lost_tip_record`: a start makes the record again.
-- `test_gate_prose_names_assessment_paths`: `gate.md` says beside its
-  evaluator call where each story's two assessments are kept.
+- `test_gate_prose_names_assessment_paths`: `gate.md` says beside each of its
+  production calls of the evaluator where the story's two assessments are kept.
 
 A process named `claude` that the test starts stands in for Claude Code
 (`stand_in_claude.py`), and each call goes through the guard the segment launch
@@ -1095,8 +1095,18 @@ _EVALUATOR_CALL = (
 )
 
 
+_RESOLVED = (
+    "Resolve `{nfr-assessment.md}` and `{test-review.md}` to this story's `nfr-assessment-<story_id>.md` and "
+    "`test-review-<story_id>.md` in TEA's test-artifacts folder, where the next story start reads them, and move there "
+    "what TEA wrote under another name or in `{workflow.trace_output_dir}`;"
+)
+
+
 def test_gate_prose_names_assessment_paths():
     text = _GATE.read_text(encoding="utf-8")
     assert text.count(_EVALUATOR_CALL) == 1
     # Once, in the paragraph of the production call, right after it.
     assert text.count(_KEPT) == 1 and f"{_EVALUATOR_CALL} {_KEPT} " in text
+    # And in the sentence that resolves the two paths of the call the section spells out.
+    call = text.index("--profile production --nfr {nfr-assessment.md} --test-review {test-review.md}")
+    assert text.count(_RESOLVED) == 1 and call < text.index(_RESOLVED) < text.index("**`--story` in a shared multi-story trace dir.**")
