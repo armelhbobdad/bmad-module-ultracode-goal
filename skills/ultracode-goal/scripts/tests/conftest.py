@@ -489,7 +489,7 @@ def _launch_repository(base: Path):
 
     def open_run(session: str) -> None:
         pin = json.loads((repo / ".git" / "ucg" / "pin.json").read_text(encoding="utf-8"))
-        named = {"run_id": f"epic-{_EPIC}-20260101T000000Z", "epic": _EPIC, "session_id": session}
+        named = {"run_id": f"epic-{_EPIC}-20260101T000000Z", "epic": _EPIC, "session_id": session, "checkout": os.path.realpath(repo)}
         # No live process has this pid: the session is told by its id.
         record = {"schema": 1, **named, "pid": 2**31 - 1, "start_time": 1, "written_at": "2026-01-01T00:00:00Z"}
         runs = Path(pin["state_root"]) / "runs"

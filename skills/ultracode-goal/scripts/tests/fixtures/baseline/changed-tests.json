@@ -1448,6 +1448,14 @@
         "test_pre_edit_gate_fixture_differs_only_by_print": "24d748eb577c12edc6b037d05d2f90bf5cf6f5fa2c3eb76dfc17eba3d665d495"
       },
       "words": "the paragraph that resolves the production call's two assessment paths names the files kept for the story, so it counts among the paragraphs replaced since the fixture"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_budget_stop.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "0d9f1c6a45ca5b64b84e2f55c4d286ded301fd64047d7821f6d88d799e2a642a",
+      "words": "started in the kernel start form, the Stop hook books nothing where no segment record reads or the state root cannot be placed, so the cases that pinned 8.0.0's values there moved to the runs' file as refusals; a recorded folder that holds a NUL is refused, the seeded hook that books every Stop gives a run record, and a ceiling in the environment stays out of a record that holds none"
     }
   ]
 }
