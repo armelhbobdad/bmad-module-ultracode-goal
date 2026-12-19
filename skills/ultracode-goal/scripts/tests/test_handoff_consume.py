@@ -29,7 +29,10 @@ story start, is the script that takes one here.
 - `test_no_slot_message`: the refusal names the key it looked for, and gives
   both ways out, run the command again, then a new Claude Code session at the
   root of a checkout UCG armed, and the cause of a call sent through the
-  `PowerShell` tool, with its way out, the `Bash` tool.
+  `PowerShell` tool, which UCG's guard does not read outside a run, with its way
+  out, the `Bash` tool.
+- `test_slot_near_the_end_of_its_time`: a script takes a slot written 90 seconds
+  before it looks.
 - `test_another_calls_slot_is_left`: the slot of another command, of another
   `claude` process and one that holds no session id are not taken.
 - `test_one_slot_is_taken_once`: a script that read a fresh slot another one
@@ -58,6 +61,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -256,6 +260,31 @@ def test_no_slot_message(says, launch_repository, tmp_path):
         assert _RUN_AGAIN in message
     else:
         assert "`PowerShell` tool" in message and "send it through the `Bash` tool" in message
+        assert "has no slot outside a run, since the guard does not read that tool there" in message
+
+
+# Puts the time of every slot in the folder back by 90 seconds.
+_AGED = """\
+import json
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+for path in Path(sys.argv[1]).iterdir():
+    slot = json.loads(path.read_text())
+    written = datetime.fromisoformat(slot["written_at"]) - timedelta(seconds=90)
+    path.write_text(json.dumps(dict(slot, written_at=written.strftime("%Y-%m-%dT%H:%M:%SZ"))))
+"""
+
+
+def test_slot_near_the_end_of_its_time(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository)
+    seen = _stand_in().session(tmp_path, pinned.repo, pinned.env, pinned.command(pinned.words()), guard=pinned.hook, edit=_AGED)
+    [slot] = seen.slots.values()
+    assert datetime.now(timezone.utc) - datetime.fromisoformat(slot["written_at"]) >= timedelta(seconds=90)
+    assert seen.done.returncode == 0, seen.done.stderr
+    assert json.loads(seen.done.stdout)["handoff"]["session_id"] == _stand_in().SESSION_ID
+    assert _stand_in().slots(pinned.folder) == {}
 
 
 # Gives every slot in the folder another name or another content: `name` picks which.
