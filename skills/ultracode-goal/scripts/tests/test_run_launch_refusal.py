@@ -18,6 +18,14 @@
   pid and the name of each process walked, the keys of the fresh slots and of
   no stale one, where to report it and the way back; and, in the line it asks
   to report, no path and no word of a command line.
+- `test_refusal_with_no_claude_process_above`: a launch below no `claude` process
+  exits 1 with nothing written, and names the processes it walked once, in the
+  line it asks to report: of each name the letters, digits and few other
+  characters a program's name has, cut short.
+- `test_refusal_names_hooks_that_are_not_armed_here`: where this checkout's hook
+  entries are not in the kernel start form, the refusal says so first, with the
+  command that arms them again, or with the checkout a launch armed where none
+  armed this one.
 
 Each call is made as `launched_run.py` says. Every name, key and value is
 invented.
@@ -27,6 +35,8 @@ Stdlib + pytest only.
 
 from __future__ import annotations
 
+import json
+import os
 import re
 import shlex
 import subprocess
@@ -41,6 +51,8 @@ from launched_run import (
     _SCRIPTS,
     _UTC,
     _copy_of_scripts,
+    _git_helper,
+    _records,
     _stand_in,
 )
 
@@ -167,6 +179,78 @@ def test_refusal_gives_both_ways_out(launch_repository, tmp_path):
     }
     assert [name for name, words in clauses.items() if words not in message] == []
     assert _saw_problems(message, pid, shell, _CLAUDE_CODE, []) == []
+
+
+# The name of a process above the launch, and what the refusal prints of it.
+_NAMES = {
+    "a-plain-name": ("sample-shell", "sample-shell"),
+    "a-name-with-other-characters": ("tmux: [x](http://a)\n@b \u00e9+1_.-", "tmux???x??http???a???b??+1_.-"),
+    "a-long-name": ("s" * 40, "s" * 32),
+}
+
+
+@pytest.mark.parametrize("case", list(_NAMES))
+def test_refusal_with_no_claude_process_above(case, launch_repository, tmp_path, monkeypatch, capsys):
+    pinned = _Pinned(launch_repository, tmp_path)
+    library = _records()
+    import preflight_check  # noqa: F401  (loaded here: started this way on a pinned repository, it refuses)
+    import run_launch
+
+    name, shown = _NAMES[case]
+    chain = (library.Process(4242, 4241, "python3.11", 7), library.Process(4241, 4240, name, 5))
+    monkeypatch.setattr(os, "environ", pinned.env)
+    monkeypatch.chdir(pinned.repo)
+    monkeypatch.setattr(library, "walk_to_claude", lambda: library.ProcessWalk(chain, None))
+    before = pinned.files()
+    assert run_launch.main(pinned.words()[1:]) == 1
+    assert pinned.files() == before
+    printed = capsys.readouterr()
+    assert printed.out == ""
+    message = " ".join(printed.err.split())
+    assert "no `claude` process runs above this one" in message
+    line = printed.err.splitlines()[-1]
+    walked = f"4242 python3.11, 4241 {shown}"
+    assert line == (
+        f"What the launch saw: platform {sys.platform}, Claude Code {_CLAUDE_CODE}, processes walked {walked}; "
+        "keys of the fresh slots none."
+    )
+    assert message.count("4242 ") == 1
+    # The person who posts the line is told to read it first.
+    assert f"report it at {_TRACKER} with the line below, once you have read it" in message
+
+
+# How the hooks of the checkout the launch runs in stand, and what the refusal's first line names.
+_UNARMED = ("the-form-of-the-8.x-releases", "no-settings-file", "a-linked-worktree")
+
+
+@pytest.mark.parametrize("case", [*_UNARMED, "armed"])
+def test_refusal_names_hooks_that_are_not_armed_here(case, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    settings, here = pinned.repo / ".claude" / "settings.local.json", pinned.repo
+    if case == "the-form-of-the-8.x-releases":
+        held = json.loads(settings.read_text(encoding="utf-8"))
+        for event, hook in (("PreToolUse", "guard_pretooluse.py"), ("Stop", "budget_stop.py")):
+            held["hooks"][event][0]["hooks"][0]["command"] = f"ULTRACODE_MAX_TURNS='25' uv run '{_SCRIPTS}/hooks/{hook}'"
+        settings.write_text(json.dumps(held), encoding="utf-8")
+    elif case == "no-settings-file":
+        settings.unlink()
+    elif case == "a-linked-worktree":
+        here = tmp_path / "sample-worktree"
+        _git_helper().git(pinned.repo, "worktree", "add", "-q", "--detach", str(here))
+    done = pinned.session(f"cd {shlex.quote(str(here))} && {pinned.command(pinned.words())}").done
+    assert (done.returncode, done.stdout) == (1, ""), done.stderr
+    first, *rest = done.stderr.splitlines()
+    # The shared message and the line to report stand below it, as they are.
+    assert "found no fresh handoff slot" in (first if case == "armed" else rest[0]) and "What the launch saw: " in rest[-1]
+    if case == "armed":
+        assert "rearm.py" not in done.stderr
+        return
+    assert os.path.realpath(here / ".claude" / "settings.local.json") in first and "not armed" in first
+    command = f"uv run --no-config {_SCRIPTS.parent}/scripts/rearm.py"
+    if case == "a-linked-worktree":
+        assert command not in done.stderr and first.endswith(f"in {os.path.realpath(pinned.repo)}, the checkout a segment launch armed.")
+    else:
+        assert f"`{command}`" in first
 
 
 @pytest.mark.parametrize("case", ["a-version-and-fresh-slots", "a-version-command-that-fails", "a-version-command-that-hangs", "no-version-command"])

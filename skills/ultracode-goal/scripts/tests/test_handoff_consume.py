@@ -29,7 +29,9 @@ story start, is the script that takes one here.
 - `test_no_slot_message`: the refusal names the key it looked for, and gives
   both ways out, run the command again, then a new Claude Code session at the
   root of a checkout UCG armed, and the cause of a call sent through the
-  `PowerShell` tool, with its way out, the `Bash` tool.
+  `PowerShell` tool, with its way out, the `Bash` tool. It also names three
+  causes it can tell: a call inside a sandbox, whose walk ends at process 1, a
+  slots folder the guard cannot write, and a repository no launch pinned.
 - `test_another_calls_slot_is_left`: the slot of another command, of another
   `claude` process and one that holds no session id are not taken.
 - `test_one_slot_is_taken_once`: a script that read a fresh slot another one
@@ -241,14 +243,58 @@ def test_no_slot_twin(kernel, launch_repository, tmp_path):
     assert json.loads(done.stdout)["handoff"]["session_id"] == ""
 
 
-@pytest.mark.parametrize("says", ["the-key-it-looked-for", "both-ways-out", "a-call-sent-through-powershell"])
+# Runs a command in a process table of its own, whose first process it is, as Claude Code's sandbox does on Linux.
+_SANDBOX = ("--user", "--map-current-user", "--pid", "--fork", "--mount-proc")
+# What the refusal says of each cause it can tell, and of no other.
+_CAUSES = {
+    "a-call-in-a-sandbox": "The walk ended at process 1, so the call probably ran in Claude Code's sandbox or another container, "
+    "and UCG's kernel calls must run outside it.",
+    "a-slots-folder-the-guard-cannot-write": "cannot be written by this account, so UCG's guard could not write the slot there",
+    "a-repository-no-launch-pinned": "No segment launch has pinned this repository, and UCG's guard writes no slot before one has: "
+    "run preflight_check.py first",
+}
+
+
+def _sandboxed(command: str) -> str:
+    """`command` started as the first process of a table of its own; the test is skipped where that is not allowed."""
+    unshare = shutil.which("unshare")
+    if unshare is None or subprocess.run([unshare, *_SANDBOX, "true"], capture_output=True, timeout=_TIMEOUT).returncode != 0:
+        pytest.skip("this system lets no account start a process table of its own")
+    return f"{shlex.join([unshare, *_SANDBOX])} {command}"
+
+
+@pytest.mark.parametrize("says", ["the-key-it-looked-for", "both-ways-out", "a-call-sent-through-powershell", *_CAUSES])
 def test_no_slot_message(says, launch_repository, tmp_path):
-    pinned = _Pinned(launch_repository)
-    words = pinned.words()
-    seen = _stand_in().session(tmp_path, pinned.repo, pinned.env, pinned.command(words))
-    assert seen.done.returncode == 1
-    message = " ".join(seen.done.stderr.split())
-    if says == "the-key-it-looked-for":
+    if says == "a-repository-no-launch-pinned":
+        given = [sys.executable, *_KERNEL_FLAGS, str(_SCRIPTS / "remediation_commit.py")]
+        done = subprocess.run(
+            given, cwd=launch_repository.repo, env=launch_repository.env, capture_output=True, text=True, timeout=_TIMEOUT
+        )
+    else:
+        pinned = _Pinned(launch_repository)
+        words = pinned.words()
+        command, guard = pinned.command(words), ""
+        if says == "a-call-in-a-sandbox":
+            command = _sandboxed(command)
+        elif says == "a-slots-folder-the-guard-cannot-write":
+            if os.geteuid() == 0:
+                pytest.skip("root writes in a folder that refuses writes")
+            guard = pinned.hook
+            pinned.folder.parent.mkdir()
+            pinned.folder.parent.chmod(0o500)
+        seen = _stand_in().session(tmp_path, pinned.repo, pinned.env, command, guard=guard)
+        assert seen.slots == {}
+        done = seen.done
+    assert done.returncode == 1
+    message = " ".join(done.stderr.split())
+    assert [cause for cause, words_of_it in _CAUSES.items() if words_of_it in message] == [says] * (says in _CAUSES)
+    if says in _CAUSES:
+        # The ways out every such refusal gives stay beside it.
+        assert _RUN_AGAIN in message
+        if says == "a-slots-folder-the-guard-cannot-write":
+            pinned.folder.parent.chmod(0o700)
+            assert f"{pinned.folder.parent} cannot be written" in message
+    elif says == "the-key-it-looked-for":
         assert _stand_in().slot_name(seen.pid, seen.start_time, words).removesuffix(".json") in message
         assert str(pinned.folder) in message
         assert f"{_stand_in().FRESH_SECONDS} seconds" in message

@@ -251,11 +251,8 @@ def _commit(message: str) -> subprocess.CompletedProcess:
 def _writable(record: Path) -> None:
     """Refuse, before git makes the commit, where the tip record `record`, which the segment's launch made, is gone or
     closed to writes."""
-    if not os.access(record, os.W_OK):
-        raise RemediationRefused(
-            f"{_NOTHING}: the record the commit's entry goes into is gone or cannot be written: {record}. Once it can, make "
-            "the same call again."
-        )
+    if closed := launch_steps.unwritable_tip_record(record, "the commit's"):
+        raise RemediationRefused(f"{_NOTHING}: {closed}. Once it can, make the same call again.")
 
 
 def _record(record: Path, branch: str, old: str, new: str) -> list[str]:

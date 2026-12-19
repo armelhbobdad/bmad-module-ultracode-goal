@@ -15,10 +15,14 @@ repository a segment launch pinned (``preflight_check.py``):
 The session id comes from the handoff slot UCG's guard wrote for this very call
 (``take_handoff`` in ``lib/ucg_records.py``), never from an argument or an
 environment variable. With no slot the launch exits 1 with nothing on stdout
-and nothing written. The refusal gives the ways out, then, in a line made to be
-reported in public, what the launch saw: the platform, the Claude Code version,
-the pid and the name of each process it walked, and the keys of the fresh
-slots. It prints no command line.
+and nothing written. Where UCG's hooks are not armed in this checkout in the
+kernel start form, as ``--assert-armed`` of ``preflight_check.py`` reads them, the
+refusal says so first, with the command that arms them again, or with the
+checkout a launch armed where none armed this one. Then it gives the ways out,
+and, in a line made to be reported in public, what the launch saw: the platform,
+the Claude Code version, the pid and the name of each process it walked (what
+``shown_processes`` in ``lib/ucg_records.py`` shows of a name a process gave
+itself), and the keys of the fresh slots. It prints no command line.
 
 With its slot, and holding the launch lock, so that two launches on one
 repository run one after the other, it writes, in this order:
@@ -35,6 +39,9 @@ repository run one after the other, it writes, in this order:
    refuses and names ``--base``. git runs with the repository's own hooks. Where
    one fails after git made the branch, the branch keeps its entry, and the
    launch refuses with what the hook said: made again, it finds the branch.
+   Where the tip record is gone or closed to writes, the launch refuses before
+   git makes the branch; where the entry then cannot be written all the same,
+   the branch stands with none, and the refusal names the branch and its tip.
 2. The closing entry and the run-end entry of each open run whose process is
    gone. The run-end entry goes into the run-history chain, ``<git common
    dir>/ucg/run-history.jsonl``. A run is open while the chain holds its launch
@@ -42,7 +49,9 @@ repository run one after the other, it writes, in this order:
    pid and the start time its launch entry holds; a reading that decides
    nothing leaves the run open. The reason is ``session-gone``, or
    ``record-lost`` where the run's record is missing, cannot be read, is
-   malformed or differs from its launch entry. The closing entry is the one
+   malformed or differs from its launch entry. An open run whose record is lost
+   and whose process is the one that launches now is closed too: a launch cut
+   off before its record left it. The closing entry is the one
    ``--end`` writes (below), in the tip record of the segment the run's last
    story was started in, whose gated stories that story is one of, and read from
    that segment's folders. Its outcome is read before step 1, which can move
@@ -53,7 +62,10 @@ repository run one after the other, it writes, in this order:
    record that say whose run it is (LAUNCH_FIELDS in ``lib/ucg_records.py``)
    and holds the pin digest. It comes before the record, so a launch cut off
    between the two leaves a run whose record is lost, which a later launch
-   closes, and never a record the chain does not know.
+   closes, and never a record the chain does not know. Where the record cannot
+   be written, the launch appends the run-end entry of its own run, reason
+   ``record-lost``, before it refuses; where that cannot be written either, the
+   refusal names the launch entry left open.
 4. The run record, ``runs/<run id>.json`` under the state root: the run id this
    script mints, the segment, the Epic, the session id, the process's pid and
    start time, the checkout it was launched in, the mode, the Claude Code
@@ -209,17 +221,42 @@ def _claude_code_version() -> str | None:
     return found.group() if found else None
 
 
+def _hooks_not_armed(common_dir: Path) -> str:
+    """The line the refusal of a launch with no slot starts with where UCG's hooks are not armed in this checkout as a
+    launch arms them, in the kernel start form, so that no guard wrote a slot: read as `--assert-armed` reads them, with
+    the way out; empty where they are, and on a repository no launch pinned."""
+    import preflight_check  # noqa: PLC0415  (sibling script, path set above)
+
+    if not pin_common.has_pin(common_dir):
+        return ""
+    checkout = launch_steps.top_level(os.getcwd())
+    root = _project_root(common_dir, str(pin_common.current_segment(common_dir)), checkout)
+    hooks = preflight_check._assert_hooks(root)
+    if hooks["kernel_form"] and hooks["commands_start_scripts"]:
+        return ""
+    named = {os.path.realpath(armed) for armed in launch_steps._recorded(common_dir, launch_steps.ARMED_CHECKOUT_KEY)}
+    armed = sorted(folder for folder in named if os.path.isdir(folder))
+    said = (
+        f"UltraCode-Goal: UCG's hooks are not armed in {os.path.realpath(root / pin_common.LOCAL_SETTINGS)} in the form a "
+        "segment launch arms them in, so no guard wrote a handoff slot for this launch. The way out: "
+    )
+    if armed and os.path.realpath(root) not in armed:
+        return f"{said}start Claude Code and the run in {', or in '.join(armed)}, the checkout a segment launch armed.\n"
+    rearm = f"uv run --no-config {start_check.quoted(launch_steps.SKILL_ROOT)}/scripts/rearm.py"
+    return f"{said}rearm.py, typed in that checkout in a terminal outside the session, `{rearm}`, which arms them again.\n"
+
+
 def _refusal(missing: ucg_records.HandoffMissing, common_dir: Path, walk: ucg_records.ProcessWalk) -> str:
-    """The refusal of a launch with no handoff slot: its ways out, then what it saw, in a line that holds ids and names
-    alone and can go into a public report."""
-    walked = ", ".join(f"{process.pid} {process.name}" for process in walk.chain) or "none"
+    """The refusal of a launch with no handoff slot: the hooks first where they are not armed here, its ways out, then
+    what it saw, in a line that holds ids and names alone and can go into a public report. That line alone names the
+    processes walked."""
     fresh = ", ".join(ucg_records.fresh_handoff_keys(common_dir)) or "none"
     return (
-        f"UltraCode-Goal: {missing}\n"
-        f"Where neither helps, report it at {native_windows.ISSUE_TRACKER} with the line below, and to go on meanwhile, "
-        f"{_WAY_BACK}.\n"
+        f"{_hooks_not_armed(common_dir)}UltraCode-Goal: {str(missing).replace(missing.walked, '')}\n"
+        f"Where neither helps, report it at {native_windows.ISSUE_TRACKER} with the line below, once you have read it, and "
+        f"to go on meanwhile, {_WAY_BACK}.\n"
         f"What the launch saw: platform {sys.platform}, Claude Code {_claude_code_version() or '(version unreadable)'}, "
-        f"processes walked {walked}; keys of the fresh slots {fresh}."
+        f"processes walked {ucg_records.shown_processes(walk.chain)}; keys of the fresh slots {fresh}."
     )
 
 
@@ -285,11 +322,19 @@ def _on_epic_branch(common_dir: Path, segment: str, epic: str, named_base: str |
     else:
         base = _base(branch, current, pin_common.recorded_protected_branches(values), named_base)
         record = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
+        if closed := launch_steps.unwritable_tip_record(record, "the Epic branch's"):
+            raise LaunchRefused(f"git was not asked to make the Epic branch {branch}: {closed}. Make it one this account can write")
         created, done = True, _create(branch, base)
         # A hook that fails after git made the branch leaves the branch there.
         if tip := _commit(f"refs/heads/{branch}"):
             entry = {"entry": ucg_records.BRANCH_CREATION_ENTRY, "epic_branch": {"name": branch, "tip": tip}}
-            record_io.append(record, {"schema": ucg_records.TIP_SCHEMA, **entry, "written_at": record_io.utc_time()})
+            try:
+                record_io.append(record, {"schema": ucg_records.TIP_SCHEMA, **entry, "written_at": record_io.utc_time()})
+            except (record_io.RecordError, OSError) as error:
+                raise LaunchRefused(
+                    f"git made the Epic branch {branch} at {tip}, and the entry that says so could not be written to "
+                    f"{record}: {error}. The branch stands. Log its name and that commit, since no record of UCG's names them"
+                ) from None
     if done.returncode != 0:
         said = " ".join(done.stderr.split()) or f"it exited {done.returncode} and said nothing"
         raise LaunchRefused(f"git could not put this checkout on the Epic branch {branch}: {said}")
@@ -354,14 +399,18 @@ def _write_end(common_dir: Path, chain_file: Path, end: dict, closing: _Closing 
     record_io.append(chain_file, {"schema": _CHAIN_SCHEMA, **written})
 
 
-def _gone_runs(common_dir: Path, chain: list[dict]) -> list[tuple[dict, _Closing | None, str | None]]:
-    """Each open run of `chain` whose process is gone: its id and the reason of its end, its closing, and why that
-    cannot be read, None where it can."""
+def _gone_runs(common_dir: Path, chain: list[dict], claude: ucg_records.Process) -> list[tuple[dict, _Closing | None, str | None]]:
+    """Each open run of `chain` whose process is gone, and each whose record is lost and whose process is `claude`, the
+    one that launches now: its id and the reason of its end, its closing, and why that cannot be read, None where it
+    can."""
     gone = []
     for launch in _open_runs(chain):
-        if ucg_records.process_is_live(launch.get("pid"), launch.get("start_time")):
+        own = (launch.get("pid"), launch.get("start_time")) == (claude.pid, claude.start_time)
+        if not own and ucg_records.process_is_live(launch.get("pid"), launch.get("start_time")):
             continue
         record = ucg_records.launched_record(common_dir, launch)
+        if own and record is not None:
+            continue
         closing, problem = None, None
         try:
             closing = _closing(common_dir, launch, record)
@@ -390,6 +439,23 @@ def new_run_id(epic: str, taken: set) -> str:
     return minted
 
 
+def _closed_unrecorded(common_dir: Path, chain_file: Path, run_id: str, error: Exception) -> str:
+    """End the run `run_id`, whose launch entry stands in the chain and whose record `error` kept from being written, as
+    one whose record is lost: left open, it would put every session of the repository under the run rules. The words of
+    the refusal, which name the entry left open where the end cannot be written either."""
+    record = ucg_records.record_path("run-record", common_dir, run_id=run_id)
+    said = f"the run record {record} could not be written ({error})"
+    try:
+        _write_end(common_dir, chain_file, {"run_id": run_id, "reason": RECORD_LOST}, None)
+    except (record_io.RecordError, OSError) as second:
+        return (
+            f"{said}, nor the end of its run in {chain_file} ({second}), so the launch entry of {run_id} stays open there, "
+            "and the run rules stay on every session of this repository until a launch from this session, or one after it "
+            "has ended, closes that run. Make both files ones this account can write"
+        )
+    return f"{said}, so the run {run_id} is ended again, as one whose record is lost. Make {record.parent} a folder this account can write"
+
+
 def _launch(args: argparse.Namespace, common_dir: Path, session_id: str, claude: ucg_records.Process) -> dict:
     """Put the checkout on the Epic branch, close the gone runs, whose last stories were read before the checkout moved,
     then write this run's launch entry and its record, under the launch lock; what the launch prints."""
@@ -403,7 +469,7 @@ def _launch(args: argparse.Namespace, common_dir: Path, session_id: str, claude:
                 "writes both"
             )
         chain = launch_steps.read_log(chain_file, _CHAIN_SCHEMA)
-        gone = _gone_runs(common_dir, chain)
+        gone = _gone_runs(common_dir, chain, claude)
         epic_branch = _on_epic_branch(common_dir, segment, args.epic, args.base)
         for end, closing, problem in gone:
             _write_end(common_dir, chain_file, end, closing)
@@ -432,7 +498,10 @@ def _launch(args: argparse.Namespace, common_dir: Path, session_id: str, claude:
         digest = {pin_common.PIN_DIGEST_KEY: pin[pin_common.PIN_DIGEST_KEY]}
         launch = {"entry": ucg_records.RUN_LAUNCH_ENTRY, **repeated, **digest}
         record_io.append(chain_file, {"schema": _CHAIN_SCHEMA, **launch})
-        ucg_records.write_run_record(common_dir, record)
+        try:
+            ucg_records.write_run_record(common_dir, record)
+        except (record_io.RecordError, OSError) as error:
+            raise LaunchRefused(_closed_unrecorded(common_dir, chain_file, record["run_id"], error)) from None
     return {"run": record, "closed": [end for end, *_ in gone], "epic_branch": epic_branch}
 
 
@@ -609,7 +678,13 @@ def _run_end(epic_close: bool) -> int:
     except ucg_records.HandoffMissing as missing:
         print(f"UltraCode-Goal: run_launch.py could not end the run: {missing}\n{left}", file=sys.stderr)
         return 1
-    except (ucg_records.GitLayoutError, ucg_records.StateRootError, record_io.RecordError, OSError) as error:
+    except (
+        ucg_records.GitLayoutError,
+        ucg_records.StateRootError,
+        launch_steps.StateRootUnmade,
+        record_io.RecordError,
+        OSError,
+    ) as error:
         said = str(error).rstrip(".")
         print(f"UltraCode-Goal: run_launch.py could not end the run: {said}. Then make the same call again. {left}", file=sys.stderr)
         return 1
@@ -677,6 +752,7 @@ def main(argv: list[str] | None = None) -> int:
         LaunchRefused,
         ucg_records.GitLayoutError,
         ucg_records.StateRootError,
+        launch_steps.StateRootUnmade,
         record_io.RecordError,
         OSError,
     ) as error:

@@ -115,7 +115,9 @@ agent id of the hook input, under a key both sides build on their own:
 ``take_handoff(common_dir)`` takes the fresh slot of the calling script and
 removes it, once for each slot, and raises ``HandoffMissing`` where there is
 none: its message names the key and, in the one wording every script prints, the
-ways out. It never reads CLAUDE_CODE_SESSION_ID, which can name another session
+ways out, after the cause where it can tell one: a repository no launch pinned,
+a walk that ended at process 1, as it does in a sandbox, or a folder of slots
+this account cannot write. It never reads CLAUDE_CODE_SESSION_ID, which can name another session
 than the one whose call the guard read. ``fresh_handoff`` reads a slot written
 within the bound ``lib/vocab.py`` holds, and one whose time cannot be read as
 none, and ``fresh_handoff_keys`` gives the key of each fresh slot there is, for
@@ -600,7 +602,51 @@ _NO_HANDOFF_WAYS_OUT = (
 
 class HandoffMissing(Exception):
     """No fresh handoff slot for the call that started this process: the message names the key looked for and the
-    ways out."""
+    ways out. `walked` is the clause of it that names the processes walked, empty where it names none, for a script
+    that prints them in a line of its own."""
+
+    def __init__(self, message: str, walked: str = ""):
+        super().__init__(message)
+        self.walked = walked
+
+
+# A process can give itself any name, so a message shows this much of one, and any character a program's name seldom
+# holds as a question mark.
+_NAME_SHOWN = 32
+_NAME_HIDDEN = re.compile(r"[^A-Za-z0-9._+-]")
+
+
+def shown_processes(chain: tuple[Process, ...]) -> str:
+    """The processes `chain`, as walk_to_claude walked them, for a message that may go into a public report: the pid and
+    the name of each, the name in letters, digits, `.`, `_`, `+` and `-`, cut at 32 characters; `none` where there is
+    none."""
+    return ", ".join(f"{entry.pid} {_NAME_HIDDEN.sub('?', entry.name)[:_NAME_SHOWN]}" for entry in chain) or "none"
+
+
+def _no_slot_cause(common_dir: str | os.PathLike, walk: ProcessWalk, slots: Path) -> str:
+    """Why the guard wrote no slot in the folder `slots`, or none the process that walked `walk` can find, with the way
+    out, where that can be told; empty where it cannot."""
+    from lib import pin_common  # noqa: PLC0415
+
+    if not pin_common.has_pin(common_dir):
+        return (
+            "No segment launch has pinned this repository, and UCG's guard writes no slot before one has: run "
+            "preflight_check.py first, whose segment launch pins it. "
+        )
+    if walk.ancestor is None:
+        if walk.chain and walk.chain[-1].pid == 1:
+            return (
+                "The walk ended at process 1, so the call probably ran in Claude Code's sandbox or another container, and "
+                "UCG's kernel calls must run outside it. "
+            )
+        return ""
+    folder = next(folder for folder in (slots, *slots.parents) if os.path.lexists(folder))
+    if os.access(folder, os.W_OK | os.X_OK):
+        return ""
+    return (
+        f"{folder} cannot be written by this account, so UCG's guard could not write the slot there: make it writable "
+        "for this account again. "
+    )
 
 
 class Handoff(NamedTuple):
@@ -634,12 +680,13 @@ def take_handoff(common_dir: str | os.PathLike, walk: ProcessWalk | None = None)
 
     words = sys.orig_argv[-len(sys.argv) :]
     hashed = command_hash(words)
-    chain, claude = walk or walk_to_claude()
+    walk = walk or walk_to_claude()
+    claude, walked = walk.ancestor, ""
     slot: dict = {}
+    # With no `claude` process the key is none a guard writes, and the path gives the folder alone.
+    identity = {"pid": 1, "start_time": 1} if claude is None else {"pid": claude.pid, "start_time": claude.start_time}
+    path = record_path("handoff-slot", common_dir, **identity, command_hash=hashed)
     if claude is not None:
-        path = record_path(
-            "handoff-slot", common_dir, pid=claude.pid, start_time=claude.start_time, command_hash=hashed
-        )
         sought = f"it looked for {path.stem} in {path.parent}"
         found = fresh_handoff(path, HANDOFF_FRESH_SECONDS)
         if found is not None:
@@ -648,17 +695,19 @@ def take_handoff(common_dir: str | os.PathLike, walk: ProcessWalk | None = None)
                 os.unlink(path)
                 slot = found
     else:
-        walked = ", ".join(f"{entry.pid} {entry.name}" for entry in chain) or "none"
+        walked = f" (the processes walked: {shown_processes(walk.chain)})"
         sought = (
             "a slot's key is the pid and the start time of the `claude` process above the script, then the command's "
-            f"hash, here {hashed}, and no `claude` process runs above this one (the processes walked: {walked})"
+            f"hash, here {hashed}, and no `claude` process runs above this one{walked}"
         )
     session_id = slot.get("session_id") or ""
     if not session_id:
         raise HandoffMissing(
             f"{os.path.basename(words[0])} found no fresh handoff slot for this call, so it cannot tell the session it "
-            f"runs in and stops before it writes anything: {sought}. UCG's guard writes one slot for each kernel call "
-            f"it lets through, for one script to take within {HANDOFF_FRESH_SECONDS} seconds. {_NO_HANDOFF_WAYS_OUT}"
+            f"runs in and stops before it writes anything: {sought}. {_no_slot_cause(common_dir, walk, path.parent)}UCG's "
+            f"guard writes one slot for each kernel call it lets through, for one script to take within "
+            f"{HANDOFF_FRESH_SECONDS} seconds. {_NO_HANDOFF_WAYS_OUT}",
+            walked,
         )
     return Handoff(session_id, slot.get("tool_use_id"), slot.get("agent_id"))
 

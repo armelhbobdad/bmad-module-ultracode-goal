@@ -778,6 +778,15 @@ def arm(project_root, common_dir, start_path: str, settings: dict | None = None,
 # ---------------------------------------------------------------------------
 
 
+def unwritable_tip_record(record, whose: str) -> str:
+    """Why the tip record `record`, which the segment's launch made, takes no entry: it is gone or closed to writes;
+    empty where it takes one. A script that has git move a branch asks first, so that no move is left without the entry
+    that says so; `whose` names what the entry is of."""
+    if os.access(record, os.W_OK):
+        return ""
+    return f"the record {whose} entry goes into is gone or cannot be written: {record}"
+
+
 def write_segment_record(common_dir, segment_id: str, entries: list[dict]) -> None:
     """Launch step 7: append `entries`, in order, to the segment record of `segment_id`, each carrying the schema and
     the segment; the one function that writes the segment record."""

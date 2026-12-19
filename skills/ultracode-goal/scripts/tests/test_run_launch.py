@@ -23,7 +23,8 @@ refusal with no slot `test_run_launch_refusal.py`'s, and the other runs it finds
   mode, or with one of another name.
 - `test_headless_sticky`: a session a run record of the segment names as
   headless, by its session id or by its process, is recorded headless by a
-  later launch that claims attended.
+  later launch that claims attended, whatever another session launched before
+  its first launch or between the two.
 - `test_headless_named_once_is_enough`: so it is where the run record alone, or
   the launch entry alone, still names it.
 - `test_attended_where_no_record_of_the_segment_says_headless`: the session's
@@ -32,8 +33,14 @@ refusal with no slot `test_run_launch_refusal.py`'s, and the other runs it finds
   change nothing.
 - `test_record_outside_tree_and_pin`: the record lies outside the work tree,
   and no manifest input reads otherwise after the launch.
-- `test_launch_entry_comes_before_the_record`: a launch that cannot write its
-  record exits 1, its launch entry written, and a later one closes that run.
+- `test_record_that_cannot_be_written_ends_its_run`: a launch that cannot write
+  its record exits 1, its launch entry written and closed again, so the same
+  call made again leaves one open run; where the end cannot be written either,
+  the refusal names the entry left open.
+- `test_launch_cut_off_before_its_record_is_closed`: a launch killed between its
+  two writes, whose session makes the call again, leaves one open run too.
+- `test_state_root_gone_under_the_lock`: a launch, and an end, whose state root
+  goes while they wait for the lock and cannot be made again refuse in words.
 - `test_refused_where_the_records_cannot_be_read`: no segment, no pin or no
   run-history chain that reads exits 1 and writes no record and no entry.
 - `test_refused_where_no_record_can_lie`: so does a launch outside a repository,
@@ -51,6 +58,7 @@ Stdlib + pytest only.
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
 import re
@@ -71,7 +79,8 @@ from launched_run import (
     _STAMP,
     _git_helper,
     _plain_start,
-    _run_ends,
+    _printed,
+    _records,
     _stand_in,
     _time_in,
 )
@@ -182,21 +191,42 @@ def test_arguments_it_does_not_take(option, value, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("named", ["by-session-id", "by-process"])
-def test_headless_sticky(named, launch_repository, tmp_path):
+@pytest.mark.parametrize(
+    ("named", "other"),
+    [
+        ("by-session-id", None),
+        ("by-process", None),
+        ("by-session-id", "between-the-two"),
+        ("by-process", "between-the-two"),
+        ("by-process", "before-the-first"),
+    ],
+    ids=[
+        "by-session-id",
+        "by-process",
+        "by-session-id-another-session-between",
+        "by-process-another-session-between",
+        "by-process-another-session-first",
+    ],
+)
+def test_headless_sticky(named, other, launch_repository, tmp_path):
     pinned = _Pinned(launch_repository, tmp_path)
     headless, attended = pinned.words(mode="headless"), pinned.words(mode="attended")
+    # Another session, which launches its own run attended while the first one's is open.
+    others = [f"{pinned.elsewhere(pinned.call(attended, session_id='third-sample-session'))} >&2"]
+    first = [*(others if other == "before-the-first" else []), pinned.call(headless), *(others if other == "between-the-two" else [])]
     if named == "by-session-id":  # the session resumed: its id in another process
-        pinned.launched(pinned.call(headless))
+        pinned.launched(*first)
         seen = pinned.launched(pinned.call(attended))
     else:  # one process whose session id is another one by the second call
-        seen = pinned.launched(pinned.call(headless), pinned.call(attended, session_id="another-sample-session"))
-    records = list(pinned.records().values())
-    assert len(records) == 2
+        seen = pinned.launched(*first, pinned.call(attended, session_id="another-sample-session"))
+    records = [record for record in pinned.records().values() if record["session_id"] != "third-sample-session"]
+    assert (len(records), len(pinned.records())) == (2, 2 if other is None else 3)
     assert (records[0]["session_id"] == records[1]["session_id"]) == (named == "by-session-id")
     assert (records[0]["pid"] == records[1]["pid"]) == (named == "by-process")
     assert [record["mode"] for record in records] == ["headless", "headless"]
-    assert [entry["mode"] for entry in pinned.chain() if entry["entry"] == "run-launch"] == ["headless", "headless"]
+    launches = [entry for entry in pinned.chain() if entry["entry"] == "run-launch"]
+    modes = ["attended" if entry["session_id"] == "third-sample-session" else "headless" for entry in launches]
+    assert [entry["mode"] for entry in launches] == modes
     assert json.loads(seen.done.stdout.partition("\n}\n")[2] or seen.done.stdout)["run"]["mode"] == "headless"
 
 
@@ -292,22 +322,102 @@ def test_record_outside_tree_and_pin(launch_repository, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_launch_entry_comes_before_the_record(launch_repository, tmp_path):
+def _entries(pinned: _Pinned) -> list[tuple[str, str | None]]:
+    """The kind and the reason of each entry of the chain."""
+    return [(entry["entry"], entry.get("reason")) for entry in pinned.chain()]
+
+
+# Ends a run id stands in the chain as: a launch entry, then its end as a run whose record is lost.
+_LOST_AND_CLOSED = [("run-launch", None), ("run-end", "record-lost")]
+
+
+def test_record_that_cannot_be_written_ends_its_run(launch_repository, tmp_path):
     if os.geteuid() == 0:
         pytest.skip("root writes in a folder that refuses writes")
     pinned = _Pinned(launch_repository, tmp_path)
     words = pinned.words()
     # The folder of the run records takes no new file once the guard has written the slot below it.
-    closed = f"/bin/chmod 555 {shlex.quote(str(pinned.runs))}"
-    done = pinned.session(pinned.guard(words), closed, pinned.command(words)).done
-    pinned.runs.chmod(0o755)
-    assert (done.returncode, done.stdout) == (1, "")
-    assert "Traceback" not in done.stderr and "run the launch again" in done.stderr
-    assert pinned.records() == {}
+    closed, opened = (f"/bin/chmod {mode} {shlex.quote(str(pinned.runs))}" for mode in ("555", "755"))
+    refused = f"{{ {pinned.command(words)} || test $? = 1; }}"
+    seen = pinned.launched(pinned.guard(words), closed, refused, opened, pinned.call())
+    said = " ".join(seen.done.stderr.split())
+    assert "Traceback" not in said and "run the launch again" in said
+    [launched] = _printed(seen.done.stdout)
+    first, end, second = pinned.chain()
+    assert _entries(pinned) == [*_LOST_AND_CLOSED, ("run-launch", None)]
+    assert end["run_id"] == first["run_id"] and first["run_id"] in said and str(pinned.runs) in said
+    # One run is open, the second, and the launch that began it found nothing to close.
+    assert (launched["run"]["run_id"], launched["closed"]) == (second["run_id"], [])
+    assert list(pinned.records()) == [f"{second['run_id']}.json"]
+
+
+def test_entry_left_open_is_named(launch_repository, tmp_path, monkeypatch):
+    pinned = _Pinned(launch_repository, tmp_path)
+    library = _records()
+    import run_launch
+    from lib import record_io
+
+    monkeypatch.setattr(os, "environ", pinned.env)
+    monkeypatch.chdir(pinned.repo)
+    append = record_io.append
+
+    def full(path, record):
+        """The disk that holds the launch entry and no more."""
+        if record["entry"] == "run-end":
+            raise OSError(28, "No space left on device", str(path))
+        append(path, record)
+
+    def no_record(common_dir, record):
+        raise OSError(28, "No space left on device", "sample-record")
+
+    monkeypatch.setattr(record_io, "append", full)
+    monkeypatch.setattr(library, "write_run_record", no_record)
+    args = argparse.Namespace(epic=_EPIC, profile="light", mode="attended", base=None)
+    with pytest.raises(run_launch.LaunchRefused) as refused:
+        run_launch._launch(args, library.find_common_dir(), "sample-session", library.process_entry(os.getpid()))
     [entry] = pinned.chain()
-    assert entry["entry"] == "run-launch"
+    said = str(refused.value)
+    assert entry["run_id"] in said and str(pinned.chain_file) in said and "stays open" in said
+    assert said.count("No space left on device") == 2
+
+
+def test_launch_cut_off_before_its_record_is_closed(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    # What a launch killed after its first write leaves: its entry, and no record.
+    cut_off = f"/bin/rm {shlex.quote(str(pinned.runs))}/*.json"
+    seen = pinned.launched(pinned.call(), cut_off, pinned.call())
+    first, _, second = pinned.chain()
+    assert _entries(pinned) == [*_LOST_AND_CLOSED, ("run-launch", None)]
+    assert first["pid"] == second["pid"]
+    assert _printed(seen.done.stdout)[1]["closed"] == [{"run_id": first["run_id"], "reason": "record-lost"}]
+
+
+# Holds the launch lock while the call it is given starts and waits for it, and takes the state root away meanwhile,
+# in a folder that then takes no other.
+_ROOT_GONE = _HELD.replace(
+    "    print(",
+    "    import shutil\n"
+    "    shutil.rmtree(os.path.dirname(lock))\n"
+    "    os.chmod(os.path.dirname(os.path.dirname(lock)), 0o555)\n"
+    "    print(",
+)
+
+
+@pytest.mark.parametrize("call", ["a-launch", "an-end"])
+def test_state_root_gone_under_the_lock(call, launch_repository, tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root writes in a folder that refuses writes")
+    assert _ROOT_GONE != _HELD
+    pinned = _Pinned(launch_repository, tmp_path)
     pinned.launched(pinned.call())
-    assert _run_ends(pinned.chain()) == [(entry["run_id"], "record-lost")]
+    words = pinned.words() if call == "a-launch" else [str(pinned.script), "--end"]
+    files = [str(pinned.state_root / "launch.lock"), str(pinned.chain_file)]
+    holding = shlex.join([sys.executable, "-c", _ROOT_GONE, *files, pinned.start, *_KERNEL_FLAGS, *words])
+    done = pinned.session(pinned.guard(words), holding).done
+    pinned.state_root.parent.chmod(0o755)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert "Traceback" not in done.stderr and f"could not make its state root {pinned.state_root}" in done.stderr
+    assert not pinned.state_root.exists() and _entries(pinned) == [("run-launch", None)]
 
 
 # What cannot be read when the launch starts: the program run before it, on the slots folder.
