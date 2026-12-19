@@ -494,7 +494,7 @@ def test_reads_what_it_needs(tmp_path, monkeypatch):
 
 def test_on_what_a_launch_writes(launch_repository, tmp_path):
     helper = _helper()
-    from test_run_launch import _Pinned
+    from launched_run import _Pinned
 
     pinned = _Pinned(launch_repository, tmp_path)
     common_dir = Path(os.path.realpath(pinned.repo / ".git"))
@@ -531,7 +531,8 @@ _ENDS = {
 @pytest.mark.parametrize("case", list(_ENDS))
 def test_epic_close_lifts(case, launch_repository, tmp_path):
     helper = _helper()
-    from test_run_launch import _THIRD, _Closable
+    from launched_run import _THIRD
+    from test_epic_close import _Closable
 
     status, apply = _ENDS[case]
     pinned = _Closable(launch_repository, tmp_path)

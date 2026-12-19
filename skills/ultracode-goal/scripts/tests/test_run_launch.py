@@ -84,8 +84,6 @@ from launched_run import (
     _stand_in,
     _time_in,
 )
-from launched_run import _THIRD  # noqa: F401  (test_run_rules_window.py takes it and the next one from here)
-from test_epic_close import _Closable  # noqa: F401
 
 _RUN_ID = re.compile(r"epic-61-\d{8}T\d{6}Z")
 
