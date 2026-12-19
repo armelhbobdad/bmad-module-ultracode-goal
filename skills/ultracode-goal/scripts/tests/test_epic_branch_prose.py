@@ -23,8 +23,9 @@
 - `test_a_held_back_repeat_is_no_second_failure`: a call that failed is made
   once more, and UCG's guard may hold that repeat back while the slot of the
   first is fresh. The branch step says to wait the seconds the guard names and
-  then make the call, and the remediation commit and both run-end calls point
-  there. Each seeded case takes one of them out, and the check reports it.
+  then make the call, and the remediation commit, both run-end calls and the
+  call of a story start point there. Each seeded case takes one of them out, and
+  the check reports it.
 
 Every value here is invented.
 
@@ -40,6 +41,7 @@ import pytest
 
 _PREFLIGHT = Path(__file__).resolve().parents[2] / "references" / "preflight.md"
 _FINALIZE = _PREFLIGHT.with_name("finalize.md")
+_EXECUTE = _PREFLIGHT.with_name("execute.md")
 
 _CALL = (
     "<start path> -I -S -B {skill-root}/scripts/run_launch.py --epic <id> --profile <production|light> "
@@ -209,7 +211,7 @@ _WAITED_OUT_AT_THE_END = (
 )
 
 
-def _wait_problems(preflight: str, finalize: str) -> list[str]:
+def _wait_problems(preflight: str, finalize: str, execute: str) -> list[str]:
     """Each place that has a failed call made once more and does not tell a call held back from a second failure."""
     step = _branch_step(preflight)
     said = {
@@ -218,6 +220,7 @@ def _wait_problems(preflight: str, finalize: str) -> list[str]:
         "the run-end call of a stop": _WAITED_OUT in _line(preflight, "**End the run before the STOP**"),
         "the run-end call of the last stage": _WAITED_OUT_AT_THE_END
         in _line(finalize, "**This never gates.** When the call is refused or exits non-zero,"),
+        "the call of a story start": _WAITED_OUT_AT_THE_END in _line(execute, "**The re-assertion sweep is one script call"),
     }
     return [place for place, found in said.items() if not found]
 
@@ -235,12 +238,14 @@ _SEEDED_WAIT = {
         "",
         "the run-end call of the last stage",
     ),
+    "seeded-a-story-start-without-it": ("execute", _WAITED_OUT_AT_THE_END.removeprefix("once more"), "", "the call of a story start"),
 }
 
 
 @pytest.mark.parametrize("case", ["the-stages-as-they-are", *_SEEDED_WAIT])
 def test_a_held_back_repeat_is_no_second_failure(case):
-    texts = {"preflight": _PREFLIGHT.read_text(encoding="utf-8"), "finalize": _FINALIZE.read_text(encoding="utf-8")}
+    stages = {"preflight": _PREFLIGHT, "finalize": _FINALIZE, "execute": _EXECUTE}
+    texts = {name: path.read_text(encoding="utf-8") for name, path in stages.items()}
     if case in _SEEDED_WAIT:
         file, old, new, place = _SEEDED_WAIT[case]
         assert texts[file].count(old) == 1, f"{file}.md no longer holds {old!r} once"

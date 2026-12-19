@@ -112,9 +112,10 @@ _OWED = "run the `--assert-armed` call below with `--story` naming that story fi
 _READS = "Give that call `--no-start` too, since it reads a story and starts none."
 _NO_SLOT = (
     "A first reason that says the call found no fresh handoff slot, which only a repository a 9.0.0 launch pinned "
-    "gives, is nothing to edit: make the same call again, and where it comes back, take the route of the other reasons "
-    "beside it, or where none stands there, stop with the way out it names, headless through the escalation route below "
-    "for the story about to be driven."
+    "gives, is nothing to edit: make the same call once more, a refusal under `G-kernel-form-04` waited out first, as the "
+    "last bullet of the branch step in `references/preflight.md` says, and where the reason comes back, take the route of "
+    "the other reasons beside it, or where none stands there, stop with the way out it names, headless through the "
+    "escalation route below for the story about to be driven."
 )
 
 
