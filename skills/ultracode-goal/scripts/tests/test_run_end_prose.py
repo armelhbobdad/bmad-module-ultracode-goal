@@ -243,7 +243,7 @@ _REVIEWED = {
     ),
     "a guard that cannot start refuses this call too": ("stop, and say in your reply what the refusal showed",),
     "the hook event of one response, or a call that waits for approval": (
-        "every time it stopped, so a run could evade the budget",
+        "Nothing stops at that number, and it caps neither time nor cost.",
         "the budget hook never blocks a stop by design",
         "lets each stop through;",
         "sends each stop back",

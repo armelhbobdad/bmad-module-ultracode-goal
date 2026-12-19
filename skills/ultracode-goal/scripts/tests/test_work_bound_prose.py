@@ -39,8 +39,8 @@ _BOUND_OPENING = "count the stories this **invocation** has taken all the way to
 _TERMINAL = "only a story's terminal verdict, `advance`, `defer` or `escalate`, counts toward N"
 _RELOOP = "a `reloop` runs to its re-gate inside the same invocation before the bound is checked"
 _CLAUSE = f" ({_TERMINAL}, and {_RELOOP})"
-# The section as it stood before the clause: the sha256 of its text.
-_BOUND_SECTION = "4ac3f4b6962133c4f94fbc4b40f86278666144da73619ca1f3dfc7f3ff106b0e"
+# The section without the clause: the sha256 of its text.
+_BOUND_SECTION = "90fb4a1ce37f6d610f2f27d20d88baa2b3fb684c012d7660dcb9b9143a4d6a8b"
 
 _HEARTBEAT_HEAD = "## Run-status heartbeat"
 _NEXT_PARAGRAPH = "`last_reasons` and `budget_used` are machine-derived, not narrated."

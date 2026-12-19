@@ -58,7 +58,9 @@ _FIX_STEP5 = _FIXTURES / "preflight_step5_no_escalation_purge.md"
 # that drifts one site reds even when the new name is otherwise well-formed.
 _DEDUP_TOKEN = "{workflow.implementation_artifacts}/.on-escalation-fired-<run-id>"
 
-# The two run-scoping conjuncts, and the sidecar glob that is deliberately NOT purged.
+# The ping once scanned for the hook's markers, scoped by these two conjuncts.
+# The scan went with the marker's promotion, so neither may come back, and the
+# typed sidecar's glob is deliberately NOT purged.
 _PLAN_CONJUNCT = "names a story in this run's plan"
 _TIME_CONJUNCT = "was written after this run's start"
 _PURGED_GLOBS = (".escalation-*", ".on-escalation-fired-*")
@@ -144,17 +146,14 @@ def _live_sites() -> dict[str, str]:
     return {"execute.md clause (a)": _clause_a(), "finalize.md escalation hook": _finalize_site()}
 
 
-def _scoping_is_conjunctive(text: str) -> bool:
-    """True only when BOTH run-scoping conjuncts are present AND joined as a
-    conjunction. A half-scoped clause is the real hazard, not an absent one:
-    plan-membership alone re-fires on a prior run's stale marker, and
-    written-after alone fires on another Epic's concurrent marker.
-    """
-    pi, ti = text.find(_PLAN_CONJUNCT), text.find(_TIME_CONJUNCT)
-    if pi < 0 or ti < 0:
-        return False
-    joiner = text[min(pi + len(_PLAN_CONJUNCT), ti + len(_TIME_CONJUNCT)):max(pi, ti)]
-    return bool(re.search(r"\band\b", joiner)) and not re.search(r"\bor\b", joiner)
+def _scans_for_markers(text: str) -> bool:
+    """True when a clause looks for the Stop hook's marker at all: by its name,
+    by a scan of the folder, or by either conjunct that scoped the scan."""
+    return bool(
+        re.search(r"`[^`]*\.escalation-[^`]*\.md`|\bscans?\b|\bmarkers\b", text, re.I)
+        or _PLAN_CONJUNCT in text
+        or _TIME_CONJUNCT in text
+    )
 
 
 def _deletion_instructed(block: str, glob: str) -> bool:
@@ -278,7 +277,7 @@ def test_missing_scalar_is_not_silently_tolerated():
     )
 
 
-# --- AC-3: the turn-budget marker reaches the hook, promoted first -----------
+# --- AC-3: every escalation reaches the hook, its sidecar written first -------
 def _hook_marker_affixes() -> tuple[str, str]:
     """The marker filename budget_stop.py ACTUALLY writes, read from its source."""
     src = _HOOK.read_text(encoding="utf-8")
@@ -290,22 +289,19 @@ def _hook_marker_affixes() -> tuple[str, str]:
     return prefix, suffix
 
 
-def test_budget_escalation_reaches_the_hook():
+def test_every_escalation_reaches_the_hook():
     prefix, suffix = _hook_marker_affixes()
     assert (prefix, suffix) == (".escalation-", ".md"), (
-        "control: the hook's dotted markdown marker is the in-scope trigger"
+        "control: the name the Stop hook gives the marker that records a count"
     )
 
     clause = _clause_a()
-    pattern = re.escape(prefix) + r"[^\s`]*" + re.escape(suffix)
-    assert re.search(pattern, clause), (
-        f"clause (a) names no marker matching what the Stop hook writes ({prefix}…{suffix}); "
-        "a writer/reader rename on either side must red here"
-    )
+    assert "When a story escalates, by whatever route, and before Stage 6, write the typed sidecar" in clause
+    assert not _scans_for_markers(clause), "the ping follows an escalation, never a marker that records a count"
 
-    # promotion is ordered before the fire, so a hook that reads the sidecar
-    # finds it already on disk
-    assert clause.index("promote it to the typed sidecar") < _fire_offset(clause)
+    # the sidecar is written before the fire, so a hook that reads it finds it
+    # already on disk
+    assert clause.index("write the typed sidecar") < _fire_offset(clause)
 
     # and the Stop hook stays a recorder: it never resolves or fires this hook
     src = _HOOK.read_text(encoding="utf-8")
@@ -318,34 +314,32 @@ def test_budget_escalation_reaches_the_hook():
         )
 
 
-def test_promotion_precedes_the_fire_in_clause_a():
+def test_the_sidecar_precedes_the_fire_in_clause_a():
     """The reordered form must red HERE and nowhere else in this module."""
     clause = _clause_a()
-    # the live ordering, asserted on the shipped clause: promotion first, so a
-    # shell-form hook reading the sidecar off disk finds it already written
-    assert clause.index("promote it to the typed sidecar") < _fire_offset(clause), (
-        "clause (a) fires before it promotes the marker; a hook that reads the "
+    # the live ordering, asserted on the shipped clause: the sidecar first, so a
+    # shell-form hook reading it off disk finds it already written
+    assert clause.index("write the typed sidecar") < _fire_offset(clause), (
+        "clause (a) fires before it writes the sidecar; a hook that reads the "
         "typed sidecar would find nothing there"
     )
 
     sentence = (
-        "On the first in-scope marker whose story the gate escalated on the turn count, "
-        "promote it to the typed sidecar "
+        "When a story escalates, by whatever route, and before Stage 6, write the typed sidecar "
         "`{workflow.implementation_artifacts}/escalation-<story_id>.json` "
         '(see "Escalation sidecar" below) before firing anything, so a hook that '
         "reads the sidecar finds it already on disk."
     )
-    assert sentence in clause, "the promotion sentence moved; this twin would be vacuous"
+    assert sentence in clause, "the sentence that writes the sidecar moved; this twin would be vacuous"
 
     mutant = clause.replace(sentence + " ", "") + " " + sentence
     assert mutant != clause, "mutation did not apply"
 
     # the ordering assertion reds ...
-    assert mutant.index("promote it to the typed sidecar") > _fire_offset(mutant)
+    assert mutant.index("write the typed sidecar") > _fire_offset(mutant)
     # ... while every other bound property stays green, so the red is
     # attributable to the ordering alone
     assert _unmet(_FIRE_SITE_CHECKS, mutant) == []
-    assert re.search(re.escape(".escalation-") + r"[^\s`]*" + re.escape(".md"), mutant)
 
 
 # --- AC-4 (twin): the pre-edit sites fail every fire assertion ---------------
@@ -393,10 +387,13 @@ def test_pre_edit_fixtures_differ_only_by_the_escalation_clause():
 
     # and each fixture is a real prefix of what shipped, not a rewrite
     assert "## Epic-complete hook" in _FINALIZE.read_text(encoding="utf-8")
-    assert execute.strip() in _clause_a()
+    # save the second end it named, a story stopped at its turn bound, which is no end any more
+    bound = ", or a story hit its turn bound and wrote an escalation marker"
+    assert execute.count(bound) == 1
+    assert execute.replace(bound, "").strip() in _clause_a()
 
 
-# --- AC-5: run scoping, purge at one end and read-time scan at the other ----
+# --- AC-5: run scoping, the purge at arming and no scan for markers ----------
 def test_preflight_step5_purges_stale_escalation_artifacts():
     block = _step5()
     for glob in _PURGED_GLOBS:
@@ -418,10 +415,10 @@ def test_preflight_step5_purges_stale_escalation_artifacts():
     assert _UNPURGED_GLOB in aside
 
 
-def test_execute_clause_a_is_run_scoped_by_plan_and_time():
-    assert _scoping_is_conjunctive(_clause_a()), (
-        "clause (a) must scope its marker scan by plan membership AND write time, "
-        "joined as a conjunction"
+def test_execute_clause_a_scans_for_no_marker():
+    assert not _scans_for_markers(_clause_a()), (
+        "clause (a) must follow the escalation the run just made; a scan for markers would "
+        "tell an absent operator about a count, which stops nothing"
     )
 
 
@@ -441,15 +438,15 @@ def test_pre_edit_step5_fixture_lacks_the_purge():
     assert len(_hook_env_entries(_step5())) == 5
 
 
-def test_single_conjunct_scoping_forms_are_rejected():
-    """AC-5's green cannot be bought with half the scoping."""
-    plan_only = f"a marker is in scope when it {_PLAN_CONJUNCT}."
-    time_only = f"a marker is in scope when it {_TIME_CONJUNCT}."
-    disjunctive = f"a marker is in scope when it {_PLAN_CONJUNCT} or {_TIME_CONJUNCT}."
-    for form in (plan_only, time_only, disjunctive):
-        assert not _scoping_is_conjunctive(form), f"half-scoped form accepted: {form!r}"
-
-    # positive control: the matcher is not a blanket reject
-    assert _scoping_is_conjunctive(
-        f"a marker is in scope when it {_PLAN_CONJUNCT} and {_TIME_CONJUNCT}."
-    )
+@pytest.mark.parametrize(
+    "rule",
+    [
+        pytest.param("Scan the folder for what this run left.", id="seeded-a-scan"),
+        pytest.param("Read the escalation markers this run produced.", id="seeded-the-markers-read"),
+        pytest.param("A `.escalation-<story_id>.md` is in scope.", id="seeded-the-marker-named"),
+        pytest.param(f"It is in scope when it {_PLAN_CONJUNCT}.", id="seeded-scoped-by-plan"),
+        pytest.param(f"It is in scope when it {_TIME_CONJUNCT}.", id="seeded-scoped-by-time"),
+    ],
+)
+def test_the_marker_scan_check_rejects_each_form_of_it(rule):
+    assert _scans_for_markers(_clause_a() + " " + rule)

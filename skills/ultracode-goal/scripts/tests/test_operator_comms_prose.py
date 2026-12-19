@@ -78,10 +78,9 @@ _REPLACED_BULLETS = {
     "- **Worst-case envelope:** up to `story count × {workflow.max_turns_per_story}` "
     "turns — a smart default from context already in hand, so a first-timer can "
     "calibrate launch-now vs. launch-after-lunch.": (
-        "- **Turn ceiling:** `{workflow.max_turns_per_story}` turns per story, as the "
-        "Stop hook counts them (one per response). A resumed story already at or "
-        "over the ceiling (unless only its gate is owed), or a re-loop that would "
-        "pass it, escalates instead. It sizes stories; it does not cap time or cost."
+        "- **Turns:** recorded per story as the Stop hook counts them (one per response), "
+        "beside `{workflow.max_turns_per_story}`. Nothing stops at that number, and it "
+        "caps neither time nor cost."
     ),
 }
 

@@ -314,19 +314,14 @@ The two dispositions are genuinely different things, not two names for one:
   **entry-level removal, never deleting the file**: it holds the REDs nobody has answered
   yet, and deleting it would discard every one of them. Let the script do that removal
   rather than editing the file by hand: it is the component that owns these ids, and a
-  second writer hand-editing the registry is how the id an answer is keyed to goes missing. Leave the raw `.escalation-<story_id>.md` markdown residual alone: it is the only
-  evidence that the escalation happened at all, and the session that wrote it is gone.
-  **Closing a `budget-overrun` escalation also resets that story's turn counter**: delete
-  `{workflow.implementation_artifacts}/.budget-<story_id>.json`, or set its `turns` to `0`.
-  The Stop hook's counter is persistent and monotonic
-  (`{ucg-root}/scripts/hooks/budget_stop.py` increments it every Stop event and marks
-  the story once it reaches the ceiling), and no ordinary resume clears it: the Stage 2 arming purge
-  (`{ucg-root}/references/preflight.md`, step 5) deliberately skips it on re-entry so a story cannot evade its ceiling by stopping and
-  resuming. Leave it standing here and the resumed story escalates again at the resume's
-  step-0 ceiling check, before it has done a single turn of the work the operator just authorized, and
-  the close would apply in name only. Answering a budget overrun by re-scoping, splitting,
-  or handing off the story *is* the operator granting it a fresh budget, so the counter that
-  recorded the exhausted one has no claim on the resumed run.
+  second writer hand-editing the registry is how the id an answer is keyed to goes missing. Leave the raw
+  `.escalation-<story_id>.md` marker alone: it is the Stop hook's record that a story's
+  turns reached `max_turns_per_story`, not an escalation, and no close answers it.
+  **Closing a `budget-overrun` escalation leaves that story's turn counter alone.** No run
+  writes that kind now: only a sidecar an 8.x release left open carries it. Record the
+  operator's answer, delete only the sidecar, and leave
+  `{workflow.implementation_artifacts}/.budget-<story_id>.json` as it is: the count is a
+  record, and no story start, resume or gate reads it to decide anything.
   **Closing an `operator-evidence-owed` escalation needs the evidence on disk.** Read the
   live results file its `decision_needed` names and confirm a `status` `pass` record for
   every AC it lists, made at the commit it names. Those are the story's
@@ -374,15 +369,14 @@ The two dispositions are genuinely different things, not two names for one:
   (`{ucg-root}/references/gate.md`, "Operator evidence is a recorded live result"). A
   ruling that narrows or moves the AC is the operator's story edit: record it, naming each
   AC a move retires, then close.
-  **That close also writes the story's re-gate marker and resets its turn counter.** Write
+  **That close also writes the story's re-gate marker.** Write
   `{workflow.implementation_artifacts}/.regate-<story_id>` as two lines, `sha=` the
   assessed commit the sidecar names (in full, as `git rev-parse` prints it) and
-  `decision=` the id you closed, then delete the sidecar as for any close, and delete `{workflow.implementation_artifacts}/.budget-<story_id>.json`: waiting for operator
-  evidence is not the story's work. The marker is the re-gate entry. While its `sha=`
+  `decision=` the id you closed, then delete the sidecar as for any close.
+  The marker is the re-gate entry. While its `sha=`
   names `HEAD`, the resume's `--assert-armed` call routes the story `gate-owed`, so it
   re-enters at Stage 5 to re-gate that commit, and is never re-driven from step 0, where
-  the turn-ceiling read could escalate it and a commit past the assessed one would make
-  the records stale (`{ucg-root}/references/execute.md`, the resume rule). The gate
+  a commit past the assessed one would make the records stale (`{ucg-root}/references/execute.md`, the resume rule). The gate
   deletes the marker once the re-gate's verdict is logged.
   **Closing an `evidence-commit-rejected` escalation makes no commit.** Record the
   operator's answer (the hook fixed or reconfigured, or the file it named changed by them),
@@ -422,8 +416,7 @@ The two dispositions are genuinely different things, not two names for one:
   (`{ucg-root}/references/gate.md`, "A downgrade the story's own AC prescribes is not a
   re-loop"). The amendment is the operator's own story edit: once the story file states the
   amended text of each AC the escalation names, record the ruling and close, and the
-  resumed run drives the story again. Its turn count stands, so a count already at the
-  ceiling escalates the resume as `budget-overrun` first. While an AC it names still reads
+  resumed run drives the story again. While an AC it names still reads
   as `decision_needed` quotes it, say which and record `defer`: a resume would drive the
   story to the same downgrade. An operator's written ruling that the finding such an AC
   forces is not prescribed closes it too, in place of the amendment, and the next gate

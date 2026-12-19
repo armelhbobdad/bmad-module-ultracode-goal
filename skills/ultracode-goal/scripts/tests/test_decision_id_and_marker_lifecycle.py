@@ -209,15 +209,45 @@ def test_story_pointer_predicate_rejects_the_pre_edit_purge():
     assert not _purges_the_story_pointer(m.group(0))
 
 
-def test_closing_a_budget_overrun_resets_the_counter_inside_the_close_bullet():
-    text = _resolve()
+def _close_bullet_of(text: str) -> str:
     m = re.search(r"- \*\*`close`\*\*.*?(?=\n- \*\*`|\n\n)", text, re.DOTALL)
     assert m, "the close disposition bullet must be present"
-    block = m.group(0)
-    assert ".budget-<story_id>.json" in block, (
-        "the counter reset must live INSIDE the close bullet: a paragraph separated by a "
-        "blank line falls outside every assertion that guards this disposition"
+    return " ".join(m.group(0).split())
+
+
+def _closes_an_overrun_and_resets_no_counter(block: str) -> bool:
+    """The rule must live INSIDE the close bullet: a paragraph separated by a blank line
+    falls outside every assertion that guards this disposition."""
+    return bool(
+        "**Closing a `budget-overrun` escalation leaves that story's turn counter alone.**" in block
+        and "only a sidecar an 8.x release left open carries it" in block
+        and "delete only the sidecar, and leave `{workflow.implementation_artifacts}/.budget-<story_id>.json` as it is"
+        in block
+        and not re.search(r"resets? (?:that story's|its|the story's) turn counter|set its `turns` to `0`", block)
+        and not re.search(r"delete[^.]*`\{workflow\.implementation_artifacts\}/\.budget-<story_id>\.json`", block.replace(
+            "delete only the sidecar, and leave", ""
+        ))
     )
+
+
+def test_closing_a_budget_overrun_leaves_the_counter_alone_inside_the_close_bullet():
+    assert _closes_an_overrun_and_resets_no_counter(_close_bullet_of(_resolve()))
+
+
+@pytest.mark.parametrize(
+    "added",
+    [
+        pytest.param("**That close also resets that story's turn counter.**", id="seeded-a-reset"),
+        pytest.param(
+            "Then delete `{workflow.implementation_artifacts}/.budget-<story_id>.json`.", id="seeded-the-file-deleted"
+        ),
+        pytest.param("Or set its `turns` to `0`.", id="seeded-the-count-zeroed"),
+    ],
+)
+def test_the_close_check_rejects_a_counter_reset(added):
+    block = _close_bullet_of(_resolve())
+    assert not _closes_an_overrun_and_resets_no_counter(block + " " + added)
+    assert not _closes_an_overrun_and_resets_no_counter(block.replace("delete only the sidecar, and leave", "delete"))
 
 
 # --- run-result.json lifecycle ------------------------------------------------

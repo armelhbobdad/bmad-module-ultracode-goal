@@ -1,15 +1,15 @@
-"""Prose contract: a passing gate overrides the turn-count escalation.
+"""Prose contract: the gate decides a story, and its turn count decides nothing.
 
-The Stop hook writes a turn-ceiling marker once a story's count reaches
-`max_turns_per_story`. Execute used to promote that marker to a `budget-overrun`
-escalation as soon as the story's drive ended, so a story that then passed its
-gate still carried an open escalation asking to re-scope, split or hand off a
-story that was already done. In a real project every such escalation was left
-open. Now the gate decides: a story it advances gets a sizing note, and only a
-story it escalates on the turn count is escalated from the marker.
+The Stop hook writes a marker, `.escalation-<story_id>.md`, once a story's count
+reaches `max_turns_per_story`. Execute first promoted that marker to a
+`budget-overrun` escalation as soon as the story's drive ended, then only when
+the gate escalated the story on its count. No step does either now: the marker
+records a count, and no route of the gate, of a resume or of the report reads
+it.
 
 Each predicate is checked against the live text and, as its anti-vacuous twin,
-against a single-clause mutant. Stdlib + pytest only.
+against a single-clause mutant or the rule it replaced, put back.
+Stdlib + pytest only.
 """
 
 import re
@@ -24,136 +24,118 @@ def _read(name: str) -> str:
     return (_REFS / name).read_text(encoding="utf-8")
 
 
-def _promotion(text: str) -> str:
-    m = re.search(r"\*\*Promoting the turn-budget marker\.\*\*[^\n]*", text)
-    assert m, "the promotion paragraph must be present"
-    return m.group(0)
+# --- the marker records a count ----------------------------------------------
+
+_MARKER_HEAD = "**The turn marker is a record, and nothing promotes it.**"
+_MARKER_CLAUSES = (
+    _MARKER_HEAD,
+    "`{workflow.implementation_artifacts}/.escalation-<story_id>.md`",
+    "Despite its name it is no escalation",
+    "starts no process and stops nothing",
+    "Write no typed sidecar from it, escalate no story for it,",
+    "and drive, re-loop and gate the story as if it were not there.",
+)
+_PROMOTION = re.compile(r"\bpromot(?:e|es|ed|ing|ion)\b[^.]*\bmarker\b|\bmarker\b[^.]*\bpromot(?:e|es|ed|ing|ion)\b", re.I)
 
 
-def _gate_pass_wins(section: str) -> bool:
-    return bool(
-        re.search(
-            r"\*\*When the gate advances the story \(`advance`, or `defer`, whose route advances anyway\), "
-            r"do not promote the marker\.\*\*",
-            section,
-        )
-        and re.search(r"Log a sizing note in `\.decision-log\.md` instead", section)
-        and re.search(r"\*\*When the gate escalates the story on the turn count\*\*", section)
-        and re.search(r"A marker counts only while the story's recorded count", section)
-        and re.search(r"A cap-only `reloop` \(a sweep-scope or delta cap\) is not that verdict", section)
+def _marker_decides_nothing(execute: str) -> bool:
+    """One paragraph states it, and no other sentence of the file has a marker promoted."""
+    start = execute.find(_MARKER_HEAD)
+    if start < 0:
+        return False
+    paragraph = execute[start : execute.index("\n\n", start)]
+    return all(clause in paragraph for clause in _MARKER_CLAUSES) and not _PROMOTION.search(
+        execute.replace(_MARKER_HEAD, "")
     )
 
 
-def test_execute_lets_a_passing_gate_win():
-    assert _gate_pass_wins(_promotion(_read("execute.md")))
+def test_the_marker_is_promoted_by_no_step():
+    assert _marker_decides_nothing(_read("execute.md"))
 
 
 @pytest.mark.parametrize(
-    "clause",
+    "clause", [pytest.param(clause, id=f"seeded-clause-{n}") for n, clause in enumerate(_MARKER_CLAUSES, 1)]
+)
+def test_marker_predicate_rejects_a_single_dropped_clause(clause):
+    live = _read("execute.md")
+    assert clause in live
+    assert not _marker_decides_nothing(live.replace(clause, ""))
+
+
+@pytest.mark.parametrize(
+    "rule",
     [
-        "**When the gate advances the story (`advance`, or `defer`, whose route advances anyway), do not promote the marker.**",
-        "Log a sizing note in `.decision-log.md` instead",
-        "**When the gate escalates the story on the turn count**",
-        "A marker counts only while the story's recorded count",
-        "A cap-only `reloop` (a sweep-scope or delta cap) is not that verdict",
+        pytest.param(
+            "**When the gate escalates the story on the turn count**, promote the marker as that escalation's sidecar.",
+            id="seeded-promoted-at-the-gate",
+        ),
+        pytest.param("After the spine, read any marker and promote it to a typed sidecar.", id="seeded-promoted-after"),
+        pytest.param("The marker's promotion is Execute's alone.", id="seeded-promoted-in-other-words"),
     ],
 )
-def test_gate_pass_predicate_rejects_a_single_dropped_clause(clause):
-    section = _promotion(_read("execute.md"))
-    mutant = section.replace(clause, "")
-    assert mutant != section, "the mutant must actually change the text"
-    assert not _gate_pass_wins(mutant)
+def test_marker_predicate_rejects_the_rule_it_replaced(rule):
+    live = _read("execute.md")
+    assert not _marker_decides_nothing(live + "\n" + rule + "\n")
 
 
-# Sizing reads a row's criteria, never its turns (execute.md, "Sizing: a story
-# too large to drive"), so the note a passing story gets must not ask the next
-# run to split a row of the same shape.
-_NOTE_NOW = (
-    "; Finalize's run report carries it. The note records the turns the drive spent, and never says a row of "
-    "this shape should be split: sizing reads a row's criteria, never its turns (\"Sizing: a story too large "
-    "to drive\" above), and the turns follow how the drive waited."
-)
-_NOTE_BEFORE = (
-    ", and saying that a story of this shape should be split smaller next time; Finalize's run report carries it."
-)
+# --- no route reads the marker or the count ----------------------------------
+
+_READS_THE_MARKER = re.compile(r"turn-budget marker|\.escalation-<story_id>\.md|sizing note")
 
 
-def _note_asks_no_split(section: str) -> bool:
-    return _NOTE_NOW in section and not re.search(r"split smaller|should be split(?! *:)", section)
+def _route(text: str, opening: str) -> str:
+    found = re.search(re.escape(opening) + r"[^\n]*", text)
+    assert found, f"{opening} must be present"
+    return found.group(0)
 
 
-def test_the_sizing_note_asks_for_no_split():
-    assert _note_asks_no_split(_promotion(_read("execute.md")))
+_ROUTES = {
+    "the-advance-route": ("gate.md", "- **`advance`**"),
+    "the-reloop-route": ("gate.md", "- **`reloop`**"),
+    "the-escalate-route": ("gate.md", "- **`escalate`**"),
+    "the-run-report": ("finalize.md", "- Per-story outcome:"),
+}
 
 
-def test_the_sizing_note_pin_reds_on_the_note_that_asked_for_a_split():
-    """Twin: the note as it read while sizing still weighed turns."""
-    section = _promotion(_read("execute.md"))
-    mutant = section.replace(_NOTE_NOW, _NOTE_BEFORE)
-    assert mutant != section, "the mutant must actually change the text"
-    assert not _note_asks_no_split(mutant)
-    # The new sentence kept, with the old request added back beside it.
-    assert not _note_asks_no_split(section.replace(_NOTE_NOW, _NOTE_NOW + " It should be split smaller next time."))
+@pytest.mark.parametrize("name", _ROUTES)
+def test_no_route_reads_the_marker(name):
+    file, opening = _ROUTES[name]
+    route = _route(_read(file), opening)
+    assert not _READS_THE_MARKER.search(route)
+    # Twins: the step each one held, put back at its end.
+    for step in (
+        " If the Stop hook left a turn-budget marker for this story, log it.",
+        " Read `{workflow.implementation_artifacts}/.escalation-<story_id>.md` first.",
+        " For a story past the ceiling, its sizing note.",
+    ):
+        assert _READS_THE_MARKER.search(route + step)
 
+
+# --- the terminal count ------------------------------------------------------
 
 # Finalize re-derives the terminal `budget_used` so a reader of run-status.json
-# sees the turns the run spent. Sizing reads no turns, so the reason given for
-# that re-derivation must not say the figure feeds the next Epic's sizing.
-_HEADROOM_NOW = "a run that ran close to its ceiling reports headroom it did not have."
-_HEADROOM_BEFORE = (
+# sees the turns the run spent. The reason it gives is the record itself: no
+# sizing decision and no headroom hangs on the figure.
+_RECORD_NOW = "the run's last record would show fewer turns than the run took."
+_RECORD_BEFORE = (
     "a run that ran close to its ceiling reports headroom, and that figure feeds the sizing decisions the next "
-    "Epic makes."
+    "Epic makes.",
+    "a run that ran close to its ceiling reports headroom it did not have.",
 )
 
 
-def _budget_reason_ties_no_turns_to_sizing(finalize: str) -> bool:
-    return _HEADROOM_NOW in finalize and not re.search(r"sizing decisions|feeds the sizing", finalize)
+def _budget_reason_is_the_record(finalize: str) -> bool:
+    return _RECORD_NOW in finalize and not re.search(r"sizing decisions|feeds the sizing|headroom", finalize)
 
 
 def test_the_terminal_budget_reason_ties_no_turns_to_sizing():
-    assert _budget_reason_ties_no_turns_to_sizing(_read("finalize.md"))
+    assert _budget_reason_is_the_record(_read("finalize.md"))
 
 
 def test_the_budget_reason_pin_reds_on_the_reason_that_fed_sizing():
-    """Twin: the reason as it read while sizing still weighed turns."""
+    """Twin: the reason as it read while sizing weighed turns, and as it read after."""
     text = _read("finalize.md")
-    mutant = text.replace(_HEADROOM_NOW, _HEADROOM_BEFORE)
-    assert mutant != text, "the mutant must actually change the text"
-    assert not _budget_reason_ties_no_turns_to_sizing(mutant)
-
-
-_PING_DEFERS = "A marker whose story the gate advanced is never promoted or pinged"
-
-
-def test_the_escalation_ping_waits_for_the_gate():
-    assert _PING_DEFERS in _read("execute.md")
-
-
-def test_a_cap_only_regate_is_not_a_turn_count_escalation():
-    assert "A cap-only re-gate re-measures without re-driving the story, so the turn-ceiling rule below never turns it into `escalate`." in _read("gate.md")
-
-
-def test_an_unmarked_turn_count_escalation_still_gets_its_kind():
-    # The gate can escalate on the count before the hook wrote a marker; the
-    # sidecar must still be budget-overrun, or /ucg-resolve never resets the count.
-    section = _promotion(_read("execute.md"))
-    assert "write the same `budget-overrun` sidecar then from `{workflow.implementation_artifacts}/.budget-<story_id>.json`" in section
-
-
-def test_the_gate_routes_carry_the_rule():
-    gate = _read("gate.md")
-    advance = re.search(r"- \*\*`advance`\*\*[^\n]*", gate)
-    assert advance, "the advance route must be present"
-    assert "do **not** promote it: log the sizing note" in advance.group(0)
-    assert re.search(
-        r"When the hook left a turn-budget marker for this story, that escalation's sidecar is the marker's promotion",
-        gate,
-    )
-
-
-def test_the_run_report_carries_the_sizing_note():
-    finalize = _read("finalize.md")
-    per_story = re.search(r"- Per-story outcome:[^\n]*", finalize)
-    assert per_story
-    assert "For a story that advanced with its count at or past the turn ceiling, its sizing note" in per_story.group(0)
-    assert "when the session ended before the note was logged" in per_story.group(0)
+    assert text.count(_RECORD_NOW) == 1
+    for before in _RECORD_BEFORE:
+        assert not _budget_reason_is_the_record(text.replace(_RECORD_NOW, before))
+        assert not _budget_reason_is_the_record(text + before)

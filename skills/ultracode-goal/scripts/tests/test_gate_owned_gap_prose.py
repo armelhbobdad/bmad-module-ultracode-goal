@@ -220,7 +220,7 @@ _INVARIANT = (
     "**INVARIANT: a P0/critical FAIL never defers.** A failing gate (or a P0/P1/overall threshold miss) is `reloop` "
     "or `escalate`, never `defer`. Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, and "
     "the rows open `gate-gap:` lines become) is allowed onto the ledger. If you find yourself about to write a FAIL "
-    "or a critical finding to the ledger, you are violating the gate: re-loop within budget or escalate instead. A "
+    "or a critical finding to the ledger, you are violating the gate: re-loop or escalate instead. A "
     "row from a `gate-gap:` line is neither a FAIL nor a critical finding, whatever its criterion's priority, so it "
     "belongs on the ledger and never re-loops or escalates the story."
 )

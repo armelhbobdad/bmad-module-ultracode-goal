@@ -63,8 +63,8 @@ _CAVEAT_HEAD = "- **Dependency directories do not follow the commit.**"
 _HONESTY_HEAD = "Record in `.decision-log.md`, once per gated story"
 
 _OUT = "`<start path> -I -S -B {skill-root}/scripts/carry_build_cache.py out --worktree <tmp-path> --stash <stash>`"
-_AFTER_THE_CEILING = (
-    "the one once a `reloop` verdict is recorded and the turn-ceiling check of the `reloop` route under \"Route on "
+_KEPT_A_RELOOP = (
+    "the one once a `reloop` verdict is recorded and the `reloop` route under \"Route on "
     "the verdict\" has kept it a re-loop"
 )
 _RESUME_REGATED = (
@@ -73,7 +73,7 @@ _RESUME_REGATED = (
 )
 _WHEN_OUT = (
     "So carry the worktree's own across each replacement after which the story is gated again: right before the "
-    "rebuild's `gate_worktree.py remove`, " + _AFTER_THE_CEILING + ", " + _RESUME_REGATED + ", run "
+    "rebuild's `gate_worktree.py remove`, " + _KEPT_A_RELOOP + ", " + _RESUME_REGATED + ", run "
     + _OUT + ","
 )
 _WHEN_BACK = (
@@ -81,7 +81,7 @@ _WHEN_BACK = (
     "`out`."
 )
 _NOTHING_AFTER = (
-    "Once an `escalate`, `advance` or `defer` verdict is recorded, a `reloop` the turn-ceiling check turns into "
+    "Once an `escalate`, `advance` or `defer` verdict is recorded, a `reloop` that route turns into "
     "`escalate` included, carry nothing out: the build folder goes with the worktree, as it always has, so a story "
     "that stops holds no build of its own, and its re-gate builds cold."
 )
@@ -122,7 +122,7 @@ _REMOVAL = (
     "a measurement surface holds nothing to preserve); a resume that finds a dead session's stale "
     "`.gate-worktree-<story_id>` makes no removal of its own, since `add` takes away one left there first.",
     "a measurement surface holds nothing to keep but the build folders the first caveat below carries out when the "
-    "verdict is a `reloop` the turn-ceiling check keeps); a resume that finds a dead session's stale "
+    "verdict is a `reloop` its route keeps); a resume that finds a dead session's stale "
     "`.gate-worktree-<story_id>` makes no removal of its own, since `add` takes away one left there first, and "
     "carries its build folders out before that `add` only when the story's last gate cycle logged no verdict or a "
     "`reloop`.",
@@ -275,7 +275,7 @@ def test_each_rule_holds_and_is_absent_before_the_edit(rule):
 _MUTANTS = (
     (
         "when-out-and-back",
-        " and the turn-ceiling check of the `reloop` route under \"Route on the verdict\" has kept it a re-loop",
+        " and the `reloop` route under \"Route on the verdict\" has kept it a re-loop",
         "",
     ),
     ("when-out-and-back", " when the story's last gate cycle logged no verdict or a `reloop`, run", ", run"),
@@ -288,7 +288,7 @@ _MUTANTS = (
     ),
     (
         "nothing-after-a-final-verdict",
-        "carries out when the verdict is a `reloop` the turn-ceiling check keeps",
+        "carries out when the verdict is a `reloop` its route keeps",
         "carries out whatever the verdict",
     ),
     (
@@ -296,7 +296,7 @@ _MUTANTS = (
         "carries its build folders out before that `add` only when",
         "carries its build folders out before that `add` even when",
     ),
-    ("nothing-after-a-final-verdict", ", a `reloop` the turn-ceiling check turns into `escalate` included,", ","),
+    ("nothing-after-a-final-verdict", ", a `reloop` that route turns into `escalate` included,", ","),
     ("nothing-after-a-final-verdict", "A story that escalates keeps none of them", "A story that escalates keeps them"),
     ("stash-in-scratch", "/.scratch-<story_id>/gate-build`", "/.gate-build-<story_id>`"),
     ("stash-in-scratch", ", and never pass to another story.", ", and pass on to the next story."),

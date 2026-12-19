@@ -175,37 +175,22 @@ _OPEN_VOCAB_CHECKS = {
     ),
 }
 
-_PROMOTION_CHECKS = {
-    # The trigger is the gate escalating the story on its turn count. It used
-    # to be the end of the story's drive, which escalated stories the gate then
-    # passed, and before that "after `/goal` returns", which no run reaches.
-    "pins the trigger to the gate's turn-count escalation": lambda s: bool(
-        re.search(r"When the gate escalates the story on the turn count", s)
-    ),
-    "names the hook's dotted markdown as the input": lambda s: ".escalation-<story_id>.md" in s,
-    "maps source to the markdown's path": lambda s: bool(
-        re.search(r"`source` to that markdown's path", s)
-    ),
-    "maps kind to budget-overrun": lambda s: bool(
-        re.search(r"`kind` to `budget-overrun`", s)
-    ),
-    "maps decision_needed to the human decision": lambda s: bool(
-        re.search(r"`decision_needed` to the human decision .*?re-scope, split, or hand off", s, re.S)
-    ),
-    "maps evidence to one quoted line": lambda s: bool(
-        re.search(r"`evidence` to one line quoted from the marker", s)
+_MARKER_CHECKS = {
+    # The hook's marker was once promoted: after `/goal` returned, then at the
+    # end of the story's drive, then when the gate escalated the story on its
+    # turn count. It is a record now, and no route writes a sidecar from it.
+    "names the hook's dotted markdown": lambda s: ".escalation-<story_id>.md" in s,
+    "says nothing promotes it": lambda s: "**The turn marker is a record, and nothing promotes it.**" in s,
+    "writes no sidecar from it": lambda s: "Write no typed sidecar from it, escalate no story for it" in s,
+    "maps no field of a sidecar from it": lambda s: not re.search(
+        r"`source` to that markdown's path|`kind` to `budget-overrun`|quoted from the marker", s
     ),
     "leaves the markdown in place": lambda s: bool(
         re.search(r"never delete it, never rewrite it", s, re.I)
     ),
-    "says why leaving it matters": lambda s: bool(
-        re.search(r"only evidence that an escalation happened", s, re.I)
-    ),
-    "names Execute the sole promoter": lambda s: bool(
-        re.search(r"Execute is the sole promoter", s)
-    ),
+    "says whose record it is": lambda s: "It is the hook's own record of the count" in s,
     "keeps the Stop hook a recorder that emits no JSON": lambda s: bool(
-        re.search(r"stays a recorder: it emits no JSON and starts no process", s)
+        re.search(r"it records a count, emits no JSON, starts no process and stops nothing", s)
     ),
 }
 
@@ -283,30 +268,24 @@ def test_kind_is_open_vocabulary_not_preflight_enum():
     assert mutant_homes != _ENUM_HOMES and mutant_homes - _ENUM_HOMES == {"references/execute.md"}
 
 
-# --- promotion: Execute alone, markdown left in place ------------------------
-def test_budget_marker_promoted_by_execute_only():
+# --- the hook's marker: a record, left in place ------------------------------
+def test_budget_marker_is_promoted_by_nothing():
     section = _section()
-    assert _unmet(_PROMOTION_CHECKS, section) == [], (
-        f"promotion recipe unmet: {_unmet(_PROMOTION_CHECKS, section)}"
-    )
+    assert _unmet(_MARKER_CHECKS, section) == [], f"marker rule unmet: {_unmet(_MARKER_CHECKS, section)}"
 
-    # anti-vacuous twin: the tempting "clean up after yourself" edit -- say the
-    # markdown is deleted once promoted. Only the leave-in-place clauses red;
-    # the trigger, the four mapped values and the sole-promoter statement stay
-    # green, so the red is attributable to that clause alone.
-    mutant = section.replace(
-        "**Leave the markdown in place: never delete it, never rewrite it.** It is the "
-        "hook's own record of the count. For a story that advanced it is the sizing note's "
-        "source, and for a story that escalates it is the residual that survives a session "
-        "which died before this promotion, so consuming it could destroy the only evidence "
-        "that an escalation happened at all.",
-        "**Delete the markdown once it has been promoted.**",
+    # anti-vacuous twin: the tempting "clean up after yourself" edit. Only the
+    # leave-in-place clauses red, so the red is attributable to that clause alone.
+    start = section.index("**Leave the markdown in place: never delete it, never rewrite it.**")
+    end = section.index("(`references/preflight.md`).", start)
+    mutant = section[:start] + "**Delete the markdown once the story has advanced.**" + section[end:]
+    assert _unmet(_MARKER_CHECKS, mutant) == ["leaves the markdown in place", "says whose record it is"]
+
+    # and the promotion recipe put back beside the rule
+    recipe = (
+        "promote the marker: map `source` to that markdown's path, `kind` to `budget-overrun`, and `evidence` to one "
+        "line quoted from the marker."
     )
-    assert mutant != section, "mutation did not apply; the twin would be vacuous"
-    assert _unmet(_PROMOTION_CHECKS, mutant) == [
-        "leaves the markdown in place",
-        "says why leaving it matters",
-    ]
+    assert _unmet(_MARKER_CHECKS, section + recipe) == ["maps no field of a sidecar from it"]
 
 
 def test_promotion_mapping_matches_real_hook_output(tmp_path: Path):

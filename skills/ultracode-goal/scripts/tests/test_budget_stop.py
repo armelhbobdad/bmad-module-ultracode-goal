@@ -881,10 +881,10 @@ def test_stage_references_drop_token_budget_ceiling() -> None:
     # positive control on the slice itself
     assert "ULTRACODE_MAX_TURNS='{workflow.max_turns_per_story}'" in step5
 
-    # the re-loop-becomes-escalate rule is what the conductor checks the count against; it stays
+    # no route turns a re-loop into an escalation on the count: turns are a record
     gate = _stage_text("gate")
-    assert "treat it as `escalate` instead" in gate
-    assert "If the re-loop would exceed `{workflow.max_turns_per_story}`" in gate
+    assert "treat it as `escalate` instead" not in gate
+    assert "If the re-loop would exceed" not in gate
 
 
 def test_story_token_budget_deprecated_in_place() -> None:
