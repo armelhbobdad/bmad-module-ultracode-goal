@@ -69,6 +69,7 @@ class _WithModule(_Pinned):
         helper.git(self.source, "switch", "-q", "main")
         self.add_commit(3)
         self.module = self.repo / _MODULE
+        helper.set_author(self.module)
         self.branch_at("sample-work", self.commits[1])
         assert (self.stands_at(), self.pointer("main"), self.on()[0]) == (self.commits[0], self.commits[0], "main")
 

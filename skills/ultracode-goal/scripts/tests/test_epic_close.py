@@ -209,7 +209,9 @@ def test_epic_close_record_on_pass(case, launch_repository, tmp_path):
     if named is None:
         [record] = pinned.closes()
         held = {"epic": _EPIC, "run_id": run["run_id"], "gate_status": rollup[1]}
-        assert record == {"schema": 1, "entry": "epic-close", **held, "written_at": _time_in(record, before)}
+        # A close in the launch's own second takes the next one as its time.
+        next_second = datetime.strptime(run["written_at"], _UTC).replace(tzinfo=timezone.utc) + timedelta(seconds=1)
+        assert record == {"schema": 1, "entry": "epic-close", **held, "written_at": _time_in(record, before, next_second)}
         written += [str(pinned.close_file.parent), str(pinned.close_file), f"{pinned.close_file}.lock"]
     else:
         assert pinned.closes() == []

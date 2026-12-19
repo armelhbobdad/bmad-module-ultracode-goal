@@ -8,19 +8,22 @@ one place a test starts git (a kernel script's own git calls go through
 - `env(extra)` is the environment of every git this module starts: the
   process's own less every `GIT_*` variable, with `GIT_CONFIG_GLOBAL` at the
   null device, `GIT_CONFIG_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0`, and
-  `core.excludesFile` and `core.attributesFile` given as the null device
-  and `maintenance.auto` as false through `GIT_CONFIG_COUNT`, and `extra` on
-  top. So neither the account's configuration nor the host's reaches a test's
+  `core.excludesFile` and `core.attributesFile` given as the null device,
+  `maintenance.auto` as false and `user.useConfigOnly` as true through
+  `GIT_CONFIG_COUNT`, and `extra` on top. So neither the account's configuration nor the host's reaches a test's
   repository, nor the account's own ignore and attributes files (`git/ignore`
   and `git/attributes` under XDG_CONFIG_HOME or `~/.config`, which git reads
   when those two settings are unset), and a `GIT_DIR` a test inherits steers
   none of them. A commit, a merge or a fetch starts no automatic maintenance,
   which git runs in the background after the command returns: it would hold a
-  lock file under `.git/objects/` while the test goes on.
+  lock file under `.git/objects/` while the test goes on. And git makes up no
+  author from the machine's name: a commit in a repository with no author of
+  its own fails on every machine, not only on one whose name gives git none.
 - `run(cwd, *args)` starts git and returns the finished process; `git(cwd,
   *args)` returns its output and fails the test when git fails.
 - `init(path)` makes a repository on the branch `main` whose own
-  configuration holds an invented author and no signing; `commit(repo,
+  configuration holds an invented author and no signing; `set_author(repo)`
+  puts them in a repository made another way, such as a clone; `commit(repo,
   message)` commits everything in its work tree and returns the commit id.
 - `git_path()` is the absolute path of the git on PATH, for a test that wraps it.
 - `kernel_env(folder, extra)` is the environment of a process that runs a
@@ -42,19 +45,22 @@ from pathlib import Path
 
 # What every git this module starts runs with, whatever the test inherits: no
 # global or system configuration, no ignore or attributes file of the account's,
-# and no automatic maintenance, the settings given on git's command line through
-# the environment.
+# no automatic maintenance, and no author git makes up from the machine's name,
+# which one machine has and another lacks: a commit in a repository with no
+# author of its own fails on each. The settings reach git through the environment.
 NULL_SETTINGS = {
     "GIT_CONFIG_GLOBAL": os.devnull,
     "GIT_CONFIG_NOSYSTEM": "1",
     "GIT_TERMINAL_PROMPT": "0",
-    "GIT_CONFIG_COUNT": "3",
+    "GIT_CONFIG_COUNT": "4",
     "GIT_CONFIG_KEY_0": "core.excludesFile",
     "GIT_CONFIG_VALUE_0": os.devnull,
     "GIT_CONFIG_KEY_1": "core.attributesFile",
     "GIT_CONFIG_VALUE_1": os.devnull,
     "GIT_CONFIG_KEY_2": "maintenance.auto",
     "GIT_CONFIG_VALUE_2": "false",
+    "GIT_CONFIG_KEY_3": "user.useConfigOnly",
+    "GIT_CONFIG_VALUE_3": "true",
 }
 
 # The invented author of every commit a test makes.
@@ -68,7 +74,7 @@ def _without_git_variables() -> dict[str, str]:
 
 def env(extra: dict[str, str] | None = None) -> dict[str, str]:
     """The environment of a git a test starts: no inherited `GIT_*` variable, no global or system
-    configuration, no ignore or attributes file of the account's, no automatic maintenance."""
+    configuration, no ignore or attributes file of the account's, no automatic maintenance, no author git makes up."""
     environment = _without_git_variables()
     environment.update(NULL_SETTINGS)
     environment.update(extra or {})
@@ -117,6 +123,12 @@ def init(path: str | os.PathLike) -> Path:
     repo = Path(path)
     repo.mkdir(parents=True, exist_ok=True)
     git(repo, "init", "-q", "-b", "main")
+    set_author(repo)
+    return repo
+
+
+def set_author(repo: str | os.PathLike) -> None:
+    """Put the invented author, whose commits and tags are unsigned, in the configuration of `repo`, such as a clone's."""
     for name, value in (
         ("user.name", AUTHOR_NAME),
         ("user.email", AUTHOR_EMAIL),
@@ -124,7 +136,6 @@ def init(path: str | os.PathLike) -> Path:
         ("tag.gpgsign", "false"),
     ):
         git(repo, "config", name, value)
-    return repo
 
 
 def commit(repo: str | os.PathLike, message: str) -> str:

@@ -197,10 +197,11 @@ class _Pinned:
         return {str(path): path.read_bytes() if path.is_file() else b"" for path in paths}
 
 
-def _time_in(record: dict, before: datetime) -> str:
-    """The time `record` carries, which must lie between `before` and now."""
+def _time_in(record: dict, before: datetime, latest: datetime | None = None) -> str:
+    """The time `record` carries, which must lie between `before` and now, or `latest` where that is later."""
     written = datetime.strptime(record["written_at"], _UTC).replace(tzinfo=timezone.utc)
-    assert before.replace(microsecond=0) <= written <= datetime.now(timezone.utc)
+    now = datetime.now(timezone.utc)
+    assert before.replace(microsecond=0) <= written <= max(now, latest or now)
     return record["written_at"]
 
 

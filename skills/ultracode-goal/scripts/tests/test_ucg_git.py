@@ -167,7 +167,12 @@ def test_account_ignore_and_attributes_files_reach_no_repository(tmp_path, monke
     assert attribute == "kept.txt: diff: unspecified", attribute
     env = ucg_git.env()
     settings = {env[f"GIT_CONFIG_KEY_{index}"]: env[f"GIT_CONFIG_VALUE_{index}"] for index in range(int(env["GIT_CONFIG_COUNT"]))}
-    assert settings == {"core.excludesFile": os.devnull, "core.attributesFile": os.devnull, "maintenance.auto": "false"}
+    assert settings == {
+        "core.excludesFile": os.devnull,
+        "core.attributesFile": os.devnull,
+        "maintenance.auto": "false",
+        "user.useConfigOnly": "true",
+    }
 
 
 def test_inherited_git_variables_steer_no_helper_call(tmp_path, monkeypatch):
@@ -181,6 +186,22 @@ def test_inherited_git_variables_steer_no_helper_call(tmp_path, monkeypatch):
     top = ucg_git.git(repo, "rev-parse", "--show-toplevel").strip()
     assert os.path.realpath(top) == os.path.realpath(repo)
     assert not any(name.startswith("GIT_") and name not in ucg_git.NULL_SETTINGS for name in ucg_git.env())
+
+
+def test_commit_in_a_clone_needs_an_author_of_its_own(tmp_path):
+    """Git makes up no author from the machine's name, so a commit in a clone fails on every machine until it has one."""
+    ucg_git = _helper()
+    source = ucg_git.init(tmp_path / "sample-source")
+    (source / "sample.txt").write_text("sample\n", encoding="utf-8")
+    ucg_git.commit(source, "a sample commit")
+    ucg_git.git(tmp_path, "clone", "-q", str(source), "sample-clone")
+    clone = tmp_path / "sample-clone"
+    (clone / "sample.txt").write_text("changed\n", encoding="utf-8")
+    with pytest.raises(AssertionError, match="identity unknown"):
+        ucg_git.commit(clone, "a sample change")
+    ucg_git.set_author(clone)
+    ucg_git.commit(clone, "a sample change")
+    assert ucg_git.git(clone, "log", "-1", "--format=%an|%s").strip() == "Sample Author|a sample change"
 
 
 def test_commit_in_a_new_repository(tmp_path, monkeypatch):
