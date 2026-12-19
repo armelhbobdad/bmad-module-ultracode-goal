@@ -116,12 +116,13 @@ agent id of the hook input, under a key both sides build on their own:
 removes it, once for each slot, and raises ``HandoffMissing`` where there is
 none: its message names the key and, in the one wording every script prints, the
 ways out, after the cause where it can tell one: a repository no launch pinned,
-a walk that ended at process 1, as it does in a sandbox, or a folder of slots
-this account cannot write. It never reads CLAUDE_CODE_SESSION_ID, which can name another session
-than the one whose call the guard read. ``fresh_handoff`` reads a slot written
-within the bound ``lib/vocab.py`` holds, and one whose time cannot be read as
-none, and ``fresh_handoff_keys`` gives the key of each fresh slot there is, for
-a refusal to print.
+a walk that ended at process 1, as it does for a call typed in a terminal and
+for one inside a sandbox, or a folder of slots this account cannot write. It
+never reads CLAUDE_CODE_SESSION_ID, which can name another session than the one
+whose call the guard read. ``fresh_handoff`` reads a slot written within the
+bound ``lib/vocab.py`` holds, and one whose time cannot be read as none, and
+``fresh_handoff_keys`` gives the key of each fresh slot there is, for a refusal
+to print.
 
 A run has one record, ``runs/<run id>.json``, which ``run_launch.py`` writes
 through ``write_run_record``, the one function here that makes a folder: the
@@ -636,8 +637,8 @@ def _no_slot_cause(common_dir: str | os.PathLike, walk: ProcessWalk, slots: Path
     if walk.ancestor is None:
         if walk.chain and walk.chain[-1].pid == 1:
             return (
-                "The walk ended at process 1, so the call probably ran in Claude Code's sandbox or another container, and "
-                "UCG's kernel calls must run outside it. "
+                "The walk ended at process 1: the call was typed in a terminal or a pipeline, or it ran in Claude Code's "
+                "sandbox or another container. Make it as a `Bash` tool call of the session, outside the sandbox. "
             )
         return ""
     folder = next(folder for folder in (slots, *slots.parents) if os.path.lexists(folder))

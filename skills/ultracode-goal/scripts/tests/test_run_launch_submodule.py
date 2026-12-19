@@ -18,9 +18,13 @@ commit made on the Epic branch would record the pointer of the branch left.
   would move to, that holds changes to tracked files, or that holds an untracked
   file where that commit adds one refuses the launch before git moves anything,
   with its way out. The same call made again is refused the same way.
+- `test_a_submodule_inside_the_submodule_is_in_no_way`: the launch moves the
+  submodule and leaves one inside it where it stood; the launch of another Epic
+  moves the submodule again.
 - `test_refused_where_the_submodule_was_left_behind`: where git cannot move the
-  submodule after the switch, the launch is refused, and names the command to
-  run by hand. So is each later call, and a launch after a switch made by hand,
+  submodule after the switch, or reports success and leaves one it does not know
+  where it stood, the launch is refused, and names the command to run by hand.
+  So is the same call made again, and a launch after a switch made by hand,
   until that command has run or the operator has committed the pointer.
 
 Each call is made as `launched_run.py` says. Every name, key and value is
@@ -82,6 +86,25 @@ class _WithModule(_Pinned):
         commit = _git_helper().commit(self.module, "Sample new files")
         git(self.module, "switch", "-q", "--detach", stood)
         return commit
+
+    def with_one_inside(self) -> list[str]:
+        """Three commits of the submodule, each of which records another commit of a submodule of its own, `inner`; that
+        one is checked out at the first, `main` records the first of the three, and the submodule stands there."""
+        helper, commits = _git_helper(), []
+        source = helper.init(self.tmp_path / "sample-inner-source")
+        inner = []
+        for number in (1, 2, 3):
+            (source / "inner.txt").write_text(f"sample {number}\n", encoding="utf-8")
+            inner.append(helper.commit(source, f"Sample inner {number}"))
+        helper.git(self.module, "clone", "-q", str(source), "inner")
+        helper.git(self.module / "inner", "switch", "-q", "--detach", inner[0])
+        for number, held in enumerate(inner, 1):
+            helper.git(self.module, "update-index", "--add", "--cacheinfo", f"160000,{held},inner")
+            helper.git(self.module, "commit", "-q", "-m", f"Sample pointer {number}")
+            commits.append(self.stands_at())
+        helper.git(self.module, "switch", "-q", "--detach", commits[0])
+        helper.git(self.repo, "commit", "-q", "-a", "-m", "Sample submodule with one inside")
+        return commits
 
     def add_commit(self, number: int) -> None:
         (self.source / "module.txt").write_text(f"sample {number}\n", encoding="utf-8")
@@ -203,35 +226,53 @@ def test_refused_before_the_switch(case, launch_repository, tmp_path):
     assert pinned.stands_at() == pinned.pointer(_BRANCH)
 
 
-@pytest.mark.parametrize("case", ["the-launch-could-not-move-it", "the-operator-switched-by-hand", "its-pointer-is-committed-by-hand"])
+def test_a_submodule_inside_the_submodule_is_in_no_way(launch_repository, tmp_path):
+    pinned, git = _WithModule(launch_repository, tmp_path), _git_helper().git
+    _, second, third = pinned.with_one_inside()
+    pinned.branch_at(_BRANCH, second)
+    pinned.branch_at(_BRANCH.replace(_EPIC, "62"), third)
+    pinned.launched(pinned.call())
+    assert pinned.stands_at() == second and git(pinned.module, "status", "--porcelain") == " M inner\n"
+    pinned.launched(pinned.call(["62" if word == _EPIC else word for word in pinned.words()]))
+    assert pinned.on()[0].endswith("62") and pinned.stands_at() == third
+
+
+_LEFT_BEHIND = ["the-launch-could-not-move-it", "git-does-not-know-it", "the-operator-switched-by-hand", "its-pointer-is-committed-by-hand"]
+
+
+@pytest.mark.parametrize("case", _LEFT_BEHIND)
 def test_refused_where_the_submodule_was_left_behind(case, launch_repository, tmp_path):
     pinned, git = _WithModule(launch_repository, tmp_path), _git_helper().git
     first, second, _ = pinned.commits
     pinned.branch_at(_BRANCH, second)
     # Another git at work in the submodule, as far as git can tell: no look before the switch finds it.
     lock = pinned.repo / ".git" / "modules" / _MODULE / "index.lock"
-    by_hand = f"git -C {os.path.realpath(pinned.repo)} submodule update --checkout --no-fetch -- {_MODULE}"
+    # A command that moves one the repository's git configuration does not name, too.
+    by_hand = f"git -C {os.path.realpath(pinned.module)} checkout --detach {second}"
 
     def refused() -> str:
         done = pinned.session(pinned.call()).done
         assert (done.returncode, done.stdout) == (1, "") and "Traceback" not in done.stderr
         assert pinned.on()[0] == _BRANCH and pinned.chain() == [] and pinned.records() == {}
         assert pinned.stands_at() == first and pinned.pointer("HEAD") == second
-        return " ".join(done.stderr.split())
+        said = " ".join(done.stderr.split())
+        assert f"`{by_hand}`, before any other git command in this checkout" in said
+        return said
 
     if case == "the-operator-switched-by-hand":
         git(pinned.repo, "switch", "-q", _BRANCH)
+    elif case == "git-does-not-know-it":
+        git(pinned.repo, "config", "--remove-section", f"submodule.{_MODULE}")
+        assert "not initialized" in refused()
     else:
         lock.touch()
-        said = refused()
-        assert f"`{by_hand}`" in said and "index.lock" in said
+        assert "index.lock" in refused()
         lock.unlink()
-    said = refused()
-    assert f"`{by_hand}`" in said and second in said and "commit it on the branch by hand" in said
+    assert "commit it on the branch by hand" in refused()
     if case == "its-pointer-is-committed-by-hand":
         git(pinned.repo, "commit", "-q", "-a", "-m", "Sample pointer by hand")
     else:
-        git(pinned.repo, *by_hand.split()[3:])
+        git(pinned.module, *by_hand.split()[3:])
     pinned.launched(pinned.call())
     assert pinned.status() == "" and len(pinned.records()) == 1
     assert pinned.stands_at() == pinned.pointer("HEAD") == (first if case.startswith("its-pointer") else second)
