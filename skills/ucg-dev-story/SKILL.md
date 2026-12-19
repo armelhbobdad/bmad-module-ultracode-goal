@@ -84,7 +84,7 @@ An UltraCode Goal run splits a story too large to drive into child rows in `spri
 - `{{story_key}}`: the child's own sprint-status key.
 - `{{parent_story_path}}`: the parent's story file, read only.
 - `{{claimed_acs}}`: the parent AC ids the child's row claims.
-- `{{review_findings}}`: on a re-loop only, the findings of that cycle's reviews and the gaps its trace leaves on the claimed ACs, each one an item to work through, less each one the run's log names as prescribed by an acceptance criterion and each one already parked on the deferred-work ledger. Beside them come the reasons of the gate verdict that sent the child back, as context: a reason is no item. Where a step says finding, it means such an item, a gap included.
+- `{{review_findings}}`: on a re-loop only, the findings of that cycle's reviews, the gaps its trace leaves on the claimed ACs, and the red that ended a cycle before trace and the `gate-gap:` lines, where the run's gate counts them among that re-loop's findings, each one an item to work through, less each one the run's log names as prescribed by an acceptance criterion and each one already parked on the deferred-work ledger, unless it is behind the production signal that failed (a violation the failed test review deducts for, a criterion the failed NFR assessment rates `FAIL`): that one is handed on, parked or not, unless it is prescribed. Beside them come the reasons of the gate verdict that sent the child back, as context: a reason is no item, that red apart. Where a step says finding, it means such an item, a gap included.
 
 When `{{parent_story_path}}` is provided, the workflow runs as written except:
 
@@ -100,7 +100,7 @@ When `{{parent_story_path}}` is provided, the workflow runs as written except:
 
 A gate can send a story back to this workflow with every task checked, and a fix round that never saw what the gate found would close at once. The run passes one more input, with a story path or with a decomposed child's inputs:
 
-- `{{review_findings}}`: on a re-loop only, the findings of that cycle's reviews and the gaps its trace leaves on criteria the story builds, each one an item to work through, less each one the run's log names as prescribed by an acceptance criterion and each one already parked on the deferred-work ledger: the run leaves the prescribed ones unfixed, since a fix would break the criterion. Beside them come the reasons of the gate verdict that sent the story back, as context: a reason is no item. Where a step says finding, it means such an item, a gap included.
+- `{{review_findings}}`: on a re-loop only, the findings of that cycle's reviews, the gaps its trace leaves on criteria the story builds, and the red that ended a cycle before trace and the `gate-gap:` lines, where the run's gate counts them among that re-loop's findings, each one an item to work through, less each one the run's log names as prescribed by an acceptance criterion and each one already parked on the deferred-work ledger, unless it is behind the production signal that failed (a violation the failed test review deducts for, a criterion the failed NFR assessment rates `FAIL`): that one is handed on, parked or not, unless it is prescribed. The run leaves the prescribed ones unfixed, since a fix would break the criterion. Beside them come the reasons of the gate verdict that sent the story back, as context: a reason is no item, that red apart. Where a step says finding, it means such an item, a gap included.
 
 When it is provided with a story path, the workflow runs as written except:
 

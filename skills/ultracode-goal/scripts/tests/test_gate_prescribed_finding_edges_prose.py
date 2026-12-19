@@ -352,17 +352,23 @@ def test_the_placement_pin_rejects_a_moved_fail_paragraph(move):
 _CHILD_RULE = "**For a decomposed child row, skip `ucg-create-story` entirely**"
 _CHILD_HANDED = (
     "On a re-loop, also hand it `review_findings`, which no review can write into a story file the child does not have: "
-    "the findings of that cycle's reviews and the gaps its trace leaves on criteria the story builds, each one an item to "
-    "work through, less each one the re-loop's `.decision-log.md` entry names as prescribed (`references/gate.md`) and "
-    "each one already parked on the deferred-work ledger. Beside them go the `reasons` of the gate verdict that sent the "
-    "child back, as context: a reason is no item."
+    "the findings of that cycle's reviews, the gaps its trace leaves on criteria the story builds, and the red that ended "
+    "a cycle before trace and the `gate-gap:` lines, where the `reloop` route in `references/gate.md` counts them among "
+    "that re-loop's findings, each one an item to work through, less each one the re-loop's `.decision-log.md` entry names "
+    "as prescribed (`references/gate.md`) and each one already parked on the deferred-work ledger, unless it is behind the "
+    "production signal that failed (a violation the failed test review deducts for, a criterion the failed NFR assessment "
+    "rates `FAIL`): that one is handed on, parked or not, unless it is prescribed. Beside them go the `reasons` of the gate "
+    "verdict that sent the child back, as context: a reason is no item, that red apart."
 )
 _INPUT_DESCRIBED = (
-    "- `{{review_findings}}`: on a re-loop only, the findings of that cycle's reviews and the gaps its trace leaves on the "
-    "claimed ACs, each one an item to work through, less each one the run's log names as prescribed by an acceptance "
-    "criterion and each one already parked on the deferred-work ledger. Beside them come the reasons of the gate verdict "
-    "that sent the child back, as context: a reason is no item. Where a step says finding, it means such an item, a gap "
-    "included."
+    "- `{{review_findings}}`: on a re-loop only, the findings of that cycle's reviews, the gaps its trace leaves on the "
+    "claimed ACs, and the red that ended a cycle before trace and the `gate-gap:` lines, where the run's gate counts them "
+    "among that re-loop's findings, each one an item to work through, less each one the run's log names as prescribed by "
+    "an acceptance criterion and each one already parked on the deferred-work ledger, unless it is behind the production "
+    "signal that failed (a violation the failed test review deducts for, a criterion the failed NFR assessment rates "
+    "`FAIL`): that one is handed on, parked or not, unless it is prescribed. Beside them come the reasons of the gate "
+    "verdict that sent the child back, as context: a reason is no item, that red apart. Where a step says finding, it "
+    "means such an item, a gap included."
 )
 
 

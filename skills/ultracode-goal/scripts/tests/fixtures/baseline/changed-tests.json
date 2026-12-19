@@ -1531,6 +1531,14 @@
       ],
       "outside": "bca4d29955f1022849577aa5acd73df663ab12087e602601585ef12caca3481e",
       "words": "the reviewed sentence of the status skill that runs on from the line on an advanced story's marker follows that line's new words; it says nothing of a hook's rejection"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "fd78377b556ccea84c70725c90d45ca040ba92cf66a92aeba9af3e1d4c70feb6",
+      "words": "the reviewed sentence on what a re-loop hands the dev step names the red that ended a cycle before trace and the gate's own lines too, and keeps a parked finding behind the failed signal; it sends no story anywhere"
     }
   ]
 }

@@ -20,6 +20,7 @@
     { "phase": "builder", "bytes": 204, "fragment": "gate-prescribed-finding-on-fail.yaml" },
     { "phase": "gate", "bytes": 119, "fragment": "gate-prescribed-finding-on-fail.yaml" },
     { "phase": "builder", "bytes": 332, "fragment": "ledger-source-dev.yaml" },
-    { "phase": "builder", "bytes": 100, "fragment": "stage-prose-kernel-form.yaml" }
+    { "phase": "builder", "bytes": 100, "fragment": "stage-prose-kernel-form.yaml" },
+    { "phase": "builder", "bytes": 395, "fragment": "gate-prescribed-finding-on-fail.yaml" }
   ]
 }

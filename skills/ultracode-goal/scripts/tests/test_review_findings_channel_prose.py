@@ -16,10 +16,17 @@ story with a file: at its task check (step 1), among the pending review items
 
 The gaps the cycle's trace leaves on the story's criteria go with them, each one
 an item like a finding: on a gate FAIL with clean reviews nothing else names the
-open criterion. The verdict's reasons go along as context and are no item, since
-a score that a prescribed finding holds down could never be resolved. A finding
-already parked on the deferred-work ledger is left out, so no row stays open for
-something that was fixed.
+open criterion. So do the two things the gate's `reloop` route counts among a
+re-loop's findings beside these: the red that ended a cycle before trace, where no
+review ran, and the open `gate-gap:` lines. Both are named by reference to that
+route, which says which lines count. The verdict's reasons go along as context
+and are no item, since a score that a prescribed finding holds down could never
+be resolved; that red is the one exception, as it stands in a reason alone. A
+finding already parked on the deferred-work ledger is left out, so no row stays
+open for something that was fixed, unless it is behind the production signal that
+failed: Execute parks every non-critical finding of a test review, those that hold
+its score under the bar among them, and without them the re-loop has nothing to
+fix.
 
 From the dev step: a non-critical defect it finds outside the story's own
 changes, in code an earlier story committed, reached only the run report, where
@@ -103,9 +110,17 @@ _EVERY_STORY = (
     "`review_findings`, less the same prescribed and parked ones, beside its story path."
 )
 # What both sides say of the input: what is an item, what is left out, and what is context.
-_GAPS = "the findings of that cycle's reviews and the gaps its trace leaves on {}, each one an item to work through, less"
+_RED, _LINES = " the red that ended a cycle before trace", " the `gate-gap:` lines"
+_GAPS = "the findings of that cycle's reviews, the gaps its trace leaves on {},"
+_THE_ROUTES = f" and{_RED} and{_LINES}, where {{}} counts them among that re-loop's findings, each one an item to work through, less"
 _PARKED = " and each one already parked on the deferred-work ledger"
-_CONTEXT = "of the gate verdict that sent the {} back, as context: a reason is no item."
+_BEHIND = (
+    ", unless it is behind the production signal that failed (a violation the failed test review deducts for, a criterion "
+    "the failed NFR assessment rates `FAIL`): that one is handed on, parked or not, unless it is prescribed"
+)
+_RED_APART = ", that red apart"
+_RUNS_GATE = "the run's gate"
+_CONTEXT = f"of the gate verdict that sent the {{}} back, as context: a reason is no item{_RED_APART}."
 _AN_ITEM = "Where a step says finding, it means such an item, a gap included."
 
 
@@ -117,39 +132,52 @@ def _execute_hands_every_story(text: dict[str, str]) -> bool:
     return -1 < child < prescribed < every < rule.index("**On a stack where Stage 3 could not generate")
 
 
-def _descriptions(text: dict[str, str]) -> list[tuple[str, str, str]]:
-    """Each place that says what a re-loop hands on: its text, whose criteria its gaps lie on, and whom it names."""
+def _descriptions(text: dict[str, str]) -> list[tuple[str, str, str, str]]:
+    """Each place that says what a re-loop hands on: its text, whose criteria its gaps lie on, whom it names, and what
+    it calls the gate's `reloop` route."""
     execute, dev = text["execute"], text["dev"]
     handed = execute[execute.index("`review_findings`") : execute.index("A story with a file gets its cycle's findings too")]
     inputs = re.findall(r"- `\{\{review_findings\}\}`: on a re-loop only, .*?(?= When (?:`\{\{parent_story_path\}\}`|it) is provided)", dev)
     assert len(inputs) == 2, "the skill describes its input for a decomposed child and for a story with a file"
     return [
-        (handed, "criteria the story builds", "child"),
-        (inputs[0], "the claimed ACs", "child"),
-        (inputs[1], "criteria the story builds", "story"),
+        (handed, "criteria the story builds", "child", "the `reloop` route in `references/gate.md`"),
+        (inputs[0], "the claimed ACs", "child", _RUNS_GATE),
+        (inputs[1], "criteria the story builds", "story", _RUNS_GATE),
     ]
 
 
 def _the_traces_gaps_are_items(text: dict[str, str]) -> bool:
     described = _descriptions(text)
-    return all(_GAPS.format(criteria) in place for place, criteria, _ in described) and all(
-        place.endswith(_AN_ITEM) for place, _, _ in described[1:]
+    return all(_GAPS.format(criteria) in place for place, criteria, *_ in described) and all(
+        place.endswith(_AN_ITEM) for place, *_ in described[1:]
     )
 
 
+def _what_else_the_route_counts_is_an_item(text: dict[str, str]) -> bool:
+    """The red and the lines, where the gate's own route counts them, which is what says which of the lines do."""
+    return all(
+        _GAPS.format(criteria) + _THE_ROUTES.format(route) in place for place, criteria, _, route in _descriptions(text)
+    ) and "with its red and every open `gate-gap:` line of its cycle that is neither" in text["gate"]
+
+
 def _a_reason_is_context(text: dict[str, str]) -> bool:
-    return all(_CONTEXT.format(whom) in place and place.count("reasons") == 1 for place, _, whom in _descriptions(text))
+    return all(_CONTEXT.format(whom) in place and place.count("reasons") == 1 for place, _, whom, _ in _descriptions(text))
 
 
 def _a_parked_finding_is_left_out(text: dict[str, str]) -> bool:
-    return all(_PARKED in place for place, _, _ in _descriptions(text)) and _EVERY_STORY in text["execute"]
+    return all(_PARKED in place for place, *_ in _descriptions(text)) and _EVERY_STORY in text["execute"]
+
+
+def _a_parked_finding_behind_the_failed_signal_is_handed_on(text: dict[str, str]) -> bool:
+    return all(f"{_PARKED}{_BEHIND}." in place for place, *_ in _descriptions(text))
 
 
 _INPUT = (
-    "- `{{review_findings}}`: on a re-loop only, the findings of that cycle's reviews and the gaps its trace leaves on "
-    "criteria the story builds, each one an item to work through, less each one the run's log names as prescribed by an "
-    "acceptance criterion and each one already parked on the deferred-work ledger: the run leaves the prescribed ones "
-    "unfixed, since a fix would break the criterion."
+    "- `{{review_findings}}`: on a re-loop only, "
+    + _GAPS.format("criteria the story builds")
+    + _THE_ROUTES.format(_RUNS_GATE)
+    + f" each one the run's log names as prescribed by an acceptance criterion{_PARKED}{_BEHIND}. The run leaves the "
+    "prescribed ones unfixed, since a fix would break the criterion."
 )
 _WORKS_THROUGH = (
     "Each finding is a review follow-up: steps 5 to 8 work through it as through a task, beside the review items the "
@@ -334,6 +362,8 @@ def _story_file_saved_for_a_child(text: dict[str, str]) -> dict[str, str]:
         pytest.param(_the_traces_gaps_are_items, None, id="the-traces-gaps"),
         pytest.param(_a_reason_is_context, None, id="the-verdicts-reasons"),
         pytest.param(_a_parked_finding_is_left_out, None, id="a-parked-finding"),
+        pytest.param(_a_parked_finding_behind_the_failed_signal_is_handed_on, None, id="a-parked-finding-behind-the-signal"),
+        pytest.param(_what_else_the_route_counts_is_an_item, None, id="the-red-and-the-open-lines"),
         pytest.param(_skill_lists_an_earlier_storys_defects, None, id="the-dev-step-lists-defects"),
         pytest.param(_execute_parks_each_one, None, id="execute-parks-them"),
         pytest.param(_license_lists_the_input, None, id="the-license-list"),
@@ -366,32 +396,46 @@ def test_findings_pass_between_the_run_and_every_dev_step(check, seeded):
                      id="a-prescribed-finding-handed-on"),
         *(
             pytest.param(check, file, old, new, id=f"{lost}-{where}")
-            for where, file, criteria, after, whom in (
-                ("handed-by-execute", "execute", "criteria the story builds", ", less each one the re-loop's", "child"),
-                ("described-for-a-child", "dev", "the claimed ACs", ", less each one the run's", "child"),
-                ("described-for-a-story", "dev", "criteria the story builds", ", less each one the run's", "story"),
+            for where, file, criteria, whom, then in (
+                ("handed-by-execute", "execute", "criteria the story builds", "child", ". Beside"),
+                ("described-for-a-child", "dev", "the claimed ACs", "child", ". Beside"),
+                ("described-for-a-story", "dev", "criteria the story builds", "story", ". The run leaves"),
             )
             for check, old, new, lost in (
-                (
-                    _the_traces_gaps_are_items,
-                    f" and the gaps its trace leaves on {criteria}, each one an item to work through{after}",
-                    f", each one an item to work through{after}",
-                    "gaps-not",
-                ),
+                (_the_traces_gaps_are_items, f", the gaps its trace leaves on {criteria}, and the red", ", and the red", "gaps-not"),
                 (
                     _a_reason_is_context,
-                    f"of the gate verdict that sent the {whom} back, as context: a reason is no item.",
+                    f"of the gate verdict that sent the {whom} back, as context: a reason is no item{_RED_APART}.",
                     f"of the gate verdict that sent the {whom} back, each one an item too.",
                     "reasons-as-items",
                 ),
+                (
+                    _a_reason_is_context,
+                    f"that sent the {whom} back, as context: a reason is no item{_RED_APART}.",
+                    f"that sent the {whom} back, as context: a reason is no item.",
+                    "the-red-as-context",
+                ),
+                (
+                    _what_else_the_route_counts_is_an_item,
+                    f"leaves on {criteria}, and{_RED} and{_LINES}, where",
+                    f"leaves on {criteria}, and{_LINES}, where",
+                    "the-red-not",
+                ),
+                (
+                    _what_else_the_route_counts_is_an_item,
+                    f"leaves on {criteria}, and{_RED} and{_LINES}, where",
+                    f"leaves on {criteria}, and{_RED}, where",
+                    "the-open-lines-not",
+                ),
+                (_a_parked_finding_is_left_out, f"{_PARKED}{_BEHIND}{then}", then, "a-parked-finding"),
+                (
+                    _a_parked_finding_behind_the_failed_signal_is_handed_on,
+                    f"{_PARKED}{_BEHIND}{then}",
+                    f"{_PARKED}{then}",
+                    "left-out-behind-the-failed-signal",
+                ),
             )
         ),
-        pytest.param(_a_parked_finding_is_left_out, "execute", f"(`references/gate.md`){_PARKED}", "(`references/gate.md`)",
-                     id="a-parked-finding-handed-by-execute"),
-        pytest.param(_a_parked_finding_is_left_out, "dev", f"{_PARKED}. Beside", ". Beside",
-                     id="a-parked-finding-described-for-a-child"),
-        pytest.param(_a_parked_finding_is_left_out, "dev", f"{_PARKED}: the run leaves", ": the run leaves",
-                     id="a-parked-finding-described-for-a-story"),
         pytest.param(_skill_describes_the_input_for_every_story, "dev", "only when no task is open and no finding was given",
                      "once no task is open", id="step-1-told-to-complete"),
         pytest.param(_skill_describes_the_input_for_every_story, "dev", "Step 8 names each resolved finding and its fix in",

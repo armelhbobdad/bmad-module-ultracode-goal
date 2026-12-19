@@ -1595,9 +1595,10 @@ _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z`*(\"-])")
 _GAP_ROUTE_SENTENCES = {
     "execute.md": (
         # Reviewed: what a re-loop hands the dev step, the trace's gaps on criteria
-        # the story builds among them. The route was decided before it; the
-        # sentence says what the fix round works on and sends no story anywhere.
-        ("On a re-loop, also hand it `review_findings`, which no review can write ", "88c14c277714"),
+        # the story builds among them, and the `gate-gap:` lines where the reloop
+        # route counts them. The route was decided before it; the sentence says
+        # what the fix round works on and sends no story anywhere.
+        ("On a re-loop, also hand it `review_findings`, which no review can write ", "ee9d821f3c44"),
     ),
     "gate.md": (
         # Reviewed: where a cap alone held the verdict back and each finding left
