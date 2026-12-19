@@ -556,8 +556,9 @@ _CLOSINGS = {
     ),
     "a-closing-entry-in-a-later-segment": (lambda pinned, run: pinned.close(run, _FIRST, "advance", _LATER), None),
     "another-runs-later-story": (
+        # Its launch finds this run's process gone, and the closing entry it leaves carries the first story's outcome.
         lambda pinned, run: pinned.made(*(call(session_id=_OTHER_SESSION) for call in (pinned.launch, _starting(pinned, _THIRD)))),
-        _AFTER_FIRST,
+        None,
     ),
     "a-later-story-started-in-no-run": (
         lambda pinned, run: pinned.made(pinned.start(_THIRD, session_id=_OTHER_SESSION)),

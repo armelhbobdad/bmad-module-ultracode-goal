@@ -1,0 +1,347 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pytest"]
+# ///
+"""Every place where the stage text ends a run makes the run-end call, `run_launch.py --end`.
+
+- `test_every_end_site_calls_end`: one case for each place a run ends. Finalize,
+  attended and headless, makes the call before the headless envelope is written
+  and before the health check, which halts an attended run. The Preflight
+  stage, which makes the launch, makes it at step 4's STOP, before the headless
+  emit, and at each attended stop of steps 2 and 5. Each headless emit of the
+  first stage makes it too. Beside each case stands a seeded one, which takes
+  the call out of that place, and the check of the place reports it.
+- `test_no_other_stop_or_emit`: the places are read from the text, not only
+  listed: each paragraph that stops the run or writes the headless envelope, in
+  every stage file, holds the call, goes through a place that does, or is one
+  of the reviewed sentences below, each with the reason it ends no run. Each
+  seeded case adds a stop or an emit that does none of these, in other words
+  than the text has, and the check reports it.
+- `test_a_restart_keeps_the_run`: where the operator is asked to restart Claude
+  Code and resume the conversation, the run goes on and no call is made before.
+- `test_the_way_out_reaches_the_operator`: Finalize passes on the line that
+  names the way out of the run rules, attended and headless, and keeps it out
+  of the JSON; preflight's attended stops show it too.
+- `test_a_failed_end_stops_nothing`.
+
+Every value here is invented.
+
+Stdlib + pytest only.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+_REFERENCES = Path(__file__).resolve().parents[2] / "references"
+_INGEST, _PREFLIGHT, _FINALIZE = "ingest-and-scope.md", "preflight.md", "finalize.md"
+
+_CALL = "<start path> -I -S -B {skill-root}/scripts/run_launch.py --end"
+_SECTION, _EMIT, _HEALTH = "### End the run", "## Headless output", "## Workflow health check (terminal)"
+_STEP_4 = "**End the run before the STOP**, attended or headless, after the unlatch and before the headless emit"
+_STEP_4_CALL = "The **run-end call** is step 2's launch call with `--end` as its only argument, in place of every other option."
+_STEP_4_REACH = "Every stop of this stage makes it, whichever step stops"
+_STAGE_1 = "**Each headless emit of this stage makes the run-end call first**"
+
+
+def _texts() -> dict[str, str]:
+    """Every stage file by its name."""
+    return {path.name: path.read_text(encoding="utf-8") for path in sorted(_REFERENCES.glob("*.md"))}
+
+
+def _flat(text: str) -> str:
+    return re.sub(r"\s+", " ", text)
+
+
+def _section(text: str, head: str) -> str:
+    """The section whose heading line is `head`; empty where the file has none."""
+    found = re.search(rf"^{re.escape(head)}\n(.*?)(?=^##+ |\Z)", text, re.M | re.S)
+    return found[1] if found else ""
+
+
+def _paragraph(text: str, *words: str) -> str:
+    """The one line of `text` that holds every one of `words`; empty where none does."""
+    lines = [line for line in text.splitlines() if all(word in line for word in words)]
+    assert len(lines) < 2, f"several lines hold {words}"
+    return lines[0] if lines else ""
+
+
+# ---------------------------------------------------------------------------
+# The places a run ends
+# ---------------------------------------------------------------------------
+
+
+def _finalize_calls(texts: dict[str, str]) -> bool:
+    """Finalize makes the call as one line of its own, for every route, attended and headless, before what follows it."""
+    text = texts[_FINALIZE]
+    section = _section(text, _SECTION)
+    order = [text.find(f"\n{head}\n") for head in ("## Surface the deferred-work ledger", _SECTION, "## Epic-complete hook", "## Escalation hook", _EMIT, _HEALTH)]
+    return (
+        -1 not in order
+        and order == sorted(order)
+        and section.splitlines().count(_CALL) == 1
+        and "Every route that reaches this stage ends the run here, attended and headless, whatever its outcome." in section
+        and "Before the hooks, the headless emit and the health check below, make this call:" in section
+    )
+
+
+def _finalize_emit_after_it(texts: dict[str, str]) -> bool:
+    """The headless envelope of Finalize, `complete` or `blocked`, is written after the call."""
+    return _finalize_calls(texts) and "The run-end call above comes before the adapter call" in _section(texts[_FINALIZE], _EMIT)
+
+
+def _step_4_calls(texts: dict[str, str]) -> bool:
+    """Step 4 makes the call for every stop of the stage, after the unlatch and before the headless emit."""
+    text = texts[_PREFLIGHT]
+    rule = _paragraph(text, _STEP_4)
+    step_4 = text[text.index("## 4. ") : text.index("\n## 5. ")]
+    return bool(rule) and rule in step_4 and _STEP_4_CALL in rule and _STEP_4_REACH in rule
+
+
+def _step_4_stops_after_it(texts: dict[str, str]) -> bool:
+    stop = _paragraph(texts[_PREFLIGHT], "If any fails: write the blockers")
+    return _step_4_calls(texts) and "make the run-end call (both at the end of this step), and **STOP**" in stop
+
+
+def _attended_stop(*words: str):
+    """The check of one attended stop of the Preflight stage, the line that holds `words`."""
+
+    def calls(texts: dict[str, str]) -> bool:
+        line = _paragraph(texts[_PREFLIGHT], *words)
+        unlatch = line.find("the unlatch command")
+        return _step_4_calls(texts) and -1 < unlatch < line.find("the run-end call")
+
+    return calls
+
+
+def _stage_1_calls(reason: str):
+    """The check of one headless emit of the first stage, the one whose `reason` this is."""
+
+    def calls(texts: dict[str, str]) -> bool:
+        text = texts[_INGEST]
+        rule = _paragraph(text, _STAGE_1)
+        return text.count(f'`reason` "{reason}') == 1 and f'"{reason}"' in rule and f"`{_CALL}`" in rule
+
+    return calls
+
+
+# Each place, its check, and what its seeded case takes out: the file, the words and what stands there then.
+_SITES = {
+    "finalize-attended": (_finalize_calls, (_FINALIZE, f"\n{_CALL}\n", "\n")),
+    "finalize-headless-envelope": (_finalize_emit_after_it, (_FINALIZE, "The run-end call above comes before the adapter call", "Go on")),
+    "preflight-step-4-stop": (_step_4_stops_after_it, (_PREFLIGHT, " and make the run-end call (both at the end of this step)", "")),
+    "preflight-headless-envelope": (_step_4_calls, (_PREFLIGHT, _STEP_4, "**End the run**, attended")),
+    "preflight-a-launch-that-fails-twice": (
+        _attended_stop("**When it exits non-zero,** the run is not launched"),
+        (_PREFLIGHT, "make the run-end call there, and show the operator the message", "and show the operator the message"),
+    ),
+    "preflight-a-remediation-commit-after-a-story-start": (
+        _attended_stop("Where a story was started in a run of this session already, stop"),
+        (_PREFLIGHT, "attended with the unlatch command and the run-end call at the end of step 4 first, headless through step 4's blocked exit: both", "both"),
+    ),
+    "preflight-a-refused-settings-write": (
+        _attended_stop("If the operator neither approves nor makes the write, the run stops here"),
+        (_PREFLIGHT, ", and make the run-end call there.", "."),
+    ),
+    "preflight-hooks-not-in-the-launch-form": (
+        _attended_stop("names a hooks reason, the run stops"),
+        (_PREFLIGHT, "(attended with the unlatch command and the run-end call at the end of step 4 first, headless through", "(headless through"),
+    ),
+    "preflight-another-reason-from-the-guard": (
+        _attended_stop("**Another reason from the guard**"),
+        (_PREFLIGHT, "make the run-end call there, and point the operator at", "and point the operator at"),
+    ),
+    "preflight-a-session-that-runs-no-hooks": (
+        _attended_stop("or the resumed session still does not refuse the call, stop"),
+        (_PREFLIGHT, " Make the run-end call there too.", ""),
+    ),
+    "preflight-a-declined-briefing": (
+        _attended_stop("If the operator declines, the run stops here"),
+        (_PREFLIGHT, "make the run-end call there, then stop.", "then stop."),
+    ),
+    "ingest-no-bmad-project": (_stage_1_calls("not a BMAD project"), (_INGEST, '"not a BMAD project", "epic', '"epic')),
+    "ingest-an-epic-already-complete": (_stage_1_calls("epic already complete"), (_INGEST, '"epic already complete" and', "and")),
+    "ingest-an-epic-it-cannot-resolve": (_stage_1_calls("epic unresolved"), (_INGEST, _CALL, "the call")),
+}
+
+
+@pytest.mark.parametrize("site", [name for site in _SITES for name in (site, f"seeded-{site}")])
+def test_every_end_site_calls_end(site):
+    holds, (file, old, new) = _SITES[site.removeprefix("seeded-")]
+    texts = _texts()
+    if site.startswith("seeded-"):
+        assert texts[file].count(old) == 1, old
+        texts[file] = texts[file].replace(old, new)
+        assert not holds(texts), "the check holds with the call taken out"
+    else:
+        assert holds(texts)
+
+
+# ---------------------------------------------------------------------------
+# No other place
+# ---------------------------------------------------------------------------
+
+# A sentence that stops the run, or the session that conducts it. `Stop` with a capital is Claude Code's hook event.
+_STOPS = re.compile(r"\b(?:stop|stops|stopped|STOP|STOPs|halt|halts|abort|aborts|ends? the (?:run|session|invocation)|exit the run)\b")
+_HOOK = re.compile(r"\bStop (?:hook|budget|group)\b")
+# A sentence that writes the headless envelope.
+_EMITS = re.compile(r"headless_envelope\.py (?:complete|blocked)|\bemit (?:the|that|this|its|a|an) (?:same )?(?:five-key |final |canonical )*(?:blocked |complete )?(?:JSON|envelope)\b")
+# What a stop says where it goes through a place that makes the call.
+_THROUGH = (
+    "through step 4's blocked exit",
+    "through step 4 ",
+    "step 4 stops the run",
+    "let the hard gate (step 4) stop the run",
+    "stop as the branch step's last bullet says",
+    "run-end call",
+)
+# Each other sentence that holds such a word in the files where a run starts or ends, and why it ends no launched run.
+_REVIEWED = {
+    "this stage reaches no launch, and an attended stop of it has nothing open": (
+        "and `bmad-sprint-planning` (to generate the sprint plan), and **stop**.",
+        "This is the only absence that hard-stops at Stage 1;",
+        "that is not a hard stop at this stage:",
+        "stop and ask (headless:",
+    ),
+    "the rule of the recall latch, whose stops each make the call at their own place": (
+        "**Any stop after this step that does not reach Finalize runs it first**",
+        "a refused settings write that stops preflight, a declined launch confirm, an operator who aborts at a checkpoint",
+    ),
+    "no kernel script starts there, this call's among them": ("Surface the line and stop: no session can change the locale",),
+    "a check that refuses, whose stop step 4's rule takes in": (
+        "(surface the line and stop:",
+        "it ended in the segment launch's one-line refusal, so show that line and stop.",
+    ),
+    "a launch that stopped part-way, not the run": ("as a launch stopped part-way leaves it", "broken by anything but stopped launches"),
+    "a sub-skill that halts, which step 4 turns into a stop": (
+        "ATDD in Stage 3 hard-halts without a configured framework",
+        "`bmad-testarch-ci` halts if the framework is absent",
+        "`bmad-generate-project-context` stops at interactive menus",
+        "never reaches the remediation halt catch-all below",
+        "are interactive and will halt an unattended run",
+        "the CI scaffold halts without a framework",
+        "**Remediation halt catch-all.**",
+        "This mirrors Execute's sub-skill halt catch-all;",
+    ),
+    "a sentence about step 4's STOP": (
+        "a run that STOPs at step 4 now leaves the operator checked out",
+        "When the run then stops at step 4, name the commit",
+        "the reds clause fails and the run stops.",
+        "the run its reason for stopping",
+        'FAILS the gate under the "If any fails',
+        "**Remove the recall latch before the STOP**",
+        "when that fails too, stop all the same",
+        "this is not step 4's stop",
+        "the run has stopped here (interactive)",
+    ),
+    "a refused write, whose attended and headless stops are the two bullets below it": (
+        "until the assertion that write serves has passed, as a stop.",
+    ),
+    "a guard that cannot start refuses this call too": ("stop, and say in your reply what the refusal showed",),
+    "the hook event of one response, or a call that waits for approval": (
+        "every time it stopped, so a run could evade the budget",
+        "the budget hook never blocks a stop by design",
+        "lets each stop through;",
+        "sends each stop back",
+        "each stop goes through too;",
+        "the stage's own calls would stop for approval",
+    ),
+    "the end of a run whose call Finalize has made": ("**Attended, it presents every finding and halts**",),
+    "no other run stops this one": ("No other open run stops it.",),
+    "the emit of step 4's exit, which its run-end rule comes before": (
+        "instead emit the blocked JSON in the canonical five-key shape",
+        "--blockers <a JSON file of the ordered blocker list> --impl-artifacts {workflow.implementation_artifacts}`",
+    ),
+}
+
+
+def _sentences(text: str) -> list[str]:
+    return re.split(r"(?<=[.:;?])\s+|\n+", text)
+
+
+def _is_reviewed(sentence: str) -> bool:
+    words = [_flat(held) for group in _REVIEWED.values() for held in group]
+    return any(held in _flat(sentence) or _flat(sentence) in held for held in words)
+
+
+def _unled(text: str) -> list[str]:
+    """Each sentence of a stage text that writes the headless envelope, or that stops the run in a paragraph that
+    neither makes the run-end call nor goes through a place that does, the reviewed ones apart."""
+    found = []
+    for line in text.splitlines():
+        led = any(words in line for words in _THROUGH)
+        for sentence in filter(None, _sentences(line)):
+            stops = not led and _STOPS.search(_HOOK.sub("", sentence))
+            if (stops or _EMITS.search(sentence)) and not _is_reviewed(sentence):
+                found.append(sentence)
+    return found
+
+
+def _emits_outside(texts: dict[str, str]) -> list[str]:
+    """Each sentence that writes the envelope in a stage file that is none of the three whose emits the cases above hold,
+    and does not leave it to Finalize, the sixth stage."""
+    others = [text for name, text in texts.items() if name not in (_INGEST, _PREFLIGHT, _FINALIZE)]
+    return [sentence for text in others for sentence in _sentences(text) if _EMITS.search(sentence) and "in Stage 6" not in sentence]
+
+
+# A stop or an emit put into a stage file, in the words of none there is.
+_SEEDS = {
+    "seeded-a-stop-after-the-launch": (_PREFLIGHT, "\n## 3. ", "\nWhere the sample check fails, log it and halt.\n"),
+    "seeded-an-attended-stop-in-step-5": (_PREFLIGHT, "\n### Launch briefing", "\nAttended, tell the operator and end the run.\n"),
+    "seeded-an-aborted-run": (_PREFLIGHT, "\n## 4. ", "\nOn a sample finding the operator aborts.\n"),
+    "seeded-an-emit-in-another-stage": ("execute.md", "\n### Escalation sidecar", "\nThen emit the blocked JSON and leave.\n"),
+    "seeded-an-emit-by-its-command-line": ("gate.md", "\n## ", "\nRun `headless_envelope.py blocked` here.\n"),
+}
+
+
+@pytest.mark.parametrize("case", ["the-stage-text", *_SEEDS])
+def test_no_other_stop_or_emit(case):
+    texts = _texts()
+    if case != "the-stage-text":
+        file, before, added = _SEEDS[case]
+        at = texts[file].index(before)
+        texts[file] = texts[file][:at] + added + texts[file][at:]
+    found = [*_unled(texts[_PREFLIGHT]), *_emits_outside(texts)]
+    if case == "the-stage-text":
+        assert found == []
+        text = _flat(" ".join(texts.values()))
+        assert [words for group in _REVIEWED.values() for words in group if _flat(words) not in text] == [], "a reviewed sentence is gone"
+    else:
+        assert len(found) == 1 and found[0] in added, found
+
+
+# ---------------------------------------------------------------------------
+# What the call says, and what it stops
+# ---------------------------------------------------------------------------
+
+
+def test_a_restart_keeps_the_run():
+    line = _paragraph(_texts()[_PREFLIGHT], "ask them to quit Claude Code, resume this conversation")
+    kept = "The run goes on across that restart, so make no run-end call before it: a resumed session keeps its session id"
+    assert kept in line
+    # The stop that follows a declined restart comes after it, and makes the call.
+    assert line.index(kept) < line.index("If the operator declines, or the resumed session still does not refuse the call, stop")
+    rule = _paragraph(_texts()[_PREFLIGHT], _STEP_4)
+    assert "Two places in step 5 leave the run open: a guard that cannot start" in rule and "after which the run goes on" in rule
+
+
+def test_the_way_out_reaches_the_operator():
+    texts = _texts()
+    section = _flat(_section(texts[_FINALIZE], _SECTION))
+    assert "**Pass its `way_out` line on, as printed.**" in section and "a new Claude Code session" in section
+    assert "Attended, show it to the operator now. Headless, add it as the last line of `run-report.md`, and never to the JSON" in section
+    assert "attended, show the operator its `way_out` line as printed" in _paragraph(texts[_PREFLIGHT], _STEP_4)
+
+
+def test_a_failed_end_stops_nothing():
+    texts = _texts()
+    section = _flat(_section(texts[_FINALIZE], _SECTION))
+    assert "**This never gates.** When the call is refused or exits non-zero, log what it printed and make it once more" in section
+    assert "a later launch closes the run once this session's process is gone" in section
+    rule = _paragraph(texts[_PREFLIGHT], _STEP_4)
+    assert "when that fails too, stop all the same, the headless emit included: a later launch closes the run" in rule
+    assert "whatever it prints or exits with, emit the JSON all the same" in _paragraph(texts[_INGEST], _STAGE_1)

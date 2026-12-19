@@ -1,0 +1,4 @@
+type: changed
+scope: ultracode-goal
+summary: |
+  Finalize's output gains a line that names the way out of the run rules: a new Claude Code session. Every end of an UltraCode Goal run now closes the run with a call of its own, `run_launch.py --end`: Finalize, attended and headless, each write of the headless envelope, and each stop of the Preflight stage after the launch. The call records the outcome of the last story the run started, read again from that story's gate files under the run's own gate profile and never as a pass where they cannot be read, then the end of the run, and it prints the id of the run it ended, that outcome and the way out. An attended run shows that line to the operator, and a headless one adds it as the last line of `run-report.md`; the headless JSON is unchanged. Called from a session with no open run, it changes nothing and exits 0. A launch that finds the process of an earlier run gone records the same outcome for that run's last story.

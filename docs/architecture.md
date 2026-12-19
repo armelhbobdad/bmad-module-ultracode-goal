@@ -56,7 +56,7 @@ skills/ultracode-goal/
 ├── scripts/                       # Deterministic truth (kernel start form once pinned; `uv run` in 8.0.0's form)
 │   ├── preflight_check.py         #   mechanical preflight facts + blocker budget
 │   ├── rearm.py                   #   the one recovery command, typed in a terminal when UCG's armed hooks cannot start or refuse their own start: re-arms them in the kernel start form, else refuses
-│   ├── run_launch.py              #   launches a run: creates the Epic branch where it is absent, records the run's session and its `claude` process from the guard's handoff slot, and closes each run whose process is gone
+│   ├── run_launch.py              #   launches a run: creates the Epic branch where it is absent, records the run's session and its `claude` process from the guard's handoff slot, and closes each run whose process is gone; with `--end`, ends the session's run and records its last story's outcome
 │   ├── remediation_commit.py      #   commits the tracked changes there are before a run's first story, on the Epic branch, and records the branch's move
 │   ├── gate_eval.py               #   gate status -> verdict (the completion authority)
 │   ├── operator_owed.py           #   is a gate FAIL owed only operator-evidence ACs' records? (fail-closed)

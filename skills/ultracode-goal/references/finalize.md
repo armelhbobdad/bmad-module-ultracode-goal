@@ -129,6 +129,20 @@ A run that stopped on an `evidence-commit-rejected` escalation keeps the verdict
 
 Show the user **this run's Epic heading** from the ledger at `{workflow.deferred_work_path}`: the open items under that one heading, their severity and suggested actions, so nothing parked during the run is invisible at handoff. The ledger holds one heading per Epic across runs; do not surface other Epics' parked work. If the file (or this Epic's heading) does not exist, say so plainly: nothing was deferred this run.
 
+### End the run
+
+Every route that reaches this stage ends the run here, attended and headless, whatever its outcome. Before the hooks, the headless emit and the health check below, make this call:
+
+```
+<start path> -I -S -B {skill-root}/scripts/run_launch.py --end
+```
+
+It closes the run this session belongs to, the one Stage 2's launch call opened: it records the outcome of the last story the run started, read again from that story's gate files, then the end of the run. With no open run, as on a repository no 9.0.0 launch has pinned, it changes nothing and exits 0. It prints one JSON object: log `ended` and `story_outcome` to `.decision-log.md`. An outcome that reads `unreadable` changes no verdict of this run: log its reasons and go on.
+
+**Pass its `way_out` line on, as printed.** The end of a run does not lift the run rules from its session, and that line names what leaves them: a new Claude Code session. Attended, show it to the operator now. Headless, add it as the last line of `run-report.md`, and never to the JSON, whose keys are fixed.
+
+**This never gates.** When the call is refused or exits non-zero, log what it printed and make it once more; when that fails too, log that and go on. The status, the recorded run-status and the emitted JSON stay what they were, and a later launch closes the run once this session's process is gone.
+
 ## Epic-complete hook
 
 This hook fires **only when the Epic-level gate verdict was `advance`** (a `complete` run) and its evidence is committed. On a `blocked` run (a story escalated, so the Epic never advanced or the evidence commit of its last story waits on the operator), skip this step entirely; a "notify success" command must not fire on a blocked Epic.
@@ -149,7 +163,7 @@ This is a side effect on the way out, never a gate on the exit: a hook that erro
 
 ## Headless output
 
-In headless (`-H`), build the final JSON **through the `scripts/headless_envelope.py` adapter** (never hand-composed here), run the Workflow health check (below), then emit the JSON and stop. `status` is `complete` when the Epic-level gate advanced and its evidence is committed, or `blocked` when a story escalated, the last story's `evidence-commit-rejected` included, though the Epic-level gate advanced before it (`references/gate.md`), and the adapter has one entry point per shape, `build_complete_envelope` and `build_headless_envelope`, each run through its command line, which prints the same bytes as the call (`--report` and `--deferred-work` left out when that file was not produced). Write the blocker list with the Write tool to a file in this run's folder first and name it: the adapter also reads `-` from stdin, but on a repository a segment launch pinned the call names a file, since the guard refuses a kernel call fed on stdin:
+In headless (`-H`), build the final JSON **through the `scripts/headless_envelope.py` adapter** (never hand-composed here), run the Workflow health check (below), then emit the JSON and stop. The run-end call above comes before the adapter call, since an automator may start the next session as soon as `run-result.json` is there. `status` is `complete` when the Epic-level gate advanced and its evidence is committed, or `blocked` when a story escalated, the last story's `evidence-commit-rejected` included, though the Epic-level gate advanced before it (`references/gate.md`), and the adapter has one entry point per shape, `build_complete_envelope` and `build_headless_envelope`, each run through its command line, which prints the same bytes as the call (`--report` and `--deferred-work` left out when that file was not produced). Write the blocker list with the Write tool to a file in this run's folder first and name it: the adapter also reads `-` from stdin, but on a repository a segment launch pinned the call names a file, since the guard refuses a kernel call fed on stdin:
 
 ```
 <start path> -I -S -B {skill-root}/scripts/headless_envelope.py complete --decision-log <path to this run's .decision-log.md> --report <run-report.md path> --deferred-work {workflow.deferred_work_path} --impl-artifacts {workflow.implementation_artifacts}
