@@ -315,8 +315,8 @@ The two dispositions are genuinely different things, not two names for one:
   yet, and deleting it would discard every one of them. Let the script do that removal
   rather than editing the file by hand: it is the component that owns these ids, and a
   second writer hand-editing the registry is how the id an answer is keyed to goes missing. Leave the raw
-  `.escalation-<story_id>.md` marker alone: it is the Stop hook's record that a story's
-  turns reached `max_turns_per_story`, not an escalation, and no close answers it.
+  `.escalation-<story_id>.md` marker alone: it is an earlier release's Stop hook's
+  record that a story's turns reached `max_turns_per_story`, not an escalation, and no close answers it.
   **Closing a `budget-overrun` escalation leaves that story's turn counter alone.** No run
   writes that kind now: only a sidecar an 8.x release left open carries it. Record the
   operator's answer, delete only the sidecar, and leave

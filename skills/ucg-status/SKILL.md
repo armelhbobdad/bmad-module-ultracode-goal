@@ -193,10 +193,11 @@ Three things are worth saying out loud alongside it:
 the block carries one of two lines, and they mean different things:
 
 - `escalation (unpromoted: no gate verdict yet, or the session ended before Execute
-  promoted it)`: only the Stop hook's raw marker is on disk, for a story that has not
-  advanced. The marker records that the story's turns reached `max_turns_per_story`,
-  and that is all: it stops nothing, and no gate, resume or story start acts on it,
-  whatever the line's own words say. Say that nothing is pending for it, and leave the
+  promoted it)`: only a raw marker is on disk, for a story that has not advanced. An
+  earlier release's Stop hook wrote it, and this release's writes none. The marker
+  records that the story's turns reached `max_turns_per_story`, and that is all: it
+  stops nothing, and no gate, resume or story start acts on it, whatever the line's own
+  words say. Say that nothing is pending for it, and leave the
   marker alone.
 - `escalation (typed record present but unreadable)` - the `escalation-<story>.json` named
   on the `- source:` line was written and then would not parse, which is the half-written
@@ -209,9 +210,10 @@ escalation. A story counts as
 advanced when its heartbeat entry's verdict is `advance` or `defer`, or when its
 `sprint-status.yaml` row reads `done` (the heartbeat does not list a story the gate
 advanced in an 8.x invocation before the last one, or before another Epic's run last
-wrote the heartbeat). It renders under stories as `turn ceiling reached; the story advanced at its gate,
-so this is a sizing note and nothing is pending`, on that story's row, or on a line of
-its own when the heartbeat no longer lists it, and not under escalations.
+wrote the heartbeat). It renders under stories as `turn ceiling reached in an earlier
+release; the story advanced at its gate, so this records a count and nothing is
+pending`, on that story's row, or on a line of its own when the heartbeat no longer
+lists it, and not under escalations.
 
 A marker and an unreadable sidecar can both be on disk for one story, and the marker wins
 the render, so an `unpromoted` block is worth one directory check before you say that

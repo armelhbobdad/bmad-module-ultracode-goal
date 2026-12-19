@@ -1116,8 +1116,21 @@ _BESIDE = {
             "the same value preflight already injects into the hook environment where UCG's hooks start through `uv run`, "
             "and the one the segment record holds that a 9.0.0 launch wrote from that resolved value, from which the "
             "Stop hook takes its ceiling on a repository that launch pinned and whose UCG hooks start in the kernel "
-            "start form,",
-            "the same value preflight already injects into the hook environment,",
+            "start form",
+            "the same value preflight already injects into the hook environment",
+        ),
+    ),
+    "execute-heartbeat-ceiling-changed-since": (
+        "skills/ultracode-goal/references/execute.md",
+        "`budget_used` has exactly two sub-keys and no third",
+        (
+            "There the hook keeps the ceiling the last segment launch recorded, so a value changed since reaches it at "
+            "the next launch, and until then the two numbers can differ.",
+        ),
+        (
+            ". There the hook keeps the ceiling the last segment launch recorded, so a value changed since reaches it at "
+            "the next launch, and until then the two numbers can differ.",
+            ", so the number reported here and the number the hook records its turns beside cannot drift apart.",
         ),
     ),
     "troubleshooting-stop-hook-values": (

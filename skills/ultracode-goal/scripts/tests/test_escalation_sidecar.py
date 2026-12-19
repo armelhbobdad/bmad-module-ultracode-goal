@@ -177,9 +177,10 @@ _OPEN_VOCAB_CHECKS = {
 }
 
 _MARKER_CHECKS = {
-    # The hook's marker was once promoted: after `/goal` returned, then at the
-    # end of the story's drive, then when the gate escalated the story on its
-    # turn count. It is a record now, and no route writes a sidecar from it.
+    # An earlier release's hook wrote the marker, and it was promoted: after
+    # `/goal` returned, then at the end of the story's drive, then when the gate
+    # escalated the story on its turn count. One left there is a record, and no
+    # route writes a sidecar from it.
     "names the hook's dotted markdown": lambda s: ".escalation-<story_id>.md" in s,
     "says nothing promotes it": lambda s: "**The turn marker is a record, and nothing promotes it.**" in s,
     "writes no sidecar from it": lambda s: "Write no typed sidecar from it, escalate no story for it" in s,
@@ -189,7 +190,11 @@ _MARKER_CHECKS = {
     "leaves the markdown in place": lambda s: bool(
         re.search(r"never delete it, never rewrite it", s, re.I)
     ),
-    "says whose record it is": lambda s: "It is the hook's own record of the count" in s,
+    "says whose record it is": lambda s: "It is the earlier hook's own record of the count" in s,
+    "says this release writes none": lambda s: (
+        "An earlier release's `budget_stop.py` Stop hook wrote its own markdown" in s
+        and "This release's hook writes none." in s
+    ),
     "keeps the Stop hook a recorder that emits no JSON": lambda s: bool(
         re.search(r"it records a count, emits no JSON, starts no process and stops nothing", s)
     ),
@@ -280,6 +285,14 @@ def test_budget_marker_is_promoted_by_nothing():
     end = section.index("(`references/preflight.md`).", start)
     mutant = section[:start] + "**Delete the markdown once the story has advanced.**" + section[end:]
     assert _unmet(_MARKER_CHECKS, mutant) == ["leaves the markdown in place", "says whose record it is"]
+
+    # and the hook of this release told to write it, as the text once said
+    for now, before in (
+        ("An earlier release's `budget_stop.py` Stop hook wrote", "The `budget_stop.py` Stop hook writes"),
+        (" This release's hook writes none.", ""),
+    ):
+        assert section.count(now) == 1
+        assert _unmet(_MARKER_CHECKS, section.replace(now, before)) == ["says this release writes none"]
 
     # and the promotion recipe put back beside the rule
     recipe = (

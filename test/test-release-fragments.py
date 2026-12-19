@@ -44,13 +44,18 @@ def validator_errors(name: str, text: str) -> list[str]:
 
 TURNS = "max-turns-record-only.yaml"
 # The first sentence names every kind of fix attempt and the two bounds that
-# come later; the second is the one repair it leaves out.
+# come later, the second the two limits that stay from 8.x, and the third the
+# one repair the first leaves out.
 NO_LIMIT = (
-    "Fix attempts inside a story before its gate gives a verdict have no limit in 9.0.0: the sweep before the commit, "
+    "Apart from two limits 8.x already had, fix attempts inside a story before its gate gives a verdict have no limit in 9.0.0: the sweep before the commit, "
     "a commit a git hook rejects and its retry, the claim check run again until it is clean, the re-verification after "
     "the commit, and the story skill's own fix of a red check open no fix round and stop nothing; 9.3.0 brings the "
     "bounds that measure work: in drive mode a spawn with no liveness signal for 45 minutes ends as a stall, and a "
     "story that reaches 16 cumulative session-hours is parked as story-overrun."
+)
+TWO_LIMITS = (
+    "The two limits that stay: a commit message a `commit-msg` hook rejects is reworded at most twice, and then the "
+    "story escalates; a backfill of tests at the gate gets at most two fixes, and then the cycle ends at a re-loop."
 )
 ONE_REPAIR = (
     "The one repair a test review under 80 gets before the commit, with one more review when the repair changed a "
@@ -66,6 +71,22 @@ RECORD_ONLY = {
     "the key still resolves": r"keep the key or drop it",
     "what to do with an open escalation": r"`budget-overrun`[^.]*`/ucg-resolve`",
 }
+# A clause that has turns, or the number set for them, act on a story, and the
+# words that deny it or tell of an earlier release. A clause is judged alone, so
+# a denial in the next one does not cover it.
+OF_TURNS = re.compile(r"\bturns?\b|\bturn count\b|\bceiling\b|`max_turns_per_story`|\b(?:that|the) number\b", re.I)
+ACTS = re.compile(r"\b(?:bound|limit|cap|stop|halt|end|split|decompose|escalate|park)(?:s|ed|ped|ting|ping|ing)?\b", re.I)
+DENIED = re.compile(r"\b(?:no|not|never|nothing|neither|used to|relied on)\b", re.I)
+
+
+def still_bound(*texts: str) -> list[str]:
+    """Each clause that says turns still bound, stop or split a story."""
+    return [
+        clause.strip()
+        for text in texts
+        for clause in re.split(r"(?<=[.;:])\s+", text)
+        if OF_TURNS.search(clause) and ACTS.search(clause) and not DENIED.search(clause)
+    ]
 
 
 def turns_fragment_gaps(text: str) -> list[str]:
@@ -80,11 +101,13 @@ def turns_fragment_gaps(text: str) -> list[str]:
         gaps.append("the summary does not say that turns are recorded")
     if NO_LIMIT not in sentences:
         gaps.append("no sentence of its own says that fix attempts before the verdict have no limit")
+    if TWO_LIMITS not in sentences:
+        gaps.append("no sentence of its own names the two limits that stay from 8.x")
     if ONE_REPAIR not in sentences:
         gaps.append("no sentence of its own says what the one repair of a low test review counts as")
     if re.search(r"\bturns?\b", "".join(s for s in sentences if "9.3.0" in s), re.I):
         gaps.append("the bounds 9.3.0 brings are told in turns")
-    return gaps
+    return gaps + [f"turns still act on a story: {clause}" for clause in still_bound(summary, migration)]
 
 
 def test_max_turns_record_only_fragment():
@@ -106,7 +129,11 @@ LOST = {
     "the-repair-opens-no-round": ("opens no fix round either and is not counted", "is one more fix round"),
     "the-repair-happens-once": ("it happens at most once each time the story passes its review step, ", ""),
     "the-send-back-is-the-failed-round": (", and when the score stays under 80 the gate's send-back is the failed round", ""),
-    "two-sentences-in-one": ("story-overrun. The one repair", "story-overrun; the one repair"),
+    "two-sentences-in-one": ("at a re-loop. The one repair", "at a re-loop; the one repair"),
+    "the-two-limits-that-stay": (f" {TWO_LIMITS}", ""),
+    "the-rewordings-limit": ("is reworded at most twice, and then the story escalates", "is reworded until it passes"),
+    "the-backfills-limit": ("gets at most two fixes, and then the cycle ends at a re-loop", "is fixed until it passes"),
+    "fix-attempts-with-no-exception": ("Apart from two limits 8.x already had, fix attempts", "Fix attempts"),
     "the-key": ("`max_turns_per_story`", "the turn setting"),
     "the-record": ("records each story's turns beside", "limits each story's turns to"),
     "the-type": ("type: breaking", "type: changed"),
@@ -118,6 +145,25 @@ def test_the_turns_fragment_check_rejects_a_lost_fact(old, new):
     data = (CHANGES / TURNS).read_text(encoding="utf-8")
     assert old in data, "the mutant must change the text"
     assert turns_fragment_gaps(data.replace(old, new))
+
+
+# A sentence that has turns still act on a story, put in beside the rest.
+STILL_BOUND = {
+    "bound": "Turns still bound a story in drive mode.",
+    "stop": "A story whose turns reach `max_turns_per_story` stops there.",
+    "split": "A story past the turn ceiling is split before its next start.",
+    "escalates-at-the-number": "At that number the story escalates, as before.",
+    "beside-a-clause-that-denies": "The count is no escalation: a resume still stops at the ceiling.",
+}
+
+
+@pytest.mark.parametrize("key", ["summary", "migration"])
+@pytest.mark.parametrize("sentence", [pytest.param(said, id=f"seeded-{name}") for name, said in STILL_BOUND.items()])
+def test_the_turns_fragment_check_reports_turns_that_still_bound(sentence, key):
+    data = yaml.safe_load((CHANGES / TURNS).read_text(encoding="utf-8"))
+    data[key] = f"{data[key].strip()} {sentence}"
+    gaps = turns_fragment_gaps(yaml.safe_dump(data, allow_unicode=True, width=10**6))
+    assert gaps == [f"turns still act on a story: {re.split(r'(?<=:) ', sentence)[-1]}"]
 
 
 @pytest.mark.parametrize(

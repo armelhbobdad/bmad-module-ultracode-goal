@@ -30,6 +30,8 @@ _MARKER_HEAD = "**The turn marker is a record, and nothing promotes it.**"
 _MARKER_CLAUSES = (
     _MARKER_HEAD,
     "`{workflow.implementation_artifacts}/.escalation-<story_id>.md`",
+    "An earlier release's `budget_stop.py` Stop hook wrote",
+    "This release's hook writes none.",
     "Despite its name it is no escalation",
     "starts no process and stops nothing",
     "Write no typed sidecar from it, escalate no story for it,",

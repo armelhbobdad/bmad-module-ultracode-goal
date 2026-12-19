@@ -1468,6 +1468,69 @@
         "test_the_index_spelling_matches_after_a_case_only_rename": "71fac6766dab01080910174192bbe30e3c0ec37db42d4f6a8af350c8ad0f627d"
       },
       "words": "each skip reason names the macOS job, which runs these three tests, where it named the Windows leg, which no longer does; the assertions are the same"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_branch_remediation.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_retired_claims_stay_out": "7a15afe027a2228922be90fd310784e2b799e52c0cf9600fc2e10305fa6567d0"
+      },
+      "words": "the docstring says what makes the branch and its commit, two kernel calls the armed guard lets through, where it said the guard was disarmed for them; the assertions are the same"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_status_renderer.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_an_advanced_storys_ceiling_marker_is_a_sizing_note": "230f1d378d451fbdbbe54d3f031759cc95d94a64efa64f496a2e7696e5cefc3a"
+      },
+      "outside": "12055797cdce6a8cd4dc97dba300bcc3e27b0f743dc606a5cb55635270dc8089",
+      "words": "the line for an advanced story's marker says that an earlier release recorded a count, where it called the marker a sizing note; its assertions are the same"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/fixtures/ucg_status/status_render_writes.py.txt",
+      "done": [
+        "regenerated"
+      ],
+      "sha256": "9c59517603fb0ff914bf8a59222a79577fd6e6c45d054fec1231a2da91341918",
+      "words": "the shipped renderer plus its one added write, made again after the renderer's line and comments on an earlier release's marker changed"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_escalation_sidecar.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "ee823535d7acd420b6bfc3072ffa68b91a506fa84719c81209f57f721455ca1b",
+      "words": "the marker's checks name the earlier release whose hook wrote it, and a new one holds the sentence that this release's hook writes none, with a case for each half"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_pass_over_turn_ceiling.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "6081be28bebff72d70571335982c28464316dde0a4c69bf9bf867153f82e4194",
+      "words": "the marker's clauses gain the two that say an earlier release's hook wrote it and this release's writes none, each with the case that drops it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "extended",
+        "reviewed list extended"
+      ],
+      "outside": "0f8c6245aa74458bf4dd2578795e890658e51d16a0b8f62f01fe3d357aaba227",
+      "words": "the scan also reads that, the or this number, and a wake-up, as words for the turns, with a seeded sentence each; the reviewed lists gain the sentences it now finds and the reworded ones on an earlier release's marker and the hook's ceiling; new tests pin the two sentences that say the marker is no escalation"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "bca4d29955f1022849577aa5acd73df663ab12087e602601585ef12caca3481e",
+      "words": "the reviewed sentence of the status skill that runs on from the line on an advanced story's marker follows that line's new words; it says nothing of a hook's rejection"
     }
   ]
 }

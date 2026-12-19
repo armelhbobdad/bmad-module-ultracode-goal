@@ -74,7 +74,10 @@ VALIDATE_SKILLS = REPO_ROOT / "tools" / "validate-skills.js"
 
 MACHINE = "[machine-derived]"
 UNPROMOTED = "escalation (unpromoted: no gate verdict yet, or the session ended before Execute promoted it)"
-CEILING_NOTE = "turn ceiling reached; the story advanced at its gate, so this is a sizing note and nothing is pending"
+CEILING_NOTE = (
+    "turn ceiling reached in an earlier release; the story advanced at its gate, "
+    "so this records a count and nothing is pending"
+)
 EVIDENCE_OWED = (
     "gate evidence commit owed when its marker was written, after a commit hook rejected it: "
     "a resume makes the commit, or removes the marker when it finds the paths committed already"
@@ -556,8 +559,8 @@ def _ceiling_render(tmp_path: Path, verdict: str | None, sprint_row: str | None 
 
 @pytest.mark.parametrize("verdict", ["advance", "defer"])
 def test_an_advanced_storys_ceiling_marker_is_a_sizing_note(tmp_path, verdict):
-    # The gate advanced S1, so Execute never promotes its raw marker: it is a
-    # sizing note on the story row, and not a pending escalation.
+    # The gate advanced S1, so the raw marker an earlier release left for it is
+    # a record of a count on the story row, and not a pending escalation.
     render = _ceiling_render(tmp_path, verdict)
     stories = render.split("## Stories", 1)[1].split("## Escalations", 1)[0]
     escalations = render.split("## Escalations", 1)[1].split("## Deferred work", 1)[0]

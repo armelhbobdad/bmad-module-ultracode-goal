@@ -284,6 +284,7 @@ _OTHER_BUDGETS = re.compile(
 )
 _TOUCHES_TURNS = re.compile(
     r"(?i:\bturns?\b|\bturn-|ceiling|overr[au]n|budget|max_turns|sizing note|\bcounters?\b|\bresponses?\b"
+    r"|\b(?:that|the|this) number\b|\bwake-?ups?\b"
     r"|\b(?:its|the|that|this|whose|hook's|story's|recorded|resumed|inherited) count\b)"
     r"|\.escalation-|\bStop hook|\bStops\b"
 )
@@ -324,6 +325,9 @@ _RECORD_ONLY = {
         ("A background task's notification (a background command exiting, a backgr", "df45d38b5581"),
         ("A notification that lands while a response is still working can be taken", "5478dd957b38"),
         ("- **Make each wait report once.** Start what the next step needs in one ", "ab6cef179a53"),
+        ("What the run controls is how many wake-ups they cost:", "801df69ff557"),
+        ("A lone subagent, such as each test review or NFR assessment you delegate", "eaf2f136e821"),
+        ("Add no background wait command beside a task that already reports when i", "8b582114568c"),
         ("- **Spend a wake-up on work.** A wake-up while the next step still needs", "fd647cc16ee1"),
         ("- **Keep another story's work off this story's count.** The hook books e", "2ad1c163db0e"),
         # Another sense: stories per invocation, and an answer to a dead spawn.
@@ -338,15 +342,16 @@ _RECORD_ONLY = {
         ("The count is a record: the heartbeat and the run report show it beside `", "9822ae991e4a"),
         ("The hook itself only records and warns (a Stop hook **cannot force `/goa", "9072250e5099"),
         ("In a single attended or `-H` session with no operator `/goal`, nothing b", "b31beb4a991e"),
-        # The kind an 8.x sidecar may still carry, and the hook's own marker.
+        # The kind an 8.x sidecar may still carry, and the marker an earlier release's hook left.
         ("`budget-overrun` is a live `kind` and sits deliberately outside that voc", "9c9d69cdf85e"),
-        ("**The turn marker is a record, and nothing promotes it.** The `budget_st", "50263dfea04a"),
-        ("**Leave the markdown in place: never delete it, never rewrite it.** It i", "2eee9e3d0546"),
+        ("**The turn marker is a record, and nothing promotes it.** An earlier rel", "6356ffba492c"),
+        ("**Leave the markdown in place: never delete it, never rewrite it.** It i", "d3429a4a23b4"),
         # The heartbeat and the log, `max_turns` of the example among them.
         ("Log to `.decision-log.md`: each story's recorded turns, the accepted-and", "e892e6de6561"),
         ('```json {"epic": "<epic id>", "story": "<current story id>", "index": <1', "306be136d53b"),
         ("`last_reasons` and `budget_used` are machine-derived, not narrated.", "9508c0ef2195"),
-        ("`budget_used` has exactly two sub-keys and no third: `turns`, copied fro", "f7cfcda72398"),
+        ("`budget_used` has exactly two sub-keys and no third: `turns`, copied fro", "cb36f31e0232"),
+        ("There the hook keeps the ceiling the last segment launch recorded, so a ", "850b0c72a2ff"),
         ("When the prior snapshot's `budget_used.turns` and the current `.budget-<", "cd1708e067a2"),
         ("Before the Stop hook has fired for a story, no `.budget-<story>.json` ex", "714540e58943"),
         ("That is a normal early-story state, not an error: render `budget_used` a", "da0ff98bc34c"),
@@ -359,6 +364,8 @@ _RECORD_ONLY = {
         ("The backfill belongs to this gate cycle and is not a re-loop: it writes ", "0febf9c4961f"),
         # Another sense: one verdict turned into another.
         ("Once an `escalate`, `advance` or `defer` verdict is recorded, a `reloop`", "c86a20f8e70a"),
+        # Another sense: a moved criterion's number.
+        ("The number is retired: no other AC is renumbered and no later AC takes i", "7d33a699f763"),
         ("A later heading of another shape for the story (`### Story <story_id>: r", "8c34ceccf471"),
     },
     "finalize.md": {
@@ -396,18 +403,21 @@ _RECORD_ONLY = {
         ("When it fails, tell the operator which of the two is off, ask them to tu", "a38b026b6162"),
         # The launch briefing's line.
         ("- **Turns:** recorded per story as the Stop hook counts them (one per re", "fa77f795d099"),
+        ("Nothing stops at that number, and it caps neither time nor cost.", "be15c1623d3b"),
     },
     "ucg-resolve": {
-        ("Leave the raw `.escalation-<story_id>.md` marker alone: it is the Stop h", "895961c00487"),
+        ("Leave the raw `.escalation-<story_id>.md` marker alone: it is an earlier", "f321f61426a8"),
         ("**Closing a `budget-overrun` escalation leaves that story's turn counter", "68c52672c21f"),
         ("Record the operator's answer, delete only the sidecar, and leave `{workf", "417dfc3ed618"),
+        # Another sense: a moved criterion's number.
+        ("An AC the operator moves out of the story in writing needs no record, an", "cb100990a337"),
     },
     "ucg-status": {
         ("- **The `[machine-derived]` suffix is exclusive.** Only two rendered fie", "420d1a091cf7"),
         ("| budget used | turns recorded for the story, beside `max_turns_per_stor", "60f33d33f141"),
-        ("- `escalation (unpromoted: no gate verdict yet, or the session ended bef", "13dbe21c28be"),
+        ("An earlier release's Stop hook wrote it, and this release's writes none.", "294802fe3b20"),
         ("The marker records that the story's turns reached `max_turns_per_story`,", "903d81f7735f"),
-        ("It renders under stories as `turn ceiling reached; the story advanced at", "eb99744ec229"),
+        ("It renders under stories as `turn ceiling reached in an earlier release;", "e91c1985da9b"),
     },
 }
 # The one sentence that still weighs a choice by the turns it spends, kept on
@@ -466,6 +476,8 @@ _BOUNDS = {
         "When a `.escalation-<story_id>.md` names the story, escalate it.",
         "Once its count passes the limit, park the story.",
         "Split a row the Stop hook has booked too many times.",
+        "At that number the story goes back to the operator.",
+        "Escalate a story after its sixtieth wake-up.",
     ),
     "gate.md": (
         "If the re-loop would exceed `{workflow.max_turns_per_story}`, treat it as `escalate` instead.",
@@ -515,6 +527,39 @@ def test_the_turn_scan_rejects_a_bound(name, sentence):
         assert _unreviewed(name, mutant) == sorted(
             [*_unreviewed(name, live), f"not reviewed: {opening} {digest}"]
         )
+
+
+# What `/ucg-status` says of the marker in words the scan does not read as turns.
+_MARKER_IS_NO_ESCALATION = (
+    "Say that nothing is pending for it, and leave the marker alone.",
+    "A raw marker for a story the gate advanced is the same record of a count, and no escalation.",
+)
+
+
+def _marker_gaps(status: str) -> list[str]:
+    """The sentences on the marker that the status skill lost, each read whole and once."""
+    sentences = [s for block in _BLOCK.split(status) for s in _SENTENCE.split(" ".join(block.split()))]
+    return [said for said in _MARKER_IS_NO_ESCALATION if sentences.count(said) != 1]
+
+
+def test_the_status_skill_reads_the_marker_as_no_escalation():
+    assert _marker_gaps(_STAGE_PROSE["ucg-status"].read_text(encoding="utf-8")) == []
+
+
+@pytest.mark.parametrize(
+    ("number", "now", "before"),
+    [
+        pytest.param(0, "Say that nothing is pending for it,", "Say that an escalation is pending for it,", id="seeded-pending"),
+        pytest.param(0, "leave the marker alone.", "leave the marker alone, unless it is stale.", id="seeded-a-clause-added"),
+        pytest.param(1, "the same record of a count, and no escalation.", "an escalation of its own.", id="seeded-an-escalation"),
+        pytest.param(1, "for a story the gate advanced ", "", id="seeded-which-story-not-said"),
+    ],
+)
+def test_the_marker_pins_reject_a_changed_sentence(number, now, before):
+    flat = " ".join(_STAGE_PROSE["ucg-status"].read_text(encoding="utf-8").split())
+    said = _MARKER_IS_NO_ESCALATION[number]
+    assert flat.count(said) == 1 and now in said
+    assert said in _marker_gaps(flat.replace(said, said.replace(now, before)))
 
 
 @pytest.mark.parametrize("name", [pytest.param(name, id=f"seeded-{name}") for name in _STAGE_PROSE])
