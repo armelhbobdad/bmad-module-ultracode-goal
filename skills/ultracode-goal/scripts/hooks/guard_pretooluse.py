@@ -7009,8 +7009,9 @@ def _mem_gate(event: dict, impl: Path | None) -> None:
 # command is read as written, without the heredoc bodies only `cat` or `tee`
 # read (_heredoc_data_cuts), as _lexable gives it, with each extglob group
 # read as a `*`, and with each `$'...'` decoded, each of these also with every
-# backslash-newline pair bash takes out gone (_joined_lines), so a name split
-# over two lines counts; each reading is cut into
+# backslash-newline pair bash takes out gone (_joined_lines), and with every
+# such pair gone whatever the quotes, since an apostrophe in a comment opens no
+# quote, so a name split over two lines counts; each reading is cut into
 # segments quote-aware, and only where no reading's quoting parses, quote-blind.
 # A segment's command word counts in those segments, and in the text a shell
 # runs in the command (_shell_payloads: a substitution's body, and each word of
@@ -7858,7 +7859,8 @@ def _kernel_segments(
     """The segments of a command whose first word is a command word, and every segment, each as words, and each text a
     package manager's own simple command hands to a shell, with the levels left to read in it, whose segments are in
     neither, read as the section comment above says: the command's own segments (_text_segments), and those of the
-    command with each backslash-newline pair bash takes out gone (_joined_lines); then the text a shell
+    command with each backslash-newline pair bash takes out gone (_joined_lines), and with every such pair gone,
+    whatever the quotes, where a comment or an ANSI-C quote misleads that reading; then the text a shell
     runs in it (_payload_texts), taken from the command before its glob characters are read as text, `depth` levels
     down, cut quote-aware, and quote-blind where _shell_structure is unsure of it (_unsure_pieces), a quote-blind piece
     that starts inside quotes counting for its words alone; past the depth cap, the words of text that still hands some
@@ -7868,8 +7870,9 @@ def _kernel_segments(
     raw, own_heads, own_every, payloads = _text_segments(command)
     heads, every = list(own_heads), list(own_every)
     calls: list[tuple[str, int]] = []
-    joined = _joined_lines(raw)
-    if joined != raw and (joined, depth) not in read:
+    for joined in (_joined_lines(raw), raw.replace("\\\n", "")):
+        if joined == raw or (joined, depth) in read:
+            continue
         read.add((joined, depth))
         joined_heads, joined_every, joined_calls = _kernel_segments(joined, depth, read)
         heads += joined_heads
@@ -8277,7 +8280,8 @@ def _joined_lines(text: str) -> str:
     """`text` with each backslash-newline pair taken out where bash takes it out before it splits words: outside
     quotes and inside double quotes, never inside single quotes. Quotes are read as plain quoting; from a `$`, a
     backquote or a `#` on, where bash may read them otherwise (an ANSI-C quote, a comment), the exact form refuses the
-    command whatever this gives."""
+    command whatever this gives. That reason holds for the exact form alone: the search for script names also reads the
+    text with every such pair taken out, whatever the quotes (_kernel_segments)."""
     out: list[str] = []
     quote = ""
     index, size = 0, len(text)

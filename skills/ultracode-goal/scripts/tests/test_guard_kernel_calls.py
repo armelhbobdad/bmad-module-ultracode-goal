@@ -13,7 +13,8 @@ their tests in `test_guard_handoff.py`; these are the cases beside them.
 - `test_a_name_split_over_two_lines`: a script's name with a backslash and a
   line break in it, which bash takes out, is found as if it stood on one line:
   a kernel script's before a pipe, under `uv run` and in text a shell is handed
-  in single quotes, and a hook script's. A kernel call in the kernel start form
+  in single quotes, and a hook script's. An apostrophe in a comment above the
+  command, which bash reads past, hides neither. A kernel call in the kernel start form
   with its name split so, and nothing else in the command, is let through with
   its slot, and so is a command that only writes such a name to a file.
 - `test_hook_script_refusal_names_the_expansion`: where a glob matches a hook
@@ -133,6 +134,14 @@ _SPLIT_NAMES = {
     "under-uv-run": (lambda armed: f"uv run {_SCRIPTS}/{_NAME} --sample", _KERNEL_FORM),
     "in-text-a-shell-is-handed": (lambda armed: f"bash -c 'python3 {_SCRIPTS}/{_NAME} --sample'", _KERNEL_FORM),
     "a-hook-script": (lambda armed: f"python3 {_SCRIPTS}/hooks/guard_{_SPLIT}pretooluse.py", _HOOK_SCRIPT),
+    "under-a-comment-with-an-apostrophe": (
+        lambda armed: f"# don't stop\npython3 {_SCRIPTS}/{_NAME} --sample | cat",
+        _KERNEL_FORM,
+    ),
+    "a-hook-script-under-such-a-comment": (
+        lambda armed: f"# don't stop\npython3 {_SCRIPTS}/hooks/guard_{_SPLIT}pretooluse.py",
+        _HOOK_SCRIPT,
+    ),
     "the-kernel-call-alone": (lambda armed: f"{armed.form} {_SCRIPTS}/{_NAME} --sample", None),
     "in-text-a-file-gets": (
         lambda armed: f"cat > sample-notes.txt << 'EOF'\nuv run {_SCRIPTS}/{_NAME} --sample\nEOF",
