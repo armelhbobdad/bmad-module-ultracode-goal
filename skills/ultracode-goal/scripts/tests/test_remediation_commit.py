@@ -20,6 +20,15 @@ records the move of the branch in the segment's tip record.
 - `test_entry_names_what_git_committed`: a path the repository's own hook adds to
   the commit and a submodule at another commit, one set to be ignored too, are in
   the commit and in the entry.
+- `test_commits_a_merge_and_a_change_of_mode`: a merge not committed yet is
+  committed with both its parents, and a file whose mode alone changed is one of
+  the paths.
+- `test_commit_is_made_as_the_environment_names`: the commit's author and
+  committer are the ones the environment names, where git's configuration names
+  another and where it names none; what the environment leaves unset or empty is
+  the configuration's.
+- `test_closing_check_after_the_commit`: preflight's check finds the tree clean
+  after the commit, and dirty where a file git does not track is left.
 - `test_nothing_to_commit`: with no tracked change, beside an untracked file, a
   submodule that is changed inside only or a file staged new and deleted since,
   it exits 0 and leaves no commit and no entry.
@@ -38,6 +47,10 @@ records the move of the branch in the segment's tip record.
   its record or, where that is gone, from its launch entry, and the other way
   round.
 - `test_after_story_start_twin`: a copy with that test taken out commits there.
+- `test_second_epic_in_the_same_session`: once the first Epic is closed, the
+  second one's first commit goes through, on a changed tree and on a clean one;
+  while it is not closed, or was launched again after its close, a story start
+  of it still refuses.
 - `test_a_start_that_is_not_the_sessions_own`: a start of another session's run,
   one made in no run and one of this session's run in another segment refuse
   nothing, and neither does the closing entry of a run that started none.
@@ -48,9 +61,12 @@ records the move of the branch in the segment's tip record.
 - `test_after_story_start_names_exits`: the refusal names a new Claude Code
   session in the repository, and prints commands for a terminal which, run
   there, commit the named paths and nothing else, a path taken out of the index
-  and kept, one that became a folder and a merge not committed yet among them;
-  with nothing to commit it prints none. `test_remediation_terminal.py` holds
+  and kept, one that became a folder, a name that is no UTF-8 and a merge not
+  committed yet among them, also in a checkout whose path holds a space; with
+  nothing to commit it prints none. `test_remediation_terminal.py` holds
   the commands against the script's own commit in each state of a path.
+- `test_a_path_left_out_of_the_commands`: a story's own path, left out of them
+  and unstaged as the refusal says, is in no commit and keeps its change.
 - `test_after_story_start_with_another_reason`: on a protected branch, on no
   branch and with a conflict, that refusal names the new session and the way out
   of the other reason, and prints no command.
@@ -70,6 +86,8 @@ records the move of the branch in the segment's tip record.
   once git made the commit, the script exits 1 and names the branch and both
   commits.
 - `test_waits_for_a_launch`: it waits for the launch lock.
+- `test_aged_slot_refused`: a handoff slot older than one counts for is none, and
+  nothing is committed.
 - `test_arguments_it_does_not_take`: a session id and a path are refused.
 
 A process named `claude` that the test starts stands in for Claude Code
@@ -90,7 +108,7 @@ import shlex
 import shutil
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -109,6 +127,7 @@ _MESSAGE = "chore: commit the tracked changes made before the first story"
 # The script's two tests a twin takes out.
 _PROTECTED_TEST = "    if branch in protected:\n"
 _STARTED_TEST = "        if _story_started(common_dir, segment, session_id, claude):\n"
+_STILL_REFUSED = "the copy with that test taken out refuses as the script does, so something else refuses too"
 
 
 def _helper(name: str):
@@ -189,8 +208,8 @@ class _Pinned:
         guard = f"CLAUDE_PID=$PPID /bin/sh -c {shlex.quote(self.hook)} < {shlex.quote(str(event))}"
         return f"{guard} && (cd {shlex.quote(str(where))} && {command})"
 
-    def launch(self, **changed) -> str:
-        return self.call("run_launch.py", "--epic", _EPIC, "--profile", "light", "--mode", "attended", **changed)
+    def launch(self, epic: str = _EPIC, **changed) -> str:
+        return self.call("run_launch.py", "--epic", epic, "--profile", "light", "--mode", "attended", **changed)
 
     def start(self, **changed) -> str:
         artifacts = str(self.repo / "_bmad-output" / "implementation-artifacts")
@@ -232,7 +251,8 @@ class _Pinned:
         """Where every branch and HEAD stand, what git says of each changed path, staged or not, and the tip record."""
         refs = _helper("ucg_git").run(self.repo, "for-each-ref", "--format=%(refname) %(objectname)").stdout
         head = _helper("ucg_git").run(self.repo, "log", "-1", "--format=%H %D").stdout
-        return {"refs": refs, "head": head, "paths": self.git("status", "--porcelain", "-z"), "tip": self.tip_file.read_bytes() if self.tip_file.exists() else None}
+        paths = _helper("ucg_git").run(self.repo, "status", "--porcelain", "--untracked-files=all", "-z", text=False).stdout
+        return {"refs": refs, "head": head, "paths": paths, "tip": self.tip_file.read_bytes() if self.tip_file.exists() else None}
 
 
 def _dirty(pinned: _Pinned) -> list[str]:
@@ -348,6 +368,74 @@ def test_entry_names_what_git_committed(change, launch_repository, tmp_path):
     assert committed == entry["paths"] == printed["paths"]
 
 
+@pytest.mark.parametrize("change", ["a-merge-not-committed", "a-change-of-mode-alone"])
+def test_commits_a_merge_and_a_change_of_mode(change, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    pinned.git("commit", "-q", "-a", "-m", "Sample hooks")
+    old, merged, paths = pinned.head(), [], ["kept.txt"]
+    if change == "a-merge-not-committed":
+        _side_branch(pinned)
+        pinned.git("merge", "-q", "--no-commit", "--no-ff", "sample-side")
+        merged, paths = [pinned.git("rev-parse", "sample-side").strip()], ["side.txt"]
+    else:
+        (pinned.repo / "kept.txt").chmod(0o755)
+    [printed] = pinned.made(pinned.remediate())
+    assert (printed["committed"], printed["paths"]) == (True, paths)
+    assert pinned.git("log", "-1", "--format=%P").split() == [old, *merged]
+    assert pinned.git("status", "--porcelain") == ""
+    if not merged:
+        assert pinned.git("ls-tree", "HEAD", "--", "kept.txt").startswith("100755 ")
+    [entry] = pinned.entries("remediation")
+    assert (entry["old_tip"], entry["new_tip"], entry["paths"]) == (old, pinned.head(), paths)
+
+
+_CONFIGURED = ["Sample Author", "author@example.invalid"]
+_NAMED = {
+    "GIT_AUTHOR_NAME": "Sample Worker",
+    "GIT_AUTHOR_EMAIL": "worker@example.invalid",
+    "GIT_COMMITTER_NAME": "Sample Committer",
+    "GIT_COMMITTER_EMAIL": "committer@example.invalid",
+}
+# The variables set, whether git's configuration names an identity, and who the commit is by then.
+_IDENTITIES = {
+    "another-than-the-configured-one": (_NAMED, True, list(_NAMED.values())),
+    "in-the-environment-alone": (_NAMED, False, list(_NAMED.values())),
+    "one-set-and-one-empty": (
+        {"GIT_AUTHOR_EMAIL": _NAMED["GIT_AUTHOR_EMAIL"], "GIT_COMMITTER_NAME": ""},
+        True,
+        [_CONFIGURED[0], _NAMED["GIT_AUTHOR_EMAIL"], *_CONFIGURED],
+    ),
+}
+
+
+@pytest.mark.parametrize("identity", list(_IDENTITIES))
+def test_commit_is_made_as_the_environment_names(identity, launch_repository, tmp_path):
+    variables, configured, expected = _IDENTITIES[identity]
+    pinned = _Pinned(launch_repository, tmp_path)
+    if not configured:
+        pinned.git("config", "--remove-section", "user")
+        # git makes up no identity of its own from the account and the host then.
+        pinned.git("config", "user.useConfigOnly", "true")
+    pinned.env = {**pinned.env, **variables}
+    [printed] = pinned.made(pinned.remediate())
+    assert printed["committed"] is True
+    assert pinned.git("log", "-1", "--format=%an%n%ae%n%cn%n%ce").splitlines() == expected
+
+
+@pytest.mark.parametrize("left", ["nothing", "an-untracked-file"])
+def test_closing_check_after_the_commit(left, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    _dirty(pinned)
+    if left == "nothing":
+        (pinned.repo / "untracked.txt").unlink()
+    pinned.made(pinned.remediate())
+    checked = launch_repository.run(kernel_form=True)
+    assert checked.returncode == 0, checked.stderr
+    report = json.loads(checked.stdout)
+    assert report["checks"]["git_clean"] is (left == "nothing")
+    assert [blocker["id"] for blocker in report["blockers"]] == ([] if left == "nothing" else ["git_clean"])
+
+
 def _untracked_only(pinned: _Pinned) -> list[str]:
     pinned.write("untracked.txt", "nobody added this one\n")
     return ["?? untracked.txt"]
@@ -452,7 +540,8 @@ def test_protected_branch_twin(kernel, launch_repository, tmp_path):
     if not removed:
         assert problems == []
         return
-    assert problems[0].startswith("exit 0") and {"changed refs", "changed head", "changed tip"} <= set(problems), problems
+    assert problems and problems[0].startswith("exit 0"), problems or _STILL_REFUSED
+    assert {"changed refs", "changed head", "changed tip"} <= set(problems), problems
     assert json.loads(done.stdout)["branch"] == "main"
     assert sorted(pinned.git("diff", "--name-only", "--no-renames", old, "main").splitlines()) == paths
 
@@ -533,8 +622,44 @@ def test_after_story_start_twin(kernel, launch_repository, tmp_path):
     if not removed:
         assert problems == []
         return
-    assert problems[0].startswith("exit 0") and {"changed refs", "changed head", "changed tip"} <= set(problems), problems
+    assert problems and problems[0].startswith("exit 0"), problems or _STILL_REFUSED
+    assert {"changed refs", "changed head", "changed tip"} <= set(problems), problems
     assert json.loads(done.stdout)["committed"] is True
+
+
+def _close_the_epic(pinned: _Pinned, run: dict) -> None:
+    """The Epic-close record of the run `run`, with the time its writer gives it, and a clock that has reached it."""
+    history = _helper("run_history")
+    closed = datetime.fromisoformat(run["written_at"]) + timedelta(seconds=1)
+    history.Runs(pinned.tmp_path, pinned.repo).close(run["epic"], closed.strftime(_UTC))
+    history.after_the_close(pinned.repo / ".git")
+
+
+@pytest.mark.parametrize("tree", ["a-changed-tree", "a-clean-tree"])
+@pytest.mark.parametrize("first", ["closed", "not-closed", "launched-again-after-its-close"])
+def test_second_epic_in_the_same_session(first, tree, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path, branch=False)
+    pinned.git("commit", "-q", "-a", "-m", "Sample hooks")
+    launched, _ = pinned.made(pinned.launch(), pinned.start())
+    if first != "not-closed":
+        _close_the_epic(pinned, launched["run"])
+    if first == "launched-again-after-its-close":
+        pinned.made(pinned.launch(), pinned.start())
+    pinned.git("switch", "-q", "main")
+    [second] = pinned.made(pinned.launch(epic="62"))
+    branch = second["epic_branch"]["name"]
+    assert branch == "ultracode/epic-62"
+    paths = ["changed.txt"] if tree == "a-changed-tree" else []
+    for path in paths:
+        pinned.write(path, "changed\n")
+    if first == "closed":
+        [printed] = pinned.made(pinned.remediate())
+        assert (printed["committed"], printed["branch"], printed["paths"]) == (bool(paths), branch, paths)
+        assert pinned.git("status", "--porcelain") == ""
+        return
+    problems, done = _refusal_problems(pinned, pinned.remediate())
+    assert problems == []
+    assert "a story was started in a run of this session already" in done.stderr
 
 
 def _started_by_another_session(pinned: _Pinned) -> None:
@@ -611,31 +736,52 @@ _LEFT = [
     "out-of-the-index-and-kept",
     "replaced-by-a-folder",
     "a-merge-not-committed",
+    "in-a-checkout-whose-path-holds-a-space",
+    "a-staged-name-that-is-no-utf-8",
     "nothing-to-commit",
 ]
+
+
+def _side_branch(pinned: _Pinned) -> None:
+    """A branch `sample-side` with one commit, which adds a file, beside the Epic branch HEAD stays on."""
+    pinned.git("switch", "-q", "-c", "sample-side")
+    pinned.write("side.txt", "one side\n")
+    pinned.git("add", "--", "side.txt")
+    pinned.git("commit", "-q", "-m", "Sample side")
+    pinned.git("switch", "-q", _BRANCH)
+
+
+def _run_in_a_terminal(commands: str, folder: Path) -> subprocess.CompletedProcess:
+    """`commands`, run one after the other in `folder` as a person does in a terminal, until one fails."""
+    argv = ["/bin/bash", "--norc", "--noprofile", "-e", "-c", commands]
+    return subprocess.run(argv, cwd=folder, env=_helper("ucg_git").env(), capture_output=True, text=True)
+
+
+def _committed_paths(pinned: _Pinned, old: str) -> list[str]:
+    """Each path the commits after `old` changed, a byte that is no UTF-8 as Python names it."""
+    done = _helper("ucg_git").run(pinned.repo, "diff", "--name-only", "--no-renames", "-z", old, "HEAD", text=False)
+    assert done.returncode == 0, done.stderr
+    return [os.fsdecode(path) for path in done.stdout.split(b"\0")[:-1]]
 
 
 def _named(lines: list[str]) -> list[str]:
     """Each path the lines for a terminal name, as the shell reads it: those staged already, then those staged by name."""
     words = [line.split(" -- ", 1)[1] if " -- " in line else line.split(": ", 1)[1] for line in lines[:-1]]
-    read = subprocess.run(["/bin/bash", "-c", f"printf '%s\\0' {' '.join(words)}"], capture_output=True, text=True)
-    return read.stdout.split("\0")[:-1]
+    read = subprocess.run(["/bin/bash", "-c", f"printf '%s\\0' {' '.join(words)}"], capture_output=True)
+    return [os.fsdecode(path) for path in read.stdout.split(b"\0")[:-1]]
 
 
 @pytest.mark.parametrize("left", _LEFT)
-def test_after_story_start_names_exits(left, launch_repository, tmp_path):
-    pinned = _Pinned(launch_repository, tmp_path)
+def test_after_story_start_names_exits(left, launch_repository_under, tmp_path):
+    folder = "sample folder" if left == "in-a-checkout-whose-path-holds-a-space" else "launch"
+    pinned = _Pinned(launch_repository_under(folder), tmp_path)
     # Read as a pattern, the first names the second, which is to stay.
     for name in (":(top)gone.txt", "gone.txt"):
         pinned.write(name, "as it was\n")
     pinned.git("--literal-pathspecs", "add", "--", ":(top)gone.txt", "gone.txt")
     pinned.git("commit", "-q", "-a", "-m", "Sample hooks")
     if left == "a-merge-not-committed":
-        pinned.git("switch", "-q", "-c", "sample-side")
-        pinned.write("side.txt", "one side\n")
-        pinned.git("add", "--", "side.txt")
-        pinned.git("commit", "-q", "-m", "Sample side")
-        pinned.git("switch", "-q", _BRANCH)
+        _side_branch(pinned)
     pinned.made(pinned.launch(), pinned.start())
     paths, parents = [], []
     if left == "a-merge-not-committed":
@@ -648,6 +794,16 @@ def test_after_story_start_names_exits(left, launch_repository, tmp_path):
         (pinned.repo / "kept.txt").unlink()
         pinned.write("kept.txt/below.txt", "nobody added this one\n")
         paths = ["kept.txt"]
+    elif left == "in-a-checkout-whose-path-holds-a-space":
+        pinned.write("changed.txt", "changed\n")
+        paths = ["changed.txt"]
+    elif left == "a-staged-name-that-is-no-utf-8":
+        paths = [os.fsdecode(b"not-text-\xff.txt")]
+        try:
+            pinned.write(paths[0], "new\n")
+        except OSError:
+            pytest.skip("a filesystem that takes UTF-8 names only")
+        pinned.git("add", "--all")
     elif left == "each-kind-of-change":
         paths = [path for path in _dirty(pinned) if path != _SETTINGS]
         pinned.git("rm", "-q", "--cached", "kept.txt")
@@ -676,6 +832,7 @@ def test_after_story_start_names_exits(left, launch_repository, tmp_path):
         assert "git -C" not in done.stderr and "nothing tracked" in said
         return
     assert "in a terminal outside the session" in said
+    assert "These commands save the changes, and the run itself goes on in a new session." in said
     # A story's own path is the operator's to leave out, and the last command takes all that is staged.
     assert "leave it out of the commands, and where it is staged, unstage it with git restore --staged" in said
     # What is staged already and then the commands stand below the line that introduces them, each on one line that a
@@ -684,16 +841,37 @@ def test_after_story_start_names_exits(left, launch_repository, tmp_path):
     assert [line for line in lines if not (line.startswith(("  git -C ", "  Staged already: ")) and line.isprintable())] == []
     assert sorted(_named(lines)) == sorted(paths)
     commands = "\n".join(line for line in lines if line.startswith("  git -C "))
-    before, old = pinned.git("status", "--porcelain", "--untracked-files=all", "-z"), pinned.head()
-    ran = subprocess.run(["/bin/bash", "--norc", "--noprofile", "-e", "-c", commands], cwd=tmp_path, env=_helper("ucg_git").env(), capture_output=True, text=True)
+    before, old = pinned.state()["paths"], pinned.head()
+    ran = _run_in_a_terminal(commands, tmp_path)
     assert ran.returncode == 0, (commands, ran.stderr)
     assert pinned.git("log", "-1", "--format=%P").split() == [old, *parents]
-    committed = pinned.git("diff", "--name-only", "--no-renames", "-z", old, "HEAD").split("\0")[:-1]
-    assert sorted(committed) == sorted(paths)
+    assert sorted(_committed_paths(pinned, old)) == sorted(paths)
     assert pinned.git("log", "-1", "--format=%s").strip() == message
     # What git did not track before, it does not track now; nothing else is left.
-    untracked = [line for line in before.split("\0") if line.startswith("??")]
-    assert [line for line in pinned.git("status", "--porcelain", "--untracked-files=all", "-z").split("\0") if line] == untracked
+    untracked = [line for line in before.split(b"\0") if line.startswith(b"??")]
+    assert [line for line in pinned.state()["paths"].split(b"\0") if line] == untracked
+
+
+def test_a_path_left_out_of_the_commands(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    pinned.git("commit", "-q", "-a", "-m", "Sample hooks")
+    pinned.made(pinned.launch(), pinned.start())
+    # The operator's own changes, and a story's, one of each staged.
+    for name in ("changed.txt", "kept.txt", "moved.txt", "deleted.txt"):
+        pinned.write(name, "changed\n")
+    pinned.git("add", "--", "kept.txt", "deleted.txt")
+    _, done = _refusal_problems(pinned, pinned.remediate())
+    lines = done.stderr.splitlines()[1:]
+    assert lines[0] == "  Staged already: deleted.txt kept.txt"
+    assert lines[1].endswith(" add -- changed.txt moved.txt")
+    old = pinned.head()
+    # As the refusal says: the story's two paths, one left out of the command and one unstaged.
+    top = shlex.quote(str(pinned.repo))
+    commands = [f"git -C {top} restore --staged deleted.txt", lines[1].removesuffix(" moved.txt"), *lines[2:]]
+    ran = _run_in_a_terminal("\n".join(commands), tmp_path)
+    assert ran.returncode == 0, (commands, ran.stderr)
+    assert _committed_paths(pinned, old) == ["changed.txt", "kept.txt"]
+    assert pinned.git("status", "--porcelain").splitlines() == [" M deleted.txt", " M moved.txt"]
 
 
 @pytest.mark.parametrize("other", ["on-a-protected-branch", "on-no-branch", "with-a-conflict"])
@@ -915,6 +1093,31 @@ def test_waits_for_a_launch(launch_repository, tmp_path):
     assert done.returncode == 0, done.stderr
     assert "no commit yet" in done.stderr
     assert json.loads(done.stdout)["committed"] is True
+
+
+# Puts the time of every slot of a folder back by a number of seconds.
+_AGE = """\
+import json
+import sys
+from datetime import datetime, timedelta
+from pathlib import Path
+
+[slot] = Path(sys.argv[1]).glob("*.json")
+record = json.loads(slot.read_text())
+written = datetime.fromisoformat(record["written_at"]) - timedelta(seconds=int(sys.argv[2]))
+slot.write_text(json.dumps(dict(record, written_at=written.strftime("%Y-%m-%dT%H:%M:%SZ"))))
+"""
+
+
+def test_aged_slot_refused(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    _dirty(pinned)
+    guard, _, call = pinned.remediate().partition(" && ")
+    older = _helper("stand_in_claude").FRESH_SECONDS + 5
+    aged = shlex.join([sys.executable, "-c", _AGE, str(pinned.runs / "handoff"), str(older)])
+    problems, done = _refusal_problems(pinned, guard, aged, call)
+    assert problems == []
+    assert "found no fresh handoff slot" in done.stderr
 
 
 @pytest.mark.parametrize("words", [("--session-id", "sample-session"), ("changed.txt",)], ids=["a-session-id", "a-path"])

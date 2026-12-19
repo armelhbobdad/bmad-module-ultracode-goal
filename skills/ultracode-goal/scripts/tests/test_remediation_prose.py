@@ -12,8 +12,10 @@
   the segment or that waits on no blocker. Where a missing test framework held
   the launch, on a first run and on a re-pin, the scaffold and the check that
   launches come first, and the count of re-runs allows that check. No text of
-  the stage takes the hooks out for a commit. Each seeded case changes one of
-  these, and the check of that kind of run reports it.
+  the stage takes the hooks out for a commit, empties their key, moves the
+  settings file aside or turns them off, and none puts the commit before the
+  pass's other writes. Each seeded case changes one of these, and the check of
+  that kind of run reports it.
 - `test_the_call_is_the_only_commit`: the stage makes the call once, says that
   the hooks stay armed for it, and names no other way to commit. Each seeded
   case puts one back or takes one of these sentences out.
@@ -86,6 +88,19 @@ _REVIEWED = (
     "or remove the guard item from `.claude/settings.local.json` by hand as SECURITY.md describes",
 )
 _STAYS_ARMED = "UCG's hooks stay armed for it"
+# A disarm that takes no entry out by name: the key emptied, the settings file moved aside, the hooks turned off.
+_OTHER_DISARM = re.compile(
+    r"\b(?:empt|blank|clear|reset|set)\w*\b.*\bhooks`? key|\bhooks`? key\b.*(?:\b(?:empt|blank|clear)|\{\})"
+    r"|\b(?:mov|renam|put|set)\w*\b.*\bsettings(?:\.local\.json|\s+file)\b.*\b(?:aside|away|elsewhere|out of the way|another name)\b"
+    r"|\bhooks?\b.*\b(?:off|disabled?)\b|\b(?:turn|switch)\w*\b.*\boff\b.*\bhooks?\b|disableAllHooks",
+    re.I,
+)
+# A sentence that puts the commit before what else the pass writes, in either order of its words.
+_COMMIT_FIRST = re.compile(
+    r"\bcommit\b[^,:;]*\b(?:before|ahead of)\b[^,:;]*\b(?:writes\b|other remediations?\b)"
+    r"|\bother (?:remediations?|writes?)\b[^,:;]*\bafter\b[^,:;]*(?:\bcommit|remediation_commit\.py)",
+    re.I,
+)
 
 
 def _flat(text: str) -> str:
@@ -129,14 +144,20 @@ def _order_problems(text: str, run: str) -> list[str]:
         problems.append("the commit is not made before the closing check")
     if _HELD_CHECK in steps:
         problems += [f"missing: {rule}" for rule, where in ((_SCAFFOLD_FIRST, branch), (_COUNTED, closing)) if rule not in where]
+    problems += [f"the commit first: {sentence}" for sentence in _sentences(text) if _COMMIT_FIRST.search(sentence)]
     return problems + [f"a disarm: {found}" for found in [*_DISARM.findall(text), *_taken_away(text)]]
 
 
+def _sentences(text: str) -> list[str]:
+    return re.split(r"(?<=[.:;])\s+|\n", text)
+
+
 def _taken_away(text: str) -> list[str]:
-    """Each sentence of `text` that takes a hook entry away, the reviewed ones apart."""
-    sentences = re.split(r"(?<=[.:;])\s+|\n", text)
+    """Each sentence of `text` that takes a hook entry away, the reviewed ones apart, or all of them at once."""
+    sentences = _sentences(text)
     found = [sentence for sentence in sentences if _TAKES_AWAY.search(sentence) and _HOOK_ENTRY.search(sentence)]
-    return [sentence for sentence in found if not any(reviewed in sentence for reviewed in _REVIEWED)]
+    found = [sentence for sentence in found if not any(reviewed in sentence for reviewed in _REVIEWED)]
+    return found + [sentence for sentence in sentences if sentence not in found and _OTHER_DISARM.search(sentence)]
 
 
 _LATER = "a-later-run-on-a-pinned-repository"
@@ -172,6 +193,24 @@ _SEEDED_ORDER = {
     "seeded-disarm": (_FIRST, f"{_STAYS_ARMED}", "Disarm UCG's hooks for it"),
     "seeded-hook-entries-deleted": (_FIRST, "\n**Ordering.**", "\nDelete UCG's two hook entries before it.\n\n**Ordering.**"),
     "seeded-hook-items-taken-out": (_LATER, "\n**Ordering.**", "\nTake both UCG hook items out first.\n\n**Ordering.**"),
+    "seeded-hooks-key-emptied": (_FIRST, "\n**Ordering.**", "\nEmpty the `hooks` key of the settings first.\n\n**Ordering.**"),
+    "seeded-hooks-key-set-to-nothing": (_LATER, "\n**Ordering.**", "\nWrite the `hooks` key as `{}` first.\n\n**Ordering.**"),
+    "seeded-settings-file-moved-aside": (
+        _FIRST,
+        "\n**Ordering.**",
+        "\nMove `.claude/settings.local.json` aside first.\n\n**Ordering.**",
+    ),
+    "seeded-hooks-turned-off": (_LATER, "\n**Ordering.**", "\nTurn UCG's hooks off for it.\n\n**Ordering.**"),
+    "seeded-commit-before-the-other-writes": (
+        _FIRST,
+        "\n**Ordering.**",
+        "\nMake the commit before the pass's other writes.\n\n**Ordering.**",
+    ),
+    "seeded-other-remediations-after-the-commit": (
+        _LATER,
+        "Every other remediation comes before `remediation_commit.py`",
+        "Every other remediation comes after `remediation_commit.py`",
+    ),
     "seeded-put-back": (_LATER, "\n### Launch briefing", "\nPut back each entry step 2 took out.\n\n### Launch briefing"),
 }
 

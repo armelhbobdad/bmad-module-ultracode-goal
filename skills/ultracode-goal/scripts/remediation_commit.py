@@ -14,9 +14,14 @@ It commits every tracked change of the checkout, staged or not, whoever made
 it: what preflight wrote itself, such as a scaffold, a story file or the hook
 entries in a settings file the repository tracks, is among them. It adds no
 file git does not track, so a new file is staged by its path before the call.
-git runs with the repository's own hooks. UCG's own hooks stay armed: the guard
-lets this call through, and writes the handoff slot the script takes first
-(``take_handoff`` in ``lib/ucg_records.py``), which names the session.
+git runs with the repository's own hooks. The commit is made as the four
+variables git reads an identity from say (``GIT_AUTHOR_NAME``,
+``GIT_AUTHOR_EMAIL``, ``GIT_COMMITTER_NAME``, ``GIT_COMMITTER_EMAIL``), each one
+that is set and not empty, and for the rest as git's configuration files do. The
+script hands them on as settings, since a kernel git call drops every ``GIT_*``
+variable. UCG's own hooks stay armed: the guard lets this call through, and
+writes the handoff slot the script takes first (``take_handoff`` in
+``lib/ucg_records.py``), which names the session.
 
 It exits 1 and commits nothing:
 
@@ -28,10 +33,13 @@ It exits 1 and commits nothing:
   record holds a story-start entry of a run that names the session, by its
   session id or by its process, in its run record or in its launch entry. A
   start in another session's run, in no run or in another segment is not asked
-  about. The ways out are a new Claude Code session in the repository, and the
-  commands it prints for a terminal, which stage the paths by name and commit
-  what this script would have. Where another of these reasons holds too, the
-  refusal names its way out in place of the commands;
+  about, nor is one in a run whose Epic was closed after the run's launch, since
+  the run rules no longer apply to the session for that run. The ways out are a
+  new Claude Code session in the repository, where the run itself goes on, and
+  the commands it prints for a terminal, which save the changes alone: they stage
+  the paths by name and commit what this script would have. Where another of
+  these reasons holds too, the refusal names its way out in place of the
+  commands;
 - where a path holds a conflict, where the branch holds no commit yet, where the
   segment, its tip record or the run-history chain does not read, and where the
   tip record is gone or closed to writes;
@@ -89,6 +97,13 @@ from lib.git_call import git_call
 DEFAULT_MESSAGE = "chore: commit the tracked changes made before the first story"
 
 _CHAIN_SCHEMA = 1
+# The variables git reads who commits from, and the setting of each.
+_IDENTITY = {
+    "GIT_AUTHOR_NAME": "author.name",
+    "GIT_AUTHOR_EMAIL": "author.email",
+    "GIT_COMMITTER_NAME": "committer.name",
+    "GIT_COMMITTER_EMAIL": "committer.email",
+}
 _LAUNCH_FIRST = (
     "run the launch first, run_launch.py, which creates the Epic branch where it is absent and switches to it with the "
     "uncommitted tree as it stands, then make this call again"
@@ -188,13 +203,16 @@ def _in_the_way(branch: str, protected: list[str], conflicts: list[str]) -> str:
 def _story_started(common_dir: Path, segment: str, session_id: str, claude: ucg_records.Process) -> bool:
     """Whether the tip record of `segment` holds a story start of a run that names this session, by its session id or by
     its process. Each such run counts, the latest or not, named by its record or by its launch entry, which stays where
-    the record is lost."""
+    the record is lost, but not one whose Epic was closed after its launch, by the test run_rules_apply has: the next
+    Epic's run in the same session starts anew."""
     chain = launch_steps.read_log(ucg_records.record_path("run-history", common_dir), _CHAIN_SCHEMA)
+    records = ucg_records.run_records(common_dir)
     own = {
         run.get("run_id")
-        for run in [*ucg_records.run_records(common_dir), *chain]
+        for run in [*records, *chain]
         if run.get("session_id") == session_id or (run.get("pid"), run.get("start_time")) == (claude.pid, claude.start_time)
     }
+    own -= {run["run_id"] for run in records if run["run_id"] in own and ucg_records._epic_closed(common_dir, run)}
     held = ucg_records.tip_entries(common_dir, segment)
     return any(entry.get("entry") == ucg_records.STORY_START_ENTRY and entry.get("run_id") in own for entry in held)
 
@@ -237,15 +255,17 @@ def _after_a_start(in_the_way: str, changes: list[Change], message: str) -> str:
         [
             f"{said} Or stage and commit the paths yourself, in a terminal outside the session. The last command commits all "
             "that is staged, so first take out each path that is a story's: leave it out of the commands, and where it is "
-            "staged, unstage it with git restore --staged. UCG records nothing of a commit made that way:",
+            "staged, unstage it with git restore --staged. These commands save the changes, and the run itself goes on in a "
+            "new session. UCG records nothing of a commit made that way:",
             *lines,
         ]
     )
 
 
 def _commit(message: str) -> subprocess.CompletedProcess:
-    """Commit every tracked change of the checkout, with the repository's own hooks."""
-    return git_call(["git", "commit", "--all", "--file=-"], cwd=None, write=True, input=os.fsencode(message))
+    """Commit every tracked change of the checkout, with the repository's own hooks, as who the environment names."""
+    identity = [word for name, setting in _IDENTITY.items() if os.environ.get(name) for word in ("-c", f"{setting}={os.environ[name]}")]
+    return git_call(["git", *identity, "commit", "--all", "--file=-"], cwd=None, write=True, input=os.fsencode(message))
 
 
 def _writable(record: Path) -> None:
