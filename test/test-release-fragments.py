@@ -73,9 +73,10 @@ RECORD_ONLY = {
 }
 # A clause that has turns, or the number set for them, act on a story, and the
 # words that deny it or tell of an earlier release. A clause is judged alone, so
-# a denial in the next one does not cover it.
+# a denial in the next one does not cover it. The Stop hook's name and "the end"
+# of something are no act.
 OF_TURNS = re.compile(r"\bturns?\b|\bturn count\b|\bceiling\b|`max_turns_per_story`|\b(?:that|the) number\b", re.I)
-ACTS = re.compile(r"\b(?:bound|limit|cap|stop|halt|end|split|decompose|escalate|park)(?:s|ed|ped|ting|ping|ing)?\b", re.I)
+ACTS = re.compile(r"\b(?:bound|limit|cap|stop(?! hook)|halt|(?<!the )end|split|decompose|escalate|park)(?:s|ed|ped|ting|ping|ing)?\b", re.I)
 DENIED = re.compile(r"\b(?:no|not|never|nothing|neither|used to|relied on)\b", re.I)
 
 
@@ -164,6 +165,21 @@ def test_the_turns_fragment_check_reports_turns_that_still_bound(sentence, key):
     data[key] = f"{data[key].strip()} {sentence}"
     gaps = turns_fragment_gaps(yaml.safe_dump(data, allow_unicode=True, width=10**6))
     assert gaps == [f"turns still act on a story: {re.split(r'(?<=:) ', sentence)[-1]}"]
+
+
+# A sentence that names the Stop hook, or the end of something, and has no turn act on a story.
+NOT_BOUND = {
+    "the-stop-hook": "The Stop hook records each story's turns beside `max_turns_per_story`.",
+    "the-end": "The heartbeat shows the turns at the end of each story.",
+}
+
+
+@pytest.mark.parametrize("key", ["summary", "migration"])
+@pytest.mark.parametrize("sentence", [pytest.param(said, id=name) for name, said in NOT_BOUND.items()])
+def test_the_turns_fragment_check_passes_a_harmless_sentence(sentence, key):
+    data = yaml.safe_load((CHANGES / TURNS).read_text(encoding="utf-8"))
+    data[key] = f"{data[key].strip()} {sentence}"
+    assert turns_fragment_gaps(yaml.safe_dump(data, allow_unicode=True, width=10**6)) == []
 
 
 @pytest.mark.parametrize(
