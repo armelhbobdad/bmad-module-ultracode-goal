@@ -36,8 +36,8 @@ id is the one recorded, or its process is.
   Its cases whose ids start with `seeded` change one copy, and the check
   reports it.
 - `test_stop_hook_copy_parity`: the same of the Stop hook's copies of `run_of`,
-  of `_run_log`, which reads the chain, and of `RUN_END_ENTRY`, which tells a
-  run's end there, with its own `seeded` cases. `test_budget_stop.py` asks the
+  of `run_ended`, which says whether that run ended for the session, and of
+  `_run_log`, which reads the chain, with its own `seeded` cases. `test_budget_stop.py` asks the
   Stop hook itself which session it books a turn in.
 
 Every case asks the library and the guard's copy, which must answer alike
@@ -134,7 +134,7 @@ def test_resume_keeps_membership(ended, tmp_path, monkeypatch):
     run = runs.launch("2026-01-02T00:00:00Z")
     runs.launch("2026-01-03T00:00:00Z", session=_SECOND[0], process=_SECOND[1], epic="71")
     if ended:
-        runs.end(run)
+        runs.end(run, "session-gone")
     # The recorded id, under the process that resumed the session.
     assert runs.run_of(run["session_id"], _ELSEWHERE) == run["run_id"]
     assert runs.run_of("another-sample-session", _ELSEWHERE) is None
@@ -231,7 +231,7 @@ def test_a_record_the_chain_does_not_know_comes_first(tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 # What each hook takes from the library for the rule, by the name a problem gives the hook.
-_PREDICATES = {"the guard": ("run_of", "run_rules_apply"), "the Stop hook": ("run_of", "_run_log", "RUN_END_ENTRY")}
+_PREDICATES = {"the guard": ("run_of", "run_rules_apply"), "the Stop hook": ("run_of", "run_ended", "_run_log")}
 # The one name they use whose text differs: the library hands its call on to lib/record_io.py's reader, and each hook
 # holds that reader itself, line for line, between fences of its own.
 _READER = "log_entries"

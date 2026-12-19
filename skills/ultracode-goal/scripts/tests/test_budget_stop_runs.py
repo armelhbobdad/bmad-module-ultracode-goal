@@ -7,11 +7,14 @@
 
 `test_budget_stop.py` holds the sessions an open run counts and the ones it
 does not. Here the hook, started by the very command a segment launch armed,
-meets a record that is lost.
+meets a record that is lost, and a run another session's launch closed.
 
 - `test_a_lost_run_record_is_said`: an open run of this session whose record is
   damaged, or whose folder cannot be listed, counts no turn and says so on
   stderr; a session no launch names says nothing.
+- `test_a_run_another_launch_closed`: an end whose reason is `session-gone` is
+  none for the session the run record names by its id, which was resumed in
+  another process; every other end is one, the run's own after it too.
 
 Every name, key and value is invented.
 
@@ -70,3 +73,28 @@ def test_a_lost_run_record_is_said(lost, launched, processes, tmp_path):  # noqa
     # The control: the same Stop books its turn once the record reads.
     repository.runs.rewrite(run, run)
     assert repository.stop_of(_RUN_SESSION, other[0]).stderr == b"" and _booked(repository.impl) == _ONE_TURN
+
+
+# Each case: the reasons of the ends the chain holds of the run, None for the run's own, whose session stops and in which
+# process, and the turns booked. The run's process is gone in every case.
+_ENDS = {
+    "resumed-and-no-other-launch": ([], _RUN_SESSION, "other", 1),
+    "resumed-and-closed-by-another-launch": (["session-gone"], _RUN_SESSION, "other", 1),
+    "resumed-and-ended-after-that": (["session-gone", None], _RUN_SESSION, "other", 0),
+    "resumed-and-ended-with-no-other-launch": ([None], _RUN_SESSION, "other", 0),
+    "closed-for-its-lost-record": (["record-lost"], _RUN_SESSION, "other", 0),
+    "another-session-after-that-close": (["session-gone"], _OTHER_SESSION, "other", 0),
+    "another-id-in-the-process-of-a-closed-run": (["session-gone"], _OTHER_SESSION, "own", 0),
+}
+
+
+@pytest.mark.parametrize("case", list(_ENDS))
+def test_a_run_another_launch_closed(case, launched, processes, tmp_path):  # noqa: F811
+    repository, (own, other) = _armed(launched, tmp_path), processes
+    reasons, session, process, turns = _ENDS[case]
+    run = repository.runs.launch(_AT[0], session=_RUN_SESSION, process=own)
+    for reason in reasons:
+        repository.runs.end(run, reason)
+    done = repository.stop_of(session, {"own": own, "other": other}[process][0])
+    assert (done.returncode, done.stdout, done.stderr) == (0, b"", b"")
+    assert _booked(repository.impl) == (_ONE_TURN if turns else {})

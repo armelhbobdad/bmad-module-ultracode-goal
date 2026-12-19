@@ -123,9 +123,10 @@ class Runs:
         elif content is not None:
             path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
 
-    def end(self, run: dict, reason: str = "session-gone") -> None:
-        """The run-end entry of `run`."""
-        self.add_to_chain({"entry": "run-end", "run_id": run["run_id"], "reason": reason, "written_at": "2026-01-09T00:00:00Z"})
+    def end(self, run: dict, reason: str | None = None) -> None:
+        """The run-end entry of `run`: the one the run itself leaves, which has no reason, or a launch's with `reason`."""
+        given = {} if reason is None else {"reason": reason}
+        self.add_to_chain({"entry": "run-end", "run_id": run["run_id"], **given, "written_at": "2026-01-09T00:00:00Z"})
 
     def close(self, epic: object, at: object, **changed) -> None:
         """An Epic-close record of the Epic `epic` written at the time `at`, or with no time for None."""

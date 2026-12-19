@@ -10,7 +10,8 @@
   run-end entry to the chain, and writes nothing else. The outcome is the one
   the story's gate files give under the profile the run record holds,
   `unreadable` where they give none. One case each for the run it ends, the
-  story it names, the segment it writes in and the project root it reads from.
+  story it names, the segment it writes in, which is the one the story was
+  started in, and the project root it reads from.
 - `test_end_records_what_a_story_start_would`: the same outcome, word for word,
   as the one a story start records.
 - `test_end_without_run_is_noop`: from a session with no open run, on a
@@ -24,7 +25,7 @@
   made again after it ends the run.
 - `test_end_takes_no_argument_of_a_launch`.
 - `test_end_waits_for_a_launch_that_closes_its_run`: an end beside a launch that
-  closes its run writes no second end.
+  closes the resumed run of its session ends it after that launch, once.
 
 Each call is made as `launched_run.py` says. Every name, key and value is
 invented.
@@ -61,6 +62,7 @@ from launched_run import (
     _is_the_outcome,
     _plain_start,
     _printed,
+    _records,
     _stand_in,
     _time_in,
     _told,
@@ -75,7 +77,8 @@ _WHICH = {
     "a-story-re-entered": (_FIRST, "reloop"),
     "by-its-process-after-clear": (_SECOND, "advance"),
     "between-two-other-runs": (_SECOND, "advance"),
-    "after-a-re-pin-inside-the-run": (_SECOND, "defer"),
+    "after-a-re-pin-inside-the-run": (_SECOND, "advance"),
+    "started-after-a-re-pin-inside-the-run": (_SECOND, "defer"),
     "a-project-below-the-top-of-its-checkout": (_SECOND, "defer"),
     "a-segment-record-that-names-no-checkout": (_SECOND, "reloop"),
     "a-segment-record-whose-checkout-is-gone": (_SECOND, "reloop"),
@@ -101,12 +104,12 @@ def _end_of(case: str, pinned: _Driven, tmp_path: Path) -> tuple[dict, dict]:
         _, _, run, _, _, told = pinned.made(pinned.call(outer, **other), pinned.start_of(_THIRD, **other), waiting)
         # The second story's start, too, records the story before it in its own run, not the third run's later one.
         assert [entry["story_outcome"] for entry in pinned.created() if entry.get("story") == _SECOND][0]["story"] == _FIRST
-    elif case == "after-a-re-pin-inside-the-run":
-        [run, _] = pinned.made(pinned.call(), pinned.start_of(_SECOND))
+    elif case.endswith("after-a-re-pin-inside-the-run"):
+        [run, *_] = pinned.made(pinned.call(), *[pinned.start_of(_SECOND)] * (not case.startswith("started")))
         away = pinned.repo / "sample-kept"
         pinned.gate(_SECOND, "CONCERNS", away)
         pinned.re_pin(_LATER, trace_output_dir=str(away))
-        [told] = pinned.made(pinned.end())
+        *_, told = pinned.made(*[pinned.start_of(_SECOND)] * case.startswith("started"), pinned.end())
     elif case == "from-a-linked-worktree":
         _git_helper().git(pinned.repo, "switch", "-q", "main")
         worktree = tmp_path / "sample-worktree"
@@ -139,7 +142,7 @@ def _end_of(case: str, pinned: _Driven, tmp_path: Path) -> tuple[dict, dict]:
 
 
 @pytest.mark.parametrize("case", [*_OUTCOMES, *_WHICH])
-def test_end_recomputes_outcome(case, launch_repository, tmp_path):
+def test_end_recomputes_outcome(case, launch_repository, tmp_path, monkeypatch):
     relative = case == "from-a-linked-worktree" or "checkout" in case and case in _WHICH
     values = {"trace_output_dir": "{project-root}/sample-kept"} if relative else None
     pinned = _Driven(launch_repository, tmp_path, values)
@@ -149,7 +152,7 @@ def test_end_recomputes_outcome(case, launch_repository, tmp_path):
             pinned.gate(_SECOND, "FAIL", pinned.repo / "sample-kept")
         run, told = _end_of(case, pinned, tmp_path)
         expected = None if _WHICH[case] is None else (*_WHICH[case], "")
-        segment = _LATER if case == "after-a-re-pin-inside-the-run" else segment
+        segment = _LATER if case == "started-after-a-re-pin-inside-the-run" else segment
     else:
         profile, change, outcome, named = _OUTCOMES[case]
         run = pinned.made(pinned.call(pinned.words(profile=profile)), pinned.start_of(_FIRST), pinned.start_of(_SECOND))[0]["run"]
@@ -171,8 +174,12 @@ def test_end_recomputes_outcome(case, launch_repository, tmp_path):
     _is_the_outcome(closing["story_outcome"], *expected)
     held = {"run_id": run["run_id"], "story_outcome": told["story_outcome"]}
     assert closing == {"schema": 1, "entry": "closing", **held, "written_at": _time_in(closing, before)}
-    if segment != pinned.segment:
-        assert pinned.closings() == []
+    # The segment the story was started in, and no other, gated it.
+    for name in {pinned.segment, _LATER} - {segment}:
+        assert pinned.closings(name) == []
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", pinned.env["ULTRACODE_STATE_ROOT"])
+    gated = [_records().gated_stories(pinned.repo / ".git", name).get(expected[0]) for name in (segment, _LATER)]
+    assert gated == [None if expected[1] == "unreadable" else expected[1], gated[0] if segment == _LATER else None]
 
 
 def test_end_records_what_a_story_start_would(launch_repository, tmp_path):
@@ -190,7 +197,6 @@ def test_end_records_what_a_story_start_would(launch_repository, tmp_path):
 _NO_OPEN_RUN = (
     "another-sessions-run-is-open",
     "its-run-has-ended",
-    "its-run-was-closed-by-a-later-launch",
     "its-earlier-run-is-still-open",
     "its-record-is-lost",
     "no-run-was-launched",
@@ -205,9 +211,6 @@ def _no_open_run(case: str, pinned: _Driven) -> tuple[str, int]:
     """Bring the repository to `case`; the call of the session that has no open run, and the runs left open."""
     if case == "another-sessions-run-is-open":
         pinned.made(pinned.call(session_id=_OTHER_SESSION), pinned.start_of(_SECOND, session_id=_OTHER_SESSION))
-    elif case == "its-run-was-closed-by-a-later-launch":
-        pinned.made(pinned.call(), pinned.start_of(_SECOND))
-        pinned.made(pinned.call(session_id=_OTHER_SESSION))
     elif case == "its-earlier-run-is-still-open":
         pinned.made(pinned.call(), pinned.start_of(_FIRST), pinned.call(), pinned.start_of(_SECOND), pinned.end())
     elif case == "its-record-is-lost":
@@ -235,7 +238,7 @@ def test_end_without_run_is_noop(case, request, tmp_path):
     else:
         pinned = _Driven(request.getfixturevalue("launch_repository"), tmp_path)
         call, still_open = _no_open_run(case, pinned)
-        expected = {"another-sessions-run-is-open": 1, "its-run-was-closed-by-a-later-launch": 1, "its-earlier-run-is-still-open": 1}
+        expected = {"another-sessions-run-is-open": 1, "its-earlier-run-is-still-open": 1}
         assert still_open == {**expected, "its-record-is-lost": 1}.get(case, 0)
         before = pinned.files()
         done = pinned.session(call).done
@@ -367,5 +370,6 @@ def test_end_waits_for_a_launch_that_closes_its_run(launch_repository, tmp_path)
     files = [str(pinned.state_root / "launch.lock"), str(pinned.chain_file)]
     holding = shlex.join([sys.executable, "-c", _CLOSED_MEANWHILE, *files, pinned.start, *_KERNEL_FLAGS, *words])
     [told] = pinned.made(pinned.guard(words), holding)
-    assert told["ended"] is None and pinned.closings() == []
-    assert [(entry["entry"], entry.get("reason")) for entry in pinned.chain()] == [("run-launch", None), ("run-end", "session-gone")]
+    launch, *ends = pinned.chain()
+    assert told["ended"] == launch["run_id"] and [_told(closing)[2] for closing in pinned.closings()] == ["advance"]
+    assert [(entry["entry"], entry.get("reason")) for entry in ends] == [("run-end", "session-gone"), ("run-end", None)]

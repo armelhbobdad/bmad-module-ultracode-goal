@@ -722,6 +722,9 @@ _RUN_SCHEMA = 1
 # The entries of the run-history chain that open a run and that end it.
 RUN_LAUNCH_ENTRY = "run-launch"
 RUN_END_ENTRY = "run-end"
+# The reason of the run-end entry a launch writes of a run whose process is gone, as lib/vocab.py names it; the end a run
+# writes itself has none.
+SESSION_GONE = "session-gone"
 # The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost.
 LAUNCH_FIELDS = ("run_id", "segment", "session_id", "pid", "start_time", "mode", "written_at")
 # The kind of each value the rules below read of a run record, its run id and its time apart.
@@ -868,6 +871,15 @@ def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | N
     return (by_id or runs or [None])[-1]
 
 
+def run_ended(chain: list[dict], run: dict, hook_input: dict) -> bool:
+    """Whether the run-history chain `chain` says that `run`, the record run_of gives for the session of `hook_input`, has
+    ended for that session. A launch ends a run whose process is gone, and the session the record names by its id may be
+    going on in another process, resumed: that end (SESSION_GONE) is none for it."""
+    ends = [entry.get("reason") for entry in chain if entry.get("entry") == RUN_END_ENTRY and entry.get("run_id") == run["run_id"]]
+    resumed = run["session_id"] == hook_input.get("session_id")
+    return any(not resumed or reason != SESSION_GONE for reason in ends)
+
+
 def run_rules_apply(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> bool:
     """Whether the run rules apply to the session of `hook_input`, whose `claude` process is `process`, on the
     repository whose git common dir is `common_dir`, each given as run_of takes it.
@@ -957,12 +969,14 @@ def current_story(common_dir: str | os.PathLike, hook_input: dict, process: Proc
 def previous_story(entries: list[dict], story: str) -> str | None:
     """The story whose outcome a start of `story` made now has to record, from the entries of its run (run_entries):
     the latest story with a start among them other than `story` itself. None where there is none, and where a closing
-    entry after that story's latest start carries its outcome already."""
+    entry after that story's latest start carries its outcome already. One that holds a reason carries it not: a launch
+    wrote it, which found the run's process gone or its record lost, and this run goes on."""
     for index in range(len(entries) - 1, -1, -1):
         entry = entries[index]
         if entry.get("entry") != STORY_START_ENTRY or entry.get("story") == story:
             continue
-        closings = [later.get(STORY_OUTCOME) for later in entries[index:] if later.get("entry") == CLOSING_ENTRY]
+        own = [later for later in entries[index:] if later.get("entry") == CLOSING_ENTRY and later.get("reason") is None]
+        closings = [later.get(STORY_OUTCOME) for later in own]
         carried = any(isinstance(held, dict) and held.get("story") == entry.get("story") for held in closings)
         return None if carried else entry.get("story")
     return None

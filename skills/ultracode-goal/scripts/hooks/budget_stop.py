@@ -24,14 +24,17 @@ start-time self-check below says what that form is), it books a turn only in a
 session of an open run: one its fenced copy of the record library's run_of
 places in a run, by the session id the Stop input carries or by the live
 `claude` process CLAUDE_PID names, while the run-history chain holds no run-end
-entry of that run. Of several runs that name the session, run_of's one answer
+entry of that run. A run-end entry whose reason is `session-gone` is no end for
+the session whose id the run record holds: a launch of another session wrote
+it, finding the recorded process gone, and the session goes on, resumed in
+another process. Of several runs that name the session, run_of's one answer
 counts, the latest launched. A chain that is missing or cannot be read says of
 no run that it ended. Where an open run's launch entry names the session and
 its run record is lost (missing, unreadable, malformed, unlike its launch entry
 or in a folder that cannot be listed), the turn is not counted, and stderr says
-so. So after /clear, which changes the session id and keeps
-the process, the turns still count, and a `claude -p` session the run's session
-starts, a second window or any session after the run's end books none. No Stop
+so. So after /clear, which changes the session id and keeps the process, the
+turns still count, and a `claude -p` session the run's session starts, a second
+window or any session after the run's own end books none. No Stop
 input is left out by its event name or by an agent_id: membership alone
 decides. In 8.0.0's command form, with no argument, the hook reads no record
 and books every Stop with a current story, whichever session it ends, and so
@@ -547,6 +550,9 @@ _RUN_SCHEMA = 1
 # The entries of the run-history chain that open a run and that end it.
 RUN_LAUNCH_ENTRY = "run-launch"
 RUN_END_ENTRY = "run-end"
+# The reason of the run-end entry a launch writes of a run whose process is gone, as lib/vocab.py names it; the end a run
+# writes itself has none.
+SESSION_GONE = "session-gone"
 # The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost.
 LAUNCH_FIELDS = ("run_id", "segment", "session_id", "pid", "start_time", "mode", "written_at")
 # The kind of each value the rules below read of a run record, its run id and its time apart.
@@ -659,6 +665,15 @@ def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | N
         return None
     by_id = [run for run in runs if run["session_id"] == hook_input.get("session_id")]
     return (by_id or runs or [None])[-1]
+
+
+def run_ended(chain: list[dict], run: dict, hook_input: dict) -> bool:
+    """Whether the run-history chain `chain` says that `run`, the record run_of gives for the session of `hook_input`, has
+    ended for that session. A launch ends a run whose process is gone, and the session the record names by its id may be
+    going on in another process, resumed: that end (SESSION_GONE) is none for it."""
+    ends = [entry.get("reason") for entry in chain if entry.get("entry") == RUN_END_ENTRY and entry.get("run_id") == run["run_id"]]
+    resumed = run["session_id"] == hook_input.get("session_id")
+    return any(not resumed or reason != SESSION_GONE for reason in ends)
 # --- ucg_records copy end ---
 
 
@@ -938,15 +953,15 @@ def _session_process() -> Process | None:
 
 def _in_open_run(common_dir: str, event: dict) -> bool:
     """Whether the session of the Stop event `event` belongs to an open run of the repository whose git common dir is
-    `common_dir`: run_of places it in a run, and the run-history chain holds no run-end entry of that run. Where run_of
+    `common_dir`: run_of places it in a run, which the run-history chain does not say has ended for it (run_ended). Where run_of
     places it in none and the launch entry of an open run names it all the same, the run's record is lost, and stderr
     says so."""
     process = _session_process()
     run = run_of(common_dir, event, process)
     chain = _run_log("run-history", common_dir) or []
-    ended = [entry.get("run_id") for entry in chain if entry.get("entry") == RUN_END_ENTRY]
     if run is not None:
-        return run["run_id"] not in ended
+        return not run_ended(chain, run, event)
+    ended = [entry.get("run_id") for entry in chain if entry.get("entry") == RUN_END_ENTRY]
     named = [entry.get("run_id") for entry in _launches(chain) if _names_session(entry, event, process)]
     lost = [str(run_id) for run_id in named if run_id not in ended]
     if lost:

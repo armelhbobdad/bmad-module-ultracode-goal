@@ -52,9 +52,10 @@ repository run one after the other, it writes, in this order:
    malformed or differs from its launch entry. An open run whose record is lost
    and whose process is the one that launches now is closed too: a launch cut
    off before its record left it. The closing entry is the one
-   ``--end`` writes (below), in the tip record of the segment the run's last
-   story was started in, whose gated stories that story is one of, and read from
-   that segment's folders. Its outcome is read before step 1, which can move
+   ``--end`` writes (below), with the reason of the end beside the outcome: the
+   run's session, resumed in another process, may still be going on, and its
+   next story start and its own ``--end`` then take the closing entry as none.
+   Its outcome is read before step 1, which can move
    the checkout off the branch that holds the story's gate files. No open run
    refuses a launch: where the run's entries cannot be read, the launch says so
    on stderr, writes the run-end entry alone and goes on.
@@ -83,15 +84,17 @@ refusal, 2 on arguments it does not take.
 
 ``--end`` takes no argument of a launch and ends the run of the session that
 makes the call: the one ``run_of`` (``lib/ucg_records.py``) names, the latest launched
-of several, where it is open. Holding the launch lock too, it writes, in this
-order:
+of several, where it has not ended for that session (``run_ended`` there): a run
+whose resumed session finds it closed by another session's launch, as one whose
+process is gone, is still the session's to end. Holding the launch lock too, it
+writes, in this order:
 
-1. A closing entry in the current segment's tip record, with the outcome of the
-   last story the run started: the one a story start would record for it now
-   (``story_outcome`` in ``preflight_check.py``), read from the story's gate
-   files under the gate profile the run record holds, in the folders the segment
-   record holds, and ``unreadable``, with its reasons, where they give none.
-   Folders named from the project root lie in the checkout the run was launched
+1. A closing entry in the tip record of the segment the run's last story was
+   started in, whose gated stories that story is one of, with the outcome of
+   that story: the one a story start would record for it now (``story_outcome`` in
+   ``preflight_check.py``), read from the story's gate files under the gate
+   profile the run record holds, in the folders that segment's record holds, and
+   ``unreadable``, with its reasons, where they give none. Folders named from the project root lie in the checkout the run was launched
    in. A run that started no story leaves no closing entry.
 2. The run-end entry, with no reason. It comes last, so an end cut off between
    the two leaves the run open, and the same call made again ends it.
@@ -100,7 +103,7 @@ It prints one JSON object: ``ended``, the id of the run it ended;
 ``story_outcome``, as the closing entry holds it; and ``way_out``, the way out
 of the run rules, which the end of a run does not lift. Exit 0. From a session
 with no open run it changes nothing, prints the first two as null and exits 0:
-outside a repository, on one no launch has pinned, after the run's end, and
+outside a repository, on one no launch has pinned, after the run's own end, and
 where the run's record is lost, which a later launch closes. With no slot it
 cannot tell its session, so it exits 1 while any run of the repository is open,
 as it does where a record it needs cannot be read, with nothing written.
@@ -171,7 +174,7 @@ PROFILES = ("production", "light")
 _ROLLUP_PASSES = ("advance", "defer")
 _ROLLUP_TIMEOUT = 300  # seconds
 ATTENDED, HEADLESS = "attended", "headless"
-SESSION_GONE, RECORD_LOST = RUN_END_REASONS
+_, RECORD_LOST = RUN_END_REASONS
 # The prefix of an Epic branch's name where the segment's record holds none.
 DEFAULT_EPIC_BRANCH_PREFIX = "ultracode/epic-"
 
@@ -377,21 +380,21 @@ def _recomputed(common_dir: Path, segment: str, record: dict | None, story: str)
     return {"story": story, "outcome": ucg_records.UNREADABLE, "reasons": [reason]}
 
 
-def _closing(common_dir: Path, launch: dict, record: dict | None, segment: str | None = None) -> _Closing | None:
-    """The closing of the run the launch entry `launch` opened, whose record is `record` (None where it is lost), in
-    the segment `segment`, or in the one the run's last story was started in when None; None where it started none."""
+def _closing(common_dir: Path, launch: dict, record: dict | None) -> _Closing | None:
+    """The closing of the run the launch entry `launch` opened, whose record is `record` (None where it is lost), in the
+    segment the run's last story was started in, whose gated stories it is one of; None where the run started none."""
     started = [entry for entry in ucg_records.run_entries(common_dir, launch) if entry.get("entry") == ucg_records.STORY_START_ENTRY]
     if not started:
         return None
-    segment = segment or started[-1]["segment"]
+    segment = started[-1]["segment"]
     return _Closing(segment, _recomputed(common_dir, segment, record, started[-1]["story"]))
 
 
 def _write_end(common_dir: Path, chain_file: Path, end: dict, closing: _Closing | None) -> None:
-    """Append the closing entry `closing` of the run `end` names, where it has one, then its run-end entry, which holds
-    `end`."""
+    """Append the closing entry `closing` of the run `end` names, where it has one, then its run-end entry. Each holds
+    `end`, whose reason says that a launch wrote the two and not the run."""
     if closing is not None:
-        held = {"run_id": end["run_id"], ucg_records.STORY_OUTCOME: closing.outcome}
+        held = {**end, ucg_records.STORY_OUTCOME: closing.outcome}
         entry = {"entry": ucg_records.CLOSING_ENTRY, **held, "written_at": record_io.utc_time()}
         tip = ucg_records.record_path("tip-record", common_dir, segment_id=closing.segment)
         record_io.append(tip, {"schema": ucg_records.TIP_SCHEMA, **entry})
@@ -416,7 +419,7 @@ def _gone_runs(common_dir: Path, chain: list[dict], claude: ucg_records.Process)
             closing = _closing(common_dir, launch, record)
         except Exception as error:  # noqa: BLE001  (whatever an earlier run left, the launch goes on)
             problem = str(error)
-        gone.append(({"run_id": launch.get("run_id"), "reason": RECORD_LOST if record is None else SESSION_GONE}, closing, problem))
+        gone.append(({"run_id": launch.get("run_id"), "reason": RECORD_LOST if record is None else ucg_records.SESSION_GONE}, closing, problem))
     return gone
 
 
@@ -654,13 +657,13 @@ def _end(epic_close: bool = False) -> dict:
         return told
     session = {"session_id": handoff.session_id}
     with launch_steps.launch_lock(common_dir):
-        still_open = {launch.get("run_id") for launch in _open_runs(launch_steps.read_log(chain_file, _CHAIN_SCHEMA))}
+        chain = launch_steps.read_log(chain_file, _CHAIN_SCHEMA)
         run = ucg_records.run_of(common_dir, session, walk.ancestor)
         if run is None:
             return told
         segment = pin_common.current_segment(common_dir)
-        if run["run_id"] in still_open:
-            closing = _closing(common_dir, run, run, segment)
+        if not ucg_records.run_ended(chain, run, session):
+            closing = _closing(common_dir, run, run)
             _write_end(common_dir, chain_file, {"run_id": run["run_id"]}, closing)
             told |= {"ended": run["run_id"], ucg_records.STORY_OUTCOME: closing and closing.outcome}
         if epic_close:

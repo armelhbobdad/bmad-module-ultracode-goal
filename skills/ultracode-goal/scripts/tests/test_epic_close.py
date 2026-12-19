@@ -573,8 +573,11 @@ def test_epic_close_of_a_closed_epic_writes_nothing(case, launch_repository, tmp
     pinned.gate(_THIRD, "FAIL")  # which no roll-up reads now
     before = pinned.files()
     [told], done = pinned.tried(pinned.close())
-    assert _close_told(told, done, True)["rollup"] is None and told["ended"] is None
-    assert _changed_files(before, pinned.files(), pinned) == [] and pinned.closes() == held
+    assert _close_told(told, done, True)["rollup"] is None and pinned.closes() == held
+    # The run the other launch closed is this session's own, which the call still ends.
+    own = case == "after-another-runs-close"
+    assert (told["ended"] is not None) is own
+    assert _changed_files(before, pinned.files(), pinned) == [str(pinned.chain_file)] * own
 
 
 def test_epic_close_comes_after_the_launchs_own_second(launch_repository, tmp_path):

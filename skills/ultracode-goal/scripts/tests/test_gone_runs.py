@@ -18,8 +18,8 @@ own end would have left, and leaves every other run as it is.
 - `test_nothing_else_is_closed`: a lost record whose process runs, a process
   that cannot be decided, and an entry that is no launch entry.
 - `test_gone_run_outcome_recomputed`: the launch that finds a run's process gone
-  leaves the closing entry `--end` would have left, under the gone run's own
-  profile, in the segment it was last in, read before the launch moves the
+  leaves the closing entry `--end` would have left, with the reason of the
+  run's end beside the outcome, under the gone run's own profile, in the segment it was last in, read before the launch moves the
   checkout; a run whose record is lost has an unreadable outcome.
 - `test_gone_runs_closed_by_one_launch`: each with its own story, and one that
   started none with no closing entry.
@@ -235,7 +235,8 @@ def test_gone_run_outcome_recomputed(case, launch_repository, tmp_path):
     assert [found for name in (pinned.segment, _LATER, _LATEST) if name != segment for found in pinned.closings(name)] == []
     [closing] = pinned.closings(segment)
     _is_the_outcome(closing["story_outcome"], *expected)
-    held = {"run_id": run["run_id"], "story_outcome": closing["story_outcome"]}
+    # The reason says that a launch wrote it, and not the run.
+    held = {"run_id": run["run_id"], "reason": reason, "story_outcome": closing["story_outcome"]}
     assert closing == {"schema": 1, "entry": "closing", **held, "written_at": _time_in(closing, before)}
 
 
