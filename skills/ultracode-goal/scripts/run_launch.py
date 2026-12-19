@@ -253,7 +253,7 @@ def _hooks_not_armed(common_dir: Path) -> str:
     )
     if armed and os.path.realpath(root) not in armed:
         return f"{said}start Claude Code and the run in {', or in '.join(armed)}, the checkout a segment launch armed.\n"
-    rearm = f"uv run --no-config {start_check.quoted(launch_steps.SKILL_ROOT)}/scripts/rearm.py"
+    rearm = f"uv run --no-config {start_check.quoted(launch_steps.SKILL_ROOT)}/scripts/{start_check.REARM}"
     return f"{said}rearm.py, typed in that checkout in a terminal outside the session, `{rearm}`, which arms them again.\n"
 
 
