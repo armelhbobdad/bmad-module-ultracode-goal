@@ -1635,8 +1635,10 @@ _GAP_ROUTE_SENTENCES = {
         # names an AC the operator moved out of the story, a `med` row too.
         # Reviewed (#239): it also names the behaviour under a gap whose rows
         # only a test that reads source text killed, an `unmeasured` `med` row
-        # like every other `gate-gap:` row.
-        ("One heading per Epic, then a row per parked item; `status` is `open` at ", "a4f95ac53dbf"),
+        # like every other `gate-gap:` row. Reviewed (#333): the list adds `dev`,
+        # a non-critical defect in an earlier story's code the dev step reports;
+        # it names no gap and routes none.
+        ("One heading per Epic, then a row per parked item; `status` is `open` at ", "1bce226809e3"),
         ("Only non-gate-blocking work (CONCERNS, non-critical findings, parked dec", "cf302cd47862"),
         # Reviewed (#221): the red sweep's re-loop leaves an owned line out of its
         # findings; the red alone ends the cycle.

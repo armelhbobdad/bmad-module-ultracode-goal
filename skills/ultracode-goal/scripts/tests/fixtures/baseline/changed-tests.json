@@ -1355,6 +1355,14 @@
       ],
       "outside": "ebb893c601a06aada8e8687e1ce2dc21441d68c3a4025d1b2b063e8af1ea4bbd",
       "words": "the reviewed list of sentences on a hook rejection gains the one in Finalize that names the routes whose run-end call closes no Epic"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "facec69046f1f8423e693ce85a0ef400258f061c0bcf36d8af62d2db8f2c77c6",
+      "words": "the reviewed sentence that runs on through the deferred-work ledger's source list now names the source dev, a non-critical defect the dev step reports in code an earlier story committed, so its entry holds its new digest; it names no coverage gap and routes none"
     }
   ]
 }
