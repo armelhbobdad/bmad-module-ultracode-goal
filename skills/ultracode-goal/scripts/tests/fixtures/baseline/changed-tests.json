@@ -1456,6 +1456,18 @@
       ],
       "outside": "3cf4205d7dbc72b17bff113194d8e5019c84645236776044521060fcfeff7326",
       "words": "the reviewed list of sentences that name a gap beside a route gains the two that say what a re-loop hands the dev step and which findings count where a cap held the verdict back; neither sends a story anywhere"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_claim_check.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_a_digits_only_segment_named_in_another_case_matches": "e4c014924fd2405d472c1fee4dcbffca6e50b78cb22d1a3cc24f86f06ce1e0b6",
+        "test_a_real_path_named_in_another_case_matches_where_the_filesystem_ignores_case": "fdbceeeb3a81e0132b2b5542aa486f031dc2b5a579100cac036c894274bef8f4",
+        "test_the_index_spelling_matches_after_a_case_only_rename": "71fac6766dab01080910174192bbe30e3c0ec37db42d4f6a8af350c8ad0f627d"
+      },
+      "words": "each skip reason names the macOS job, which runs these three tests, where it named the Windows leg, which no longer does; the assertions are the same"
     }
   ]
 }

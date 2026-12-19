@@ -180,7 +180,7 @@ def _deletion_instructed(block: str, glob: str) -> bool:
     return False
 
 
-# --- AC-1: one dedup marker path, byte-identical at both sites ---------------
+# --- one dedup marker path, byte-identical at both sites ---------------------
 def test_both_fire_sites_share_one_dedup_marker_path():
     sites = _live_sites()
     for name, site in sites.items():
@@ -203,7 +203,7 @@ def test_both_fire_sites_share_one_dedup_marker_path():
         )
 
 
-# --- AC-2: the scalar ships, defaults empty, and resolves as a scalar --------
+# --- the scalar ships, defaults empty, and resolves as a scalar --------------
 def _resolve(engine_tree: Path, key: str) -> dict:
     proc = subprocess.run(
         [sys.executable, str(REAL_ENGINE),
@@ -277,7 +277,7 @@ def test_missing_scalar_is_not_silently_tolerated():
     )
 
 
-# --- AC-3: every escalation reaches the hook, its sidecar written first -------
+# --- every escalation reaches the hook, its sidecar written first ------------
 def _hook_marker_affixes() -> list[tuple[str, str]]:
     """What stands before and after the story's id in each file name
     budget_stop.py's source builds from it."""
@@ -338,7 +338,7 @@ def test_the_sidecar_precedes_the_fire_in_clause_a():
     assert _unmet(_FIRE_SITE_CHECKS, mutant) == []
 
 
-# --- AC-4 (twin): the pre-edit sites fail every fire assertion ---------------
+# --- twin: the pre-edit sites fail every fire assertion ----------------------
 def test_pre_edit_site_fixtures_lack_the_escalation_fire():
     for fixture in (_FIX_FINALIZE, _FIX_EXECUTE):
         blob = fixture.read_text(encoding="utf-8")
@@ -389,7 +389,7 @@ def test_pre_edit_fixtures_differ_only_by_the_escalation_clause():
     assert execute.replace(bound, "").strip() in _clause_a()
 
 
-# --- AC-5: run scoping, the purge at arming and no scan for markers ----------
+# --- run scoping, the purge at arming and no scan for markers ----------------
 def test_preflight_step5_purges_stale_escalation_artifacts():
     block = _step5()
     for glob in _PURGED_GLOBS:

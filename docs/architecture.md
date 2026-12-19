@@ -89,7 +89,7 @@ skills/ultracode-goal/
 │   ├── lib/pin_common.py          #   the pin library: has_pin, opt_in_state, the manifest, the pin and pin-history writer
 │   ├── lib/record_io.py           #   atomic record writes, locked log appends, canonical hashes, schema-aware reads
 │   ├── lib/start_check.py         #   the start-time checks every kernel script runs after the native-Windows refusal: the tested range, and the kernel start form on a pinned repository
-│   ├── lib/ucg_records.py         #   the one record resolver: the state root, the common dir's copies, every record's path
+│   ├── lib/ucg_records.py         #   the one record resolver: the state root, the common dir's copies, every record's path; also the walk to the Claude Code process a script runs under, the handoff slots, and the run records a session's run and current story are read from
 │   ├── lib/vocab.py               #   the one vocabulary: kinds, classes, reasons, rule ids, the kernel script list
 │   └── hooks/
 │       ├── guard_pretooluse.py    #   commit invariants (PreToolUse); its start-time self-check on a pinned repository
