@@ -259,7 +259,12 @@ def _change_guard(hooks: Path, old: str, new: str) -> None:
 
 
 @pytest.mark.parametrize(
-    "script", [pytest.param(_PREFLIGHT, id="preflight_check"), pytest.param("run_launch.py", id="run_launch")]
+    "script",
+    [
+        pytest.param(_PREFLIGHT, id="preflight_check"),
+        pytest.param("run_launch.py", id="run_launch"),
+        pytest.param("remediation_commit.py", id="remediation_commit"),
+    ],
 )
 def test_slot_written_from_hook_input(script, armed, process):
     stand_in = _stand_in()

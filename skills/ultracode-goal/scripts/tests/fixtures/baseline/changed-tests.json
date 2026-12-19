@@ -1047,6 +1047,78 @@
       },
       "outside": "352b93f114b6ecfedc055a6d8eefa29744fdcdb616baec67db171c9f7fc5aec0",
       "words": "the gate adds, removes and rebuilds its worktree with `gate_worktree.py`, so the three pins hold its calls and no prune; the docs' sentence on arming now says that the launch call put the run on the Epic branch, and its digest in the reviewed list follows"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "209b4c58d2eb62f930af7d2b6d0825055e58b2f5b1dd93f86227829b2929bf7c",
+      "words": "the reviewed list of sentences on a hook rejection follows preflight's remediation commit, which a script makes with UCG's hooks armed: the sentence on a guard that cannot start names step 2's two calls, and the sentences on the armed hooks, on the project's own hook and on a refused settings write join it, each read against the evidence commit's bound"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_auto_mode_prose.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_each_armed_for_this_run_clause_rejects_its_one_clause_mutant": "54994f5a4a6a539d72979983cbbf7ef30b59091a6f4c9f05cfd281bbe80e85b9",
+        "test_operator_commit_route_is_bounded": null,
+        "test_operator_route_predicate_rejects_an_unbounded_route": null,
+        "test_step2_disarm_covers_hooks_armed_for_this_run": null,
+        "test_the_bang_predicate_rejects_the_4_0_0_route": null,
+        "test_the_new_paragraph_opens_no_second_terminal_route": null,
+        "test_the_operator_route_does_not_rest_on_bang_mode": null,
+        "test_the_paragraph_sits_between_the_disarm_scope_and_the_refused_write": null,
+        "test_the_predicate_rejects_step2_as_8_0_0_left_it": null,
+        "test_the_terminal_route_predicate_rejects_a_second_route": null
+      },
+      "outside": "96962629d1a312a9b6f6d79d4cd14364d95a1be8e27119b92f7514ed2d19596c",
+      "words": "preflight makes its commit before a run's first story with `remediation_commit.py`, UCG's hooks armed: the pins on taking the hooks out for it and on the commit handed to the operator go, and the new ones hold that the hooks stay armed whoever armed them and that a refused settings write hands the operator no commit; the getting-started sentence on arming by hand follows"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_conditional_wording.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_the_disarm_binds_a_commit_only": null,
+        "test_the_guard_acts_on_commit_and_push_alone": "542318a946ebcd89639773b6f54b772b9a815ce6854e1c9ddc911929403c4b29"
+      },
+      "outside": "86ec494cd9330969f058408342ed8d839d86e7bee8af68487571572a2f10c963",
+      "words": "preflight makes its commit before a run's first story with `remediation_commit.py`, UCG's hooks armed: the pin on when the hooks had to be taken out gives way to one on a commit that needs no condition"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_hook_liveness_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_each_probe_clause_rejects_its_one_clause_mutant": "0a0b36b6923fd8b2687f9987de9e354d96c569b2c01d8b2ca98c101f763e5bdd",
+        "test_the_step2_predicate_rejects_the_paragraph_as_211_left_it": "91f82151efe7cd1fadd20a25ba4982b6bc8fc26b2059b68f885b3e948aac4b19"
+      },
+      "outside": "2793c8ba75694d53df9a6c8606814808da85df5c4be84d299158a6c97336bb4a",
+      "words": "preflight makes its commit before a run's first story with `remediation_commit.py`, UCG's hooks armed: the pinned sentences on a guard that cannot start name step 2's two calls and no removal of hooks"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_step2_foldin.py",
+      "done": [
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_stale_hook_disarm_names_nesting_and_requires_assertion": null
+      },
+      "outside": "4df5acda8765632717734efac774cad887bf06aa22dd22ae225b3298d723ae38",
+      "words": "preflight makes its commit before a run's first story with `remediation_commit.py`, UCG's hooks armed: the pin on where the hook entries lie to be taken out gives way to one that no text takes them out"
     }
   ]
 }

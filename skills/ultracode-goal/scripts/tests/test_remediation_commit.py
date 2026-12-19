@@ -1,0 +1,795 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pytest"]
+# ///
+"""Tests for the commit a run makes before its first story, `remediation_commit.py`.
+
+On a repository a segment launch pinned, the script takes the handoff slot
+UCG's guard wrote for its own call, commits every tracked change there is and
+records the move of the branch in the segment's tip record.
+
+- `test_commits_and_explains`: after a launch, and before any story start, one
+  commit takes every tracked change: the settings file the segment launch armed
+  the hooks in, a changed, a deleted, a moved and a newly staged file. One entry
+  holds the branch, its old and new tip and the paths, as the JSON it prints
+  does. A file git does not track stays as it is.
+- `test_paths_are_the_whole_commits`: called from a subfolder, it takes the
+  whole checkout's changes, and its entry names each path from the top, a name
+  with a space, a quote, a line end or a byte that is no UTF-8 among them.
+- `test_nothing_to_commit`: with no tracked change, beside an untracked file, a
+  submodule that is changed inside only or a file staged new and deleted since,
+  it exits 0 and leaves no commit and no entry.
+- `test_message`: the commit's message is the script's own, or the one
+  `--message` gives; a blank one is refused with exit 2.
+- `test_protected_branch_refused`: on a protected branch, the recorded ones and
+  the default ones, it exits 1 and commits nothing.
+- `test_protected_branch_twin`: a copy of the script with that test taken out
+  commits there, and the check above fails for it, where it holds for the copy
+  as it was.
+- `test_protected_branch_says_launch_first`: the refusal names the launch as the
+  way out, and the same call goes through once it was made.
+- `test_after_story_start_refused`: it exits 1 and commits nothing where a run of
+  the segment that names the calling session, by its session id alone or by its
+  process alone, has a story start: the latest run or an earlier one, read from
+  its record or, where that is gone, from its launch entry, and the other way
+  round.
+- `test_after_story_start_twin`: a copy with that test taken out commits there.
+- `test_a_start_that_is_not_the_sessions_own`: a start of another session's run,
+  one made in no run and one of this session's run in another segment refuse
+  nothing, and neither does the closing entry of a run that started none.
+- `test_a_start_made_in_this_segment_by_a_run_of_another`: one this session made
+  in the current segment refuses, whichever segment its run was launched in.
+- `test_after_story_start_names_exits`: the refusal names a new Claude Code
+  session in the repository, and prints two commands for a terminal which, run
+  there, commit the named paths and nothing else; with nothing to commit it
+  prints none.
+- `test_refused_where_no_commit_can_be_explained`: no branch, no commit, a path
+  with a conflict of each kind that leaves no side marked, no segment, a tip
+  record that does not read, one that cannot be written and one that is gone, and
+  a run history that does not read each exit 1 with nothing committed.
+- `test_refused_where_git_cannot_read_the_tree` and
+  `test_a_state_root_that_cannot_be_made`: so do these.
+- `test_failing_hook_leaves_the_tree_as_it_was`: where the repository's own hook
+  refuses the commit, the script exits 1 with the hook's words, or says that git
+  gave none, the index and the record stay as they were, and the same call goes
+  through once the hook passes.
+- `test_commit_git_failed_after_keeps_its_entry`: where git fails once the
+  branch has moved, the move has its entry, and the script exits 1 and says so.
+- `test_commit_without_its_entry_is_named`: where the entry cannot be written
+  once git made the commit, the script exits 1 and names the branch and both
+  commits.
+- `test_waits_for_a_launch`: it waits for the launch lock.
+- `test_arguments_it_does_not_take`: a session id and a path are refused.
+
+A process named `claude` that the test starts stands in for Claude Code
+(`stand_in_claude.py`), and each call goes through the guard the segment launch
+armed. Every launch runs on the shared launch fixture, `launch_repository` in
+`conftest.py`; a mutated copy of the kernel is built in a temporary folder.
+Every name, key and value is invented.
+
+Stdlib + pytest only.
+"""
+
+from __future__ import annotations
+
+import importlib
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+
+_SCRIPTS = Path(__file__).resolve().parents[1]
+_TESTS = _SCRIPTS / "tests"
+_SCRIPT = "remediation_commit.py"
+_KERNEL_FLAGS = ("-I", "-S", "-B")
+_EPIC = "61"
+_BRANCH = f"ultracode/epic-{_EPIC}"
+_STORY = "61-1-sample-story"
+_OTHER_SESSION = "another-session"
+_SETTINGS = ".claude/settings.local.json"
+_UTC = "%Y-%m-%dT%H:%M:%SZ"
+_MESSAGE = "chore: commit the tracked changes made before the first story"
+# The script's two tests a twin takes out, and what it holds in their place.
+_PROTECTED_TEST = "        if branch in protected:\n"
+_STARTED_TEST = "        if _story_started(common_dir, segment, session_id, claude):\n"
+_NEVER = "        if False:\n"
+
+
+def _helper(name: str):
+    if str(_TESTS) not in sys.path:
+        sys.path.insert(0, str(_TESTS))
+    return __import__(name)
+
+
+def _append(path: Path, entry: dict) -> None:
+    """An entry written as the kernel writes one."""
+    if str(_SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS))
+    from lib import record_io
+
+    record_io.append(path, {"schema": 1, **entry})
+
+
+def _copy_of_scripts(root: Path) -> Path:
+    copy = root / "scripts"
+    shutil.copytree(_SCRIPTS, copy, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    return copy
+
+
+class _Pinned:
+    """A repository a segment launch pinned from the scripts folder `scripts`, holding tracked files a test changes, on
+    the Epic branch (on `main`, with no Epic branch, where `branch` is false), and the calls its sessions make there.
+    `values` are the run values the segment launch recorded, none where it is None."""
+
+    def __init__(self, fixture, tmp_path: Path, scripts: Path = _SCRIPTS, *, branch: bool = True, values: dict | None = None):
+        self.repo, self.tmp_path, self.env, self.scripts = fixture.repo, tmp_path, fixture.env, scripts
+        # The hooks the segment launch arms dirty this one: it is tracked here.
+        self.write(_SETTINGS, "{}\n")
+        for name in ("changed.txt", "deleted.txt", "moved.txt", "kept.txt"):
+            self.write(name, f"{name} as it was\n" * 4)
+        self.git("add", "-f", _SETTINGS, "changed.txt", "deleted.txt", "moved.txt", "kept.txt")
+        self.git("commit", "-q", "-m", "Sample files")
+        args = () if values is None else ("--workflow-values", json.dumps(values))
+        done = fixture.run(script=scripts / "preflight_check.py", args=args)
+        assert done.returncode == 0, done.stderr
+        launch = json.loads(done.stdout)["launch"]
+        self.start_path, self.segment = launch["interpreter"]["start_path"], launch["segment"]
+        self.copies = fixture.repo / ".git" / "ucg"
+        pin = json.loads((self.copies / "pin.json").read_text(encoding="utf-8"))
+        self.state_root = Path(pin["state_root"])
+        self.runs = self.state_root / "runs"
+        settings = json.loads((self.repo / _SETTINGS).read_text(encoding="utf-8"))
+        self.hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        if branch:
+            self.git("switch", "-q", "-c", _BRANCH)
+
+    def write(self, name: str, text: str) -> None:
+        path = self.repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def git(self, *words: str) -> str:
+        return _helper("ucg_git").git(self.repo, *words)
+
+    def head(self) -> str:
+        return self.git("rev-parse", "HEAD").strip()
+
+    # The calls.
+
+    def call(self, script: str, *words: str, cwd: Path | None = None, **changed) -> str:
+        """The shell text of one tool call of a session: the armed guard on the call's hook input, `changed` in place,
+        then the call, from `cwd` (the repository's top when None)."""
+        command = shlex.join([self.start_path, *_KERNEL_FLAGS, str(self.scripts / script), *words])
+        event = self.tmp_path / f"sample-event-{len(list(self.tmp_path.glob('sample-event-*')))}"
+        where = cwd or self.repo
+        event.write_text(json.dumps(_helper("stand_in_claude").hook_input(command, where, **changed)), encoding="utf-8")
+        guard = f"CLAUDE_PID=$PPID /bin/sh -c {shlex.quote(self.hook)} < {shlex.quote(str(event))}"
+        return f"{guard} && (cd {shlex.quote(str(where))} && {command})"
+
+    def launch(self, **changed) -> str:
+        return self.call("run_launch.py", "--epic", _EPIC, "--profile", "light", "--mode", "attended", **changed)
+
+    def start(self, **changed) -> str:
+        artifacts = str(self.repo / "_bmad-output" / "implementation-artifacts")
+        words = ("--project-root", str(self.repo), "--impl-artifacts", artifacts, "--assert-armed", "--story", _STORY)
+        return self.call("preflight_check.py", *words, **changed)
+
+    def remediate(self, *words: str, **changed) -> str:
+        return self.call(_SCRIPT, *words, **changed)
+
+    def session(self, *texts: str, edit: str = "") -> subprocess.CompletedProcess:
+        """One session that makes the calls `texts` one after the other, while each succeeds, and ends."""
+        return _helper("stand_in_claude").session(self.tmp_path, self.repo, self.env, " && ".join(texts), edit=edit).done
+
+    def made(self, *texts: str) -> list[dict]:
+        """What each call of `session` printed, every one of which must succeed."""
+        done = self.session(*texts)
+        assert done.returncode == 0, (done.stdout, done.stderr)
+        decoder, found, rest = json.JSONDecoder(), [], done.stdout.strip()
+        while rest:
+            value, end = decoder.raw_decode(rest)
+            found.append(value)
+            rest = rest[end:].strip()
+        return found
+
+    # The records.
+
+    @property
+    def tip_file(self) -> Path:
+        return self.state_root / "tip" / f"{self.segment}.jsonl"
+
+    def entries(self, kind: str) -> list[dict]:
+        """Every entry of the kind `kind` in the segment's tip record."""
+        lines = self.tip_file.read_text(encoding="utf-8").splitlines()
+        return [entry for entry in map(json.loads, lines) if entry["entry"] == kind]
+
+    # What a refusal leaves as it was.
+
+    def state(self) -> dict:
+        """Where every branch and HEAD stand, what git says of each changed path, staged or not, and the tip record."""
+        refs = _helper("ucg_git").run(self.repo, "for-each-ref", "--format=%(refname) %(objectname)").stdout
+        head = _helper("ucg_git").run(self.repo, "log", "-1", "--format=%H %D").stdout
+        return {"refs": refs, "head": head, "paths": self.git("status", "--porcelain", "-z"), "tip": self.tip_file.read_bytes() if self.tip_file.exists() else None}
+
+
+def _dirty(pinned: _Pinned) -> list[str]:
+    """One tracked change of each kind beside the settings file the launch armed, and a file git does not track; the
+    path of each tracked one."""
+    pinned.write("changed.txt", "changed\n")
+    (pinned.repo / "deleted.txt").unlink()
+    pinned.git("mv", "moved.txt", "moved-there.txt")
+    pinned.write("scaffolded/sample.ini", "[sample]\n")
+    pinned.git("add", "--", "scaffolded/sample.ini")
+    pinned.write("untracked.txt", "nobody added this one\n")
+    return sorted([_SETTINGS, "changed.txt", "deleted.txt", "moved-there.txt", "moved.txt", "scaffolded/sample.ini"])
+
+
+def _refusal_problems(pinned: _Pinned, *texts: str) -> tuple[list[str], subprocess.CompletedProcess]:
+    """How the last call of a session that makes the calls `texts` differs from a refusal that exits 1, prints nothing
+    on stdout and changes nothing; and the finished session."""
+    before = pinned.state()
+    done = pinned.session(*texts)
+    after = pinned.state()
+    problems = [] if (done.returncode, done.stdout) == (1, "") else [f"exit {done.returncode}, printed {done.stdout!r}"]
+    if "Traceback" in done.stderr or _SCRIPT not in done.stderr:
+        problems.append(f"said {done.stderr[-600:]!r}")
+    return problems + [f"changed {name}" for name in before if before[name] != after[name]], done
+
+
+# ---------------------------------------------------------------------------
+# The commit and its entry
+# ---------------------------------------------------------------------------
+
+
+def test_commits_and_explains(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path, branch=False)
+    # What the segment launch wrote itself: a first run's hooks, in a file this repository tracks.
+    assert pinned.git("status", "--porcelain", "--", _SETTINGS).strip() == f"M {_SETTINGS}"
+    armed = (pinned.repo / _SETTINGS).read_text(encoding="utf-8")
+    paths = _dirty(pinned)
+    old = pinned.head()
+    before = datetime.now(timezone.utc).replace(microsecond=0)
+    launched, printed = pinned.made(pinned.launch(), pinned.remediate())
+    assert launched["epic_branch"] == {"name": _BRANCH, "tip": old, "created": True}
+    new = pinned.git("rev-parse", f"refs/heads/{_BRANCH}").strip()
+    assert new == pinned.head() and pinned.git("rev-parse", "main").strip() == old
+    # One commit, right on the old tip, that holds every tracked change and leaves none behind.
+    assert pinned.git("rev-list", "--parents", f"{old}..{new}").split() == [new, old]
+    assert sorted(pinned.git("diff", "--name-only", "--no-renames", old, new).splitlines()) == paths
+    assert pinned.git("show", f"{new}:{_SETTINGS}") == armed
+    assert pinned.git("show", f"{new}:changed.txt") == "changed\n"
+    assert pinned.git("show", f"{new}:kept.txt") == "kept.txt as it was\n" * 4
+    assert pinned.git("status", "--porcelain").splitlines() == ["?? untracked.txt"]
+    [entry] = pinned.entries("remediation")
+    written = datetime.strptime(entry.pop("written_at"), _UTC).replace(tzinfo=timezone.utc)
+    assert before <= written <= datetime.now(timezone.utc)
+    told = {"branch": _BRANCH, "old_tip": old, "new_tip": new, "paths": paths}
+    assert entry == {"schema": 1, "entry": "remediation", **told}
+    assert printed == {"committed": True, **told}
+    # The whole record, in order: what the segment's launch wrote, the branch's creation, then this entry.
+    kinds = [json.loads(line)["entry"] for line in pinned.tip_file.read_text(encoding="utf-8").splitlines()]
+    assert kinds == ["segment-open", "branch-creation", "remediation"]
+
+
+def test_paths_are_the_whole_commits(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    names = ["a name with spaces.txt", "a 'quoted' \"name\".txt", "a-line\nend.txt", "caf\u00e9.txt", "folder/below.txt"]
+    for name in names:
+        pinned.write(name, "new\n")
+    not_text = os.path.join(os.fsencode(pinned.repo), b"not-text-\xff.txt")
+    try:
+        with open(not_text, "wb") as out:
+            out.write(b"new\n")
+        names.append("not-text-\\xff.txt")
+    except OSError:
+        pass  # A filesystem that takes UTF-8 names only.
+    pinned.git("add", "--all")
+    [printed] = pinned.made(pinned.remediate(cwd=pinned.repo / "folder"))
+    assert printed["paths"] == sorted([_SETTINGS, *names])
+    [entry] = pinned.entries("remediation")
+    assert entry["paths"] == printed["paths"]
+    assert pinned.git("status", "--porcelain") == ""
+
+
+def _untracked_only(pinned: _Pinned) -> list[str]:
+    pinned.write("untracked.txt", "nobody added this one\n")
+    return ["?? untracked.txt"]
+
+
+def _submodule_changed_inside(pinned: _Pinned) -> list[str]:
+    """A submodule whose own tree is dirty, at the commit the repository holds: git has nothing of it to commit."""
+    other = _helper("ucg_git").init(pinned.tmp_path / "sample-other")
+    (other / "inner.txt").write_text("as it was\n", encoding="utf-8")
+    _helper("ucg_git").commit(other, "Sample inner file")
+    pinned.git("-c", "protocol.file.allow=always", "submodule", "--quiet", "add", str(other), "sample-module")
+    pinned.git("commit", "-q", "-m", "Sample submodule")
+    pinned.write("sample-module/inner.txt", "changed inside\n")
+    return [" M sample-module"]
+
+
+def _staged_new_and_gone(pinned: _Pinned) -> list[str]:
+    """A new file that was staged and deleted since: no commit of the whole tree holds it."""
+    pinned.write("gone.txt", "new\n")
+    pinned.git("add", "--", "gone.txt")
+    (pinned.repo / "gone.txt").unlink()
+    return ["AD gone.txt"]
+
+
+@pytest.mark.parametrize(
+    "left",
+    [None, _untracked_only, _submodule_changed_inside, _staged_new_and_gone],
+    ids=["a-clean-tree", "an-untracked-file", "a-dirty-submodule", "a-staged-file-deleted-since"],
+)
+def test_nothing_to_commit(left, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    pinned.git("commit", "-q", "-a", "-m", "Sample hooks")
+    seen = left(pinned) if left else []
+    tip, before = pinned.head(), pinned.state()
+    assert pinned.git("status", "--porcelain").splitlines() == seen
+    [printed] = pinned.made(pinned.remediate())
+    assert printed == {"committed": False, "branch": _BRANCH, "old_tip": tip, "new_tip": tip, "paths": []}
+    assert pinned.state() == before and pinned.entries("remediation") == []
+
+
+@pytest.mark.parametrize(
+    "given", [None, "docs(sample): a subject of the repository's own", "  "], ids=["its-own", "the-one-given", "a-blank-one"]
+)
+def test_message(given, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    before = pinned.state()
+    done = pinned.session(pinned.remediate(*(() if given is None else ("--message", given))))
+    if given is not None and not given.strip():
+        assert (done.returncode, done.stdout) == (2, "") and "--message" in done.stderr
+        assert pinned.state() == before
+        return
+    assert done.returncode == 0, done.stderr
+    assert pinned.git("log", "-1", "--format=%B").strip() == (given or _MESSAGE)
+
+
+# ---------------------------------------------------------------------------
+# A protected branch
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("held", ["the-default-branches", "the-recorded-branches"])
+def test_protected_branch_refused(held, launch_repository, tmp_path):
+    recorded = held == "the-recorded-branches"
+    values = {"protected_branches": ["trunk", "release"]} if recorded else None
+    pinned = _Pinned(launch_repository, tmp_path, branch=False, values=values)
+    if recorded:
+        pinned.git("switch", "-q", "-c", "release")
+    _dirty(pinned)
+    problems, done = _refusal_problems(pinned, pinned.remediate())
+    assert problems == []
+    assert ("release" if recorded else "main") in done.stderr
+    if recorded:
+        # The record alone says which branches are protected: `main` is none of them here.
+        pinned.git("switch", "-q", "main")
+        [printed] = pinned.made(pinned.remediate())
+        assert (printed["committed"], printed["branch"]) == (True, "main")
+
+
+def _without(scripts: Path, test: str) -> None:
+    """Take the line `test` out of the copy `scripts` of the script: what it guards is never refused."""
+    script = scripts / _SCRIPT
+    source = script.read_text(encoding="utf-8")
+    assert source.count(test) == 1, f"{test!r} is no longer one line of the script"
+    script.write_text(source.replace(test, _NEVER), encoding="utf-8")
+
+
+@pytest.mark.parametrize("kernel", ["the-kernel-as-it-is", "the-protected-branch-test-removed"])
+def test_protected_branch_twin(kernel, launch_repository, tmp_path):
+    scripts = _copy_of_scripts(tmp_path / "sample-skill-root")
+    removed = kernel == "the-protected-branch-test-removed"
+    if removed:
+        _without(scripts, _PROTECTED_TEST)
+    pinned = _Pinned(launch_repository, tmp_path, scripts, branch=False)
+    paths, old = _dirty(pinned), pinned.head()
+    problems, done = _refusal_problems(pinned, pinned.remediate())
+    if not removed:
+        assert problems == []
+        return
+    assert problems[0].startswith("exit 0") and {"changed refs", "changed head", "changed tip"} <= set(problems), problems
+    assert json.loads(done.stdout)["branch"] == "main"
+    assert sorted(pinned.git("diff", "--name-only", "--no-renames", old, "main").splitlines()) == paths
+
+
+def test_protected_branch_says_launch_first(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path, branch=False)
+    _, done = _refusal_problems(pinned, pinned.remediate())
+    assert done.returncode == 1
+    said = " ".join(done.stderr.split())
+    assert "run the launch first" in said and "run_launch.py" in said
+    assert "creates the Epic branch where it is absent and switches to it" in said
+    [_, printed] = pinned.made(pinned.launch(), pinned.remediate())
+    assert (printed["committed"], printed["branch"], printed["paths"]) == (True, _BRANCH, [_SETTINGS])
+
+
+# ---------------------------------------------------------------------------
+# After a story start
+# ---------------------------------------------------------------------------
+
+
+def _forget_records(pinned: _Pinned) -> None:
+    for record in pinned.runs.glob("*.json"):
+        record.unlink()
+
+
+def _forget_chain(pinned: _Pinned) -> None:
+    (pinned.copies / "run-history.jsonl").unlink()
+
+
+# Each case: the calls of the sessions before the one that commits, what is gone by then, the calls before its own
+# commit in the same process, and the session id its commit call carries.
+_STARTED = {
+    "in-the-same-session": lambda pinned: ([], None, [pinned.launch(), pinned.start()], {}),
+    # Resumed under another process: the session id alone says whose run it is.
+    "by-its-session-id-alone": lambda pinned: ([pinned.launch(), pinned.start()], None, [], {}),
+    # After /clear: the process alone says it.
+    "by-its-process-alone": lambda pinned: ([], None, [pinned.launch(), pinned.start()], {"session_id": "session-after-clear"}),
+    "in-the-earlier-of-its-two-runs": lambda pinned: ([pinned.launch(), pinned.start()], None, [pinned.launch()], {}),
+    "in-the-later-of-its-two-runs": lambda pinned: ([pinned.launch()], None, [pinned.launch(), pinned.start()], {}),
+    "its-run-record-gone": lambda pinned: ([pinned.launch(), pinned.start()], _forget_records, [], {}),
+    "the-run-history-gone": lambda pinned: ([pinned.launch(), pinned.start()], _forget_chain, [], {}),
+}
+
+
+@pytest.mark.parametrize("case", list(_STARTED))
+def test_after_story_start_refused(case, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    earlier, forget, calls, changed = _STARTED[case](pinned)
+    if earlier:
+        pinned.made(*earlier)
+    if forget:
+        forget(pinned)
+    _dirty(pinned)
+    # What a refusal must leave is read once the calls before the commit are made.
+    if calls:
+        before = pinned.head()
+        done = pinned.session(*calls, pinned.remediate(**changed))
+        problems = [] if done.returncode == 1 and _SCRIPT in done.stderr and "Traceback" not in done.stderr else [done.stderr]
+        assert '"committed"' not in done.stdout
+        assert pinned.head() == before and "M  " not in pinned.git("status", "--porcelain", "--", "changed.txt")
+    else:
+        problems, done = _refusal_problems(pinned, pinned.remediate(**changed))
+    assert problems == []
+    assert pinned.entries("remediation") == [] and len(pinned.entries("story-start")) == 1
+    assert "story" in done.stderr
+
+
+@pytest.mark.parametrize("kernel", ["the-kernel-as-it-is", "the-story-start-test-removed"])
+def test_after_story_start_twin(kernel, launch_repository, tmp_path):
+    scripts = _copy_of_scripts(tmp_path / "sample-skill-root")
+    removed = kernel == "the-story-start-test-removed"
+    if removed:
+        _without(scripts, _STARTED_TEST)
+    pinned = _Pinned(launch_repository, tmp_path, scripts)
+    pinned.made(pinned.launch(), pinned.start())
+    _dirty(pinned)
+    problems, done = _refusal_problems(pinned, pinned.remediate())
+    if not removed:
+        assert problems == []
+        return
+    assert problems[0].startswith("exit 0") and {"changed refs", "changed head", "changed tip"} <= set(problems), problems
+    assert json.loads(done.stdout)["committed"] is True
+
+
+def _started_by_another_session(pinned: _Pinned) -> None:
+    pinned.made(pinned.launch(session_id=_OTHER_SESSION), pinned.start(session_id=_OTHER_SESSION))
+
+
+def _started_in_no_run(pinned: _Pinned) -> None:
+    pinned.made(pinned.start())
+    assert [entry["run_id"] for entry in pinned.entries("story-start")] == [None]
+
+
+def _closed_with_no_start(pinned: _Pinned) -> None:
+    """A run of the session that ended before it started a story."""
+    [launched] = pinned.made(pinned.launch())
+    _append(pinned.tip_file, {"entry": "closing", "run_id": launched["run"]["run_id"], "story_outcome": None})
+
+
+def _run_of_another_segment(pinned: _Pinned) -> tuple[str, str]:
+    """The session's run, as one a segment before this one launched; its id and that segment."""
+    [launched] = pinned.made(pinned.launch())
+    run, segment = launched["run"], "seg-20260101T000000Z"
+    record = pinned.runs / f"{run['run_id']}.json"
+    record.write_text(json.dumps(dict(run, segment=segment)), encoding="utf-8")
+    chain = pinned.copies / "run-history.jsonl"
+    chain.write_text(chain.read_text(encoding="utf-8").replace(pinned.segment, segment), encoding="utf-8")
+    return run["run_id"], segment
+
+
+def _started_in_another_segment(pinned: _Pinned) -> None:
+    """The session's run of a segment before this one, with the start that run made there."""
+    run_id, segment = _run_of_another_segment(pinned)
+    start = {"entry": "story-start", "run_id": run_id, "story": _STORY, "segment": segment}
+    _append(pinned.state_root / "tip" / f"{segment}.jsonl", start)
+
+
+def test_a_start_made_in_this_segment_by_a_run_of_another(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    run_id, _ = _run_of_another_segment(pinned)
+    pinned.made(pinned.start())
+    assert [entry["run_id"] for entry in pinned.entries("story-start")] == [run_id]
+    problems, _ = _refusal_problems(pinned, pinned.remediate())
+    assert problems == []
+
+
+@pytest.mark.parametrize(
+    "start",
+    [_started_by_another_session, _started_in_no_run, _started_in_another_segment, _closed_with_no_start],
+    ids=["of-another-sessions-run", "in-no-run", "of-its-run-in-another-segment", "none-though-its-run-was-closed"],
+)
+def test_a_start_that_is_not_the_sessions_own(start, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    start(pinned)
+    paths = _dirty(pinned)
+    [_, printed] = pinned.made(pinned.launch(), pinned.remediate())
+    assert (printed["committed"], printed["paths"]) == (True, paths)
+
+
+@pytest.mark.parametrize("left", ["each-kind-of-change", "names-a-shell-or-git-would-read", "nothing-to-commit"])
+def test_after_story_start_names_exits(left, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    pinned.git("commit", "-q", "-a", "-m", "Sample hooks")
+    pinned.made(pinned.launch(), pinned.start())
+    paths = []
+    if left == "each-kind-of-change":
+        paths = [path for path in _dirty(pinned) if path != _SETTINGS]
+        pinned.git("rm", "-q", "--cached", "kept.txt")
+        (pinned.repo / "kept.txt").unlink()
+        paths = sorted([*paths, "kept.txt"])
+    elif left == "names-a-shell-or-git-would-read":
+        # Read as a pattern, the first would take the file beside it along, which nobody is to commit.
+        paths = ["-a b*.txt", ":(top)c.txt", "a 'quoted' $name.txt", "a 'line'\n\\end.txt"]
+        for path in paths:
+            pinned.write(path, "new\n")
+        pinned.git("--literal-pathspecs", "add", "--", *paths)
+        pinned.write(paths[0], "new, then changed\n")
+        pinned.write("-a beside.txt", "nobody added this one\n")
+    # From a subfolder in one case, and with a message of its own: the commands hold from any folder, with that message.
+    below = {"cwd": pinned.repo / "scaffolded"} if left == "each-kind-of-change" else {}
+    message = _MESSAGE if below else "docs(sample): it's a subject of its own"
+    problems, done = _refusal_problems(pinned, pinned.remediate(*(() if below else ("--message", message)), **below))
+    assert problems == []
+    said = " ".join(done.stderr.split())
+    assert "start a new Claude Code session in this repository" in said
+    if not paths:
+        assert "git -C" not in done.stderr and "nothing tracked" in said
+        return
+    assert "in a terminal outside the session" in said
+    # The commands stand at the end, after the line that introduces them.
+    commands = done.stderr[done.stderr.index("  git -C ") :]
+    assert commands.count("\n  git -C ") == 1
+    # Each is one line that a terminal shows as it is, whatever a path holds.
+    assert [line for line in commands.splitlines() if not (line.startswith("  git -C ") and line.isprintable())] == []
+    before, old = pinned.git("status", "--porcelain", "--untracked-files=all", "-z"), pinned.head()
+    ran = subprocess.run(["/bin/bash", "--norc", "--noprofile", "-e", "-c", commands], cwd=tmp_path, env=_helper("ucg_git").env(), capture_output=True, text=True)
+    assert ran.returncode == 0, (commands, ran.stderr)
+    assert pinned.git("rev-list", "--parents", f"{old}..HEAD").split() == [pinned.head(), old]
+    committed = pinned.git("diff", "--name-only", "--no-renames", "-z", old, "HEAD").split("\0")[:-1]
+    assert sorted(committed) == sorted(paths)
+    assert pinned.git("log", "-1", "--format=%s").strip() == message
+    # What git did not track before, it does not track now; nothing else is left.
+    untracked = [line for line in before.split("\0") if line.startswith("??")]
+    assert [line for line in pinned.git("status", "--porcelain", "--untracked-files=all", "-z").split("\0") if line] == untracked
+
+
+# ---------------------------------------------------------------------------
+# No commit that could be explained
+# ---------------------------------------------------------------------------
+
+
+def _detached(pinned: _Pinned) -> None:
+    pinned.git("switch", "-q", "--detach")
+
+
+def _unborn(pinned: _Pinned) -> None:
+    pinned.git("checkout", "-q", "--orphan", "sample-orphan")
+
+
+def _conflict(pinned: _Pinned) -> None:
+    """A merge that stopped on one path, which git would commit with its conflict marks."""
+    pinned.git("commit", "-q", "-a", "-m", "Sample hooks")
+    pinned.git("switch", "-q", "-c", "sample-side")
+    pinned.write("changed.txt", "one side\n")
+    pinned.git("commit", "-q", "-a", "-m", "Sample side")
+    pinned.git("switch", "-q", _BRANCH)
+    pinned.write("changed.txt", "the other side\n")
+    pinned.git("commit", "-q", "-a", "-m", "Sample other side")
+    assert _helper("ucg_git").run(pinned.repo, "merge", "sample-side").returncode != 0
+
+
+def _stages(*stages: int):
+    """The path `kept.txt` at the stages `stages` of a conflict alone, as a merge settled in part leaves it."""
+
+    def make(pinned: _Pinned) -> None:
+        blob = pinned.git("rev-parse", "HEAD:kept.txt").strip()
+        lines = [f"0 {'0' * 40}\tkept.txt", *(f"100644 {blob} {stage}\tkept.txt" for stage in stages)]
+        _helper("ucg_git").git(pinned.repo, "update-index", "--index-info", input="\n".join(lines) + "\n")
+
+    return make
+
+
+def _gone_tip_record(pinned: _Pinned) -> None:
+    pinned.tip_file.unlink()
+
+
+def _no_segment(pinned: _Pinned) -> None:
+    """Nothing here: the test takes the record away between the guard and the call."""
+
+
+def _unreadable_tip_record(pinned: _Pinned) -> None:
+    pinned.tip_file.write_text("sample\n" + pinned.tip_file.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def _unreadable_run_history(pinned: _Pinned) -> None:
+    (pinned.copies / "run-history.jsonl").write_text('sample\n{"schema": 1}\n', encoding="utf-8")
+
+
+def _closed_tip_record(pinned: _Pinned) -> None:
+    if os.geteuid() == 0:
+        pytest.skip("root writes to a file that refuses writes")
+    pinned.tip_file.chmod(0o444)
+
+
+_UNEXPLAINED = {
+    "on-no-branch": (_detached, "HEAD is on no branch"),
+    "no-commit-yet": (_unborn, "sample-orphan holds no commit"),
+    "a-path-with-a-conflict": (_conflict, "changed.txt"),
+    "a-path-both-sides-added": (_stages(2, 3), "kept.txt"),
+    "a-path-both-sides-deleted": (_stages(1), "kept.txt"),
+    "no-segment": (_no_segment, "preflight_check.py"),
+    "a-tip-record-that-does-not-read": (_unreadable_tip_record, "line 1"),
+    "a-run-history-that-does-not-read": (_unreadable_run_history, "run-history.jsonl"),
+    "a-tip-record-closed-to-writes": (_closed_tip_record, "cannot be written"),
+    "a-tip-record-that-is-gone": (_gone_tip_record, "is gone"),
+}
+
+
+@pytest.mark.parametrize("case", list(_UNEXPLAINED))
+def test_refused_where_no_commit_can_be_explained(case, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    break_it, says = _UNEXPLAINED[case]
+    if case != "a-path-with-a-conflict":
+        _dirty(pinned)
+    break_it(pinned)
+    # The guard refuses a call where no segment record reads, so that record goes once it let this one through.
+    guard, _, call = pinned.remediate().partition(" && ")
+    gone = [shlex.join(["/bin/rm", "-r", str(pinned.state_root / "segments")])] if case == "no-segment" else []
+    problems, done = _refusal_problems(pinned, guard, *gone, call)
+    assert problems == []
+    assert says in " ".join(done.stderr.split())
+
+
+def test_refused_where_git_cannot_read_the_tree(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    index, aside = (shlex.quote(str(pinned.repo / ".git" / name)) for name in ("index", "sample-index"))
+    guard, _, call = pinned.remediate().partition(" && ")
+    broken = f"/bin/cp {index} {aside} && printf sample > {index}"
+    problems, done = _refusal_problems(pinned, guard, broken, f"{{ {call}; code=$?; /bin/mv {aside} {index}; exit $code; }}")
+    assert problems == []
+    assert "committed nothing" in done.stderr and "index" in done.stderr
+
+
+def test_a_state_root_that_cannot_be_made(monkeypatch, capsys, tmp_path):
+    if str(_SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS))
+    script = importlib.import_module("remediation_commit")
+    claude = script.ucg_records.Process(4242, 1, "claude", 7)
+
+    def unmade(common_dir):
+        raise script.launch_steps.StateRootUnmade("the sample folder cannot be made.")
+
+    monkeypatch.setattr(script.ucg_records, "find_common_dir", lambda: tmp_path)
+    monkeypatch.setattr(script.ucg_records, "walk_to_claude", lambda: script.ucg_records.ProcessWalk((claude,), claude))
+    monkeypatch.setattr(script.ucg_records, "take_handoff", lambda *_: script.ucg_records.Handoff("sample-session", None, None))
+    monkeypatch.setattr(script.launch_steps, "launch_lock", unmade)
+    assert script.main([]) == 1
+    out, err = capsys.readouterr()
+    assert out == "" and "committed nothing: the sample folder cannot be made. Once that is cleared" in err
+
+
+def _commit_hook(pinned: _Pinned, body: str, name: str = "pre-commit") -> None:
+    hook = pinned.repo / ".git" / "hooks" / name
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\n{body}\n", encoding="utf-8")
+    hook.chmod(0o755)
+
+
+@pytest.mark.parametrize("hook", ["that-says-why", "that-says-nothing"])
+def test_failing_hook_leaves_the_tree_as_it_was(hook, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    paths = _dirty(pinned)
+    _commit_hook(pinned, "echo sample hook words >&2\nexit 3" if hook == "that-says-why" else "exit 3")
+    problems, done = _refusal_problems(pinned, pinned.remediate())
+    assert problems == []
+    assert ("sample hook words" if hook == "that-says-why" else "git exited 1 and said nothing") in done.stderr
+    assert "committed nothing" in done.stderr
+    _commit_hook(pinned, "exit 0")
+    [printed] = pinned.made(pinned.remediate())
+    assert (printed["committed"], printed["paths"]) == (True, paths)
+
+
+def test_commit_git_failed_after_keeps_its_entry(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    old = pinned.head()
+    # git runs this hook once the branch has moved, and ends there.
+    _commit_hook(pinned, "kill -9 $PPID", "post-commit")
+    done = pinned.session(pinned.remediate())
+    new = pinned.head()
+    assert new != old
+    assert (done.returncode, done.stdout) == (1, "") and "Traceback" not in done.stderr
+    assert new in done.stderr and "recorded it" in done.stderr
+    [entry] = pinned.entries("remediation")
+    assert (entry["old_tip"], entry["new_tip"], entry["paths"]) == (old, new, [_SETTINGS])
+
+
+def test_commit_without_its_entry_is_named(launch_repository, tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("root writes to a file that refuses writes")
+    pinned = _Pinned(launch_repository, tmp_path)
+    old = pinned.head()
+    _commit_hook(pinned, f"exec /bin/chmod 444 {shlex.quote(str(pinned.tip_file))}")
+    done = pinned.session(pinned.remediate())
+    new = pinned.head()
+    assert new != old and pinned.entries("remediation") == []
+    assert (done.returncode, done.stdout) == (1, "") and "Traceback" not in done.stderr
+    assert all(word in done.stderr for word in (_BRANCH, old, new, str(pinned.tip_file)))
+
+
+# Holds the launch lock while it runs a command, until that command waits for the lock (on a system that shows no open
+# files, for a few seconds), and says then whether the file of the branch still holds what it held.
+_HELD = """\
+import fcntl
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+lock, branch, argv = sys.argv[1], Path(sys.argv[2]), sys.argv[3:]
+with open(lock, "r+") as held:
+    fcntl.flock(held, fcntl.LOCK_EX)
+    tip = branch.read_text()
+    waiting = subprocess.Popen(argv)
+    deadline = time.monotonic() + (60 if sys.platform == "linux" else 3)
+    while waiting.poll() is None and time.monotonic() < deadline:
+        try:
+            opened = [os.readlink(f"/proc/{waiting.pid}/fd/{entry}") for entry in os.listdir(f"/proc/{waiting.pid}/fd")]
+        except OSError:
+            opened = []
+        if os.path.realpath(lock) in opened:
+            break
+        time.sleep(0.01)
+    print("no commit yet" if branch.read_text() == tip else "the commit is there", file=sys.stderr)
+sys.exit(waiting.wait())
+"""
+
+
+def test_waits_for_a_launch(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    guard, _, _ = pinned.remediate().partition(" && (cd ")
+    files = [str(pinned.state_root / "launch.lock"), str(pinned.repo / ".git" / "refs" / "heads" / _BRANCH)]
+    words = [pinned.start_path, *_KERNEL_FLAGS, str(pinned.scripts / _SCRIPT)]
+    done = pinned.session(guard, shlex.join([sys.executable, "-c", _HELD, *files, *words]))
+    assert done.returncode == 0, done.stderr
+    assert "no commit yet" in done.stderr
+    assert json.loads(done.stdout)["committed"] is True
+
+
+@pytest.mark.parametrize("words", [("--session-id", "sample-session"), ("changed.txt",)], ids=["a-session-id", "a-path"])
+def test_arguments_it_does_not_take(words, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    before = pinned.state()
+    done = pinned.session(pinned.remediate(*words))
+    assert (done.returncode, done.stdout) == (2, "") and "unrecognized arguments" in done.stderr
+    assert pinned.state() == before

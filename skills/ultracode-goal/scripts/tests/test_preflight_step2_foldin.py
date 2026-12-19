@@ -94,46 +94,35 @@ def test_leaked_artifact_move_bullet_present():
 
 
 # --------------------------------------------------------------------------
-# Case 1b — the stale-hook disarm names WHERE the entries live and is asserted.
+# Case 1b: no hook entry is taken out for the pass's commit, which a script makes.
 # --------------------------------------------------------------------------
-def test_stale_hook_disarm_names_nesting_and_requires_assertion():
-    """A disarm that names no location can silently no-op and log a lie.
+def _takes_hooks_out(block: str) -> bool:
+    """Whether `block` says where UCG's entries lie to be removed, or asserts
+    that they are gone: what a pass that takes its hooks out has to say."""
+    return bool(
+        "hooks.PreToolUse[].hooks[]" in block
+        or re.search(r"[Rr]emove those inner items|disarm", block)
+        or re.search(r"confirm neither script path appears", block)
+    )
 
-    The entries are nested under a top-level `hooks` key, so a disarm written
-    against top-level `PreToolUse` / `Stop` keys matches nothing, changes
-    nothing, and reports success. Arming is assertion-required at step 5;
-    disarming is exactly as load-bearing and must be too.
-    """
+
+def test_the_remediation_commit_takes_no_hook_entry_out():
+    """The pass commits with UCG's hooks armed: `remediation_commit.py` is a
+    kernel call the guard lets through, so no removal can be forgotten, done
+    against the wrong nesting or logged without having happened."""
     block = _step2_block(_text())
+    assert "{skill-root}/scripts/remediation_commit.py" in block
+    assert re.search(r"hooks stay armed", block)
+    assert not _takes_hooks_out(block)
 
-    # It must name the real nesting, not merely the file.
-    assert "hooks.PreToolUse" in block, "the disarm must name the PreToolUse nesting"
-    assert "hooks.Stop" in block, "the disarm must name the Stop nesting"
-    # The two-level shape: an outer matcher group holding an inner hooks[] array.
-    assert re.search(r"matcher group", block, re.I), (
-        "the disarm must say the outer element is a matcher group, so removal is two-level"
-    )
-    # The mirror of step 5's assertion, and it must land BEFORE the commit.
-    assert re.search(r"re-?read the .*resolved.* settings", block, re.I), (
-        "the disarm must require re-reading the resolved settings"
-    )
-    assert re.search(r"before.*remediation commit", block, re.I), (
-        "the disarm assertion must be required before any remediation commit"
-    )
-
-    # anti-vacuous: a disarm written the OLD way - naming the scripts but not
-    # where they live, and requiring no assertion - must fail every check above.
-    # Re-running the contract against that text is the twin; asserting that a
-    # stripped substring is absent would only restate the strip.
-    hollow = (
-        "Do not forge a marker: disarm the prior-run hooks first - remove the UCG "
-        "`guard_pretooluse.py` / `budget_stop.py` entries from `settings.local.json` - "
-        "then make the remediation commit."
-    )
-    assert "hooks.PreToolUse" not in hollow and "hooks.Stop" not in hollow
-    assert not re.search(r"matcher group", hollow, re.I)
-    assert not re.search(r"re-?read the .*resolved.* settings", hollow, re.I)
-    assert not re.search(r"before.*remediation commit", hollow, re.I)
+    # anti-vacuous: the instruction of an earlier release, and a short one that
+    # names no nesting, each read as taking the hooks out.
+    for earlier in (
+        "`settings.local.json` carries them under a top-level `hooks` key as `hooks.PreToolUse[].hooks[]`. Remove those "
+        "inner items, and confirm neither script path appears in any hook `command`.",
+        "Do not forge a marker: disarm the prior-run hooks first, then make the remediation commit.",
+    ):
+        assert _takes_hooks_out(block + earlier)
 
 
 # --------------------------------------------------------------------------

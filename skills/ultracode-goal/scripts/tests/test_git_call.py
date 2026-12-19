@@ -83,6 +83,7 @@ _WRITE_SITES: frozenset[tuple[str, str]] = frozenset(
     {
         ("gate_worktree.py", "add_worktree"),
         ("gate_worktree.py", "remove_worktree"),
+        ("remediation_commit.py", "_commit"),
         ("run_launch.py", "_create"),
         ("run_launch.py", "_switch"),
     }

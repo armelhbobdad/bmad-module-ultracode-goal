@@ -195,6 +195,7 @@ KERNEL_SCRIPTS = (
     "probe_servers.py",
     "rearm.py",
     "red_ids.py",
+    "remediation_commit.py",
     "run_launch.py",
     "status_render.py",
     "story_sizing.py",

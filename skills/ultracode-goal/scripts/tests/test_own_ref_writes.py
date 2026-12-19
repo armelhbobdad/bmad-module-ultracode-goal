@@ -5,8 +5,9 @@
 # ///
 """Tests for the ref writes UCG makes itself: the guard lets each through, and each keeps the repository's hooks.
 
-The launch makes the Epic branch (`run_launch.py`) and the gate makes and takes
-away its worktree (`gate_worktree.py`), each as one kernel call of the session.
+The launch makes the Epic branch (`run_launch.py`), preflight's own changes are
+committed there (`remediation_commit.py`), and the gate makes and takes away its
+worktree (`gate_worktree.py`), each as one kernel call of the session.
 
 - `test_run_launch_zero_denies`: on a repository a segment launch pinned, its
   hooks armed, the launch that makes the Epic branch is let through by the
@@ -14,14 +15,24 @@ away its worktree (`gate_worktree.py`), each as one kernel call of the session.
 - `test_gate_worktree_zero_denies`: so are the gate worktree's `add`, an `add`
   over one left there, and its `remove`, on that branch. Its seeded case sends
   one of the same calls in a form the guard refuses, and the count holds it.
-- `test_writes_keep_repository_hooks`: in a repository whose `post-checkout`
-  hook appends a line to a file outside the work tree, the add and the Epic
-  branch's creation each run that hook once, through a call of `git_call` that
-  passes `write` true and stands in the list of write sites of
-  `test_git_call.py`. Its seeded case is a copy of `gate_worktree.py` whose add
-  passes `write` false, so that no hook runs, and the check reports it.
-- `test_every_write_passes_write_true`: so do the gate worktree's removal and
-  the switch to an Epic branch that exists.
+- `test_remediation_zero_denies`: so is the commit of tracked changes on that
+  branch, which it makes. Its seeded case asks git for that commit in words of
+  the session's own, which the guard refuses, and the count holds it.
+- `test_issue_270_zero_denies`: with the hooks armed before the session starts,
+  no story current and a tracked tree that preflight's own writes made dirty,
+  the launch and then that commit go through, the hooks armed all along. Its
+  seeded case makes the launch, then asks git for the commit itself.
+- `test_writes_keep_repository_hooks`: in a repository whose own hook (the
+  `post-checkout` one, or `pre-commit` for the commit) appends a line to a file
+  outside the work tree, the add, the Epic branch's creation and the commit each
+  run that hook once, through a call of `git_call` that passes `write` true and
+  stands in the list of write sites of `test_git_call.py`. Its seeded cases are
+  a copy of `gate_worktree.py` whose add passes `write` false and one of
+  `remediation_commit.py` whose commit does, so that no hook runs, and the check
+  reports each.
+- `test_every_write_passes_write_true`: so do the gate worktree's removal, the
+  switch to an Epic branch that exists and every commit of
+  `remediation_commit.py`.
 
 A process named `claude` that the test starts stands in for Claude Code
 (`stand_in_claude.py`), and the launch runs on the shared launch fixture,
@@ -66,13 +77,13 @@ def _tip(repo: Path, branch: str) -> str:
 
 
 class _Armed:
-    """A repository a segment launch pinned, on its protected branch, with UCG's hooks armed, and a session's kernel
-    calls there, each after the armed guard read it."""
+    """A repository a segment launch pinned from the scripts folder `scripts`, on its protected branch, with UCG's hooks
+    armed, and a session's calls there, each after the armed guard read it."""
 
-    def __init__(self, fixture, tmp_path: Path):
-        done = fixture.run()
+    def __init__(self, fixture, tmp_path: Path, scripts: Path = _SCRIPTS):
+        done = fixture.run(script=scripts / "preflight_check.py")
         assert done.returncode == 0, done.stderr
-        self.repo, self.env, self.tmp_path = fixture.repo, fixture.env, tmp_path
+        self.repo, self.env, self.tmp_path, self.scripts = fixture.repo, fixture.env, tmp_path, scripts
         self.impl = self.repo / "_bmad-output" / "implementation-artifacts"
         self.start = json.loads(done.stdout)["launch"]["interpreter"]["start_path"]
         settings = json.loads((self.repo / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
@@ -80,11 +91,19 @@ class _Armed:
 
     def call(self, script: str, *words: str, after: str = ""):
         """The session's call of `script` with `words`, `after` put behind it as it stands."""
-        command = shlex.join([self.start, *_KERNEL_FLAGS, str(_SCRIPTS / script), *words]) + after
+        command = shlex.join([self.start, *_KERNEL_FLAGS, str(self.scripts / script), *words]) + after
         return _helper("stand_in_claude").session(self.tmp_path, self.repo, self.env, command, guard=self.hook)
 
     def launch(self):
         return self.call("run_launch.py", "--epic", _EPIC, "--profile", "light", "--mode", "headless")
+
+    def remediate(self):
+        return self.call("remediation_commit.py")
+
+    def by_hand(self):
+        """The same commit, asked of git in the session's own words."""
+        command = shlex.join(["git", "commit", "--all", "--message", "Sample work"])
+        return _helper("stand_in_claude").session(self.tmp_path, self.repo, self.env, command, guard=self.hook)
 
     def gate(self, verb: str, *words: str, after: str = ""):
         where = ["--project-root", str(self.repo), "--story", _STORY, "--impl-artifacts", str(self.impl)]
@@ -132,12 +151,67 @@ def test_gate_worktree_zero_denies(form, launch_repository, tmp_path):
     assert stands == [True, True, False]
 
 
+def _track(repo: Path, **files: str) -> None:
+    """A commit that holds each of `files`, a name with its text, whatever the repository ignores."""
+    for name, text in files.items():
+        (repo / name).parent.mkdir(parents=True, exist_ok=True)
+        (repo / name).write_text(text, encoding="utf-8")
+    _git(repo, "add", "-f", "--", *files)
+    _git(repo, "commit", "-q", "-m", "Sample files")
+
+
+@pytest.mark.parametrize("form", ["the-call-preflight-makes", "seeded-a-commit-in-the-sessions-own-words"])
+def test_remediation_zero_denies(form, launch_repository, tmp_path):
+    _track(launch_repository.repo, **{"sample.txt": "as it was\n"})
+    armed = _Armed(launch_repository, tmp_path)
+    _git(armed.repo, "switch", "-q", "-c", _BRANCH)
+    old = _tip(armed.repo, _BRANCH)
+    (armed.repo / "sample.txt").write_text("changed\n", encoding="utf-8")
+    if form.startswith("seeded"):
+        assert len(_denies([armed.by_hand()])) == 1
+        return
+    seen = armed.remediate()
+    assert _denies([seen]) == []
+    assert seen.done.returncode == 0, seen.done.stderr
+    assert _git(armed.repo, "rev-parse", f"{_BRANCH}~1").strip() == old
+    assert _git(armed.repo, "show", f"{_BRANCH}:sample.txt") == "changed\n"
+
+
+@pytest.mark.parametrize("form", ["the-calls-preflight-makes", "seeded-a-commit-in-the-sessions-own-words"])
+def test_issue_270_zero_denies(form, launch_repository, tmp_path):
+    settings, sprint = ".claude/settings.local.json", "_bmad-output/implementation-artifacts/sprint-status.yaml"
+    _track(launch_repository.repo, **{settings: "{}\n", sprint: "development_status:\n  epic-61: backlog\n"})
+    # The pass before this session armed the hooks: the repository tracks the file that holds them, so it is dirty, as
+    # is the sprint file preflight's second step wrote a row into.
+    armed = _Armed(launch_repository, tmp_path)
+    (armed.repo / sprint).write_text(f"development_status:\n  epic-61: backlog\n  {_STORY}: ready-for-dev\n", encoding="utf-8")
+    assert not (armed.impl / ".current-story").exists()
+    assert sorted(_git(armed.repo, "diff", "--name-only").splitlines()) == [settings, sprint]
+    held = (armed.repo / settings).read_text(encoding="utf-8")
+    calls = [armed.launch()]
+    calls.append(armed.by_hand() if form.startswith("seeded") else armed.remediate())
+    if form.startswith("seeded"):
+        assert len(_denies(calls)) == 1
+        return
+    assert _denies(calls) == []
+    assert [(seen.done.returncode, seen.done.stderr) for seen in calls] == [(0, "")] * 2
+    assert _git(armed.repo, "symbolic-ref", "HEAD").strip() == f"refs/heads/{_BRANCH}"
+    assert _git(armed.repo, "diff", "--name-only", "main", _BRANCH).splitlines() == [settings, sprint]
+    assert _git(armed.repo, "status", "--porcelain", "--untracked-files=no") == ""
+    # No hook entry was taken out on the way, nor is one now.
+    assert (armed.repo / settings).read_text(encoding="utf-8") == held == _git(armed.repo, "show", f"{_BRANCH}:{settings}")
+
+
 # ---------------------------------------------------------------------------
 # The repository's own hooks
 # ---------------------------------------------------------------------------
 
 # The words that name each write to git, and the script that makes it.
-_WRITES = {"gate_worktree": ("gate_worktree.py", "worktree", "add"), "run_launch": ("run_launch.py", "switch", "--create")}
+_WRITES = {
+    "gate_worktree": ("gate_worktree.py", "worktree", "add"),
+    "run_launch": ("run_launch.py", "switch", "--create"),
+    "remediation_commit": ("remediation_commit.py", "commit", "--all"),
+}
 
 
 def _write_sites(source: str, words: tuple[str, ...]) -> dict[str, object]:
@@ -158,7 +232,7 @@ def _write_sites(source: str, words: tuple[str, ...]) -> dict[str, object]:
 
 def _hook_problems(scripts: Path, script: str, words: tuple[str, ...], ran: list[str]) -> list[str]:
     """How `script` under `scripts`, whose write that names `words` was just made once, differs from one that keeps
-    the repository's hooks: `ran` is what its `post-checkout` hook left."""
+    the repository's hooks: `ran` is what its hook left."""
     problems = [] if ran == ["ran"] else [f"the hook ran {len(ran)} times"]
     sites = _write_sites((scripts / script).read_text(encoding="utf-8"), words)
     if len(sites) != 1:
@@ -172,46 +246,61 @@ def _hook_problems(scripts: Path, script: str, words: tuple[str, ...], ran: list
     return problems
 
 
-def _keep_hooks(repo: Path, log: Path) -> None:
-    """A `post-checkout` hook of `repo` that appends one line to `log`, a file outside its work tree."""
-    hook = repo / ".git" / "hooks" / "post-checkout"
+def _keep_hooks(repo: Path, log: Path, name: str = "post-checkout") -> None:
+    """The hook `name` of `repo`, which appends one line to `log`, a file outside its work tree."""
+    hook = repo / ".git" / "hooks" / name
     hook.parent.mkdir(exist_ok=True)
     hook.write_text(f"#!/bin/sh\necho ran >> {shlex.quote(str(log))}\n", encoding="utf-8")
     hook.chmod(0o755)
 
 
-def _copy_with_an_add_that_reads(root: Path) -> Path:
-    """A copy of the kernel whose `gate_worktree.py` passes `write` false where it adds the worktree."""
+def _copy_with_a_write_that_reads(root: Path, name: str, words: str) -> Path:
+    """A copy of the kernel whose script `name` passes `write` false where it calls git with `words`."""
     copy = root / "scripts"
     shutil.copytree(_SCRIPTS, copy, ignore=shutil.ignore_patterns("__pycache__", "tests"))
-    script = copy / "gate_worktree.py"
+    script = copy / name
     source = script.read_text(encoding="utf-8")
-    at = source.index("write=True", source.index('"worktree", "add"'))
+    at = source.index("write=True", source.index(words))
     script.write_text(source[:at] + "write=False" + source[at + len("write=True") :], encoding="utf-8")
     return copy
 
 
-@pytest.mark.parametrize("write", ["gate_worktree", "run_launch", "seeded-gate-worktree-add-passing-write-false"])
+# Each seeded copy: the script whose write passes `write` false there, and the words of that write in its source.
+_SEEDED_WRITES = {
+    "seeded-gate-worktree-add-passing-write-false": ("gate_worktree", '"worktree", "add"'),
+    "seeded-remediation-commit-passing-write-false": ("remediation_commit", '"commit", "--all"'),
+}
+
+
+@pytest.mark.parametrize("write", [*_WRITES, *_SEEDED_WRITES])
 def test_writes_keep_repository_hooks(write, launch_repository, tmp_path):
     log = tmp_path / "hook-log"
-    script, *words = _WRITES.get(write, _WRITES["gate_worktree"])
+    name, words_there = _SEEDED_WRITES.get(write, (write, ""))
+    script, *words = _WRITES[name]
     scripts = _SCRIPTS
-    if write == "run_launch":
-        armed = _Armed(launch_repository, tmp_path)
-        _keep_hooks(armed.repo, log)
-        done = armed.launch().done
-    else:
-        if write.startswith("seeded"):
-            scripts = _copy_with_an_add_that_reads(tmp_path / "sample-skill-root")
+    if write in _SEEDED_WRITES:
+        scripts = _copy_with_a_write_that_reads(tmp_path / "sample-skill-root", script, words_there)
+    if name == "gate_worktree":
         repo, env = launch_repository.repo, launch_repository.env
         _keep_hooks(repo, log)
         argv = [sys.executable, *_KERNEL_FLAGS, str(scripts / script), "add", "--project-root", str(repo), "--story", _STORY]
         argv += ["--commit", "HEAD", "--impl-artifacts", str(repo / "_bmad-output" / "implementation-artifacts")]
         done = subprocess.run(argv, cwd=repo, env=env, capture_output=True, text=True, timeout=120)
+    elif name == "run_launch":
+        armed = _Armed(launch_repository, tmp_path)
+        _keep_hooks(armed.repo, log)
+        done = armed.launch().done
+    else:
+        _track(launch_repository.repo, **{"sample.txt": "as it was\n"})
+        armed = _Armed(launch_repository, tmp_path, scripts)
+        _git(armed.repo, "switch", "-q", "-c", _BRANCH)
+        (armed.repo / "sample.txt").write_text("changed\n", encoding="utf-8")
+        _keep_hooks(armed.repo, log, "pre-commit")
+        done = armed.remediate().done
     assert done.returncode == 0, done.stderr
     ran = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
     problems = _hook_problems(scripts, script, tuple(words), ran)
-    if write.startswith("seeded"):
+    if write in _SEEDED_WRITES:
         assert "the hook ran 0 times" in problems and "passes write False" in " ".join(problems), problems
     else:
         assert problems == []
@@ -219,8 +308,12 @@ def test_writes_keep_repository_hooks(write, launch_repository, tmp_path):
 
 @pytest.mark.parametrize(
     ("script", "word", "functions"),
-    [("gate_worktree.py", "--force", ["remove_worktree"]), ("run_launch.py", "switch", ["_create", "_switch"])],
-    ids=["the-removal", "the-switch"],
+    [
+        ("gate_worktree.py", "--force", ["remove_worktree"]),
+        ("run_launch.py", "switch", ["_create", "_switch"]),
+        ("remediation_commit.py", "commit", ["_commit"]),
+    ],
+    ids=["the-removal", "the-switch", "the-commit"],
 )
 def test_every_write_passes_write_true(script, word, functions):
     source = (_SCRIPTS / script).read_text(encoding="utf-8")

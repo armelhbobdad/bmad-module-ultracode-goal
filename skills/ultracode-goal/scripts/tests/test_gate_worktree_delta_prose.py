@@ -2793,10 +2793,18 @@ _HOOK_REJECTION_SENTENCES = {
         # refusal), so it left this scan.
         ("- **No refusal from the guard**: git's own output, a permission prompt w", "4a6d30ecd36b"),
         # Reviewed (#211 review 2): the scope of "A guard that cannot start",
-        # widened to any call such a guard refuses, step 2's disarm and the
+        # widened to any call such a guard refuses, step 2's two calls and the
         # Hooks write named. It stops the run on a guard that cannot run, and
         # names no evidence commit or a hook's rejection of a commit.
-        ("This holds for any call a guard refuses this way, step 2's disarm, the H", "c0292fadac3a"),
+        ("This holds for any call a guard refuses this way, step 2's launch call a", "b0b6864c18d4"),
+        # Reviewed: the commit a run makes before its first story, by a script
+        # the guard lets through, and the project's own hook that refuses it,
+        # answered in what the pass wrote; a run has no evidence commit yet.
+        ("UCG's hooks stay armed for it, whoever armed them and whatever `.current", "42013e2e29da"),
+        ("Where a hook of the project's refused the commit, mend what this pass wr", "b72f11b3dd0f"),
+        # Reviewed: which settings writes the permission classifier may refuse,
+        # the hooks among them; nothing of a hook's rejection of a commit.
+        ("**A refused settings write.** Step 5 writes the allowlist, and on a repo", "e4e6e0374837"),
         ("Claude Code only invokes a PreToolUse group for tools its matcher select", "5df2ca1f552d"),
         ("Deleting it costs nothing a later step needs: step 0 writes it afresh be", "df83ff84a5f2"),
         ("If the operator declines, or the resumed session still does not refuse t", "e971900cd84f"),

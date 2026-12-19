@@ -18,8 +18,8 @@
   missing test framework held the launch; and not at all where a blocker this
   pass cannot clear holds it. Each seeded case drops or turns round one of
   these, and the check reports it.
-- `test_launch_comes_before_the_disarm`: the call takes a slot the armed guard
-  writes, so it comes before the hooks are taken out for a remediation commit.
+- `test_launch_comes_before_the_commit`: the remediation commit refuses on a
+  protected branch, so the call that makes the Epic branch comes first.
 
 Every value here is invented.
 
@@ -174,8 +174,11 @@ def test_launch_waits_for_the_segment_launch(case):
     assert _launch_problems(text) == []
 
 
-def test_launch_comes_before_the_disarm():
+def test_launch_comes_before_the_commit():
     pass_ = _remediation(_PREFLIGHT.read_text(encoding="utf-8"))
-    assert pass_.index(_CALL) < pass_.index("**Stale-hook pre-arming (before any remediation commit).**")
+    assert pass_.index(_CALL) < pass_.index("**The remediation commit.**")
     ordering = _flat(_line(pass_, "**Ordering.**"))
-    assert "the launch comes before the disarm, since it takes the slot the armed guard writes" in ordering
+    assert (
+        "the launch call comes before the remediation commit, which is the `git_clean` clear and refuses on a protected "
+        "branch" in ordering
+    )

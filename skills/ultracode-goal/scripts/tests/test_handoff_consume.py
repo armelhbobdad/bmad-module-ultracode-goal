@@ -21,7 +21,8 @@ story start, is the script that takes one here.
   lines, with a backslash before the newline. A call that passes a session id
   as an argument is refused, exit 2, and takes nothing.
 - `test_no_slot_refused`: a call the guard never saw exits 1, prints nothing on
-  stdout and changes no file of the repository or under the state root.
+  stdout and changes no file of the repository or under the state root: a story
+  start, and `remediation_commit.py` with a tracked change to commit.
 - `test_no_slot_twin`: a copy of the kernel with the no-slot test taken out
   goes on with an empty session id, and the check above fails for it, where it
   holds for the copy as it was.
@@ -112,12 +113,12 @@ class _Pinned:
     """A repository a launch pinned from the scripts folder `scripts`, on the Epic branch, so a story start reads
     armed there."""
 
-    def __init__(self, fixture, scripts: Path = _SCRIPTS):
+    def __init__(self, fixture, scripts: Path = _SCRIPTS, script: str = _PREFLIGHT):
         done = fixture.run(script=scripts / _PREFLIGHT)
         assert done.returncode == 0, done.stderr
         _git_helper().git(fixture.repo, "checkout", "-q", "-b", _EPIC_BRANCH)
         self.repo = fixture.repo
-        self.script = scripts / _PREFLIGHT
+        self.script = scripts / script
         self.start = json.loads(done.stdout)["launch"]["interpreter"]["start_path"]
         self.folder = _stand_in().slots_folder(fixture.repo)
         # The variable a kernel script never reads, naming another session.
@@ -126,7 +127,10 @@ class _Pinned:
         self.hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
 
     def words(self, *args: str) -> list[str]:
-        """The words of a story start from the script path onward, with `args` at its end."""
+        """The words of a story start, or of the call of another script, from the script path onward, with `args` at
+        its end."""
+        if self.script.name != _PREFLIGHT:
+            return [str(self.script), *args]
         artifacts = "{project-root}/_bmad-output/implementation-artifacts"
         return [str(self.script), "--project-root", str(self.repo), "--impl-artifacts", artifacts, "--assert-armed", *args]
 
@@ -188,7 +192,7 @@ def test_consumes_slot_ignores_env(case, launch_repository, tmp_path):
 
 
 def _refusal_problems(pinned: _Pinned, folder: Path, args: tuple = (), **session) -> tuple[list[str], subprocess.CompletedProcess]:
-    """How a story start whose call left no slot to take differs from a refusal that exits 1, prints nothing on
+    """How a call that left no slot to take differs from a refusal that exits 1, prints nothing on
     stdout and changes no file; and the finished command."""
     before = pinned.files()
     done = _stand_in().session(folder, pinned.repo, pinned.env, pinned.command(pinned.words(*args)), **session).done
@@ -204,12 +208,20 @@ def _refusal_problems(pinned: _Pinned, folder: Path, args: tuple = (), **session
     return problems, done
 
 
-@pytest.mark.parametrize("script", [pytest.param(_PREFLIGHT, id="preflight_check--assert-armed")])
+@pytest.mark.parametrize(
+    "script",
+    [
+        pytest.param(_PREFLIGHT, id="preflight_check--assert-armed"),
+        pytest.param("remediation_commit.py", id="remediation_commit"),
+    ],
+)
 def test_no_slot_refused(script, launch_repository, tmp_path):
-    pinned = _Pinned(launch_repository)
-    assert pinned.script.name == script
-    problems, _ = _refusal_problems(pinned, tmp_path)
+    pinned = _Pinned(launch_repository, script=script)
+    # A tracked change, which a commit would take along.
+    (pinned.repo / "pytest.ini").write_text("[pytest]\naddopts = -q\n", encoding="utf-8")
+    problems, done = _refusal_problems(pinned, tmp_path)
     assert problems == []
+    assert f"{script} found no fresh handoff slot" in done.stderr
     assert not pinned.folder.exists()
 
 
