@@ -10,15 +10,18 @@ commit made on the Epic branch would record the pointer of the branch left.
 
 - `test_submodule_follows_the_branch`: the launch moves a submodule that stood
   at the pointer of the commit left to the one of the Epic branch, one whose
-  file was only touched among them, and leaves alone one the operator moved,
-  which the commit made on the branch then records, one that is not checked out
-  here and one the Epic branch does not have.
+  file was only touched and one whose ignored file git writes over among them,
+  and leaves alone one the operator moved, which the commit made on the branch
+  then records, one that is not checked out here and one the Epic branch does
+  not have.
 - `test_refused_before_the_switch`: a submodule that does not hold the commit it
-  would move to, or that holds changes to tracked files, refuses the launch
-  before git moves anything, with its way out.
-- `test_refused_where_the_submodule_cannot_follow`: where git cannot move the
+  would move to, that holds changes to tracked files, or that holds an untracked
+  file where that commit adds one refuses the launch before git moves anything,
+  with its way out. The same call made again is refused the same way.
+- `test_refused_where_the_submodule_was_left_behind`: where git cannot move the
   submodule after the switch, the launch is refused, and names the command to
-  run by hand.
+  run by hand. So is each later call, and a launch after a switch made by hand,
+  until that command has run or the operator has committed the pointer.
 
 Each call is made as `launched_run.py` says. Every name, key and value is
 invented.
@@ -65,6 +68,21 @@ class _WithModule(_Pinned):
         self.branch_at("sample-work", self.commits[1])
         assert (self.stands_at(), self.pointer("main"), self.on()[0]) == (self.commits[0], self.commits[0], "main")
 
+    def commit_that_adds(self, **files: str) -> str:
+        """A commit of the submodule after its second one, which adds each of `files` (an underscore stands for the dot of
+        a name) and renames `module.txt` to `renamed.txt`; the checkout stands where it stood after."""
+        git, stood = _git_helper().git, self.stands_at()
+        git(self.module, "switch", "-q", "--detach", self.commits[1])
+        git(self.module, "mv", "module.txt", "renamed.txt")
+        for name, text in files.items():
+            path = self.module / name.replace("__", "/").replace("_", ".")
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(text, encoding="utf-8")
+        git(self.module, "add", "--force", "--all")
+        commit = _git_helper().commit(self.module, "Sample new files")
+        git(self.module, "switch", "-q", "--detach", stood)
+        return commit
+
     def add_commit(self, number: int) -> None:
         (self.source / "module.txt").write_text(f"sample {number}\n", encoding="utf-8")
         self.commits.append(_git_helper().commit(self.source, f"Sample module {number}"))
@@ -99,7 +117,7 @@ _FOLLOWED = {
     "the-epic-branch-exists": 1,
     "a-new-branch-from-main-on-a-feature-branch": 0,
     "a-file-was-only-touched": 1,
-    "the-epic-branch-is-checked-out": 0,
+    "an-ignored-file-where-the-commit-adds-one": 2,
 }
 
 
@@ -107,6 +125,10 @@ _FOLLOWED = {
 def test_submodule_follows_the_branch(case, launch_repository, tmp_path):
     pinned, git = _WithModule(launch_repository, tmp_path), _git_helper().git
     first, second, _ = pinned.commits
+    if case.startswith("an-ignored-file"):
+        second = pinned.commits[2] = pinned.commit_that_adds(sample_new="committed\n")
+        (pinned.repo / ".git" / "modules" / _MODULE / "info" / "exclude").write_text("sample.new\n", encoding="utf-8")
+        (pinned.module / "sample.new").write_text("ignored\n", encoding="utf-8")
     if case == "a-new-branch-from-main-on-a-feature-branch":
         git(pinned.repo, "switch", "-q", "sample-work")
         git(pinned.module, "switch", "-q", "--detach", second)
@@ -114,8 +136,6 @@ def test_submodule_follows_the_branch(case, launch_repository, tmp_path):
         pinned.branch_at(_BRANCH, None if case == "the-epic-branch-has-none" else second)
     if case == "a-file-was-only-touched":
         os.utime(pinned.module / "module.txt", (1, 1))
-    elif case == "the-epic-branch-is-checked-out":  # the operator switched by hand and left the submodule behind
-        git(pinned.repo, "switch", "-q", _BRANCH)
     elif case == "not-checked-out-here":
         git(pinned.repo, "submodule", "--quiet", "deinit", "-f", _MODULE)
     elif case == "a-pointer-the-operator-moved":
@@ -128,8 +148,7 @@ def test_submodule_follows_the_branch(case, launch_repository, tmp_path):
     pinned.launched(*calls)
     assert pinned.on()[0] == _BRANCH and len(pinned.records()) == 1
     if case in _FOLLOWED:
-        assert pinned.stands_at() == pinned.commits[_FOLLOWED[case]]
-        assert (pinned.status() == "") is (case != "the-epic-branch-is-checked-out")
+        assert pinned.stands_at() == pinned.commits[_FOLLOWED[case]] and pinned.status() == ""
     elif case == "a-pointer-the-operator-moved":
         assert pinned.stands_at() == pinned.pointer("HEAD") == pinned.commits[2]
     elif case == "not-checked-out-here":
@@ -138,20 +157,42 @@ def test_submodule_follows_the_branch(case, launch_repository, tmp_path):
         assert pinned.stands_at() == first and (pinned.module / "module.txt").is_file()
 
 
-@pytest.mark.parametrize("case", ["a-commit-it-does-not-hold", "a-tracked-edit-inside", "a-staged-edit-inside"])
+# Each untracked file of the submodule that stands where the commit it would move to adds one.
+_IN_THE_WAY = {
+    "an-untracked-file-the-commit-adds": "sample.new",
+    "an-untracked-file-at-a-renamed-path": "renamed.txt",
+    "an-untracked-file-where-a-folder-comes": "folder",
+    "an-untracked-folder-where-a-file-comes": "sample.new/kept.txt",
+}
+
+
+@pytest.mark.parametrize("case", ["a-commit-it-does-not-hold", "a-tracked-edit-inside", "a-staged-edit-inside", *_IN_THE_WAY])
 def test_refused_before_the_switch(case, launch_repository, tmp_path):
     pinned, git = _WithModule(launch_repository, tmp_path), _git_helper().git
-    pinned.branch_at(_BRANCH, pinned.commits[2 if case == "a-commit-it-does-not-hold" else 1])
-    if case != "a-commit-it-does-not-hold":
+    if case in _IN_THE_WAY:
+        pinned.branch_at(_BRANCH, pinned.commit_that_adds(sample_new="committed\n", folder__inner_txt="committed\n"))
+        kept = pinned.module / _IN_THE_WAY[case]
+        kept.parent.mkdir(exist_ok=True)
+        kept.write_text("untracked\n", encoding="utf-8")
+        (pinned.module / "beside.txt").write_text("untracked, and in no way\n", encoding="utf-8")
+    else:
+        pinned.branch_at(_BRANCH, pinned.commits[2 if case == "a-commit-it-does-not-hold" else 1])
+    if case.endswith("edit-inside"):
         (pinned.module / "module.txt").write_text("a sample edit\n", encoding="utf-8")
         if case == "a-staged-edit-inside":
             git(pinned.module, "add", "module.txt")
     before, on = pinned.files(), pinned.on()
-    done = pinned.session(pinned.call()).done
+    # The stage text has a refused launch made once more.
+    done, again = (pinned.session(pinned.call()).done for _ in range(2))
     assert (done.returncode, done.stdout) == (1, "") and "Traceback" not in done.stderr
+    assert (again.returncode, again.stdout, again.stderr) == (1, "", done.stderr)
     assert pinned.on() == on and _changed_files(before, pinned.files(), pinned) == []
     said = " ".join(done.stderr.split())
-    if case == "a-commit-it-does-not-hold":
+    if case in _IN_THE_WAY:
+        assert _IN_THE_WAY[case] in said and "beside.txt" not in said and "move that away" in said
+        assert kept.read_text(encoding="utf-8") == "untracked\n"
+        (kept.parent if "/" in _IN_THE_WAY[case] else kept).rename(tmp_path / "sample-moved-away")
+    elif case == "a-commit-it-does-not-hold":
         assert pinned.commits[2] in said and f"`git -C {os.path.realpath(pinned.module)} fetch`" in said
         git(pinned.module, "-c", "protocol.file.allow=always", "fetch", "-q", "origin")
     else:
@@ -162,19 +203,35 @@ def test_refused_before_the_switch(case, launch_repository, tmp_path):
     assert pinned.stands_at() == pinned.pointer(_BRANCH)
 
 
-def test_refused_where_the_submodule_cannot_follow(launch_repository, tmp_path):
+@pytest.mark.parametrize("case", ["the-launch-could-not-move-it", "the-operator-switched-by-hand", "its-pointer-is-committed-by-hand"])
+def test_refused_where_the_submodule_was_left_behind(case, launch_repository, tmp_path):
     pinned, git = _WithModule(launch_repository, tmp_path), _git_helper().git
-    # The commit it moves to holds a file that stands here untracked.
-    git(pinned.module, "switch", "-q", "--detach", pinned.commits[1])
-    (pinned.module / "sample-new.txt").write_text("committed\n", encoding="utf-8")
-    target = _git_helper().commit(pinned.module, "Sample new file")
-    git(pinned.module, "switch", "-q", "--detach", pinned.commits[0])
-    pinned.branch_at(_BRANCH, target)
-    (pinned.module / "sample-new.txt").write_text("untracked\n", encoding="utf-8")
-    done = pinned.session(pinned.call()).done
-    assert (done.returncode, done.stdout) == (1, "") and "Traceback" not in done.stderr
-    said = " ".join(done.stderr.split())
+    first, second, _ = pinned.commits
+    pinned.branch_at(_BRANCH, second)
+    # Another git at work in the submodule, as far as git can tell: no look before the switch finds it.
+    lock = pinned.repo / ".git" / "modules" / _MODULE / "index.lock"
     by_hand = f"git -C {os.path.realpath(pinned.repo)} submodule update --checkout --no-fetch -- {_MODULE}"
-    assert f"`{by_hand}`" in said and "sample-new.txt" in said
-    assert pinned.on()[0] == _BRANCH and pinned.chain() == [] and pinned.records() == {}
-    assert (pinned.module / "sample-new.txt").read_text(encoding="utf-8") == "untracked\n"
+
+    def refused() -> str:
+        done = pinned.session(pinned.call()).done
+        assert (done.returncode, done.stdout) == (1, "") and "Traceback" not in done.stderr
+        assert pinned.on()[0] == _BRANCH and pinned.chain() == [] and pinned.records() == {}
+        assert pinned.stands_at() == first and pinned.pointer("HEAD") == second
+        return " ".join(done.stderr.split())
+
+    if case == "the-operator-switched-by-hand":
+        git(pinned.repo, "switch", "-q", _BRANCH)
+    else:
+        lock.touch()
+        said = refused()
+        assert f"`{by_hand}`" in said and "index.lock" in said
+        lock.unlink()
+    said = refused()
+    assert f"`{by_hand}`" in said and second in said and "commit it on the branch by hand" in said
+    if case == "its-pointer-is-committed-by-hand":
+        git(pinned.repo, "commit", "-q", "-a", "-m", "Sample pointer by hand")
+    else:
+        git(pinned.repo, *by_hand.split()[3:])
+    pinned.launched(pinned.call())
+    assert pinned.status() == "" and len(pinned.records()) == 1
+    assert pinned.stands_at() == pinned.pointer("HEAD") == (first if case.startswith("its-pointer") else second)
