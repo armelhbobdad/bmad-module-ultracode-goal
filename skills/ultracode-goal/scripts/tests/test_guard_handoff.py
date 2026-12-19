@@ -64,7 +64,8 @@ nobody took is there, a second call with the same key is refused.
   expansion lets each such call through, with a slot no script ever takes.
 - `test_expansion_deny_names_word`: the deny names each word of the call that
   holds an expansion, and no other word of the command, with the way out: write
-  the command's words out in full.
+  the command's words out in full. Its cases whose ids start with `seeded` read
+  a copy of the guard that always names a word, where no word is to be named.
 
 The guard runs as Claude Code starts it, in the kernel start form, with its
 hook input on stdin; a process of the test's own stands in for `claude` as the
@@ -653,6 +654,7 @@ _EXPANSIONS = {
     "a-command-substitution": '"$(printf quoted)"',
     "a-command-substitution-outside-quotes": "$(printf sample)",
     "a-backquote-substitution": "`printf sample`",
+    "a-double-quoted-backquote-substitution": '"`printf quoted`"',
     "an-unquoted-tilde": "~/sample",
     "an-unquoted-star": "sample*",
     "an-unquoted-question-mark": "sampl?",
@@ -743,7 +745,9 @@ def test_expansion_denied(case, armed, process, tmp_path):
     assert _literal_problems(literal, armed, tmp_path, hooks) == []
     _change_guard(hooks, _EXACT_TEST, _SPLIT_WORDS_TEST)
     problems = _literal_problems(literal, armed, tmp_path, hooks)
+    # The copy refuses the call by the rule itself, not because it fails.
     assert problems and problems[0].startswith(f"{literal}: exit 2: "), problems
+    assert [_rule_classes().get(rule) for rule in _RULE_ID.findall(problems[0])] == ["kernel-form"], problems
 
 
 def test_expansion_twin(armed, process, tmp_path):
@@ -753,13 +757,14 @@ def test_expansion_twin(armed, process, tmp_path):
         _change_guard(hooks, old, new)
     problems = {case: _expansion_problems(case, armed, pid, hooks) for case in _EXPANSIONS}
     # Each call went through, and left a slot whose hash rests on text the shell replaces.
-    for case, (answered, left) in problems.items():
-        assert answered.startswith(f"{case}: exit 0, decision None: "), answered
-        assert left.startswith(f"{case}: the guard left ["), left
+    for case, found in problems.items():
+        starts = [f"{case}: exit 0, decision None: ", f"{case}: the guard left ["]
+        assert [problem[: len(start)] for problem, start in zip(found, starts)] == starts, (case, found)
 
 
 # Each call beside those above, in the kernel start form or not: the command, given the script's accepted command and
-# its path, and the words its deny names, in order.
+# its path, and the words its deny names, in order. No word holds the script's path: the deny cuts a long word, and how
+# long that path is hangs on the folder of the checkout.
 _NAMED_WORDS = {
     "two-words-beside-plain-text": (
         lambda accepted, script: (
@@ -789,6 +794,10 @@ _NAMED_WORDS = {
         lambda accepted, script: f'{accepted.removesuffix(str(script))}"$SAMPLE_ROOT"/{script.name} --story sample',
         [f'"$SAMPLE_ROOT"/{_PREFLIGHT}'],
     ),
+    "a-script-name-split-by-quotes": (
+        lambda accepted, script: f"{accepted.removesuffix(script.name)}pre'flight'_\"check\".py --story $SAMPLE",
+        ["$SAMPLE"],
+    ),
     "another-form-and-an-expansion": (
         lambda accepted, script: f'uv run {script} --project-root "$PWD" --story sample',
         ['"$PWD"'],
@@ -802,7 +811,7 @@ _NAMED_WORDS = {
         ['"$SAMPLE_B"', "~"],
     ),
     "an-expansion-ahead-of-the-script": (
-        lambda accepted, script: f'SAMPLE="$SAMPLE_A" python3 -X "$SAMPLE_B" {script} --story $SAMPLE_C',
+        lambda accepted, script: f"SAMPLE=\"$SAMPLE_A\" python3 -W '*' -X \"$SAMPLE_B\" {script} --story $SAMPLE_C",
         ["$SAMPLE_C"],
     ),
     "a-word-past-a-process-substitution": (
@@ -814,8 +823,8 @@ _NAMED_WORDS = {
         ['"$sample"'],
     ),
     "a-payload-in-double-quotes": (
-        lambda accepted, script: f'bash -c "python3 {script} --story $SAMPLE"',
-        [f'"python3 {_SCRIPTS / _PREFLIGHT} --story $SAMPLE"'],
+        lambda accepted, script: f'bash -c "python3 {script.name} --story $SAMPLE"',
+        [f'"python3 {_PREFLIGHT} --story $SAMPLE"'],
     ),
     "two-calls-in-one-command": (
         lambda accepted, script: f"{accepted} --story $SAMPLE_A; {accepted} --story $SAMPLE_B",
@@ -827,8 +836,12 @@ _NAMED_WORDS = {
     ),
     "a-call-in-backquotes": (lambda accepted, script: f"sample=`python3 {script} --story $SAMPLE`", ["$SAMPLE"]),
     "a-call-in-a-word-of-another": (
-        lambda accepted, script: f"{accepted} --story $(uv run $(printf sample) {script} --run-id ~)",
-        [f"$(uv run $(printf sample) {_SCRIPTS / _PREFLIGHT} --run-id ~)", "~"],
+        lambda accepted, script: f"{accepted} --story $(uv run $(printf sample) {script.name} --run-id ~)",
+        [f"$(uv run $(printf sample) {_PREFLIGHT} --run-id ~)", "~"],
+    ),
+    "a-call-three-substitutions-down": (
+        lambda accepted, script: f"{'printf $(' * 3}python3 {script} --story ~{')' * 3}",
+        ["~"],
     ),
     "a-call-in-a-group": (lambda accepted, script: f"(cd sample; {script.name} --story $SAMPLE)", ["$SAMPLE"]),
     "a-call-past-a-comment-and-a-heredoc": (
@@ -853,9 +866,18 @@ _NAMED_WORDS = {
         lambda accepted, script: f"{accepted} --run-id $((printf a); (printf b)) --story $SAMPLE",
         ["$((printf", "$SAMPLE"],
     ),
-    "a-word-cut-and-one-just-short-enough": (
-        lambda accepted, script: f'{accepted} --run-id "$SAMPLE{"a" * 500}" --story "$SAMPLE{"a" * 151}"',
-        [f'"$SAMPLE{"a" * 152}...', f'"$SAMPLE{"a" * 151}"'],
+    # A word of 160 characters is shown whole, a longer one by 160 of them, with at most 80 ahead of its expansion.
+    "words-of-160-characters-and-of-more": (
+        lambda accepted, script: (
+            f'{accepted} --run-id "{"a" * 151}$SAMPLE" --story "$SAMPLE{"b" * 152}" '
+            f"--profile {'c' * 200}~{'d' * 200} --sample {'e' * 81}*{'f' * 79}"
+        ),
+        [
+            f'"{"a" * 151}$SAMPLE"',
+            f'"$SAMPLE{"b" * 152}...',
+            f"...{'c' * 80}~{'d' * 79}...",
+            f"...{'e' * 80}*{'f' * 79}",
+        ],
     ),
     # Nothing to name: no word of the call holds an expansion, whatever stands beside it.
     "none-in-another-form": (lambda accepted, script: rf"""uv run {script} --run-id '$SAMPLE' "a's*b" \~""", []),
@@ -884,6 +906,10 @@ _EVERY_SCRIPT = "every-kernel-script"
 _NO_RECORD = "no-readable-segment-record"
 _A_DIGIT_PAIR_TOO = "a-digit-after-a-character-past-ascii-too"
 _NESTED_TOO_DEEP = "a-word-past-text-nested-too-deep"
+# A copy of the guard whose deny always says that a word holds an expansion: each case that names none reports it.
+_SEEDED_NAMING = "seeded-guard-that-always-names-a-word-in-"
+_DENY_TEXT = '"statement or substitution). "'
+_ALWAYS_NAMED = '"statement or substitution). The command holds an expansion in the word `sample`. "'
 _INSTALL_TIME = {"merge_config.py", "merge_customization.py", "merge_help_csv.py"}
 
 
@@ -911,11 +937,31 @@ def _naming_problems(label: str, done: subprocess.CompletedProcess, words: list[
     return problems
 
 
-@pytest.mark.parametrize("case", [*_EXPANSIONS, *_NAMED_WORDS, _NESTED_TOO_DEEP, _A_DIGIT_PAIR_TOO, _NO_RECORD, _EVERY_SCRIPT])
-def test_expansion_deny_names_word(case, armed, process):
+@pytest.mark.parametrize(
+    "case",
+    [
+        *_EXPANSIONS,
+        *_NAMED_WORDS,
+        *(_SEEDED_NAMING + case for case, (_, words) in _NAMED_WORDS.items() if not words),
+        _NESTED_TOO_DEEP,
+        _A_DIGIT_PAIR_TOO,
+        _NO_RECORD,
+        _EVERY_SCRIPT,
+    ],
+)
+def test_expansion_deny_names_word(case, armed, process, tmp_path):
     pid, script = process().pid, _SCRIPTS / _PREFLIGHT
     accepted = armed.command([str(script)])
-    if case in _EXPANSIONS:
+    if case.startswith("seeded"):
+        hooks = _hooks_copy(tmp_path / "sample-skill-root")
+        script = hooks.parent / _PREFLIGHT
+        accepted = armed.command([str(script)])
+        command = _NAMED_WORDS[case.removeprefix(_SEEDED_NAMING)][0](accepted, script)
+        assert _naming_problems(case, armed.guard(command, pid, hooks=hooks), [], accepted) == []
+        _change_guard(hooks, _DENY_TEXT, _ALWAYS_NAMED)
+        problems = _naming_problems(case, armed.guard(command, pid, hooks=hooks), [], accepted)
+        assert [problem.split(": ")[1] for problem in problems] == ["the deny does not name [] alone"], problems
+    elif case in _EXPANSIONS:
         word = _EXPANSIONS[case]
         assert _naming_problems(case, armed.guard(_written(armed, "--run-id", word), pid), [word], accepted) == []
         # The way out holds: the same call with the text the shell would give, and with the word as plain text.

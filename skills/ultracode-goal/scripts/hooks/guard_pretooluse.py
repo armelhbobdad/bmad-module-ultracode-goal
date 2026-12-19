@@ -8151,9 +8151,9 @@ def _digit_pairs_text(command: str) -> str:
 _EXPANDS_BARE = frozenset("~*?[{")
 
 
-def _holds_expansion(word: str) -> bool:
-    """Whether `word`, as a command writes it, holds what the exact form refuses as an expansion: a `$` or a backquote
-    outside single quotes, an escaped one included, or a bare `~`, `*`, `?`, `[` or `{`."""
+def _expansion_at(word: str) -> int | None:
+    """Where `word`, as a command writes it, first holds what the exact form refuses as an expansion: a `$` or a
+    backquote outside single quotes, an escaped one included, or a bare `~`, `*`, `?`, `[` or `{`; None for none."""
     quote = ""
     index, size = 0, len(word)
     while index < size:
@@ -8161,13 +8161,13 @@ def _holds_expansion(word: str) -> bool:
         escapes = char == "\\" and quote != "'"
         read = word[index + 1 : index + 2] if escapes else char
         if quote != "'" and read in ("$", "`"):
-            return True
+            return index
         if not quote and char in _EXPANDS_BARE:
-            return True
+            return index
         if char in "'\"" and quote in ("", char):
             quote = "" if quote else char
         index += 2 if escapes else 1
-    return False
+    return None
 
 
 def _written_commands(command: str, depth: int = _PAYLOAD_DEPTH) -> list[list[str]]:
@@ -8219,20 +8219,38 @@ def _written_commands(command: str, depth: int = _PAYLOAD_DEPTH) -> list[list[st
     return commands
 
 
+def _script_at(words: list[str]) -> int | None:
+    """Where in `words`, each as a command writes it, the first that names a top-level kernel script stands: as written,
+    else with its quotes off, where they split the name (`pre'flight'_check.py`); None where none does."""
+    names = _kernel_names()[0]
+    for read in (words, [re.sub(r"""['"]""", "", word) for word in words]):
+        for index, word in enumerate(read):
+            if _named(word, names, "scripts"):
+                return index
+    return None
+
+
 def _expansion_text(command: str) -> str:
     """Where a call of a top-level kernel script in `command` holds an expansion in a word from the script's path on,
-    the sentences a kernel-form deny adds: each such word, as written, and the way out; empty where none does."""
-    names = _kernel_names()[0]
+    the sentences a kernel-form deny adds: each such word, as written, one longer than _SEGMENT_SHOWN cut to the text
+    around its first expansion, and the way out; empty where none does."""
     held: list[str] = []
     for words in _written_commands(command):
-        at = next((index for index, word in enumerate(words) if _named(word, names, "scripts")), None)
+        at = _script_at(words)
         head = _strip_leading_noise(words)
         # A command that only carries text naming the script, such as a message, is no call of it.
-        if at is not None and head and _runner(head):
-            held += [word for word in words[at:] if _holds_expansion(word)]
+        if at is None or not head or not _runner(head):
+            continue
+        for word in words[at:]:
+            found = _expansion_at(word)
+            if found is None:
+                continue
+            start = max(0, found - _SEGMENT_SHOWN // 2) if len(word) > _SEGMENT_SHOWN else 0
+            stop = start + _SEGMENT_SHOWN
+            held.append(("..." if start else "") + word[start:stop] + ("..." if stop < len(word) else ""))
     if not held:
         return ""
-    shown = [word if len(word) <= _SEGMENT_SHOWN else word[:_SEGMENT_SHOWN] + "..." for word in dict.fromkeys(held)]
+    shown = list(dict.fromkeys(held))
     return (
         f"The command holds an expansion in the word{'s' if len(shown) > 1 else ''} "
         + ", ".join(f"`{word}`" for word in shown)
