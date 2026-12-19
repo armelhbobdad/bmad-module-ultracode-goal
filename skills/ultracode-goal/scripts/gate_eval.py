@@ -602,8 +602,10 @@ def names_another_story(decision: dict, gate_file: Path, story: str | None) -> b
     TEA writes each decision under one fixed name, so the one the story before left in the trace folder is all a story
     that never reached its gate finds there. The ids are compared component by component, as the per-story names are
     (``61-6`` == ``61.6``), over the components both open with that start with a digit: one id with a title and one
-    without it name one story. A file whose NAME carries an id has answered already. A target of another type than a
-    story, or whose id is missing or no such id, names no other story: the decision is read as it always was.
+    without it name one story. Where the id asked about has one number, an Epic's, a target whose second component is all
+    digits names a story of that Epic, and not the Epic. A file whose NAME carries an id has answered already. A target of
+    another type than a story, or whose id is missing or no such id, names no other story: the decision is read as it
+    always was.
     """
     target = decision.get("target")
     if not story or _has_trailing_id(gate_file.stem) or not isinstance(target, dict) or target.get("type") != "story":
@@ -615,7 +617,8 @@ def names_another_story(decision: dict, gate_file: Path, story: str | None) -> b
     for text in (story, named):
         parts = [part for part in re.split(r"[-._]", text.strip()) if part]
         numbers.append(list(itertools.takewhile(lambda part: part[0].isdigit(), parts)))
-    return any(asked != held for asked, held in zip(*numbers))
+    asked, held = numbers
+    return any(one != other for one, other in zip(asked, held)) or (len(asked) == 1 < len(held) and held[1].isdigit())
 
 
 def _gate_fields_from_summary(summary: dict) -> dict:
