@@ -43,8 +43,11 @@ _STEP_HEAD = "**The branch step: launch the run.**"
 _BULLET_HEAD = "- **On a protected branch** (`git_branch`):"
 _ARMED_HEAD = "- **Epic branch.**"
 
-# A git command that makes, moves or checks out a branch: `git`, any options of its own, then the subcommand.
-_BY_HAND = re.compile(r"\bgit(?:\s+-{1,2}\S+(?:\s+[^\s`-]\S*)?)*\s+(?:checkout|switch|branch|update-ref|symbolic-ref)\b")
+# A git command that makes, moves or checks out a branch: `git`, any options of its own, then the subcommand, or a new
+# worktree on a new branch.
+_BY_HAND = re.compile(
+    r"\bgit(?:\s+-{1,2}\S+(?:\s+[^\s`-]\S*)?)*\s+(?:(?:checkout|switch|branch|update-ref|symbolic-ref)\b|worktree\s+add\s+(?:[^`]*\s)?-[bB]\b)"
+)
 
 
 def _flat(text: str) -> str:
@@ -104,6 +107,10 @@ _SEEDED_BRANCH = {
     "seeded-switch-in-another-folder": (
         "never where HEAD happens to sit",
         "never where HEAD happens to sit (`git -C {project-root} switch main` first)",
+    ),
+    "seeded-worktree-on-a-new-branch": (
+        "never where HEAD happens to sit",
+        "never where HEAD happens to sit (or `git worktree add -b <name> <path>`)",
     ),
     "seeded-second-call": ("## Progression\n", f"```\n{_CALL}\n```\n\n## Progression\n"),
     "seeded-call-left-out": (_CALL, "the launch"),

@@ -15,10 +15,15 @@ taken away.
   `link_worktree_deps.py --install` checks, on the commit it was given and on no
   branch, and the gate-start entry names the story, that path and the whole id
   of that commit, which is not the one the main tree is on; with one left there,
-  that one goes first and its removal entry comes first; with an add that fails
-  (the repository's own hook refuses it), no gate-start entry is there.
+  that one goes first and its removal entry comes first; with an add git refuses
+  and makes nothing for, no gate-start entry is there.
 - `test_failed_add_records_no_start`: nor after any other add that fails, where
   the removal of one left there stays recorded.
+- `test_hook_that_fails_in_a_whole_worktree`: where git made the worktree and
+  only the repository's own `post-checkout` hook then failed, the gate starts:
+  its entry is there, and the hook's words stand in the JSON and on stderr.
+- `test_hook_that_fails_and_leaves_no_whole_worktree`: a worktree the hook left
+  with a changed file, on another commit or locked is none, and the add fails.
 - `test_remove_recorded`: the worktree goes, whatever a mutation or a copied
   file left in it, and its removal entry comes after its gate-start entry.
 - `test_remove_where_none_stands`: exits 0, says so and records nothing.
@@ -27,8 +32,13 @@ taken away.
 - `test_never_takes_away_what_is_no_gate_worktree`: a folder git knows nothing
   of and a link to another worktree are refused, and stay as they are, a link
   put where git still lists the story's own among them.
-- `test_one_git_will_not_remove`: a worktree git refuses to remove (a locked
-  one) stays, with git's own words, and no removal is recorded.
+- `test_one_git_will_not_remove`: a worktree git refuses to remove (one an
+  operator locked) stays, with git's own words, and no removal is recorded.
+- `test_one_git_itself_left_locked`: one whose git was killed while it checked
+  the files out is locked by git, and goes all the same, a story's first one and
+  one after an earlier gate.
+- `test_one_whose_git_file_is_gone`: git takes none of it away, the refusal names
+  the folder to delete by hand, and the same call goes through once it is gone.
 - `test_acts_on_the_repository_it_is_given`: started inside another repository,
   and given the artifacts folder through a link, both calls act on the
   repository `--project-root` names, at the folder's real path.
@@ -139,12 +149,25 @@ class _Gate:
         git = _git_helper().git
         return git(worktree, "rev-parse", "HEAD").strip(), git(worktree, "rev-parse", "--abbrev-ref", "HEAD").strip()
 
-    def hook(self, log: Path, exit_code: int) -> None:
-        """A `post-checkout` hook that says what it saw in `log`, then exits `exit_code`."""
+    def hook(self, log: Path, exit_code: int, does: str = ":") -> None:
+        """A `post-checkout` hook that notes in `log` that it ran, does `does` in the worktree, then exits `exit_code`."""
         hook = self.repo / ".git" / "hooks" / "post-checkout"
         hook.parent.mkdir(exist_ok=True)
-        hook.write_text(f"#!/bin/sh\necho ran >> '{log}'\necho sample hook words >&2\nexit {exit_code}\n", encoding="utf-8")
+        hook.write_text(f"#!/bin/sh\necho ran >> '{log}'\n{does}\necho sample hook words >&2\nexit {exit_code}\n", encoding="utf-8")
         hook.chmod(0o755)
+
+    def filter(self, program: str) -> None:
+        """Have git run `program` for the content of `sample.txt` wherever it checks that file out, and need it."""
+        attributes = self.repo / ".git" / "info" / "attributes"
+        attributes.parent.mkdir(exist_ok=True)
+        attributes.write_text("sample.txt filter=sample\n", encoding="utf-8")
+        for name, value in (("required", "true"), ("clean", "cat"), ("smudge", program)):
+            _git_helper().git(self.repo, "config", f"filter.sample.{name}", value)
+
+    def locked(self) -> bool:
+        """Whether git holds the story's worktree as locked."""
+        listed = _git_helper().git(self.repo, "worktree", "list", "--porcelain").split("\n\n")
+        return any(f"worktree {self.path}\n" in entry and "\nlocked" in entry for entry in listed)
 
     def other_stands(self) -> bool:
         """Whether the other story's worktree is there, on its commit."""
@@ -168,6 +191,11 @@ def _expected(gate: _Gate, name: str, found: dict, before: datetime, **more) -> 
 # ---------------------------------------------------------------------------
 
 
+# A filter git needs and that fails: git refuses the add, and takes back what it made of the worktree.
+_FAILS = "exit 1"
+_PASSES = "cat"
+
+
 @pytest.mark.parametrize("case", ["none-there", "one-left-there", "an-add-that-fails"])
 def test_add_recorded(case, tmp_path):
     gate = _Gate(tmp_path)
@@ -181,15 +209,15 @@ def test_add_recorded(case, tmp_path):
         left = gate.entries()
         assert [entry["entry"] for entry in left] == ["gate-start"]
     if case == "an-add-that-fails":
-        gate.hook(tmp_path / "hook-log", 3)
+        gate.filter(_FAILS)
 
     done = gate.add(gate.first)
 
     if case == "an-add-that-fails":
-        # git made the worktree, then the repository's own hook refused it.
-        assert (tmp_path / "hook-log").read_text(encoding="utf-8") == "ran\n"
         assert (done.returncode, done.stdout) == (1, "")
-        assert "sample hook words" in done.stderr and "Traceback" not in done.stderr
+        assert "could not make the worktree" in done.stderr and "smudge filter" in done.stderr
+        assert "Traceback" not in done.stderr
+        assert not os.path.lexists(gate.path) and gate.listed() == [str(gate.other)]
         assert gate.entries() == []
         assert gate.other_stands()
         return
@@ -222,7 +250,7 @@ def test_records_the_whole_id_of_the_commit(given, tmp_path):
 _FAILING = {
     "a-commit-git-does-not-know": "no commit",
     "a-folder-git-knows-nothing-of": "not a worktree",
-    "a-hook-that-fails-after-a-removal": "sample hook words",
+    "an-add-git-refuses-after-a-removal": "smudge filter",
 }
 
 
@@ -239,7 +267,7 @@ def test_failed_add_records_no_start(case, tmp_path):
         (gate.path / "kept.txt").write_text("kept\n", encoding="utf-8")
     else:
         assert gate.add(gate.second).returncode == 0
-        gate.hook(tmp_path / "hook-log", 3)
+        gate.filter(_FAILS)
         expected = ["gate-start", "gate-worktree-removed"]
     done = gate.add(commit)
     assert (done.returncode, done.stdout) == (1, ""), done.stderr
@@ -252,13 +280,58 @@ def test_failed_add_records_no_start(case, tmp_path):
 
 def test_an_add_after_a_failed_one_goes_through(tmp_path):
     gate = _Gate(tmp_path)
-    gate.hook(tmp_path / "hook-log", 3)
+    # A failure that leaves the worktree standing: the second add takes it away.
+    gate.hook(tmp_path / "hook-log", 3, "echo changed > sample.txt")
     assert gate.add(gate.first).returncode == 1
     gate.hook(tmp_path / "hook-log", 0)
     done = gate.add(gate.first)
     assert done.returncode == 0, done.stderr
-    # The first add left the worktree its hook refused, and the second took it away.
+    assert "hook_failed" not in json.loads(done.stdout)
     assert [entry["entry"] for entry in gate.entries()] == ["gate-worktree-removed", "gate-start"]
+
+
+@pytest.mark.parametrize("there", ["none-there", "one-left-there"])
+def test_hook_that_fails_in_a_whole_worktree(there, tmp_path):
+    gate = _Gate(tmp_path)
+    left = there == "one-left-there"
+    if left:
+        assert gate.add(gate.second).returncode == 0
+    # As one that needs a tool git does not track: it fails in every fresh worktree, whatever is done about it.
+    gate.hook(tmp_path / "hook-log", 3, "sample-folder/sample-tool")
+    before = datetime.now(timezone.utc)
+    done = gate.add(gate.first)
+    assert (tmp_path / "hook-log").read_text(encoding="utf-8") == "ran\n"
+    assert done.returncode == 0, done.stderr
+    printed = json.loads(done.stdout)
+    said = printed.pop("hook_failed")
+    assert printed == {"worktree": str(gate.path), "commit": gate.first, "removed": left}
+    assert "sample-folder/sample-tool" in said and "sample hook words" in said
+    assert said in done.stderr and "post-checkout hook then failed" in done.stderr
+    assert gate.head(gate.path) == (gate.first, "HEAD")
+    assert [entry["entry"] for entry in gate.entries()] == (["gate-start", "gate-worktree-removed"] if left else []) + ["gate-start"]
+    start = gate.entries()[-1]
+    assert start == _expected(gate, "gate-start", start, before, commit=gate.first)
+    assert gate.other_stands()
+
+
+# What a hook that then fails left of the worktree, which is no longer the one the add was asked for.
+_NOT_WHOLE = {
+    "with-a-changed-file": lambda gate: "echo changed > sample.txt",
+    "on-another-commit": lambda gate: f"git reset -q --hard {gate.second}",
+    "locked": lambda gate: f"git worktree lock '{gate.path}'",
+}
+
+
+@pytest.mark.parametrize("left", list(_NOT_WHOLE))
+def test_hook_that_fails_and_leaves_no_whole_worktree(left, tmp_path):
+    gate = _Gate(tmp_path)
+    gate.hook(tmp_path / "hook-log", 3, _NOT_WHOLE[left](gate))
+    done = gate.add(gate.first)
+    assert (done.returncode, done.stdout) == (1, "")
+    assert "sample hook words" in done.stderr and "Traceback" not in done.stderr
+    assert str(gate.path) in gate.listed() and gate.locked() is (left == "locked")
+    assert gate.entries() == []
+    assert gate.other_stands()
 
 
 # ---------------------------------------------------------------------------
@@ -349,6 +422,53 @@ def test_one_git_will_not_remove(call, tmp_path):
     assert "a sample reason" in done.stderr and "Traceback" not in done.stderr
     assert gate.head(gate.path) == (gate.second, "HEAD")
     assert [entry["entry"] for entry in gate.entries()] == ["gate-start"]
+    assert gate.other_stands()
+
+
+# Ends the git that makes the worktree and the one it started to check the files out, as a kill of the whole call does.
+_KILLS_GIT = "kill -9 $(ps -o ppid= -p $PPID) $PPID"
+
+
+@pytest.mark.parametrize("call", ["add", "remove"])
+@pytest.mark.parametrize("gated", ["a-first-gate", "a-later-gate"])
+def test_one_git_itself_left_locked(gated, call, tmp_path):
+    gate = _Gate(tmp_path)
+    before = []
+    if gated == "a-later-gate":
+        assert gate.add(gate.second).returncode == 0 and gate.remove().returncode == 0
+        before = ["gate-start", "gate-worktree-removed"]
+    gate.filter(_KILLS_GIT)
+    cut = gate.add(gate.second)
+    assert (cut.returncode, cut.stdout) == (1, "") and "Traceback" not in cut.stderr
+    assert gate.locked() and [entry["entry"] for entry in gate.entries()] == before
+    gate.filter(_PASSES)
+    done = gate.add(gate.first) if call == "add" else gate.remove()
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["removed"] is True
+    after = ["gate-worktree-removed", *(["gate-start"] if call == "add" else [])]
+    assert [entry["entry"] for entry in gate.entries()] == before + after
+    assert not gate.locked() and (str(gate.path) in gate.listed()) is (call == "add")
+    assert gate.other_stands()
+
+
+@pytest.mark.parametrize("call", ["add", "remove"])
+def test_one_whose_git_file_is_gone(call, tmp_path):
+    gate = _Gate(tmp_path)
+    assert gate.add(gate.second).returncode == 0
+    (gate.path / ".git").unlink()
+
+    def again() -> subprocess.CompletedProcess:
+        return gate.add(gate.first) if call == "add" else gate.remove()
+
+    done = again()
+    assert (done.returncode, done.stdout) == (1, "")
+    assert f"delete the folder {gate.path} by hand" in done.stderr and "Traceback" not in done.stderr
+    assert (gate.path / "sample.txt").is_file()
+    assert [entry["entry"] for entry in gate.entries()] == ["gate-start"]
+    shutil.rmtree(gate.path)
+    done = again()
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout)["removed"] is True
     assert gate.other_stands()
 
 

@@ -9,8 +9,8 @@
   once, where the worktree is set up, and its `remove` call once, where it goes
   after the verdict; the rebuild after automate, the build folders' carry and a
   resume name the same two; and no command of the file makes, moves or removes a
-  worktree through git. Each seeded case puts one git command back, or takes one
-  of the script's calls out, and the check reports it.
+  worktree through git, or deletes a folder. Each seeded case puts one such
+  command back, or takes one of the script's calls out, and the check reports it.
 - `test_calls_as_written_run`: the two calls, their placeholders filled in, run
   on a real repository: the worktree stands where the stage says it does, on the
   commit the call named, and is gone after the second.
@@ -56,8 +56,12 @@ _PLACES = {
     "the build folders' way out": "right before the rebuild's `gate_worktree.py remove`",
     "the build folders' way back": "right after every `gate_worktree.py add`",
 }
-# A git command that makes, moves or takes away a worktree: `git`, any options of its own, then the subcommand.
-_BY_HAND = re.compile(r"\bgit(?:\s+-{1,2}\S+(?:\s+[^\s`-]\S*)?)*\s+worktree\s+(?:add|remove|prune|move|repair|lock|unlock)\b")
+# A git command that makes, moves or takes away a worktree: `git`, any options of its own, each with its value, one in
+# quotes among them, then the subcommand. And a command that deletes a folder with all it holds.
+_OPTIONS = r"""(?:\s+-{1,2}\S+(?:\s+(?:"[^"`]*"|'[^'`]*'|[^\s`"'-]\S*))?)*"""
+_BY_HAND = re.compile(
+    rf"\bgit{_OPTIONS}\s+worktree\s+(?:add|remove|prune|move|repair|lock|unlock)\b|\brm\s+(?:-\S+\s+)*-(?:\w*[rR]|-recursive)"
+)
 
 
 def _flat(text: str) -> str:
@@ -72,7 +76,7 @@ def _problems(text: str) -> list[str]:
     for name, call in (("add", _ADD), ("remove", _REMOVE)):
         if flat.count(call) != 1:
             problems.append(f"the {name} call stands {flat.count(call)} times")
-    return problems + [f"a git command: {found}" for found in _BY_HAND.findall(flat)]
+    return problems + [f"a command by hand: {found}" for found in _BY_HAND.findall(flat)]
 
 
 _SEEDED = {
@@ -80,6 +84,8 @@ _SEEDED = {
     "seeded-removal-by-git": (_REMOVE, "`git worktree remove --force <tmp-path>`"),
     "seeded-prune-beside-the-removal": (_REMOVE, _REMOVE + ", then `git worktree prune`"),
     "seeded-git-in-another-folder": (_REMOVE, _REMOVE + ", or `git -C {project-root} worktree remove <tmp-path>`"),
+    "seeded-git-in-a-folder-whose-path-holds-a-space": (_REMOVE, _REMOVE + ', or `git -C "/sample folder" worktree remove <tmp-path>`'),
+    "seeded-folder-deleted": (_REMOVE, _REMOVE + ", or `rm -rf <tmp-path>`"),
     "seeded-git-with-a-setting": (_ADD, _ADD + " (or `git -c core.hooksPath=/dev/null worktree add <tmp-path>`)"),
     "seeded-rebuild-by-git": ("add it again with the `gate_worktree.py add` call", "add it again with `git worktree add`"),
     "seeded-resume-by-hand": ("makes no removal of its own, since `add` takes away one left there first", "removes it by hand"),

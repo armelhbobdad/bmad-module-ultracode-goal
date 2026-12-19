@@ -314,6 +314,8 @@ def test_the_gate_rebuilds_its_worktree_with_commands_the_allowlist_runs():
         assert _covered(command, entries), command
     assert not _covered("git -C /p/.gate-worktree-4-2 status --porcelain", entries)
     assert "git -C" not in entries
+    # Nor does one run git's own worktree commands: its rule would let an unattended session remove any worktree.
+    assert not _covered("git worktree remove --force /p/.gate-worktree-4-2", entries)
     # No entry runs a package manager's install: a rule matches by its start, so it would also let
     # the install run in the main tree, where `npm ci` empties and rebuilds `node_modules`. The gate
     # installs only through `link_worktree_deps.py --install`, which refuses any other folder.

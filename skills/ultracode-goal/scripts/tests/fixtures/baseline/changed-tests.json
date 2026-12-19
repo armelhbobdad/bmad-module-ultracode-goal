@@ -1438,6 +1438,16 @@
       ],
       "outside": "3bd4a4f773cadcc62fffccb98bbe07b150031cba17cc86c3da73ea5c796f5166",
       "words": "the reviewed list of sentences on the turn count follows the two that now name the segment record as the source of the Stop hook's ceiling: the heartbeat's and the hook environment's"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_allowlist_covers_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_the_gate_rebuilds_its_worktree_with_commands_the_allowlist_runs": "5c55d3908343a39b5a4f08d2c136c03872cb988d685f113dd49ed3b330bafd1a"
+      },
+      "words": "the default allowlist no longer holds `git worktree`, whose rule lets an unattended session remove any worktree: the rebuild test holds that no entry covers it"
     }
   ]
 }

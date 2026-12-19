@@ -19,25 +19,34 @@ checks, on the commit and on no branch.
 gate did leaves one), whatever it holds, then makes the new one. ``remove``
 takes it away, and exits 0 where none stands. Both act on a worktree git lists
 for the repository at that very path and on nothing else: a folder git does not
-list, or a link, stays as it is and refuses the call.
+list, or a link, stays as it is and refuses the call. A locked worktree refuses
+it too, unless the lock is git's own: git holds one while it checks the files
+out, and an ``add`` killed then leaves it. Such a worktree has no ``gate-start``
+entry after its last removal, which an ``add`` that ended always leaves, and the
+record tells the two apart, since git words its lock's reason in the caller's
+language. Where the worktree's own ``.git`` file is gone, git removes nothing,
+and the refusal names the folder to delete by hand.
 
 Each worktree made and each one taken away leaves one entry in
 ``tip/gate-worktrees.jsonl`` under the state root (``lib/ucg_records.py``),
 appended once git is done:
 
 - ``gate-start``: the story, the worktree's path and the whole id of the commit
-  it measures. An add that fails leaves none, also where git made the worktree
-  and the repository's own ``post-checkout`` hook then failed; the next ``add``
-  takes that worktree away.
+  it measures. An add that fails leaves none. One whose git failed once the
+  worktree was made is no failure: git ends with the code of the repository's
+  own ``post-checkout`` hook, and one that needs an untracked tool fails in each
+  fresh worktree. So where git failed and lists the worktree at that path,
+  unlocked, on the commit and with a clean status, the gate starts.
 - ``gate-worktree-removed``: the story and the path.
 
 git runs with the repository's own hooks and settings where it makes or removes
 the worktree (``lib/git_call.py``).
 
 It prints one JSON object: ``worktree``, its path; ``removed``, whether one was
-taken away; and, for ``add``, ``commit``. Exit 0 then, 1 on a refusal, whose
-reason, git's own words among them, is on stderr, 2 on arguments it does not
-take. Stdlib only.
+taken away; for ``add``, ``commit``; and, where that hook failed,
+``hook_failed``, its words, which stand on stderr too. Exit 0 then, 1 on a
+refusal, whose reason, git's own words among them, is on stderr, 2 on arguments
+it does not take. Stdlib only.
 """
 
 from __future__ import annotations
@@ -67,7 +76,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from lib import record_io, ucg_records
+from lib import launch_steps, record_io, ucg_records
 from lib.git_call import git_call
 
 WORKTREE_PREFIX = ".gate-worktree-"
@@ -102,19 +111,44 @@ def _commit(project_root: str, named: str) -> str:
     return done.stdout.strip()
 
 
-def _stands(project_root: str, worktree: str) -> bool:
-    """Whether the gate's worktree stands at `worktree`: git lists one there, its folder deleted by hand or not. Refuses
-    a link and anything else git does not list, which is not the gate's to take away."""
+def _listed(project_root: str, worktree: str) -> dict[str, str] | None:
+    """What git lists of the worktree at `worktree`, the rest of each line by its first word; None where it lists none
+    there."""
     done = git_call(["git", "worktree", "list", "--porcelain"], cwd=project_root, write=False, encoding="utf-8", errors="surrogateescape")
     if done.returncode != 0:
         raise GateWorktreeRefused(f"git cannot list the repository's worktrees: {_said(done)}")
-    listed = f"worktree {worktree}" in done.stdout.splitlines()
-    if os.path.islink(worktree) or (os.path.lexists(worktree) and not listed):
+    for entry in done.stdout.split("\n\n"):
+        lines = entry.split("\n")
+        if lines[0] == f"worktree {worktree}":
+            return {name: rest for name, _, rest in (line.partition(" ") for line in lines)}
+    return None
+
+
+def _standing(project_root: str, worktree: str) -> dict[str, str] | None:
+    """What git lists of the gate's worktree at `worktree`, its folder deleted by hand or not; None where none stands.
+    Refuses a link and anything else git does not list, which is not the gate's to take away."""
+    listed = _listed(project_root, worktree)
+    if os.path.islink(worktree) or (os.path.lexists(worktree) and listed is None):
         raise GateWorktreeRefused(
             f"what stands at {worktree} is not a worktree of this repository, so it is not the gate's to take away. Look at "
             "it, and move or delete it by hand"
         )
     return listed
+
+
+def _add_ended(record: Path, worktree: str) -> bool:
+    """Whether the `add` that made the worktree at `worktree` ended: its gate-start entry stands after the last removal."""
+    ours = [entry.get("entry") for entry in launch_steps.read_log(record, _SCHEMA) if entry.get("worktree") == worktree]
+    return ours[-1:] == [GATE_START_ENTRY]
+
+
+def _made_whole(project_root: str, worktree: str, commit: str) -> bool:
+    """Whether git, which ended with an error, made the worktree at `worktree` on `commit` all the same."""
+    listed = _listed(project_root, worktree)
+    if listed is None or "locked" in listed or listed.get("HEAD") != commit:
+        return False
+    status = git_call(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=worktree, write=False)
+    return status.returncode == 0 and not status.stdout
 
 
 def _append(record: Path, name: str, story: str, worktree: str, **more: str) -> None:
@@ -124,17 +158,30 @@ def _append(record: Path, name: str, story: str, worktree: str, **more: str) -> 
 
 def remove_worktree(project_root: str, record: Path, story: str, worktree: str) -> bool:
     """Take the gate's worktree at `worktree` away and record it; false where none stands."""
-    if not _stands(project_root, worktree):
+    listed = _standing(project_root, worktree)
+    if listed is None:
         return False
-    done = git_call(["git", "worktree", "remove", "--force", worktree], cwd=project_root, write=True, encoding="utf-8", errors="replace")
+    # Given twice, it takes a locked worktree too: one whose lock git itself left.
+    again = ["--force"] if "locked" in listed and not _add_ended(record, worktree) else []
+    done = git_call(
+        ["git", "worktree", "remove", "--force", *again, worktree],
+        cwd=project_root,
+        write=True,
+        encoding="utf-8",
+        errors="replace",
+    )
     if done.returncode != 0:
-        raise GateWorktreeRefused(f"git could not remove the worktree at {worktree}: {_said(done)}")
+        said = f"git could not remove the worktree at {worktree}: {_said(done)}"
+        if os.path.isdir(worktree) and not os.path.lexists(os.path.join(worktree, ".git")):
+            said = f"{said.rstrip('.')}. Its .git file is gone, so delete the folder {worktree} by hand"
+        raise GateWorktreeRefused(said)
     _append(record, REMOVAL_ENTRY, story, worktree)
     return True
 
 
-def add_worktree(project_root: str, record: Path, story: str, worktree: str, commit: str) -> None:
-    """Make the gate's worktree at `worktree`, on `commit` and on no branch, and record the gate's start."""
+def add_worktree(project_root: str, record: Path, story: str, worktree: str, commit: str) -> str:
+    """Make the gate's worktree at `worktree`, on `commit` and on no branch, and record the gate's start; what git said
+    where the repository's own hook failed once the worktree was made, empty where none did."""
     done = git_call(
         ["git", "worktree", "add", "--detach", worktree, commit],
         cwd=project_root,
@@ -142,9 +189,10 @@ def add_worktree(project_root: str, record: Path, story: str, worktree: str, com
         encoding="utf-8",
         errors="replace",
     )
-    if done.returncode != 0:
+    if done.returncode != 0 and not _made_whole(project_root, worktree, commit):
         raise GateWorktreeRefused(f"git could not make the worktree at {worktree}: {_said(done)}")
     _append(record, GATE_START_ENTRY, story, worktree, commit=commit)
+    return _said(done) if done.returncode != 0 else ""
 
 
 def _run(args: argparse.Namespace) -> dict:
@@ -157,8 +205,8 @@ def _run(args: argparse.Namespace) -> dict:
     removed = remove_worktree(args.project_root, record, args.story, worktree)
     if commit is None:
         return {"worktree": worktree, "removed": removed}
-    add_worktree(args.project_root, record, args.story, worktree, commit)
-    return {"worktree": worktree, "commit": commit, "removed": removed}
+    hook_said = add_worktree(args.project_root, record, args.story, worktree, commit)
+    return {"worktree": worktree, "commit": commit, "removed": removed, **({"hook_failed": hook_said} if hook_said else {})}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -187,6 +235,12 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    if "hook_failed" in done:
+        print(
+            "UltraCode-Goal: gate_worktree.py add made the worktree and recorded the gate's start. The repository's own "
+            f"post-checkout hook then failed there: {done['hook_failed']}",
+            file=sys.stderr,
+        )
     print(json.dumps(done, indent=2))
     return 0
 
