@@ -26,7 +26,10 @@ places in a run, by the session id the Stop input carries or by the live
 `claude` process CLAUDE_PID names, while the run-history chain holds no run-end
 entry of that run. Of several runs that name the session, run_of's one answer
 counts, the latest launched. A chain that is missing or cannot be read says of
-no run that it ended. So after /clear, which changes the session id and keeps
+no run that it ended. Where an open run's launch entry names the session and
+its run record is lost (missing, unreadable, malformed, unlike its launch entry
+or in a folder that cannot be listed), the turn is not counted, and stderr says
+so. So after /clear, which changes the session id and keeps
 the process, the turns still count, and a `claude -p` session the run's session
 starts, a second window or any session after the run's end books none. No Stop
 input is left out by its event name or by an agent_id: membership alone
@@ -609,6 +612,16 @@ def _names_session(run: dict, hook_input: dict, process: Process | None) -> bool
     return process is not None and (run.get("pid"), run.get("start_time")) == (process.pid, process.start_time)
 
 
+def _run_ids(common_dir: str | os.PathLike) -> list[str]:
+    """The run id each run record is kept under, in order; none where their folder is missing. Raises OSError where the
+    folder cannot be listed, which `glob` hides on some of the Pythons UCG runs on."""
+    try:
+        names = os.listdir(record_path("run-record", common_dir, run_id="any").parent)
+    except FileNotFoundError:
+        return []
+    return sorted(Path(name).stem for name in names if name.endswith(".json"))
+
+
 def _launches(chain: list[dict]) -> list[dict]:
     """The launch entries of the run-history chain `chain`, the latest last."""
     return [entry for entry in chain if entry.get("entry") == RUN_LAUNCH_ENTRY]
@@ -617,10 +630,10 @@ def _launches(chain: list[dict]) -> list[dict]:
 def _runs_of(common_dir: str | os.PathLike, launches: list[dict], hook_input: dict, process: Process | None) -> list[dict]:
     """The record of each run that names the session, the latest launch last. Of the runs the launch entries `launches`
     opened, only the records whose entry names the session are read, since a record that differs from its entry is
-    lost. A record with no launch entry, as where the chain was lost, is read too, and comes before them, by its time."""
+    lost. A record with no launch entry, as where the chain was lost, is read too, and comes before them, by its time.
+    Raises OSError where the records cannot be listed (_run_ids)."""
     launched = [entry.get("run_id") for entry in launches]
-    folder = record_path("run-record", common_dir, run_id="any").parent
-    unlisted = [read_run_record(common_dir, path.stem) for path in folder.glob("*.json") if path.stem not in launched]
+    unlisted = [read_run_record(common_dir, run_id) for run_id in _run_ids(common_dir) if run_id not in launched]
     records = sorted((record for record in unlisted if record is not None), key=_written_at)
     records += [launched_record(common_dir, entry) for entry in launches if _names_session(entry, hook_input, process)]
     return [record for record in records if record is not None and _names_session(record, hook_input, process)]
@@ -636,10 +649,14 @@ def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | N
 
     A session belongs to a run when its session id is the one the run's record holds, or its process is the one the
     record holds. Of several such runs it is the latest launched, among those that hold its session id where one does.
-    A lost record (launched_record) names no session. Whether the run ended or its Epic was closed is not asked here.
+    A lost record (launched_record) names no session, and where the records cannot be listed each of them counts as
+    lost. Whether the run ended or its Epic was closed is not asked here.
     """
     chain = _run_log("run-history", common_dir) or []
-    runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+    try:
+        runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+    except OSError:
+        return None
     by_id = [run for run in runs if run["session_id"] == hook_input.get("session_id")]
     return (by_id or runs or [None])[-1]
 # --- ucg_records copy end ---
@@ -921,12 +938,23 @@ def _session_process() -> Process | None:
 
 def _in_open_run(common_dir: str, event: dict) -> bool:
     """Whether the session of the Stop event `event` belongs to an open run of the repository whose git common dir is
-    `common_dir`: run_of places it in a run, and the run-history chain holds no run-end entry of that run."""
-    run = run_of(common_dir, event, _session_process())
-    if run is None:
-        return False
+    `common_dir`: run_of places it in a run, and the run-history chain holds no run-end entry of that run. Where run_of
+    places it in none and the launch entry of an open run names it all the same, the run's record is lost, and stderr
+    says so."""
+    process = _session_process()
+    run = run_of(common_dir, event, process)
     chain = _run_log("run-history", common_dir) or []
-    return not any(entry.get("entry") == RUN_END_ENTRY and entry.get("run_id") == run["run_id"] for entry in chain)
+    ended = [entry.get("run_id") for entry in chain if entry.get("entry") == RUN_END_ENTRY]
+    if run is not None:
+        return run["run_id"] not in ended
+    named = [entry.get("run_id") for entry in _launches(chain) if _names_session(entry, event, process)]
+    lost = [str(run_id) for run_id in named if run_id not in ended]
+    if lost:
+        _warn(
+            f"the record of this session's run {lost[-1]} is lost: it is missing, changed or cannot be read; this turn is "
+            "not counted"
+        )
+    return False
 
 
 def _recorded_folder(values: dict) -> Path | None:
