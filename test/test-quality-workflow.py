@@ -29,7 +29,10 @@ need that system, on one minor of the range: the process walk's
 three of `test_claim_check.py` that need a file system that ignores letter
 case. Each of its two pytest runs uses the pytest the suite's own script pins
 and prints why a test was skipped, since the three skip themselves on a volume
-where case counts. The job reports without being required as the Windows legs
+where case counts. Nothing keeps the two runs from running each test: the job
+has no `if` and waits on no other job, no `env` hands pytest options, a step
+hands it no option but the one that prints the skips, and no step has an `if`
+this check cannot read. The job reports without being required as the Windows legs
 do: its test steps carry `continue-on-error: true`, its checkout and install
 steps do not, and its last step prints a warning naming each test step that
 failed. No other leg runs on a system that is neither Linux nor Windows.
@@ -818,6 +821,8 @@ CLAIM_CHECK_MODULE = f"{KERNEL_TESTS}/test_claim_check.py"
 # What a test that needs a file system that ignores letter case says when it skips itself.
 IGNORED_CASE_SKIP = "needs a case-insensitive filesystem"
 SKIP_REASONS = "-rs"
+# The variables pytest takes options and plugins from.
+PYTEST_ENV = {"PYTEST_ADDOPTS", "PYTEST_PLUGINS"}
 
 
 def _pytest_selection(step: dict) -> list[str]:
@@ -868,6 +873,21 @@ def _macos_pytest_problems(job: dict, leg: WorkflowLeg, python: dict, scripts: d
             problems.append(f"the test step {_name(step)} does not run {pinned}")
         if SKIP_REASONS not in shlex.split(_command(step)):
             problems.append(f"the test step {_name(step)} prints no skip reason")
+    return problems
+
+
+def _macos_held_problems(job: dict, leg: WorkflowLeg, python: dict, scripts: dict) -> list[str]:
+    """What can keep the job, or a test of its steps, from running while the check stays green."""
+    problems = [f"the macOS job carries {key}, which can keep it from running" for key in ("if", "needs") if key in job]
+    tests = _checks(job, leg)
+    for where, env in [("the macOS job", job.get("env")), *((f"the test step {_name(step)}", step.get("env")) for step in tests)]:
+        problems += [f"{where} hands pytest {name} in its env" for name in env or {} if name.upper() in PYTEST_ENV]
+    for step in tests:
+        words = shlex.split(_command(step))
+        options = [word for word in words[words.index("pytest") + 1 :] if word.startswith("-")] if "pytest" in words else []
+        problems += [f"the test step {_name(step)} hands pytest {word}" for word in options if word != SKIP_REASONS]
+        if _runs(step, leg) is UNKNOWN:
+            problems.append(f"the test step {_name(step)} has an if this check cannot read")
     return problems
 
 
@@ -944,6 +964,7 @@ MACOS_RUNS = {
     "the-claim-check-tests-by-id": _claim_check_problems,
     "the-suites-pytest-with-skip-reasons": _macos_pytest_problems,
     "the-python-jobs-checkout-and-setup": _macos_python_problems,
+    "nothing-holds-a-test-back": _macos_held_problems,
 }
 MACOS_REPORTS = {
     "each-test-step-carries-the-setting": _macos_setting_problems,
@@ -957,7 +978,10 @@ def macos_job_problems(rule: Callable[..., list[str]], workflow: dict, scripts: 
     leg = _leg(workflow_legs(workflow), MACOS_JOB, MACOS)
     if leg is None:
         return [f"no leg on {MACOS} reports the check {MACOS_JOB}"]
-    return rule(workflow["jobs"][leg.job], leg, workflow["jobs"]["python"], scripts)
+    job = workflow["jobs"][leg.job]
+    # A job's steps see the workflow's `env` too.
+    job = {**job, "env": {**(workflow.get("env") or {}), **(job.get("env") or {})}}
+    return rule(job, leg, workflow["jobs"]["python"], scripts)
 
 
 def _macos_step(workflow: dict, module: str) -> dict:
@@ -1038,6 +1062,48 @@ MACOS_RUN_SEEDS = {
         "the-python-jobs-checkout-and-setup",
         lambda w, s: _uses(w, MACOS_JOB, CHECKOUT).update({"with": {"fetch-depth": 0}}),
         "the macOS job's checkout step is not the python job's",
+    ),
+    "seeded-a-job-with-an-if": MacosSeed(
+        "nothing-holds-a-test-back",
+        lambda w, s: w["jobs"][MACOS_JOB].update({"if": "github.event_name == 'schedule'"}),
+        "the macOS job carries if,",
+    ),
+    "seeded-a-job-that-waits-on-another": MacosSeed(
+        "nothing-holds-a-test-back",
+        lambda w, s: w["jobs"][MACOS_JOB].update(needs=["python"]),
+        "the macOS job carries needs,",
+    ),
+    "seeded-a-job-env-that-only-collects": MacosSeed(
+        "nothing-holds-a-test-back",
+        lambda w, s: w["jobs"][MACOS_JOB].update(env={"PYTEST_ADDOPTS": "--collect-only"}),
+        "the macOS job hands pytest PYTEST_ADDOPTS in its env",
+    ),
+    "seeded-a-workflow-env-that-only-collects": MacosSeed(
+        "nothing-holds-a-test-back",
+        lambda w, s: w.update(env={"PYTEST_ADDOPTS": "--collect-only"}),
+        "the macOS job hands pytest PYTEST_ADDOPTS in its env",
+    ),
+    "seeded-a-step-env-that-only-collects": MacosSeed(
+        "nothing-holds-a-test-back",
+        lambda w, s: _macos_step(w, PROCESS_WALK_MODULE).update(env={"PYTEST_ADDOPTS": "--collect-only"}),
+        "the test step Test the process walk hands pytest PYTEST_ADDOPTS in its env",
+    ),
+    "seeded-a-step-that-only-collects": MacosSeed(
+        "nothing-holds-a-test-back",
+        lambda w, s: _rewritten(_macos_step(w, PROCESS_WALK_MODULE), " -rs", " -rs --collect-only"),
+        "the test step Test the process walk hands pytest --collect-only",
+    ),
+    "seeded-a-step-that-deselects-a-test": MacosSeed(
+        "nothing-holds-a-test-back",
+        lambda w, s: _rewritten(
+            _macos_step(w, CLAIM_CHECK_MODULE), " -rs", f" -rs --deselect={_ignored_case_tests()[-1]}"
+        ),
+        "the test step Test the claim check where letter case is ignored hands pytest --deselect=",
+    ),
+    "seeded-a-step-with-an-if-that-cannot-be-read": MacosSeed(
+        "nothing-holds-a-test-back",
+        lambda w, s: _macos_step(w, PROCESS_WALK_MODULE).update({"if": "vars.RUN_THE_WALK == 'yes'"}),
+        "the test step Test the process walk has an if this check cannot read",
     ),
 }
 
