@@ -43,11 +43,16 @@ repository run one after the other, it writes, in this order:
    --no-fetch``), since the next commit on the branch would record the old one;
    where it does not hold that commit, or holds changes to tracked files or an
    untracked file where that commit adds one, the launch refuses before the
-   switch, with the way out. One the operator moved stays, and so does one that
-   is not checked out or that the branch does not have. Where the checkout is on
-   the Epic branch already and its last move left a submodule behind, as a
-   launch that could not move it does, each launch refuses until it is moved or
-   its pointer is committed by hand. git runs with the repository's own hooks.
+   switch, with the way out. A submodule inside it stays where it stands, and is
+   no such change. One the operator moved stays, and so does one that is not
+   checked out or that the branch does not have. Where the submodule stands at
+   another commit after git's move, whatever git's exit code, the launch
+   refuses: git reports success for one its configuration does not name, and
+   leaves it. Made again on the Epic branch, the launch refuses where HEAD's
+   last move left a submodule behind, until it is moved or its pointer is
+   committed by hand. It sees that last move alone: after a commit or a stash in
+   between, it passes over the submodule. git runs with the repository's own
+   hooks.
    Where one fails after git made the branch, the branch keeps its entry, and
    the launch refuses with what the hook said: made again, it finds the branch.
    Where the tip record is gone or closed to writes, the launch refuses before
@@ -365,7 +370,7 @@ def _in_the_way(folder: str, target: str) -> list[str]:
 def _submodules_to_move(top: str, branch: str, left: str, target: str) -> list[_Submodule]:
     """The submodules _left_behind names, each of which can follow the checkout to `branch`, at the commit `target`. Refuses
     the launch where one does not hold the commit it would move to, or holds changes to tracked files or an untracked
-    file that commit would write over."""
+    file that commit would write over. A submodule inside it that stands elsewhere is in no way: git leaves it there."""
     moving = _left_behind(top, left, target)
     for module in moving:
         kept = f"git was not asked to put this checkout on the Epic branch {branch}, which records"
@@ -374,7 +379,7 @@ def _submodules_to_move(top: str, branch: str, left: str, target: str) -> list[_
                 f"{kept} the commit {module.target} for the submodule {module.path}, and the submodule does not hold it. Fetch "
                 f"it there, in a terminal outside the session: `git -C {start_check.quoted(module.folder)} fetch`"
             )
-        if _read_git("-C", module.folder, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=dirty"):
+        if _read_git("-C", module.folder, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all"):
             raise LaunchRefused(
                 f"{kept} another commit for the submodule {module.path} than the one it stands at, and {module.folder} holds "
                 "changes to tracked files, which would be in the way: commit or stash them there"
@@ -389,40 +394,40 @@ def _submodules_to_move(top: str, branch: str, left: str, target: str) -> list[_
     return moving
 
 
-def _by_hand(words: list[str]) -> str:
-    """What a refusal says of the git command `words`, which the operator runs."""
-    return f"run by hand, in a terminal outside the session, `{' '.join(map(start_check.quoted, words))}`"
-
-
-def _update(top: str, module: _Submodule) -> list[str]:
-    """The git command that moves the checkout of `module` to the commit the branch checked out in `top` records."""
-    return ["git", "-C", top, "submodule", "update", "--checkout", "--no-fetch", "--", module.path]
+def _by_hand(module: _Submodule) -> str:
+    """What a refusal says of the command that moves the checkout of `module` to the commit the branch records, whether
+    git's configuration names the submodule or not. _refuse_left_behind sees HEAD's last move alone, so it comes first."""
+    words = ["git", "-C", module.folder, "checkout", "--detach", module.target]
+    command = " ".join(map(start_check.quoted, words))
+    return f"run by hand, in a terminal outside the session, `{command}`, before any other git command in this checkout"
 
 
 def _refuse_left_behind(top: str, branch: str, tip: str) -> None:
     """Refuse the launch where a submodule of the checkout `top`, on `branch` at the commit `tip`, stands at the pointer of
     the commit HEAD was at before its last move, and `tip` records another: that move left it behind, as a launch that
-    could not move it does, and the next commit would record the old pointer."""
+    could not move it does, and the next commit would record the old pointer. It sees that last move alone: a commit, a
+    stash or any other move of HEAD since hides the submodule."""
     for module in _left_behind(top, _commit("HEAD@{1}"), tip):
         raise LaunchRefused(
             f"the checkout is on the Epic branch {branch}, which records the commit {module.target} for the submodule "
             f"{module.path}, and the submodule still stands where it stood before the checkout moved there, so the next commit on "
-            f"the branch would record that. To move it, {_by_hand(_update(top, module))}. Where it is meant to stand there, "
+            f"the branch would record that. To move it, {_by_hand(module)}. Where it is meant to stand there, "
             "commit it on the branch by hand"
         )
 
 
 def _move_submodules(top: str, branch: str, moving: list[_Submodule]) -> None:
     """Move the checkout of each submodule of `moving` to the commit `branch` records: git's switch leaves it where it
-    stood, and the next commit on the branch would record that."""
+    stood, and the next commit on the branch would record that. Where it stands after is what counts, not git's exit
+    code: git exits 0 and moves nothing where its configuration does not name the submodule."""
     for module in moving:
-        words = _update(top, module)
+        words = ["git", "-C", top, "submodule", "update", "--checkout", "--no-fetch", "--", module.path]
         done = git_call(words, cwd=None, write=True, encoding="utf-8", errors="replace")
-        if done.returncode != 0:
-            said = " ".join(done.stderr.split()) or f"it exited {done.returncode} and said nothing"
+        if _read_git("-C", module.folder, "rev-parse", "--verify", "--quiet", "HEAD") != module.target:
+            said = " ".join(done.stderr.split()) or f"it exited {done.returncode} and gave no error"
             raise LaunchRefused(
-                f"the checkout is on the Epic branch {branch}, and git could not move its submodule {module.path} to the commit the "
-                f"branch records ({said}). Settle that, and {_by_hand(words)}"
+                f"the checkout is on the Epic branch {branch}, and git did not move its submodule {module.path} to the commit the "
+                f"branch records ({said}). Settle any error git names there, and {_by_hand(module)}"
             )
 
 
