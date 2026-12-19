@@ -20,6 +20,12 @@
   copy of the kernel with that test taken out closes the Epic, and the check
   fails for it. `test_epic_close_after_remediation_exits`: the refusal names its
   two ways out, and each leads to the close.
+  `test_epic_close_names_the_commits_that_still_stand`: of several, the refusal
+  names each that was not taken back, and a revert that a later commit hides
+  clears nothing. `test_epic_close_refused_where_git_cannot_compare`: with the
+  Epic branch gone.
+- `test_epic_close_refused_beside_the_end_of_a_run_with_a_story`: beside a
+  refusal after a remediation commit stand the closing and run-end entries.
 - `test_epic_close_lists_remediation`: every remediation commit of the branch,
   with its paths, in each segment, and none of another Epic's branch.
 - `test_epic_close_record_single_writer`: `--end` alone appends no record, and no
@@ -264,19 +270,25 @@ def test_epic_close_takes_the_roll_ups_own_answer(case, launch_repository, tmp_p
     assert os.path.realpath(argv[0]) == os.path.realpath(pinned.start) and os.path.samefile(cwd, pinned.repo)
 
 
-def test_epic_close_reads_the_folders_of_the_runs_checkout(launch_repository, tmp_path):
-    # A run launched in a linked worktree, on a segment whose record names its folders from the project root.
+@pytest.mark.parametrize("case", ["a-linked-worktree", "a-project-below-the-top-of-its-checkout"])
+def test_epic_close_reads_the_folders_of_the_runs_checkout(case, launch_repository, tmp_path):
+    # On a segment whose record names its folders from the project root.
     folders = {"trace_output_dir": "{project-root}/sample-kept", "implementation_artifacts": "{project-root}/sample-impl"}
     pinned = _Closable(launch_repository, tmp_path, **folders)
-    _git_helper().git(pinned.repo, "switch", "-q", "main")
-    worktree = tmp_path / "sample-worktree"
-    _git_helper().git(pinned.repo, "worktree", "add", "-q", str(worktree), f"ultracode/epic-{_EPIC}")
-    for root, status in ((pinned.repo, "FAIL"), (worktree, "PASS")):
+    if case == "a-linked-worktree":
+        _git_helper().git(pinned.repo, "switch", "-q", "main")
+        checkout = project = tmp_path / "sample-worktree"
+        _git_helper().git(pinned.repo, "worktree", "add", "-q", str(checkout), f"ultracode/epic-{_EPIC}")
+    else:
+        checkout, project = pinned.repo, pinned.repo / "sample-project"
+        arming = {"entry": "sample-arming", "armed_checkout": os.path.realpath(project), "skill_root": str(_SCRIPTS.parent)}
+        _append(pinned.state_root / "segments" / pinned.segment / "segment.jsonl", arming)
+    for root, status in ((pinned.repo, "FAIL"), (project, "PASS")):
         for story in _GATES:
             pinned.gate(story, status, root / "sample-kept")
         pinned.sprint(root / "sample-impl")
-    (worktree / "sample-folder").mkdir()
-    [_, told], done = pinned.tried(pinned.call(cwd=worktree), pinned.close(worktree / "sample-folder"))
+    (checkout / "sample-folder").mkdir()
+    [_, told], done = pinned.tried(pinned.call(cwd=checkout), pinned.close(checkout / "sample-folder"))
     assert _close_told(told, done, True)["rollup"]["gate_status"] == "PASS"
     assert len(pinned.closes()) == 1
 
@@ -464,6 +476,73 @@ def test_epic_close_after_remediation_exits(way_out, launch_repository, tmp_path
     assert [record["epic"] for record in pinned.closes()] == [_EPIC]
 
 
+# The files of each of two remediation commits, the commit an operator reverts first, and the one left standing then.
+_REVERTS = {
+    "each-on-a-path-of-its-own": (("sample.txt", "sample-other.txt"), 0, 1),
+    "both-on-one-path": (("sample.txt", "sample.txt"), 1, 0),
+}
+
+
+@pytest.mark.parametrize("case", [*_REVERTS, "a-later-commit-on-a-reverted-path"])
+def test_epic_close_names_the_commits_that_still_stand(case, launch_repository, tmp_path):
+    pinned = _Closable(launch_repository, tmp_path)
+    files, first, left = _REVERTS.get(case, (("sample.txt",), 0, 0))
+    made = [_commits(pinned.made(pinned.call(), pinned.remediate(f"change {name} {index}", name)))[0] for index, name in enumerate(files)]
+    tips = [commit["new_tip"] for commit in made]
+
+    def refused() -> tuple[list[str], str]:
+        [told], done = pinned.tried(pinned.close())
+        [reason] = _close_told(told, done, False)["refused"]
+        return [tip for tip in tips if tip in reason], reason
+
+    assert refused()[0] == tips
+    pinned.revert(tips[first])
+    if case in _REVERTS:
+        assert refused()[0] == [tips[left]]
+        pinned.revert(tips[left])
+        [told], done = pinned.tried(pinned.close())
+    else:
+        (pinned.repo / "sample.txt").write_text("by hand\n", encoding="utf-8")
+        _git_helper().git(pinned.repo, "commit", "-q", "-a", "-m", "Sample change by hand")
+        named, reason = refused()
+        assert named == tips
+        assert "Where a later commit changed a path it changed, a revert does not clear this, and a story on the branch does." in reason
+        [*_, told], done = pinned.tried(pinned.call(**_ELSE), pinned.start_of(_FIRST, **_ELSE), pinned.close(**_ELSE))
+    _close_told(told, done, True)
+
+
+def test_epic_close_refused_where_git_cannot_compare(launch_repository, tmp_path):
+    pinned, git = _Closable(launch_repository, tmp_path), _git_helper().git
+    branch = f"ultracode/epic-{_EPIC}"
+    [commit] = _commits(pinned.made(pinned.call(), pinned.remediate("one")))
+    pinned.revert(commit["new_tip"])
+    git(pinned.repo, "switch", "-q", "--detach")
+    git(pinned.repo, "branch", "-q", "-D", branch)
+    [told], done = pinned.tried(pinned.close())
+    [reason] = _close_told(told, done, False)["refused"]
+    assert commit["new_tip"] in reason and pinned.closes() == []
+    # With the branch back, the revert on it reads, and clears the refusal.
+    git(pinned.repo, "branch", branch)
+    [told], done = pinned.tried(pinned.close())
+    _close_told(told, done, True)
+
+
+def test_epic_close_refused_beside_the_end_of_a_run_with_a_story(launch_repository, tmp_path):
+    # The remediation commit is another session's, made while the run whose story started before it waits.
+    pinned = _Closable(launch_repository, tmp_path)
+    other = pinned.elsewhere(" && ".join([pinned.call(**_ELSE), pinned.remediate("one", **_ELSE)]))
+    printed, done = pinned.tried(pinned.call(), pinned.start_of(_SECOND), other, pinned.close())
+    run, told = printed[0]["run"], printed[-1]
+    [commit] = told["epic_close"]["remediation_commits"]
+    [reason] = _close_told(told, done, False)["refused"]
+    assert commit["new_tip"] in reason and pinned.closes() == []
+    [closing] = pinned.closings()
+    assert told["ended"] == run["run_id"] == closing["run_id"]
+    assert closing["story_outcome"] == told["story_outcome"] and told["story_outcome"]["story"] == _SECOND
+    end = pinned.chain()[-1]
+    assert (end["entry"], end["run_id"], "reason" in end) == ("run-end", run["run_id"], False)
+
+
 @pytest.mark.parametrize("case", ["none", "each-in-order", "beside-a-refusal", "one-taken-back", "in-two-segments"])
 def test_epic_close_lists_remediation(case, launch_repository, tmp_path):
     pinned = _Closable(launch_repository, tmp_path)
@@ -501,29 +580,42 @@ _CLOSE_PLACES = {
     ("ultracode-goal/scripts/hooks/budget_stop.py", "the module"),
     _CLOSE_WRITER,
 }
+# The one function that has the writer called.
+_CLOSE_CALLER = ("ultracode-goal/scripts/run_launch.py", "_close_epic")
 # The kind of the log, or its file's name or path, as a whole string: neither the option nor a sentence.
 _CLOSE_NAMED = re.compile(r"(?:\S*/)?epic-close(?:\.jsonl)?")
 _WRITING = {"append", "replace", "write", "write_text", "write_bytes", "writelines", "rename", "open"}
 
 
-def _close_scan(skills: Path) -> tuple[set, set]:
+def _names_the_log(node: ast.AST | None) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and bool(_CLOSE_NAMED.fullmatch(node.value))
+
+
+def _called_names(node: ast.AST) -> set[str]:
+    """Every name `node` holds, at any depth: a variable's, or an attribute's of whatever it is one."""
+    return {getattr(part, "attr", getattr(part, "id", "")) for part in ast.walk(node) if isinstance(part, (ast.Name, ast.Attribute))}
+
+
+def _close_scan(skills: Path) -> tuple[set, set, set]:
     """Each place in the Python code under `skills`, tests aside, that names the Epic-close log, by its file and its
-    outermost function, and those of them that call something that writes."""
-    places, writers = set(), set()
-    for path in sorted(skills.rglob("*.py")):
-        relative = path.relative_to(skills).as_posix()
-        if "/tests/" in relative:
+    outermost function: by a string, or by a module-level constant of any file that holds one. Those of them that call
+    something that writes. And each place that names the function that appends to the log."""
+    trees = {path.relative_to(skills).as_posix(): ast.parse(path.read_text(encoding="utf-8")) for path in sorted(skills.rglob("*.py"))}
+    parts = [(file, node) for file, tree in trees.items() if "/tests/" not in file for node in tree.body]
+    bound = [node for _, node in parts if isinstance(node, (ast.Assign, ast.AnnAssign)) and _names_the_log(node.value)]
+    constants = set().union(*(_called_names(target) for node in bound for target in getattr(node, "targets", [getattr(node, "target", None)])))
+    places, writers, callers = set(), set(), set()
+    for file, node in parts:
+        place, names = (file, getattr(node, "name", "the module")), _called_names(node)
+        if _CLOSE_WRITER[1] in names:
+            callers.add(place)
+        if not names & constants and not any(map(_names_the_log, ast.walk(node))):
             continue
-        for node in ast.parse(path.read_text(encoding="utf-8")).body:
-            held = [part.value for part in ast.walk(node) if isinstance(part, ast.Constant) and isinstance(part.value, str)]
-            if not any(_CLOSE_NAMED.fullmatch(value) for value in held):
-                continue
-            place = (relative, getattr(node, "name", "the module"))
-            places.add(place)
-            called = [call.func for call in ast.walk(node) if isinstance(call, ast.Call)]
-            if any(getattr(func, "attr", getattr(func, "id", "")) in _WRITING for func in called):
-                writers.add(place)
-    return places, writers
+        places.add(place)
+        called = [call.func for call in ast.walk(node) if isinstance(call, ast.Call)]
+        if any(getattr(func, "attr", getattr(func, "id", "")) in _WRITING for func in called):
+            writers.add(place)
+    return places, writers, callers
 
 
 _APPENDS = "\n\ndef _sample(common_dir):\n    record_io.append({}record_path('epic-close', common_dir), {{'schema': 1, 'epic': '61'}})\n"
@@ -536,6 +628,14 @@ _CLOSE_SEEDS = {
         "\n\ndef _sample(root):\n    (root / 'logs' / 'epic-close.jsonl').write_text('{}')\n",
     ),
     "seeded-a-second-function-of-the-launch-script": ("run_launch.py", _APPENDS.format("ucg_records.")),
+    "seeded-a-module-level-constant-holds-the-kind": (  # in a module whose own level names the log already
+        "hooks/budget_stop.py",
+        "\n\n_SAMPLE_KIND = 'epic-close'\n" + _APPENDS.format("ucg_records.").replace("'epic-close'", "_SAMPLE_KIND"),
+    ),
+    "seeded-another-script-calls-the-one-writer": (
+        "gate_trail.py",
+        "\n\ndef _sample(common_dir, run):\n    import run_launch\n\n    run_launch._append_close(common_dir, run, 'PASS')\n",
+    ),
 }
 
 
@@ -554,11 +654,14 @@ def test_epic_close_record_single_writer(case, request, tmp_path):
         scripts = _copy_of_scripts(tmp_path / "ultracode-goal")
         seeded = scripts / file
         seeded.write_text(seeded.read_text(encoding="utf-8") + added, encoding="utf-8")
-        places, writers = _close_scan(tmp_path)
+        places, writers, callers = _close_scan(tmp_path)
         place = (f"ultracode-goal/scripts/{file}", "_sample")
-        assert place in writers and place not in _CLOSE_PLACES and place in places
+        if case.endswith("calls-the-one-writer"):
+            assert callers == {_CLOSE_CALLER, place}
+        else:
+            assert place in writers and place not in _CLOSE_PLACES and place in places
     else:
-        assert _close_scan(_SCRIPTS.parents[1]) == (_CLOSE_PLACES, {_CLOSE_WRITER})
+        assert _close_scan(_SCRIPTS.parents[1]) == (_CLOSE_PLACES, {_CLOSE_WRITER}, {_CLOSE_CALLER})
         # It has one caller, which only the option reaches.
         source = (_SCRIPTS / _SCRIPT).read_text(encoding="utf-8")
         assert [len(re.findall(rf"\b{name}\b", source)) for name in ("_append_close", "_close_epic")] == [2, 2]

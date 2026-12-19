@@ -128,8 +128,10 @@ one of these holds:
 - The latest remediation commit of the Epic branch (``remediation_commit.py``) has no
   start of a story of the Epic after it, in its segment or a later one, so no gate
   judged what it changed. The ways out are to run a story on the branch, or to
-  revert the commit by hand: it refuses nothing once each path changed by the
-  commits that wait for a start is on the branch as it was before them.
+  revert the commit by hand. The commits that wait for a start refuse nothing once
+  each path they changed is on the branch as it was before the first of them.
+  Short of that, each one whose own paths are there as they were before it refuses
+  nothing, and the refusal names the rest.
 - A record the close reads or writes cannot be read or written.
 
 It prints a fourth key, ``epic_close``: the ``epic``, whether it is ``closed``, each
@@ -619,15 +621,19 @@ def _remediation(common_dir: Path, segment: str | None, epic: str) -> tuple[list
         # A story's Epic is told as the roll-up tells it.
         elif entry.get("entry") == ucg_records.STORY_START_ENTRY and preflight_check._epic_id_of(str(entry.get("story"))) == epic:
             waiting = []
-    standing = [] if not waiting or _taken_back(branch, waiting) else waiting
+    # Taken back all together, or one by one: what the operator reverted is no longer asked for.
+    whole = not waiting or _taken_back(branch, waiting)
+    standing = [] if whole else [commit for commit in waiting if not _taken_back(branch, [commit])]
     if standing:
         one = len(standing) == 1
         made = "the remediation commit " if one else "the remediation commits "
         return commits, (
             f"no story was started on {branch} after {made}{', '.join(str(commit['new_tip']) for commit in standing)}, so no "
             f"gate judged what {'it' if one else 'they'} changed. There are two ways out: run a story on the branch, or revert "
-            f"the {'commit' if one else 'commits'} by hand, in a terminal outside the session. Then make this call again: the "
-            "run that drives the story makes it at its end, and after a revert this session can, resumed where it was left."
+            f"the {'commit' if one else 'commits'} by hand, in a terminal outside the session. Where a later commit changed a "
+            f"path {'it' if one else 'they'} changed, a revert does not clear this, and a story on the branch does. Then make "
+            "this call again: the run that drives the story makes it at its end, and after a revert this session can, resumed "
+            "where it was left."
         )
     return commits, ""
 
