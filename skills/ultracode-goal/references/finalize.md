@@ -137,9 +137,25 @@ Every route that reaches this stage ends the run here, attended and headless, wh
 <start path> -I -S -B {skill-root}/scripts/run_launch.py --end
 ```
 
-It closes the run this session belongs to, the one Stage 2's launch call opened: it records the outcome of the last story the run started, read again from that story's gate files, then the end of the run. With no open run, as on a repository no 9.0.0 launch has pinned, it changes nothing and exits 0. It prints one JSON object: log `ended` and `story_outcome` to `.decision-log.md`. An outcome that reads `unreadable` changes no verdict of this run: log its reasons and go on.
+**Where the Epic's roll-up has passed, make it with `--epic-close`**, attended and headless alike, in place of the call above:
 
-**Pass its `way_out` line on, as printed.** The end of a run does not lift the run rules from its session, and that line names what leaves them: a new Claude Code session. Attended, show it to the operator now. Headless, add it as the last line of `run-report.md`, and never to the JSON, whose keys are fixed.
+```
+<start path> -I -S -B {skill-root}/scripts/run_launch.py --end --epic-close
+```
+
+The roll-up has passed when the Epic-level gate (`references/gate.md`, "Route on the verdict") returned `advance` or `defer`. Make the call without `--epic-close` on every other route:
+
+- stories of the Epic are not `done` yet, as where `--max-stories` ended the invocation;
+- the Epic-level gate did not run, or returned `reloop` or `escalate`;
+- the run ends `blocked`, also where the Epic-level gate had passed and a hook then rejected the last story's evidence commit.
+
+Either call closes the run this session belongs to, the one Stage 2's launch call opened: it records the outcome of the last story the run started, read again from that story's gate files, then the end of the run. In a session with no run, as on a repository no 9.0.0 launch has pinned, it changes nothing and exits 0. It prints one JSON object: log `ended` and `story_outcome` to `.decision-log.md`. An outcome that reads `unreadable` changes no verdict of this run: log its reasons and go on.
+
+With `--epic-close` the call closes the Epic too, which lifts the run rules from the sessions of its runs. It runs the roll-up again itself, and it refuses the close where that does not pass, or where the Epic branch's latest remediation commit has no story start after it. Log what it prints under `epic_close`: whether the Epic is `closed`, the `refused` reasons, every remediation commit of the Epic branch with its paths, and every step-log entry since the last pin.
+
+**A refused Epic close is no failure of the Epic.** The call then exits 1 with `closed` false, and the run has ended all the same, so do not make it again for that. Copy each `refused` reason, with the ways out it prints, into `run-report.md`, and, attended, show it to the operator now. The run stays `complete`, and every verdict stays what it was.
+
+**Pass its `way_out` line on, as printed.** The end of a run does not lift the run rules from its session, and that line names what leaves them: a new Claude Code session, or, where the Epic was closed, that they no longer apply. Attended, show it to the operator now. Headless, add it as the last line of `run-report.md`, and never to the JSON, whose keys are fixed.
 
 **This never gates.** When the call is refused or exits non-zero, log what it printed and make it once more; when that fails too, log that and go on. The status, the recorded run-status and the emitted JSON stay what they were, and a later launch closes the run once this session's process is gone.
 

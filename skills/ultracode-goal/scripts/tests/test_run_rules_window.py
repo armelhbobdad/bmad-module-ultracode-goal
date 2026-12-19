@@ -48,6 +48,9 @@ to every session of the repository.
 - `test_reads_what_it_needs`: of the run records, the ones of the open runs and
   of the session's own alone, and the Epic-close log only for a session of a
   run, since the guard asks at every tool call.
+- `test_epic_close_lifts`: after the Epic-close record a real
+  `run_launch.py --end --epic-close` writes, the rules no longer apply to the
+  run's session, by its id and by its process; after a close it refused, they do.
 - `test_on_what_a_launch_writes`: the same answers on the records a real launch
   leaves; and a record that lost its Epic is lost for the rules and for the
   launch that closes its run alike.
@@ -516,3 +519,38 @@ def test_on_what_a_launch_writes(launch_repository, tmp_path):
     assert later["closed"] == [{"run_id": run["run_id"], "reason": "record-lost"}]
     assert [rules(run["session_id"], _RUN[1]), rules(*_OTHER), rules(*_THIRD)] == [False, False, True]
     assert run_of(*_THIRD) == later["run"]
+
+
+# The gate status of the Epic's last story, and whether the rules go on once the call that closes the Epic was made.
+_ENDS = {
+    "the-epic-closed": ("PASS", False),
+    "a-refused-close": ("FAIL", True),
+}
+
+
+@pytest.mark.parametrize("case", list(_ENDS))
+def test_epic_close_lifts(case, launch_repository, tmp_path):
+    helper = _helper()
+    from test_run_launch import _THIRD, _Closable
+
+    status, apply = _ENDS[case]
+    pinned = _Closable(launch_repository, tmp_path)
+    common_dir = Path(os.path.realpath(pinned.repo / ".git"))
+    seen = pinned.launched(pinned.call())
+    run, process = json.loads(seen.done.stdout)["run"], (seen.pid, seen.start_time)
+
+    def rules() -> list[bool]:
+        """Whether they apply to the run's session, by its id and by its process, and to a session of no run."""
+        sessions = ((run["session_id"], _OTHER[1]), (_CLEARED[0], process), _OTHER)
+        return [helper.ask("run_rules_apply", common_dir, helper.hook_input(session), identity) for session, identity in sessions]
+
+    assert rules() == [True, True, False]
+    pinned.gate(_THIRD, status)
+    [told], done = pinned.tried(pinned.close())
+    assert told["ended"] == run["run_id"] and done.returncode == (1 if apply else 0), done.stderr
+    assert rules() == [apply, apply, False]
+    # What the call says of the rules is so.
+    assert ("no longer apply" in told["way_out"]) is not apply
+    # A later run of the same session opens the window again, until its own Epic is closed.
+    pinned.made(pinned.call())
+    assert rules()[0] is True

@@ -3,14 +3,14 @@
 # requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
-"""Launch a UCG run, or end it. A launch puts the checkout on the Epic branch, then records which Claude Code session
-and which `claude` process the run is.
+"""Launch a UCG run, or end it and close its Epic. A launch puts the checkout on the Epic branch, then records which
+Claude Code session and which `claude` process the run is.
 
 Usage, as one tool call of the session that runs the Epic, from inside the
 repository a segment launch pinned (``preflight_check.py``):
 
     <start path> -I -S -B <skill-root>/scripts/run_launch.py --epic ID --profile <production|light> --mode <attended|headless> [--base BRANCH]
-    <start path> -I -S -B <skill-root>/scripts/run_launch.py --end
+    <start path> -I -S -B <skill-root>/scripts/run_launch.py --end [--epic-close]
 
 The session id comes from the handoff slot UCG's guard wrote for this very call
 (``take_handoff`` in ``lib/ucg_records.py``), never from an argument or an
@@ -69,8 +69,8 @@ reason of each run it closed; and ``epic_branch``, the Epic branch's ``name``
 and ``tip`` and whether this launch ``created`` it. Exit 0 then, 1 on a
 refusal, 2 on arguments it does not take.
 
-``--end`` takes no other argument and ends the run of the session that makes
-the call: the one ``run_of`` (``lib/ucg_records.py``) names, the latest launched
+``--end`` takes no argument of a launch and ends the run of the session that
+makes the call: the one ``run_of`` (``lib/ucg_records.py``) names, the latest launched
 of several, where it is open. Holding the launch lock too, it writes, in this
 order:
 
@@ -91,8 +91,33 @@ with no open run it changes nothing, prints the first two as null and exits 0:
 outside a repository, on one no launch has pinned, after the run's end, and
 where the run's record is lost, which a later launch closes. With no slot it
 cannot tell its session, so it exits 1 while any run of the repository is open,
-as it does where a record it needs cannot be read, with nothing written. Stdlib
-only.
+as it does where a record it needs cannot be read, with nothing written.
+
+``--end --epic-close`` ends the run so, and then closes its Epic: it appends the
+Epic-close record to ``logs/epic-close.jsonl`` under the state root, which lifts
+the run rules from the sessions of the Epic's runs launched before it. No other
+code writes that record. The close is refused, the run ended all the same, where
+one of these holds:
+
+- The Epic's roll-up does not pass: ``gate_eval.py --rollup``, started as a process
+  of its own on the folders the current segment's record holds, under the run's
+  gate profile, answers neither ``advance`` nor ``defer``, or gives no answer.
+- The latest remediation commit of the Epic branch (``remediation_commit.py``) has no
+  start of a story of the Epic after it, in its segment or a later one, so no gate
+  judged what it changed. The ways out are to run a story on the branch, or to
+  revert the commit by hand: it refuses nothing once each path changed by the
+  commits that wait for a start is on the branch as it was before them.
+- A record the close reads or writes cannot be read or written.
+
+It prints a fourth key, ``epic_close``: the ``epic``, whether it is ``closed``, each
+reason it is ``refused`` for, the ``rollup`` (its verdict, the gate status it read and
+its reasons), all the ``remediation_commits`` of the Epic branch with their paths,
+and the ``step_log_entries`` since the last pin. A list that cannot be read is null.
+``way_out`` says so where the close lifted the rules from the session. Exit 1 where
+the close is refused, each reason on stderr too. Made again in the same session,
+the call judges an Epic that is not closed yet once more, whether or not its run
+has ended, and writes nothing where the Epic is closed. In a session with no run
+``epic_close`` is null and the exit code 0. Stdlib only.
 """
 
 from __future__ import annotations
@@ -130,6 +155,9 @@ from lib.git_call import git_call
 from lib.vocab import RUN_END_REASONS
 
 PROFILES = ("production", "light")
+# The verdicts of the Epic's roll-up that pass it, and the time its process has.
+_ROLLUP_PASSES = ("advance", "defer")
+_ROLLUP_TIMEOUT = 300  # seconds
 ATTENDED, HEADLESS = "attended", "headless"
 SESSION_GONE, RECORD_LOST = RUN_END_REASONS
 # The prefix of an Epic branch's name where the segment's record holds none.
@@ -146,6 +174,8 @@ WAY_OUT = (
     "start a new Claude Code session: quit this one and start `claude` again. `/clear` keeps this session's process, and "
     "`--resume` and `--continue` keep its session id, so none of them leaves the rules."
 )
+# What it prints there once the close of an Epic lifted them.
+RULES_LIFTED = "The Epic is closed, and the run rules no longer apply to this session."
 
 
 class LaunchRefused(Exception):
@@ -235,12 +265,17 @@ def _switch(branch: str) -> subprocess.CompletedProcess:
     return git_call(["git", "switch", branch], cwd=None, write=True, encoding="utf-8", errors="replace")
 
 
+def _epic_branch(values: dict, epic: str) -> str:
+    """The name of the branch of the Epic `epic`, under the prefix the run values `values` hold, else the default one."""
+    prefix = values.get("epic_branch_prefix")
+    return (prefix if isinstance(prefix, str) else DEFAULT_EPIC_BRANCH_PREFIX) + epic
+
+
 def _on_epic_branch(common_dir: Path, segment: str, epic: str, named_base: str | None) -> dict:
     """Put the checkout on the Epic branch of `epic`, created at the run's base where it is absent, with its creation
     entry in the tip record of `segment`; its name, its tip and whether this created it."""
     values = launch_steps.recorded_workflow_values(common_dir, segment)
-    prefix = values.get("epic_branch_prefix")
-    branch = (prefix if isinstance(prefix, str) else DEFAULT_EPIC_BRANCH_PREFIX) + epic
+    branch = _epic_branch(values, epic)
     current = _read_git("symbolic-ref", "--quiet", "HEAD").removeprefix("refs/heads/")
     tip = _commit(f"refs/heads/{branch}")
     if tip and current == branch:
@@ -401,10 +436,140 @@ def _launch(args: argparse.Namespace, common_dir: Path, session_id: str, claude:
     return {"run": record, "closed": [end for end, *_ in gone], "epic_branch": epic_branch}
 
 
-def _end() -> dict:
-    """End the open run of the session this call comes from, under the launch lock; what `--end` prints. Nothing is
-    written where the session has none. Raises HandoffMissing where the session cannot be told while a run is open."""
-    told = {"ended": None, ucg_records.STORY_OUTCOME: None, "way_out": WAY_OUT}
+def _changed(old: str, new: str) -> set[str] | None:
+    """The paths whose content differs between the commits `old` and `new`; None where git cannot tell."""
+    words = ["diff-tree", "-r", "--name-only", "--no-renames", "-z", "--ignore-submodules=none", old, new]
+    done = git_call(["git", *words], cwd=None, write=False, encoding="utf-8", errors="surrogateescape")
+    return set(done.stdout.split("\0")[:-1]) if done.returncode == 0 else None
+
+
+def _taken_back(branch: str, commits: list[dict]) -> bool:
+    """Whether each path the remediation commits `commits`, the earliest first, changed is on `branch` as it was before
+    the first of them."""
+    moves = [_changed(str(commit.get("old_tip")), str(commit.get("new_tip"))) for commit in commits]
+    since = _changed(str(commits[0].get("old_tip")), f"refs/heads/{branch}")
+    return since is not None and None not in moves and not since & set().union(*moves)
+
+
+def _remediation(common_dir: Path, segment: str | None, epic: str) -> tuple[list[dict], str]:
+    """Every remediation commit of the branch of the Epic `epic`, in the order they were made, in any segment; and why
+    they refuse the close of the Epic, empty where they do not."""
+    import preflight_check  # noqa: PLC0415  (sibling script, path set above)
+
+    branch = _epic_branch(launch_steps.recorded_workflow_values(common_dir, segment), epic)
+    folder = ucg_records.record_path("tip-record", common_dir, segment_id="any").parent
+    segments = sorted(path.stem for path in folder.glob("*.jsonl") if ids.SEGMENT_ID.fullmatch(path.stem))
+    commits, waiting = [], []
+    for entry in (entry for name in segments for entry in ucg_records.tip_entries(common_dir, name)):
+        if entry.get("entry") == ucg_records.REMEDIATION_ENTRY and entry.get("branch") == branch:
+            commits.append({name: entry.get(name) for name in ("branch", "old_tip", "new_tip", "paths", "written_at")})
+            waiting.append(commits[-1])
+        # A story's Epic is told as the roll-up tells it.
+        elif entry.get("entry") == ucg_records.STORY_START_ENTRY and preflight_check._epic_id_of(str(entry.get("story"))) == epic:
+            waiting = []
+    standing = [] if not waiting or _taken_back(branch, waiting) else waiting
+    if standing:
+        one = len(standing) == 1
+        made = "the remediation commit " if one else "the remediation commits "
+        return commits, (
+            f"no story was started on {branch} after {made}{', '.join(str(commit['new_tip']) for commit in standing)}, so no "
+            f"gate judged what {'it' if one else 'they'} changed. There are two ways out: run a story on the branch, or revert "
+            f"the {'commit' if one else 'commits'} by hand, in a terminal outside the session. Then make this call again: the "
+            "run that drives the story makes it at its end, and after a revert this session can, resumed where it was left."
+        )
+    return commits, ""
+
+
+def _steps_since_the_pin(common_dir: Path, segment: str | None) -> list[dict]:
+    start, entries = launch_steps.step_log_since(common_dir, segment)
+    return entries[start:]
+
+
+def _rollup(common_dir: Path, segment: str | None, run: dict) -> tuple[dict | None, str]:
+    """What gate_eval.py answers of the Epic of `run` from its stories' gate files, None where it gives no answer; and
+    why the roll-up does not pass, empty where it does."""
+    values = launch_steps.recorded_workflow_values(common_dir, segment)
+    folders = [values.get(name) for name in ("trace_output_dir", "implementation_artifacts")]
+    if not all(isinstance(folder, str) and folder for folder in folders):
+        return None, (
+            "the Epic's roll-up has nothing to read: the segment record does not hold both folders it reads, "
+            "`trace_output_dir` and `implementation_artifacts`"
+        )
+    if not isinstance(run.get("checkout"), str):
+        return None, "the Epic's roll-up has nothing to read: the run record names no checkout"
+    root = _project_root(common_dir, segment, run["checkout"])
+    trace, artifacts = (root / folder.replace("{project-root}", str(root)) for folder in folders)
+    argv = [sys.executable, "-I", "-S", "-B", str(Path(__file__).resolve().parent / "gate_eval.py")]
+    argv += ["--trace-output", str(trace), "--story", run["epic"], "--profile", str(run.get("gate_profile"))]
+    argv += ["--epic-level", "--rollup", "--sprint-status", str(artifacts / "sprint-status.yaml")]
+    try:
+        done = subprocess.run(
+            argv, stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace", timeout=_ROLLUP_TIMEOUT
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        return None, f"the Epic's roll-up gave no answer: {error}"
+    try:
+        printed = json.loads(done.stdout)
+        answer = {name: printed[name] for name in ("verdict", "gate_status", "reasons")}
+    except (ValueError, TypeError, KeyError):
+        answer = None
+    if done.returncode != 0 or answer is None:
+        said = " ".join((done.stderr or done.stdout).split()) or "nothing"
+        return None, f"the Epic's roll-up gave no answer: gate_eval.py exited {done.returncode} and said {said}"
+    if answer["verdict"] in _ROLLUP_PASSES:
+        return answer, ""
+    reasons = "; ".join(str(reason) for reason in answer["reasons"])
+    return answer, f"the Epic's roll-up did not pass: its verdict is {answer['verdict']} ({reasons})"
+
+
+def _append_close(common_dir: Path, run: dict, gate_status: str) -> None:
+    """Append the Epic-close record of the Epic of `run`, its time later than the second the run was launched in: a
+    record of that second is not known to come after the launch."""
+    log = ucg_records.record_path("epic-close", common_dir)
+    launch_steps.read_log(log, _CHAIN_SCHEMA)  # in a log that does not read, the record would lift nothing
+    log.parent.mkdir(parents=True, exist_ok=True)
+    moment = max(datetime.now(timezone.utc), datetime.fromisoformat(run["written_at"]) + timedelta(seconds=1))
+    held = {"epic": run["epic"], "run_id": run["run_id"], "gate_status": gate_status}
+    record_io.append(log, {"schema": _CHAIN_SCHEMA, "entry": "epic-close", **held, "written_at": record_io.utc_time(moment)})
+
+
+def _close_epic(common_dir: Path, segment: str | None, run: dict) -> dict:
+    """Close the Epic of `run`, unless it was closed since the run's launch or something refuses it; what
+    `--end --epic-close` prints of it."""
+    refused: list[str] = []
+
+    def attempt(failed: str, step, *given):
+        """What `step` gives; None where a record it needs cannot be read or written, which refuses the close."""
+        try:
+            return step(common_dir, *given)
+        except (record_io.RecordError, OSError) as error:
+            refused.append(f"{failed}: {error}")
+            return None
+
+    closed, rollup = ucg_records._epic_closed(common_dir, run), None
+    commits, standing = attempt("the remediation commits of the Epic branch cannot be read", _remediation, segment, run["epic"]) or (None, "")
+    steps = attempt("the step-log entries since the last pin cannot be read", _steps_since_the_pin, segment)
+    if not closed:
+        rollup, failed = attempt("the Epic's roll-up cannot be read", _rollup, segment, run) or (None, "")
+        refused += [reason for reason in (standing, failed) if reason]
+        if not refused:
+            attempt("the Epic-close record cannot be written", _append_close, run, rollup["gate_status"])
+            closed = not refused
+    return {
+        "epic": run["epic"],
+        "closed": closed,
+        "refused": [] if closed else refused,
+        "rollup": rollup,
+        "remediation_commits": commits,
+        "step_log_entries": steps,
+    }
+
+
+def _end(epic_close: bool = False) -> dict:
+    """End the open run of the session this call comes from, under the launch lock, and with `epic_close` close the Epic
+    of that session's run, ended before or now; what `--end` prints. Nothing is written where the session has no run.
+    Raises HandoffMissing where the session cannot be told while a run is open, or an Epic is to be closed."""
+    told = {"ended": None, ucg_records.STORY_OUTCOME: None, "way_out": WAY_OUT, **({"epic_close": None} if epic_close else {})}
     here = Path(os.path.realpath(os.getcwd()))
     if not any(os.path.lexists(folder / ".git") for folder in (here, *here.parents)):
         return told
@@ -414,24 +579,33 @@ def _end() -> dict:
     try:
         handoff = ucg_records.take_handoff(common_dir, walk)
     except ucg_records.HandoffMissing:
-        if _open_runs(launch_steps.read_log(chain_file, _CHAIN_SCHEMA)):
+        chain = launch_steps.read_log(chain_file, _CHAIN_SCHEMA)
+        if _open_runs(chain) or (epic_close and chain):
             raise
         return told
+    session = {"session_id": handoff.session_id}
     with launch_steps.launch_lock(common_dir):
         still_open = {launch.get("run_id") for launch in _open_runs(launch_steps.read_log(chain_file, _CHAIN_SCHEMA))}
-        run = ucg_records.run_of(common_dir, {"session_id": handoff.session_id}, walk.ancestor)
-        if run is None or run["run_id"] not in still_open:
+        run = ucg_records.run_of(common_dir, session, walk.ancestor)
+        if run is None:
             return told
-        closing = _closing(common_dir, run, run, pin_common.current_segment(common_dir))
-        _write_end(common_dir, chain_file, {"run_id": run["run_id"]}, closing)
-    return {**told, "ended": run["run_id"], ucg_records.STORY_OUTCOME: closing and closing.outcome}
+        segment = pin_common.current_segment(common_dir)
+        if run["run_id"] in still_open:
+            closing = _closing(common_dir, run, run, segment)
+            _write_end(common_dir, chain_file, {"run_id": run["run_id"]}, closing)
+            told |= {"ended": run["run_id"], ucg_records.STORY_OUTCOME: closing and closing.outcome}
+        if epic_close:
+            told["epic_close"] = _close_epic(common_dir, segment, run)
+            if not ucg_records.run_rules_apply(common_dir, session, walk.ancestor):
+                told["way_out"] = RULES_LIFTED
+    return told
 
 
-def _run_end() -> int:
-    """`--end`, with its refusals; the exit code."""
+def _run_end(epic_close: bool) -> int:
+    """`--end`, with `--epic-close` where `epic_close` is true, and its refusals; the exit code."""
     left = "A run left open stays so until its `claude` process is gone: a later launch closes it then."
     try:
-        ended = _end()
+        ended = _end(epic_close)
     except ucg_records.HandoffMissing as missing:
         print(f"UltraCode-Goal: run_launch.py could not end the run: {missing}\n{left}", file=sys.stderr)
         return 1
@@ -440,14 +614,19 @@ def _run_end() -> int:
         print(f"UltraCode-Goal: run_launch.py could not end the run: {said}. Then make the same call again. {left}", file=sys.stderr)
         return 1
     print(json.dumps(ended, indent=2))
-    return 0
+    close = ended.get("epic_close")
+    if close is None or close["closed"]:
+        return 0
+    print(f"UltraCode-Goal: the run has ended, and its Epic {close['epic']} is not closed:", file=sys.stderr)
+    print("\n".join(f"- {reason}" for reason in close["refused"]), file=sys.stderr)
+    return 1
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Launch a UCG run: put the checkout on the Epic branch, record the run's session and its claude process "
         "from the handoff slot of this call, and close each open run whose process is gone. A launch needs --epic, --profile "
-        "and --mode. With --end, end the run of this session instead."
+        "and --mode. With --end, end the run of this session instead, and with --epic-close close its Epic."
     )
     parser.add_argument("--epic", type=_epic_id, help="The id of the Epic the run works on.")
     parser.add_argument("--profile", choices=PROFILES, help="The gate profile the run was started with.")
@@ -465,16 +644,24 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--end",
         action="store_true",
-        help="End the open run of the session this call comes from, and record the outcome of its last story. Takes no other "
-        "option. A session with no open run changes nothing.",
+        help="End the open run of the session this call comes from, and record the outcome of its last story. Takes no "
+        "option of a launch. A session with no open run changes nothing.",
+    )
+    parser.add_argument(
+        "--epic-close",
+        action="store_true",
+        help="With --end, close the Epic of the session's run too, where its roll-up passes and its branch's latest "
+        "remediation commit has a story start after it. A refused close exits 1, the run ended all the same.",
     )
     args = parser.parse_args(argv)
     needed = {"--epic": args.epic, "--profile": args.profile, "--mode": args.mode}
     if args.end:
         given = [option for option, value in {**needed, "--base": args.base}.items() if value is not None]
         if given:
-            parser.error(f"--end takes no other option, and this call gives {', '.join(given)}")
-        return _run_end()
+            parser.error(f"--end takes no option of a launch, and this call gives {', '.join(given)}")
+        return _run_end(args.epic_close)
+    if args.epic_close:
+        parser.error("--epic-close closes the Epic of a run that ends: give it with --end")
     if missing_options := [option for option, value in needed.items() if value is None]:
         parser.error(f"the following arguments are required: {', '.join(missing_options)}")
     try:

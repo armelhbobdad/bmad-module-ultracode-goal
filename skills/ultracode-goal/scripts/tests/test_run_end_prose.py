@@ -24,6 +24,12 @@
   names the way out of the run rules, attended and headless, and keeps it out
   of the JSON; preflight's attended stops show it too.
 - `test_a_failed_end_stops_nothing`.
+- `test_epic_close_called_after_a_passed_rollup`: Finalize makes the call with
+  `--epic-close` where the Epic's roll-up has passed, attended and headless, and
+  without it on every other route, a `blocked` run's among them; a refused close
+  is reported with its ways out and changes no status. One case each, and beside
+  it a seeded one that changes the words.
+- `test_the_script_closes_the_epic_on_the_verdicts_the_text_names`.
 
 Every value here is invented.
 
@@ -345,3 +351,111 @@ def test_a_failed_end_stops_nothing():
     rule = _paragraph(texts[_PREFLIGHT], _STEP_4)
     assert "when that fails too, stop all the same, the headless emit included: a later launch closes the run" in rule
     assert "whatever it prints or exits with, emit the JSON all the same" in _paragraph(texts[_INGEST], _STAGE_1)
+
+
+# ---------------------------------------------------------------------------
+# The close of the Epic
+# ---------------------------------------------------------------------------
+
+_CLOSE_CALL = f"{_CALL} --epic-close"
+_PASSED = "**Where the Epic's roll-up has passed, make it with `--epic-close`**, attended and headless alike, in place of the call above:"
+_PASSES = 'The roll-up has passed when the Epic-level gate (`references/gate.md`, "Route on the verdict") returned `advance` or `defer`.'
+_WITHOUT = "Make the call without `--epic-close` on every other route:"
+# Every route the list under that sentence holds, and no other.
+_OTHER_ROUTES = {
+    "stories-that-remain": "- stories of the Epic are not `done` yet, as where `--max-stories` ended the invocation;",
+    "a-roll-up-that-did-not-pass": "- the Epic-level gate did not run, or returned `reloop` or `escalate`;",
+    "a-blocked-run": "- the run ends `blocked`, also where the Epic-level gate had passed and a hook then rejected the last story's evidence commit.",
+}
+_REFUSED = "**A refused Epic close is no failure of the Epic.**"
+
+
+def _closes_where_it_passed(texts: dict[str, str]) -> bool:
+    """The call with the option stands once, as a line of its own in a block right below the sentence that says where it
+    is made, and the sentence below it says when a roll-up has passed."""
+    section = _section(texts[_FINALIZE], _SECTION)
+    block = f"{_PASSED}\n\n```\n{_CLOSE_CALL}\n```\n\n{_PASSES} {_WITHOUT}\n"
+    return _finalize_calls(texts) and section.count(block) == 1 and section.count(_CLOSE_CALL) == 1
+
+
+def _routes_without(texts: dict[str, str]) -> list[str]:
+    """The items of the list of the routes whose call has no option."""
+    after = _section(texts[_FINALIZE], _SECTION).partition(f"{_WITHOUT}\n\n")[2]
+    return after.partition("\n\n")[0].splitlines()
+
+
+def _ends_alone_on(route: str):
+    """The check that the call is made without the option on `route`, one of the routes the list holds and no other."""
+
+    def holds(texts: dict[str, str]) -> bool:
+        routes = _routes_without(texts)
+        return _closes_where_it_passed(texts) and _OTHER_ROUTES[route] in routes and set(routes) <= set(_OTHER_ROUTES.values())
+
+    return holds
+
+
+def _refusal_reported(*words: str):
+    def holds(texts: dict[str, str]) -> bool:
+        line = _paragraph(texts[_FINALIZE], _REFUSED)
+        return line in _section(texts[_FINALIZE], _SECTION) and bool(line) and all(word in line for word in words)
+
+    return holds
+
+
+def _made_nowhere_else(texts: dict[str, str]) -> bool:
+    """No other stage file, and no other section of Finalize, names the option."""
+    section = _section(texts[_FINALIZE], _SECTION)
+    others = [text for name, text in texts.items() if name != _FINALIZE]
+    return bool(section) and "--epic-close" in section and not any("--epic-close" in text for text in [*others, texts[_FINALIZE].replace(section, "")])
+
+
+# Each route and each thing a refusal asks for, its check, and what its seeded case changes: the file, the words, and what
+# stands there then.
+_CLOSE_SITES = {
+    "attended-where-the-roll-up-passed": (_closes_where_it_passed, (_FINALIZE, "attended and headless alike, in place", "headless alone, in place")),
+    "headless-where-the-roll-up-passed": (_closes_where_it_passed, (_FINALIZE, "attended and headless alike, in place", "attended alone, in place")),
+    "where-the-roll-up-says-defer": (_closes_where_it_passed, (_FINALIZE, "returned `advance` or `defer`. Make", "returned `advance`. Make")),
+    "stories-that-remain": (_ends_alone_on("stories-that-remain"), (_FINALIZE, _OTHER_ROUTES["stories-that-remain"] + "\n", "")),
+    "a-roll-up-that-did-not-pass": (_ends_alone_on("a-roll-up-that-did-not-pass"), (_FINALIZE, "did not run, or returned `reloop`", "returned `reloop`")),
+    "a-blocked-run": (_ends_alone_on("a-blocked-run"), (_FINALIZE, _OTHER_ROUTES["a-blocked-run"] + "\n", "")),
+    "a-rejected-evidence-commit": (
+        _ends_alone_on("a-blocked-run"),
+        (_FINALIZE, "also where the Epic-level gate had passed and a hook", "unless the Epic-level gate had passed and a hook"),
+    ),
+    "a-route-the-list-does-not-hold": (
+        _ends_alone_on("a-blocked-run"),
+        (_FINALIZE, _OTHER_ROUTES["a-blocked-run"], _OTHER_ROUTES["a-blocked-run"] + "\n- the Epic-level gate returned `defer`."),
+    ),
+    "a-refusal-reported-with-its-ways-out": (
+        _refusal_reported("Copy each `refused` reason, with the ways out it prints, into `run-report.md`", "attended, show it to the operator now"),
+        (_FINALIZE, "reason, with the ways out it prints, into", "reason into"),
+    ),
+    "a-refusal-that-fails-no-epic": (
+        _refusal_reported("The run stays `complete`", "every verdict stays what it was"),
+        (_FINALIZE, "The run stays `complete`", "The run ends `blocked`"),
+    ),
+    "a-refusal-after-which-the-run-has-ended": (
+        _refusal_reported("exits 1", "the run has ended all the same, so do not make it again for that"),
+        (_FINALIZE, "so do not make it again for that", "so make it again"),
+    ),
+    "no-other-stage-closes-the-epic": (_made_nowhere_else, (_PREFLIGHT, "with `--end` as its only argument", "with `--end --epic-close`")),
+}
+
+
+@pytest.mark.parametrize("site", [name for site in _CLOSE_SITES for name in (site, f"seeded-{site}")])
+def test_epic_close_called_after_a_passed_rollup(site):
+    holds, (file, old, new) = _CLOSE_SITES[site.removeprefix("seeded-")]
+    texts = _texts()
+    if not site.startswith("seeded-"):
+        assert holds(texts)
+        return
+    # The seeded case changes a text the check holds for, which it has to be first.
+    assert holds(texts) and texts[file].count(old) == 1, old
+    texts[file] = texts[file].replace(old, new)
+    assert not holds(texts), "the check holds with the words changed"
+
+
+def test_the_script_closes_the_epic_on_the_verdicts_the_text_names():
+    source = (_REFERENCES.parent / "scripts" / "run_launch.py").read_text(encoding="utf-8")
+    [held] = re.findall(r"^_ROLLUP_PASSES = \((.*)\)$", source, re.M)
+    assert re.findall(r'"(\w+)"', held) == re.findall(r"`(\w+)`", _PASSES.partition("returned")[2])

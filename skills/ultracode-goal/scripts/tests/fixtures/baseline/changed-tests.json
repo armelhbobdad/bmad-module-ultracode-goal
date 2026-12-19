@@ -1347,6 +1347,14 @@
       },
       "outside": "5ca25214e73c66c9268057b0245e38169a0b2b08f1584491f6f432386c607070",
       "words": "turns are recorded and bound no story: a reviewed list holds every sentence of the stage text that touches the count, and the pins on the points that read it are gone"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "ebb893c601a06aada8e8687e1ce2dc21441d68c3a4025d1b2b063e8af1ea4bbd",
+      "words": "the reviewed list of sentences on a hook rejection gains the one in Finalize that names the routes whose run-end call closes no Epic"
     }
   ]
 }

@@ -2724,6 +2724,10 @@ _HOOK_REJECTION_SENTENCES = {
         # `defer`; it answers no hook and commits nothing.
         ("A run that stopped on an `evidence-commit-rejected` escalation keeps the", "b3906fe95f18"),
         ("A story whose escalation is still open (`escalation-<story_id>.json` on ", "bf4f22ebfb70"),
+        # Reviewed: the routes whose run-end call closes no Epic, a run whose
+        # last evidence commit a hook rejected among them; it answers no hook
+        # and commits nothing.
+        ("Make the call without `--epic-close` on every other route: - stories of ", "6753994bfdf4"),
         ("On a `blocked` run (a story escalated, so the Epic never advanced or the", "b59ae034f8db"),
         ("This hook fires **only on a `blocked` run** (a story escalated, so the E", "168e3ecabf77"),
         # Reviewed: the sentence ends before the one that has the blocker list
