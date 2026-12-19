@@ -206,7 +206,8 @@ kernel-form class:
     found by their file names, so they are refused too;
   - a Bash command that runs a script under scripts/hooks/, in any form
     (G-kernel-form-03): Claude Code starts the hooks, and a test run
-    exercises one;
+    exercises one. A glob word of a kernel call, such as `*`, may match such
+    a script's name, so this deny names the expansions of a kernel call too;
   - a Bash command that repeats a kernel call whose handoff slot is fresh and
     not taken yet (G-kernel-form-04): for each call it lets through, in the
     kernel start form, of a script that takes a slot (_HANDOFF_SCRIPTS), the
@@ -7007,7 +7008,9 @@ def _mem_gate(event: dict, impl: Path | None) -> None:
 # word, or its part after the last `/` (_named). The
 # command is read as written, without the heredoc bodies only `cat` or `tee`
 # read (_heredoc_data_cuts), as _lexable gives it, with each extglob group
-# read as a `*`, and with each `$'...'` decoded; each reading is cut into
+# read as a `*`, and with each `$'...'` decoded, each of these also with every
+# backslash-newline pair bash takes out gone (_joined_lines), so a name split
+# over two lines counts; each reading is cut into
 # segments quote-aware, and only where no reading's quoting parses, quote-blind.
 # A segment's command word counts in those segments, and in the text a shell
 # runs in the command (_shell_payloads: a substitution's body, and each word of
@@ -7854,7 +7857,8 @@ def _kernel_segments(
 ) -> tuple[list[list[str]], list[list[str]], list[tuple[str, int]]]:
     """The segments of a command whose first word is a command word, and every segment, each as words, and each text a
     package manager's own simple command hands to a shell, with the levels left to read in it, whose segments are in
-    neither, read as the section comment above says: the command's own segments (_text_segments); then the text a shell
+    neither, read as the section comment above says: the command's own segments (_text_segments), and those of the
+    command with each backslash-newline pair bash takes out gone (_joined_lines); then the text a shell
     runs in it (_payload_texts), taken from the command before its glob characters are read as text, `depth` levels
     down, cut quote-aware, and quote-blind where _shell_structure is unsure of it (_unsure_pieces), a quote-blind piece
     that starts inside quotes counting for its words alone; past the depth cap, the words of text that still hands some
@@ -7864,6 +7868,13 @@ def _kernel_segments(
     raw, own_heads, own_every, payloads = _text_segments(command)
     heads, every = list(own_heads), list(own_every)
     calls: list[tuple[str, int]] = []
+    joined = _joined_lines(raw)
+    if joined != raw and (joined, depth) not in read:
+        read.add((joined, depth))
+        joined_heads, joined_every, joined_calls = _kernel_segments(joined, depth, read)
+        heads += joined_heads
+        every += joined_every
+        calls += joined_calls
     if depth:
         for payload, package in payloads:
             if package:
@@ -8348,6 +8359,8 @@ def _hook_script_gate(command: str) -> None:
             f"{', '.join(names)}, a script under scripts/hooks/, which no tool call runs on this repository, which a "
             "segment launch pinned. The way out: Claude Code starts the hooks itself, from the hook commands in the "
             "local settings file, and a test run exercises one (the hook's tests start it on a sample input). "
+            # A glob of a kernel call may match a hook script's name, and this deny then comes first.
+            + _expansion_text(command)
             + _message_way("a hook script")
         )
 
