@@ -76,6 +76,15 @@ _THEN_THE_CHECK = "After remediating, make the remediation commit, then run the 
 
 # Words that take UCG's hooks out of the settings, or put back what was taken out.
 _DISARM = re.compile(r"disarm|un-?arm|put-?back|puts? back|(?:remove|take out) (?:those|the) inner items|runs with neither hook", re.I)
+# A disarm in any other words: a sentence that takes away what holds a hook. Each the stage has is reviewed: the commit
+# that takes none out, the arming that replaces its own entries, and the operator's way out of a guard that cannot start.
+_TAKES_AWAY = re.compile(r"\b(?:remov|delet|tak|strip|drop|clear|cut|eras|disabl|unset|comment|empt|lift)(?:e|es|s|ed|ing|ping|ting|en|y)?\b", re.I)
+_HOOK_ENTRY = re.compile(r"\bhooks?(?:'s)? (?:entr|item|command)|\binner items?\b|\bguard item\b|\bboth (?:UCG )?hooks\b", re.I)
+_REVIEWED = (
+    "So take no hook entry out of `.claude/settings.local.json` for it",
+    "it first removes every inner item whose `command` names either script, and then adds this run's",
+    "or remove the guard item from `.claude/settings.local.json` by hand as SECURITY.md describes",
+)
 _STAYS_ARMED = "UCG's hooks stay armed for it"
 
 
@@ -120,7 +129,14 @@ def _order_problems(text: str, run: str) -> list[str]:
         problems.append("the commit is not made before the closing check")
     if _HELD_CHECK in steps:
         problems += [f"missing: {rule}" for rule, where in ((_SCAFFOLD_FIRST, branch), (_COUNTED, closing)) if rule not in where]
-    return problems + [f"a disarm: {found}" for found in _DISARM.findall(text)]
+    return problems + [f"a disarm: {found}" for found in [*_DISARM.findall(text), *_taken_away(text)]]
+
+
+def _taken_away(text: str) -> list[str]:
+    """Each sentence of `text` that takes a hook entry away, the reviewed ones apart."""
+    sentences = re.split(r"(?<=[.:;])\s+|\n", text)
+    found = [sentence for sentence in sentences if _TAKES_AWAY.search(sentence) and _HOOK_ENTRY.search(sentence)]
+    return [sentence for sentence in found if not any(reviewed in sentence for reviewed in _REVIEWED)]
 
 
 _LATER = "a-later-run-on-a-pinned-repository"
@@ -154,6 +170,8 @@ _SEEDED_ORDER = {
     ),
     "seeded-call-in-step-5": (_FIRST, f"```\n{_COMMIT}\n```", ""),
     "seeded-disarm": (_FIRST, f"{_STAYS_ARMED}", "Disarm UCG's hooks for it"),
+    "seeded-hook-entries-deleted": (_FIRST, "\n**Ordering.**", "\nDelete UCG's two hook entries before it.\n\n**Ordering.**"),
+    "seeded-hook-items-taken-out": (_LATER, "\n**Ordering.**", "\nTake both UCG hook items out first.\n\n**Ordering.**"),
     "seeded-put-back": (_LATER, "\n### Launch briefing", "\nPut back each entry step 2 took out.\n\n### Launch briefing"),
 }
 
@@ -181,6 +199,7 @@ _NO_OTHER_WAY = (
     "take no hook entry out of `.claude/settings.local.json` for it, write no tests-ran marker, and hand the operator no "
     "commit in its place"
 )
+_BEFORE_A_START = "It is the one commit a run makes before its first story starts."
 # A git commit the stage would have the session make, the probe of step 5 and the words on the guard's rules apart.
 _BY_HAND = re.compile(r"(?:make|run|with|call) `g[i]t commit(?! --dry-run)[^`]*`|stages the named remediation paths")
 
@@ -189,12 +208,13 @@ def _commit_problems(text: str) -> list[str]:
     """Each way the Preflight stage `text` makes its commit by anything but one call of the script, the hooks armed."""
     step = _flat(_step(text))
     problems = [] if text.count(_COMMIT) == 1 and _COMMIT in step else ["the call does not stand once, in its own step"]
-    problems += [f"missing: {rule}" for rule in (_STAYS_ARMED, _LETS_THROUGH, _NO_OTHER_WAY) if rule not in step]
+    problems += [f"missing: {rule}" for rule in (_BEFORE_A_START, _STAYS_ARMED, _LETS_THROUGH, _NO_OTHER_WAY) if rule not in step]
     return problems + [f"another commit: {found}" for found in _BY_HAND.findall(_flat(text))]
 
 
 _SEEDED_COMMIT = {
     "seeded-second-call": ("## Progression\n", f"```\n{_COMMIT}\n```\n\n## Progression\n"),
+    "seeded-commit-at-any-time": (_BEFORE_A_START, "It is a commit a run makes at any time, after a story start too."),
     "seeded-hooks-not-named": (_STAYS_ARMED, "It is made then"),
     "seeded-marker": ("write no tests-ran marker", "write a tests-ran marker first"),
     "seeded-commit-by-hand": (_NO_OTHER_WAY, f"{_NO_OTHER_WAY}; or make `git commit -a`"),

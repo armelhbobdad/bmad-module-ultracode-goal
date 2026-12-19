@@ -28,8 +28,10 @@ It exits 1 and commits nothing:
   record holds a story-start entry of a run that names the session, by its
   session id or by its process, in its run record or in its launch entry. A
   start in another session's run, in no run or in another segment is not asked
-  about. The ways out are a new Claude Code session in the repository, and two
-  commands it prints for a terminal, which stage and commit the paths by name;
+  about. The ways out are a new Claude Code session in the repository, and the
+  commands it prints for a terminal, which stage the paths by name and commit
+  what this script would have. Where another of these reasons holds too, the
+  refusal names its way out in place of the commands;
 - where a path holds a conflict, where the branch holds no commit yet, where the
   segment, its tip record or the run-history chain does not read, and where the
   tip record is gone or closed to writes;
@@ -103,11 +105,13 @@ class GitReadFailed(Exception):
 
 
 class Change(NamedTuple):
-    """A tracked path that differs from the last commit: its bytes from the top of the checkout, and whether the work
-    tree differs from the index there too, so that it is not staged as it stands."""
+    """A tracked path that differs from the last commit: its bytes from the top of the checkout, and the letters git's
+    short status gives it, one for the index against that commit and one for the work tree against the index, a space
+    where the two are the same."""
 
     path: bytes
-    unstaged: bool
+    index: bytes
+    tree: bytes
 
 
 def _message(text: str) -> str:
@@ -126,8 +130,8 @@ def _read_git(*words: str) -> bytes:
 
 
 def _said(done: subprocess.CompletedProcess) -> str:
-    """What git said of a call that failed, on one line."""
-    words = b" ".join(done.stderr.split()).decode("utf-8", "backslashreplace")
+    """What git said of a call that failed, on one line: that there is nothing to commit, it says on stdout."""
+    words = b" ".join((done.stderr.strip() or done.stdout).split()).decode("utf-8", "backslashreplace")
     return words or f"git exited {done.returncode} and said nothing"
 
 
@@ -148,23 +152,37 @@ def _shown(path: bytes) -> str:
     return path.decode("utf-8", "backslashreplace")
 
 
-def _changes() -> list[Change]:
-    """Every tracked change a commit of the whole checkout takes, in git's order. Raises RemediationRefused where a path
-    holds a conflict, which such a commit would take with its marks."""
+def _changes() -> tuple[list[Change], list[str]]:
+    """Every tracked path that differs from the last commit, in git's order, and apart from them each path that holds a
+    conflict, which a commit of the whole checkout would take with its marks."""
     words = ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=no", "--ignore-submodules=dirty"]
     changes, conflicts = [], []
     for line in _read_git(*words).split(b"\0")[:-1]:
         state, path = line[:2], line[3:]
         if b"U" in state or state in (b"AA", b"DD"):
             conflicts.append(_shown(path))
-        # A file staged new and deleted since is in neither commit.
-        elif state != b"AD":
-            changes.append(Change(path, state[1:] != b" "))
+        else:
+            changes.append(Change(path, state[:1], state[1:]))
+    return changes, conflicts
+
+
+def _to_commit(changes: list[Change]) -> bool:
+    """Whether a commit of the whole checkout takes any of `changes`: a file staged new and deleted since is in neither
+    commit."""
+    return any((change.index, change.tree) != (b"A", b"D") for change in changes)
+
+
+def _in_the_way(branch: str, protected: list[str], conflicts: list[str]) -> str:
+    """Why the checkout can take no commit as it stands, with the way out; empty where it can."""
+    if not branch:
+        return f"HEAD is on no branch, so {_LAUNCH_FIRST}."
+    if branch in protected:
+        return f"{branch} is a protected branch, so {_LAUNCH_FIRST}."
+    if not _head():
+        return f"the branch {branch} holds no commit yet. The first commit of a repository is its operator's to make."
     if conflicts:
-        raise RemediationRefused(
-            f"{_NOTHING}: a merge left a conflict in {', '.join(conflicts)}. Once it is settled, make the same call again."
-        )
-    return changes
+        return f"a merge left a conflict in {', '.join(conflicts)}. Once it is settled, make the same call again."
+    return ""
 
 
 def _story_started(common_dir: Path, segment: str, session_id: str, claude: ucg_records.Process) -> bool:
@@ -190,24 +208,37 @@ def _word(raw: bytes) -> str:
     return "$'" + "".join(chr(byte) if 32 <= byte < 127 and byte not in b"\\'" else f"\\x{byte:02x}" for byte in raw) + "'"
 
 
-def _after_a_start(changes: list[Change], message: str) -> str:
-    """The refusal of a call made after a story start, with its two ways out."""
+def _after_a_start(in_the_way: str, changes: list[Change], message: str) -> str:
+    """The refusal of a call made after a story start, with its two ways out: a new session, and commands that take the
+    steps of `_commit` by name, each path the work tree holds otherwise than the index first. A path gone from the work
+    tree is taken out of the index by itself, since git's `add` takes no path below a link. With `in_the_way`, what
+    keeps the checkout from taking a commit stands in place of the commands."""
     said = (
         f"{_NOTHING}: a story was started in a run of this session already, and this commit is made before a run's first "
         "story alone. A story's own changes are committed at its green gate. For anything else, start a new Claude Code "
         "session in this repository, whose run makes this call before its first story."
     )
-    if not changes:
+    if in_the_way:
+        return f"{said} This call also prints commands that commit the paths in a terminal, but not now: {in_the_way}"
+    if not _to_commit(changes):
         return f"{said} There is nothing tracked to commit now."
-    git = f"git -C {_word(os.fsencode(launch_steps.top_level(os.getcwd())))} --literal-pathspecs"
-    unstaged = [_word(change.path) for change in changes if change.unstaged]
-    commands = [f"  {git} add -- {' '.join(unstaged)}"] if unstaged else []
-    commands.append(f"  {git} commit -m {_word(os.fsencode(message))} -- {' '.join(_word(change.path) for change in changes)}")
+    git = f"git -C {_word(os.fsencode(launch_steps.top_level(os.getcwd())))}"
+    staged = [_word(change.path) for change in changes if change.tree == b" "]
+    gone = [_word(change.path) for change in changes if change.tree == b"D"]
+    changed = [_word(change.path) for change in changes if change.tree not in (b" ", b"D")]
+    lines = [f"  Staged already: {' '.join(staged)}"] if staged else []
+    if changed:
+        lines.append(f"  {git} --literal-pathspecs add -- {' '.join(changed)}")
+    if gone:
+        lines.append(f"  {git} --literal-pathspecs rm --cached --force -- {' '.join(gone)}")
+    # With no path: git commits the index then, in a merge too, and gives the repository's hooks no pathspec setting.
+    lines.append(f"  {git} commit -m {_word(os.fsencode(message))}")
     return "\n".join(
         [
-            f"{said} Or stage and commit the paths yourself, in a terminal outside the session, each path that is a story's "
-            "taken out first; UCG records nothing of a commit made that way:",
-            *commands,
+            f"{said} Or stage and commit the paths yourself, in a terminal outside the session. The last command commits all "
+            "that is staged, so first take out each path that is a story's: leave it out of the commands, and where it is "
+            "staged, unstage it with git restore --staged. UCG records nothing of a commit made that way:",
+            *lines,
         ]
     )
 
@@ -230,7 +261,8 @@ def _writable(record: Path) -> None:
 def _record(record: Path, branch: str, old: str, new: str) -> list[str]:
     """Append the entry of the move of `branch` from `old` to `new` to the tip record `record`; the paths it names."""
     try:
-        changed = _read_git("diff-tree", "-r", "--name-only", "-z", old, new)
+        # A submodule set to be ignored is committed all the same.
+        changed = _read_git("diff-tree", "-r", "--name-only", "-z", "--ignore-submodules=none", old, new)
         paths = [_shown(path) for path in changed.split(b"\0")[:-1]]
         told = {"branch": branch, "old_tip": old, "new_tip": new, "paths": paths}
         entry = {"entry": ucg_records.REMEDIATION_ENTRY, **told, "written_at": record_io.utc_time()}
@@ -252,22 +284,16 @@ def _remediate(message: str, common_dir: Path, session_id: str, claude: ucg_reco
                 f"{_NOTHING}: this repository's current segment cannot be read. Run preflight_check.py, whose segment launch "
                 "writes it, then make this call again."
             )
-        branch = _branch()
-        if not branch:
-            raise RemediationRefused(f"{_NOTHING}: HEAD is on no branch, so {_LAUNCH_FIRST}.")
+        branch, old = _branch(), _head()
         protected = pin_common.recorded_protected_branches(launch_steps.recorded_workflow_values(common_dir, segment))
-        if branch in protected:
-            raise RemediationRefused(f"{_NOTHING}: {branch} is a protected branch, so {_LAUNCH_FIRST}.")
-        changes = _changes()
+        changes, conflicts = _changes()
+        in_the_way = _in_the_way(branch, protected, conflicts)
+        # Asked first: its ways out hold whatever else is in the way, and those of the others do not hold after a start.
         if _story_started(common_dir, segment, session_id, claude):
-            raise RemediationRefused(_after_a_start(changes, message))
-        old = _head()
-        if not old:
-            raise RemediationRefused(
-                f"{_NOTHING}: the branch {branch} holds no commit yet. The first commit of a repository is its operator's to "
-                "make."
-            )
-        if not changes:
+            raise RemediationRefused(_after_a_start(in_the_way, changes, message))
+        if in_the_way:
+            raise RemediationRefused(f"{_NOTHING}: {in_the_way}")
+        if not _to_commit(changes):
             return {"committed": False, "branch": branch, "old_tip": old, "new_tip": old, "paths": []}
         record = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
         _writable(record)
