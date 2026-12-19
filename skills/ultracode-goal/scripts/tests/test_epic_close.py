@@ -100,6 +100,7 @@ class _Closable(_Driven):
         for story in _GATES:
             self.gate(story, "PASS")
             self.assess(story)
+            self.swept(story)
         self.sprint()
         self.close_file = self.state_root / "logs" / "epic-close.jsonl"
 

@@ -267,17 +267,19 @@ def _append(path: Path, entry: dict) -> None:
 
 
 class _Driven(_Pinned):
-    """A pinned repository whose segment record names the folders a gate leaves its files in (`values`, the two below
-    the repository when None), each story gated there, and the calls that start a story and end a run."""
+    """A pinned repository whose segment record names the folders a gate reads its files in (`values` over the one the
+    sweep markers are in, the three below the repository when None), each story swept in full and gated there, and the
+    calls that start a story and end a run."""
 
     def __init__(self, fixture, tmp_path: Path, values: dict | None = None):
         self.assessments = fixture.repo / "_bmad-output" / "test-artifacts"
-        self.trace = self.assessments / "traceability"
-        folders = {"trace_output_dir": str(self.trace), "test_artifacts": str(self.assessments)}
-        super().__init__(fixture, tmp_path, values=folders if values is None else values)
+        self.trace, self.impl = self.assessments / "traceability", fixture.repo / "_bmad-output" / "implementation-artifacts"
+        folders = {"trace_output_dir": str(self.trace), "test_artifacts": str(self.assessments)} if values is None else values
+        super().__init__(fixture, tmp_path, values={"implementation_artifacts": str(self.impl), **folders})
         for story, status in _GATES.items():
             self.gate(story, status)
             self.assess(story)
+            self.swept(story)
 
     def start_of(self, story: str, cwd: Path | None = None, **changed) -> str:
         """A start of `story` from the checkout `cwd`. Its entry stands whether the checkout is armed or not."""
@@ -326,6 +328,11 @@ class _Driven(_Pinned):
         review = "# Review\n\n**Quality Score**: 92/100\n\n**Recommendation**: Approve\n"
         (self.assessments / f"test-review-{story}.md").write_text(review, encoding="utf-8")
 
+    def swept(self, story: str, scope: str = "scope=full") -> None:
+        """The marker the story's sweep leaves, with the line `scope` of what it covered."""
+        self.impl.mkdir(parents=True, exist_ok=True)
+        (self.impl / f".tests-ran-{story}").write_text(f"baseline=sample\n{scope}\n", encoding="utf-8")
+
 
 def _printed(text: str) -> list[dict]:
     """Every JSON object `text` holds, one after the other."""
@@ -364,6 +371,7 @@ _OUTCOMES = {
     "light-with-concerns": ("light", lambda p, run: p.gate(_SECOND, "CONCERNS"), "defer", ""),
     "light-failed": ("light", lambda p, run: p.gate(_SECOND, "FAIL"), "reloop", ""),
     "light-beside-a-failed-assessment": ("light", lambda p, run: p.assess(_SECOND, "FAIL"), "advance", ""),
+    "light-after-a-scoped-sweep": ("light", lambda p, run: p.swept(_SECOND, "scope=scoped"), "reloop", "sweep scope is scoped"),
     "production-passed": ("production", None, "advance", ""),
     "production-with-a-failed-assessment": ("production", lambda p, run: p.assess(_SECOND, "FAIL"), "reloop", ""),
     "production-with-no-assessment": (
@@ -374,6 +382,12 @@ _OUTCOMES = {
     ),
     "no-gate-decision": ("light", lambda p, run: (p.trace / f"gate-decision-{_SECOND}.json").unlink(), "unreadable", "NOT_EVALUATED"),
     "no-trace-folder-in-the-segment-record": ("light", lambda p, run: p.record_values(trace_output_dir=""), "unreadable", "trace_output_dir"),
+    "no-implementation-artifacts-folder-in-the-segment-record": (
+        "light",
+        lambda p, run: p.record_values(implementation_artifacts=""),
+        "unreadable",
+        "implementation_artifacts",
+    ),
     "a-run-record-of-no-profile-ucg-knows": ("light", _bad_profile, "unreadable", "'sample-profile'"),
     "a-run-record-that-names-no-checkout": ("light", _no_checkout, "unreadable", "checkout"),
 }

@@ -256,9 +256,10 @@ root. The entry holds:
   - the outcome of the latest other story the run started, unless a closing
     entry of the run carries it: the verdict `gate_eval.py` gives now on that
     story's gate files, under the run record's gate profile, in the trace
-    output folder and, in production, TEA's test-artifacts folder, both as the
-    segment record holds them; `unreadable`, with its reasons, where that
-    verdict cannot be had.
+    output folder, the folder its sweep left its marker in
+    (implementation_artifacts) and, in production, TEA's test-artifacts
+    folder, each as the segment record holds it; `unreadable`, with its
+    reasons, where that verdict cannot be had.
 A session in no run, a key of the git configuration and an unreadable outcome
 turn nothing RED, and the printed manifest shows none of the entry. Where the
 entry cannot be written (no segment record that reads, a tip record that does
@@ -2842,28 +2843,32 @@ def _branch_tips(project_root: Path, opened: dict, current: str | None) -> dict:
 def _program_valued_git_keys(project_root: Path) -> list[str] | None:
     """The keys of the repository's own git configuration whose value is a program (GIT_PROGRAM_KEYS), each once, as
     git prints them, with a byte that is no UTF-8 escaped; None where git cannot read that configuration."""
-    asked = ["git", "config", "--local", "--name-only", "--list"]
+    # Ended by a NUL each, and read as bytes: a key's middle part may hold any character a text's lines end at but a line
+    # feed.
+    asked = ["git", "config", "--local", "--name-only", "--list", "-z"]
     try:
-        done = git_call(asked, cwd=str(project_root), write=False, encoding="utf-8", errors="backslashreplace", timeout=30)
+        done = git_call(asked, cwd=str(project_root), write=False, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if done.returncode != 0:
         return None
     # git prints the section and the name of a key in lower case, as the patterns hold them.
-    keys = set(done.stdout.splitlines())
+    keys = set(done.stdout.decode("utf-8", "backslashreplace").split("\0"))
     return sorted(key for key in keys if any(fnmatch.fnmatchcase(key, pattern) for pattern in GIT_PROGRAM_KEYS))
 
 
 def story_outcome(project_root: Path, common_dir: Path, segment: str, run: dict, story: str) -> dict:
     """The outcome of `story`, as an entry of the tip record holds it: the verdict gate_eval.py gives now on the story's
     gate files, with its reasons, under the gate profile of the run record `run`. The files are the story's gate
-    decision in the trace output folder and, in production, its `nfr-assessment-<story>.md` and `test-review-<story>.md`
-    in TEA's test-artifacts folder, both folders as the record of the segment `segment` holds them.
+    decision in the trace output folder, the marker of its sweep, `.tests-ran-<story>`, in the implementation-artifacts
+    folder and, in production, its `nfr-assessment-<story>.md` and `test-review-<story>.md` in TEA's test-artifacts
+    folder, each folder as the record of the segment `segment` holds it. A marker that is missing or names no scope
+    counts as in the gate's own call.
 
     The outcome is `unreadable`, its reasons saying why, where there is no such verdict: a gate profile UCG does not
     know, a folder the segment record does not hold, an assessment that is not there, or a gate decision that is
-    missing, that gate_eval.py cannot read or whose status it does not know. What the gate's own call passed beside these
-    files, the scope of its sweep and a partial cycle, is not read again."""
+    missing, that gate_eval.py cannot read or whose status it does not know. That the gate's own call was one of a
+    partial cycle is not read again: it leaves nothing on disk."""
 
     def told(outcome: str, reasons: list[str]) -> dict:
         return {"story": story, "outcome": outcome, "reasons": reasons}
@@ -2872,7 +2877,7 @@ def story_outcome(project_root: Path, common_dir: Path, segment: str, run: dict,
     if profile not in PROFILES:
         return told(ucg_records.UNREADABLE, [f"the run record holds no gate profile UCG knows: {profile!r}"])
     values = launch_steps.recorded_workflow_values(common_dir, segment)
-    needed = ("trace_output_dir", "test_artifacts") if profile == "production" else ("trace_output_dir",)
+    needed = ("trace_output_dir", "implementation_artifacts", *(("test_artifacts",) if profile == "production" else ()))
     missing = [name for name in needed if not isinstance(values.get(name), str) or not values[name]]
     if missing:
         return told(ucg_records.UNREADABLE, [f"the segment record holds no folder under {name}" for name in missing])
@@ -2887,8 +2892,10 @@ def story_outcome(project_root: Path, common_dir: Path, segment: str, run: dict,
 
     nfr, review = signals or (None, None)
     trace = _resolve(values["trace_output_dir"], project_root)
+    swept = _resolve(values["implementation_artifacts"], project_root) / f".tests-ran-{story}"
+    asked = argparse.Namespace(trace_output=trace, profile=profile, story=story, nfr=nfr, test_review=review, tests_ran=swept)
     try:
-        found = gate_eval.evaluate(argparse.Namespace(trace_output=trace, profile=profile, story=story, nfr=nfr, test_review=review))
+        found = gate_eval.evaluate(asked)
     except Exception as error:  # noqa: BLE001  (whatever a gate file holds, the story start goes on)
         return told(ucg_records.UNREADABLE, [f"gate_eval.py could not read the gate files: {type(error).__name__}: {error}"])
     gated = found["verdict"] in ucg_records.GATED_OUTCOMES
