@@ -39,8 +39,9 @@ is one.
   both ways out, run the command again, then a new Claude Code session at the
   root of a checkout UCG armed, and the cause of a call sent through the
   `PowerShell` tool, with its way out, the `Bash` tool. It also names three
-  causes it can tell: a call inside a sandbox, whose walk ends at process 1, a
-  slots folder the guard cannot write, and a repository no launch pinned.
+  causes it can tell: a walk that ends at process 1, whose call was typed in a
+  terminal or a pipeline or ran inside a sandbox, a slots folder the guard
+  cannot write, and a repository no launch pinned.
 - `test_another_calls_slot_is_left`: the slot of another command, of another
   `claude` process and one that holds no session id are not taken.
 - `test_one_slot_is_taken_once`: a script that read a fresh slot another one
@@ -319,8 +320,8 @@ def test_no_slot_twin(kernel, launch_repository, tmp_path):
 _SANDBOX = ("--user", "--map-current-user", "--pid", "--fork", "--mount-proc")
 # What the refusal says of each cause it can tell, and of no other.
 _CAUSES = {
-    "a-call-in-a-sandbox": "The walk ended at process 1, so the call probably ran in Claude Code's sandbox or another container, "
-    "and UCG's kernel calls must run outside it.",
+    "a-call-in-a-sandbox": "The walk ended at process 1: the call was typed in a terminal or a pipeline, or it ran in Claude "
+    "Code's sandbox or another container. Make it as a `Bash` tool call of the session, outside the sandbox.",
     "a-slots-folder-the-guard-cannot-write": "cannot be written by this account, so UCG's guard could not write the slot there",
     "a-repository-no-launch-pinned": "No segment launch has pinned this repository, and UCG's guard writes no slot before one has: "
     "run preflight_check.py first",
