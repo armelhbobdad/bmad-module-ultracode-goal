@@ -17,6 +17,11 @@ repeat the others there.
   of that name to a shell, as Claude Code's own install is a link to a file of
   another name) starts a shell that starts a script, and the walk the script
   makes ends at it; with one such process inside another, at the nearest one.
+- `test_a_version_of_claude_code_is_claude`: a process started by the path of
+  the file an install keeps a version in, `claude/versions/<version>`, whose
+  name is then the version, is a `claude` process to the walk: a real one, and
+  one `ps` shows by its path. Another program named by a version is none, and
+  the walk goes on to the `claude` process above it.
 - `test_start_time_reading_stable`: two readings of one real process are
   equal, also when two other processes make them in other time zones and
   locales, and through a `ps` that answers in its caller's.
@@ -47,6 +52,7 @@ from __future__ import annotations
 import builtins
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -122,16 +128,26 @@ print(json.dumps({
 """
 
 
-def _run_chain(tmp_path: Path, reader: str, nested: bool) -> tuple[list[tuple[str, int]], dict]:
-    """Run `claude` > `sh` > script, inside a second `claude` > `sh` when `nested`: the name and the pid each
-    shell printed, outermost first, and what the script printed. Every process of the chain is ended."""
+def _program(tmp_path: Path, path: str) -> Path:
+    """A shell that lies at `path` below `tmp_path`: a link of the name `claude`, as an install puts on PATH, and for
+    any other name a file of its own, since Linux shows the file a link leads to."""
+    program = tmp_path / path
+    program.parent.mkdir(parents=True, exist_ok=True)
+    if program.name != "claude":
+        shutil.copy("/bin/bash", program)
+    elif not program.is_symlink():
+        program.symlink_to("/bin/bash")
+    return program
+
+
+def _run_chain(tmp_path: Path, reader: str, *programs: str) -> tuple[list[tuple[str, int]], dict]:
+    """Run `sh` > script below each of `programs`, the outermost first, with a `sh` after each: the name and the pid
+    each shell printed, outermost first, and what the script printed. Every process of the chain is ended."""
     walker = tmp_path / "walker.py"
     walker.write_text(_WALKER, encoding="utf-8")
-    link = tmp_path / "claude"
-    link.symlink_to("/bin/bash")
     command = [sys.executable, "-I", "-S", "-B", str(walker), str(_SCRIPTS), reader]
-    for _ in range(2 if nested else 1):
-        command = [str(link), "-c", _SHELL_STEP, "claude", "/bin/sh", "-c", _SHELL_STEP, "sh", *command]
+    for program in (_program(tmp_path, path) for path in reversed(programs)):
+        command = [str(program), "-c", _SHELL_STEP, program.name, "/bin/sh", "-c", _SHELL_STEP, "sh", *command]
     chain = subprocess.Popen(
         command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True
     )
@@ -146,7 +162,7 @@ def _run_chain(tmp_path: Path, reader: str, nested: bool) -> tuple[list[tuple[st
     assert chain.returncode == 0, err
     *shells, answer = out.splitlines()
     printed = [(name, int(pid)) for name, pid in (line.split() for line in shells)]
-    assert printed[0] == ("claude", chain.pid)
+    assert printed[0] == (Path(programs[0]).name, chain.pid)
     return printed, json.loads(answer)
 
 
@@ -160,7 +176,7 @@ def _run_chain(tmp_path: Path, reader: str, nested: bool) -> tuple[list[tuple[st
     ],
 )
 def test_stand_in_chain_finds_ancestor(reader, nested, tmp_path):
-    shells, seen = _run_chain(tmp_path, reader, nested)
+    shells, seen = _run_chain(tmp_path, reader, *["claude"] * (2 if nested else 1))
     assert [name for name, _ in shells] == ["claude", "sh"] * (2 if nested else 1)
     nearest, shell = (pid for _, pid in shells[-2:])
     assert seen["chain"] == [seen["script"], shell, nearest]
@@ -171,6 +187,33 @@ def test_stand_in_chain_finds_ancestor(reader, nested, tmp_path):
     assert isinstance(start_time, int)
     # The hook reads the same process by its pid: both must name one identity.
     assert seen["read_by_pid"] == seen["ancestor"]
+
+
+# The path of the file an install keeps a version of Claude Code in, and another program's named by a version.
+_VERSIONED, _OTHER_VERSIONED = "share/claude/versions/2.1.352", "share/sample-tool/versions/2.1.352"
+
+
+@pytest.mark.parametrize("reader", ["a-real-process", "through-ps"])
+@pytest.mark.parametrize("program", ["claude-code-by-its-versioned-path", "another-program-named-by-a-version"])
+def test_a_version_of_claude_code_is_claude(program, reader, tmp_path, monkeypatch):
+    path = _VERSIONED if program.startswith("claude-code") else _OTHER_VERSIONED
+    if reader == "a-real-process":
+        shells, seen = _run_chain(tmp_path, "own", "claude", path)
+        (_, above), (_, _), (name, versioned), (_, shell) = shells
+        assert name == "2.1.352"
+        walked, ancestor = seen["chain"], seen["ancestor"][0]
+        expected = [seen["script"], shell, versioned]
+    else:
+        library = _library()
+        rows = [(os.getpid(), 33, "python3"), (33, 32, f"/opt/sample dir/{path}"), (32, 31, "-zsh"), (31, 1, "/opt/sample/claude")]
+        lines = [f"{pid} {parent} S+ Fri Dec 18 14:02:03 2026     {printed}" for pid, parent, printed in rows]
+        _ps_table(library, monkeypatch, tmp_path, lines, own=False)
+        walk = library.walk_to_claude()
+        walked, ancestor = [entry.pid for entry in walk.chain], walk.ancestor.pid
+        versioned, above, expected = 33, 31, [os.getpid(), 33]
+    taken = versioned if program.startswith("claude-code") else above
+    assert ancestor == taken
+    assert walked[: len(expected)] == expected and walked[-1] == taken
 
 
 # What a second process does: read one process's start time, and print it.

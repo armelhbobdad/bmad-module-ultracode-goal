@@ -1030,6 +1030,21 @@ class Process(NamedTuple):
     start_time: int
 
 
+def _process_name(name: str, program: str) -> str:
+    """The name of the process `name` whose program file is `program`: `claude` where that file lies in
+    `claude/versions/`, as an install keeps each version of Claude Code, since one started by that path is named by its
+    version."""
+    return "claude" if f"/{os.path.dirname(program)}".endswith("/claude/versions") else name
+
+
+def _program_file(pid: int | str) -> str:
+    """The program file `/proc` gives for the process `pid`; empty where it gives none, as for another account's."""
+    try:
+        return os.readlink(f"{_PROC}/{pid}/exe")
+    except OSError:
+        return ""
+
+
 def _proc_entry(pid: int | str) -> Process | None:
     """The live process `/proc` shows under `pid`, from one read of its entry; None when it shows none."""
     path = f"{_PROC}/{pid}/stat"
@@ -1045,7 +1060,7 @@ def _proc_entry(pid: int | str) -> Process | None:
     number, _, name = head.partition(b"(")
     fields = os.fsdecode(rest).split()
     try:
-        entry = Process(int(number), int(fields[1]), os.fsdecode(name), int(fields[19]))
+        entry = Process(int(number), int(fields[1]), _process_name(os.fsdecode(name), _program_file(pid)), int(fields[19]))
     except (IndexError, ValueError):
         raise ProcessTableError(f"{path} reads {data[:200]!r}, which is no entry UCG knows") from None
     return None if fields[0] in _ENDED else entry
@@ -1061,7 +1076,7 @@ def _ps_entry(line: str) -> Process | None:
         hour, minute, second = clock.split(":")
         numbers = [int(number) for number in (year, _MONTHS.index(month) + 1, day, hour, minute, second)]
         started = datetime(*numbers, tzinfo=timezone.utc)
-        return Process(int(pid), int(parent), os.path.basename(name), int(started.timestamp()))
+        return Process(int(pid), int(parent), _process_name(os.path.basename(name), name), int(started.timestamp()))
     except ValueError:
         raise ProcessTableError(f"{_PS} printed {line!r}, which is no entry UCG knows") from None
 

@@ -92,6 +92,12 @@ accounting name, which on macOS can be that of the file a link leads to. The
 start time counts seconds since 1970, so a pid used again within the second
 its first process started in would read as that process.
 
+On both, a process whose program file lies in ``claude/versions/`` is named
+``claude``: there an install keeps each version of Claude Code in a file named
+for it, and one started by that path has the version for its name. Linux gives
+the file by the link ``exe`` beside the ``stat`` entry, ``ps`` by the path it
+prints.
+
 On both, the start time is an integer, and its digits are a part a record's
 path takes.
 
@@ -450,6 +456,21 @@ class ProcessWalk(NamedTuple):
     ancestor: Process | None
 
 
+def _process_name(name: str, program: str) -> str:
+    """The name of the process `name` whose program file is `program`: `claude` where that file lies in
+    `claude/versions/`, as an install keeps each version of Claude Code, since one started by that path is named by its
+    version."""
+    return "claude" if f"/{os.path.dirname(program)}".endswith("/claude/versions") else name
+
+
+def _program_file(pid: int | str) -> str:
+    """The program file `/proc` gives for the process `pid`; empty where it gives none, as for another account's."""
+    try:
+        return os.readlink(f"{_PROC}/{pid}/exe")
+    except OSError:
+        return ""
+
+
 def _proc_entry(pid: int | str) -> Process | None:
     """The live process `/proc` shows under `pid`, from one read of its entry; None when it shows none."""
     path = f"{_PROC}/{pid}/stat"
@@ -465,7 +486,7 @@ def _proc_entry(pid: int | str) -> Process | None:
     number, _, name = head.partition(b"(")
     fields = os.fsdecode(rest).split()
     try:
-        entry = Process(int(number), int(fields[1]), os.fsdecode(name), int(fields[19]))
+        entry = Process(int(number), int(fields[1]), _process_name(os.fsdecode(name), _program_file(pid)), int(fields[19]))
     except (IndexError, ValueError):
         raise ProcessTableError(f"{path} reads {data[:200]!r}, which is no entry UCG knows") from None
     return None if fields[0] in _ENDED else entry
@@ -481,7 +502,7 @@ def _ps_entry(line: str) -> Process | None:
         hour, minute, second = clock.split(":")
         numbers = [int(number) for number in (year, _MONTHS.index(month) + 1, day, hour, minute, second)]
         started = datetime(*numbers, tzinfo=timezone.utc)
-        return Process(int(pid), int(parent), os.path.basename(name), int(started.timestamp()))
+        return Process(int(pid), int(parent), _process_name(os.path.basename(name), name), int(started.timestamp()))
     except ValueError:
         raise ProcessTableError(f"{_PS} printed {line!r}, which is no entry UCG knows") from None
 
