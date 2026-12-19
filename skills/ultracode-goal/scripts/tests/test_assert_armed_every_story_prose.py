@@ -16,6 +16,10 @@ with no check and left no entry.
   the route it reports for a resume alone save the one that stops any start,
   and makes no launch call. Each seeded case is the live text with one of those
   taken out or turned round, which the same reading must report.
+- `test_a_resume_that_starts_nothing`: the resume rule reads an advanced
+  story's escalation with `--no-start`, so the check records no start, and the
+  sweep says what to do on a first reason that names no handoff slot. Each
+  seeded case takes one of the two out.
 
 Stated limit: this is a presence proof over prose. It shows that the
 instruction is in the file, not that a conductor obeys it.
@@ -101,6 +105,36 @@ _SEEDED = {
         "launches a run",
     ),
 }
+
+
+# The check of an advanced story's escalation, and the option right after it.
+_OWED = "run the `--assert-armed` call below with `--story` naming that story first: while its `escalation` reads `open`, make no commit"
+_READS = "Give that call `--no-start` too, since it reads a story and starts none."
+_NO_SLOT = (
+    "A first reason that says the call found no fresh handoff slot, which only a repository a 9.0.0 launch pinned "
+    "gives, is nothing to edit: make the same call again, and where it comes back, take the route of the other reasons "
+    "beside it, or where none stands there, stop with the way out it names, headless through the escalation route below "
+    "for the story about to be driven."
+)
+
+
+def _resume_problems(text: str) -> list[str]:
+    """What the resume rule of `text`, above the story loop, fails to say of a call that starts no story."""
+    above = text[: text.index(_LOOP)]
+    sweep = above[above.index(_SWEEP) :].partition("\n\n")[0]
+    check = above.partition(_OWED)[2].partition("Check every `.evidence-owed-")[0]
+    said = {"an advanced story is read, not started": _READS in check, "no slot to take": _NO_SLOT in sweep}
+    return [name for name, holds in said.items() if not holds]
+
+
+@pytest.mark.parametrize("case", ["the-resume-rule", "seeded-a-check-that-starts-the-story", "seeded-no-word-on-the-slot"])
+def test_a_resume_that_starts_nothing(case):
+    live = _EXECUTE.read_text(encoding="utf-8")
+    assert _resume_problems(live) == []
+    if case == "seeded-a-check-that-starts-the-story":
+        assert _resume_problems(live.replace(_READS, "", 1)) == ["an advanced story is read, not started"]
+    elif case == "seeded-no-word-on-the-slot":
+        assert _resume_problems(live.replace(_NO_SLOT, "", 1)) == ["no slot to take"]
 
 
 @pytest.mark.parametrize("case", ["the-story-loop", *_SEEDED])

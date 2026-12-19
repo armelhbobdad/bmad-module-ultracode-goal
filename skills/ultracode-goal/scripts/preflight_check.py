@@ -231,12 +231,16 @@ guard must refuse (references/preflight.md).
 On a repository that holds a pin witness, it first takes the handoff slot UCG's
 guard wrote for this very call (lib/ucg_records.py, take_handoff) and reports
 under `handoff` the `session_id`, `tool_use_id` and `agent_id` the guard read
-from the hook input. With no fresh slot to take it reads nothing else: it names
-the key it looked for and the ways out on stderr and exits 1, with nothing on
-stdout and no file written. It never reads CLAUDE_CODE_SESSION_ID, and takes no
-session id as an argument. Elsewhere it asks for no slot and prints no
-`handoff`.
-With `--story`, on such a repository, the call is that story's start: once the
+from the hook input. With no fresh slot to take it exits 1 and writes no file:
+the manifest it prints has no `handoff`, `armed` is false, and the first of the
+`reasons`, on stderr too, names the key it looked for and the ways out; what
+the checks read, and their reasons, stand after it. It never reads
+CLAUDE_CODE_SESSION_ID, and takes no session id as an argument. Elsewhere it
+asks for no slot and prints no `handoff`. The other modes take the slot of
+their call too where there is one, so the guard lets the same call through
+again, and go on without one.
+With `--story`, on such a repository, the call is that story's start, unless
+`--no-start` is given, which prints the same and records nothing: once the
 checks are read, and whatever they read, it appends one story-start entry to
 the current segment's tip record, `tip/<segment id>.jsonl` under the state
 root. The entry holds:
@@ -252,9 +256,10 @@ root. The entry holds:
   - the outcome of the latest other story the run started, unless a closing
     entry of the run carries it: the verdict `gate_eval.py` gives now on that
     story's gate files, under the run record's gate profile, in the trace
-    output folder and, in production, TEA's test-artifacts folder, both as the
-    segment record holds them; `unreadable`, with its reasons, where that
-    verdict cannot be had.
+    output folder, the folder its sweep left its marker in
+    (implementation_artifacts) and, in production, TEA's test-artifacts
+    folder, each as the segment record holds it; `unreadable`, with its
+    reasons, where that verdict cannot be had.
 A session in no run, a key of the git configuration and an unreadable outcome
 turn nothing RED, and the printed manifest shows none of the entry. Where the
 entry cannot be written (no segment record that reads, a tip record that does
@@ -263,7 +268,7 @@ on stderr and exits 1, with nothing on stdout and no entry. A call with no
 `--story` starts no story and appends nothing.
 
   uv run preflight_check.py --assert-armed --project-root <path> \
-      --impl-artifacts <path> [--story <id>] [--run-id <rid>] \
+      --impl-artifacts <path> [--story <id> [--no-start]] [--run-id <rid>] \
       [--trace-output <dir>] [--protected-branch <name>]...
 """
 
@@ -2838,28 +2843,32 @@ def _branch_tips(project_root: Path, opened: dict, current: str | None) -> dict:
 def _program_valued_git_keys(project_root: Path) -> list[str] | None:
     """The keys of the repository's own git configuration whose value is a program (GIT_PROGRAM_KEYS), each once, as
     git prints them, with a byte that is no UTF-8 escaped; None where git cannot read that configuration."""
-    asked = ["git", "config", "--local", "--name-only", "--list"]
+    # Ended by a NUL each, and read as bytes: a key's middle part may hold any character a text's lines end at but a line
+    # feed.
+    asked = ["git", "config", "--local", "--name-only", "--list", "-z"]
     try:
-        done = git_call(asked, cwd=str(project_root), write=False, encoding="utf-8", errors="backslashreplace", timeout=30)
+        done = git_call(asked, cwd=str(project_root), write=False, timeout=30)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if done.returncode != 0:
         return None
     # git prints the section and the name of a key in lower case, as the patterns hold them.
-    keys = set(done.stdout.splitlines())
+    keys = set(done.stdout.decode("utf-8", "backslashreplace").split("\0"))
     return sorted(key for key in keys if any(fnmatch.fnmatchcase(key, pattern) for pattern in GIT_PROGRAM_KEYS))
 
 
 def story_outcome(project_root: Path, common_dir: Path, segment: str, run: dict, story: str) -> dict:
     """The outcome of `story`, as an entry of the tip record holds it: the verdict gate_eval.py gives now on the story's
     gate files, with its reasons, under the gate profile of the run record `run`. The files are the story's gate
-    decision in the trace output folder and, in production, its `nfr-assessment-<story>.md` and `test-review-<story>.md`
-    in TEA's test-artifacts folder, both folders as the record of the segment `segment` holds them.
+    decision in the trace output folder, the marker of its sweep, `.tests-ran-<story>`, in the implementation-artifacts
+    folder and, in production, its `nfr-assessment-<story>.md` and `test-review-<story>.md` in TEA's test-artifacts
+    folder, each folder as the record of the segment `segment` holds it. A marker that is missing or names no scope
+    counts as in the gate's own call.
 
     The outcome is `unreadable`, its reasons saying why, where there is no such verdict: a gate profile UCG does not
     know, a folder the segment record does not hold, an assessment that is not there, or a gate decision that is
-    missing, that gate_eval.py cannot read or whose status it does not know. What the gate's own call passed beside these
-    files, the scope of its sweep and a partial cycle, is not read again."""
+    missing, that gate_eval.py cannot read or whose status it does not know. That the gate's own call was one of a
+    partial cycle is not read again: it leaves nothing on disk."""
 
     def told(outcome: str, reasons: list[str]) -> dict:
         return {"story": story, "outcome": outcome, "reasons": reasons}
@@ -2868,7 +2877,7 @@ def story_outcome(project_root: Path, common_dir: Path, segment: str, run: dict,
     if profile not in PROFILES:
         return told(ucg_records.UNREADABLE, [f"the run record holds no gate profile UCG knows: {profile!r}"])
     values = launch_steps.recorded_workflow_values(common_dir, segment)
-    needed = ("trace_output_dir", "test_artifacts") if profile == "production" else ("trace_output_dir",)
+    needed = ("trace_output_dir", "implementation_artifacts", *(("test_artifacts",) if profile == "production" else ()))
     missing = [name for name in needed if not isinstance(values.get(name), str) or not values[name]]
     if missing:
         return told(ucg_records.UNREADABLE, [f"the segment record holds no folder under {name}" for name in missing])
@@ -2883,8 +2892,10 @@ def story_outcome(project_root: Path, common_dir: Path, segment: str, run: dict,
 
     nfr, review = signals or (None, None)
     trace = _resolve(values["trace_output_dir"], project_root)
+    swept = _resolve(values["implementation_artifacts"], project_root) / f".tests-ran-{story}"
+    asked = argparse.Namespace(trace_output=trace, profile=profile, story=story, nfr=nfr, test_review=review, tests_ran=swept)
     try:
-        found = gate_eval.evaluate(argparse.Namespace(trace_output=trace, profile=profile, story=story, nfr=nfr, test_review=review))
+        found = gate_eval.evaluate(asked)
     except Exception as error:  # noqa: BLE001  (whatever a gate file holds, the story start goes on)
         return told(ucg_records.UNREADABLE, [f"gate_eval.py could not read the gate files: {type(error).__name__}: {error}"])
     gated = found["verdict"] in ucg_records.GATED_OUTCOMES
@@ -3409,10 +3420,11 @@ def main(argv: list[str] | None = None) -> int:
         "artifact-derived resume route. Exit 0 iff branch+hooks+env+skills are "
         "armed and the version is not below a minimum (one it cannot read "
         "fails nothing). On a pinned repository it first takes the handoff "
-        "slot UCG's guard wrote for this call, and exits 1 with nothing on "
-        "stdout where there is none; with --story it then appends the story's "
-        "start to the segment's tip record, and exits 1 the same way where it "
-        "cannot. When set, --epic, --tea-config, and the "
+        "slot UCG's guard wrote for this call, and exits 1, not armed, with "
+        "the refusal as the first of the reasons, where there is none; with "
+        "--story it then appends the story's start to the segment's tip "
+        "record, and exits 1 with nothing on stdout where it cannot. When "
+        "set, --epic, --tea-config, and the "
         "other mechanical preflight checks do not run.",
     )
     parser.add_argument(
@@ -3422,6 +3434,12 @@ def main(argv: list[str] | None = None) -> int:
         "artifact-derived route (decision-pending / story-boundary / mid-story / "
         "gate-owed), the story's escalation sidecar state and its re-gate "
         "marker state.",
+    )
+    parser.add_argument(
+        "--no-start",
+        action="store_true",
+        help="assert-armed only: --story names a story this call reads and "
+        "does not start. The manifest is the same, and no start is recorded.",
     )
     parser.add_argument(
         "--run-id",
@@ -3463,6 +3481,8 @@ def main(argv: list[str] | None = None) -> int:
             parser.error(
                 "the following arguments are required: %s" % ", ".join(missing)
             )
+    if args.no_start and not args.assert_armed:
+        parser.error("--no-start goes with --assert-armed alone")
 
     # The self-check let preflight start on the interpreter it runs on, the recorded start path being gone: only a due
     # segment launch records a new one.
@@ -3482,17 +3502,20 @@ def main(argv: list[str] | None = None) -> int:
     project_root = project_root.resolve()
     impl_artifacts = _resolve(args.impl_artifacts, project_root)
 
+    # Every mode takes the slot of its call, or the guard refuses the same call for as long as the slot counts. Only
+    # --assert-armed needs one.
+    call, no_slot = None, None
+    try:
+        call = _this_call(project_root)
+    except ucg_records.HandoffMissing as missing:
+        no_slot = str(missing)
+
     if args.rollup:
         rollup = build_rollup(project_root=project_root, impl_artifacts=impl_artifacts)
         print(json.dumps(rollup, indent=2))
         return 0
 
     if args.assert_armed:
-        try:
-            call = _this_call(project_root)
-        except ucg_records.HandoffMissing as missing:
-            print(missing, file=sys.stderr)
-            return 1
         manifest = build_assert_armed(
             project_root=project_root,
             impl_artifacts=impl_artifacts,
@@ -3506,9 +3529,12 @@ def main(argv: list[str] | None = None) -> int:
             if args.trace_output
             else None,
         )
+        if no_slot is not None:
+            manifest.update(armed=False, reasons=[no_slot, *manifest["reasons"]])
+            print(no_slot, file=sys.stderr)
         if call is not None:
             manifest["handoff"] = call.handoff._asdict()
-        if call is not None and args.story:
+        if call is not None and args.story and not args.no_start:
             try:
                 _record_story_start(project_root, call, args.story, manifest["checks"])
             except (OSError, ValueError) as error:  # a RecordError, and a text no UTF-8 record can hold, are ValueErrors

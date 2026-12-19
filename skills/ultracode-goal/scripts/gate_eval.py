@@ -92,6 +92,7 @@ start_check.version(1, __file__)
 start_check.self_check(1, __file__)
 
 import argparse
+import itertools
 import json
 import re
 from pathlib import Path
@@ -594,6 +595,29 @@ def _resolve_gate_file(
     return trace_output / "gate-decision.json"
 
 
+def names_another_story(decision: dict, gate_file: Path, story: str | None) -> bool:
+    """True iff the flat gate decision `decision`, read from `gate_file`, says in its ``target`` that it was made for
+    another story than `story`.
+
+    TEA writes each decision under one fixed name, so the one the story before left in the trace folder is all a story
+    that never reached its gate finds there. The ids are compared component by component, as the per-story names are
+    (``61-6`` == ``61.6``), over the components both open with that start with a digit: one id with a title and one
+    without it name one story. A file whose NAME carries an id has answered already. A target of another type than a
+    story, or whose id is missing or no such id, names no other story: the decision is read as it always was.
+    """
+    target = decision.get("target")
+    if not story or _has_trailing_id(gate_file.stem) or not isinstance(target, dict) or target.get("type") != "story":
+        return False
+    named = target.get("id")
+    if not isinstance(named, str) or not re.fullmatch(r"\d[\w.-]*", named.strip()):
+        return False
+    numbers = []
+    for text in (story, named):
+        parts = [part for part in re.split(r"[-._]", text.strip()) if part]
+        numbers.append(list(itertools.takewhile(lambda part: part[0].isdigit(), parts)))
+    return any(asked != held for asked, held in zip(*numbers))
+
+
 def _gate_fields_from_summary(summary: dict) -> dict:
     """Lift gate fields from e2e-trace-summary.json.
 
@@ -655,6 +679,18 @@ def load_gate(trace_output: Path, reasons: list[str], story: str | None = None) 
             reasons.append(
                 f"{gate_file.name} in {trace_output} is present but is not readable as a "
                 "JSON object (empty, malformed, or not an object); treated as no gate decision"
+            )
+            return {
+                "gate_status": "NOT_EVALUATED",
+                "p0_status": None,
+                "p1_status": None,
+                "overall_status": None,
+            }
+        if names_another_story(slim, gate_file, story):
+            # No fallback here either: whatever else carries no id in its name belongs to that same story.
+            reasons.append(
+                f"{gate_file.name} in {trace_output} names the story {slim['target']['id']!r} as its target, not {story}; "
+                "treated as no gate decision of this story"
             )
             return {
                 "gate_status": "NOT_EVALUATED",

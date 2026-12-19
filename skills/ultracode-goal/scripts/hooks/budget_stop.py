@@ -19,20 +19,36 @@ interrupt a session mid-turn; it is advisory end to end and never blocks. A
 "…or stop after N turns" clause ends a session on a count only inside a /goal
 condition an operator started.
 
-Armed in the kernel start form on a repository whose segment record reads (the
-start-time self-check below says what that form is), it books a turn only in a
-session of an open run: one its fenced copy of the record library's run_of
-places in a run, by the session id the Stop input carries or by the live
-`claude` process CLAUDE_PID names, while the run-history chain holds no run-end
-entry of that run. Of several runs that name the session, run_of's one answer
-counts, the latest launched. A chain that is missing or cannot be read says of
-no run that it ended. So after /clear, which changes the session id and keeps
-the process, the turns still count, and a `claude -p` session the run's session
-starts, a second window or any session after the run's end books none. No Stop
-input is left out by its event name or by an agent_id: membership alone
-decides. In 8.0.0's command form, with no argument, the hook reads no record
-and books every Stop with a current story, whichever session it ends, and so
-does it in the kernel start form where no segment record reads.
+Armed in the kernel start form (the start-time self-check below says what that
+form is), it books a turn only in a session of an open run: one its fenced copy
+of the record library's run_of places in a run, by the session id the Stop input
+carries or by the live `claude` process CLAUDE_PID names, while the run-history
+chain holds no run-end entry of that run. A run-end entry whose reason is
+`session-gone` is no end for the session whose id the run record holds: a launch
+of another session wrote it, finding the recorded process gone, and the session
+goes on, resumed in another process. Of several runs that name the session,
+run_of's one answer counts: the latest launched of those that hold its session
+id, and only where none does, the latest launched of those that hold its
+process. A chain that is missing or cannot be read says of no run that it ended,
+so the run goes on counting. Where an open run's launch entry names the session
+and its run record is lost (missing, unreadable, malformed, unlike its launch
+entry or in a folder that cannot be listed), the turn is not counted, and stderr
+says so. So the turns go on counting after /clear, which changes the session id
+and keeps the process, and after a resume, which keeps the id and changes the
+process, but not after a /clear of a resumed session, which has neither. A
+`claude -p` session the run's session starts, a second window and any session
+after the run's own end book none. No Stop input is left out by its event name
+or by an agent_id: membership alone decides. In 8.0.0's command form, with no
+argument, the hook reads no record and books every Stop with a current story,
+whichever session it ends.
+
+The count is kept in the artifacts folder of the checkout UCG armed, so only a
+run launched in that checkout is counted. Where the checkout the run record
+names is not the top of the one that was armed when the segment record took the
+folder, as for a run in a linked worktree beside it, or for the main checkout's
+run after a launch in a worktree, the turn is not counted, and stderr says so.
+The two are compared whole, since a worktree can lie inside the main checkout,
+and no folder of one checkout is read as the other's.
 
 A Stop with no current story at all (no ULTRACODE_STORY_ID and no
 .current-story marker, as before a project's first story's step 0 once the
@@ -102,9 +118,9 @@ object a segment launch writes from preflight's `--workflow-values`:
   implementation_artifacts    state dir, an absolute path; with none recorded the
                               turn is not counted, and stderr says so
   max_turns_per_story         int; default 25
-There neither is read from the environment or from the event's working folder.
-In 8.0.0's form, and in the kernel start form where no segment record reads,
-from the environment:
+There neither is read from the environment or from the event's working folder:
+where no segment record reads, or the state root cannot be placed, the turn is
+not counted, and stderr says so. In 8.0.0's form, from the environment:
   ULTRACODE_IMPL_ARTIFACTS    state dir; default <cwd>/_bmad-output/implementation-artifacts
   ULTRACODE_MAX_TURNS         int; default 25
 In both forms:
@@ -451,6 +467,21 @@ class Process(NamedTuple):
     start_time: int
 
 
+def _process_name(name: str, program: str) -> str:
+    """The name of the process `name` whose program file is `program`: `claude` where that file lies in
+    `claude/versions/`, as an install keeps each version of Claude Code, since one started by that path is named by its
+    version."""
+    return "claude" if f"/{os.path.dirname(program)}".endswith("/claude/versions") else name
+
+
+def _program_file(pid: int | str) -> str:
+    """The program file `/proc` gives for the process `pid`; empty where it gives none, as for another account's."""
+    try:
+        return os.readlink(f"{_PROC}/{pid}/exe")
+    except OSError:
+        return ""
+
+
 def _proc_entry(pid: int | str) -> Process | None:
     """The live process `/proc` shows under `pid`, from one read of its entry; None when it shows none."""
     path = f"{_PROC}/{pid}/stat"
@@ -466,7 +497,7 @@ def _proc_entry(pid: int | str) -> Process | None:
     number, _, name = head.partition(b"(")
     fields = os.fsdecode(rest).split()
     try:
-        entry = Process(int(number), int(fields[1]), os.fsdecode(name), int(fields[19]))
+        entry = Process(int(number), int(fields[1]), _process_name(os.fsdecode(name), _program_file(pid)), int(fields[19]))
     except (IndexError, ValueError):
         raise ProcessTableError(f"{path} reads {data[:200]!r}, which is no entry UCG knows") from None
     return None if fields[0] in _ENDED else entry
@@ -482,7 +513,7 @@ def _ps_entry(line: str) -> Process | None:
         hour, minute, second = clock.split(":")
         numbers = [int(number) for number in (year, _MONTHS.index(month) + 1, day, hour, minute, second)]
         started = datetime(*numbers, tzinfo=timezone.utc)
-        return Process(int(pid), int(parent), os.path.basename(name), int(started.timestamp()))
+        return Process(int(pid), int(parent), _process_name(os.path.basename(name), name), int(started.timestamp()))
     except ValueError:
         raise ProcessTableError(f"{_PS} printed {line!r}, which is no entry UCG knows") from None
 
@@ -529,6 +560,9 @@ _RUN_SCHEMA = 1
 # The entries of the run-history chain that open a run and that end it.
 RUN_LAUNCH_ENTRY = "run-launch"
 RUN_END_ENTRY = "run-end"
+# The reason of the run-end entry a launch writes of a run whose process is gone, as lib/vocab.py names it; the end a run
+# writes itself has none.
+SESSION_GONE = "session-gone"
 # The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost.
 LAUNCH_FIELDS = ("run_id", "segment", "session_id", "pid", "start_time", "mode", "written_at")
 # The kind of each value the rules below read of a run record, its run id and its time apart.
@@ -594,6 +628,16 @@ def _names_session(run: dict, hook_input: dict, process: Process | None) -> bool
     return process is not None and (run.get("pid"), run.get("start_time")) == (process.pid, process.start_time)
 
 
+def _run_ids(common_dir: str | os.PathLike) -> list[str]:
+    """The run id each run record is kept under, in order; none where their folder is missing. Raises OSError where the
+    folder cannot be listed, which `glob` hides on some of the Pythons UCG runs on."""
+    try:
+        names = os.listdir(record_path("run-record", common_dir, run_id="any").parent)
+    except FileNotFoundError:
+        return []
+    return sorted(Path(name).stem for name in names if name.endswith(".json"))
+
+
 def _launches(chain: list[dict]) -> list[dict]:
     """The launch entries of the run-history chain `chain`, the latest last."""
     return [entry for entry in chain if entry.get("entry") == RUN_LAUNCH_ENTRY]
@@ -602,10 +646,10 @@ def _launches(chain: list[dict]) -> list[dict]:
 def _runs_of(common_dir: str | os.PathLike, launches: list[dict], hook_input: dict, process: Process | None) -> list[dict]:
     """The record of each run that names the session, the latest launch last. Of the runs the launch entries `launches`
     opened, only the records whose entry names the session are read, since a record that differs from its entry is
-    lost. A record with no launch entry, as where the chain was lost, is read too, and comes before them, by its time."""
+    lost. A record with no launch entry, as where the chain was lost, is read too, and comes before them, by its time.
+    Raises OSError where the records cannot be listed (_run_ids)."""
     launched = [entry.get("run_id") for entry in launches]
-    folder = record_path("run-record", common_dir, run_id="any").parent
-    unlisted = [read_run_record(common_dir, path.stem) for path in folder.glob("*.json") if path.stem not in launched]
+    unlisted = [read_run_record(common_dir, run_id) for run_id in _run_ids(common_dir) if run_id not in launched]
     records = sorted((record for record in unlisted if record is not None), key=_written_at)
     records += [launched_record(common_dir, entry) for entry in launches if _names_session(entry, hook_input, process)]
     return [record for record in records if record is not None and _names_session(record, hook_input, process)]
@@ -621,12 +665,25 @@ def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | N
 
     A session belongs to a run when its session id is the one the run's record holds, or its process is the one the
     record holds. Of several such runs it is the latest launched, among those that hold its session id where one does.
-    A lost record (launched_record) names no session. Whether the run ended or its Epic was closed is not asked here.
+    A lost record (launched_record) names no session, and where the records cannot be listed each of them counts as
+    lost. Whether the run ended or its Epic was closed is not asked here.
     """
     chain = _run_log("run-history", common_dir) or []
-    runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+    try:
+        runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+    except OSError:
+        return None
     by_id = [run for run in runs if run["session_id"] == hook_input.get("session_id")]
     return (by_id or runs or [None])[-1]
+
+
+def run_ended(chain: list[dict], run: dict, hook_input: dict) -> bool:
+    """Whether the run-history chain `chain` says that `run`, the record run_of gives for the session of `hook_input`, has
+    ended for that session. A launch ends a run whose process is gone, and the session the record names by its id may be
+    going on in another process, resumed: that end (SESSION_GONE) is none for it."""
+    ends = [entry.get("reason") for entry in chain if entry.get("entry") == RUN_END_ENTRY and entry.get("run_id") == run["run_id"]]
+    resumed = run["session_id"] == hook_input.get("session_id")
+    return any(not resumed or reason != SESSION_GONE for reason in ends)
 # --- ucg_records copy end ---
 
 
@@ -872,27 +929,32 @@ def _emit(message: str | None) -> NoReturn:
 _WORKFLOW_VALUES = "workflow_values"
 _FOLDER_KEY = "implementation_artifacts"
 _CEILING_KEY = "max_turns_per_story"
+# The key an entry that arms UCG's hooks names the armed checkout under.
+_ARMED_KEY = "armed_checkout"
 
 
-def _kernel_values() -> dict | None:
-    """The workflow values of the repository the hook was armed for in the kernel start form: for each key of a
-    `workflow_values` object in the current segment's record, the value the latest entry whose object holds it gives.
-    None elsewhere, where the hook reads 8.0.0's values from its environment: started with no argument, or on a
-    repository where no segment record reads or whose state root cannot be placed."""
-    if len(sys.argv) < 2:
-        return None
+def _kernel_record(common_dir: str) -> tuple[dict, str | None] | None:
+    """What the current segment's record holds for the hook, armed in the kernel start form on the repository whose git
+    common dir is `common_dir`: the workflow values, for each key of a `workflow_values` object the value the latest
+    entry whose object holds it gives, and the checkout that was armed when the latest of them to hold the artifacts
+    folder was written, since a re-arm in another checkout records no folder; None for it where no entry names one.
+    None, said on stderr, where no segment record reads or the state root cannot be placed."""
     try:
-        entries = _current_entries(sys.argv[1])
-    except StateRootError:
-        return None
+        entries, why = _current_entries(common_dir), f"no segment record of the repository whose git common dir is {common_dir} reads"
+    except StateRootError as error:
+        entries, why = None, str(error)
     if entries is None:
+        _warn(f"{why}; nothing says which run's turns to count or where, so this turn is not counted")
         return None
-    values: dict = {}
+    values, armed, armed_then = {}, None, None
     for entry in entries:
+        if isinstance(entry.get(_ARMED_KEY), str):
+            armed = entry[_ARMED_KEY]
         held = entry.get(_WORKFLOW_VALUES)
         if isinstance(held, dict):
             values.update(held)
-    return values
+            armed_then = armed if _FOLDER_KEY in held else armed_then
+    return values, armed_then
 
 
 def _session_process() -> Process | None:
@@ -904,21 +966,55 @@ def _session_process() -> Process | None:
         return None
 
 
-def _in_open_run(common_dir: str, event: dict) -> bool:
-    """Whether the session of the Stop event `event` belongs to an open run of the repository whose git common dir is
-    `common_dir`: run_of places it in a run, and the run-history chain holds no run-end entry of that run."""
-    run = run_of(common_dir, event, _session_process())
-    if run is None:
-        return False
+def _in_open_run(common_dir: str, event: dict) -> dict | None:
+    """The record of the open run of the repository whose git common dir is `common_dir` that the session of the Stop
+    event `event` belongs to: the run run_of places it in, where the run-history chain does not say that it has ended
+    for the session (run_ended); None where there is none. Where run_of places it in none and the launch entry of an open
+    run names it all the same, the run's record is lost, and stderr says so."""
+    process = _session_process()
+    run = run_of(common_dir, event, process)
     chain = _run_log("run-history", common_dir) or []
-    return not any(entry.get("entry") == RUN_END_ENTRY and entry.get("run_id") == run["run_id"] for entry in chain)
+    if run is not None:
+        return None if run_ended(chain, run, event) else run
+    ended = [entry.get("run_id") for entry in chain if entry.get("entry") == RUN_END_ENTRY]
+    named = [entry.get("run_id") for entry in _launches(chain) if _names_session(entry, event, process)]
+    lost = [str(run_id) for run_id in named if run_id not in ended]
+    if lost:
+        _warn(
+            f"the record of this session's run {lost[-1]} is lost: it is missing, changed or cannot be read; this turn is "
+            "not counted"
+        )
+    return None
+
+
+def _top_level(folder: str) -> str | None:
+    """The checkout that holds `folder`, the first folder at or above its real path that holds a `.git`; None where
+    `folder` is gone, whose path may lie in another checkout, or no checkout holds it."""
+    real = Path(os.path.realpath(folder))
+    if not real.is_dir():
+        return None
+    return next((str(above) for above in (real, *real.parents) if os.path.lexists(above / ".git")), None)
+
+
+def _launched_where_armed(run: dict, armed: str | None) -> bool:
+    """Whether the run of the record `run` was launched in the checkout that holds `armed`, the one the recorded
+    artifacts folder was recorded for; True where the segment record names none. Where it was not, stderr says so."""
+    checkout = run.get("checkout")
+    if armed is None or (isinstance(checkout, str) and os.path.realpath(checkout) == _top_level(armed)):
+        return True
+    _warn(
+        f"this session's run {run['run_id']} was launched in {checkout or 'a checkout its record does not name'}, and the "
+        f"count is kept in the artifacts folder of another checkout, {armed}, the one UCG armed; this turn is not counted"
+    )
+    return False
 
 
 def _recorded_folder(values: dict) -> Path | None:
-    """The artifacts folder `values`, the recorded workflow values, hold when it is an absolute path; None, said on
-    stderr, for no value or one of another shape, so a relative path is never read against a working folder."""
+    """The artifacts folder `values`, the recorded workflow values, hold when it is an absolute path a folder can have;
+    None, said on stderr, for no value or one of another shape, so a relative path is never read against a working
+    folder."""
     folder = values.get(_FOLDER_KEY)
-    if isinstance(folder, str) and os.path.isabs(folder):
+    if isinstance(folder, str) and os.path.isabs(folder) and "\0" not in folder:
         return Path(folder)
     _warn(
         f"the current segment's record of the repository whose git common dir is {sys.argv[1]} holds no absolute path "
@@ -1148,13 +1244,17 @@ def main() -> None:
         _emit(None)
     _start_check()
     event = _read_event()
-    values = _kernel_values()
-    if values is None:
+    if len(sys.argv) < 2:
         impl = _injected_folder(event)
         max_turns = _ceiling(os.environ.get("ULTRACODE_MAX_TURNS"))
     else:
-        if not _in_open_run(sys.argv[1], event):
-            _emit(None)  # no open run's session: not a run's turn to count
+        record = _kernel_record(sys.argv[1])
+        if record is None:
+            _emit(None)  # nothing to count by; 8.0.0's values are never read in its place
+        values, armed = record
+        run = _in_open_run(sys.argv[1], event)
+        if run is None or not _launched_where_armed(run, armed):
+            _emit(None)  # no turn of a run that is counted here
         impl = _recorded_folder(values)
         max_turns = _ceiling(values.get(_CEILING_KEY))
     if impl is None:

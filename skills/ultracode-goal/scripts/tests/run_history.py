@@ -4,7 +4,7 @@
 the kernel's own writers, what a launch and the end of a run leave: the launch
 entry and the run record (`launch`), the run-end entry (`end`) and the
 Epic-close record (`close`); given a `repository`, it writes them there
-instead. A test moves the state root's base with ULTRACODE_STATE_ROOT before
+instead, each run launched in that checkout unless the test names another. A test moves the state root's base with ULTRACODE_STATE_ROOT before
 it makes one. `test_run_rules_window.py` asks the same questions on what a real
 launch wrote, so the two forms cannot part.
 
@@ -78,6 +78,7 @@ class Runs:
             sys.path.insert(0, tests)
         import ucg_git
 
+        self.checkout = "/sample/checkout" if repository is None else str(Path(repository).resolve())
         self.common_dir = (ucg_git.init(folder / "sample-repository") if repository is None else repository) / ".git"
         self.chain_file = library().record_path("run-history", self.common_dir)
         self.close_file = library().record_path("epic-close", self.common_dir)
@@ -96,10 +97,18 @@ class Runs:
         return library().record_path("run-record", self.common_dir, run_id=run["run_id"])
 
     def launch(
-        self, at: str, *, session: object = SESSION, process: tuple = PROCESS, epic: str = "61", record: bool = True, **changed
+        self,
+        at: str,
+        *,
+        session: object = SESSION,
+        process: tuple = PROCESS,
+        epic: str = "61",
+        record: bool = True,
+        checkout: object = None,
+        **changed,
     ) -> dict:
-        """What a launch at the time `at` writes, its launch entry and, with `record`, its run record, `changed` in
-        both alike; the record."""
+        """What a launch at the time `at` writes, its launch entry and, with `record`, its run record, which alone names
+        `checkout`, `changed` in both alike; the record."""
         stamp = at.replace("-", "").replace(":", "")
         repeated = {
             "run_id": f"epic-{epic}-{stamp}",
@@ -112,7 +121,7 @@ class Runs:
             **changed,
         }
         self.add_to_chain({"entry": "run-launch", **repeated, "pin_digest": "0" * 64})
-        others = {"epic": epic, "checkout": "/sample/checkout", "claude_code_version": "2.1.295", "gate_profile": "light"}
+        others = {"epic": epic, "checkout": str(checkout or self.checkout), "claude_code_version": "2.1.295", "gate_profile": "light"}
         run = {"schema": 1, **repeated, **others}
         if record:
             library().write_run_record(self.common_dir, run)
@@ -130,9 +139,10 @@ class Runs:
         elif content is not None:
             path.write_text(content if isinstance(content, str) else json.dumps(content), encoding="utf-8")
 
-    def end(self, run: dict, reason: str = "session-gone") -> None:
-        """The run-end entry of `run`."""
-        self.add_to_chain({"entry": "run-end", "run_id": run["run_id"], "reason": reason, "written_at": "2026-01-09T00:00:00Z"})
+    def end(self, run: dict, reason: str | None = None) -> None:
+        """The run-end entry of `run`: the one the run itself leaves, which has no reason, or a launch's with `reason`."""
+        given = {} if reason is None else {"reason": reason}
+        self.add_to_chain({"entry": "run-end", "run_id": run["run_id"], **given, "written_at": "2026-01-09T00:00:00Z"})
 
     def close(self, epic: object, at: object, **changed) -> None:
         """An Epic-close record of the Epic `epic` written at the time `at`, or with no time for None."""

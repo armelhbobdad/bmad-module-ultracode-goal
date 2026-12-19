@@ -445,7 +445,9 @@ def test_stale_slot_ignored(reader, armed, process, tmp_path):
     )
     assert seen.guard_exit == 0
     assert list(seen.slots) == [_stand_in().slot_name(seen.pid, seen.start_time, words)]
-    assert (seen.done.returncode, seen.done.stdout) == (1, "")
+    printed = json.loads(seen.done.stdout)
+    assert (seen.done.returncode, printed["armed"]) == (1, False) and "handoff" not in printed
+    assert "found no fresh handoff slot" in printed["reasons"][0]
     assert armed.slots() == seen.slots
 
 

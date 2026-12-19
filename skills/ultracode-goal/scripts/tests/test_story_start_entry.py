@@ -20,9 +20,11 @@ on, the stories a segment gated, and the entry of each start of a run.
 - `test_tips_of_each_branch`: the segment's Epic branch, each protected branch
   and the branch checked out, a branch that does not exist with no tip and a tag
   of a branch's name not read; a detached HEAD names none.
-- `test_program_valued_git_keys` and `test_git_keys_where_git_does_not_answer`:
+- `test_program_valued_git_keys`, `test_a_git_key_that_holds_a_line_end` and
+  `test_git_keys_where_git_does_not_answer`:
   the keys of the repository's own configuration whose value is a program, each
   once, and no other, none of the account's own among them; none of them a RED;
+  a key whose middle part holds a character some reader ends a line at, whole;
   null where git cannot read that configuration.
 - `test_previous_outcome_recorded`: whose outcome a start records, by the order
   of the run's starts and the closing entries there are; that outcome under the
@@ -42,13 +44,17 @@ on, the stories a segment gated, and the entry of each start of a run.
 - `test_a_call_that_names_no_story_records_none` and
   `test_a_repository_with_no_pin_records_none`: no entry, the manifest as it is
   with one.
+- `test_a_check_of_a_story_records_none`: with `--no-start` the call prints what
+  a start of that story prints and records none, so the session stays on the
+  story it is on; `test_no_start_belongs_to_the_armed_check`: without
+  `--assert-armed` the option is refused.
 - `test_refused_where_the_start_cannot_be_recorded`: one line on stderr that
   names the cause and the way out, nothing on stdout, exit 1 and no entry.
 - `test_a_damaged_record_the_run_has_no_part_in`: an older segment's record,
   and a file that is no segment's, stop no start.
 - `test_a_start_beside_a_lost_tip_record`: a start makes the record again.
-- `test_gate_prose_names_assessment_paths`: `gate.md` says beside its
-  evaluator call where each story's two assessments are kept.
+- `test_gate_prose_names_assessment_paths`: `gate.md` says beside each of its
+  production calls of the evaluator where the story's two assessments are kept.
 
 A process named `claude` that the test starts stands in for Claude Code
 (`stand_in_claude.py`), and each call goes through the guard the segment launch
@@ -77,6 +83,8 @@ _TESTS = _SCRIPTS / "tests"
 _GATE = _SCRIPTS.parent / "references" / "gate.md"
 _KERNEL_FLAGS = ("-I", "-S", "-B")
 _EPIC_BRANCH = "ultracode/epic-61"
+# The run value that names the folder the sweep markers are in.
+_IMPL = "implementation_artifacts"
 _UTC = "%Y-%m-%dT%H:%M:%SZ"
 _FIRST, _SECOND, _THIRD = "61-1-sample-story", "61-2-sample-story", "61-3-sample-story"
 _OTHER_SESSION = "another-sample-session"
@@ -119,7 +127,7 @@ class _Pinned:
         self.trace = self.assessments / "traceability"
         self.artifacts = fixture.repo / "_bmad-output" / "implementation-artifacts"
         if values is None:
-            values = {"trace_output_dir": str(self.trace), "test_artifacts": str(self.assessments)}
+            values = {"trace_output_dir": str(self.trace), "test_artifacts": str(self.assessments), _IMPL: str(self.artifacts)}
         done = fixture.run(args=("--workflow-values", json.dumps(values)))
         assert done.returncode == 0, done.stderr
         launch = json.loads(done.stdout)["launch"]
@@ -215,6 +223,12 @@ class _Pinned:
         (folder / f"nfr-assessment-{story}.md").write_text(f"# NFR\n\n**Overall Status:** {nfr}\n", encoding="utf-8")
         review = f"# Review\n\n**Quality Score**: {score}/100\n\n**Recommendation**: Approve\n"
         (folder / f"test-review-{story}.md").write_text(review, encoding="utf-8")
+
+    def swept(self, story: str, scope: str = "scope=full", folder: Path | None = None) -> None:
+        """The marker the story's sweep leaves, with the line `scope` of what it covered."""
+        folder = folder or self.artifacts
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f".tests-ran-{story}").write_text(f"baseline=sample\n{scope}\n", encoding="utf-8")
 
 
 def _printed(text: str) -> list[dict]:
@@ -316,6 +330,7 @@ def test_entry_fields(case, launch_repository, tmp_path):
         # The story started before has passed its gate, so there is an outcome a start in no run could record.
         run = pinned.launched(session_id=_OTHER_SESSION)
         pinned.gate(_SECOND)
+        pinned.swept(_SECOND)
         pinned.made(pinned.start(_SECOND, session_id=_IN_NO_RUN_AFTER[case]))
         opened = pinned.entries()
         assert opened[-1]["story"] == _SECOND
@@ -500,6 +515,27 @@ def test_program_valued_git_keys(launch_repository, tmp_path):
     assert [red["check"] for red in entry["reds"]] == ["branch"]
 
 
+# The characters text is split into lines at that git takes in a key's middle part; it takes no line feed there.
+_LINE_ENDS = {"form-feed": "\f", "carriage-return": "\r", "line-separator": "\u2028"}
+
+
+@pytest.mark.parametrize("name", [*_LINE_ENDS, "line-feed"])
+def test_a_git_key_that_holds_a_line_end(name, tmp_path):
+    _records()
+    import preflight_check
+
+    helper = _helper("ucg_git")
+    repo = helper.init(tmp_path / "sample-repository")
+    if name == "line-feed":
+        with pytest.raises(AssertionError, match="invalid key"):
+            helper.git(repo, "config", "--local", "filter.sample\nname.clean", "sample-value")
+        assert preflight_check._program_valued_git_keys(repo) == []
+        return
+    key = f"filter.sample{_LINE_ENDS[name]}name.clean"
+    helper.git(repo, "config", "--local", key, "sample-value")
+    assert preflight_check._program_valued_git_keys(repo) == [key]
+
+
 @pytest.mark.parametrize("error", [FileNotFoundError("sample"), subprocess.TimeoutExpired(["git"], 30)], ids=["not-started", "timed-out"])
 def test_git_keys_where_git_does_not_answer(error, tmp_path, monkeypatch):
     _records()
@@ -556,9 +592,9 @@ _CLOSINGS = {
     ),
     "a-closing-entry-in-a-later-segment": (lambda pinned, run: pinned.close(run, _FIRST, "advance", _LATER), None),
     "another-runs-later-story": (
-        # Its launch finds this run's process gone, and the closing entry it leaves carries the first story's outcome.
+        # Its launch finds this run's process gone and leaves a closing entry, which this run, resumed, takes as none.
         lambda pinned, run: pinned.made(*(call(session_id=_OTHER_SESSION) for call in (pinned.launch, _starting(pinned, _THIRD)))),
-        None,
+        _AFTER_FIRST,
     ),
     "a-later-story-started-in-no-run": (
         lambda pinned, run: pinned.made(pinned.start(_THIRD, session_id=_OTHER_SESSION)),
@@ -585,20 +621,19 @@ def _not_json(pinned: _Pinned, run: dict) -> None:
     (pinned.trace / f"gate-decision-{_FIRST}.json").write_text('{"gate_status": ', encoding="utf-8")
 
 
-def _swept_with_no_scope(pinned: _Pinned, run: dict) -> None:
-    """The marker the gate's own call reads the scope of its sweep from, with none: it holds that call's verdict back."""
-    pinned.artifacts.mkdir(parents=True, exist_ok=True)
-    (pinned.artifacts / f".tests-ran-{_FIRST}").write_text("sample\n", encoding="utf-8")
-
-
 # Each case that recomputes the first story's outcome: the run's profile, what happens to the files or the records
 # after the launch, the outcome, and for an unreadable one what its reasons must name.
 _RECOMPUTED = {
     "production-with-both-signals-passing": ("production", None, "advance", ""),
     "production-with-a-failed-assessment": ("production", lambda p, run: p.assess(_FIRST, nfr="FAIL"), "reloop", ""),
     "production-with-a-low-review": ("production", lambda p, run: p.assess(_FIRST, score=70), "reloop", ""),
-    "production-beside-a-sweep-marker-of-no-scope": ("production", _swept_with_no_scope, "advance", ""),
     "light-beside-a-failed-assessment": ("light", lambda p, run: p.assess(_FIRST, nfr="FAIL"), "advance", ""),
+    # The gate's own call reads the scope of the story's sweep, and holds back a verdict that moves the story on.
+    "light-after-a-full-sweep": ("light", None, "advance", ""),
+    "light-after-a-scoped-sweep": ("light", lambda p, run: p.swept(_FIRST, "scope=scoped"), "reloop", "sweep scope is scoped"),
+    "production-after-a-scoped-sweep": ("production", lambda p, run: p.swept(_FIRST, "scope=scoped"), "reloop", "sweep scope is scoped"),
+    "a-sweep-marker-of-no-scope": ("light", lambda p, run: p.swept(_FIRST, "sample"), "reloop", "carries no scope= line"),
+    "no-sweep-marker": ("light", lambda p, run: (p.artifacts / f".tests-ran-{_FIRST}").unlink(), "reloop", "missing or unreadable"),
     "no-gate-decision": (
         "light",
         lambda p, run: (p.trace / f"gate-decision-{_FIRST}.json").unlink(),
@@ -632,10 +667,12 @@ _VALUES = {
     "an-empty-trace-folder": (lambda values: dict(values, trace_output_dir=""), "light", "unreadable", "trace_output_dir"),
     "production-with-no-test-artifacts-in-the-segment-record": (_without("test_artifacts"), "production", "unreadable", "test_artifacts"),
     "light-with-no-test-artifacts-in-the-segment-record": (_without("test_artifacts"), "light", "advance", ""),
+    "no-implementation-artifacts-in-the-segment-record": (_without(_IMPL), "light", "unreadable", _IMPL),
     "folders-named-from-the-project-root": (
         lambda values: {
             "trace_output_dir": "{project-root}/_bmad-output/test-artifacts/traceability",
             "test_artifacts": "{project-root}/_bmad-output/test-artifacts",
+            _IMPL: "{project-root}/_bmad-output/implementation-artifacts",
         },
         "production",
         "advance",
@@ -655,8 +692,9 @@ _OTHER_SOURCES = {
 
 
 def _away(repo: Path) -> dict:
-    """The workflow values that name two folders away from the default ones."""
-    return {"trace_output_dir": str(repo / "sample-kept" / "trace"), "test_artifacts": str(repo / "sample-kept" / "assessments")}
+    """The workflow values that name three folders away from the default ones."""
+    kept = repo / "sample-kept"
+    return {"trace_output_dir": str(kept / "trace"), "test_artifacts": str(kept / "assessments"), _IMPL: str(kept / "sweeps")}
 
 
 def _start_beside_other_sources(case: str, pinned: _Pinned) -> dict:
@@ -668,6 +706,8 @@ def _start_beside_other_sources(case: str, pinned: _Pinned) -> dict:
     else:
         away = _away(pinned.repo)
         pinned.gate(_FIRST, "FAIL")
+        pinned.swept(_FIRST, "scope=scoped")
+        pinned.swept(_FIRST, folder=Path(away[_IMPL]))
         pinned.gate(_FIRST, folder=Path(away["trace_output_dir"]))
         pinned.assess(_FIRST, folder=Path(away["test_artifacts"]))
     pinned.launched(profile=_OTHER_SOURCES[case])
@@ -692,14 +732,16 @@ def test_previous_outcome_recorded(case, launch_repository, tmp_path):
     changed, profile, named = (lambda values: values), "light", ""
     if case in _VALUES:
         changed, profile, outcome, named = _VALUES[case]
-    artifacts = launch_repository.repo / "_bmad-output" / "test-artifacts"
-    recorded = changed({"trace_output_dir": str(artifacts / "traceability"), "test_artifacts": str(artifacts)})
+    output = launch_repository.repo / "_bmad-output"
+    artifacts, sweeps = output / "test-artifacts", str(output / "implementation-artifacts")
+    recorded = changed({"trace_output_dir": str(artifacts / "traceability"), "test_artifacts": str(artifacts), _IMPL: sweeps})
     if case.endswith("-away-from-the-default-ones"):
         recorded = _away(launch_repository.repo)
     pinned = _Pinned(launch_repository, tmp_path, recorded)
     for story, status in _GATES.items():
         pinned.gate(story, status)
         pinned.assess(story)
+        pinned.swept(story)
 
     if case in _ORDERS:
         stories, expected = _ORDERS[case]
@@ -794,6 +836,7 @@ def test_gated_count_across_epic_close(launch_repository, tmp_path):
     next_first, next_second = "62-1-sample-story", "62-2-sample-story"
     for story in (_FIRST, _SECOND, next_first):
         pinned.gate(story)
+        pinned.swept(story)
     run = pinned.made(pinned.launch(), pinned.start(_FIRST), pinned.start(_SECOND))[0]["run"]
     assert records.gated_stories(pinned.common_dir, pinned.segment) == {_FIRST: "advance"}
     pinned.close(run, _SECOND, "advance")
@@ -899,6 +942,30 @@ def test_a_call_that_names_no_story_records_none(launch_repository, tmp_path):
     assert [(entry["run_id"], entry["story"]) for entry in pinned.starts()] == [(run["run_id"], _FIRST)]
 
 
+def test_a_check_of_a_story_records_none(launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    pinned.made(pinned.launch(), pinned.start(_FIRST), pinned.start(_SECOND))
+    held, count = pinned.tip_file().read_bytes(), len(pinned.entries())
+    (pinned.artifacts).mkdir(parents=True, exist_ok=True)
+    owed = {"kind": "evidence-commit-rejected", "story_id": _FIRST, "source": "sample", "decision_needed": "sample"}
+    (pinned.artifacts / f"escalation-{_FIRST}.json").write_text(json.dumps(owed), encoding="utf-8")
+    [checked] = pinned.made(pinned.start(_FIRST, "--no-start"))
+    assert checked["checks"]["story"]["escalation"]["state"] == "open" and set(checked) == _MANIFEST_KEYS
+    assert pinned.tip_file().read_bytes() == held and len(pinned.entries()) == count
+    assert _current(pinned) == _SECOND
+    # The same call without the option is a start, and prints the same.
+    [started] = pinned.made(pinned.start(_FIRST))
+    assert started == checked and len(pinned.entries()) == count + 1
+    assert _current(pinned) == _FIRST
+
+
+@pytest.mark.parametrize("mode", ["an-ordinary-call", "a-rollup"])
+def test_no_start_belongs_to_the_armed_check(mode, launch_repository):
+    done = launch_repository.run(args=("--no-start", *(("--rollup",) if mode == "a-rollup" else ())))
+    assert (done.returncode, done.stdout) == (2, "")
+    assert "--no-start goes with --assert-armed alone" in done.stderr
+
+
 # The line of preflight_check.py the armed check starts at, and the seeded copy's: one that leaves a tip record first.
 _ARMED_CHECK = "    if args.assert_armed:\n"
 _LEAVES_A_RECORD = (
@@ -990,6 +1057,7 @@ def test_refused_where_the_start_cannot_be_recorded(case, launch_repository, tmp
 def test_a_damaged_record_the_run_has_no_part_in(launch_repository, tmp_path):
     pinned = _Pinned(launch_repository, tmp_path)
     pinned.gate(_FIRST)
+    pinned.swept(_FIRST)
     for name in (_OLDER, "segment-notes"):
         pinned.damage(name)
     pinned.made(pinned.launch(), pinned.start(_FIRST), pinned.start(_SECOND))
@@ -1027,8 +1095,18 @@ _EVALUATOR_CALL = (
 )
 
 
+_RESOLVED = (
+    "Resolve `{nfr-assessment.md}` and `{test-review.md}` to this story's `nfr-assessment-<story_id>.md` and "
+    "`test-review-<story_id>.md` in TEA's test-artifacts folder, where the next story start reads them, and move there "
+    "what TEA wrote under another name or in `{workflow.trace_output_dir}`;"
+)
+
+
 def test_gate_prose_names_assessment_paths():
     text = _GATE.read_text(encoding="utf-8")
     assert text.count(_EVALUATOR_CALL) == 1
     # Once, in the paragraph of the production call, right after it.
     assert text.count(_KEPT) == 1 and f"{_EVALUATOR_CALL} {_KEPT} " in text
+    # And in the sentence that resolves the two paths of the call the section spells out.
+    call = text.index("--profile production --nfr {nfr-assessment.md} --test-review {test-review.md}")
+    assert text.count(_RESOLVED) == 1 and call < text.index(_RESOLVED) < text.index("**`--story` in a shared multi-story trace dir.**")

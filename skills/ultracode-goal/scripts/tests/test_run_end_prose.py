@@ -13,11 +13,15 @@
   first stage makes it too. Beside each case stands a seeded one, which takes
   the call out of that place, and the check of the place reports it.
 - `test_no_other_stop_or_emit`: the places are read from the text, not only
-  listed: each paragraph that stops the run or writes the headless envelope, in
-  every stage file, holds the call, goes through a place that does, or is one
-  of the reviewed sentences below, each with the reason it ends no run. Each
-  seeded case adds a stop or an emit that does none of these, in other words
-  than the text has, and the check reports it.
+  listed: each sentence that stops the run or writes the headless envelope, in
+  every stage file and in `SKILL.md`, stands in a paragraph that holds the
+  call, goes through a place that does, or is one of the reviewed sentences
+  below, each with the reason it ends no run. Each seeded case adds a stop or an
+  emit that does none of these, in other words than the text has, one to each
+  file or group of files whose text is read its own way, and the check reports
+  it.
+- `test_the_call_is_made_inside_the_checkout`: Finalize, and the paragraph of the
+  Preflight stage that defines the call, say where it is made from.
 - `test_a_restart_keeps_the_run`: where the operator is asked to restart Claude
   Code and resume the conversation, the run goes on and no call is made before.
 - `test_the_way_out_reaches_the_operator`: Finalize passes on the line that
@@ -44,7 +48,7 @@ from pathlib import Path
 import pytest
 
 _REFERENCES = Path(__file__).resolve().parents[2] / "references"
-_INGEST, _PREFLIGHT, _FINALIZE = "ingest-and-scope.md", "preflight.md", "finalize.md"
+_INGEST, _PREFLIGHT, _FINALIZE, _SKILL = "ingest-and-scope.md", "preflight.md", "finalize.md", "SKILL.md"
 
 _CALL = "<start path> -I -S -B {skill-root}/scripts/run_launch.py --end"
 _SECTION, _EMIT, _HEALTH = "### End the run", "## Headless output", "## Workflow health check (terminal)"
@@ -55,8 +59,8 @@ _STAGE_1 = "**Each headless emit of this stage makes the run-end call first**"
 
 
 def _texts() -> dict[str, str]:
-    """Every stage file by its name."""
-    return {path.name: path.read_text(encoding="utf-8") for path in sorted(_REFERENCES.glob("*.md"))}
+    """Every stage file, and `SKILL.md`, by its name."""
+    return {path.name: path.read_text(encoding="utf-8") for path in [*sorted(_REFERENCES.glob("*.md")), _REFERENCES.parent / _SKILL]}
 
 
 def _flat(text: str) -> str:
@@ -194,6 +198,13 @@ def test_every_end_site_calls_end(site):
 # A sentence that stops the run, or the session that conducts it. `Stop` with a capital is Claude Code's hook event.
 _STOPS = re.compile(r"\b(?:stop|stops|stopped|STOP|STOPs|halt|halts|abort|aborts|ends? the (?:run|session|invocation)|exit the run)\b")
 _HOOK = re.compile(r"\bStop (?:hook|budget|group)\b")
+# The same in every file but the Preflight stage's, whose sentences say so often what else stops (a sweep, a server, a
+# gate cycle): one that tells the run to stop, or that says the run, its session or the operator does.
+_ENDS = re.compile(
+    r"(?i)\b(?:ends?|(?:stop|halt|abort|leave|exit)s?) the (?:run|session|invocation)\b"
+    r"|\b(?:run|session|invocation|operator) (?:stop|halt|abort)s\b"
+    r"|\b(?:and|then) \**(?:stop|halt|abort)\b|^\W*(?:stop|halt|abort)\b(?!-)"
+)
 # A sentence that writes the headless envelope.
 _EMITS = re.compile(r"headless_envelope\.py (?:complete|blocked)|\bemit (?:the|that|this|its|a|an) (?:same )?(?:five-key |final |canonical )*(?:blocked |complete )?(?:JSON|envelope)\b")
 # What a stop says where it goes through a place that makes the call.
@@ -205,7 +216,9 @@ _THROUGH = (
     "stop as the branch step's last bullet says",
     "run-end call",
 )
-# Each other sentence that holds such a word in the files where a run starts or ends, and why it ends no launched run.
+# What an escalation says, which the gate's `escalate` route leads to Finalize by whatever route it comes.
+_ESCALATES = ("escalation sidecar", "escalation-<story_id>.json", "escalation route", "`escalate`", "in Stage 6")
+# Each other sentence that holds such a word, and why it ends no launched run.
 _REVIEWED = {
     "this stage reaches no launch, and an attended stop of it has nothing open": (
         "and `bmad-sprint-planning` (to generate the sprint plan), and **stop**.",
@@ -262,6 +275,30 @@ _REVIEWED = {
         "instead emit the blocked JSON in the canonical five-key shape",
         "--blockers <a JSON file of the ordered blocker list> --impl-artifacts {workflow.implementation_artifacts}`",
     ),
+    "an emit of the first stage, whose rule makes the call before each": (
+        "In headless (`-H`), emit the five-key blocked JSON",
+        "emit the same five-key blocked JSON (`report`/`deferred_work` `null`) with `reason`",
+        'emit the same five-key blocked JSON with `reason` "epic unresolved"',
+        "whatever it prints or exits with, emit the JSON all the same.",
+    ),
+    "Finalize's own end of the run, and what comes after its call": (
+        "### End the run",
+        "Every route that reaches this stage ends the run here",
+        "run the Workflow health check (below), then emit the JSON and stop.",
+        "headless_envelope.py complete --decision-log",
+        "headless_envelope.py blocked --decision-log",
+        "**HALT and wait for input.**",
+    ),
+    "a bounded invocation, which goes on to Finalize": ("so the invocation stops early and the resume routing below picks the rest up next time.",),
+    "a refused adapter call, at an exit whose call comes before it": ("build nothing by hand, record the block and the refusal",),
+    "a recall call that failed, after which the run goes on": (
+        "Recall is advisory, so a failed call never stops the run.",
+        "Recall is advisory, so a failed read never stops the run.",
+    ),
+    "the light gate, whose verdict is routed as any other": ("run `gate_eval.py --profile light` (below) and stop.",),
+    "a re-plan proposed, which parks the criterion and no run": ("propose the re-plan and stop there, re-gating nothing.",),
+    "why an escalation writes no settings file": ("the run stops on the operator's reason either way",),
+    "a loop of the driver's, not a run": ("an unattended loop would read a healthy advance as no progress and halt.",),
 }
 
 
@@ -287,20 +324,32 @@ def _unled(text: str) -> list[str]:
     return found
 
 
-def _emits_outside(texts: dict[str, str]) -> list[str]:
-    """Each sentence that writes the envelope in a stage file that is none of the three whose emits the cases above hold,
-    and does not leave it to Finalize, the sixth stage."""
-    others = [text for name, text in texts.items() if name not in (_INGEST, _PREFLIGHT, _FINALIZE)]
-    return [sentence for text in others for sentence in _sentences(text) if _EMITS.search(sentence) and "in Stage 6" not in sentence]
+def _unled_elsewhere(texts: dict[str, str]) -> list[str]:
+    """Each sentence of every file but the Preflight stage's that stops the run or writes the envelope and is no
+    escalation, the reviewed ones apart."""
+    found = []
+    for sentence in (sentence for name, text in texts.items() if name != _PREFLIGHT for sentence in _sentences(text)):
+        ends = _ENDS.search(_HOOK.sub("", sentence)) or _EMITS.search(sentence)
+        if ends and not any(words in sentence for words in _ESCALATES) and not _is_reviewed(sentence):
+            found.append(sentence)
+    return found
 
 
-# A stop or an emit put into a stage file, in the words of none there is.
+# A stop or an emit put into one of the files, in the words of none there is.
 _SEEDS = {
     "seeded-a-stop-after-the-launch": (_PREFLIGHT, "\n## 3. ", "\nWhere the sample check fails, log it and halt.\n"),
     "seeded-an-attended-stop-in-step-5": (_PREFLIGHT, "\n### Launch briefing", "\nAttended, tell the operator and end the run.\n"),
     "seeded-an-aborted-run": (_PREFLIGHT, "\n## 4. ", "\nOn a sample finding the operator aborts.\n"),
     "seeded-an-emit-in-another-stage": ("execute.md", "\n### Escalation sidecar", "\nThen emit the blocked JSON and leave.\n"),
     "seeded-an-emit-by-its-command-line": ("gate.md", "\n## ", "\nRun `headless_envelope.py blocked` here.\n"),
+    "seeded-a-stop-in-the-first-stage": (_INGEST, "\n## ", "\nWhere the sample file does not read, tell the operator and end the session.\n"),
+    "seeded-an-emit-in-the-first-stage": (_INGEST, "\n## ", "\nThen emit that blocked JSON with a sample reason.\n"),
+    "seeded-a-stop-in-a-middle-stage": ("execute.md", "\n### Escalation sidecar", "\nWhere the sample sweep cannot start, log it and halt.\n"),
+    "seeded-an-operator-who-aborts-a-story": ("define-done.md", "\n## ", "\nOn a sample finding the operator aborts.\n"),
+    "seeded-a-stop-in-finalize": (_FINALIZE, "\n### End the run", "\n**Stop** where the sample ledger does not read.\n"),
+    "seeded-an-emit-in-finalize": (_FINALIZE, "\n### End the run", "\nThen emit the JSON and go on.\n"),
+    "seeded-a-stop-in-the-skill-file": (_SKILL, "\n## ", "\nWhere the sample stage is missing, abort the run.\n"),
+    "seeded-an-emit-in-the-skill-file": (_SKILL, "\n## ", "\nThen emit a blocked envelope of your own.\n"),
 }
 
 
@@ -311,7 +360,7 @@ def test_no_other_stop_or_emit(case):
         file, before, added = _SEEDS[case]
         at = texts[file].index(before)
         texts[file] = texts[file][:at] + added + texts[file][at:]
-    found = [*_unled(texts[_PREFLIGHT]), *_emits_outside(texts)]
+    found = [*_unled(texts[_PREFLIGHT]), *_unled_elsewhere(texts)]
     if case == "the-stage-text":
         assert found == []
         text = _flat(" ".join(texts.values()))
@@ -341,6 +390,14 @@ def test_the_way_out_reaches_the_operator():
     assert "**Pass its `way_out` line on, as printed.**" in section and "a new Claude Code session" in section
     assert "Attended, show it to the operator now. Headless, add it as the last line of `run-report.md`, and never to the JSON" in section
     assert "attended, show the operator its `way_out` line as printed" in _paragraph(texts[_PREFLIGHT], _STEP_4)
+
+
+def test_the_call_is_made_inside_the_checkout():
+    texts = _texts()
+    where = "from inside the project's checkout: from any other folder it ends nothing, and can still exit 0"
+    section = _section(texts[_FINALIZE], _SECTION)
+    assert f"Make either call {where}" in _paragraph(section, "Either call closes the run this session belongs to")
+    assert f"Make it {where}" in _paragraph(texts[_PREFLIGHT], _STEP_4)
 
 
 def test_a_failed_end_stops_nothing():

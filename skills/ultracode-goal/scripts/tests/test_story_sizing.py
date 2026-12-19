@@ -140,6 +140,7 @@ _CEILING = 24
         pytest.param(_CEILING // 2 + 1, id="past-half-the-ceiling"),
         pytest.param(_CEILING, id="the-ceiling"),
         pytest.param(3 * _CEILING, id="three-times-the-ceiling"),
+        pytest.param(4 * _CEILING + 1, id="past-four-times-the-ceiling"),
     ],
 )
 def test_turn_ratio_retired(acs: int) -> None:
@@ -164,6 +165,20 @@ def test_turn_ratio_retired(acs: int) -> None:
     assert {key for key in {**small, **large} if small.get(key, "absent") != large.get(key, "absent")} == {"ac_count", "ratio"}
     assert large["implausible"] is None
     assert [key for key, value in large.items() if isinstance(value, bool)] == ["reconciled"], large
+
+
+def test_a_split_parent_past_the_ceiling_gets_no_verdict() -> None:
+    """The reconciling call sizes the parent too, and judges it as little: only
+    its claim map says yes or no."""
+    count = 4 * _CEILING + 1
+    half = count // 2
+    ids = [str(n) for n in range(1, count + 1)]
+    split = ("--child", f"61-1a={','.join(ids[:half])}", "--child", f"61-1b={','.join(ids[half:])}")
+    code, sized = _run("--parent-acs", " ".join(ids), *split, "--turn-ceiling", str(_CEILING))
+
+    assert code == 0
+    assert (sized["ac_count"], sized["ratio"], sized["implausible"]) == (count, round(count / _CEILING, 4), None)
+    assert {key for key, value in sized.items() if isinstance(value, bool)} == {"reconciled", "exactly_once"}
 
 
 def test_tasks_are_reported_and_enter_no_ratio() -> None:
@@ -472,15 +487,35 @@ def _writes(node: ast.AST, writers: set[str]) -> bool:
     return False
 
 
+def _calls(node: ast.AST) -> set[str]:
+    """The name of every function `node` calls, a module's or an object's among them."""
+    return {getattr(call.func, "attr", getattr(call.func, "id", "")) for call in ast.walk(node) if isinstance(call, ast.Call)}
+
+
+def _name_givers(trees: list[ast.Module]) -> set[str]:
+    """Each function of `trees` that gives the name or the path of a split record: one whose `return` holds it, or
+    calls another such function."""
+    returns = {
+        (node.name, returned) for tree in trees for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
+        for returned in ast.walk(node) if isinstance(returned, ast.Return) and returned.value is not None
+    }
+    givers: set[str] = set()
+    while True:
+        more = {name for name, returned in returns if _SPLIT_NAME in "".join(_literals(returned)) or _calls(returned) & givers} - givers
+        if not more:
+            return givers
+        givers |= more
+
+
 def _split_writers(skills: Path) -> list[str]:
-    """Each script of the skills under `skills`, its tests left out, with a function that names a split record and
-    writes a file, itself or through a function of its own."""
+    """Each script of the skills under `skills`, its tests left out, with a function that names a split record, itself
+    or through a function of any script that gives the name, and writes a file, itself or through a function of its
+    own."""
     found = []
-    for script in sorted(skills.glob("*/scripts/**/*.py")):
-        relative = script.relative_to(skills)
-        if "tests" in relative.parts:
-            continue
-        tree = ast.parse(script.read_text(encoding="utf-8"))
+    paths = [path for path in sorted(skills.glob("*/scripts/**/*.py")) if "tests" not in path.relative_to(skills).parts]
+    trees = {path.relative_to(skills): ast.parse(path.read_text(encoding="utf-8")) for path in paths}
+    givers = _name_givers(list(trees.values()))
+    for relative, tree in trees.items():
         functions = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)]
         writers: set[str] = set()
         while True:
@@ -490,7 +525,7 @@ def _split_writers(skills: Path) -> list[str]:
             writers |= more
         own = [statement for statement in tree.body if not isinstance(statement, (ast.FunctionDef, ast.ClassDef))]
         blocks = [*functions, ast.Module(body=own, type_ignores=[])]
-        named = [node for node in blocks if any(_SPLIT_NAME in text for text in _literals(node))]
+        named = [node for node in blocks if any(_SPLIT_NAME in text for text in _literals(node)) or _calls(node) & givers]
         if any(_writes(node, writers) for node in named):
             found.append(relative.as_posix())
     return found
@@ -510,6 +545,11 @@ _SPLIT_SEEDS = {
     "seeded-a-new-script-opening-one-to-write": (
         "ucg-status/scripts/sample_split.py",
         "import sys\n\nwith open('.split-' + sys.argv[1] + '.json', 'w', encoding='utf-8') as handle:\n    handle.write('{}')\n",
+    ),
+    "seeded-a-script-writing-one-its-helper-names": (
+        "ultracode-goal/scripts/gate_trail.py",
+        "def _sample_name(key):\n    return f'.split-{key}.json'\n\n\n"
+        "def _sample_split(folder, key):\n    (folder / _sample_name(key)).write_text('{}', encoding='utf-8')\n",
     ),
     "seeded-a-script-moving-one-into-place": (
         "ultracode-goal/scripts/gate_trail.py",

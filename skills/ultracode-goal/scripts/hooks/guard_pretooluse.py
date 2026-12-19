@@ -1031,6 +1031,21 @@ class Process(NamedTuple):
     start_time: int
 
 
+def _process_name(name: str, program: str) -> str:
+    """The name of the process `name` whose program file is `program`: `claude` where that file lies in
+    `claude/versions/`, as an install keeps each version of Claude Code, since one started by that path is named by its
+    version."""
+    return "claude" if f"/{os.path.dirname(program)}".endswith("/claude/versions") else name
+
+
+def _program_file(pid: int | str) -> str:
+    """The program file `/proc` gives for the process `pid`; empty where it gives none, as for another account's."""
+    try:
+        return os.readlink(f"{_PROC}/{pid}/exe")
+    except OSError:
+        return ""
+
+
 def _proc_entry(pid: int | str) -> Process | None:
     """The live process `/proc` shows under `pid`, from one read of its entry; None when it shows none."""
     path = f"{_PROC}/{pid}/stat"
@@ -1046,7 +1061,7 @@ def _proc_entry(pid: int | str) -> Process | None:
     number, _, name = head.partition(b"(")
     fields = os.fsdecode(rest).split()
     try:
-        entry = Process(int(number), int(fields[1]), os.fsdecode(name), int(fields[19]))
+        entry = Process(int(number), int(fields[1]), _process_name(os.fsdecode(name), _program_file(pid)), int(fields[19]))
     except (IndexError, ValueError):
         raise ProcessTableError(f"{path} reads {data[:200]!r}, which is no entry UCG knows") from None
     return None if fields[0] in _ENDED else entry
@@ -1062,7 +1077,7 @@ def _ps_entry(line: str) -> Process | None:
         hour, minute, second = clock.split(":")
         numbers = [int(number) for number in (year, _MONTHS.index(month) + 1, day, hour, minute, second)]
         started = datetime(*numbers, tzinfo=timezone.utc)
-        return Process(int(pid), int(parent), os.path.basename(name), int(started.timestamp()))
+        return Process(int(pid), int(parent), _process_name(os.path.basename(name), name), int(started.timestamp()))
     except ValueError:
         raise ProcessTableError(f"{_PS} printed {line!r}, which is no entry UCG knows") from None
 
@@ -1197,6 +1212,16 @@ def _names_session(run: dict, hook_input: dict, process: Process | None) -> bool
     return process is not None and (run.get("pid"), run.get("start_time")) == (process.pid, process.start_time)
 
 
+def _run_ids(common_dir: str | os.PathLike) -> list[str]:
+    """The run id each run record is kept under, in order; none where their folder is missing. Raises OSError where the
+    folder cannot be listed, which `glob` hides on some of the Pythons UCG runs on."""
+    try:
+        names = os.listdir(record_path("run-record", common_dir, run_id="any").parent)
+    except FileNotFoundError:
+        return []
+    return sorted(Path(name).stem for name in names if name.endswith(".json"))
+
+
 def _launches(chain: list[dict]) -> list[dict]:
     """The launch entries of the run-history chain `chain`, the latest last."""
     return [entry for entry in chain if entry.get("entry") == RUN_LAUNCH_ENTRY]
@@ -1205,10 +1230,10 @@ def _launches(chain: list[dict]) -> list[dict]:
 def _runs_of(common_dir: str | os.PathLike, launches: list[dict], hook_input: dict, process: Process | None) -> list[dict]:
     """The record of each run that names the session, the latest launch last. Of the runs the launch entries `launches`
     opened, only the records whose entry names the session are read, since a record that differs from its entry is
-    lost. A record with no launch entry, as where the chain was lost, is read too, and comes before them, by its time."""
+    lost. A record with no launch entry, as where the chain was lost, is read too, and comes before them, by its time.
+    Raises OSError where the records cannot be listed (_run_ids)."""
     launched = [entry.get("run_id") for entry in launches]
-    folder = record_path("run-record", common_dir, run_id="any").parent
-    unlisted = [read_run_record(common_dir, path.stem) for path in folder.glob("*.json") if path.stem not in launched]
+    unlisted = [read_run_record(common_dir, run_id) for run_id in _run_ids(common_dir) if run_id not in launched]
     records = sorted((record for record in unlisted if record is not None), key=_written_at)
     records += [launched_record(common_dir, entry) for entry in launches if _names_session(entry, hook_input, process)]
     return [record for record in records if record is not None and _names_session(record, hook_input, process)]
@@ -1232,10 +1257,14 @@ def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | N
 
     A session belongs to a run when its session id is the one the run's record holds, or its process is the one the
     record holds. Of several such runs it is the latest launched, among those that hold its session id where one does.
-    A lost record (launched_record) names no session. Whether the run ended or its Epic was closed is not asked here.
+    A lost record (launched_record) names no session, and where the records cannot be listed each of them counts as
+    lost. Whether the run ended or its Epic was closed is not asked here.
     """
     chain = _run_log("run-history", common_dir) or []
-    runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+    try:
+        runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+    except OSError:
+        return None
     by_id = [run for run in runs if run["session_id"] == hook_input.get("session_id")]
     return (by_id or runs or [None])[-1]
 
@@ -1246,9 +1275,9 @@ def run_rules_apply(common_dir: str | os.PathLike, hook_input: dict, process: Pr
 
     They apply while a run the session belongs to has no Epic-close record of its Epic after its launch: the end of the
     run alone lifts nothing. They apply to every session while the run-history chain cannot be read, or holds a launch
-    with no run-end entry whose run record is lost. And where the session gives no session id or no process, so that it
-    may be the one a record names, they apply to it as to that one while the run has no run-end entry. Every other
-    session keeps the behaviour it has outside a run.
+    with no run-end entry whose run record is lost, and while the run records cannot be listed. And where the session
+    gives no session id or no process, so that it may be the one a record names, they apply to it as to that one while
+    the run has no run-end entry. Every other session keeps the behaviour it has outside a run.
     """
     chain = _run_log("run-history", common_dir)
     if chain is None:
@@ -1258,7 +1287,10 @@ def run_rules_apply(common_dir: str | os.PathLike, hook_input: dict, process: Pr
     still_open = [launched_record(common_dir, entry) for entry in launches if entry.get("run_id") not in ended]
     if None in still_open:
         return True
-    runs = _runs_of(common_dir, launches, hook_input, process)
+    try:
+        runs = _runs_of(common_dir, launches, hook_input, process)
+    except OSError:
+        return True
     session_id = hook_input.get("session_id")
     if process is None or not isinstance(session_id, str) or not session_id:
         runs += still_open

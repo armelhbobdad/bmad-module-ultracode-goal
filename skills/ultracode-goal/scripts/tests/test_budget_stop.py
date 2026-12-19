@@ -1232,7 +1232,7 @@ def _mutant(folder: Path, added: str, name: str = "budget_stop.py") -> Path:
 
 
 # A hook that books every Stop with a current story, whosever session it ends.
-_BOOKS_EVERY_STOP = "_in_open_run = lambda *given: True"
+_BOOKS_EVERY_STOP = "_in_open_run = lambda *given: {'run_id': 'sample-run', 'checkout': os.getcwd()}"
 _AT = tuple(f"2026-01-0{day}T00:00:00Z" for day in range(1, 5))
 
 
@@ -1652,8 +1652,6 @@ def _messages(done: subprocess.CompletedProcess) -> str | None:
         "kernel-form",
         "8.0.0-form",
         "8.0.0-form-beside-a-segment-record",
-        "kernel-form-with-no-segment-record",
-        "kernel-form-with-a-state-root-it-cannot-place",
     ],
 )
 def test_scalar_sources(form, launch_repository, launched, processes, tmp_path):
@@ -1663,8 +1661,7 @@ def test_scalar_sources(form, launch_repository, launched, processes, tmp_path):
     folder; an entry that holds no values, or no object of them, changes
     neither. In 8.0.0's form it takes both from its environment and needs no
     segment record; where there is one it reads nothing of it. The kernel form
-    on a repository with no segment record, or whose state root cannot be
-    placed, reads as 8.0.0's form does."""
+    where no such record reads is `test_budget_stop_runs.py`'s."""
     recorded, injected = _state_folder(tmp_path / "recorded"), _state_folder(tmp_path / "injected")
     under_cwd = _state_folder(tmp_path / "checkout" / "_bmad-output" / "implementation-artifacts")
     earlier = _state_folder(tmp_path / "earlier")
@@ -1679,17 +1676,13 @@ def test_scalar_sources(form, launch_repository, launched, processes, tmp_path):
         repository.record_values([str(earlier)])
         repository.record_entry({"entry": "sample-entry"})
         repository.runs.launch(_AT[0], session=_RUN_SESSION, process=own)
-    common_dir = os.path.realpath(launch_repository.repo / ".git")
     uninjected = {name: value for name, value in launch_repository.env.items() if name != "CLAUDE_PID"}
-    if form == "kernel-form-with-a-state-root-it-cannot-place":
-        uninjected["ULTRACODE_STATE_ROOT"] = "sample/relative"
 
     def stop() -> subprocess.CompletedProcess:
         if form == "kernel-form":
             return repository.stop(event, own[0], **env)
-        argument = [common_dir] if form.startswith("kernel-form") else []
         return subprocess.run(
-            [sys.executable, str(HOOK), *argument],
+            [sys.executable, str(HOOK)],
             input=json.dumps(event).encode("utf-8"),
             cwd=launch_repository.repo,
             env={**uninjected, **env},
@@ -1710,6 +1703,7 @@ def test_scalar_sources(form, launch_repository, launched, processes, tmp_path):
 _NO_FOLDER = {
     "no-value": None,
     "a-relative-path": "sample/impl",
+    "a-path-that-holds-a-nul": "/sample\0/impl",
     "no-text": 7,
 }
 
@@ -1750,14 +1744,17 @@ _CEILINGS = {
 
 @pytest.mark.parametrize("case", list(_CEILINGS))
 def test_the_recorded_ceiling_reads_as_an_injected_one_does(case, launched, processes, tmp_path):
+    # Where the record holds none, a ceiling in the environment stays out of it too.
     impl = _state_folder(tmp_path / "impl")
     value, ceiling = _CEILINGS[case]
     repository = launched({"implementation_artifacts": str(impl), **({} if value is None else {"max_turns_per_story": value})})
     own, _other = processes
     repository.runs.launch(_AT[0], session=_RUN_SESSION, process=own)
     (impl / f".budget-{_STORY}.json").write_text(json.dumps({"turns": ceiling - 2}), encoding="utf-8")
-    assert _messages(repository.stop_of(_RUN_SESSION, own[0])) is None
-    assert f"turns {ceiling}/{ceiling}" in _messages(repository.stop_of(_RUN_SESSION, own[0]))
+    event = {"hook_event_name": "Stop", "session_id": _RUN_SESSION, "cwd": str(repository.repo)}
+    env = {"ULTRACODE_MAX_TURNS": "3"} if value is None else {}
+    assert _messages(repository.stop(event, own[0], **env)) is None
+    assert f"turns {ceiling}/{ceiling}" in _messages(repository.stop(event, own[0], **env))
 
 
 def test_an_event_it_cannot_read_books_by_its_process_in_the_kernel_form(in_a_run, processes):
