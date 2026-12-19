@@ -120,7 +120,9 @@ _FAIL_CHECKS = {
         "it unfixed, since a fix would break the AC." in s
     ),
     _ROUTE: lambda s: "The route above stands for the FAIL and for every other finding." in s,
-    _LATER: lambda s: "a later gate with no FAIL takes that paragraph if its downgrade still stands" in s,
+    _LATER: lambda s: (
+        "The stop is not this re-loop's: a later gate with no FAIL takes that paragraph if its downgrade still stands" in s
+    ),
     # A FAIL is still a re-loop: the stop needs a gate with no FAIL.
     _NO_STOP: lambda s: "escalat" not in s.lower() and "ac-amendment-needed" not in s,
 }
@@ -175,6 +177,7 @@ def test_the_fail_paragraph_states_its_contract():
             "a later gate re-loops on the prescribed findings",
             _LATER, id="re-looped-for-ever",
         ),
+        pytest.param("The stop is not this re-loop's: ", "The stop is this re-loop's: ", _LATER, id="stopped-at-once"),
         pytest.param(
             "since a fix would break the AC.",
             "since a fix would break the AC, and take `escalate` with `kind` `ac-amendment-needed` when every "
@@ -214,8 +217,9 @@ _CAPPED_KEY = (
     "signal and no downgrade reason"
 )
 _FULL_REGATE = (
-    "When a cap produced the re-loop, each failed signal lists its findings and every finding left is prescribed, "
-    "there is nothing to fix: instead of a fix round, do as a cap-only re-loop does, the full three-axis sweep where "
+    "When a cap produced the re-loop, each failed signal lists its findings and every finding left of the test review "
+    "and the NFR assessment is prescribed, there is nothing to fix (a `CONCERNS` gate's own gap is no finding left: the "
+    "`defer` route parks it): instead of a fix round, do as a cap-only re-loop does, the full three-axis sweep where "
     "the sweep cap fired, the marker refreshed with `scope=full`, and the gate re-run as the full instrument, without "
     "`--cycle-profile`."
 )
@@ -261,7 +265,9 @@ def test_the_capped_concerns_mutant_fails():
         pytest.param(" hold a failed production signal and", " hold", id="no-failed-signal-asked"),
         pytest.param(" and no downgrade reason", "", id="downgrade-reason-not-ruled-out"),
         pytest.param("each failed signal lists its findings and ", "", id="a-signal-with-nothing-to-read-passes"),
-        pytest.param("every finding left is prescribed", "a finding left is prescribed", id="one-prescribed-is-enough"),
+        pytest.param("every finding left of", "a finding left of", id="one-prescribed-is-enough"),
+        pytest.param("is no finding left: the", "is a finding left, though the", id="the-gates-own-gap-counted"),
+        pytest.param(" of the test review and the NFR assessment is prescribed", " is prescribed", id="which-findings-not-said"),
         pytest.param("instead of a fix round", "after a fix round", id="a-fix-round-first"),
         pytest.param(", the marker refreshed with `scope=full`,", "", id="marker-not-refreshed"),
         pytest.param(", without `--cycle-profile`", "", id="delta-cap-kept"),
@@ -345,13 +351,18 @@ def test_the_placement_pin_rejects_a_moved_fail_paragraph(move):
 
 _CHILD_RULE = "**For a decomposed child row, skip `ucg-create-story` entirely**"
 _CHILD_HANDED = (
-    "On a re-loop, also hand it `review_findings`: the `reasons` of the gate verdict that sent the child back and the "
-    "findings of that cycle's reviews, less each one the re-loop's `.decision-log.md` entry names as prescribed "
-    "(`references/gate.md`), which no review can write into a story file the child does not have."
+    "On a re-loop, also hand it `review_findings`, which no review can write into a story file the child does not have: "
+    "the findings of that cycle's reviews and the gaps its trace leaves on criteria the story builds, each one an item to "
+    "work through, less each one the re-loop's `.decision-log.md` entry names as prescribed (`references/gate.md`) and "
+    "each one already parked on the deferred-work ledger. Beside them go the `reasons` of the gate verdict that sent the "
+    "child back, as context: a reason is no item."
 )
 _INPUT_DESCRIBED = (
-    "- `{{review_findings}}`: on a re-loop only, the reasons of the gate verdict that sent the child back and the "
-    "findings of that cycle's reviews, less each one the run's log names as prescribed by an acceptance criterion."
+    "- `{{review_findings}}`: on a re-loop only, the findings of that cycle's reviews and the gaps its trace leaves on the "
+    "claimed ACs, each one an item to work through, less each one the run's log names as prescribed by an acceptance "
+    "criterion and each one already parked on the deferred-work ledger. Beside them come the reasons of the gate verdict "
+    "that sent the child back, as context: a reason is no item. Where a step says finding, it means such an item, a gap "
+    "included."
 )
 
 
@@ -374,10 +385,10 @@ def test_child_dev_step_gets_no_prescribed_finding():
     execute, dev_story = _read(_EXECUTE), _read(_DEV_STORY)
     assert _child_gets_no_prescribed_finding(execute, dev_story)
     # Twins: the exception gone from either side, so a child's dev step fixes a prescribed finding again.
-    handed = ", less each one the re-loop's `.decision-log.md` entry names as prescribed (`references/gate.md`),"
-    described = ", less each one the run's log names as prescribed by an acceptance criterion"
+    handed = "each one the re-loop's `.decision-log.md` entry names as prescribed (`references/gate.md`) and "
+    described = "each one the run's log names as prescribed by an acceptance criterion and "
     assert handed in execute and described in dev_story
-    assert not _child_gets_no_prescribed_finding(execute.replace(handed, ","), dev_story)
+    assert not _child_gets_no_prescribed_finding(execute.replace(handed, ""), dev_story)
     assert not _child_gets_no_prescribed_finding(execute, dev_story.replace(described, ""))
 
 

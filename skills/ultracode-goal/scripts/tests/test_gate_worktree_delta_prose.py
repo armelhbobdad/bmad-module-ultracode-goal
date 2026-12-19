@@ -1593,7 +1593,17 @@ _ROUTE = re.compile(
 _ROUTE_NAMES = re.compile(r"\bFAIL\b|gate-blocking|`defer`|`blocked`|decision-pending|`in-progress`")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z`*(\"-])")
 _GAP_ROUTE_SENTENCES = {
+    "execute.md": (
+        # Reviewed: what a re-loop hands the dev step, the trace's gaps on criteria
+        # the story builds among them. The route was decided before it; the
+        # sentence says what the fix round works on and sends no story anywhere.
+        ("On a re-loop, also hand it `review_findings`, which no review can write ", "88c14c277714"),
+    ),
     "gate.md": (
+        # Reviewed: where a cap alone held the verdict back and each finding left
+        # is prescribed, the gate's own gap under `CONCERNS` is named as no
+        # finding, and the `defer` route parks it as before.
+        ("When a cap produced the re-loop, each failed signal lists its findings a", "79fb6bef9650"),
         # Reviewed (#221): an owned line joins the lines a red sweep's re-loop leaves
         # out of its findings; it names no new route for any line.
         ("**A red backfill sweep and the `gate-gap:` lines take this route their o", "d2a9e620b518"),

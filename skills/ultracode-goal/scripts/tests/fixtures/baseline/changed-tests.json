@@ -1448,6 +1448,14 @@
         "test_the_gate_rebuilds_its_worktree_with_commands_the_allowlist_runs": "5c55d3908343a39b5a4f08d2c136c03872cb988d685f113dd49ed3b330bafd1a"
       },
       "words": "the default allowlist no longer holds `git worktree`, whose rule lets an unattended session remove any worktree: the rebuild test holds that no entry covers it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "3cf4205d7dbc72b17bff113194d8e5019c84645236776044521060fcfeff7326",
+      "words": "the reviewed list of sentences that name a gap beside a route gains the two that say what a re-loop hands the dev step and which findings count where a cap held the verdict back; neither sends a story anywhere"
     }
   ]
 }

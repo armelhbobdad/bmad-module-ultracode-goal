@@ -1,5 +1,5 @@
 type: fixed
 scope: ultracode-goal
 summary: |
-  The deferred-work ledger takes one more `source`, `dev`: a non-critical defect the dev step finds outside the story's own changes, in code an earlier story committed. Such a defect used to reach only the run report, where no later run reads it. The run now parks it as a ledger row of that source. The stage prose of the gate's ledger schema grows by that one value. No script could take its place, since only the dev step's own report names such a defect, and no other source could go in exchange: each names a finding of its own.
+  The deferred-work ledger takes one more `source`, `dev`: a non-critical defect the dev step finds outside the story's own changes, in code an earlier story committed. Such a defect used to reach only the run report, where no later run reads it. The dev step now lists each such defect in its completion notes and fixes none of them, and once it returns the run parks each one as a ledger row of that source. The stage prose of the gate's ledger schema grows by that one value, and the stage prose of the story cycle (`references/execute.md`) by the step that parks. No script could take its place, since only the dev step's own report names such a defect, and no other source could go in exchange: each names a finding of its own.
 issues: [333]

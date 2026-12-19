@@ -84,7 +84,7 @@ An UltraCode Goal run splits a story too large to drive into child rows in `spri
 - `{{story_key}}`: the child's own sprint-status key.
 - `{{parent_story_path}}`: the parent's story file, read only.
 - `{{claimed_acs}}`: the parent AC ids the child's row claims.
-- `{{review_findings}}`: on a re-loop only, the reasons of the gate verdict that sent the child back and the findings of that cycle's reviews, less each one the run's log names as prescribed by an acceptance criterion.
+- `{{review_findings}}`: on a re-loop only, the findings of that cycle's reviews and the gaps its trace leaves on the claimed ACs, each one an item to work through, less each one the run's log names as prescribed by an acceptance criterion and each one already parked on the deferred-work ledger. Beside them come the reasons of the gate verdict that sent the child back, as context: a reason is no item. Where a step says finding, it means such an item, a gap included.
 
 When `{{parent_story_path}}` is provided, the workflow runs as written except:
 
@@ -100,7 +100,7 @@ When `{{parent_story_path}}` is provided, the workflow runs as written except:
 
 A gate can send a story back to this workflow with every task checked, and a fix round that never saw what the gate found would close at once. The run passes one more input, with a story path or with a decomposed child's inputs:
 
-- `{{review_findings}}`: on a re-loop only, the reasons of the gate verdict that sent the story back and the findings of that cycle's reviews, less each one the run's log names as prescribed by an acceptance criterion: the run leaves those unfixed, since a fix would break the criterion.
+- `{{review_findings}}`: on a re-loop only, the findings of that cycle's reviews and the gaps its trace leaves on criteria the story builds, each one an item to work through, less each one the run's log names as prescribed by an acceptance criterion and each one already parked on the deferred-work ledger: the run leaves the prescribed ones unfixed, since a fix would break the criterion. Beside them come the reasons of the gate verdict that sent the story back, as context: a reason is no item. Where a step says finding, it means such an item, a gap included.
 
 When it is provided with a story path, the workflow runs as written except:
 
@@ -510,6 +510,7 @@ When it is not provided, the workflow runs as written.
     <action if="{{parent_story_path}} is provided">Verify every AC in {{claimed_acs}} is implemented and tested, and every finding in {{review_findings}} resolved</action>
     <action>Run the full regression suite (do not skip)</action>
     <action if="{{declared_gates}} is provided">Run every command in {{declared_gates}} (do not skip); fix a red one and run it again, and after a fix that changed any file run the full regression suite again, before any status moves, keeping no fix that turns the suite red; never HALT for a declared gate: report one still red as "Declared Gates" says</action>
+    <action>List in the completion notes (step 10's summary for a decomposed child) each non-critical defect found outside this story's own changes, in an earlier story's code, and fix none of them: the run parks each one</action>
     <action>Confirm File List includes every changed file</action>
     <action>Execute enhanced definition-of-done validation</action>
     <action if="{{parent_story_path}} is not provided">Update the story Status to: "review"</action>

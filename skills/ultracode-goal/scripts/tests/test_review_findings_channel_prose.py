@@ -14,10 +14,21 @@ the re-loop's log entry names as prescribed, and the skill takes them for a
 story with a file: at its task check (step 1), among the pending review items
 (step 3), in the Dev Agent Record (step 8) and before completion (step 9).
 
+The gaps the cycle's trace leaves on the story's criteria go with them, each one
+an item like a finding: on a gate FAIL with clean reviews nothing else names the
+open criterion. The verdict's reasons go along as context and are no item, since
+a score that a prescribed finding holds down could never be resolved. A finding
+already parked on the deferred-work ledger is left out, so no row stays open for
+something that was fixed.
+
 From the dev step: a non-critical defect it finds outside the story's own
 changes, in code an earlier story committed, reached only the run report, where
-no later run reads it. The deferred-work ledger's schema now names the `source`
-`dev` for it.
+no later run reads it. The skill now lists it in its completion notes and fixes
+none, Execute parks each one, and the deferred-work ledger's schema names the
+`source` `dev` for it.
+
+The skill's license file lists what UCG changed from upstream, the findings
+input and that list among them.
 
 A decomposed child has no story file, so each action that writes one keeps its
 guard. The list of those actions and the reader of a guard are the ones
@@ -44,6 +55,7 @@ _FILES = {
     "execute": _SKILLS / "ultracode-goal" / "references" / "execute.md",
     "gate": _SKILLS / "ultracode-goal" / "references" / "gate.md",
     "dev": _SKILLS / "ucg-dev-story" / "SKILL.md",
+    "license": _SKILLS / "ucg-dev-story" / "LICENSE.md",
 }
 _NOT_A_CHILD = "{{parent_story_path}} is not provided"
 _GIVEN = "{{review_findings}} is given AND " + _NOT_A_CHILD
@@ -88,8 +100,13 @@ def _guarded(dev: str, action: str, guard: str) -> bool:
 _CHILD_HANDED = "On a re-loop, also hand it `review_findings`"
 _EVERY_STORY = (
     "A story with a file gets its cycle's findings too: on a re-loop, hand its `ucg-dev-story` the same "
-    "`review_findings`, less the same prescribed ones, beside its story path."
+    "`review_findings`, less the same prescribed and parked ones, beside its story path."
 )
+# What both sides say of the input: what is an item, what is left out, and what is context.
+_GAPS = "the findings of that cycle's reviews and the gaps its trace leaves on {}, each one an item to work through, less"
+_PARKED = " and each one already parked on the deferred-work ledger"
+_CONTEXT = "of the gate verdict that sent the {} back, as context: a reason is no item."
+_AN_ITEM = "Where a step says finding, it means such an item, a gap included."
 
 
 def _execute_hands_every_story(text: dict[str, str]) -> bool:
@@ -100,10 +117,47 @@ def _execute_hands_every_story(text: dict[str, str]) -> bool:
     return -1 < child < prescribed < every < rule.index("**On a stack where Stage 3 could not generate")
 
 
+def _descriptions(text: dict[str, str]) -> list[tuple[str, str, str]]:
+    """Each place that says what a re-loop hands on: its text, whose criteria its gaps lie on, and whom it names."""
+    execute, dev = text["execute"], text["dev"]
+    handed = execute[execute.index("`review_findings`") : execute.index("A story with a file gets its cycle's findings too")]
+    inputs = re.findall(r"- `\{\{review_findings\}\}`: on a re-loop only, .*?(?= When (?:`\{\{parent_story_path\}\}`|it) is provided)", dev)
+    assert len(inputs) == 2, "the skill describes its input for a decomposed child and for a story with a file"
+    return [
+        (handed, "criteria the story builds", "child"),
+        (inputs[0], "the claimed ACs", "child"),
+        (inputs[1], "criteria the story builds", "story"),
+    ]
+
+
+def _the_traces_gaps_are_items(text: dict[str, str]) -> bool:
+    described = _descriptions(text)
+    return all(_GAPS.format(criteria) in place for place, criteria, _ in described) and all(
+        place.endswith(_AN_ITEM) for place, _, _ in described[1:]
+    )
+
+
+def _a_reason_is_context(text: dict[str, str]) -> bool:
+    return all(_CONTEXT.format(whom) in place and place.count("reasons") == 1 for place, _, whom in _descriptions(text))
+
+
+def _a_parked_finding_is_left_out(text: dict[str, str]) -> bool:
+    return all(_PARKED in place for place, _, _ in _descriptions(text)) and _EVERY_STORY in text["execute"]
+
+
 _INPUT = (
-    "- `{{review_findings}}`: on a re-loop only, the reasons of the gate verdict that sent the story back and the "
-    "findings of that cycle's reviews, less each one the run's log names as prescribed by an acceptance criterion: "
-    "the run leaves those unfixed, since a fix would break the criterion."
+    "- `{{review_findings}}`: on a re-loop only, the findings of that cycle's reviews and the gaps its trace leaves on "
+    "criteria the story builds, each one an item to work through, less each one the run's log names as prescribed by an "
+    "acceptance criterion and each one already parked on the deferred-work ledger: the run leaves the prescribed ones "
+    "unfixed, since a fix would break the criterion."
+)
+_WORKS_THROUGH = (
+    "Each finding is a review follow-up: steps 5 to 8 work through it as through a task, beside the review items the "
+    "story file holds, and step 1 goes to completion only when no task is open and no finding was given."
+)
+_RECORDS = (
+    "Step 8 names each resolved finding and its fix in the Dev Agent Record, and step 9 checks that every one is "
+    "resolved. A finding has no checkbox in the story file: add none."
 )
 
 
@@ -114,7 +168,8 @@ def _skill_describes_the_input_for_every_story(text: dict[str, str]) -> bool:
     return (
         "with a story path or with a decomposed child's inputs" in section
         and _INPUT in section
-        and "Each finding is a review follow-up: steps 5 to 8 work through it as through a task" in section
+        and _WORKS_THROUGH in section
+        and _RECORDS in section
         # Step 5 bars work no task names: a finding is the one exception.
         and "not mapped to a specific task/subtask in the story file or to a finding in {{review_findings}}<"
         in _step(dev, 5)
@@ -212,6 +267,43 @@ def _ledger_names_the_source_dev(text: dict[str, str]) -> bool:
     return _DEV_SOURCE in bullet and gate.count("`dev` (") == 1
 
 
+_LISTED = (
+    "List in the completion notes (step 10's summary for a decomposed child) each non-critical defect found outside this "
+    "story's own changes, in an earlier story's code, and fix none of them: the run parks each one"
+)
+
+
+def _skill_lists_an_earlier_storys_defects(text: dict[str, str]) -> bool:
+    """Step 9 lists them, for every story, ahead of the story's status."""
+    step = _step(text["dev"], 9)
+    return f"<action>{_LISTED}</action>" in step and step.find(_LISTED) < step.find('Update the story Status to: "review"')
+
+
+_PARKS = (
+    "Once `ucg-dev-story` returns, append a row of `source` `dev` to `{workflow.deferred_work_path}` "
+    '(`references/gate.md`, "Deferred-work ledger schema") for each non-critical defect its completion notes list in code '
+    "an earlier story committed, unless an open row already holds it."
+)
+
+
+def _execute_parks_each_one(text: dict[str, str]) -> bool:
+    execute = text["execute"]
+    return execute.count(_PARKS) == 1 and execute.index(_EVERY_STORY) < execute.index(_PARKS) < execute.index(" 2. ")
+
+
+# --- the license file's list of changes ---------------------------------------------------
+
+
+def _license_lists_the_input(text: dict[str, str]) -> bool:
+    changes = text["license"]
+    changes = changes[changes.index("The changes from upstream are limited to:") : changes.index("The workflow steps are otherwise")]
+    return (
+        'a review-findings input (the "Review Findings" section and its routes in steps 1, 3, 5, 8 and 9), under which a '
+        "story with a file works through a re-loop's findings and gaps too;" in changes
+        and "an action in step 9 that lists the defects found in an earlier story's code;" in changes
+    )
+
+
 # --- seeded copies ------------------------------------------------------------------------
 
 
@@ -239,6 +331,12 @@ def _story_file_saved_for_a_child(text: dict[str, str]) -> dict[str, str]:
         pytest.param(_step_8_records_the_fix, None, id="the-dev-agent-record"),
         pytest.param(_step_9_checks_every_finding, None, id="the-completion-check"),
         pytest.param(_ledger_names_the_source_dev, None, id="the-ledger-source-dev"),
+        pytest.param(_the_traces_gaps_are_items, None, id="the-traces-gaps"),
+        pytest.param(_a_reason_is_context, None, id="the-verdicts-reasons"),
+        pytest.param(_a_parked_finding_is_left_out, None, id="a-parked-finding"),
+        pytest.param(_skill_lists_an_earlier_storys_defects, None, id="the-dev-step-lists-defects"),
+        pytest.param(_execute_parks_each_one, None, id="execute-parks-them"),
+        pytest.param(_license_lists_the_input, None, id="the-license-list"),
         pytest.param(_story_file_actions_keep_their_guard, None, id="a-child-meets-no-story-file-action"),
         pytest.param(
             _task_check_waits_for_the_findings, _completes_with_findings_open,
@@ -264,8 +362,48 @@ def test_findings_pass_between_the_run_and_every_dev_step(check, seeded):
         pytest.param(_execute_hands_every_story, "execute", _EVERY_STORY, "", id="handed-to-a-child-alone"),
         pytest.param(_execute_hands_every_story, "execute", _CHILD_HANDED, "On a re-loop, hand it `review_findings`",
                      id="the-childs-sentence-reworded"),
-        pytest.param(_execute_hands_every_story, "execute", ", less the same prescribed ones,", "",
+        pytest.param(_execute_hands_every_story, "execute", ", less the same prescribed and parked ones,", "",
                      id="a-prescribed-finding-handed-on"),
+        *(
+            pytest.param(check, file, old, new, id=f"{lost}-{where}")
+            for where, file, criteria, after, whom in (
+                ("handed-by-execute", "execute", "criteria the story builds", ", less each one the re-loop's", "child"),
+                ("described-for-a-child", "dev", "the claimed ACs", ", less each one the run's", "child"),
+                ("described-for-a-story", "dev", "criteria the story builds", ", less each one the run's", "story"),
+            )
+            for check, old, new, lost in (
+                (
+                    _the_traces_gaps_are_items,
+                    f" and the gaps its trace leaves on {criteria}, each one an item to work through{after}",
+                    f", each one an item to work through{after}",
+                    "gaps-not",
+                ),
+                (
+                    _a_reason_is_context,
+                    f"of the gate verdict that sent the {whom} back, as context: a reason is no item.",
+                    f"of the gate verdict that sent the {whom} back, each one an item too.",
+                    "reasons-as-items",
+                ),
+            )
+        ),
+        pytest.param(_a_parked_finding_is_left_out, "execute", f"(`references/gate.md`){_PARKED}", "(`references/gate.md`)",
+                     id="a-parked-finding-handed-by-execute"),
+        pytest.param(_a_parked_finding_is_left_out, "dev", f"{_PARKED}. Beside", ". Beside",
+                     id="a-parked-finding-described-for-a-child"),
+        pytest.param(_a_parked_finding_is_left_out, "dev", f"{_PARKED}: the run leaves", ": the run leaves",
+                     id="a-parked-finding-described-for-a-story"),
+        pytest.param(_skill_describes_the_input_for_every_story, "dev", "only when no task is open and no finding was given",
+                     "once no task is open", id="step-1-told-to-complete"),
+        pytest.param(_skill_describes_the_input_for_every_story, "dev", "Step 8 names each resolved finding and its fix in",
+                     "Step 8 leaves each resolved finding out of", id="step-8-told-to-record-nothing"),
+        pytest.param(_skill_describes_the_input_for_every_story, "dev", "step 9 checks that every one is resolved",
+                     "step 9 checks none of them", id="step-9-told-to-check-nothing"),
+        pytest.param(_skill_lists_an_earlier_storys_defects, "dev", f"<action>{_LISTED}</action>", "", id="no-defect-listed"),
+        pytest.param(_skill_lists_an_earlier_storys_defects, "dev", ", and fix none of them: the run parks each one",
+                     ", and fix each one", id="an-earlier-storys-defect-fixed"),
+        pytest.param(_execute_parks_each_one, "execute", _PARKS, "", id="no-defect-parked"),
+        pytest.param(_license_lists_the_input, "license", 'a review-findings input (the "Review Findings" section', "a section (",
+                     id="the-input-left-out-of-the-license"),
         pytest.param(_skill_describes_the_input_for_every_story, "dev", "with a story path or with a decomposed "
                      "child's inputs: - `{{review_findings}}`", "with a decomposed child's inputs: - `{{review_findings}}`",
                      id="described-for-a-child-alone"),
