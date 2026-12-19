@@ -985,6 +985,587 @@
       },
       "outside": "e895e4bb03a15301d7ef9008c368e2525079677fb9ba841e39c206b9fd347b9a",
       "words": "the guard now also finds the latch and the store on the lexer's whole simple commands, so the case that drops each separator set also drops that reading to show the set still carries its cases; a new test holds that text a command hands to a shell is read a second time, a payload with a separator, in another quoted argument, after find -exec or before a trailing comment among them, with the copies of the guard that drop either reading; another holds that the guard's source has no em dash, a refusal that prints one spelling it as an escape; and another that a heredoc body fed to a program that is no shell is never read as text a shell runs beside a later command that may hand text to one, and is refused where a shell runs it; and another that the text a shell runs is found beside a heredoc body that is only data"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "41508f863ffc92a405f94a2789b71a5af398e4f55436234fd1761dce9e75eef1",
+      "words": "the status skill's stories row now says which stories the heartbeat lists, and the reviewed sentence that begins after the table takes the row in, so its digest follows; what it says of the evidence commit is as it was"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_allowlist_covers_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_gate_rebuilds_its_worktree_with_commands_the_allowlist_runs": "fb7978ba6b99128c720da9d2d67a416d03d3e6b87b4ce8a28340e2c91b937f4b"
+      },
+      "outside": "0c3d02308d1d14763b0c3df1dd5585941f914cf73f52dd8770e881c2c0babe82",
+      "words": "the gate's stage prose adds and removes its measurement worktree with `gate_worktree.py`, and preflight's creates the Epic branch with the launch call: `git worktree` moves to the forms the run does not issue, with its reason, `git checkout` leaves that list since no prose names it, and the rebuild test lists the script's calls"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_build_cache_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "d306296e0949631ba312ffc5c90c4c2c3c2e589b626ed9ce75305d17d573ad1f",
+      "words": "the gate's stage prose adds and removes its measurement worktree with `gate_worktree.py`, whose `add` takes a dead session's worktree away first: the pinned rebuild, removal and resume sentences, the mutants that hold their words and the replay's step names follow it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_nfr_inputs_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_the_gate_builds_its_worktree_at_the_commit_under_assessment": "4d98f873e11ec2a6c25989ab51541c3905f1a25835c337a05a35d5760161c834"
+      },
+      "words": "the gate creates its worktree with the `gate_worktree.py add` call, so the pinned sentence holds that call"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_nfr_measured_files_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_the_rebuild_and_the_removal_discard_what_was_copied_in": "50f5cdf7788dffd264389b7176b2e94e9614f78e1d22997394616e944eada9dd"
+      },
+      "words": "the rebuild and the removal once the verdict is recorded run through `gate_worktree.py`, which takes the worktree away with whatever it holds, so the pinned sentences follow it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_assessors_measure_a_worktree_of_the_commit": "21098842340454dd5cd62fe34d65adbeb3c756b54b52c7517e01f1c87ef77263",
+        "test_worktree_placement_and_teardown_are_pinned": "007cd411b98e938ecdddd00ce31a1e0269109f13bf53c0a1e3f77a3ac1f66830",
+        "test_the_worktree_is_rebuilt_from_the_commit_after_automate": "f928092fcff5131d4f3cc9839b22a5b58b0c14f01640ff987f90272ae1869f6d"
+      },
+      "outside": "352b93f114b6ecfedc055a6d8eefa29744fdcdb616baec67db171c9f7fc5aec0",
+      "words": "the gate adds, removes and rebuilds its worktree with `gate_worktree.py`, so the three pins hold its calls and no prune; the docs' sentence on arming now says that the launch call put the run on the Epic branch, and its digest in the reviewed list follows"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "209b4c58d2eb62f930af7d2b6d0825055e58b2f5b1dd93f86227829b2929bf7c",
+      "words": "the reviewed list of sentences on a hook rejection follows preflight's remediation commit, which a script makes with UCG's hooks armed: the sentence on a guard that cannot start names step 2's two calls, and the sentences on the armed hooks, on the project's own hook and on a refused settings write join it, each read against the evidence commit's bound"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_auto_mode_prose.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_each_armed_for_this_run_clause_rejects_its_one_clause_mutant": "54994f5a4a6a539d72979983cbbf7ef30b59091a6f4c9f05cfd281bbe80e85b9",
+        "test_operator_commit_route_is_bounded": null,
+        "test_operator_route_predicate_rejects_an_unbounded_route": null,
+        "test_step2_disarm_covers_hooks_armed_for_this_run": null,
+        "test_the_bang_predicate_rejects_the_4_0_0_route": null,
+        "test_the_new_paragraph_opens_no_second_terminal_route": null,
+        "test_the_operator_route_does_not_rest_on_bang_mode": null,
+        "test_the_paragraph_sits_between_the_disarm_scope_and_the_refused_write": null,
+        "test_the_predicate_rejects_step2_as_8_0_0_left_it": null,
+        "test_the_terminal_route_predicate_rejects_a_second_route": null
+      },
+      "outside": "96962629d1a312a9b6f6d79d4cd14364d95a1be8e27119b92f7514ed2d19596c",
+      "words": "preflight makes its commit before a run's first story with `remediation_commit.py`, UCG's hooks armed: the pins on taking the hooks out for it and on the commit handed to the operator go, and the new ones hold that the hooks stay armed whoever armed them and that a refused settings write hands the operator no commit; the getting-started sentence on arming by hand follows"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_conditional_wording.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_the_disarm_binds_a_commit_only": null,
+        "test_the_guard_acts_on_commit_and_push_alone": "542318a946ebcd89639773b6f54b772b9a815ce6854e1c9ddc911929403c4b29"
+      },
+      "outside": "86ec494cd9330969f058408342ed8d839d86e7bee8af68487571572a2f10c963",
+      "words": "preflight makes its commit before a run's first story with `remediation_commit.py`, UCG's hooks armed: the pin on when the hooks had to be taken out gives way to one on a commit that needs no condition"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_hook_liveness_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_each_probe_clause_rejects_its_one_clause_mutant": "0a0b36b6923fd8b2687f9987de9e354d96c569b2c01d8b2ca98c101f763e5bdd",
+        "test_the_step2_predicate_rejects_the_paragraph_as_211_left_it": "91f82151efe7cd1fadd20a25ba4982b6bc8fc26b2059b68f885b3e948aac4b19"
+      },
+      "outside": "2793c8ba75694d53df9a6c8606814808da85df5c4be84d299158a6c97336bb4a",
+      "words": "preflight makes its commit before a run's first story with `remediation_commit.py`, UCG's hooks armed: the pinned sentences on a guard that cannot start name step 2's two calls and no removal of hooks"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_step2_foldin.py",
+      "done": [
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_stale_hook_disarm_names_nesting_and_requires_assertion": null
+      },
+      "outside": "4df5acda8765632717734efac774cad887bf06aa22dd22ae225b3298d723ae38",
+      "words": "preflight makes its commit before a run's first story with `remediation_commit.py`, UCG's hooks armed: the pin on where the hook entries lie to be taken out gives way to one that no text takes them out"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_budget_stop.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_stage_references_drop_token_budget_ceiling": "a2fd5ebaa209170cee31eccadde6e2a09b21ee84330809d65f3b7ee224494482"
+      },
+      "words": "no route of the gate turns a re-loop into an escalation on the turn count any more, so the check on the stage text now refuses both sentences"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_decision_id_and_marker_lifecycle.py",
+      "done": [
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_closing_a_budget_overrun_resets_the_counter_inside_the_close_bullet": null
+      },
+      "outside": "d28933d7ea2665eceaaffe4c3b4cba54b2854195748d5fe44753f3a04eb73ce1",
+      "words": "closing a `budget-overrun` escalation leaves the story's turn counter alone, so the pin on its reset gives way to one that refuses a reset"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_escalation_sidecar.py",
+      "done": [
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_budget_marker_promoted_by_execute_only": null
+      },
+      "outside": "04a2e69a963130b56180ec07e8a76ad9e3ee8d4c449c7481ce550ce846de613e",
+      "words": "the Stop hook's marker records a count and nothing promotes it, so the checks of the promotion recipe give way to checks of the record"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_execute_undrivable_row.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_no_surface_says_the_tie_break_reads_turns": "b8ddb90fd0f562c5f61200e230a79415d610084461459de2ee43a0b4691879bf",
+        "test_the_tie_break_checks_reject_every_turn_source": null
+      },
+      "outside": "728fb2be27f7c27242fa0634d88ad9509d9e56dbb24bec9cd72d0c148db0f49a",
+      "words": "turns are a record, so nothing in the sizing section decides a split: its count test, tie-break and override pins give way to a reviewed list of its sentences"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_ac_prescribed_downgrade_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_escalate_bullet_names_the_case": "1a2118bdbd36cc582c6d58175522e0db3681a79538eba33b70987186ce7efa9c",
+        "test_the_resolve_pin_rejects_a_mutant": "848c88ec6dc74db3ec80d7804bdc24a6c098b664ff87e5d3027df128a5503caa",
+        "test_the_route_as_it_stood_meets_none_of_it": "bbfdca41541aa4e875612b678b549768fd8e1bf2d25d32b534bdd3ca3d426f12"
+      },
+      "outside": "84bc30b40f18f9a19374aff658bb5bfa3cbac153bf0b81320c68cafcbac011db",
+      "words": "the turn passages some cases found the route by are gone, so each has another anchor, and the close names no turn count"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_build_cache_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "369548f53ce1a73455331b2b3065b720575b4309b8c20bbe012f26e5a7a5e8b9",
+      "words": "the `reloop` route has no check on the turn ceiling any more, so the three sentences on the build folders name the route itself"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_moved_ac_regate_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "654296bf424b90b0de572e962c48a106b6cf665c5fa309f6c01910b75080c9f1",
+      "words": "the `escalate` list no longer names an exhausted budget, so the pinned string of the bullet follows it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_operator_evidence_prose.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_execute_resume_rule_re_gates_a_closed_operator_evidence_story": "16ab1fddc1f1aa0174d1c4dafbf36a0694b0c645cfb902f425d1a15d20a72e9b",
+        "test_the_escalate_bullet_names_the_unread_matrix": "d3b1bfa379ef63b775732b8dbd99f19cd4b671b5d2ebf784c1b606ea38940d97",
+        "test_ucg_resolve_writes_the_regate_marker_and_resets_the_counter": null
+      },
+      "outside": "2708fd40850be3047ef763fbbb47e615895162111b5a3f0009b55c559d15384d",
+      "words": "the close of an `operator-evidence-owed` escalation resets no turn counter, and the resume that re-gates the story skips no read of it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_own_context_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_wait_case_rests_on_the_hook_count_and_tea_s_sequential_mode": "9dc31b792acc17a68d54ceea0ae23d2e52452143d1b81a864134b77096ed282e"
+      },
+      "outside": "e52ebbb17a4430d831cbfc1a7a8d546bfc346fc907710c4ec3d595683ff0d25a",
+      "words": "the launch briefing records turns and step 3 re-loops or escalates with no turn budget, so both pins follow the text"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_owned_gap_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "c8b79cc87866808cc480b36c4b240102a0fdbadc84a7f7334f882a24156f73b5",
+      "words": "the gate's invariant says re-loop or escalate, with no budget, so the pinned sentence follows it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_pass_over_turn_ceiling.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_a_cap_only_regate_is_not_a_turn_count_escalation": null,
+        "test_an_unmarked_turn_count_escalation_still_gets_its_kind": null,
+        "test_execute_lets_a_passing_gate_win": null,
+        "test_gate_pass_predicate_rejects_a_single_dropped_clause": null,
+        "test_the_budget_reason_pin_reds_on_the_reason_that_fed_sizing": "8e3856c29040aacbe7ebfd1aaf053acfd361a049308e7644d0db101a6c3bb887",
+        "test_the_escalation_ping_waits_for_the_gate": null,
+        "test_the_gate_routes_carry_the_rule": null,
+        "test_the_run_report_carries_the_sizing_note": null,
+        "test_the_sizing_note_asks_for_no_split": null,
+        "test_the_sizing_note_pin_reds_on_the_note_that_asked_for_a_split": null,
+        "test_the_terminal_budget_reason_ties_no_turns_to_sizing": "ffde6537ba74e351ade84c7094d846803152681ea0d3cc22b5ed1219204c8432"
+      },
+      "outside": "e5e0ac89b0c91f015e24d37d945a7d46399409d4f2707e11f059e4d753b24806",
+      "words": "no step promotes the Stop hook's marker and no route reads the turn count, so the file checks that and no longer the sizing note"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_test_review_inputs_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_step_3_predicate_rejects_the_pre_edit_step": "275072fbf2f5979bf62826e4f6823e78ac3e07ebb53b613417827db0cd1d12cd"
+      },
+      "words": "step 3 re-loops or escalates with no turn budget, so the twin takes those words out of the old step too"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed",
+        "removed",
+        "reviewed list extended"
+      ],
+      "test_functions": {
+        "test_a_staged_backfill_survives_an_escalation_and_the_next_gate_is_full": null,
+        "test_backfill_predicate_rejects_a_dropped_guard_note_or_a_ceiling_check": null,
+        "test_exemption_predicate_rejects_a_gate_owed_only_exemption": null,
+        "test_fifth_case_predicate_rejects_a_dropped_or_redriving_form": "f94df921da5a43e78b7c97f621ac271803b863aa350a890818876bcdbd482b65",
+        "test_the_backfill_is_no_reloop": "c36b2312f7c3029b023696bca44120e6e2ed24356833dee55f8eb019a6e8208c",
+        "test_the_script_reads_a_later_cycle_stopped_after_automate_as_mid_story": "605d1a0dad4c5af1fa97c3333f2bda6661362063f093705d898a62fd72103fba",
+        "test_the_turn_ceiling_read_exempts_a_resumed_backfill": null
+      },
+      "outside": "229fd5a9c18fec80500d3d7297319a01c7d869c8d04ae3c2daa40231c14890d2",
+      "words": "no route reads the turn ceiling any more: the pins of the backfill, of the resume cases and of the invariant follow the text, and the reviewed sentences they touch have new digests"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_on_escalation_hook.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_budget_escalation_reaches_the_hook": null,
+        "test_execute_clause_a_is_run_scoped_by_plan_and_time": null,
+        "test_pre_edit_fixtures_differ_only_by_the_escalation_clause": "e6e644e860b7b8cd7ca497de7b685d904741b539c9d1cb77c82373b0fbccb6a0",
+        "test_promotion_precedes_the_fire_in_clause_a": null,
+        "test_single_conjunct_scoping_forms_are_rejected": null
+      },
+      "outside": "74745b0cea37ae1f1db76178ebf5e94a24bdbad6a52a52ad2f3f5385f4bb7a81",
+      "words": "the escalation ping follows any escalation the run makes and scans for no marker of the Stop hook, so its trigger, order and scope pins follow it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_operator_comms_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "0a9e8b65687f33bfcd15e47e44c79ea304df0e30015998a8f1a7239c906073f0",
+      "words": "the launch briefing records turns beside `max_turns_per_story` in place of a turn ceiling, so the pinned line follows it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_assert_armed.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_operator_first_predicate_rejects_the_pre_review_sweep": "5a9f727431314d65eee671378dfe6548f1716a6de4110d6f92b49eef41d5268f"
+      },
+      "outside": "d0b742b51afa24bdff0e8d1d64b98427452c0974773b404f5a6ed24f05040334",
+      "words": "no turn-ceiling route writes a sidecar any more, so the pinned list of the routes that do loses it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_ceiling_predicate_rejects_a_single_dropped_clause": null,
+        "test_ceiling_predicate_rejects_the_pre_edit_briefing": null,
+        "test_gate_names_the_count_its_reloop_budget_reads": null,
+        "test_the_briefing_states_the_turn_ceiling_as_a_sizing_bound": null,
+        "test_turn_count_predicate_rejects_a_single_dropped_clause": "a19c5caf1023863d3f8f8f0f5cbfd797201a7586f60f852df66b4d7418dbf7e5"
+      },
+      "outside": "5ca25214e73c66c9268057b0245e38169a0b2b08f1584491f6f432386c607070",
+      "words": "turns are recorded and bound no story: a reviewed list holds every sentence of the stage text that touches the count, and the pins on the points that read it are gone"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "ebb893c601a06aada8e8687e1ce2dc21441d68c3a4025d1b2b063e8af1ea4bbd",
+      "words": "the reviewed list of sentences on a hook rejection gains the one in Finalize that names the routes whose run-end call closes no Epic"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "facec69046f1f8423e693ce85a0ef400258f061c0bcf36d8af62d2db8f2c77c6",
+      "words": "the reviewed sentence that runs on through the deferred-work ledger's source list now names the source dev, a non-critical defect the dev step reports in code an earlier story committed, so its entry holds its new digest; it names no coverage gap and routes none"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_budget_stop.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_a_counter_in_a_folder_that_refuses_new_names_is_written_in_place": "d5a61565ebdfa8f234ddb345348963ee12012d222f4e61b95bd59e69a1b0655a",
+        "test_a_counter_is_replaced_whole_and_leaves_no_temporary_file": "cc6010af5d2a07f35cda0187e1d4558f5bd131aa246dea3d7aa96817f286cff2",
+        "test_a_counter_name_holding_a_link_or_a_special_file_counts_against_unknown": "0b57fb21e64eabf94576e190b27f1cdaf38bcbd07ae574fefe9f6a62c99cdbb3",
+        "test_a_marker_name_holding_a_link_or_a_special_file_is_not_written_through": null,
+        "test_a_nul_story_at_its_ceiling_still_exits_zero": "cbdc644f813b4b65bf345b968408742ed8afa8a1e19ab9f984a75d9642f7c4aa",
+        "test_a_short_story_near_the_longest_path_is_still_counted": "76e04f3da9a015e8e11e390d47d807e7a96af0894f46f1f105c4854eade2ffa8",
+        "test_a_story_id_holding_a_path_separator_counts_against_unknown": "6610db078d435020a45a41e77d1362e8d64a4c1db2661591e32a8643ef6ed1de",
+        "test_a_story_id_holding_bytes_that_are_not_utf8_counts_against_unknown": "106bbb01a59f60fd50fa3246bee340b6653b55837feace1063a727c081188c26",
+        "test_a_story_id_too_long_for_a_file_name_counts_against_unknown": "1a28759ac154f9828fafd9cb3b6b7f2e5d999178c7d47bbc47c97ac9a7656e47",
+        "test_a_story_whose_marker_path_is_the_longest_counts_as_itself": null,
+        "test_a_story_whose_marker_path_is_too_long_counts_against_unknown": null,
+        "test_hook_docstring_documents_turns_only_bound": "74433972a8be9fcff153ea452525c043bd73b19cac0ccb0f49c779a3e24bdba7",
+        "test_overrun_marker_and_message_defer_to_the_gate": null,
+        "test_the_longest_story_id_a_marker_name_holds_counts_as_itself": null,
+        "test_token_env_vars_are_inert": "09c0d9e68c95b459e910ec9d9f304bfc3efd943ba1e3e39cb49a40e0adac4cca",
+        "test_turn_overrun_escalates_but_proceeds": null
+      },
+      "outside": "8bd7670cf11e9c1820ca5567e5def866ac3dca1b6d7aa597f3ed339b71bb3835",
+      "words": "the Stop hook books a turn in the kernel start form only in a session of an open run, takes its folder and its ceiling from the segment record there, writes no marker in either form and says in one message that the count is a record, so the cases pinned on the marker name the counter or are gone"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_story_sizing.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed",
+        "removed"
+      ],
+      "test_functions": {
+        "test_absent_ceiling_leaves_implausible_undecided_not_false": null,
+        "test_implausibility_threshold_is_half_the_turn_ceiling_in_criteria": null,
+        "test_tasks_do_not_add_to_the_threshold": null,
+        "test_the_sizing_call_reads_the_criteria_and_reports_the_tasks": "9898cc4bcb36e61e28c88d8c3f53531d867ddc873ae455a023e9e78635e96d57"
+      },
+      "outside": "c070cbba72aa2c9cf153d93f243d20e4185e74d98f3a5f83fcf16ba8ddfb045d",
+      "words": "the sizing call reports the turn ratio and never a split, so the cases on the implausible threshold are gone and the ones left pin the ratio alone"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_escalation_sidecar.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_budget_stop_emits_no_typed_sidecar_and_fires_nothing": "4cd15e6764598642fa4792d7b60737f7aed63781a846cfbc32a236ae25d9ec0a",
+        "test_promotion_mapping_matches_real_hook_output": "cf3a7d7fae6bd27956f179ca325e5184e7713cfe6baf0186757c46b7c13fbdb6"
+      },
+      "outside": "71b660ecc69b8fafc7ab7fd218ceb9aaa2c6ddc8986726a0d3b25b08b530acbf",
+      "words": "the Stop hook writes no marker any more, so the case on its real output holds that nothing is left there to promote"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_on_escalation_hook.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "af4edb05ca000ef73ef7848c52f022a78c6429d7ebb5b3e567965a494b991e81",
+      "words": "the Stop hook writes the counter and no marker, so the files read from its source are the counter alone and the control pins that"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "3bd4a4f773cadcc62fffccb98bbe07b150031cba17cc86c3da73ea5c796f5166",
+      "words": "the reviewed list of sentences on the turn count follows the two that now name the segment record as the source of the Stop hook's ceiling: the heartbeat's and the hook environment's"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_allowlist_covers_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_the_gate_rebuilds_its_worktree_with_commands_the_allowlist_runs": "5c55d3908343a39b5a4f08d2c136c03872cb988d685f113dd49ed3b330bafd1a"
+      },
+      "words": "the default allowlist no longer holds `git worktree`, whose rule lets an unattended session remove any worktree: the rebuild test holds that no entry covers it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "3cf4205d7dbc72b17bff113194d8e5019c84645236776044521060fcfeff7326",
+      "words": "the reviewed list of sentences that name a gap beside a route gains the two that say what a re-loop hands the dev step and which findings count where a cap held the verdict back; neither sends a story anywhere"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_claim_check.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_a_digits_only_segment_named_in_another_case_matches": "e4c014924fd2405d472c1fee4dcbffca6e50b78cb22d1a3cc24f86f06ce1e0b6",
+        "test_a_real_path_named_in_another_case_matches_where_the_filesystem_ignores_case": "fdbceeeb3a81e0132b2b5542aa486f031dc2b5a579100cac036c894274bef8f4",
+        "test_the_index_spelling_matches_after_a_case_only_rename": "71fac6766dab01080910174192bbe30e3c0ec37db42d4f6a8af350c8ad0f627d"
+      },
+      "words": "each skip reason names the macOS job, which runs these three tests, where it named the Windows leg, which no longer does; the assertions are the same"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_branch_remediation.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_retired_claims_stay_out": "7a15afe027a2228922be90fd310784e2b799e52c0cf9600fc2e10305fa6567d0"
+      },
+      "words": "the docstring says what makes the branch and its commit, two kernel calls the armed guard lets through, where it said the guard was disarmed for them; the assertions are the same"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_status_renderer.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_an_advanced_storys_ceiling_marker_is_a_sizing_note": "230f1d378d451fbdbbe54d3f031759cc95d94a64efa64f496a2e7696e5cefc3a"
+      },
+      "outside": "12055797cdce6a8cd4dc97dba300bcc3e27b0f743dc606a5cb55635270dc8089",
+      "words": "the line for an advanced story's marker says that an earlier release recorded a count, where it called the marker a sizing note; its assertions are the same"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/fixtures/ucg_status/status_render_writes.py.txt",
+      "done": [
+        "regenerated"
+      ],
+      "sha256": "9c59517603fb0ff914bf8a59222a79577fd6e6c45d054fec1231a2da91341918",
+      "words": "the shipped renderer plus its one added write, made again after the renderer's line and comments on an earlier release's marker changed"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_escalation_sidecar.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "ee823535d7acd420b6bfc3072ffa68b91a506fa84719c81209f57f721455ca1b",
+      "words": "the marker's checks name the earlier release whose hook wrote it, and a new one holds the sentence that this release's hook writes none, with a case for each half"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_pass_over_turn_ceiling.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "6081be28bebff72d70571335982c28464316dde0a4c69bf9bf867153f82e4194",
+      "words": "the marker's clauses gain the two that say an earlier release's hook wrote it and this release's writes none, each with the case that drops it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "extended",
+        "reviewed list extended"
+      ],
+      "outside": "0f8c6245aa74458bf4dd2578795e890658e51d16a0b8f62f01fe3d357aaba227",
+      "words": "the scan also reads that, the or this number, and a wake-up, as words for the turns, with a seeded sentence each; the reviewed lists gain the sentences it now finds and the reworded ones on an earlier release's marker and the hook's ceiling; new tests pin the two sentences that say the marker is no escalation"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "bca4d29955f1022849577aa5acd73df663ab12087e602601585ef12caca3481e",
+      "words": "the reviewed sentence of the status skill that runs on from the line on an advanced story's marker follows that line's new words; it says nothing of a hook's rejection"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "fd78377b556ccea84c70725c90d45ca040ba92cf66a92aeba9af3e1d4c70feb6",
+      "words": "the reviewed sentence on what a re-loop hands the dev step names the red that ended a cycle before trace and the gate's own lines too, and keeps a parked finding behind the failed signal; it sends no story anywhere"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_operator_comms_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_pre_edit_gate_fixture_differs_only_by_print": "24d748eb577c12edc6b037d05d2f90bf5cf6f5fa2c3eb76dfc17eba3d665d495"
+      },
+      "words": "the paragraph that resolves the production call's two assessment paths names the files kept for the story, so it counts among the paragraphs replaced since the fixture"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_budget_stop.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "0d9f1c6a45ca5b64b84e2f55c4d286ded301fd64047d7821f6d88d799e2a642a",
+      "words": "started in the kernel start form, the Stop hook books nothing where no segment record reads or the state root cannot be placed, so the cases that pinned 8.0.0's values there moved to the runs' file as refusals; a recorded folder that holds a NUL is refused, the seeded hook that books every Stop gives a run record, and a ceiling in the environment stays out of a record that holds none"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_story_sizing.py",
+      "done": [
+        "helpers changed",
+        "extended"
+      ],
+      "outside": "f71e562fbd5bd54e0504c82f326e496e8a6af07a02de895335685c51ffa10ebb",
+      "words": "the scan for writers of a split record also sees a file name a function of any script gives, with one seeded case, and the sizing verdict has a case past four times the ceiling and one with children"
     }
   ]
 }

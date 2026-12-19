@@ -79,7 +79,16 @@ _MOVED = (
 
 # Each kernel git write, as (file, function): the call sites that pass `write`
 # true. A kernel script that adds a git write adds its site here.
-_WRITE_SITES: frozenset[tuple[str, str]] = frozenset()
+_WRITE_SITES: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("gate_worktree.py", "add_worktree"),
+        ("gate_worktree.py", "remove_worktree"),
+        ("remediation_commit.py", "_commit"),
+        ("run_launch.py", "_create"),
+        ("run_launch.py", "_switch"),
+        ("run_launch.py", "_move_submodules"),
+    }
+)
 
 # The only `GIT_*` variables a read hands git.
 _READ_VARIABLES = {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
@@ -1259,7 +1268,7 @@ _SITE_CASES = [
     pytest.param(
         "claim_check.py",
         ("write=False", "write=True"),
-        frozenset({("claim_check.py", "project_prefix")}),
+        _WRITE_SITES | {("claim_check.py", "project_prefix")},
         False,
         id="listed-write-site-passing-write-true",
     ),

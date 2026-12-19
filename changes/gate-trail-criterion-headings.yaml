@@ -1,0 +1,5 @@
+type: fixed
+scope: ultracode-goal
+summary: |
+  The gate trail now reads a trace report that gives each criterion a heading of its own, the layout of TEA's trace template. `scripts/gate_trail.py` read a story's criteria from a table only, so for such a report the story's section in `gate-trail.md` held one row of `n/a` and nothing said that the report had been read. Where a report holds no criterion table, each heading with a `Coverage` entry is now a criterion, with the first line of each of its `Tests` and its coverage. Where a report gives no criterion in either form, the section says so on a `Criteria:` line.
+issues: [365]

@@ -583,7 +583,7 @@ def test_the_paragraph_adds_no_stop():
 def _wait_case_runs_the_skill(rule: str) -> bool:
     """A session that cannot wait for an agent it starts, with TEA's mode
     `sequential`, runs the skill itself, because there each delegated assessment
-    would spend a turn of the story's ceiling that running the skill yourself does not.
+    would spend a turn of the story's count that running the skill yourself does not.
     "So does" takes its verb from the sentences before it, so the case follows
     the mode case directly; the log sentence directly after it covers it and ends
     the paragraph; and nothing in the paragraph names a stop."""
@@ -640,8 +640,8 @@ def test_wait_case_predicate_rejects_a_one_clause_mutant(old, new):
 def test_the_wait_case_rests_on_the_hook_count_and_tea_s_sequential_mode():
     """The facts the reason rests on: the Stop hook counts one turn per response,
     a subagent reporting back to an idle session starts a response, an attended
-    session often cannot wait for one in the foreground, the ceiling the sentence
-    names is the hook's count, and TEA's sequential mode runs each worker to
+    session often cannot wait for one in the foreground, the number the sentence
+    names is the one the hook's count is shown beside, and TEA's sequential mode runs each worker to
     completion where the parallel modes launch theirs non-blocking."""
     execute = _flat(EXECUTE)
     assert "The Stop hook counts one turn per response, whatever the response did." in execute
@@ -651,8 +651,8 @@ def test_the_wait_case_rests_on_the_hook_count_and_tea_s_sequential_mode():
     ) in execute
     assert "an attended session often cannot wait for a subagent in the foreground" in execute
     assert (
-        "**Turn ceiling:** `{workflow.max_turns_per_story}` turns per story, as the Stop hook counts them (one per "
-        "response)."
+        "**Turns:** recorded per story as the Stop hook counts them (one per response), beside "
+        "`{workflow.max_turns_per_story}`."
     ) in _flat(PREFLIGHT)
     shared = _flat(
         (_repo_tea_reference() / "references" / "pattern-atdd-and-automate.md").read_text(encoding="utf-8")
@@ -856,7 +856,7 @@ _POINTER = (
 _STEP3_OPENING = (
     "3. **Production profile only:** `bmad-testarch-test-review`, then `bmad-code-review`. A `CONCERNS`-grade or "
     "non-critical finding appends to `{workflow.deferred_work_path}` and the story proceeds. A **P0 / critical FAIL "
-    "never defers**: re-loop within the turn budget or escalate."
+    "never defers**: re-loop or escalate."
 )
 # The step's last sentence, after the pointer, which
 # test_execute_code_review_rider_prose.py checks clause by clause.

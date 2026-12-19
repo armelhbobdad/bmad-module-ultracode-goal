@@ -24,6 +24,7 @@ name: Quality & Validation
 # - Action pins (every `uses:` in .github/workflows/ names a commit SHA)
 # - Python script tests (pytest via uv), and the workflow tests under test/,
 #   on every minor of the range the scripts' headers declare
+# - On macOS, the Python tests that need that system (reported, not required)
 
 "on":
   pull_request:
@@ -247,8 +248,9 @@ jobs:
 
   validate:
     # Matrix Linux + Windows to catch platform-divergence bugs (path handling,
-    # line endings, shell scripts). macOS skipped: POSIX-equivalent to Linux
-    # for UCG's Node + Python surface area. Add it only if a Mac-only bug surfaces.
+    # line endings, shell scripts). macOS has no leg here: it is
+    # POSIX-equivalent to Linux for what these checks read. The few Python
+    # tests it is not equivalent for run in the macos job below.
     #
     # UCG 9.0.0 refuses to run on native Windows, so the Windows leg runs the
     # installer's tests alone, npm run test:install and npm run test:cli (whose
@@ -672,3 +674,58 @@ jobs:
 
       - name: Run Python tests
         run: npm run test:python
+
+  # The Python tests that need macOS, and no other, on one tested Python: in
+  # this workflow the python job stays the one run of UCG's minimum. The
+  # kernel finds the Claude Code process a script runs under in the system's
+  # process table, which Linux gives as files and macOS through ps, so
+  # test_process_walk.py runs on both. The three tests of test_claim_check.py
+  # named here need a file system that ignores letter case, which macOS has
+  # by default and Linux does not. They skip themselves on a volume where
+  # case counts, so a green step proves nothing until its log is read: -rs
+  # prints why each skipped test was skipped.
+  #
+  # It runs and reports without being required, as the Windows legs do: each
+  # test step carries continue-on-error, so a failure there passes the job,
+  # and the last step names each one that failed in a warning. The checkout
+  # and install steps carry no such setting, so they still fail the job.
+  # The steps start pytest themselves, with the version package.json pins for
+  # test:python, since that script runs the whole suite.
+  # test/test-quality-workflow.py checks all of it.
+  macos:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        # Held on v5: v6 changes how it stores the git credentials, and release.yaml pushes with them.
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          python-version: "3.12"
+          # Keyed on package.json, as in the lintlang job.
+          cache-dependency-glob: package.json
+
+      - name: Test the process walk
+        id: test-process-walk
+        continue-on-error: true
+        run: uv run --with pytest==9.1.1 pytest -rs skills/ultracode-goal/scripts/tests/test_process_walk.py
+
+      - name: Test the claim check where letter case is ignored
+        id: test-claim-check
+        continue-on-error: true
+        run: >-
+          uv run --with pytest==9.1.1 pytest -rs
+          skills/ultracode-goal/scripts/tests/test_claim_check.py::test_a_real_path_named_in_another_case_matches_where_the_filesystem_ignores_case
+          skills/ultracode-goal/scripts/tests/test_claim_check.py::test_the_index_spelling_matches_after_a_case_only_rename
+          skills/ultracode-goal/scripts/tests/test_claim_check.py::test_a_digits_only_segment_named_in_another_case_matches
+
+      - name: Warn about failed test steps on macOS
+        if: steps.test-process-walk.outcome == 'failure' || steps.test-claim-check.outcome == 'failure'
+        shell: bash
+        env:
+          PROCESS_WALK: ${{ steps.test-process-walk.outcome }}
+          CLAIM_CHECK: ${{ steps.test-claim-check.outcome }}
+        run: |
+          [ "$PROCESS_WALK" != failure ] || echo "::warning title=macos::Test the process walk failed (test_process_walk.py). This job runs and reports without being required, so it still passes."
+          [ "$CLAIM_CHECK" != failure ] || echo "::warning title=macos::Test the claim check where letter case is ignored failed (test_claim_check.py). This job runs and reports without being required, so it still passes."

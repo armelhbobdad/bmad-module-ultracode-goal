@@ -84,7 +84,7 @@ An UltraCode Goal run splits a story too large to drive into child rows in `spri
 - `{{story_key}}`: the child's own sprint-status key.
 - `{{parent_story_path}}`: the parent's story file, read only.
 - `{{claimed_acs}}`: the parent AC ids the child's row claims.
-- `{{review_findings}}`: on a re-loop only, the reasons of the gate verdict that sent the child back and the findings of that cycle's reviews.
+- `{{review_findings}}`: on a re-loop only, the findings of that cycle's reviews, the gaps its trace leaves on the claimed ACs, and the red that ended a cycle before trace and the `gate-gap:` lines, where the run's gate counts them among that re-loop's findings, each one an item to work through, less each one the run's log names as prescribed by an acceptance criterion and each one already parked on the deferred-work ledger, unless it is behind the production signal that failed (a violation the failed test review deducts for, a criterion the failed NFR assessment rates `FAIL`): that one is handed on, parked or not, unless it is prescribed. Beside them come the reasons of the gate verdict that sent the child back, as context: a reason is no item, that red apart. Where a step says finding, it means such an item, a gap included.
 
 When `{{parent_story_path}}` is provided, the workflow runs as written except:
 
@@ -95,6 +95,19 @@ When `{{parent_story_path}}` is provided, the workflow runs as written except:
 - **Check the definition of done against the child.** At steps 9 and 10 the definition of done and `checklist.md` read the claimed ACs for the story's tasks and acceptance criteria, and step 10's summary for the File List and the Dev Agent Record. The items only a story file can meet (the Change Log, the story's Status, the story sections modified) do not apply: mark them N/A, never failed.
 - **Move only the child's row.** Step 4 sets development_status[{{story_key}}] to `in-progress` and step 9 sets it to `review`. The parent's row stays `done`.
 - **HALT rather than repair.** HALT when the parent's file cannot be read, when `sprint-status.yaml` has no row for `{{story_key}}`, when an id in `{{claimed_acs}}` names no AC in the parent's file, or when a claimed AC is too vague to implement, and name the ACs concerned. Never edit the parent's file to fix one.
+
+## Review Findings
+
+A gate can send a story back to this workflow with every task checked, and a fix round that never saw what the gate found would close at once. The run passes one more input, with a story path or with a decomposed child's inputs:
+
+- `{{review_findings}}`: on a re-loop only, the findings of that cycle's reviews, the gaps its trace leaves on criteria the story builds, and the red that ended a cycle before trace and the `gate-gap:` lines, where the run's gate counts them among that re-loop's findings, each one an item to work through, less each one the run's log names as prescribed by an acceptance criterion and each one already parked on the deferred-work ledger, unless it is behind the production signal that failed (a violation the failed test review deducts for, a criterion the failed NFR assessment rates `FAIL`): that one is handed on, parked or not, unless it is prescribed. The run leaves the prescribed ones unfixed, since a fix would break the criterion. Beside them come the reasons of the gate verdict that sent the story back, as context: a reason is no item, that red apart. Where a step says finding, it means such an item, a gap included.
+
+When it is provided with a story path, the workflow runs as written except:
+
+- **Work through every finding.** Each finding is a review follow-up: steps 5 to 8 work through it as through a task, beside the review items the story file holds, and step 1 goes to completion only when no task is open and no finding was given.
+- **Record each fix.** Step 8 names each resolved finding and its fix in the Dev Agent Record, and step 9 checks that every one is resolved. A finding has no checkbox in the story file: add none.
+
+A decomposed child takes them as "Decomposed Child" above says. When it is not provided, the workflow runs as written.
 
 ## Declared Gates
 
@@ -252,7 +265,7 @@ When it is not provided, the workflow runs as written.
     <check if="{{parent_story_path}} is not provided">
       <action>Identify first incomplete task (unchecked [ ]) in Tasks/Subtasks</action>
 
-      <action if="no incomplete tasks">
+      <action if="no incomplete tasks AND no finding given in {{review_findings}}">
         <goto step="9">Completion sequence</goto>
       </action>
       <action if="story file inaccessible">HALT: "Cannot develop story without access to story file"</action>
@@ -312,12 +325,19 @@ When it is not provided, the workflow runs as written.
       <action>Set review_continuation = false</action>
       <action>Set {{pending_review_items}} = empty</action>
 
-      <output>🚀 **Starting Fresh Implementation**
+      <check if="no finding given in {{review_findings}}">
+        <output>🚀 **Starting Fresh Implementation**
 
-        Story: {{story_key}}
-        Story Status: {{current_status}}
-        First incomplete task: {{first_task_description}}
-      </output>
+          Story: {{story_key}}
+          Story Status: {{current_status}}
+          First incomplete task: {{first_task_description}}
+        </output>
+      </check>
+    </check>
+
+    <check if="{{review_findings}} is given AND {{parent_story_path}} is not provided">
+      <action>Set review_continuation = true, whether or not the story file holds a review section</action>
+      <action>Add each finding in {{review_findings}} to {{pending_review_items}}, beside the items the file's own review section gave</action>
     </check>
   </step>
 
@@ -396,7 +416,7 @@ When it is not provided, the workflow runs as written.
     <action if="3 consecutive implementation failures occur">HALT and request guidance</action>
     <action if="required configuration is missing">HALT: "Cannot proceed without necessary configuration files"</action>
 
-    <critical>NEVER implement anything not mapped to a specific task/subtask in the story file</critical>
+    <critical>NEVER implement anything not mapped to a specific task/subtask in the story file or to a finding in {{review_findings}}</critical>
     <critical>NEVER proceed to next task until current task/subtask is complete AND tests pass</critical>
     <critical>Execute continuously without pausing until all tasks/subtasks are complete or explicit HALT condition</critical>
     <critical>Do NOT propose to pause for review until Step 9 completion gates are satisfied</critical>
@@ -447,6 +467,11 @@ When it is not provided, the workflow runs as written.
       <action>Add to Dev Agent Record → Completion Notes: "✅ Resolved review finding [{{severity}}]: {{description}}"</action>
     </check>
 
+    <check if="the work item is a finding from {{review_findings}} AND {{parent_story_path}} is not provided">
+      <action>Add it to {{resolved_review_items}} once fixed and tested</action>
+      <action>Add to Dev Agent Record → Completion Notes: "✅ Resolved given finding: {{description}}", with its fix</action>
+    </check>
+
     <!-- ONLY MARK COMPLETE IF ALL VALIDATION PASS -->
     <check if="ALL validation gates pass AND tests ACTUALLY exist and pass AND {{parent_story_path}} is not provided">
       <action>ONLY THEN mark the task (and subtasks) checkbox with [x]</action>
@@ -470,7 +495,7 @@ When it is not provided, the workflow runs as written.
     </check>
 
     <action if="{{parent_story_path}} is not provided">Save the story file</action>
-    <action>Determine if more incomplete tasks remain</action>
+    <action>Determine if more incomplete tasks remain, counting each finding in {{review_findings}} not yet resolved as one</action>
     <action if="more tasks remain">
       <goto step="5">Next task</goto>
     </action>
@@ -481,9 +506,11 @@ When it is not provided, the workflow runs as written.
 
   <step n="9" goal="Story completion and mark for review" tag="sprint-status">
     <action if="{{parent_story_path}} is not provided">Verify ALL tasks and subtasks are marked [x] (re-scan the story document now)</action>
+    <action if="{{review_findings}} is given AND {{parent_story_path}} is not provided">Verify every finding in {{review_findings}} is resolved, its fix tested and recorded in the Dev Agent Record: go back to step 5 for one that is not</action>
     <action if="{{parent_story_path}} is provided">Verify every AC in {{claimed_acs}} is implemented and tested, and every finding in {{review_findings}} resolved</action>
     <action>Run the full regression suite (do not skip)</action>
     <action if="{{declared_gates}} is provided">Run every command in {{declared_gates}} (do not skip); fix a red one and run it again, and after a fix that changed any file run the full regression suite again, before any status moves, keeping no fix that turns the suite red; never HALT for a declared gate: report one still red as "Declared Gates" says</action>
+    <action>List in the completion notes (step 10's summary for a decomposed child) each non-critical defect found outside this story's own changes, in an earlier story's code, and fix none of them: the run parks each one</action>
     <action>Confirm File List includes every changed file</action>
     <action>Execute enhanced definition-of-done validation</action>
     <action if="{{parent_story_path}} is not provided">Update the story Status to: "review"</action>

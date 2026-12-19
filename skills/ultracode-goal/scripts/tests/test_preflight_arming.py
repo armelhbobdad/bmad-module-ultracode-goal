@@ -25,7 +25,7 @@ kernel start form in the form the allow-rule probe recorded as matching:
   in place; each command splits into six words, the start path, `-I`, `-S`,
   `-B`, the hook and the common dir, and run through `/bin/sh -c` the guard
   refuses a commit on the protected branch the fixture sits on and the Stop
-  hook books the turn.
+  hook books the turn of a run's session in the folder the launch recorded.
 - `test_arming_replaces_an_earlier_arming`: a group that held only 8.0.0's
   guard goes, one that also holds an operator's item (one with no command)
   keeps it, a kernel-form rule for another interpreter, which no segment
@@ -151,7 +151,11 @@ def test_arming_writes_kernel_form(case, launch_repository, tmp_path):
     settings_file = fixture.repo / ".claude" / "settings.local.json"
     settings_file.write_text(json.dumps(_armed_by_eight_x(), indent=2), encoding="utf-8")
 
-    done = fixture.run(script=skill_root / "scripts" / "preflight_check.py", env=env)
+    impl = tmp_path / "sample-impl-artifacts"
+    impl.mkdir()
+
+    values = ("--workflow-values", json.dumps({"implementation_artifacts": str(impl)}))
+    done = fixture.run(script=skill_root / "scripts" / "preflight_check.py", env=env, args=values)
 
     assert done.returncode == 0, done.stderr
     start = json.loads(done.stdout)["launch"]["interpreter"]["start_path"]
@@ -188,9 +192,8 @@ def test_arming_writes_kernel_form(case, launch_repository, tmp_path):
     assert guarded.returncode == 2, guarded.stderr
     reason = json.loads(guarded.stdout)["hookSpecificOutput"]["permissionDecisionReason"]
     assert "main" in reason and "kernel start form" not in reason and "raised an error" not in reason, reason
-    impl = tmp_path / "sample-impl-artifacts"
-    impl.mkdir()
-    stop_env = dict(env, ULTRACODE_IMPL_ARTIFACTS=str(impl), ULTRACODE_STORY_ID=_STORY)
+    fixture.open_run("sample-session")
+    stop_env = dict(env, ULTRACODE_STORY_ID=_STORY)
     event = {"hook_event_name": "Stop", "session_id": "sample-session", "cwd": str(fixture.repo)}
     stopped = subprocess.run(["/bin/sh", "-c", expected[_STOP_HOOK]], cwd=fixture.repo, env=stop_env, input=json.dumps(event), capture_output=True, text=True, timeout=180)
     assert stopped.returncode == 0 and stopped.stderr == "", stopped.stderr

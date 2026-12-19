@@ -14,8 +14,9 @@ Three rules in references/preflight.md read as unconditional and were not:
   On a gitignored one the branch undoes the code alone, `git_clean` says
   nothing about what the pass wrote there, and an acceptance criterion that
   reads a file there at test time fails in CI;
-- the stale-hook disarm binds a remediation commit only, so a pass that makes
-  no commit need not disarm, and a refused disarm it did not need is no stop.
+- the remediation commit runs with whatever hooks are armed, so no pass takes
+  them out, whether it has something to commit or not, and the refusal of a
+  settings write stops the run whichever write it is.
 
 Run: uv run --with pytest pytest skills/ultracode-goal/scripts/tests/test_preflight_conditional_wording.py -v
 """
@@ -115,37 +116,28 @@ def test_step5_and_the_briefing_say_what_the_branch_does_not_undo():
     assert bullets[kill + 1] == line
 
 
-# --- the stale-hook disarm ----------------------------------------------------
+# --- the remediation commit ---------------------------------------------------
 
 
-def test_the_disarm_binds_a_commit_only():
+def test_the_remediation_commit_needs_no_condition():
     step2 = _section("## 2. Auto-remediation pass")
-    paragraph = next(p for p in step2.split("\n\n") if p.startswith("**When the disarm applies.**"))
-    assert "the disarm is owed before the first commit this run makes ahead of step 5's Hooks bullet" in paragraph
-    assert "or step 5's own dirty-tree resolve" in paragraph
-    assert "On a tracked tree that commit is all but certain" in paragraph
-    assert "skip the disarm and log why" in paragraph
-    # A skipped disarm leaves stale entries, so step 5 must replace, never append.
+    step = step2[step2.index("**The remediation commit.**") : step2.index("**A refused settings write.**")]
+    # With nothing to commit the call is made all the same, and says so.
+    assert "With no tracked change there is nothing to commit: it exits 0 with `committed` false." in step
+    assert "UCG's hooks stay armed for it" in step
+    assert "When the disarm applies" not in step2
+    # An earlier run's entries stand until step 5 replaces them, where it writes hooks at all.
     step5 = _section("## 5. Arm the environment", "\n### Launch briefing")
     assert "**Replace, never append.** When the merge writes, it first removes every inner item" in step5
+    # No refusal of a settings write is passed over as one the run did not need.
     refused = next(p for p in step2.split("\n\n") if p.startswith("**A refused settings write.**"))
-    # "Any other": a guard that cannot start, which the sentence before it
-    # routes to step 5 whatever it refuses, is no unneeded disarm (#211 review 2).
-    assert 'Any other refused write of a disarm the pass does not need (see "When the disarm applies" above) is no stop' in refused
-    # The reference names its paragraph, which must stand above: a bare "the
-    # paragraph above" pointed at whatever paragraph came to sit there.
-    paragraphs = step2.split("\n\n")
-    named = next(i for i, p in enumerate(paragraphs) if p.startswith("**When the disarm applies.**"))
-    referring = next(i for i, p in enumerate(paragraphs) if p.startswith("**A refused settings write.**"))
-    assert named < referring
-    assert "(the paragraph above)" not in refused
-    # Every other refusal still stops.
+    assert "is no stop" not in refused
     assert "Treat any other refusal of the write" in refused and "as a stop" in refused
 
 
 def test_the_guard_acts_on_commit_and_push_alone():
-    # The disarm paragraph's scope rests on this: if the guard ever gated another
-    # git verb, a pass that only branches could hit a stale guard too.
+    # The stage's one commit goes through a script for this alone: if the guard ever
+    # gated another git verb, the `git add` before that call could be refused too.
     spec = importlib.util.spec_from_file_location("guard_pretooluse", GUARD)
     guard = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(guard)

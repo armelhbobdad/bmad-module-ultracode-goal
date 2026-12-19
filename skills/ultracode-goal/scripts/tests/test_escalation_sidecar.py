@@ -2,10 +2,11 @@
 
 Static prose-contract assertions over execute.md's '### Escalation sidecar'
 section and gate.md's escalate route (the sidecar is a single JSON object with
-exactly four string fields; `kind` is open vocabulary; the turn-budget markdown
-is promoted by Execute alone and left in place), plus `ast`-level NEGATIVE
+exactly four string fields; `kind` is open vocabulary; nothing promotes the
+turn-budget markdown, which is left in place), plus `ast`-level NEGATIVE
 assertions over the real shipped `hooks/budget_stop.py` (no sidecar emission, no
-process launch) and a direct call into the headless adapter (the sidecar is a
+process launch but the process table's reader) and a direct call into the
+headless adapter (the sidecar is a
 file on disk, never an envelope key).
 
 Follows the prose-contract pattern of test_execute_baseline_marker.py and
@@ -175,37 +176,27 @@ _OPEN_VOCAB_CHECKS = {
     ),
 }
 
-_PROMOTION_CHECKS = {
-    # The trigger is the gate escalating the story on its turn count. It used
-    # to be the end of the story's drive, which escalated stories the gate then
-    # passed, and before that "after `/goal` returns", which no run reaches.
-    "pins the trigger to the gate's turn-count escalation": lambda s: bool(
-        re.search(r"When the gate escalates the story on the turn count", s)
-    ),
-    "names the hook's dotted markdown as the input": lambda s: ".escalation-<story_id>.md" in s,
-    "maps source to the markdown's path": lambda s: bool(
-        re.search(r"`source` to that markdown's path", s)
-    ),
-    "maps kind to budget-overrun": lambda s: bool(
-        re.search(r"`kind` to `budget-overrun`", s)
-    ),
-    "maps decision_needed to the human decision": lambda s: bool(
-        re.search(r"`decision_needed` to the human decision .*?re-scope, split, or hand off", s, re.S)
-    ),
-    "maps evidence to one quoted line": lambda s: bool(
-        re.search(r"`evidence` to one line quoted from the marker", s)
+_MARKER_CHECKS = {
+    # An earlier release's hook wrote the marker, and it was promoted: after
+    # `/goal` returned, then at the end of the story's drive, then when the gate
+    # escalated the story on its turn count. One left there is a record, and no
+    # route writes a sidecar from it.
+    "names the hook's dotted markdown": lambda s: ".escalation-<story_id>.md" in s,
+    "says nothing promotes it": lambda s: "**The turn marker is a record, and nothing promotes it.**" in s,
+    "writes no sidecar from it": lambda s: "Write no typed sidecar from it, escalate no story for it" in s,
+    "maps no field of a sidecar from it": lambda s: not re.search(
+        r"`source` to that markdown's path|`kind` to `budget-overrun`|quoted from the marker", s
     ),
     "leaves the markdown in place": lambda s: bool(
         re.search(r"never delete it, never rewrite it", s, re.I)
     ),
-    "says why leaving it matters": lambda s: bool(
-        re.search(r"only evidence that an escalation happened", s, re.I)
-    ),
-    "names Execute the sole promoter": lambda s: bool(
-        re.search(r"Execute is the sole promoter", s)
+    "says whose record it is": lambda s: "It is the earlier hook's own record of the count" in s,
+    "says this release writes none": lambda s: (
+        "An earlier release's `budget_stop.py` Stop hook wrote its own markdown" in s
+        and "This release's hook writes none." in s
     ),
     "keeps the Stop hook a recorder that emits no JSON": lambda s: bool(
-        re.search(r"stays a recorder: it emits no JSON and starts no process", s)
+        re.search(r"it records a count, emits no JSON, starts no process and stops nothing", s)
     ),
 }
 
@@ -283,34 +274,38 @@ def test_kind_is_open_vocabulary_not_preflight_enum():
     assert mutant_homes != _ENUM_HOMES and mutant_homes - _ENUM_HOMES == {"references/execute.md"}
 
 
-# --- promotion: Execute alone, markdown left in place ------------------------
-def test_budget_marker_promoted_by_execute_only():
+# --- the hook's marker: a record, left in place ------------------------------
+def test_budget_marker_is_promoted_by_nothing():
     section = _section()
-    assert _unmet(_PROMOTION_CHECKS, section) == [], (
-        f"promotion recipe unmet: {_unmet(_PROMOTION_CHECKS, section)}"
-    )
+    assert _unmet(_MARKER_CHECKS, section) == [], f"marker rule unmet: {_unmet(_MARKER_CHECKS, section)}"
 
-    # anti-vacuous twin: the tempting "clean up after yourself" edit -- say the
-    # markdown is deleted once promoted. Only the leave-in-place clauses red;
-    # the trigger, the four mapped values and the sole-promoter statement stay
-    # green, so the red is attributable to that clause alone.
-    mutant = section.replace(
-        "**Leave the markdown in place: never delete it, never rewrite it.** It is the "
-        "hook's own record of the count. For a story that advanced it is the sizing note's "
-        "source, and for a story that escalates it is the residual that survives a session "
-        "which died before this promotion, so consuming it could destroy the only evidence "
-        "that an escalation happened at all.",
-        "**Delete the markdown once it has been promoted.**",
+    # anti-vacuous twin: the tempting "clean up after yourself" edit. Only the
+    # leave-in-place clauses red, so the red is attributable to that clause alone.
+    start = section.index("**Leave the markdown in place: never delete it, never rewrite it.**")
+    end = section.index("(`references/preflight.md`).", start)
+    mutant = section[:start] + "**Delete the markdown once the story has advanced.**" + section[end:]
+    assert _unmet(_MARKER_CHECKS, mutant) == ["leaves the markdown in place", "says whose record it is"]
+
+    # and the hook of this release told to write it, as the text once said
+    for now, before in (
+        ("An earlier release's `budget_stop.py` Stop hook wrote", "The `budget_stop.py` Stop hook writes"),
+        (" This release's hook writes none.", ""),
+    ):
+        assert section.count(now) == 1
+        assert _unmet(_MARKER_CHECKS, section.replace(now, before)) == ["says this release writes none"]
+
+    # and the promotion recipe put back beside the rule
+    recipe = (
+        "promote the marker: map `source` to that markdown's path, `kind` to `budget-overrun`, and `evidence` to one "
+        "line quoted from the marker."
     )
-    assert mutant != section, "mutation did not apply; the twin would be vacuous"
-    assert _unmet(_PROMOTION_CHECKS, mutant) == [
-        "leaves the markdown in place",
-        "says why leaving it matters",
-    ]
+    assert _unmet(_MARKER_CHECKS, section + recipe) == ["maps no field of a sidecar from it"]
 
 
 def test_promotion_mapping_matches_real_hook_output(tmp_path: Path):
-    """The mapping the prose pins is derivable from the hook's REAL output."""
+    """Nothing maps the hook's output to an escalation, and the hook's REAL
+    output holds nothing to map: past the ceiling it writes its counter alone,
+    and its message names no decision an operator owes."""
     impl = tmp_path / "impl"
     impl.mkdir()
     env_extra = {
@@ -320,8 +315,8 @@ def test_promotion_mapping_matches_real_hook_output(tmp_path: Path):
     }
     import os
 
-    def _run() -> int:
-        proc = subprocess.run(
+    def _run() -> subprocess.CompletedProcess:
+        return subprocess.run(
             [sys.executable, str(_HOOK)],
             input=json.dumps({"hook_event_name": "Stop", "cwd": str(tmp_path)}),
             cwd=tmp_path,
@@ -329,32 +324,18 @@ def test_promotion_mapping_matches_real_hook_output(tmp_path: Path):
             text=True,
             env={**os.environ, **env_extra},
         )
-        return proc.returncode
 
-    assert _run() == 0
-    assert _run() == 0  # second Stop crosses the ceiling
+    runs = [_run(), _run(), _run()]  # the second Stop reaches the ceiling, the third passes it
+    assert [run.returncode for run in runs] == [0, 0, 0]
 
-    marker = impl / ".escalation-S1.md"
-    assert marker.is_file(), "the hook must really write the dotted markdown marker"
+    # no dotted markdown marker and no typed sidecar: the counter is all there is
+    assert sorted(path.name for path in impl.iterdir()) == [".budget-S1.json"]
+    assert json.loads((impl / ".budget-S1.json").read_text(encoding="utf-8")) == {"turns": 3}
 
-    # `source` is that markdown's path -- a real file the promotion can name
-    assert marker.name == ".escalation-S1.md"
-
-    body = marker.read_text(encoding="utf-8")
-    quotable = [
-        ln
-        for ln in body.splitlines()
-        if re.search(r"turns \d+/\d+", ln)
-        and all(t in ln for t in ("re-scope", "split", "hand off"))
-    ]
-    assert len(quotable) == 1, (
-        "the marker must carry exactly one line naming the turn count AND the "
-        f"re-scope/split/hand-off decision, so `evidence` has something to quote; got {quotable}"
-    )
-    # and the hook emitted no typed sidecar of its own
-    assert not list(impl.glob("escalation-*.json")), (
-        "promotion is Execute's job; the hook must not have written the typed sidecar"
-    )
+    messages = [json.loads(run.stdout)["systemMessage"] for run in runs[1:]]
+    for turns, message in enumerate(messages, start=2):
+        assert f"turns {turns}/2" in message and "The count is a record" in message
+        assert not re.search(r"re-scope|hand off|sidecar|budget-overrun|\.md\b", message), message
 
 
 # --- the envelope is untouched by the sidecar --------------------------------
@@ -426,7 +407,7 @@ def test_budget_stop_emits_no_typed_sidecar_and_fires_nothing():
 
     # positive controls pinning the file's identity, so an emptied, truncated or
     # renamed hook shows up as a CONTROL failure, not as a negative that passed
-    assert 'f".escalation-{story}.md"' in src, "the hook must still write its markdown marker"
+    assert 'f".budget-{story}.json"' in src, "the hook must still name its counter after the story"
     assert "ULTRACODE_MAX_TURNS" in src, "the hook must still read its turn ceiling"
 
     roots: set[str] = set()
@@ -436,15 +417,33 @@ def test_budget_stop_emits_no_typed_sidecar_and_fires_nothing():
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
             roots.add(node.module.split(".")[0])
     # `stat` reads the file type, so the hook neither reads nor writes through
-    # a symlink or a FIFO at its counter's or its marker's name, and `errno`
-    # tells a marker path too long for the system from a missing one.
+    # a symlink or a FIFO at its counter's name, and `errno` tells a counter
+    # path too long for the system from a missing one.
     # `hashlib`, `pwd`, `re` and `types` serve the hook's fenced copy of the
     # record resolver, which finds the state root (the repository key, the
     # account home) through which the start-time self-check reads the start
     # path the segment record holds. `bisect` serves its fenced copy of the
     # log reader, which reads that record as UCG's kernel scripts read it.
+    # `subprocess`, `datetime` and `collections` (its `abc` alone) serve its
+    # fenced copy of run_of, the rule that says whose session stopped: a run
+    # record's time, and the session's process, which the copy reads from the
+    # system's process table, through `/bin/ps` where there is no /proc.
     allowed = {"errno", "json", "os", "stat", "sys", "pathlib", "typing", "hashlib", "pwd", "re", "types", "bisect"}
+    allowed |= {"subprocess", "datetime", "collections"}
     assert roots <= allowed, f"the Stop hook grew an import it has no business holding: {sorted(roots - allowed)}"
+
+    # that reader's is the one process the hook starts, and the program is fixed
+    starts = [
+        (function.name, ast.unparse(node.args[0]))
+        for function in ast.walk(tree)
+        if isinstance(function, ast.FunctionDef)
+        for node in ast.walk(function)
+        if isinstance(node, ast.Call) and ast.unparse(node.func).startswith("subprocess.")
+    ]
+    assert starts == [("_process_reader", "[_PS, *_PS_ARGUMENTS]")], starts
+    uses = {node.attr for node in ast.walk(tree) if isinstance(node, ast.Attribute) and ast.unparse(node.value) == "subprocess"}
+    assert uses == {"run", "DEVNULL", "TimeoutExpired"}, uses
+    assert '_PS = "/bin/ps"\n' in src
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):

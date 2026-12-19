@@ -1,0 +1,5 @@
+type: fixed
+scope: ultracode-goal
+summary: |
+  Every sub-skill a run delegates is now briefed to finish its long runs within its own reply, as foreground pieces that each end under the tool's time limit or with a blocking wait; and when a delegated reply ends with a run unfinished, the run checks that no source file is left changed before it resumes that subagent. The finding: a background command a subagent starts ends with its reply, so a test suite or a mutation run a sub-skill left there was cut off part-way, its result was lost, and a source file it had changed for the time of the run stayed changed while the reply read as finished. The stage prose a builder reads grows by the bullet that says so. A script that watches for such runs was rejected, since no script sees a subagent's reply end or can start the rest of its work again; deleting the delegation was rejected too, since the sub-skills do the story's work in a context of their own.
+issues: [327]

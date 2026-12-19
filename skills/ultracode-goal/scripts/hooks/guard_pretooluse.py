@@ -195,6 +195,10 @@ kernel-form class:
     quote pair between the two (`项目''2`, _spelled), which bash reads as the
     same text in every locale, and the deny names each word that holds such a
     pair, the character, the digit and the spelled word (_digit_pairs_text).
+    A word of the call, from the script's path on, that holds an expansion (a
+    `$` or a backquote outside single quotes, or a bare `~`, `*`, `?`, `[` or
+    `{`) is named in the deny too, as written, with the way out: the command's
+    words written out in full (_expansion_text).
     The deny prints the accepted command, the start path and the script's
     path as `shlex.quote` writes them, each such pair spelled so (_quoted), as
     every command the guard prints for a session or the operator is. A script given by a relative path, by its bare name or after
@@ -202,7 +206,17 @@ kernel-form class:
     found by their file names, so they are refused too;
   - a Bash command that runs a script under scripts/hooks/, in any form
     (G-kernel-form-03): Claude Code starts the hooks, and a test run
-    exercises one.
+    exercises one. A glob word of a kernel call, such as `*`, may match such
+    a script's name, so this deny names the expansions of a kernel call too;
+  - a Bash command that repeats a kernel call whose handoff slot is fresh and
+    not taken yet (G-kernel-form-04): for each call it lets through, in the
+    kernel start form, of a script that takes a slot (_HANDOFF_SCRIPTS), the
+    guard writes the session id, tool call id and agent id of its hook input
+    to `runs/handoff/<pid>-<start time>-<command hash>.json` under the state
+    root, keyed by the `claude` process CLAUDE_PID names and by the command's
+    words from the script path onward, and that script takes it (_hand_off,
+    whose section comment says what happens where no slot can be written).
+    The deny says to run the call again and when.
   Where no segment folder holds a readable record with a start path, the
   kernel-form rule fails closed: it refuses every Bash command that runs a
   top-level kernel script but preflight in the kernel start form on the
@@ -552,6 +566,8 @@ if tuple(sys.version_info[:2]) < LOWEST:
 
 import bisect
 import codecs
+import contextlib
+import fcntl
 import fnmatch
 import functools
 import hashlib
@@ -564,6 +580,8 @@ import stat
 import subprocess
 import time
 import unicodedata
+from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
 from typing import NamedTuple, NoReturn
@@ -595,6 +613,7 @@ RULE_CLASSES = (
 RULE_IDS: dict[str, str] = {
     "G-kernel-form-02": "kernel-form",
     "G-kernel-form-03": "kernel-form",
+    "G-kernel-form-04": "kernel-form",
     "G-protected-record-01": "protected-record",
 }
 
@@ -632,6 +651,82 @@ PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
     "ruling": ("pin-break", "interpreter-gone", "hooks-rearmed"),
 }
 
+RUN_END_REASONS = ("session-gone", "record-lost")
+
+# How long a handoff slot counts after the guard wrote it, in seconds.
+HANDOFF_FRESH_SECONDS = 120
+
+# The keys of a git configuration whose value is a program git runs, the name of a tool git starts, or a file git reads
+# further keys from. Each is lowercase, `*` standing for any text, so a key matches once it is lowered.
+GIT_PROGRAM_KEYS = (
+    "alias.*",
+    "browser.*.cmd",
+    "browser.*.path",
+    "core.alternaterefscommand",
+    "core.askpass",
+    "core.editor",
+    "core.fsmonitor",
+    "core.gitproxy",
+    "core.hookspath",
+    "core.pager",
+    "core.sshcommand",
+    "credential.helper",
+    "credential.*.helper",
+    "diff.external",
+    "diff.guitool",
+    "diff.tool",
+    "diff.*.command",
+    "diff.*.textconv",
+    "difftool.*.cmd",
+    "difftool.*.path",
+    "filter.*.clean",
+    "filter.*.process",
+    "filter.*.smudge",
+    "gc.recentobjectshook",
+    "gpg.program",
+    "gpg.*.program",
+    "gpg.ssh.defaultkeycommand",
+    "guitool.*.cmd",
+    "help.browser",
+    "hook.*.command",
+    "imap.tunnel",
+    "include.path",
+    "includeif.*.path",
+    "instaweb.browser",
+    "instaweb.httpd",
+    "interactive.difffilter",
+    "man.viewer",
+    "man.*.cmd",
+    "man.*.path",
+    "merge.guitool",
+    "merge.tool",
+    "merge.*.driver",
+    "mergetool.*.cmd",
+    "mergetool.*.path",
+    "pager.*",
+    "remote.*.receivepack",
+    "remote.*.uploadpack",
+    "remote.*.vcs",
+    "sendemail.cccmd",
+    "sendemail.headercmd",
+    "sendemail.sendmailcmd",
+    "sendemail.smtpserver",
+    "sendemail.tocmd",
+    "sendemail.*.cccmd",
+    "sendemail.*.headercmd",
+    "sendemail.*.sendmailcmd",
+    "sendemail.*.smtpserver",
+    "sendemail.*.tocmd",
+    "sequence.editor",
+    "submodule.*.update",
+    "svn.authorsprog",
+    "tar.*.command",
+    "trailer.*.cmd",
+    "trailer.*.command",
+    "uploadpack.packobjectshook",
+    "web.browser",
+)
+
 KERNEL_SCRIPTS = (
     "carry_build_cache.py",
     "claim_check.py",
@@ -639,6 +734,7 @@ KERNEL_SCRIPTS = (
     "formalize_check.py",
     "gate_eval.py",
     "gate_trail.py",
+    "gate_worktree.py",
     "headless_envelope.py",
     "health_check_fp.py",
     "link_worktree_deps.py",
@@ -651,6 +747,8 @@ KERNEL_SCRIPTS = (
     "probe_servers.py",
     "rearm.py",
     "red_ids.py",
+    "remediation_commit.py",
+    "run_launch.py",
     "status_render.py",
     "story_sizing.py",
 )
@@ -749,9 +847,10 @@ def git_call(
 
 # This hook imports nothing from lib/ (module docstring), so it keeps its own
 # copy of the record resolver, lib/ucg_records.py, between the two fence
-# lines below: the parts of it the start-time self-check calls, each line
-# the module's own, in the module's order, its reader of `.git` left out,
-# since the hook is handed its common dir.
+# lines below: the parts of it the start-time self-check, the handoff slots and
+# the run rules (run_of, run_rules_apply) need, each line the module's own, in
+# the module's order, its reader of `.git` left out, since the hook is handed
+# its common dir. The log_entries they call is the one fenced further below.
 # --- ucg_records copy begin: lib/ucg_records.py, line for line ---
 STATE_ROOT_VARIABLE = "ULTRACODE_STATE_ROOT"
 
@@ -901,6 +1000,301 @@ def record_path(kind: str, common_dir: str | os.PathLike, **parts: object) -> Pa
         raise ValueError(f"{relative} is another record's path")
     base = state_root(common_dir) if home == STATE_ROOT else common_dir_home(common_dir)
     return base / relative
+
+
+# ---------------------------------------------------------------------------
+# The process a run belongs to
+# ---------------------------------------------------------------------------
+
+_PROC = "/proc"
+_PS = "/bin/ps"
+# One `-o` per column: a BSD `ps` takes all that follows a column's `=` as its heading, commas included. The name
+# comes last, since it can hold spaces, and `-ww` keeps it whole.
+_PS_ARGUMENTS = ("-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "lstart=", "-o", "comm=")
+_PS_VARIABLES = {"LC_ALL": "C", "TZ": "UTC0"}
+_PS_TIMEOUT = 10  # seconds
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+# The states of a process that ended and whose entry is still there.
+_ENDED = ("Z", "X")
+
+
+class ProcessTableError(Exception):
+    """A reading of the process table that decides nothing: the message says what could not be read."""
+
+
+class Process(NamedTuple):
+    """A live process, as the process table shows it."""
+
+    pid: int
+    parent: int
+    name: str
+    start_time: int
+
+
+def _process_name(name: str, program: str) -> str:
+    """The name of the process `name` whose program file is `program`: `claude` where that file lies in
+    `claude/versions/`, as an install keeps each version of Claude Code, since one started by that path is named by its
+    version."""
+    return "claude" if f"/{os.path.dirname(program)}".endswith("/claude/versions") else name
+
+
+def _program_file(pid: int | str) -> str:
+    """The program file `/proc` gives for the process `pid`; empty where it gives none, as for another account's."""
+    try:
+        return os.readlink(f"{_PROC}/{pid}/exe")
+    except OSError:
+        return ""
+
+
+def _proc_entry(pid: int | str) -> Process | None:
+    """The live process `/proc` shows under `pid`, from one read of its entry; None when it shows none."""
+    path = f"{_PROC}/{pid}/stat"
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except (FileNotFoundError, ProcessLookupError):  # the second: reaped between the opening and the read
+        return None
+    except OSError as error:
+        raise ProcessTableError(f"{path} cannot be read ({error})") from None
+    # `<pid> (<name>) <state> <parent> ...`, and the name can hold spaces and parentheses.
+    head, _, rest = data.rpartition(b")")
+    number, _, name = head.partition(b"(")
+    fields = os.fsdecode(rest).split()
+    try:
+        entry = Process(int(number), int(fields[1]), _process_name(os.fsdecode(name), _program_file(pid)), int(fields[19]))
+    except (IndexError, ValueError):
+        raise ProcessTableError(f"{path} reads {data[:200]!r}, which is no entry UCG knows") from None
+    return None if fields[0] in _ENDED else entry
+
+
+def _ps_entry(line: str) -> Process | None:
+    """The live process a line of `ps` shows; None for one that ended."""
+    fields = line.split(None, 8)
+    if fields[2:3] and fields[2].startswith(_ENDED):
+        return None
+    try:
+        pid, parent, _, _, month, day, clock, year, name = fields
+        hour, minute, second = clock.split(":")
+        numbers = [int(number) for number in (year, _MONTHS.index(month) + 1, day, hour, minute, second)]
+        started = datetime(*numbers, tzinfo=timezone.utc)
+        return Process(int(pid), int(parent), _process_name(os.path.basename(name), name), int(started.timestamp()))
+    except ValueError:
+        raise ProcessTableError(f"{_PS} printed {line!r}, which is no entry UCG knows") from None
+
+
+def _process_reader() -> Callable[[int], Process | None]:
+    """What gives the live process of a pid, or None, from the system's process table; refused when the table does
+    not show the process that asks, since no pid missing from it could then be told from one that is gone."""
+    if sys.platform == "linux":
+        own = _proc_entry("self")
+        if own is None or own.pid != os.getpid():
+            raise ProcessTableError(f"{_PROC} does not show process {os.getpid()}, which reads it")
+        return _proc_entry
+    try:
+        done = subprocess.run(
+            [_PS, *_PS_ARGUMENTS], env=_PS_VARIABLES, stdin=subprocess.DEVNULL, capture_output=True, timeout=_PS_TIMEOUT
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ProcessTableError(f"{_PS} gave no process table ({error})") from None
+    if done.returncode != 0:
+        raise ProcessTableError(f"{_PS} gave no process table (exit {done.returncode})")
+    lines = {line.split(None, 1)[0]: line for line in os.fsdecode(done.stdout).split("\n") if line.strip()}
+    if str(os.getpid()) not in lines:
+        raise ProcessTableError(f"{_PS} does not show process {os.getpid()}, which reads it")
+    return lambda pid: _ps_entry(lines[str(pid)]) if str(pid) in lines else None
+
+
+def process_entry(pid: int) -> Process | None:
+    """The live process of `pid`, from one reading of the process table; None when no live process has that pid.
+
+    Raises ProcessTableError when the reading decides nothing, or `pid` is no process id.
+    """
+    if type(pid) is not int or pid < 1:
+        raise ProcessTableError(f"{pid!r} is no process id")
+    return _process_reader()(pid)
+
+
+# ---------------------------------------------------------------------------
+# The handoff slots
+# ---------------------------------------------------------------------------
+
+
+def command_hash(words: list[str]) -> str:
+    """The hash of a kernel call: the sha256 of its words from the script path onward, as the shell splits them, in
+    one JSON list whose characters past ASCII are escaped, so no word runs into the next."""
+    return hashlib.sha256(json.dumps(words).encode("ascii")).hexdigest()
+
+
+def fresh_handoff(path: Path, bound: int) -> dict | None:
+    """The handoff slot at `path` while its time lies no more than `bound` seconds from now; None past that, and
+    where no slot can be read there."""
+    try:
+        with open(path, "rb") as handle:
+            slot = json.loads(handle.read())
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(slot["written_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return slot if abs(age.total_seconds()) <= bound else None
+
+
+# ---------------------------------------------------------------------------
+# The run records
+# ---------------------------------------------------------------------------
+
+# The highest schema this release reads of a run record, of an entry of the run-history chain and of an Epic-close
+# record.
+_RUN_SCHEMA = 1
+# The entries of the run-history chain that open a run and that end it.
+RUN_LAUNCH_ENTRY = "run-launch"
+RUN_END_ENTRY = "run-end"
+# The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost.
+LAUNCH_FIELDS = ("run_id", "segment", "session_id", "pid", "start_time", "mode", "written_at")
+# The kind of each value the rules below read of a run record, its run id and its time apart.
+_RUN_RECORD_KINDS = {"schema": int, "epic": str, "session_id": str, "pid": int, "start_time": int}
+
+
+def _written_at(record: dict) -> datetime | None:
+    """The time `record` was written at; None where it holds none that reads, one that names no zone included."""
+    try:
+        moment = datetime.fromisoformat(record["written_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def read_run_record(common_dir: str | os.PathLike, run_id: str) -> dict | None:
+    """The record of the run `run_id`; None where it is missing, cannot be read or is malformed: no JSON object of a
+    schema this release reads, another run's record, or one that lacks what says whose run it is."""
+    try:
+        with open(record_path("run-record", common_dir, run_id=run_id), "rb") as handle:
+            record = json.loads(handle.read().decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(record, dict) or record.get("run_id") != run_id or _written_at(record) is None:
+        return None
+    if any(type(record.get(name)) is not kind for name, kind in _RUN_RECORD_KINDS.items()):
+        return None
+    return record if 1 <= record["schema"] <= _RUN_SCHEMA and record["session_id"] else None
+
+
+def launched_record(common_dir: str | os.PathLike, entry: dict) -> dict | None:
+    """The record of the run the launch entry `entry` opened; None where it is lost: it does not read
+    (read_run_record), or it differs from the entry in a field the entry repeats."""
+    record = read_run_record(common_dir, entry.get("run_id"))
+    if record is None or any(record.get(name) != entry.get(name) for name in LAUNCH_FIELDS):
+        return None
+    return record
+
+
+# ---------------------------------------------------------------------------
+# Which session belongs to which run, and the run rules
+# ---------------------------------------------------------------------------
+
+
+def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:
+    """Every entry of the log of `kind`, the run-history chain or the Epic-close log; none where it is missing, and
+    None where it cannot be read or a newer release wrote one of its entries."""
+    try:
+        with open(record_path(kind, common_dir), "rb") as handle:
+            entries = log_entries(handle.read(), lambda entry: None, lambda text: None)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        return None
+    return entries if all(entry["schema"] <= _RUN_SCHEMA for entry in entries) else None
+
+
+def _names_session(run: dict, hook_input: dict, process: Process | None) -> bool:
+    """Whether `run`, a run record or a launch entry, holds the session id of `hook_input`, or the process `process` by
+    its pid and its start time."""
+    if run.get("session_id") == hook_input.get("session_id"):
+        return True
+    return process is not None and (run.get("pid"), run.get("start_time")) == (process.pid, process.start_time)
+
+
+def _run_ids(common_dir: str | os.PathLike) -> list[str]:
+    """The run id each run record is kept under, in order; none where their folder is missing. Raises OSError where the
+    folder cannot be listed, which `glob` hides on some of the Pythons UCG runs on."""
+    try:
+        names = os.listdir(record_path("run-record", common_dir, run_id="any").parent)
+    except FileNotFoundError:
+        return []
+    return sorted(Path(name).stem for name in names if name.endswith(".json"))
+
+
+def _launches(chain: list[dict]) -> list[dict]:
+    """The launch entries of the run-history chain `chain`, the latest last."""
+    return [entry for entry in chain if entry.get("entry") == RUN_LAUNCH_ENTRY]
+
+
+def _runs_of(common_dir: str | os.PathLike, launches: list[dict], hook_input: dict, process: Process | None) -> list[dict]:
+    """The record of each run that names the session, the latest launch last. Of the runs the launch entries `launches`
+    opened, only the records whose entry names the session are read, since a record that differs from its entry is
+    lost. A record with no launch entry, as where the chain was lost, is read too, and comes before them, by its time.
+    Raises OSError where the records cannot be listed (_run_ids)."""
+    launched = [entry.get("run_id") for entry in launches]
+    unlisted = [read_run_record(common_dir, run_id) for run_id in _run_ids(common_dir) if run_id not in launched]
+    records = sorted((record for record in unlisted if record is not None), key=_written_at)
+    records += [launched_record(common_dir, entry) for entry in launches if _names_session(entry, hook_input, process)]
+    return [record for record in records if record is not None and _names_session(record, hook_input, process)]
+
+
+def _epic_closed(common_dir: str | os.PathLike, run: dict) -> bool:
+    """Whether the Epic-close log holds a record of the Epic of `run` written after its launch. One written in the
+    launch's own second is not known to come after it, and a log that cannot be read closes nothing."""
+    launched = _written_at(run)
+    closes = [close for close in _run_log("epic-close", common_dir) or [] if close.get("epic") == run["epic"]]
+    return any(closed is not None and closed > launched for closed in map(_written_at, closes))
+
+
+def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> dict | None:
+    """The record of the run the session of `hook_input` belongs to, on the repository whose git common dir is
+    `common_dir`; None where it belongs to none.
+
+    `hook_input` is a hook's input, or any mapping that holds the session's `session_id`, as a kernel script has it
+    from its handoff slot. `process` is the session's `claude` process, the one CLAUDE_PID names for a hook and the one
+    walk_to_claude ends at for a script; None where it cannot be told, and then the session id alone decides.
+
+    A session belongs to a run when its session id is the one the run's record holds, or its process is the one the
+    record holds. Of several such runs it is the latest launched, among those that hold its session id where one does.
+    A lost record (launched_record) names no session, and where the records cannot be listed each of them counts as
+    lost. Whether the run ended or its Epic was closed is not asked here.
+    """
+    chain = _run_log("run-history", common_dir) or []
+    try:
+        runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+    except OSError:
+        return None
+    by_id = [run for run in runs if run["session_id"] == hook_input.get("session_id")]
+    return (by_id or runs or [None])[-1]
+
+
+def run_rules_apply(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> bool:
+    """Whether the run rules apply to the session of `hook_input`, whose `claude` process is `process`, on the
+    repository whose git common dir is `common_dir`, each given as run_of takes it.
+
+    They apply while a run the session belongs to has no Epic-close record of its Epic after its launch: the end of the
+    run alone lifts nothing. They apply to every session while the run-history chain cannot be read, or holds a launch
+    with no run-end entry whose run record is lost, and while the run records cannot be listed. And where the session
+    gives no session id or no process, so that it may be the one a record names, they apply to it as to that one while
+    the run has no run-end entry. Every other session keeps the behaviour it has outside a run.
+    """
+    chain = _run_log("run-history", common_dir)
+    if chain is None:
+        return True
+    ended = [entry.get("run_id") for entry in chain if entry.get("entry") == RUN_END_ENTRY]
+    launches = _launches(chain)
+    still_open = [launched_record(common_dir, entry) for entry in launches if entry.get("run_id") not in ended]
+    if None in still_open:
+        return True
+    try:
+        runs = _runs_of(common_dir, launches, hook_input, process)
+    except OSError:
+        return True
+    session_id = hook_input.get("session_id")
+    if process is None or not isinstance(session_id, str) or not session_id:
+        runs += still_open
+    return any(not _epic_closed(common_dir, run) for run in runs)
 # --- ucg_records copy end ---
 
 
@@ -1537,7 +1931,10 @@ def _read_event() -> object:
 
 
 def _allow() -> NoReturn:
-    """No decision needed: stay silent, let the normal permission flow run."""
+    """No decision needed: stay silent, let the normal permission flow run. A kernel call that takes a handoff slot
+    gets it here (_hand_off), once every gate let the call through, so a call the guard refuses leaves none."""
+    if _handoff_calls:
+        _hand_off(*_handoff_calls.pop())
     sys.exit(0)
 
 
@@ -6643,7 +7040,10 @@ def _mem_gate(event: dict, impl: Path | None) -> None:
 # word, or its part after the last `/` (_named). The
 # command is read as written, without the heredoc bodies only `cat` or `tee`
 # read (_heredoc_data_cuts), as _lexable gives it, with each extglob group
-# read as a `*`, and with each `$'...'` decoded; each reading is cut into
+# read as a `*`, and with each `$'...'` decoded, each of these also with every
+# backslash-newline pair bash takes out gone (_joined_lines), and with every
+# such pair gone whatever the quotes, since an apostrophe in a comment opens no
+# quote, so a name split over two lines counts; each reading is cut into
 # segments quote-aware, and only where no reading's quoting parses, quote-blind.
 # A segment's command word counts in those segments, and in the text a shell
 # runs in the command (_shell_payloads: a substitution's body, and each word of
@@ -6652,6 +7052,7 @@ def _mem_gate(event: dict, impl: Path | None) -> None:
 # Each way of reading can only add a script run, never take one away.
 _KERNEL_FORM_RULE = "G-kernel-form-02"
 _HOOK_SCRIPT_RULE = "G-kernel-form-03"
+_HANDOFF_RULE = "G-kernel-form-04"
 _KERNEL_START_FLAGS = ("-I", "-S", "-B")
 
 # The command words that run what their arguments name.
@@ -7489,7 +7890,9 @@ def _kernel_segments(
 ) -> tuple[list[list[str]], list[list[str]], list[tuple[str, int]]]:
     """The segments of a command whose first word is a command word, and every segment, each as words, and each text a
     package manager's own simple command hands to a shell, with the levels left to read in it, whose segments are in
-    neither, read as the section comment above says: the command's own segments (_text_segments); then the text a shell
+    neither, read as the section comment above says: the command's own segments (_text_segments), and those of the
+    command with each backslash-newline pair bash takes out gone (_joined_lines), and with every such pair gone,
+    whatever the quotes, where a comment or an ANSI-C quote misleads that reading; then the text a shell
     runs in it (_payload_texts), taken from the command before its glob characters are read as text, `depth` levels
     down, cut quote-aware, and quote-blind where _shell_structure is unsure of it (_unsure_pieces), a quote-blind piece
     that starts inside quotes counting for its words alone; past the depth cap, the words of text that still hands some
@@ -7499,6 +7902,14 @@ def _kernel_segments(
     raw, own_heads, own_every, payloads = _text_segments(command)
     heads, every = list(own_heads), list(own_every)
     calls: list[tuple[str, int]] = []
+    for joined in (_joined_lines(raw), raw.replace("\\\n", "")):
+        if joined == raw or (joined, depth) in read:
+            continue
+        read.add((joined, depth))
+        joined_heads, joined_every, joined_calls = _kernel_segments(joined, depth, read)
+        heads += joined_heads
+        every += joined_every
+        calls += joined_calls
     if depth:
         for payload, package in payloads:
             if package:
@@ -7781,12 +8192,128 @@ def _digit_pairs_text(command: str) -> str:
     )
 
 
+# What a shell expands in a word outside every quote, beside a `$` and a backquote, which it reads inside double quotes
+# too: a tilde, a glob and a brace.
+_EXPANDS_BARE = frozenset("~*?[{")
+
+
+def _expansion_at(word: str) -> int | None:
+    """Where `word`, as a command writes it, first holds what the exact form refuses as an expansion: a `$` or a
+    backquote outside single quotes, an escaped one included, or a bare `~`, `*`, `?`, `[` or `{`; None for none."""
+    quote = ""
+    index, size = 0, len(word)
+    while index < size:
+        char = word[index]
+        escapes = char == "\\" and quote != "'"
+        read = word[index + 1 : index + 2] if escapes else char
+        if quote != "'" and read in ("$", "`"):
+            return index
+        if not quote and char in _EXPANDS_BARE:
+            return index
+        if char in "'\"" and quote in ("", char):
+            quote = "" if quote else char
+        index += 2 if escapes else 1
+    return None
+
+
+def _written_commands(command: str, depth: int = _PAYLOAD_DEPTH) -> list[list[str]]:
+    """The words of each simple command of `command` as written, quotes and escapes kept, and of those a substitution
+    in it runs, `depth` levels down. A redirection with its target, a heredoc's body and a comment are no words. From
+    text the scan is unsure of on, the words are those plain quoting gives, all of the command they stand in."""
+    text = _joined_lines(command)
+    commands: list[list[str]] = [[]]
+    scan = _ShellScan(text)
+    target = False  # the next word is a redirection's target
+    index, size = 0, len(text)
+    try:
+        while index < size:
+            char = text[index]
+            if char in " \t":
+                index += 1
+            elif char == "\n":
+                commands.append([])
+                index = scan.bodies(index + 1)
+            elif char == "#":
+                end = text.find("\n", index)
+                index = size if end == -1 else end
+            elif char in _SCAN_META and not text.startswith(("<(", ">("), index):
+                operator = next((op for op in _SCAN_OPERATORS if text.startswith(op, index)), char)
+                index += len(operator)
+                if operator in ("<<", "<<-"):
+                    index = scan.heredoc(index, index, operator == "<<-", index)
+                elif operator in _SCAN_REDIRECTIONS:
+                    target = True
+                else:
+                    commands.append([])
+            else:
+                end = scan.word(index)
+                if not target:
+                    commands[-1].append(text[index:end])
+                target = False
+                index = end
+    except (_ScanUnsure, RecursionError):
+        commands[-1] += _shell_words(text[index:])
+    if depth:
+        past = 0
+        for start, stop in sorted(scan.substitutions):
+            # The substitutions inside this one are read with its own text.
+            if start >= past:
+                commands += _written_commands(text[start:stop], depth - 1)
+                past = stop
+        for body in scan.backquotes:
+            commands += _written_commands(body, depth - 1)
+    return commands
+
+
+def _script_at(words: list[str]) -> int | None:
+    """Where in `words`, each as a command writes it, the first that names a top-level kernel script stands: as written,
+    else with its quotes off, where they split the name (`pre'flight'_check.py`); None where none does."""
+    names = _kernel_names()[0]
+    for read in (words, [re.sub(r"""['"]""", "", word) for word in words]):
+        for index, word in enumerate(read):
+            if _named(word, names, "scripts"):
+                return index
+    return None
+
+
+def _expansion_text(command: str) -> str:
+    """Where a call of a top-level kernel script in `command` holds an expansion in a word from the script's path on,
+    the sentences a kernel-form deny adds: each such word, as written, one longer than _SEGMENT_SHOWN cut to the text
+    around its first expansion, and the way out; empty where none does."""
+    held: list[str] = []
+    for words in _written_commands(command):
+        at = _script_at(words)
+        head = _strip_leading_noise(words)
+        # A command that only carries text naming the script, such as a message, is no call of it.
+        if at is None or not head or not _runner(head):
+            continue
+        for word in words[at:]:
+            found = _expansion_at(word)
+            if found is None:
+                continue
+            start = max(0, found - _SEGMENT_SHOWN // 2) if len(word) > _SEGMENT_SHOWN else 0
+            stop = start + _SEGMENT_SHOWN
+            held.append(("..." if start else "") + word[start:stop] + ("..." if stop < len(word) else ""))
+    if not held:
+        return ""
+    shown = list(dict.fromkeys(held))
+    return (
+        f"The command holds an expansion in the word{'s' if len(shown) > 1 else ''} "
+        + ", ".join(f"`{word}`" for word in shown)
+        + ". The shell may put other text in place of one before the script starts, so the guard lets through no kernel "
+        "call that holds a `$` or a backquote outside single quotes, or a `~`, `*`, `?`, `[` or `{` outside quotes. The "
+        "way out of an expansion: write the command's words out in full, each as the text the script is to get, in "
+        "single quotes where that text holds such a character. "
+    )
+
+
 @functools.lru_cache(maxsize=1024)
 def _joined_lines(text: str) -> str:
     """`text` with each backslash-newline pair taken out where bash takes it out before it splits words: outside
     quotes and inside double quotes, never inside single quotes. Quotes are read as plain quoting; from a `$`, a
     backquote or a `#` on, where bash may read them otherwise (an ANSI-C quote, a comment), the exact form refuses the
-    command whatever this gives."""
+    command whatever this gives. That reason holds for the exact form alone: the search for script names also reads the
+    text with every such pair taken out, whatever the quotes (_kernel_segments)."""
     out: list[str] = []
     quote = ""
     index, size = 0, len(text)
@@ -7868,6 +8395,8 @@ def _hook_script_gate(command: str) -> None:
             f"{', '.join(names)}, a script under scripts/hooks/, which no tool call runs on this repository, which a "
             "segment launch pinned. The way out: Claude Code starts the hooks itself, from the hook commands in the "
             "local settings file, and a test run exercises one (the hook's tests start it on a sample input). "
+            # A glob of a kernel call may match a hook script's name, and this deny then comes first.
+            + _expansion_text(command)
             + _message_way("a hook script")
         )
 
@@ -7925,6 +8454,7 @@ def _no_start_gate(command: str) -> None:
         "cannot tell the kernel start form its kernel calls run in, and it refuses them rather than keep 8.0.0's "
         "rules. A folder with no record, or with one that cannot be read, is no segment's. "
         + _digit_pairs_text(command)
+        + _expansion_text(command)
         + way_out[0].upper()
         + way_out[1:]
         + " "
@@ -7963,9 +8493,111 @@ def _kernel_start_gate(command: str) -> None:
             "a segment launch pinned. Here a kernel script runs only as a command of its own, one simple command: "
             "the recorded start path, then -I -S -B, then the script's path in this skill's scripts folder, then "
             "its arguments, with nothing before or after it (no assignment, wrapper, pipe, redirection, other "
-            "statement or substitution). " + _digit_pairs_text(command) + f"The way out: {'; and '.join(ways)}. "
+            "statement or substitution). "
+            + _digit_pairs_text(command)
+            + _expansion_text(command)
+            + f"The way out: {'; and '.join(ways)}. "
             + _message_way("a kernel script")
         )
+
+
+# --- Handoff slots ------------------------------------------------------------------
+# A kernel script needs the session it runs in, and only this hook's input names it. So when the guard lets through a
+# kernel call, in the kernel start form, of a script that takes a slot (_HANDOFF_SCRIPTS), it writes that input's
+# session id, tool call id and agent id to one record, the handoff slot, whose name is its key: the pid and the start
+# time of the `claude` process CLAUDE_PID names in the guard's own environment, and the hash of the command's words
+# from the script path onward (command_hash, fenced above). The script the call starts builds the same key from the
+# process it runs under and its own command line, takes the slot and removes it (take_handoff, lib/ucg_records.py).
+#
+# A slot nobody took counts for HANDOFF_FRESH_SECONDS. While one is there, a second call with the same key is refused:
+# the two scripts could not be told apart by it. A slot past that time is replaced. Reading the slot and writing it are
+# one step for two guards at once, under a lock on `runs/handoff.lock`, which lies beside the folder and not in it.
+#
+# Where the guard can write no slot (CLAUDE_PID names no live process, the hook input holds no session id, the folder
+# cannot be written), it lets the call through, as it always has: a script that needs the slot then refuses, and its
+# refusal names the ways out.
+_HANDOFF_SCRIPTS = ("run_launch.py", "resolve_write.py", _PREFLIGHT, "remediation_commit.py")
+_UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+# The call being decided, when it is one that takes a slot: the hook event, and its words from the script path onward.
+_handoff_calls: list[tuple[dict, list[str]]] = []
+
+
+def _handoff_words(command: str) -> list[str] | None:
+    """The words of `command` from the script path onward when it is a kernel call, in the kernel start form on a
+    pinned repository, of a script that takes a handoff slot; None for any other command. Where no segment folder
+    holds a readable record with a start path, the form is the one _no_start_gate lets through, on the start path the
+    guard's own hook command names."""
+    if _pinned_common_dir() is None:
+        return None
+    start = _kernel_start() or _own_start()
+    if start is None or not _exact_kernel_call(command, start):
+        return None
+    words = _exact_words(command)[4:]
+    return words if os.path.basename(words[0]) in _HANDOFF_SCRIPTS else None
+
+
+def _session_process() -> Process | None:
+    """The live process CLAUDE_PID names in the guard's own environment; None where it names none, or the process
+    table cannot be read."""
+    try:
+        return process_entry(int(os.environ.get("CLAUDE_PID", "")))
+    except (ValueError, ProcessTableError):
+        return None
+
+
+def _hand_off(event: dict, words: list[str]) -> None:
+    """Write the handoff slot of the kernel call `words`, which the guard lets through, or refuse the call while a
+    fresh slot of the same key is there."""
+    claude, session_id = _session_process(), event.get("session_id")
+    if claude is None or not isinstance(session_id, str) or not session_id:
+        return
+    identity = {"pid": claude.pid, "start_time": claude.start_time, "command_hash": command_hash(words)}
+    try:
+        slot = record_path("handoff-slot", _pinned_common_dir(), **identity)
+        slot.parent.mkdir(parents=True, exist_ok=True)
+        with _handoff_lock(slot.parent):
+            held = fresh_handoff(slot, HANDOFF_FRESH_SECONDS)
+            if held is not None:
+                _deny_unconsumed(os.path.basename(words[0]), held)
+            names = {name: event.get(name) for name in ("session_id", "tool_use_id", "agent_id")}
+            written_at = datetime.now(timezone.utc).strftime(_UTC_FORMAT)
+            _write_slot(slot, {"schema": 1, **names, **identity, "written_at": written_at})
+    except OSError as error:
+        _note(f"UltraCode-Goal guard: no handoff slot written for this kernel call ({error}).")
+
+
+@contextlib.contextmanager
+def _handoff_lock(folder: Path):
+    """Hold the lock of the slots folder `folder` for the body of a `with`; another guard that holds it is waited for."""
+    flags = os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC  # only ever locked, so nothing in it is written over
+    lock = os.open(folder.with_name(folder.name + ".lock"), flags, 0o600)
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
+    finally:
+        os.close(lock)
+
+
+def _write_slot(slot: Path, record: dict) -> None:
+    """Write `record` as the slot at `slot`, in place of one past its time or a file that holds none. The script that
+    takes it starts once the guard has ended, so it meets the slot whole; a slot cut off part-way reads as none."""
+    slot.unlink(missing_ok=True)
+    handle = os.open(slot, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o600)
+    with os.fdopen(handle, "a", encoding="utf-8") as out:
+        out.write(json.dumps(record) + "\n")
+
+
+def _deny_unconsumed(script: str, held: dict) -> NoReturn:
+    """Refuse the call of `script` whose key the fresh slot `held` has."""
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(held["written_at"])
+    left = int(HANDOFF_FRESH_SECONDS - age.total_seconds()) + 1
+    _deny(
+        f"UltraCode-Goal guard, rule {_HANDOFF_RULE}: refusing this Bash command, because the guard let the same call "
+        f"of the kernel script {script} through from this Claude Code process at {held['written_at']}, and the handoff "
+        "slot it wrote then, by which that call's script learns its session, is still there: no script took it yet. "
+        "The way out: run it again, once the call before it has ended, or, where no script takes that slot, in about "
+        f"{left} seconds, when it stops counting."
+    )
 
 
 # --- UCG's records ------------------------------------------------------------------
@@ -8866,6 +9498,9 @@ def _decide() -> None:
     _hook_script_gate(command)
     _kernel_start_gate(command)
     _bash_records_gate(event)
+    words = _handoff_words(command)
+    if words is not None:
+        _handoff_calls.append((event, words))
 
     try:
         verbs, unknown = _classify(command)

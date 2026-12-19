@@ -1,0 +1,5 @@
+type: fixed
+scope: ultracode-goal
+summary: |
+  The gate trail no longer lists the total row of a trace matrix as an acceptance criterion. `scripts/gate_trail.py` took every row with text in the criterion column, so a matrix that closes with a `**Total**` row gave the story one criterion too many, with the story's verdict and commits beside it. A row whose criterion cell reads `total` or `totals`, its emphasis marks aside, is now left out.
+issues: [364]

@@ -157,7 +157,7 @@ def test_a_real_path_named_in_another_case_matches_where_the_filesystem_ignores_
     # staged `src/guard.py` are one file, and exists() says yes to both, so the
     # exact-match rule read the named path as not in the diff.
     if not _case_insensitive(repo):
-        pytest.skip("needs a case-insensitive filesystem (the Windows leg runs it)")
+        pytest.skip("needs a case-insensitive filesystem (the macOS job runs it)")
     _stage(repo, "src/guard.py")
     out = cc.check("edit `Src/Guard.py`", repo)
     assert out["named"] == ["Src/Guard.py"]
@@ -169,7 +169,7 @@ def test_the_index_spelling_matches_after_a_case_only_rename(repo):
     # (`docs/README.md`) and the work tree's (`docs/readme.md`) apart, and a
     # text may use either; both name the staged file.
     if not _case_insensitive(repo):
-        pytest.skip("needs a case-insensitive filesystem (the Windows leg runs it)")
+        pytest.skip("needs a case-insensitive filesystem (the macOS job runs it)")
     (repo / "docs").mkdir()
     _stage(repo, "docs/README.md")
     os.rename(repo / "docs" / "README.md", repo / "docs" / "readme.md")
@@ -199,7 +199,7 @@ def test_a_digits_only_segment_named_in_another_case_matches(repo):
     # `Docs/2024` names the staged `docs/2024/notes.md` where case is ignored:
     # the probe swaps `docs`, since `2024` has no case to swap.
     if not _case_insensitive(repo):
-        pytest.skip("needs a case-insensitive filesystem (the Windows leg runs it)")
+        pytest.skip("needs a case-insensitive filesystem (the macOS job runs it)")
     (repo / "docs" / "2024").mkdir(parents=True)
     _stage(repo, "docs/2024/notes.md")
     assert cc.check("see `Docs/2024/`", repo)["not_in_diff"] == []

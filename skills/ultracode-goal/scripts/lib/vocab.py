@@ -24,12 +24,20 @@ equal to this module, value for value. A change here is made there too.
   the stage text write.
 - ``PIN_HISTORY_CLASSES``: the classes of a pin-history entry, each with the
   reasons an entry of that class gives.
+- ``RUN_END_REASONS``: the reasons of a run-end entry of the run-history chain a
+  later launch writes for a run whose ``claude`` process is gone: its record
+  stood as it was written, or was missing, unreadable or changed.
+- ``HANDOFF_FRESH_SECONDS``: how long a handoff slot counts after the guard wrote
+  it: past that it stops no call, and no kernel script takes it.
+- ``GIT_PROGRAM_KEYS``: the keys of a git configuration whose value is a program, as
+  patterns: the ones a story start lists from the repository's own configuration.
 - ``KERNEL_SCRIPTS``: the top-level kernel scripts, every script directly under
   ``scripts/`` but the three install-time ones (``merge_config.py``,
   ``merge_customization.py`` and ``merge_help_csv.py``), which run through uv.
 
 Every class, kind and reason is lowercase kebab-case. Each table here is plain
-data: tuples and dicts of strings, so the guard's copy reads as the same values.
+data, tuples and dicts of strings, and the bound is a number, so the guard's copy
+reads as the same values.
 
 Stdlib only.
 """
@@ -53,6 +61,7 @@ RULE_CLASSES = (
 RULE_IDS: dict[str, str] = {
     "G-kernel-form-02": "kernel-form",
     "G-kernel-form-03": "kernel-form",
+    "G-kernel-form-04": "kernel-form",
     "G-protected-record-01": "protected-record",
 }
 
@@ -90,6 +99,82 @@ PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
     "ruling": ("pin-break", "interpreter-gone", "hooks-rearmed"),
 }
 
+RUN_END_REASONS = ("session-gone", "record-lost")
+
+# How long a handoff slot counts after the guard wrote it, in seconds.
+HANDOFF_FRESH_SECONDS = 120
+
+# The keys of a git configuration whose value is a program git runs, the name of a tool git starts, or a file git reads
+# further keys from. Each is lowercase, `*` standing for any text, so a key matches once it is lowered.
+GIT_PROGRAM_KEYS = (
+    "alias.*",
+    "browser.*.cmd",
+    "browser.*.path",
+    "core.alternaterefscommand",
+    "core.askpass",
+    "core.editor",
+    "core.fsmonitor",
+    "core.gitproxy",
+    "core.hookspath",
+    "core.pager",
+    "core.sshcommand",
+    "credential.helper",
+    "credential.*.helper",
+    "diff.external",
+    "diff.guitool",
+    "diff.tool",
+    "diff.*.command",
+    "diff.*.textconv",
+    "difftool.*.cmd",
+    "difftool.*.path",
+    "filter.*.clean",
+    "filter.*.process",
+    "filter.*.smudge",
+    "gc.recentobjectshook",
+    "gpg.program",
+    "gpg.*.program",
+    "gpg.ssh.defaultkeycommand",
+    "guitool.*.cmd",
+    "help.browser",
+    "hook.*.command",
+    "imap.tunnel",
+    "include.path",
+    "includeif.*.path",
+    "instaweb.browser",
+    "instaweb.httpd",
+    "interactive.difffilter",
+    "man.viewer",
+    "man.*.cmd",
+    "man.*.path",
+    "merge.guitool",
+    "merge.tool",
+    "merge.*.driver",
+    "mergetool.*.cmd",
+    "mergetool.*.path",
+    "pager.*",
+    "remote.*.receivepack",
+    "remote.*.uploadpack",
+    "remote.*.vcs",
+    "sendemail.cccmd",
+    "sendemail.headercmd",
+    "sendemail.sendmailcmd",
+    "sendemail.smtpserver",
+    "sendemail.tocmd",
+    "sendemail.*.cccmd",
+    "sendemail.*.headercmd",
+    "sendemail.*.sendmailcmd",
+    "sendemail.*.smtpserver",
+    "sendemail.*.tocmd",
+    "sequence.editor",
+    "submodule.*.update",
+    "svn.authorsprog",
+    "tar.*.command",
+    "trailer.*.cmd",
+    "trailer.*.command",
+    "uploadpack.packobjectshook",
+    "web.browser",
+)
+
 KERNEL_SCRIPTS = (
     "carry_build_cache.py",
     "claim_check.py",
@@ -97,6 +182,7 @@ KERNEL_SCRIPTS = (
     "formalize_check.py",
     "gate_eval.py",
     "gate_trail.py",
+    "gate_worktree.py",
     "headless_envelope.py",
     "health_check_fp.py",
     "link_worktree_deps.py",
@@ -109,6 +195,8 @@ KERNEL_SCRIPTS = (
     "probe_servers.py",
     "rearm.py",
     "red_ids.py",
+    "remediation_commit.py",
+    "run_launch.py",
     "status_render.py",
     "story_sizing.py",
 )

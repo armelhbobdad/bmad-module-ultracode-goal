@@ -32,8 +32,8 @@ reads it:
     taking step 5's red route when the re-measure is red;
   - ucg-resolve closes the escalation only with the records on disk, a partly
     recorded AC only on a record it does not already name or a written
-    narrowing, and that close writes `.regate-<story_id>` and resets the
-    story's turn counter;
+    narrowing, and that close writes `.regate-<story_id>` and leaves the
+    story's turn counter alone;
   - finalize.md files it under the escalated route.
 
 test_operator_owed.py pins the script; this pins the routing. The documented
@@ -273,7 +273,8 @@ def test_the_escalate_bullet_names_the_unread_matrix():
     bullet = next(ln for ln in GATE.splitlines() if ln.startswith("- **`escalate`**"))
     case = "a FAIL whose operator-evidence check could not read trace's coverage matrix, `evaluated: false` above"
     assert case in bullet
-    assert bullet.index("gate_status NOT_EVALUATED") < bullet.index(case) < bullet.index("budget exhausted")
+    assert bullet.index("gate_status NOT_EVALUATED") < bullet.index(case) < bullet.index("a FAIL only operator evidence can change, above")
+    assert "budget" not in bullet
 
 
 def test_the_close_keys_on_the_phrase_the_gate_opens_with():
@@ -484,10 +485,10 @@ def test_every_surface_keys_the_owed_class_on_operator_evidence():
 # --- the re-gate a closed escalation owes, and a record that covers part of an AC ---
 
 
-def test_ucg_resolve_writes_the_regate_marker_and_resets_the_counter():
+def test_ucg_resolve_writes_the_regate_marker_and_leaves_the_counter():
     """Without the marker the resume re-drove the closed story from step 0,
-    where its grown turn count could escalate it and steps 1-4 could commit
-    past the commit the operator's records were made at."""
+    where steps 1-4 could commit past the commit the operator's records were
+    made at. The turn count is a record, so no close resets it."""
     close = re.search(r"- \*\*`close`\*\*.*?(?=\n- \*\*`|\n\n)", RESOLVE, re.DOTALL)
     assert close is not None
     text = _norm(close.group(0))
@@ -495,9 +496,9 @@ def test_ucg_resolve_writes_the_regate_marker_and_resets_the_counter():
     assert "`{workflow.implementation_artifacts}/.regate-<story_id>`" in operator
     assert "`sha=` the assessed commit" in operator
     assert "`decision=` the id you closed" in operator
-    assert "`{workflow.implementation_artifacts}/.budget-<story_id>.json`" in operator
+    assert ".budget-" not in operator
     assert "routes the story `gate-owed`" in operator
-    assert "There is no counter reset" not in RESOLVE
+    assert "never re-driven from step 0, where a commit past the assessed one would make the records stale" in operator
 
 
 _FOURTH_CASE = "**A fourth case: a closed `operator-evidence-owed` story owes a re-gate, not a re-drive.**"
@@ -510,9 +511,9 @@ def test_execute_resume_rule_re_gates_a_closed_operator_evidence_story():
     paragraph = _norm(EXECUTE[EXECUTE.index(_FOURTH_CASE) :].split("\n\n")[0])
     for token in (
         "`{workflow.implementation_artifacts}/.regate-<story_id>`",
-        "resets the story's turn counter",
+        "it deletes the sidecar and writes `{workflow.implementation_artifacts}/.regate-<story_id>`",
         "the route is `gate-owed`",
-        "skipping step 0's turn-ceiling read and steps 1 through 4",
+        "skipping steps 1 through 4",
         "Commit nothing before that gate",
         "A `stale` marker",
         "routes as if it were absent",

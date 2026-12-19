@@ -260,9 +260,9 @@ def test_step5_keeps_the_dirty_tree_check():
 def test_retired_claims_stay_out(phrase: str):
     """Two claims that were wrong and must not come back.
 
-    The guard is DISARMED during step 2 (the stale-hook pre-arming paragraph
-    mandates it before any remediation commit), so it cannot deny a remediation
-    commit. And the generic "clear each remediable blocker" instruction already
+    Step 2 makes the branch with `run_launch.py` and its commit with
+    `remediation_commit.py`, two kernel calls the guard lets through while the
+    hooks stay armed, so it does not deny the remediation. And the generic "clear each remediable blocker" instruction already
     covers git_branch, so the omission was a gap in the enumerated list, not a
     structural deadlock.
     """

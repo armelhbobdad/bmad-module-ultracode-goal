@@ -105,6 +105,7 @@ ADOPTED = frozenset(
         ("operator_owed.py", "gate_eval"),
         ("preflight_check.py", "gate_eval"),
         ("preflight_check.py", "red_ids"),
+        ("run_launch.py", "preflight_check"),
         ("status_render.py", "gate_trail"),
         ("status_render.py", "preflight_check"),
     }

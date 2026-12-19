@@ -1,11 +1,10 @@
-"""Execute: the route for a row that is well-formed and too large to drive.
+"""Execute: the route for a row the operator asked to split.
 
 Filed four separate times against one Epic, which took the decomposition path
 SEVEN times and re-derived the reasoning from scratch on each, because the stage
-file described no such route. Both of the routes it did offer are wrong for this
-case: driving the row reaches the turn bound with markers on disk and no commit,
-and escalating reaches the same conclusion having first spent the whole budget
-proving what an AC count showed in five minutes.
+file described no such route. The section says how a split is made. It decides
+none: it once held a row against the per-story turn ceiling, and turns are a
+record, so a row is driven whole unless the operator has asked for a split.
 
 The conventions pinned here are PROPERTIES OF THE SHIPPED DRIVER, not taste, and
 `test_drive_epic.py` exercises the driver side. They are asserted as prose here
@@ -15,6 +14,7 @@ Stdlib + pytest only.
 """
 
 import ast
+import hashlib
 import re
 from pathlib import Path
 
@@ -42,55 +42,18 @@ _CHECKS = {
     "names what to count": lambda s: bool(
         re.search(r"acceptance criteria and tasks", s, re.I)
     ),
-    # Scoped to the sizing sentence, not a bare mention: the placeholder also
-    # appears in the /goal condition and the work bound, so a file-wide check
-    # for it passes on a file with no sizing rule at all.
-    "keys the threshold on the turn ceiling": lambda s: bool(
-        re.search(r"implausible against `\{workflow\.max_turns_per_story\}`", s)
-    ),
-    # The threshold reads the criteria alone. Criteria plus tasks flagged 25 of
-    # one real Epic's 30 rows and 4 of another's 5, nearly all then driven whole,
-    # so nearly every row cost a recorded override.
-    "counts criteria, not criteria plus tasks, for the threshold": lambda s: bool(
+    # Nothing in the section decides a split: the count test against the turn
+    # ceiling, its threshold, its tie-break and its override are gone.
+    "drives the row whole unless the operator asked for a split": lambda s: bool(
         re.search(
-            r"acceptance-criteria count reaches roughly half of `\{workflow\.max_turns_per_story\}`",
+            r"That count says what the story owes and decides no split: drive the row whole, however many criteria or "
+            r"tasks it holds, unless the operator has asked for a split",
             s,
         )
     ),
-    "keeps the tasks out of the threshold": lambda s: bool(
-        re.search(r"keep them out of the threshold", s)
-    ),
-    # The Stop hook counts responses, so the turn count follows how a drive
-    # waits. A threshold justified as a turn forecast is justified by a count
-    # the hook does not keep.
-    "says the threshold is not a turn forecast": lambda s: bool(
-        re.search(r"not a forecast of turns", s)
-    ),
-    # The tie-break compares criteria counts and reads no turns, since no
-    # record holds the turns a driven row used. A /ucg-resolve close resets or
-    # deletes `.budget-<story_id>.json`, and a later session's responses keep
-    # landing on the last story `.current-story` named, so one real Epic's
-    # files read 11 and 12 for rows logged at 7 and 9. The count the gate logs
-    # from that file carries both: a row that escalated at 25 logged 1 beside
-    # the verdict that advanced it, after its close reset the file.
-    "the tie-break compares criteria counts and reads no turns": lambda s: bool(
-        re.search(
-            r"Tie-break against this Epic's own record: the criteria counts of rows already driven cleanly "
-            r"versus rows already split;",
-            s,
-        )
-        and re.search(r"The tie-break reads no turn counts\.", s)
-    ),
-    "says no record holds the turns a driven row used, the logged count included": lambda s: bool(
-        re.search(r"no record holds the turns a driven row used", s)
-        and re.search(r"`/ucg-resolve` resets or deletes its `\.budget-<story_id>\.json`", s)
-        and re.search(r"adds each response of a later session to the story `\.current-story` still names", s)
-        and re.search(r"and a count logged from it beside a gate verdict, can hold fewer turns than the row used", s)
-    ),
-    # The sizing call's keys as `story_sizing.py` prints them: the ratio is the
-    # criteria over the ceiling, and the summed `load` is gone.
-    "says the sizing call's ratio is the criteria over the ceiling": lambda s: bool(
-        re.search(r"returning `ratio` \(the criteria count over the ceiling\)", s)
+    "says the sizing call's two fields decide nothing": lambda s: bool(
+        re.search(r"returning `ratio` \(the criteria count over the value passed\) and `implausible` for the record", s)
+        and re.search(r"Neither field asks for a split or rules one out", s)
     ),
     # #247: a row that is not a decomposed child and has no story file has no
     # criteria to count. A resume can meet one, and step 1's draft comes after
@@ -121,7 +84,6 @@ _CHECKS = {
             s,
         )
     ),
-    "says do not start the story": lambda s: bool(re.search(r"do not start the story", s, re.I)),
     "calls decomposition a legitimate terminal": lambda s: bool(
         re.search(r"legitimate terminal for an invocation", s, re.I)
     ),
@@ -184,41 +146,74 @@ def test_the_sizing_rule_claims_no_turn_per_criterion():
     assert "`load`" not in text
 
 
-# The tie-break's turn sources this branch shipped before it read none: the
-# live counter (1fa0c56), then the count logged from it beside the advancing
-# verdict (b753d15), which a close's reset and a later session reach too.
-_LIVE_COUNTER_TIE_BREAK = (
-    "the criteria counts of rows already driven cleanly, with the turns each one used (`turns` in its "
-    "`.budget-<story_id>.json`), versus rows already split; a row matching an already-split parent's shape is "
-    "answered by that precedent."
+# Every sentence of the section that speaks of a split, a size or a whole row,
+# read and found to decide no split: each says what a row owes, how a split the
+# operator asked for is made, or what a record of one holds.
+_SIZES_OR_SPLITS = re.compile(
+    r"\bsplit|decompos|implausib|oversized|too large|\bwhole\b|child rows|\bsize[sd]?\b|sizing|threshold|tie-break", re.I
 )
-_LOGGED_COUNT_TIE_BREAK = (
-    "the criteria counts of rows already driven cleanly, with the turns each one used as `.decision-log.md` "
-    "logged them beside the verdict that advanced it (its turn-budget outcome, \"Record\" below), versus rows "
-    "already split; a row matching an already-split parent's shape is answered by that precedent. Read those "
-    "turns from the log, never from the row's `.budget-<story_id>.json`: `/ucg-resolve` resets or deletes that "
-    "file when it closes a `budget-overrun` or `operator-evidence-owed` escalation, and the Stop hook adds each "
-    "response of a later session to the story `.current-story` still names, so the file no longer holds the "
-    "turns a finished row used. A row the log gives no count for offers its criteria count alone."
-)
-_NO_TURNS_START = "the criteria counts of rows already driven cleanly versus rows already split;"
-_NO_TURNS_END = "can hold fewer turns than the row used or more."
+_REVIEWED_SIZING = {
+    ("### Sizing: a story too large to drive", "415b0273bed8"),
+    ("**Before step 0 writes any marker, size the row.** Count its acceptance ", "12f2d3ac9a87"),
+    ("**Take that set from the ROW, not from a neighbour's prose.** The `sprin", "01ac35986623"),
+    ("A decomposed child has no story file of its own by the convention below,", "fbab8a9b6181"),
+    ("Send that row alone back to Stage 3, never every in-scope story: Stage 3", "6b40971c8237"),
+    ("That count says what the story owes and decides no split: drive the row ", "4c488880aba5"),
+    ("Nothing else in this stage covers a split the operator asked for.", "9112d37c831f"),
+    ("**A decomposition writes no baseline and no tests-ran marker at all**, s", "d5366f832ed9"),
+    ("**Decomposition is a legitimate terminal for an invocation**, not a fail", "e6625070fa84"),
+    ("- **Insert the child rows BEFORE the parent row in `sprint-status.yaml`.", "32876d5b4079"),
+    ("The parent is now a container, and its contract lives in the child rows ", "d2634aa6c01e"),
+    ("Editing it to match the split creates a second copy of the contract, and", "34eaeafbe09c"),
+    ("Record the split in `.decision-log.md`: the parent, the children in orde", "3b05facfa2d1"),
+    ("**Check that mapping mechanically with `scripts/story_sizing.py`**, ever", "42d27cbc79d4"),
+    ("One improvised for this on a real run produced two false double-claims b", "496a34eace1a"),
+    ("``` <start path> -I -S -B {skill-root}/scripts/story_sizing.py --parent ", "eb73ce2cca80"),
+    ("It exits 0 when the map reconciles and 1 when it does not, printing `unc", "c65cf672ee21"),
+    ("Before the split, call it with no `--child`, `--parent` or `--record`: `", "10c8ccaeddfb"),
+    ("That call does the sizing half only, returning `ratio` (the criteria cou", "1d924d9f0e4b"),
+    ("Neither field asks for a split or rules one out, and which child owns wh", "731ff1399ad2"),
+    ("**The reconciling run records the split.** With `--parent` and `--record", "723aac66cd13"),
+    ("It is the only evidence of the split the Epic-level `--rollup` reads, wh", "3f1b1410c74d"),
+    ("The sizing call before the split leaves both flags off, since a record n", "cd08bb5ed251"),
+    ("A parent split before the record existed gets one the same way: one reco", "add6b8532f37"),
+}
 
 
-@pytest.mark.parametrize("source", [_LIVE_COUNTER_TIE_BREAK, _LOGGED_COUNT_TIE_BREAK], ids=["live", "logged"])
-def test_the_tie_break_checks_reject_every_turn_source(source):
-    """Both turn sources the branch tried are unreliable: a close resets the
-    counter and a later session adds to it, and the logged count is copied
-    from that counter. Both turn checks must fail on a tie-break that reads
-    either one."""
-    section = _sizing_section()
-    start = section.index(_NO_TURNS_START)
-    end = section.index(_NO_TURNS_END) + len(_NO_TURNS_END)
-    mutant = section[:start] + source + section[end:]
-    assert mutant != section
-    unmet = _unmet(mutant)
-    assert "the tie-break compares criteria counts and reads no turns" in unmet
-    assert "says no record holds the turns a driven row used, the logged count included" in unmet
+def _sizing_sentences(section: str) -> set[tuple[str, str]]:
+    blocks = re.split(r"\n\s*\n|\n(?=\s*(?:[-*] |\d+\. |\||#))", section)
+    flat = (s for block in blocks for s in re.split(r"(?<=[.!?])\s+(?=[A-Z`*(\"-])", " ".join(block.split())))
+    return {(s[:72], hashlib.sha256(s.encode("utf-8")).hexdigest()[:12]) for s in flat if _SIZES_OR_SPLITS.search(s)}
+
+
+def test_the_section_decides_no_split():
+    assert _sizing_sentences(_sizing_section()) == _REVIEWED_SIZING
+
+
+@pytest.mark.parametrize(
+    "rule",
+    [
+        pytest.param(
+            "When the count is implausible against `{workflow.max_turns_per_story}`, decompose the row.",
+            id="seeded-the-count-test",
+        ),
+        pytest.param(
+            "When the row's acceptance-criteria count reaches roughly half of the ceiling, treat the row as implausible.",
+            id="seeded-the-threshold",
+        ),
+        pytest.param(
+            "Tie-break against this Epic's own record: rows already driven cleanly versus rows already split.",
+            id="seeded-the-tie-break",
+        ),
+        pytest.param("A row of more than thirteen criteria is two rows: split it.", id="seeded-a-count-in-other-words"),
+        pytest.param("A row too large to finish goes back to the operator.", id="seeded-a-size"),
+    ],
+)
+def test_the_sizing_list_rejects_a_rule_that_decides_a_split(rule):
+    section = _sizing_section().rstrip("\n")
+    for mutant in (f"{section} {rule}\n", f"{section}\n\n{rule}\n"):
+        extra = _sizing_sentences(mutant) - _REVIEWED_SIZING
+        assert {opening for opening, _ in extra} == {rule[:72]}
 
 
 _RECORD_TURNS_FOR_THE_TIE_BREAK = (
@@ -251,7 +246,7 @@ def test_no_surface_says_the_tie_break_reads_turns():
     assert not _says_the_tie_break_reads_turns(fragment)
     assert "reads no turn counts" in re.sub(r"\s+", " ", fragment)
     # Twins: the Record line and the fragment as b753d15 left them.
-    record = execute.replace("per-story turn-budget outcomes,", _RECORD_TURNS_FOR_THE_TIE_BREAK + ",", 1)
+    record = execute.replace("each story's recorded turns,", _RECORD_TURNS_FOR_THE_TIE_BREAK + ",", 1)
     assert record != execute
     assert _says_the_tie_break_reads_turns(record)
     old_fragment = fragment.replace(

@@ -265,8 +265,8 @@ def _delta_paragraph() -> str:
 
 def test_assessors_measure_a_worktree_of_the_commit():
     section = _worktree_section()
-    assert "`git worktree add <tmp-path> <commit>`" in section
-    assert "`git worktree remove --force <tmp-path>`" in section
+    assert "/scripts/gate_worktree.py add --project-root {project-root} --story <story_id> --commit <commit> " in section
+    assert "/scripts/gate_worktree.py remove --project-root {project-root} --story <story_id> " in section
     assert re.search(r"binds every assessor that runs or times anything", section)
 
 
@@ -1372,9 +1372,9 @@ def test_worktree_outputs_land_in_the_main_tree():
 
 def test_worktree_placement_and_teardown_are_pinned():
     section = _worktree_section()
-    assert ".gate-worktree-<story_id>" in section
-    assert "`git worktree remove --force <tmp-path>`" in section
-    assert "`git worktree prune`" in section
+    assert "at `<tmp-path>`, `{workflow.implementation_artifacts}/.gate-worktree-<story_id>` (" in section
+    assert "/scripts/gate_worktree.py remove --project-root {project-root} --story <story_id> " in section
+    assert "Make and remove the worktree with this script alone." in section
     assert re.search(r"never an improvised repo-root directory", section)
 
 
@@ -1593,7 +1593,18 @@ _ROUTE = re.compile(
 _ROUTE_NAMES = re.compile(r"\bFAIL\b|gate-blocking|`defer`|`blocked`|decision-pending|`in-progress`")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z`*(\"-])")
 _GAP_ROUTE_SENTENCES = {
+    "execute.md": (
+        # Reviewed: what a re-loop hands the dev step, the trace's gaps on criteria
+        # the story builds among them, and the `gate-gap:` lines where the reloop
+        # route counts them. The route was decided before it; the sentence says
+        # what the fix round works on and sends no story anywhere.
+        ("On a re-loop, also hand it `review_findings`, which no review can write ", "ee9d821f3c44"),
+    ),
     "gate.md": (
+        # Reviewed: where a cap alone held the verdict back and each finding left
+        # is prescribed, the gate's own gap under `CONCERNS` is named as no
+        # finding, and the `defer` route parks it as before.
+        ("When a cap produced the re-loop, each failed signal lists its findings a", "79fb6bef9650"),
         # Reviewed (#221): an owned line joins the lines a red sweep's re-loop leaves
         # out of its findings; it names no new route for any line.
         ("**A red backfill sweep and the `gate-gap:` lines take this route their o", "d2a9e620b518"),
@@ -1635,16 +1646,18 @@ _GAP_ROUTE_SENTENCES = {
         # names an AC the operator moved out of the story, a `med` row too.
         # Reviewed (#239): it also names the behaviour under a gap whose rows
         # only a test that reads source text killed, an `unmeasured` `med` row
-        # like every other `gate-gap:` row.
-        ("One heading per Epic, then a row per parked item; `status` is `open` at ", "a4f95ac53dbf"),
+        # like every other `gate-gap:` row. Reviewed (#333): the list adds `dev`,
+        # a non-critical defect in an earlier story's code the dev step reports;
+        # it names no gap and routes none.
+        ("One heading per Epic, then a row per parked item; `status` is `open` at ", "1bce226809e3"),
         ("Only non-gate-blocking work (CONCERNS, non-critical findings, parked dec", "cf302cd47862"),
         # Reviewed (#221): the red sweep's re-loop leaves an owned line out of its
         # findings; the red alone ends the cycle.
-        ("Then take the `reloop` route under \"Route on the verdict\" with the red a", "52e54d5b0a27"),
+        ("Then take the `reloop` route under \"Route on the verdict\" with the red a", "29688baf0ae3"),
     ),
     # Reviewed: the heartbeat's time gap since a prior run, and a formalize gap, not coverage gaps.
     "preflight.md": (
-        ("- **Purge stale run markers.** Delete any `{workflow.implementation_arti", "0da82953aa14"),
+        ("- **Purge stale run markers.** Delete any `{workflow.implementation_arti", "6bb7fd35ec3f"),
         ("A `--story` key that names no not-`done` story row of the Epic is a gap ", "bfbb8059a532"),
     ),
     "SKILL.md": (
@@ -1826,9 +1839,7 @@ def test_the_worktree_is_rebuilt_from_the_commit_after_automate():
     """No allowlisted command reads another worktree's status, so the gate
     replaces the worktree a mutation run touched instead of checking it."""
     para = _rebuild()
-    assert para.index("`git worktree remove --force <tmp-path>`") < para.index(
-        "`git worktree add <tmp-path> <commit>`"
-    )
+    assert para.index("`gate_worktree.py remove` call") < para.index("`gate_worktree.py add` call")
     assert re.search(r"at the commit under assessment \(the backfill's commit when automate made one", para)
     assert re.search(
         r"the same `link_worktree_deps\.py` call and copy the same untracked inputs in again", para
@@ -1943,12 +1954,8 @@ def _commits_then_repoints(para: str) -> bool:
             r"still current, its marker was written in a prior call, and the index is not empty\.",
             para,
         )
-        # M2: the backfill is part of its gate cycle, so no turn-ceiling check turns it into an escalation.
-        and re.search(
-            r"is not a re-loop: it writes no `class:` line, spends no re-loop, and never meets the turn-ceiling check "
-            r"that runs before a re-loop",
-            para,
-        )
+        # M2: the backfill is part of its gate cycle, so it counts as no re-loop.
+        and re.search(r"is not a re-loop: it writes no `class:` line and spends no re-loop, though", para)
         and re.search(r"log `gate-backfill-base: <sha>` in `\.decision-log\.md`, naming `HEAD`", para)
         and para.index("`gate-backfill-base: <sha>`") < para.index(_COMMIT_STEPS[0])
         and re.search(r"log `gate-backfill: <sha>`", para)
@@ -1994,7 +2001,7 @@ def test_backfill_predicate_rejects_a_marker_written_before_the_sweep():
 
 def test_the_backfill_is_no_reloop():
     para = _backfill_commit()
-    assert re.search(r"is not a re-loop: it writes no `class:` line, spends no re-loop", para)
+    assert re.search(r"is not a re-loop: it writes no `class:` line and spends no re-loop", para)
 
 
 @pytest.mark.parametrize(
@@ -2007,10 +2014,10 @@ def test_the_backfill_is_no_reloop():
             "",
         ),
         # M2
-        ("and never meets the turn-ceiling check", "and meets the turn-ceiling check"),
+        ("writes no `class:` line and spends no re-loop", "writes a `class:` line and spends a re-loop"),
     ],
 )
-def test_backfill_predicate_rejects_a_dropped_guard_note_or_a_ceiling_check(old, new):
+def test_backfill_predicate_rejects_a_dropped_guard_note_or_a_spent_reloop(old, new):
     para = _backfill_commit()
     mutant = para.replace(old, new)
     assert mutant != para, "the mutant must actually change the text"
@@ -2156,7 +2163,7 @@ def _red_route(para: str) -> bool:
         )
         and _STANDS_IN in para
         and re.search(
-            r"take the `reloop` route under \"Route on the verdict\" " + re.escape(_FINDINGS) + r", turn-ceiling check included",
+            r"take the `reloop` route under \"Route on the verdict\" " + re.escape(_FINDINGS) + r"\.",
             para,
         )
         and re.search(r"the re-loop's `references/execute\.md` step 4 commits them with its fix", para)
@@ -2301,13 +2308,9 @@ def test_the_pre_trace_verdict_record_is_one_the_gate_trail_reads(tmp_path):
     assert gate_trail.recorded_verdicts(log) == {}
 
 
-def test_a_staged_backfill_survives_an_escalation_and_the_next_gate_is_full():
+def test_the_gate_after_a_red_backfill_is_full():
     para = _paragraph(GATE, _PRE_TRACE)
-    assert re.search(
-        r"When the turn-ceiling check turns that re-loop into `escalate`, the backfilled files stay staged too, "
-        r"and the escalation sidecar's `decision_needed` names each of them as staged for this story",
-        para,
-    )
+    assert "turn" not in re.sub(r"\breturns?\b", "", para)
     assert re.search(
         r"The cycle after this re-loop runs the full gate, never a delta gate: this cycle wrote no trace, NFR or "
         r"test review artifact for a delta gate to re-check",
@@ -2695,7 +2698,7 @@ _HOOK_REJECTION_SENTENCES = {
         ("**Remove the directory on the gate's advance route, once its evidence co", "6e293defec56"),
         ("A fix that writes `.claude/settings.local.json` (a hook, its env, the al", "9df5f7b5d3f4"),
         ("A rejection whose fix needs a file changed, or whose output does not sho", "8232f495e53c"),
-        ("Before the next story's step 0, also check whether the last advanced sto", "88ce12f730cc"),
+        ("Before the next story's step 0, also check whether the last advanced sto", "93aab562edd7"),
         # Reviewed (#206): the resume rule removes the scratch folder of each
         # `done` row before the next story's step 0, or before Stage 6 on the
         # last story's route, which a run that stopped after its evidence
@@ -2721,7 +2724,7 @@ _HOOK_REJECTION_SENTENCES = {
         ("That story carries an `evidence-commit-rejected` escalation when a repo ", "65ae5d8b6c6c"),
         ("The PreToolUse hook blocks a commit on a protected branch, blocks a comm", "16e73dd4d02c"),
         ("The gate's two commits keep their own rules in `references/gate.md`: \"Wh", "ffd0e5f04fb0"),
-        ("The hook itself only records and warns (a Stop hook **cannot force `/goa", "e875fa4537ca"),
+        ("The hook itself only records and warns (a Stop hook **cannot force `/goa", "9072250e5099"),
         ("Treat a hook rejection exactly as step 5 treats a post-commit red: remed", "90ca77631228"),
         ("Unlike the baseline, **this marker is refreshed, not preserved**: step 5", "6428639f8eb2"),
         # Reviewed (#186 review): an operator's reason on a resume goes before a
@@ -2733,7 +2736,11 @@ _HOOK_REJECTION_SENTENCES = {
         # Reviewed: it now names the verdict the story advanced on, `advance` or
         # `defer`; it answers no hook and commits nothing.
         ("A run that stopped on an `evidence-commit-rejected` escalation keeps the", "b3906fe95f18"),
-        ("A story whose escalation is still open (`escalation-<story_id>.json` on ", "e3f7c53b9b93"),
+        ("A story whose escalation is still open (`escalation-<story_id>.json` on ", "bf4f22ebfb70"),
+        # Reviewed: the routes whose run-end call closes no Epic, a run whose
+        # last evidence commit a hook rejected among them; it answers no hook
+        # and commits nothing.
+        ("Make the call without `--epic-close` on every other route: - stories of ", "6753994bfdf4"),
         ("On a `blocked` run (a story escalated, so the Epic never advanced or the", "b59ae034f8db"),
         ("This hook fires **only on a `blocked` run** (a story escalated, so the E", "168e3ecabf77"),
         # Reviewed: the sentence ends before the one that has the blocker list
@@ -2795,10 +2802,18 @@ _HOOK_REJECTION_SENTENCES = {
         # refusal), so it left this scan.
         ("- **No refusal from the guard**: git's own output, a permission prompt w", "4a6d30ecd36b"),
         # Reviewed (#211 review 2): the scope of "A guard that cannot start",
-        # widened to any call such a guard refuses, step 2's disarm and the
+        # widened to any call such a guard refuses, step 2's two calls and the
         # Hooks write named. It stops the run on a guard that cannot run, and
         # names no evidence commit or a hook's rejection of a commit.
-        ("This holds for any call a guard refuses this way, step 2's disarm, the H", "c0292fadac3a"),
+        ("This holds for any call a guard refuses this way, step 2's launch call a", "b0b6864c18d4"),
+        # Reviewed: the commit a run makes before its first story, by a script
+        # the guard lets through, and the project's own hook that refuses it,
+        # answered in what the pass wrote; a run has no evidence commit yet.
+        ("UCG's hooks stay armed for it, whoever armed them and whatever `.current", "42013e2e29da"),
+        ("Where a hook of the project's refused the commit, mend what this pass wr", "b72f11b3dd0f"),
+        # Reviewed: which settings writes the permission classifier may refuse,
+        # the hooks among them; nothing of a hook's rejection of a commit.
+        ("**A refused settings write.** Step 5 writes the allowlist, and on a repo", "e4e6e0374837"),
         ("Claude Code only invokes a PreToolUse group for tools its matcher select", "5df2ca1f552d"),
         ("Deleting it costs nothing a later step needs: step 0 writes it afresh be", "df83ff84a5f2"),
         ("If the operator declines, or the resumed session still does not refuse t", "e971900cd84f"),
@@ -2934,7 +2949,7 @@ _HOOK_REJECTION_SENTENCES = {
     # guard must refuse or preflight stops; a check before the launch, and
     # nothing of a hook's rejection of the evidence commit.
     "how-it-works.md": (
-        ("Then the skill arms the environment: asserts the Epic branch off `epic_b", "aa2eaecb7507"),
+        ("Then the skill arms the environment: asserts the Epic branch off `epic_b", "d6678183e93e"),
     ),
     "operating-tips.md": (
         ("The Epic is finished. | | `evidence-owed` | Every story is `done`, but a", "2dbc62bde6cc"),
@@ -2960,7 +2975,7 @@ _HOOK_REJECTION_SENTENCES = {
     "ucg-status SKILL.md": (
         ("**A story that still owes its gate evidence commit says so on its row.**", "883232a2fd3c"),
         ("Report the story as advanced at its gate with its evidence commit owed w", "59b5c97c5839"),
-        ("The one recency signal is the heartbeat's `Updated` row, and it belongs ", "f6d245c9b78e"),
+        ("The one recency signal is the heartbeat's `Updated` row, and it belongs ", "e0647816f5f6"),
         ("The render does not read `HEAD`, so it does not say which of the two hol", "8dc561829a92"),
         ("The story renders under stories as `gate evidence commit owed when its m", "8f107ecf7571"),
         # Reviewed: the native Windows way out, as in SKILL.md; nothing of a
@@ -3305,7 +3320,7 @@ def _fifth(para: str) -> bool:
             r"decides\), the story owes the rest of that gate cycle",
             para,
         )
-        and re.search(r"skip step 0's turn-ceiling read and steps 1 through 5", para)
+        and re.search(r"skip steps 1 through 5", para)
         and '"A resume after a backfill does not run automate again"' in para
         and re.search(
             r"which says at which `HEAD` the case holds and sends a story at any other `HEAD` back to the route the "
@@ -3320,7 +3335,7 @@ def _fifth(para: str) -> bool:
             r"names, the re-loop has committed nothing yet, and the story owes that re-loop, not a gate",
             para,
         )
-        and re.search(r"resume gate\.md's `reloop` route where the log stopped, its turn-ceiling check included", para)
+        and re.search(r"resume gate\.md's `reloop` route where the log stopped \(", para)
         # M16: what "where the log stopped" means, step by step.
         and re.search(
             r"\(the generalize step when this re-loop's `class:` lines are not logged yet, then `bmad-correct-course`, "
@@ -3333,10 +3348,10 @@ def _fifth(para: str) -> bool:
 
 
 # The first form's own instruction, pinned whole: the third form repeats its
-# "skip step 0's turn-ceiling read" clause, so a regex on that clause alone no
+# "skip steps 1 through 5" clause, so a regex on that clause alone no
 # longer sees the first form lose its pointer re-set (M17).
 _FIRST_FORM_ENTRY = (
-    "Re-set the `.current-story` pointer (the pointer half of step 0 only), skip step 0's turn-ceiling read and steps "
+    "Re-set the `.current-story` pointer (the pointer half of step 0 only), skip steps "
     "1 through 5, and enter Stage 5 at gate.md's \"A resume after a backfill does not run automate again\", which says "
     "at which `HEAD` the case holds and sends a story at any other `HEAD` back to the route the script reports."
 )
@@ -3349,7 +3364,7 @@ _THIRD_FORM = (
     "it (a backfill line after it means the first form applies instead), and that line names the commit `git rev-parse "
     "HEAD` prints, the session ended while automate ran, or after it finished but before anything was committed, and "
     "the story owes the rest of that gate cycle, not a re-drive. Re-set the `.current-story` pointer (the pointer half "
-    "of step 0 only), skip step 0's turn-ceiling read and steps 1 through 5, and enter Stage 5 at gate.md's \"Backfill "
+    "of step 0 only), skip steps 1 through 5, and enter Stage 5 at gate.md's \"Backfill "
     "the gate evidence\", whose paragraph \"A summary already at that name is this cycle's own\", read before automate "
     "is delegated, reuses the pass's summary when it is complete and runs automate again only when the summary is "
     "unfinished or absent. When that line names any other commit, the story is not in this form: take the route the "
@@ -3394,9 +3409,9 @@ def test_fifth_case_predicate_rejects_the_first_wording():
         # `mid-story` and was re-driven from step 0.
         (_THIRD_FORM, ""),
         # M17: the first form's resume without its pointer re-set books the cycle to whatever story the file names.
-        ("Re-set the `.current-story` pointer (the pointer half of step 0 only), skip step 0's turn-ceiling read and "
+        ("Re-set the `.current-story` pointer (the pointer half of step 0 only), skip "
          "steps 1 through 5, and enter Stage 5 at gate.md's \"A resume after a backfill",
-         "Skip step 0's turn-ceiling read and steps 1 through 5, and enter Stage 5 at gate.md's \"A resume after a "
+         "Skip steps 1 through 5, and enter Stage 5 at gate.md's \"A resume after a "
          "backfill"),
         # A third form that re-drives the story is the bug it replaced.
         ("the story owes the rest of that gate cycle, not a re-drive. Re-set",
@@ -3457,7 +3472,7 @@ def test_the_script_reads_a_later_cycle_stopped_after_automate_as_mid_story(tmp_
     """The third form's premise, measured on the script: in a later cycle the
     previous cycle's trace artifacts exist, so a session that died after
     automate, with only `gate-automate:` logged for this cycle, reads
-    `mid-story`, a re-drive from step 0 past its turn-ceiling read. The script
+    `mid-story`, a re-drive from step 0. The script
     needs no change: it reads no log, and the fifth case already outranks its
     `gate-owed` and `mid-story` routes, so the prose form alone reroutes it."""
     preflight = _load_script("preflight_check")
@@ -3503,34 +3518,33 @@ def test_execute_names_the_backfill_commit_inside_the_story_boundary():
     )
 
 
-# --- the turn ceiling on a resumed backfill ---------------------------------------
+# --- no turn count read on a resumed backfill -------------------------------------
 
 
-_EXEMPT_BACKFILL = (
-    "and so is a story the fifth resume case's first or third form (a backfill, or an automate pass, with no verdict "
-    "after it) sends into Stage 5, whatever route the script reports for it, because its gate cycle is already under "
-    "way. The fifth case's second form reads the count at its re-loop's turn-ceiling check instead."
-)
+_READS_THE_COUNT = re.compile(r"turn[- ](?:ceiling|count|budget)|turns\b|max_turns|\.budget-|budget-overrun", re.I)
 
 
-def _exempts_a_resumed_backfill(text: str) -> bool:
-    flat = re.sub(r"\s+", " ", text)
-    return (
-        "A `gate-owed` story is exempt and goes straight to step 5 and the gate, because its work is already "
-        "committed, " + _EXEMPT_BACKFILL
-    ) in flat
+def _reads_no_count(paragraph: str) -> bool:
+    return not _READS_THE_COUNT.search(paragraph)
 
 
-def test_the_turn_ceiling_read_exempts_a_resumed_backfill():
+def test_no_resume_case_reads_the_turn_count():
     """A later cycle's backfill resume reads `mid-story`, the route whose read
-    before step 0 escalates, while the fifth case skips that read."""
-    assert _exempts_a_resumed_backfill(EXECUTE)
+    of the count before step 0 once escalated, so the fifth case had to skip
+    that read. No resume case reads the count now."""
+    assert _reads_no_count(_fifth_case())
+    assert _reads_no_count(_between(EXECUTE, "**A fourth case:", "**A fifth case:"))
 
 
-def test_exemption_predicate_rejects_a_gate_owed_only_exemption():
-    mutant = EXECUTE.replace(", " + _EXEMPT_BACKFILL, ".")
-    assert mutant != EXECUTE, "the mutant must actually change the text"
-    assert not _exempts_a_resumed_backfill(mutant)
+@pytest.mark.parametrize(
+    "clause",
+    [
+        pytest.param(" skip step 0's turn-ceiling read and steps 1 through 5.", id="seeded-the-read-skipped"),
+        pytest.param(" The second form reads the count in `.budget-<story_id>.json`.", id="seeded-the-count-read"),
+    ],
+)
+def test_the_resume_count_check_rejects_a_read(clause):
+    assert not _reads_no_count(_fifth_case() + clause)
 
 
 # --- the bound on automate --------------------------------------------------------
@@ -3905,7 +3919,7 @@ def _gap_rows_stay_on_the_ledger(gate: str, gate_model: str) -> bool:
         and "Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, and the rows open "
         "`gate-gap:` lines become) is allowed onto the ledger." in invariant
         and "If you find yourself about to write a FAIL or a critical finding to the ledger, you are violating the "
-        "gate: re-loop within budget or escalate instead. " + _INVARIANT_ROW in invariant
+        "gate: re-loop or escalate instead. " + _INVARIANT_ROW in invariant
         and severity == _SEVERITY_BAR
         and _ADDENDUM in flat
         and _BACKFILLED_NOT_PARKED in flat
