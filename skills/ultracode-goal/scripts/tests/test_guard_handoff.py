@@ -16,7 +16,9 @@ call starts takes that slot (`test_handoff_consume.py`). While a fresh one
 nobody took is there, a second call with the same key is refused.
 
 - `test_slot_written_from_hook_input`: the one slot of a call, with each of
-  its values, for each script that takes one.
+  its values, for each script that takes one: an agent's call, but for the
+  script that records an operator's decision, whose call by an agent the guard
+  refuses (`test_resolve_refusals.py`).
 - `test_slot_of_a_call_the_session_made_itself`: its agent id is null.
 - `test_slot_key_and_hash`: the slot's name, for a command written bare, in
   quotes, over two lines and sent through the Monitor tool, with the process
@@ -98,6 +100,9 @@ _SCRIPTS = Path(__file__).resolve().parents[1]
 _HOOKS = _SCRIPTS / "hooks"
 _GUARD = "guard_pretooluse.py"
 _PREFLIGHT = "preflight_check.py"
+# The script whose call the guard lets through from the session itself alone, and what such a call's input leaves out.
+_DECISION_WRITER = "resolve_write.py"
+_NO_AGENT = {"agent_id": None, "agent_type": None}
 _KERNEL_FLAGS = ("-I", "-S", "-B")
 _TIMEOUT = 180
 _UTC = "%Y-%m-%dT%H:%M:%SZ"
@@ -276,15 +281,15 @@ def _change_guard(hooks: Path, old: str, new: str) -> None:
         pytest.param(_PREFLIGHT, id="preflight_check"),
         pytest.param("run_launch.py", id="run_launch"),
         pytest.param("remediation_commit.py", id="remediation_commit"),
-        pytest.param("resolve_write.py", id="resolve_write"),
+        pytest.param(_DECISION_WRITER, id="resolve_write"),
     ],
 )
 def test_slot_written_from_hook_input(script, armed, process):
-    stand_in = _stand_in()
+    stand_in, caller = _stand_in(), _NO_AGENT if script == _DECISION_WRITER else {}
     words = armed.words(script=_SCRIPTS / script)
     pid, start_time = _identity(process().pid)
     before = datetime.now(timezone.utc).replace(microsecond=0)
-    done = armed.guard(armed.command(words), pid)
+    done = armed.guard(armed.command(words), pid, **caller)
     after = datetime.now(timezone.utc)
     assert _not_allowed("the call", done) == []
     assert done.stderr == ""
@@ -296,7 +301,7 @@ def test_slot_written_from_hook_input(script, armed, process):
         "schema": 1,
         "session_id": stand_in.SESSION_ID,
         "tool_use_id": stand_in.TOOL_USE_ID,
-        "agent_id": stand_in.AGENT_ID,
+        "agent_id": None if caller else stand_in.AGENT_ID,
         "pid": pid,
         "start_time": start_time,
         "command_hash": stand_in.words_hash(words),
@@ -304,7 +309,7 @@ def test_slot_written_from_hook_input(script, armed, process):
 
 
 def test_slot_of_a_call_the_session_made_itself(armed, process):
-    done = armed.guard(armed.command(armed.words()), process().pid, agent_id=None, agent_type=None)
+    done = armed.guard(armed.command(armed.words()), process().pid, **_NO_AGENT)
     assert _not_allowed("the call", done) == []
     [slot] = armed.slots().values()
     assert (slot["session_id"], slot["agent_id"]) == (_stand_in().SESSION_ID, None)
@@ -626,14 +631,15 @@ def test_a_repository_no_launch_pinned_gets_no_slot(case, launch_repository, pro
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("script", ["run_launch.py", "resolve_write.py", "remediation_commit.py"])
+@pytest.mark.parametrize("script", ["run_launch.py", _DECISION_WRITER, "remediation_commit.py"])
 def test_each_script_that_takes_a_slot_gets_one(script, armed, process, tmp_path):
     hooks = _hooks_copy(tmp_path / "sample-skill-root")
     # The guard counts as a kernel script what the skill ships: this copy counts the sample script among them.
     _change_guard(hooks, '    "red_ids.py",\n', f'    "red_ids.py",\n    "{script}",\n')
     words = [str(hooks.parent / script), "--sample-option"]
     pid, start_time = _identity(process().pid)
-    assert _not_allowed(script, armed.guard(armed.command(words), pid, hooks=hooks)) == []
+    caller = _NO_AGENT if script == _DECISION_WRITER else {}
+    assert _not_allowed(script, armed.guard(armed.command(words), pid, hooks=hooks, **caller)) == []
     assert list(armed.slots()) == [_stand_in().slot_name(pid, start_time, words)]
 
 

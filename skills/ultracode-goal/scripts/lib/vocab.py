@@ -63,6 +63,9 @@ RULE_IDS: dict[str, str] = {
     "G-kernel-form-03": "kernel-form",
     "G-kernel-form-04": "kernel-form",
     "G-protected-record-01": "protected-record",
+    "G-attended-step-01": "attended-step",
+    "G-attended-step-02": "attended-step",
+    "G-attended-step-03": "attended-step",
 }
 
 DENY_KINDS: dict[str, str | None] = {
@@ -72,6 +75,9 @@ DENY_KINDS: dict[str, str | None] = {
     "kernel-form-expansion": "kernel-form",
     "unconsumed-handoff-slot": "kernel-form",
     "health-check-file-call": "attended-step",
+    "agent-decision-write": "attended-step",
+    "headless-decision-write": "attended-step",
+    "mid-story-decision-write": "attended-step",
     "ucg-record-write": "protected-record",
     "missing-handoff": None,
     "start-self-check": None,

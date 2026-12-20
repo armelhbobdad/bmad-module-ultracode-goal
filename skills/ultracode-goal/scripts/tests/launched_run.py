@@ -110,9 +110,11 @@ class _Pinned:
 
     def guard(self, words: list[str], cwd: Path | None = None, **changed) -> str:
         """The shell text that runs the armed guard on a Bash call of the launch `words`, as Claude Code does before
-        the call: CLAUDE_PID names the process the shell that runs this text was started by."""
+        the call: CLAUDE_PID names the process the shell that runs this text was started by. The session makes the call
+        itself, so the hook input names no agent unless `changed` does."""
         event = self.tmp_path / f"sample-event-{len(list(self.tmp_path.glob('sample-event-*')))}"
-        event.write_text(json.dumps(_stand_in().hook_input(self.command(words), cwd or self.repo, **changed)), encoding="utf-8")
+        given = _stand_in().hook_input(self.command(words), cwd or self.repo, **{"agent_id": None, "agent_type": None, **changed})
+        event.write_text(json.dumps(given), encoding="utf-8")
         return f"CLAUDE_PID=$PPID /bin/sh -c {shlex.quote(self.hook)} < {shlex.quote(str(event))}"
 
     def call(self, words: list[str] | None = None, cwd: Path | None = None, **changed) -> str:

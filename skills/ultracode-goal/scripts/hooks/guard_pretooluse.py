@@ -366,6 +366,20 @@ history expansion. It refuses:
   A path that takes more than _MAX_LONG_LOOKUPS lookups to resolve is
   refused as too long to check.
 
+Attended steps (G-attended-step-01 to 03, their own section below): on a
+repository a segment launch pinned, the guard refuses a call of
+resolve_write.py, the script that records an operator's decision, from a
+session the operator does not answer in: a call of an agent (its hook input
+holds an agent_id), one of a session that a run of the current segment names
+as headless, open or ended, and one of a session in mid-story, whose run is
+open and whose latest story start has no outcome on record. Each deny names
+the way out: the main session of an attended window, an attended session, the
+end of the run or a new Claude Code session. They are decided before the
+call's handoff slot is written, and no other call is asked about. A headless
+session that is no UCG run carries no mark the guard could read, so it is not
+refused; the section lists the other stated limits, and what becomes of records
+that do not read.
+
 Monitor: a Monitor call whose tool_input holds a `command` starts that
 command in the shell Bash uses, so the guard reads it as a Bash command
 for every rule above and below (_monitor_as_bash); a Monitor call with no
@@ -615,6 +629,9 @@ RULE_IDS: dict[str, str] = {
     "G-kernel-form-03": "kernel-form",
     "G-kernel-form-04": "kernel-form",
     "G-protected-record-01": "protected-record",
+    "G-attended-step-01": "attended-step",
+    "G-attended-step-02": "attended-step",
+    "G-attended-step-03": "attended-step",
 }
 
 DENY_KINDS: dict[str, str | None] = {
@@ -624,6 +641,9 @@ DENY_KINDS: dict[str, str | None] = {
     "kernel-form-expansion": "kernel-form",
     "unconsumed-handoff-slot": "kernel-form",
     "health-check-file-call": "attended-step",
+    "agent-decision-write": "attended-step",
+    "headless-decision-write": "attended-step",
+    "mid-story-decision-write": "attended-step",
     "ucg-record-write": "protected-record",
     "missing-handoff": None,
     "start-self-check": None,
@@ -848,10 +868,11 @@ def git_call(
 
 # This hook imports nothing from lib/ (module docstring), so it keeps its own
 # copy of the record resolver, lib/ucg_records.py, between the two fence
-# lines below: the parts of it the start-time self-check, the handoff slots and
-# the run rules (run_of, run_rules_apply) need, each line the module's own, in
-# the module's order, its reader of `.git` left out, since the hook is handed
-# its common dir. The log_entries they call is the one fenced further below.
+# lines below: the parts of it the start-time self-check, the handoff slots, the
+# attended steps and the run rules (run_of, run_rules_apply) need, each line the
+# module's own, in the module's order, its reader of `.git` left out, since the
+# hook is handed its common dir. The log_entries they call is the one fenced
+# further below. What the attended steps read beyond it stands in their section.
 # --- ucg_records copy begin: lib/ucg_records.py, line for line ---
 STATE_ROOT_VARIABLE = "ULTRACODE_STATE_ROOT"
 
@@ -8601,6 +8622,179 @@ def _deny_unconsumed(script: str, held: dict) -> NoReturn:
     )
 
 
+# --- Attended steps -----------------------------------------------------------------
+# resolve_write.py records an operator's decision, so its call is an attended step: the operator answers in the session
+# that makes it. On a repository a segment launch pinned, the guard refuses that call, in the kernel start form, before it
+# writes the call's handoff slot, where it comes from a session the operator does not answer in (_attended_step_refusal):
+#   - an agent (G-attended-step-01): the hook input holds an agent_id, whatever its value but null;
+#   - a headless run (G-attended-step-02): a run record or a launch entry of the current segment whose mode is headless
+#     names the session, by its id or by its `claude` process, whether the run is open or ended;
+#   - a run in mid-story (G-attended-step-03): the session's run (run_of) is open, and the story it started last has no
+#     outcome on record, or the tip records, where one of them does not read, do not tell whether it has one.
+# In this order, since the way out of the last one, the end of the run, would leave a headless session refused. No other
+# call is asked about.
+#
+# Where the records of the runs themselves do not read, the rule on a run in mid-story does not hold: a session whose run
+# record is lost, or cannot be listed, is in no run, and whether a run is open is not known while the run-history chain
+# does not read. The one on a headless run then goes by the run records or the chain, whichever still reads. Stated
+# limits, none of them refused:
+#   - a headless session that is no UCG run: no field of its hook input marks it;
+#   - a headless session whose first launch said it was attended;
+#   - a script the session writes and then runs, whose call of resolve_write.py the guard does not see, and so writes no
+#     handoff slot for;
+#   - the model of an attended run's session, once that session ended the run.
+# The next segment launch and the close of the Epic list each write since the last pin, theirs too
+# (launch_steps.step_log_since).
+_DECISION_WRITER = "resolve_write.py"
+_AGENT_RULE = "G-attended-step-01"
+_HEADLESS_RULE = "G-attended-step-02"
+_MID_STORY_RULE = "G-attended-step-03"
+# What the functions below read that the ucg_records copy does not hold, each as the kernel writes it: the mode of a
+# headless run (run_launch.py), and of lib/ucg_records.py the reason of the end a launch writes of a run whose process is
+# gone, the highest schema read of a tip record's entries, and two kinds of them with the key of a story's outcome.
+_HEADLESS_MODE = "headless"
+_SESSION_GONE = "session-gone"
+_TIP_SCHEMA = 1
+_STORY_START_ENTRY = "story-start"
+_CLOSING_ENTRY = "closing"
+_STORY_OUTCOME = "story_outcome"
+
+
+class _TipUnread(Exception):
+    """A tip record of a run's segments that does not read: the message names it and says why."""
+
+
+def _attended_step_gate(event: dict, words: list[str]) -> None:
+    """Refuse the kernel call `words`, on the hook input `event`, where it runs resolve_write.py outside an attended
+    step."""
+    if os.path.basename(words[0]) != _DECISION_WRITER:
+        return
+    reason = _attended_step_refusal(_pinned_common_dir(), _kernel_start(), event, _session_process())
+    if reason is not None:
+        _deny(reason)
+
+
+def _attended_step_refusal(common_dir: str, start: str, hook_input: dict, process: Process | None) -> str | None:
+    """Why a call of resolve_write.py with the hook input `hook_input`, from the session whose `claude` process is
+    `process` (None where it cannot be told), is refused on the repository whose git common dir is `common_dir`; None
+    where it is let through. `start` is the recorded start path, for the command the mid-story deny prints."""
+
+    def refused(rule: str, case: str) -> str:
+        return (
+            f"UltraCode-Goal guard, rule {rule}: refusing this Bash command, because it runs {_DECISION_WRITER}, which "
+            f"records an operator's decision, an attended step, and {case}"
+        )
+
+    if hook_input.get("agent_id") is not None:
+        return refused(
+            _AGENT_RULE,
+            "the call comes from a subagent or a workflow agent: its hook input carries an agent_id, which a call the "
+            "main session makes itself does not. The way out: the main session of an attended window answers, and makes "
+            "this call itself.",
+        )
+    headless = _headless_run(common_dir, hook_input, process)
+    if headless is not None:
+        return refused(
+            _HEADLESS_RULE,
+            f"this session is a headless run's: {headless.get('run_id')}, a run of the current segment, "
+            f"{headless.get('segment')}, is on record with mode headless, and stays so after it has ended. The way out: an "
+            "attended session answers, one that no headless run of this segment names.",
+        )
+    run = _open_run(common_dir, hook_input, process)
+    if run is None:
+        return None
+    try:
+        unclosed = _unclosed_story(_run_entries(common_dir, run))
+    except _TipUnread as unread:
+        return refused(
+            _MID_STORY_RULE,
+            f"this session counts as in mid-story: its run {run['run_id']} is open, and whether the story it started last "
+            f"has an outcome on record cannot be told: {unread}. The way out: answer from a new Claude Code session. "
+            "`run_launch.py --end` reads the same records, so it may refuse to end the run until they read.",
+        )
+    if unclosed:
+        return refused(
+            _MID_STORY_RULE,
+            f"this session is in mid-story: its run {run['run_id']} is open, and {unclosed}, the story it started last, "
+            "has no outcome on record. The way out: end the run with `run_launch.py --end`, or answer from a new Claude "
+            f"Code session. The whole call that ends it is `{_accepted_command(start, 'run_launch.py')} --end`, which puts "
+            "the story's outcome on record; make this call again after it. A cleared or a resumed session is no new one.",
+        )
+    return None
+
+
+def _headless_run(common_dir: str, hook_input: dict, process: Process | None) -> dict | None:
+    """A run record or a launch entry of the current segment whose mode is headless and that names the session, as
+    run_launch.py's _named_headless looks for one: a record that does not read and a chain that does not read say
+    nothing, and the other of the two still counts."""
+    segment = _current_record(common_dir).parent.name  # there is one: the call's own start path was read from it
+    try:
+        records = [read_run_record(common_dir, run_id) for run_id in _run_ids(common_dir)]
+    except OSError:
+        records = []
+    for run in [*records, *_launches(_run_log("run-history", common_dir) or [])]:
+        if run is None or run.get("segment") != segment or run.get("mode") != _HEADLESS_MODE:
+            continue
+        if _names_session(run, hook_input, process):
+            return run
+    return None
+
+
+def _open_run(common_dir: str, hook_input: dict, process: Process | None) -> dict | None:
+    """The run the session belongs to (run_of) while it has not ended for that session, as lib/ucg_records.py's run_ended
+    tells it: the end a launch wrote because the run's process was gone is none for the session the record names by its
+    id, which goes on in another process. None, too, where the run-history chain does not read, since whether the run
+    ended is not known then."""
+    run, chain = run_of(common_dir, hook_input, process), _run_log("run-history", common_dir)
+    if run is None or chain is None:
+        return None
+    ends = [entry.get("reason") for entry in chain if entry.get("entry") == RUN_END_ENTRY and entry.get("run_id") == run["run_id"]]
+    resumed = run["session_id"] == hook_input.get("session_id")
+    return None if any(not resumed or reason != _SESSION_GONE for reason in ends) else run
+
+
+def _run_entries(common_dir: str, run: dict) -> list[dict]:
+    """Every entry of the run `run` in the tip records of its segment and of each later one, the latest last, as
+    lib/ucg_records.py's run_entries reads them. Raises _TipUnread where one of those does not read, where they cannot
+    be listed, and where the run record names no segment."""
+    folder, entries = record_path("tip-record", common_dir, segment_id="any").parent, []
+    if not isinstance(run.get("segment"), str):
+        raise _TipUnread(f"the run record of {run['run_id']} names no segment")
+    try:
+        names = sorted(name for name in os.listdir(folder) if name.endswith(".jsonl"))
+    except FileNotFoundError:
+        return []
+    except OSError as error:
+        raise _TipUnread(f"the tip records in {folder} cannot be listed ({error})") from None
+    for name in names:
+        segment = name.removesuffix(".jsonl")
+        if not _START_CHECK_SEGMENT.fullmatch(segment) or segment < run["segment"]:
+            continue
+        tip = folder / name
+        try:
+            with open(tip, "rb") as handle:
+                held = log_entries(handle.read(), lambda entry: None, lambda text: None)
+        except (OSError, ValueError) as error:
+            raise _TipUnread(f"the tip record {tip} does not read ({error})") from None
+        if any(entry["schema"] > _TIP_SCHEMA for entry in held):
+            raise _TipUnread(f"the tip record {tip} does not read (a newer UCG release wrote an entry of it)")
+        entries += [entry for entry in held if entry.get("run_id") == run["run_id"]]
+    return entries
+
+
+def _unclosed_story(entries: list[dict]) -> str | None:
+    """The story the latest story start among `entries`, a run's own (_run_entries), names, while no closing entry after
+    it carries that story's outcome, as lib/ucg_records.py's previous_story tells it: one that holds a reason carries
+    none, since a launch wrote it. None where there is no story start."""
+    starts = [index for index, entry in enumerate(entries) if entry.get("entry") == _STORY_START_ENTRY]
+    if not starts:
+        return None
+    story = entries[starts[-1]].get("story")
+    own = [entry for entry in entries[starts[-1] :] if entry.get("entry") == _CLOSING_ENTRY and entry.get("reason") is None]
+    closed = [entry.get(_STORY_OUTCOME) for entry in own]
+    return None if any(isinstance(held, dict) and held.get("story") == story for held in closed) else story
+
+
 # --- UCG's records ------------------------------------------------------------------
 # On a repository a segment launch pinned, the guard takes its run values (the protected branches, the
 # implementation-artifacts folder, TEA's test-artifacts root, the `git` path) from the current segment's record under
@@ -9501,6 +9695,7 @@ def _decide() -> None:
     _bash_records_gate(event)
     words = _handoff_words(command)
     if words is not None:
+        _attended_step_gate(event, words)
         _handoff_calls.append((event, words))
 
     try:

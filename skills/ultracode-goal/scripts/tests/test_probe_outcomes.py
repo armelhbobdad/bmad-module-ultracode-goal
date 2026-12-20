@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest"]
 # ///
-"""The outcomes four probe records state, read as the code that rests on them needs them.
+"""The outcomes several probe records state, read as the code that rests on them needs them.
 
 The segment launch writes an allow rule for the kernel start form in the form
 the allow-rule probe recorded as matching: the recorded start path, written as
@@ -79,6 +79,19 @@ started with, and no id a `Stop` of another session of the round carries.
   inputs read so. Its cases whose ids start with `seeded` each read a copy of
   one record and of its hook inputs, written to a temporary folder at test
   time, with one thing changed, and the same check reports that change alone.
+
+UCG's guard tells the call of an agent from the session's own by its hook
+input, since both carry the session's id. The record of the probe that made one
+call from a fork, a subagent and a workflow agent of a session,
+`fixtures/probes/agent-id-in-forks-and-agents.json`, must therefore state
+`agent_id` as present and `session_id` as the parent's for each of the three,
+list both among the fields each hook input held, and list no `agent_id` for the
+main session's own call; and the hook inputs the round kept must hold it so.
+
+- `test_agent_inputs_carry_agent_id`: the real record and its hook inputs read
+  so. Its cases whose ids start with `seeded` each read a copy of them, written
+  to a temporary folder at test time, with one thing changed, and the same check
+  reports that change alone.
 
 Stdlib + pytest only.
 """
@@ -508,3 +521,93 @@ def test_child_stop_carries_its_own_session_id(case, tmp_path):
     change(record, inputs / name)
     (tmp_path / f"{name}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
     assert _child_stop_problems(tmp_path, inputs, name) == [problem.format(name) for problem in expected]
+
+
+_AGENT_IDS = "agent-id-in-forks-and-agents"
+_MAIN = "main-session"
+_AGENT_CALLERS = ("fork", "subagent", "workflow-agent")
+
+
+def _agent_id_problems(probes: Path, inputs: Path) -> list[str]:
+    """What the record of the agent-id probe in `probes`, or a hook input it kept in `inputs`, says other than that the
+    call of each agent carries an `agent_id` beside the session id of the main session, whose own call carries none."""
+    record = json.loads((probes / f"{_AGENT_IDS}.json").read_text(encoding="utf-8"))
+    table, fields = record.get("outcome") or {}, record.get("hook_input_fields") or {}
+    held = {
+        caller: json.loads((inputs / _AGENT_IDS / f"{caller}.json").read_text(encoding="utf-8"))["hook_input"]
+        for caller in (_MAIN, *_AGENT_CALLERS)
+    }
+    problems = []
+    if "agent_id" in (fields.get(_MAIN) or ()):
+        problems.append("the fields listed for the main session's own call hold agent_id")
+    if "agent_id" in held[_MAIN]:
+        problems.append("the main session's own hook input carries an agent_id")
+    for caller in _AGENT_CALLERS:
+        for name, needed in (("agent_id", "present"), ("session_id", "parent")):
+            stated = (table.get(caller) or {}).get(name)
+            if stated != needed:
+                problems.append(f"the outcome table reads {stated!r} for {name} of the {caller}")
+            if name not in (fields.get(caller) or ()):
+                problems.append(f"the fields listed for the {caller} hold no {name}")
+        if not held[caller].get("agent_id"):
+            problems.append(f"the hook input of the {caller} carries no agent_id")
+        if held[caller].get("session_id") != held[_MAIN]["session_id"]:
+            problems.append(f"the hook input of the {caller} carries another session_id than the main session's")
+    return problems
+
+
+# Each change to the copies, for one caller: what it does to the record and to the caller's hook input, and what the
+# check says of it.
+_AGENT_SEEDS = {
+    "no-agent-id-in-the-hook-input": (
+        lambda record, held, caller: held.pop("agent_id"),
+        "the hook input of the {0} carries no agent_id",
+    ),
+    "another-session-id-in-the-hook-input": (
+        lambda record, held, caller: held.update(session_id="00000000-0000-4000-8000-000000000102"),
+        "the hook input of the {0} carries another session_id than the main session's",
+    ),
+    "agent-id-absent-in-the-outcome-of-a-call-whose-fields-list-it": (
+        lambda record, held, caller: record["outcome"][caller].update(agent_id="absent"),
+        "the outcome table reads 'absent' for agent_id of the {0}",
+    ),
+    "another-session-in-the-outcome": (
+        lambda record, held, caller: record["outcome"][caller].update(session_id="other"),
+        "the outcome table reads 'other' for session_id of the {0}",
+    ),
+    "no-agent-id-among-the-fields-of-a-call-whose-outcome-says-present": (
+        lambda record, held, caller: record["hook_input_fields"][caller].remove("agent_id"),
+        "the fields listed for the {0} hold no agent_id",
+    ),
+}
+_MAIN_SEEDS = {
+    "an-agent-id-in-the-main-sessions-hook-input": (
+        lambda record, held, caller: held.update(agent_id="a0000000000000017"),
+        "the main session's own hook input carries an agent_id",
+    ),
+    "agent-id-among-the-main-sessions-fields": (
+        lambda record, held, caller: record["hook_input_fields"][caller].append("agent_id"),
+        "the fields listed for the main session's own call hold agent_id",
+    ),
+}
+# The caller each seeded case changes, so every one of them is.
+_AGENT_CASES = {
+    **{f"seeded-{caller}-{seed}": (caller, *_AGENT_SEEDS[seed]) for caller in _AGENT_CALLERS for seed in _AGENT_SEEDS},
+    **{f"seeded-{seed}": (_MAIN, *_MAIN_SEEDS[seed]) for seed in _MAIN_SEEDS},
+}
+
+
+@pytest.mark.parametrize("case", ["the-probe-record", *_AGENT_CASES])
+def test_agent_inputs_carry_agent_id(case, tmp_path):
+    if case == "the-probe-record":
+        assert _agent_id_problems(_PROBES, _HOOK_INPUTS) == []
+        return
+    caller, change, expected = _AGENT_CASES[case]
+    shutil.copytree(_HOOK_INPUTS / _AGENT_IDS, tmp_path / _AGENT_IDS)
+    record = json.loads((_PROBES / f"{_AGENT_IDS}.json").read_text(encoding="utf-8"))
+    path = tmp_path / _AGENT_IDS / f"{caller}.json"
+    kept = json.loads(path.read_text(encoding="utf-8"))
+    change(record, kept["hook_input"], caller)
+    path.write_text(json.dumps(kept), encoding="utf-8")
+    (tmp_path / f"{_AGENT_IDS}.json").write_text(json.dumps(record), encoding="utf-8")
+    assert _agent_id_problems(tmp_path, tmp_path) == [expected.format(caller)]
