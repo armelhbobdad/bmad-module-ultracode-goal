@@ -542,8 +542,8 @@ _PRE_EDIT_STEP_3 = (
 
 def test_step_3_predicate_rejects_the_pre_edit_step():
     assert not _step3_points_at_the_rule(_PRE_EDIT_STEP_3)
-    # The step's own text still opens it; the edit only replaced its dash.
-    assert _step3().startswith(_PRE_EDIT_STEP_3.replace("** \u2014 re-loop", "**: re-loop") + " ")
+    # The step's own text still opens it; later edits replaced its dash and took the turn bound out.
+    assert _step3().startswith(_PRE_EDIT_STEP_3.replace("** \u2014 re-loop within the turn budget", "**: re-loop") + " ")
 
 
 @pytest.mark.parametrize(

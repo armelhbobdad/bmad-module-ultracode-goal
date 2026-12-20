@@ -86,16 +86,18 @@ NA = "n/a"
 # hook-maintained turn counter carry it.
 MACHINE = "[machine-derived]"
 
-# A raw Stop-hook marker with no typed sidecar beside it, for a story that has
-# not advanced. Either its gate has not ruled yet (Execute promotes the marker
-# only when the gate escalates the story on its turn count), or the session
-# died before Execute promoted it. Either way it may be a pending escalation.
+# A raw marker with no typed sidecar beside it, for a story that has not
+# advanced. An earlier release's Stop hook wrote it once the story's turns
+# reached the ceiling: it records a count, this release writes none and promotes
+# none, and the file stays in place. The line keeps that release's words.
 UNPROMOTED = "escalation (unpromoted: no gate verdict yet, or the session ended before Execute promoted it)"
 
-# The same raw marker for a story whose gate advanced it. Execute never promotes
-# that one: the gate decided completion, and the overrun is a sizing note in the
-# decision log, so nothing is pending and it is not listed as an escalation.
-CEILING_NOTE = "turn ceiling reached; the story advanced at its gate, so this is a sizing note and nothing is pending"
+# The same raw marker for a story whose gate advanced it: that release's record
+# of a count, so nothing is pending and it is not listed as an escalation.
+CEILING_NOTE = (
+    "turn ceiling reached in an earlier release; the story advanced at its gate, "
+    "so this records a count and nothing is pending"
+)
 
 # The other thin record: the typed sidecar IS on disk but is empty or does not
 # parse, so there is nothing to render out of it. Distinct from UNPROMOTED
@@ -277,10 +279,11 @@ def ledger_rows(ledger: Path | None) -> list[dict]:
 def escalations(impl: Path) -> list[tuple[str, dict | None, Path]]:
     """Every escalation on disk, as (story, typed payload or None, marker path).
 
-    Two files can carry one escalation: the raw marker the Stop hook writes, and
-    the typed sidecar Execute promotes it into. The typed one wins where both
-    exist. Where only the raw one does, the escalation is real but never got
-    typed - which is a different thing to report, not a thing to hide.
+    Two files can name one story: the typed sidecar a run writes, and the raw
+    marker an earlier release's Stop hook wrote once the story's turns reached
+    the ceiling, which records a count and stays in place. The typed one wins
+    where both exist. Where only the raw one does, it is listed with no payload:
+    a different thing to report, not a thing to hide.
     """
     found: dict[str, tuple[dict | None, Path]] = {}
     for marker in sorted(impl.glob(".escalation-*.md")):
@@ -334,7 +337,7 @@ def advanced_stories(status: dict | None, impl: Path) -> set[str]:
 
 
 def ceiling_note_only(impl: Path, story: str, advanced: set[str]) -> bool:
-    """True for an advanced story with the hook's raw marker and no typed sidecar."""
+    """True for an advanced story with an earlier release's raw marker and no typed sidecar."""
     return (
         story in advanced
         and (impl / f".escalation-{story}.md").is_file()
@@ -553,8 +556,8 @@ def render(
 
     # Escalations.
     lines.extend(["## Escalations", ""])
-    # An advanced story's raw turn-ceiling marker is a sizing note, shown on its
-    # story row above, not a pending escalation.
+    # An advanced story's raw turn-ceiling marker records a count, shown on its
+    # story row above, and is not a pending escalation.
     pending = [
         (story, payload, path)
         for story, payload, path in escalations(impl)
@@ -567,8 +570,8 @@ def render(
         lines.append("")
         if payload is None:
             # Two different states arrive with no payload, and the path is the
-            # discriminator: the Stop hook's raw marker means the escalation was
-            # never promoted, while a typed sidecar that would not parse means
+            # discriminator: an earlier release's raw marker means nothing typed
+            # was ever written, while a typed sidecar that would not parse means
             # the record is there and cannot be read. Report what was observed.
             lines.append(f"- {UNREADABLE if path.suffix == '.json' else UNPROMOTED}")
             lines.append(f"- source: {path.name}")

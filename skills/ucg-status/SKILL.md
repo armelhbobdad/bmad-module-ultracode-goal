@@ -179,11 +179,11 @@ Three things are worth saying out loud alongside it:
 | epic / story / position / phase | where the spine is, from the heartbeat snapshot |
 | last verdict | the gate's most recent verdict word |
 | last reason(s) | the gate's reason strings, verbatim `[machine-derived]` |
-| budget used | turns spent against the per-story ceiling `[machine-derived]` |
+| budget used | turns recorded for the story, beside `max_turns_per_story`, which limits nothing `[machine-derived]` |
 | re-loops this run | how many times this run re-entered a story, from the heartbeat |
 | profile | the profile the run is on, from the heartbeat |
 | updated | when the heartbeat was last written: this with `phase` is how a reader judges liveness |
-| stories | one row per in-scope story: phase, verdict, attempts, re-loops; a story that still owes its gate evidence commit or a re-gate says so (see below) |
+| stories | one row per story the heartbeat lists (the stories the run invocation that last wrote it reached, and the Epic's other stories whose entries the heartbeat held when that invocation began, less an earlier invocation's entry for a story whose split is recorded, which that invocation's first heartbeat write drops): phase, verdict, attempts, re-loops; a story that still owes its gate evidence commit or a re-gate says so (see below) |
 | escalations | one block per escalation on disk (see below) |
 | deferred work | every row of the ledger, across every run it has accumulated |
 | decision log tail | the run's own account of itself, last lines - only when `--run-dir` was passed (§1) |
@@ -193,30 +193,31 @@ Three things are worth saying out loud alongside it:
 the block carries one of two lines, and they mean different things:
 
 - `escalation (unpromoted: no gate verdict yet, or the session ended before Execute
-  promoted it)`: only the Stop hook's raw marker is on disk, for a story that has not
-  advanced. Execute promotes that marker only when the story's gate escalates it on its
-  turn count, so while the gate has not ruled this is the expected state; otherwise it
-  is the residual of a session that died before Execute promoted it, and the only
-  evidence that the escalation happened at all. Report it as an escalation that may be
-  pending (the gate may not have ruled yet) whose typed record is not written yet, and
-  leave the marker alone.
+  promoted it)`: only a raw marker is on disk, for a story that has not advanced. An
+  earlier release's Stop hook wrote it, and this release's writes none. The marker
+  records that the story's turns reached `max_turns_per_story`, and that is all: it
+  stops nothing, and no gate, resume or story start acts on it, whatever the line's own
+  words say. Say that nothing is pending for it, and leave the
+  marker alone.
 - `escalation (typed record present but unreadable)` - the `escalation-<story>.json` named
   on the `- source:` line was written and then would not parse, which is the half-written
   file a session killed mid-write leaves. "Never promoted" would be the opposite of what
   happened: report it as a typed record that needs repair, because `/ucg-resolve` reads
   that same file to reconstruct the pending decision and cannot parse it either.
 
-A raw marker for a story the gate advanced is not an escalation at all: the gate decided
-completion and the overrun is a sizing note in the decision log. A story counts as
+A raw marker for a story the gate advanced is the same record of a count, and no
+escalation. A story counts as
 advanced when its heartbeat entry's verdict is `advance` or `defer`, or when its
-`sprint-status.yaml` row reads `done` (a later invocation's heartbeat no longer lists
-it). It renders under stories as `turn ceiling reached; the story advanced at its gate,
-so this is a sizing note and nothing is pending`, on that story's row, or on a line of
-its own when the heartbeat no longer lists it, and not under escalations.
+`sprint-status.yaml` row reads `done` (the heartbeat does not list a story the gate
+advanced in an 8.x invocation before the last one, or before another Epic's run last
+wrote the heartbeat). It renders under stories as `turn ceiling reached in an earlier
+release; the story advanced at its gate, so this records a count and nothing is
+pending`, on that story's row, or on a line of its own when the heartbeat no longer
+lists it, and not under escalations.
 
 A marker and an unreadable sidecar can both be on disk for one story, and the marker wins
-the render, so an `unpromoted` block is worth one directory check before you report the
-typed record as never written.
+the render, so an `unpromoted` block is worth one directory check before you say that
+nothing is pending for the story.
 
 **A story that still owes its gate evidence commit says so on its row.** When a repo commit
 hook rejects the gate's evidence commit in a way the gate may not answer, the gate

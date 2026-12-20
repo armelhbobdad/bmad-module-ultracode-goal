@@ -166,8 +166,8 @@ _SOURCE = (
     "open `gate-gap:` line:",
 )
 _ESCALATE = (
-    "budget exhausted on a FAIL; or a FAIL only operator evidence can change, above)",
-    "budget exhausted on a FAIL; a FAIL only operator evidence can change, above; or any gate cycle of a story with a "
+    "or a FAIL only operator evidence can change, above)",
+    "a FAIL only operator evidence can change, above; or any gate cycle of a story with a "
     "`.moved-<story_id>` record whose check exits 1 or 2, under \"Run the gate\")",
 )
 _GATE_EDITS = (

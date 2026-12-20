@@ -127,10 +127,10 @@ def _states_what_the_proof_leaves(bullet: str) -> bool:
 
 
 _CANNOT_START_SCOPE = (
-    "This holds for any call a guard refuses this way, step 2's disarm, the Hooks write, the allowlist write and "
-    "`--assert-armed` among them, not only the probe."
+    "This holds for any call a guard refuses this way, step 2's launch call and remediation commit, the Hooks write, "
+    "the allowlist write and `--assert-armed` among them, not only the probe."
 )
-# The #211 review's scope, which left out step 2's disarm and the Hooks write.
+# The #211 review's scope, which left out step 2's calls and the Hooks write.
 _CANNOT_START_SCOPE_R1 = (
     "This holds for any call after the Hooks write, the allowlist write and `--assert-armed` included, not only the "
     "probe."
@@ -139,7 +139,7 @@ _CANNOT_START_SCOPE_R1 = (
 
 def _other_answers_stop(bullet: str) -> bool:
     """Another reason from the guard, or a guard that cannot start, stops; the
-    latter on any call such a guard refuses, step 2's disarm included, not only
+    latter on any call such a guard refuses, step 2's calls included, not only
     on the probe (#211 review 2)."""
     flat = _flat(bullet)
     return bool(
@@ -253,7 +253,7 @@ def test_the_probe_predicate_rejects_the_pre_edit_step5():
         (_other_answers_stop, "Log it and stop, naming the reason", "Take it as the proof too"),
         (_other_answers_stop, "Make no further call: stop", "Retry it"),
         (_other_answers_stop, " " + _CANNOT_START_SCOPE, ""),
-        # The #211 review's scope, before its round 2 named step 2's disarm.
+        # The #211 review's scope, before its round 2 named a call of step 2.
         (_other_answers_stop, _CANNOT_START_SCOPE, _CANNOT_START_SCOPE_R1),
         (_retries_once_spaced, "Re-run `preflight_check.py --assert-armed` as above, which spaces the two calls, "
          "then make", "Make"),
@@ -306,16 +306,17 @@ def test_each_probe_clause_rejects_its_one_clause_mutant(clause, old, new):
 
 _CANNOT_START_IS_NOT_THE_CLASSIFIER = (
     "A refusal that names the guard's command with `failed; blocking` or `timed out; blocking`, or shows `uv`'s own "
-    "error, such as `error: Failed to spawn`, is not the classifier's, whichever write or call it refuses, the disarm "
-    "included: no approval under `/permissions` fixes it, and it takes step 5's last bullet's \"A guard that cannot "
-    "start\" instead."
+    "error, such as `error: Failed to spawn`, is not the classifier's, whichever write or call it refuses: no approval "
+    "under `/permissions` fixes it, and it takes step 5's last bullet's \"A guard that cannot start\" instead."
 )
+# What #211 left there, when step 2 still took hooks out for a commit: a refused
+# write of a disarm the pass did not need was passed over.
 _UNNEEDED_DISARM = (
-    'Any other refused write of a disarm the pass does not need (see "When the disarm applies" above) is no stop: '
-    "skip that disarm, log it, and go on."
+    "A refused write of a disarm the pass does not need (the paragraph above) is no stop: skip that disarm, log it, "
+    "and go on."
 )
-# The #211 review's wording: the unneeded disarm's "go on" came first, and the
-# carve-out did not say it held for the disarm.
+# The #211 review's wording: that "go on" came first, and the carve-out after it
+# did not say it held for every write and call.
 _STEP2_R1 = (
     "A refused write of a disarm the pass does not need (the paragraph above) is no stop: skip that disarm, log it, "
     "and go on. A refusal that names the guard's command with `failed; blocking` or `timed out; blocking`, or shows "
@@ -330,16 +331,12 @@ def _refused_write_paragraph(text: str) -> str:
 
 
 def _refused_write_spares_a_guard_that_cannot_start(paragraph: str) -> bool:
-    """A guard that cannot start refuses whichever call comes first, a disarm
-    the pass does not need, the Hooks write, the allowlist write or
-    `--assert-armed`; approving it under `/permissions` cannot fix it, so the
-    rule hands that refusal to step 5's sub-bullet before it lets an unneeded
-    disarm go on or reads any other refusal as the classifier's (#211 review,
-    round 2)."""
-    head = (
-        _CANNOT_START_IS_NOT_THE_CLASSIFIER + " " + _UNNEEDED_DISARM
-        + " Treat any other refusal of the write, or of any call after it"
-    )
+    """A guard that cannot start refuses whichever call comes first, the Hooks
+    write, the allowlist write or `--assert-armed`; approving it under
+    `/permissions` cannot fix it, so the rule hands that refusal to step 5's
+    sub-bullet before it reads any other refusal as the classifier's (#211
+    review, round 2)."""
+    head = _CANNOT_START_IS_NOT_THE_CLASSIFIER + " Treat any other refusal of the write, or of any call after it"
     return head in paragraph
 
 
@@ -350,11 +347,11 @@ def test_step2_hands_a_guard_that_cannot_start_to_step5():
 @pytest.mark.parametrize("round_", ["211", "211 review"])
 def test_the_step2_predicate_rejects_the_paragraph_as_211_left_it(round_: str):
     paragraph = _refused_write_paragraph(_preflight())
-    now = _CANNOT_START_IS_NOT_THE_CLASSIFIER + " " + _UNNEEDED_DISARM
+    now = _CANNOT_START_IS_NOT_THE_CLASSIFIER
     assert paragraph.count(now) == 1
     # As #211 left it there was no carve-out; its review put one after the
     # unneeded disarm's "go on", scoped to no write.
-    before = _UNNEEDED_DISARM.replace("Any other refused", "A refused") if round_ == "211" else _STEP2_R1
+    before = _UNNEEDED_DISARM if round_ == "211" else _STEP2_R1
     assert not _refused_write_spares_a_guard_that_cannot_start(paragraph.replace(now, before))
 
 

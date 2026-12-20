@@ -7,7 +7,7 @@
 
 A shared kernel module, not a command: scripts import it as
 ``from lib import ucg_records``. No script builds a record path itself, and
-this module never creates a folder: it only says where a record lies.
+the resolver never creates a folder: it only says where a record lies.
 
 Two homes hold the records it serves:
 
@@ -61,19 +61,133 @@ So a test whose first launch ran under a moved base keeps that base.
 The records kept as they were before the state root existed (the health-check
 seen cache, the split records beside the story files) are not served here.
 
-Stdlib only; POSIX only (``pwd``).
+The records of a run name the ``claude`` process it belongs to, by its pid and
+its start time, and this module reads both from the process table:
+
+- ``walk_to_claude()`` goes up the parent chain of the process that calls it
+  and stops at the nearest process named ``claude`` above it. It returns the
+  processes it walked, whether it found one or not, so a refusal can print
+  them. A parent that is gone, a loop, or an entry or a table that cannot be
+  read ends the walk with no ancestor;
+- ``process_entry(pid)`` is one live process, or None when the table was read
+  and no live process has that pid. A process that ended and is not yet reaped
+  (Linux's states Z and X) runs no more, so it is none. A table or an entry
+  that cannot be read or understood raises ``ProcessTableError``;
+- ``process_is_live(pid, start_time)`` is False only when one reading shows
+  that no live process has both. Whatever cannot be decided reads live.
+
+On Linux the table is ``/proc``, each process one read of its ``stat`` entry.
+The name is the kernel's, the base name of the path the process was started
+by unless the process changed it, and the start time counts clock ticks
+(hundredths of a second) since the boot. A process started after a reboot
+would read as one recorded before it only with the same pid and the same tick
+of its own boot. A pid namespace whose ``/proc`` is another's shows this
+process by another pid, and is then no table to decide from.
+
+On any other system, macOS among them, the table is one run of ``/bin/ps``, in
+the C locale and in UTC, since ``lstart`` prints in its caller's language and
+time zone and two callers would read two start times for one process. The name
+is the base name of the path the process was started by, not the short
+accounting name, which on macOS can be that of the file a link leads to. The
+start time counts seconds since 1970, so a pid used again within the second
+its first process started in would read as that process.
+
+On both, a process whose program file lies in ``claude/versions/`` is named
+``claude``: there an install keeps each version of Claude Code in a file named
+for it, and one started by that path has the version for its name. Linux gives
+the file by the link ``exe`` beside the ``stat`` entry, ``ps`` by the path it
+prints.
+
+On both, the start time is an integer, and its digits are a part a record's
+path takes.
+
+A kernel script learns the session it runs in from a handoff slot, the one
+record UCG's guard writes for each call it lets through, in the kernel start
+form, of a script that takes one: the session id, the tool call id and the
+agent id of the hook input, under a key both sides build on their own:
+
+- the ``claude`` process: the guard reads its pid from CLAUDE_PID, the script
+  from the walk above;
+- ``command_hash`` over the command's words from the script path onward: the
+  guard's from the command as the shell splits it, the script's from
+  ``sys.orig_argv``.
+
+``take_handoff(common_dir)`` takes the fresh slot of the calling script and
+removes it, once for each slot, and raises ``HandoffMissing`` where there is
+none: its message names the key and, in the one wording every script prints, the
+ways out, after the cause where it can tell one: a repository no launch pinned,
+a walk that ended at process 1, as it does for a call typed in a terminal and
+for one inside a sandbox, or a folder of slots this account cannot write. It
+never reads CLAUDE_CODE_SESSION_ID, which can name another session than the one
+whose call the guard read. ``fresh_handoff`` reads a slot written within the
+bound ``lib/vocab.py`` holds, and one whose time cannot be read as none, and
+``fresh_handoff_keys`` gives the key of each fresh slot there is, for a refusal
+to print.
+
+A run has one record, ``runs/<run id>.json``, which ``run_launch.py`` writes
+through ``write_run_record``, the one function here that makes a folder: the
+one that record lies in. ``read_run_record`` reads one run's, None where it is
+missing, cannot be read or is malformed, and ``run_records`` every one that
+reads. ``launched_record`` reads the one a launch entry of the run-history chain
+stands for, and a record that differs from its entry is lost, as a missing one
+is.
+
+Which session belongs to which run, and whether the run rules apply to a
+session, are two questions with one answer each, here and in the guard, which
+holds both functions line for line. Both take a hook input, or a mapping with
+its ``session_id``, and the session's ``claude`` process:
+
+- ``run_of`` is the record of the run the session belongs to: the one that
+  holds its session id, which a resumed session keeps, or its process, which
+  ``/clear`` keeps. Any other session belongs to none;
+- ``run_rules_apply`` says whether the run rules apply: to a run's session, its
+  subagents and workflow agents among it, from the run's launch until the
+  Epic-close log (``logs/epic-close.jsonl``) holds a record of its Epic written
+  after that launch, whether or not the run ended; and to every session while a
+  run whose record is lost has no run-end entry. What cannot be told reads as
+  applying: the chain that does not read, and, while a run is open, a session
+  that gives no session id or no process to tell it from the run's. Of an
+  Epic-close record it reads ``epic``, the Epic id as the run record holds it,
+  and ``written_at``.
+
+A segment's tip record, ``tip/<segment id>.jsonl``, holds one story-start entry
+for each story start ``preflight_check.py --assert-armed`` made. Such an entry
+names the run, the story and, where no closing entry of the run carries it, the
+outcome of the story before it; a closing entry, which the end of a run leaves,
+names the run and the outcome of its last story. The functions below read both
+kinds, and never ``.current-story``, a file the session writes. A record of
+theirs that cannot be read raises, naming the file and the way out:
+
+- ``run_entries`` is every entry of one run, from the record of the segment it was
+  launched in to the latest one, since a re-pin opens a segment inside a run;
+- ``current_story`` is the story a session is on, the one the latest start of its
+  run names; ``previous_story`` the one whose outcome a start has to record;
+- ``gated_stories`` is the outcome of each story a segment gated, the latest one
+  recorded, across every run and every Epic of the segment;
+- ``starts_with_entries`` sets the starts a run made beside their entries.
+
+Stdlib only, and, inside the functions that need them, ``lib/vocab.py`` for that
+bound, ``lib/record_io.py`` for the writing of a run record and the one rule a
+log is read by, and ``lib/ids.py`` and ``lib/launch_steps.py`` for a segment id's
+form and the reading of a tip record; POSIX only (``pwd``).
 """
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
 import pwd
 import re
 import stat
+import subprocess
+import sys
+from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
+from typing import NamedTuple
 
 STATE_ROOT_VARIABLE = "ULTRACODE_STATE_ROOT"
 
@@ -306,3 +420,589 @@ def record_path(kind: str, common_dir: str | os.PathLike, **parts: object) -> Pa
         raise ValueError(f"{relative} is another record's path")
     base = state_root(common_dir) if home == STATE_ROOT else common_dir_home(common_dir)
     return base / relative
+
+
+# ---------------------------------------------------------------------------
+# The process a run belongs to
+# ---------------------------------------------------------------------------
+
+_CLAUDE = "claude"
+_PROC = "/proc"
+_PS = "/bin/ps"
+# One `-o` per column: a BSD `ps` takes all that follows a column's `=` as its heading, commas included. The name
+# comes last, since it can hold spaces, and `-ww` keeps it whole.
+_PS_ARGUMENTS = ("-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "lstart=", "-o", "comm=")
+_PS_VARIABLES = {"LC_ALL": "C", "TZ": "UTC0"}
+_PS_TIMEOUT = 10  # seconds
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+# The states of a process that ended and whose entry is still there.
+_ENDED = ("Z", "X")
+
+
+class ProcessTableError(Exception):
+    """A reading of the process table that decides nothing: the message says what could not be read."""
+
+
+class Process(NamedTuple):
+    """A live process, as the process table shows it."""
+
+    pid: int
+    parent: int
+    name: str
+    start_time: int
+
+
+class ProcessWalk(NamedTuple):
+    """The processes a walk went through, the one it started from first, and the `claude` process it ended at."""
+
+    chain: tuple[Process, ...]
+    ancestor: Process | None
+
+
+def _process_name(name: str, program: str) -> str:
+    """The name of the process `name` whose program file is `program`: `claude` where that file lies in
+    `claude/versions/`, as an install keeps each version of Claude Code, since one started by that path is named by its
+    version."""
+    return "claude" if f"/{os.path.dirname(program)}".endswith("/claude/versions") else name
+
+
+def _program_file(pid: int | str) -> str:
+    """The program file `/proc` gives for the process `pid`; empty where it gives none, as for another account's."""
+    try:
+        return os.readlink(f"{_PROC}/{pid}/exe")
+    except OSError:
+        return ""
+
+
+def _proc_entry(pid: int | str) -> Process | None:
+    """The live process `/proc` shows under `pid`, from one read of its entry; None when it shows none."""
+    path = f"{_PROC}/{pid}/stat"
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except (FileNotFoundError, ProcessLookupError):  # the second: reaped between the opening and the read
+        return None
+    except OSError as error:
+        raise ProcessTableError(f"{path} cannot be read ({error})") from None
+    # `<pid> (<name>) <state> <parent> ...`, and the name can hold spaces and parentheses.
+    head, _, rest = data.rpartition(b")")
+    number, _, name = head.partition(b"(")
+    fields = os.fsdecode(rest).split()
+    try:
+        entry = Process(int(number), int(fields[1]), _process_name(os.fsdecode(name), _program_file(pid)), int(fields[19]))
+    except (IndexError, ValueError):
+        raise ProcessTableError(f"{path} reads {data[:200]!r}, which is no entry UCG knows") from None
+    return None if fields[0] in _ENDED else entry
+
+
+def _ps_entry(line: str) -> Process | None:
+    """The live process a line of `ps` shows; None for one that ended."""
+    fields = line.split(None, 8)
+    if fields[2:3] and fields[2].startswith(_ENDED):
+        return None
+    try:
+        pid, parent, _, _, month, day, clock, year, name = fields
+        hour, minute, second = clock.split(":")
+        numbers = [int(number) for number in (year, _MONTHS.index(month) + 1, day, hour, minute, second)]
+        started = datetime(*numbers, tzinfo=timezone.utc)
+        return Process(int(pid), int(parent), _process_name(os.path.basename(name), name), int(started.timestamp()))
+    except ValueError:
+        raise ProcessTableError(f"{_PS} printed {line!r}, which is no entry UCG knows") from None
+
+
+def _process_reader() -> Callable[[int], Process | None]:
+    """What gives the live process of a pid, or None, from the system's process table; refused when the table does
+    not show the process that asks, since no pid missing from it could then be told from one that is gone."""
+    if sys.platform == "linux":
+        own = _proc_entry("self")
+        if own is None or own.pid != os.getpid():
+            raise ProcessTableError(f"{_PROC} does not show process {os.getpid()}, which reads it")
+        return _proc_entry
+    try:
+        done = subprocess.run(
+            [_PS, *_PS_ARGUMENTS], env=_PS_VARIABLES, stdin=subprocess.DEVNULL, capture_output=True, timeout=_PS_TIMEOUT
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ProcessTableError(f"{_PS} gave no process table ({error})") from None
+    if done.returncode != 0:
+        raise ProcessTableError(f"{_PS} gave no process table (exit {done.returncode})")
+    lines = {line.split(None, 1)[0]: line for line in os.fsdecode(done.stdout).split("\n") if line.strip()}
+    if str(os.getpid()) not in lines:
+        raise ProcessTableError(f"{_PS} does not show process {os.getpid()}, which reads it")
+    return lambda pid: _ps_entry(lines[str(pid)]) if str(pid) in lines else None
+
+
+def process_entry(pid: int) -> Process | None:
+    """The live process of `pid`, from one reading of the process table; None when no live process has that pid.
+
+    Raises ProcessTableError when the reading decides nothing, or `pid` is no process id.
+    """
+    if type(pid) is not int or pid < 1:
+        raise ProcessTableError(f"{pid!r} is no process id")
+    return _process_reader()(pid)
+
+
+def process_is_live(pid: int, start_time: int) -> bool:
+    """Whether a process recorded by its pid and start time still runs: False only when one reading shows that no
+    live process has both. What cannot be decided, a recorded value that is no number included, reads live."""
+    try:
+        entry = process_entry(pid)
+    except ProcessTableError:
+        return True
+    if entry is None:
+        return False
+    return type(start_time) is not int or entry.start_time == start_time
+
+
+def walk_to_claude() -> ProcessWalk:
+    """The walk from the process that calls this up its parent chain, to the nearest `claude` process above it."""
+    chain: list[Process] = []
+    try:
+        read = _process_reader()
+        entry = read(os.getpid())
+        while entry is not None and entry.pid not in {walked.pid for walked in chain}:
+            chain.append(entry)
+            if len(chain) > 1 and entry.name == _CLAUDE:
+                return ProcessWalk(tuple(chain), entry)
+            entry = read(entry.parent)
+    except ProcessTableError:
+        pass  # what was walked is returned below, with no ancestor
+    return ProcessWalk(tuple(chain), None)
+
+
+# ---------------------------------------------------------------------------
+# The handoff slots
+# ---------------------------------------------------------------------------
+
+
+def command_hash(words: list[str]) -> str:
+    """The hash of a kernel call: the sha256 of its words from the script path onward, as the shell splits them, in
+    one JSON list whose characters past ASCII are escaped, so no word runs into the next."""
+    return hashlib.sha256(json.dumps(words).encode("ascii")).hexdigest()
+
+
+def fresh_handoff(path: Path, bound: int) -> dict | None:
+    """The handoff slot at `path` while its time lies no more than `bound` seconds from now; None past that, and
+    where no slot can be read there."""
+    try:
+        with open(path, "rb") as handle:
+            slot = json.loads(handle.read())
+        age = datetime.now(timezone.utc) - datetime.fromisoformat(slot["written_at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return slot if abs(age.total_seconds()) <= bound else None
+
+
+# What every kernel script that refuses without a slot prints after what it looked for: the ways out.
+_NO_HANDOFF_WAYS_OUT = (
+    "The way out: run the command again, and if it refuses again, start a new Claude Code session at the root of a "
+    "checkout UCG armed and run it there. A call sent through the `PowerShell` tool has no slot outside a run, since "
+    "the guard does not read that tool there: send it through the `Bash` tool."
+)
+
+
+class HandoffMissing(Exception):
+    """No fresh handoff slot for the call that started this process: the message names the key looked for and the
+    ways out. `walked` is the clause of it that names the processes walked, empty where it names none, for a script
+    that prints them in a line of its own."""
+
+    def __init__(self, message: str, walked: str = ""):
+        super().__init__(message)
+        self.walked = walked
+
+
+# A process can give itself any name, so a message shows this much of one, and any character a program's name seldom
+# holds as a question mark.
+_NAME_SHOWN = 32
+_NAME_HIDDEN = re.compile(r"[^A-Za-z0-9._+-]")
+
+
+def shown_processes(chain: tuple[Process, ...]) -> str:
+    """The processes `chain`, as walk_to_claude walked them, for a message that may go into a public report: the pid and
+    the name of each, the name in letters, digits, `.`, `_`, `+` and `-`, cut at 32 characters; `none` where there is
+    none."""
+    return ", ".join(f"{entry.pid} {_NAME_HIDDEN.sub('?', entry.name)[:_NAME_SHOWN]}" for entry in chain) or "none"
+
+
+def _no_slot_cause(common_dir: str | os.PathLike, walk: ProcessWalk, slots: Path) -> str:
+    """Why the guard wrote no slot in the folder `slots`, or none the process that walked `walk` can find, with the way
+    out, where that can be told; empty where it cannot."""
+    from lib import pin_common  # noqa: PLC0415
+
+    if not pin_common.has_pin(common_dir):
+        return (
+            "No segment launch has pinned this repository, and UCG's guard writes no slot before one has: run "
+            "preflight_check.py first, whose segment launch pins it. "
+        )
+    if walk.ancestor is None:
+        if walk.chain and walk.chain[-1].pid == 1:
+            return (
+                "The walk ended at process 1: the call was typed in a terminal or a pipeline, or it ran in Claude Code's "
+                "sandbox or another container. Make it as a `Bash` tool call of the session, outside the sandbox. "
+            )
+        return ""
+    folder = next(folder for folder in (slots, *slots.parents) if os.path.lexists(folder))
+    if os.access(folder, os.W_OK | os.X_OK):
+        return ""
+    return (
+        f"{folder} cannot be written by this account, so UCG's guard could not write the slot there: make it writable "
+        "for this account again. "
+    )
+
+
+class Handoff(NamedTuple):
+    """What the guard read from the hook input of the call that started this process: the session, the tool call and
+    the subagent that made it (None for a call the session made itself)."""
+
+    session_id: str
+    tool_use_id: str | None
+    agent_id: str | None
+
+
+def fresh_handoff_keys(common_dir: str | os.PathLike) -> list[str]:
+    """The key of every fresh handoff slot of the repository whose git common dir is `common_dir`, sorted."""
+    from lib.vocab import HANDOFF_FRESH_SECONDS  # noqa: PLC0415
+
+    folder = record_path("handoff-slot", common_dir, pid=1, start_time=1, command_hash="any").parent
+    return sorted(path.stem for path in folder.glob("*.json") if fresh_handoff(path, HANDOFF_FRESH_SECONDS) is not None)
+
+
+def take_handoff(common_dir: str | os.PathLike, walk: ProcessWalk | None = None) -> Handoff:
+    """Take the handoff slot UCG's guard wrote for the call that started this process, on the pinned repository whose
+    git common dir is `common_dir`, and remove it. `walk` is what walk_to_claude gave this process, for a script that
+    uses it too; made here when None.
+
+    The slot's key is the nearest `claude` process above this one and the hash of this process's own command line from
+    the script path onward. Raises HandoffMissing, having written nothing, when no fresh slot of that key is there,
+    or another script removes it first.
+    """
+    # Here and not above, so this file loads on its own, as it always has: only a script that takes a slot needs it.
+    from lib.vocab import HANDOFF_FRESH_SECONDS  # noqa: PLC0415
+
+    words = sys.orig_argv[-len(sys.argv) :]
+    hashed = command_hash(words)
+    walk = walk or walk_to_claude()
+    claude, walked = walk.ancestor, ""
+    slot: dict = {}
+    # With no `claude` process the key is none a guard writes, and the path gives the folder alone.
+    identity = {"pid": 1, "start_time": 1} if claude is None else {"pid": claude.pid, "start_time": claude.start_time}
+    path = record_path("handoff-slot", common_dir, **identity, command_hash=hashed)
+    if claude is not None:
+        sought = f"it looked for {path.stem} in {path.parent}"
+        found = fresh_handoff(path, HANDOFF_FRESH_SECONDS)
+        if found is not None:
+            # The removal takes the slot: of two scripts that read it, one removes it.
+            with contextlib.suppress(OSError):
+                os.unlink(path)
+                slot = found
+    else:
+        walked = f" (the processes walked: {shown_processes(walk.chain)})"
+        sought = (
+            "a slot's key is the pid and the start time of the `claude` process above the script, then the command's "
+            f"hash, here {hashed}, and no `claude` process runs above this one{walked}"
+        )
+    session_id = slot.get("session_id") or ""
+    if not session_id:
+        raise HandoffMissing(
+            f"{os.path.basename(words[0])} found no fresh handoff slot for this call, so it cannot tell the session it "
+            f"runs in and stops before it writes anything: {sought}. {_no_slot_cause(common_dir, walk, path.parent)}UCG's "
+            f"guard writes one slot for each kernel call it lets through, for one script to take within "
+            f"{HANDOFF_FRESH_SECONDS} seconds. {_NO_HANDOFF_WAYS_OUT}",
+            walked,
+        )
+    return Handoff(session_id, slot.get("tool_use_id"), slot.get("agent_id"))
+
+
+# ---------------------------------------------------------------------------
+# The run records
+# ---------------------------------------------------------------------------
+
+# The highest schema this release reads of a run record, of an entry of the run-history chain and of an Epic-close
+# record.
+_RUN_SCHEMA = 1
+# The entries of the run-history chain that open a run and that end it.
+RUN_LAUNCH_ENTRY = "run-launch"
+RUN_END_ENTRY = "run-end"
+# The reason of the run-end entry a launch writes of a run whose process is gone, as lib/vocab.py names it; the end a run
+# writes itself has none.
+SESSION_GONE = "session-gone"
+# The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost.
+LAUNCH_FIELDS = ("run_id", "segment", "session_id", "pid", "start_time", "mode", "written_at")
+# The kind of each value the rules below read of a run record, its run id and its time apart.
+_RUN_RECORD_KINDS = {"schema": int, "epic": str, "session_id": str, "pid": int, "start_time": int}
+
+
+def write_run_record(common_dir: str | os.PathLike, record: dict) -> None:
+    """Write `record` as the record of the run its `run_id` names, in one atomic step."""
+    from lib import record_io  # noqa: PLC0415
+
+    path = record_path("run-record", common_dir, run_id=record["run_id"])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    record_io.replace(path, record)
+
+
+def log_entries(data: bytes, check: Callable, note: Callable) -> list[dict]:
+    """Every entry of a log holding `data`, as lib/record_io.py's log_entries reads it. The guard holds that function
+    itself under this name, so its copies of the functions below read a log by the same rule."""
+    from lib import record_io  # noqa: PLC0415
+
+    return record_io.log_entries(data, check, note)
+
+
+def _written_at(record: dict) -> datetime | None:
+    """The time `record` was written at; None where it holds none that reads, one that names no zone included."""
+    try:
+        moment = datetime.fromisoformat(record["written_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def read_run_record(common_dir: str | os.PathLike, run_id: str) -> dict | None:
+    """The record of the run `run_id`; None where it is missing, cannot be read or is malformed: no JSON object of a
+    schema this release reads, another run's record, or one that lacks what says whose run it is."""
+    try:
+        with open(record_path("run-record", common_dir, run_id=run_id), "rb") as handle:
+            record = json.loads(handle.read().decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(record, dict) or record.get("run_id") != run_id or _written_at(record) is None:
+        return None
+    if any(type(record.get(name)) is not kind for name, kind in _RUN_RECORD_KINDS.items()):
+        return None
+    return record if 1 <= record["schema"] <= _RUN_SCHEMA and record["session_id"] else None
+
+
+def run_records(common_dir: str | os.PathLike) -> list[dict]:
+    """Every run record that can be read, in the order of their run ids. Raises OSError where their folder cannot be
+    listed."""
+    records = [read_run_record(common_dir, run_id) for run_id in _run_ids(common_dir)]
+    return [record for record in records if record is not None]
+
+
+def launched_record(common_dir: str | os.PathLike, entry: dict) -> dict | None:
+    """The record of the run the launch entry `entry` opened; None where it is lost: it does not read
+    (read_run_record), or it differs from the entry in a field the entry repeats."""
+    record = read_run_record(common_dir, entry.get("run_id"))
+    if record is None or any(record.get(name) != entry.get(name) for name in LAUNCH_FIELDS):
+        return None
+    return record
+
+
+# ---------------------------------------------------------------------------
+# Which session belongs to which run, and the run rules
+# ---------------------------------------------------------------------------
+
+
+def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:
+    """Every entry of the log of `kind`, the run-history chain or the Epic-close log; none where it is missing, and
+    None where it cannot be read or a newer release wrote one of its entries."""
+    try:
+        with open(record_path(kind, common_dir), "rb") as handle:
+            entries = log_entries(handle.read(), lambda entry: None, lambda text: None)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        return None
+    return entries if all(entry["schema"] <= _RUN_SCHEMA for entry in entries) else None
+
+
+def _names_session(run: dict, hook_input: dict, process: Process | None) -> bool:
+    """Whether `run`, a run record or a launch entry, holds the session id of `hook_input`, or the process `process` by
+    its pid and its start time."""
+    if run.get("session_id") == hook_input.get("session_id"):
+        return True
+    return process is not None and (run.get("pid"), run.get("start_time")) == (process.pid, process.start_time)
+
+
+def _run_ids(common_dir: str | os.PathLike) -> list[str]:
+    """The run id each run record is kept under, in order; none where their folder is missing. Raises OSError where the
+    folder cannot be listed, which `glob` hides on some of the Pythons UCG runs on."""
+    try:
+        names = os.listdir(record_path("run-record", common_dir, run_id="any").parent)
+    except FileNotFoundError:
+        return []
+    return sorted(Path(name).stem for name in names if name.endswith(".json"))
+
+
+def _launches(chain: list[dict]) -> list[dict]:
+    """The launch entries of the run-history chain `chain`, the latest last."""
+    return [entry for entry in chain if entry.get("entry") == RUN_LAUNCH_ENTRY]
+
+
+def _runs_of(common_dir: str | os.PathLike, launches: list[dict], hook_input: dict, process: Process | None) -> list[dict]:
+    """The record of each run that names the session, the latest launch last. Of the runs the launch entries `launches`
+    opened, only the records whose entry names the session are read, since a record that differs from its entry is
+    lost. A record with no launch entry, as where the chain was lost, is read too, and comes before them, by its time.
+    Raises OSError where the records cannot be listed (_run_ids)."""
+    launched = [entry.get("run_id") for entry in launches]
+    unlisted = [read_run_record(common_dir, run_id) for run_id in _run_ids(common_dir) if run_id not in launched]
+    records = sorted((record for record in unlisted if record is not None), key=_written_at)
+    records += [launched_record(common_dir, entry) for entry in launches if _names_session(entry, hook_input, process)]
+    return [record for record in records if record is not None and _names_session(record, hook_input, process)]
+
+
+def _epic_closed(common_dir: str | os.PathLike, run: dict) -> bool:
+    """Whether the Epic-close log holds a record of the Epic of `run` written after its launch. One written in the
+    launch's own second is not known to come after it, and a log that cannot be read closes nothing."""
+    launched = _written_at(run)
+    closes = [close for close in _run_log("epic-close", common_dir) or [] if close.get("epic") == run["epic"]]
+    return any(closed is not None and closed > launched for closed in map(_written_at, closes))
+
+
+def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> dict | None:
+    """The record of the run the session of `hook_input` belongs to, on the repository whose git common dir is
+    `common_dir`; None where it belongs to none.
+
+    `hook_input` is a hook's input, or any mapping that holds the session's `session_id`, as a kernel script has it
+    from its handoff slot. `process` is the session's `claude` process, the one CLAUDE_PID names for a hook and the one
+    walk_to_claude ends at for a script; None where it cannot be told, and then the session id alone decides.
+
+    A session belongs to a run when its session id is the one the run's record holds, or its process is the one the
+    record holds. Of several such runs it is the latest launched, among those that hold its session id where one does.
+    A lost record (launched_record) names no session, and where the records cannot be listed each of them counts as
+    lost. Whether the run ended or its Epic was closed is not asked here.
+    """
+    chain = _run_log("run-history", common_dir) or []
+    try:
+        runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+    except OSError:
+        return None
+    by_id = [run for run in runs if run["session_id"] == hook_input.get("session_id")]
+    return (by_id or runs or [None])[-1]
+
+
+def run_ended(chain: list[dict], run: dict, hook_input: dict) -> bool:
+    """Whether the run-history chain `chain` says that `run`, the record run_of gives for the session of `hook_input`, has
+    ended for that session. A launch ends a run whose process is gone, and the session the record names by its id may be
+    going on in another process, resumed: that end (SESSION_GONE) is none for it."""
+    ends = [entry.get("reason") for entry in chain if entry.get("entry") == RUN_END_ENTRY and entry.get("run_id") == run["run_id"]]
+    resumed = run["session_id"] == hook_input.get("session_id")
+    return any(not resumed or reason != SESSION_GONE for reason in ends)
+
+
+def run_rules_apply(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> bool:
+    """Whether the run rules apply to the session of `hook_input`, whose `claude` process is `process`, on the
+    repository whose git common dir is `common_dir`, each given as run_of takes it.
+
+    They apply while a run the session belongs to has no Epic-close record of its Epic after its launch: the end of the
+    run alone lifts nothing. They apply to every session while the run-history chain cannot be read, or holds a launch
+    with no run-end entry whose run record is lost, and while the run records cannot be listed. And where the session
+    gives no session id or no process, so that it may be the one a record names, they apply to it as to that one while
+    the run has no run-end entry. Every other session keeps the behaviour it has outside a run.
+    """
+    chain = _run_log("run-history", common_dir)
+    if chain is None:
+        return True
+    ended = [entry.get("run_id") for entry in chain if entry.get("entry") == RUN_END_ENTRY]
+    launches = _launches(chain)
+    still_open = [launched_record(common_dir, entry) for entry in launches if entry.get("run_id") not in ended]
+    if None in still_open:
+        return True
+    try:
+        runs = _runs_of(common_dir, launches, hook_input, process)
+    except OSError:
+        return True
+    session_id = hook_input.get("session_id")
+    if process is None or not isinstance(session_id, str) or not session_id:
+        runs += still_open
+    return any(not _epic_closed(common_dir, run) for run in runs)
+
+
+# ---------------------------------------------------------------------------
+# The story starts
+# ---------------------------------------------------------------------------
+
+# The highest schema this release reads of an entry of a tip record.
+TIP_SCHEMA = 1
+# The entries of a tip record that a segment's launch, the Epic branch's creation, the commit made before a run's first
+# story, a story's start and the end of a run leave.
+SEGMENT_OPEN_ENTRY = "segment-open"
+BRANCH_CREATION_ENTRY = "branch-creation"
+REMEDIATION_ENTRY = "remediation"
+STORY_START_ENTRY = "story-start"
+CLOSING_ENTRY = "closing"
+# The key under which a story-start or a closing entry holds a story's outcome: its `story` and its `outcome`.
+STORY_OUTCOME = "story_outcome"
+# The outcomes a gate's verdict gives a story, and the one of a story whose outcome cannot be recomputed.
+GATED_OUTCOMES = ("advance", "defer", "reloop")
+UNREADABLE = "unreadable"
+
+
+class StartsWithEntries(NamedTuple):
+    """The starts a run made, beside their entries: the entry of each start, None for one that left none, and the share
+    of the starts that have one, None where there was no start."""
+
+    entries: list[dict | None]
+    ratio: float | None
+
+
+def tip_entries(common_dir: str | os.PathLike, segment: str) -> list[dict]:
+    """Every entry of the tip record of the segment `segment`, in order; none where it has none."""
+    from lib import launch_steps  # noqa: PLC0415
+
+    return launch_steps.read_log(record_path("tip-record", common_dir, segment_id=segment), TIP_SCHEMA)
+
+
+def run_entries(common_dir: str | os.PathLike, run: dict) -> list[dict]:
+    """Every entry of the run `run`, a run record, the latest last. The tip records of the segments before the one the
+    run was launched in are not read: they hold none of it."""
+    from lib.ids import SEGMENT_ID  # noqa: PLC0415
+
+    folder = record_path("tip-record", common_dir, segment_id="any").parent
+    segments = sorted(path.stem for path in folder.glob("*.jsonl") if SEGMENT_ID.fullmatch(path.stem) and path.stem >= run["segment"])
+    entries = [entry for segment in segments for entry in tip_entries(common_dir, segment)]
+    return [entry for entry in entries if entry.get("run_id") == run["run_id"]]
+
+
+def _starts(entries: list[dict]) -> list[dict]:
+    return [entry for entry in entries if entry.get("entry") == STORY_START_ENTRY]
+
+
+def current_story(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> str | None:
+    """The story the session of `hook_input` is on, `hook_input` and `process` given as run_of takes them: the one the
+    latest story-start entry of its run names. None where the session is in no run, or its run started no story."""
+    run = run_of(common_dir, hook_input, process)
+    starts = [] if run is None else _starts(run_entries(common_dir, run))
+    return starts[-1].get("story") if starts else None
+
+
+def previous_story(entries: list[dict], story: str) -> str | None:
+    """The story whose outcome a start of `story` made now has to record, from the entries of its run (run_entries):
+    the latest story with a start among them other than `story` itself. None where there is none, and where a closing
+    entry after that story's latest start carries its outcome already. One that holds a reason carries it not: a launch
+    wrote it, which found the run's process gone or its record lost, and this run goes on."""
+    for index in range(len(entries) - 1, -1, -1):
+        entry = entries[index]
+        if entry.get("entry") != STORY_START_ENTRY or entry.get("story") == story:
+            continue
+        own = [later for later in entries[index:] if later.get("entry") == CLOSING_ENTRY and later.get("reason") is None]
+        closings = [later.get(STORY_OUTCOME) for later in own]
+        carried = any(isinstance(held, dict) and held.get("story") == entry.get("story") for held in closings)
+        return None if carried else entry.get("story")
+    return None
+
+
+def gated_stories(common_dir: str | os.PathLike, segment: str) -> dict[str, str]:
+    """The outcome of each story the segment `segment` gated, by its story id, in the order the outcomes were first
+    recorded: one for each story, the latest. A story whose latest outcome is no gate's verdict is none of them. The
+    close of an Epic ends nothing here: the next Epic's first gated story is the segment's next one."""
+    latest: dict[str, str] = {}
+    for entry in tip_entries(common_dir, segment):
+        held = entry.get(STORY_OUTCOME)
+        if isinstance(held, dict):
+            latest[held.get("story")] = held.get("outcome")
+    return {story: outcome for story, outcome in latest.items() if outcome in GATED_OUTCOMES}
+
+
+def starts_with_entries(common_dir: str | os.PathLike, run: dict, starts: list[str]) -> StartsWithEntries:
+    """The entry of each start in `starts`, the story ids of the starts the run `run` made, in order: a story started
+    again has an entry for each of its starts, taken in their order."""
+    left = _starts(run_entries(common_dir, run))
+    found: list[dict | None] = []
+    for story in starts:
+        entry = next((entry for entry in left if entry.get("story") == story), None)
+        if entry is not None:
+            left.remove(entry)
+        found.append(entry)
+    return StartsWithEntries(found, sum(entry is not None for entry in found) / len(found) if found else None)

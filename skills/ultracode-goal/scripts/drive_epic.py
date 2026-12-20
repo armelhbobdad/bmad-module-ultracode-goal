@@ -133,13 +133,12 @@ FLAG VOCABULARY IS PINNED, NOT INVENTED. Verified against Claude Code 2.1.220:
 dontAsk|plan, and `--output-format` accepts text|json|stream-json. `--max-turns`
 exists in print mode but `--help` hides it, so a 2.1.220 `--help` read did not
 list it. This driver deliberately does not pass it: it counts agentic turns
-rather than story turns, and a session it cuts off writes no `run-result.json`. The per-story turn
-ceiling is the skill's own `{workflow.max_turns_per_story}`: the `budget_stop.py`
-Stop hook counts Stops, once per response, and the conductor reads that count
-before a story's step 0 and before each re-loop (the `/goal` turn clause binds
-only when an operator starts a `/goal`, which this driver's spawns never do).
-A spawn is usually one long response per story, so that count barely moves
-inside it and cannot bound a session wedged inside a single tool call - hence
+rather than story turns, and a session it cuts off writes no `run-result.json`. Story turns
+bound nothing either: the `budget_stop.py` Stop hook counts Stops, once per
+response, and records the count beside `{workflow.max_turns_per_story}`, and no
+story stops, escalates or is split on it (the `/goal` turn clause binds only
+when an operator starts a `/goal`, which this driver's spawns never do). What
+ends a spawn, one wedged inside a single tool call included, is
 `--session-timeout`, a wall clock the driver owns and the backstop for spawns.
 
 THE INVOCATION STRING IS NOT UNIVERSAL, so it is a flag rather than a constant.

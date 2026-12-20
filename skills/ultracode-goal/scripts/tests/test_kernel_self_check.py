@@ -85,18 +85,20 @@ refuses on a Python outside the tested range, with no exception.
   record naming a start path, which no launch wrote), on a pinned one whose
   records hold no start path, and on one whose segments folder holds only
   folders of other names, a kernel script started without `-I` or `-S` runs,
-  and so do the hooks started by another interpreter; the Stop hook, which
-  tells a repository with no pin witness by its segment record alone, is left
-  out of the first.
+  and so do the hooks started by another interpreter. The Stop hook then books
+  no turn, since no segment record reads, and names that record, not its start;
+  it tells a repository with no pin witness by the same record alone, so it is
+  left out of the first.
 - `test_self_check_reads_the_recorded_start`: the comparison is with the
   latest entry that holds a start path, in the current segment's record, by
   real path: a start on the interpreter a later entry names, a start by the
   real path of the start path, a folder of another name in the segments
   folder and a line that is no object in the record each leave a start in
-  the kernel form running, for the script and both hooks.
-- `test_stop_hook_books_where_the_state_root_cannot_be_placed`: the Stop hook
-  in the kernel form, on a repository with no pin copy 1 and a relative
-  ULTRACODE_STATE_ROOT, books the turn as in 8.0.0's form.
+  the kernel form running, for the script and both hooks. The Stop hook books no
+  turn on the last, whose record does not read.
+- `test_stop_hook_where_the_state_root_cannot_be_placed`: the Stop hook in the
+  kernel form, on a repository with no pin copy 1 and a relative
+  ULTRACODE_STATE_ROOT, lets the stop go ahead, books no turn and says why.
 - `test_no_pin_first_launch_form_runs`: on a repository with no pin witness,
   each top-level kernel script, as `lib/vocab.py` lists them, started with
   `uv run` from the top of the checkout, passes its start-time self-check: its
@@ -107,8 +109,11 @@ refuses on a Python outside the tested range, with no exception.
   pin witness, and the check reports it.
 
 The guard armed in the kernel form takes its run values from the segment
-record, so it is given none through its environment here; the Stop hook still
-reads its own from there. Another interpreter is a copy of the one the tests
+record, so it is given none through its environment here. The Stop hook armed
+so takes its folder from that record too and books a turn in a run's session
+alone, so each case that starts it where a segment record reads names its
+folder there and has an open run of its session on record; the folder in its
+environment is what it reads where no segment record reads. Another interpreter is a copy of the one the tests
 run on, in a folder of its own: the same version, so only the comparison of
 the real paths fails. A version is seeded through a launcher that sets
 `sys.version_info` before it runs the script. Every launch runs on the shared
@@ -728,12 +733,22 @@ def _hook_heads(start: str, other: Path) -> dict[str, tuple[list, list[str]]]:
     }
 
 
+_SESSION = "sample-session"
+
+
 def _hook_env(fixture, hook: str, impl: Path) -> dict:
     """The environment a hook starts with: the Stop hook's carries the implementation-artifacts folder and the story;
-    the guard's carries no run value, since armed in the kernel form it takes its own from the segment record."""
+    the guard's carries no run value, since armed in the kernel form it takes its own from the segment record. Where a
+    segment record reads, the Stop hook takes its folder from it and books in a run's session alone, so `impl` goes
+    into that record and an open run of the event's session on record."""
     env = _without_run_values(fixture.env)
     if hook == _GUARD:
         return env
+    root = _state_root(fixture)
+    records = [path for path in (root / "segments").glob("seg-*/segment.jsonl") if path.is_file()]
+    if records:
+        _record_at(root, max(path.parent.name for path in records), json.dumps({"schema": 1, "workflow_values": {"implementation_artifacts": str(impl)}}))
+        fixture.open_run(_SESSION)
     return dict(env, ULTRACODE_IMPL_ARTIFACTS=str(impl), ULTRACODE_STORY_ID=_STORY)
 
 
@@ -743,7 +758,7 @@ def _hook_problems(fixture, hooks: Path, hook: str, head: list, common: str, wor
     if hook == _GUARD:
         event = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": str(fixture.repo / "pytest.ini")}, "cwd": str(fixture.repo)}
     else:
-        event = {"hook_event_name": "Stop", "session_id": "sample-session", "cwd": str(fixture.repo)}
+        event = {"hook_event_name": "Stop", "session_id": _SESSION, "cwd": str(fixture.repo)}
     impl.mkdir(exist_ok=True)
     done = _start([*head, hooks / hook, common], fixture.repo, env, event)
     problems = []
@@ -885,10 +900,10 @@ def _current_segment(root: Path) -> str:
     return max(name for name in os.listdir(root / "segments") if re.fullmatch(r"seg-\d{8}T\d{6}Z", name))
 
 
-def _runs(fixture, head: list, common: str, tmp_path: Path, label: str, hooks: tuple[str, ...]) -> list[str]:
+def _runs(fixture, head: list, common: str, tmp_path: Path, label: str, hooks: tuple[str, ...], *, unread: bool = False) -> list[str]:
     """What gate_eval.py and the hooks `hooks`, each started with `head` on the fixture repository, do other than run
     as they would with no self-check: the script prints its usage, the guard lets a Read through, the Stop hook books
-    the turn."""
+    the turn, or where the segment record is `unread` books none and names that record."""
     problems = []
     done = _start([*head, _SCRIPTS / "gate_eval.py", "--help"], fixture.repo, fixture.env)
     if done.returncode != 0 or not done.stdout or _START_FORM in done.stderr:
@@ -900,10 +915,12 @@ def _runs(fixture, head: list, common: str, tmp_path: Path, label: str, hooks: t
         if hook == _GUARD:
             event = {"hook_event_name": "PreToolUse", "tool_name": "Read", "tool_input": {"file_path": str(fixture.repo / "pytest.ini")}, "cwd": str(fixture.repo)}
         else:
-            event = {"hook_event_name": "Stop", "session_id": "sample-session", "cwd": str(fixture.repo)}
+            event = {"hook_event_name": "Stop", "session_id": _SESSION, "cwd": str(fixture.repo)}
         ran = _start([*head, _HOOKS / hook, common], fixture.repo, env, event)
         booked = sorted(path.name for path in impl.iterdir())
-        if ran.returncode != 0 or _START_FORM in ran.stderr or (hook == _STOP_HOOK and booked != [f".budget-{_STORY}.json"]):
+        expected = [] if unread else [f".budget-{_STORY}.json"]
+        told = hook == _GUARD or ("no segment record" in ran.stderr) is unread
+        if ran.returncode != 0 or _START_FORM in ran.stderr or (hook == _STOP_HOOK and booked != expected) or not told:
             problems.append(f"{hook}: exit {ran.returncode}, booked {booked}: {ran.stdout[:300]!r} {ran.stderr[-600:]!r}")
     return problems
 
@@ -939,7 +956,7 @@ def test_self_check_where_it_skips(case, launch_repository, other_interpreter, t
 
     # Started without -I or -S, the script runs; started by another interpreter, so do both hooks.
     assert _runs(fixture, [sys.executable], common, tmp_path, "plain", ()) == []
-    assert _runs(fixture, [other, "-I", "-S", "-B"], common, tmp_path, "other", hooks) == []
+    assert _runs(fixture, [other, "-I", "-S", "-B"], common, tmp_path, "other", hooks, unread=True) == []
 
 
 _READS = [
@@ -969,22 +986,25 @@ def test_self_check_reads_the_recorded_start(case, launch_repository, other_inte
     else:
         _record_at(root, segment, "[]", _entry(start))
 
-    assert _runs(fixture, head, common, tmp_path, "kernel-form", (_GUARD, _STOP_HOOK)) == []
+    unread = case == "a-line-that-is-no-object-before-the-latest-entry"
+    assert _runs(fixture, head, common, tmp_path, "kernel-form", (_GUARD, _STOP_HOOK), unread=unread) == []
 
 
-def test_stop_hook_books_where_the_state_root_cannot_be_placed(launch_repository, other_interpreter, tmp_path):
+def test_stop_hook_where_the_state_root_cannot_be_placed(launch_repository, other_interpreter, tmp_path):
     fixture = launch_repository
     common = os.path.realpath(fixture.repo / ".git")
     impl = tmp_path / "sample-impl-artifacts"
     impl.mkdir()
     # A relative base on a repository with no pin copy 1: no state root, so no record to compare with.
     env = dict(_without_run_values(fixture.env), ULTRACODE_STATE_ROOT="sample-relative-root", ULTRACODE_IMPL_ARTIFACTS=str(impl), ULTRACODE_STORY_ID=_STORY)
-    event = {"hook_event_name": "Stop", "session_id": "sample-session", "cwd": str(fixture.repo)}
+    event = {"hook_event_name": "Stop", "session_id": _SESSION, "cwd": str(fixture.repo)}
 
     done = _start([os.path.realpath(other_interpreter), "-I", "-S", "-B", _HOOKS / _STOP_HOOK, common], fixture.repo, env, event)
 
-    assert done.returncode == 0 and "Traceback" not in done.stderr, done.stderr
-    assert sorted(path.name for path in impl.iterdir()) == [f".budget-{_STORY}.json"]
+    # It refuses nothing on its start, and books nothing: no record says whose turn this is or where it goes.
+    assert done.returncode == 0 and _START_FORM not in done.stderr and "Traceback" not in done.stderr, done.stderr
+    assert "ULTRACODE_STATE_ROOT" in done.stderr and "this turn is not counted" in done.stderr
+    assert list(impl.iterdir()) == []
 
 
 # ---------------------------------------------------------------------------

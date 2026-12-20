@@ -7,7 +7,7 @@
 `references/execute.md` ("Sizing: a story too large to drive") asks for two
 computations and, until this module, shipped neither:
 
-  - the sizing ratio, which decides whether a row is implausible to drive; and
+  - the counts of a row and their ratio to the turn ceiling, for the record; and
   - the claim map check, "every parent AC claimed exactly once", which the prose
     explicitly requires to be done **mechanically** rather than by eye.
 
@@ -19,10 +19,12 @@ tokenized into whole tokens and compared for EQUALITY, never with `in`. `REQ-1`
 and `1` are two different ids here, and no amount of shared characters makes
 them the same one.
 
-What stays in the prompt is the judgment the prose reserves: "implausible" is an
-override in both directions, and which child owns which AC is an authoring
-decision. This module computes the counts, the ratio and the exactly-once
-reconciliation. It never decides the split.
+What stays in the prompt is the judgment the prose reserves: a split is the
+operator's to ask for, and which child owns which AC is an authoring decision.
+This module computes the counts, the ratio and the exactly-once reconciliation.
+It never decides the split, and it judges no row by its ratio: turns are
+recorded and bound no story. The output keeps the key `implausible`, always
+null, for a reader that asks for it.
 
 Exit codes: 0 the claim map reconciles, 1 it does not (unclaimed, double-claimed
 or unknown ids), 2 usage error. The JSON is written on 0 and 1 alike, because a
@@ -123,29 +125,19 @@ def reconcile(parent_acs: list[str], children: dict[str, list[str]]) -> dict:
 
 
 def size(ac_count: int, task_count: int, turn_ceiling: int | None) -> dict:
-    """The first-pass implausibility test execute.md states.
+    """The counts of a row and the ratio of its criteria to the per-story turn
+    ceiling, as numbers alone.
 
-    Implausible once the AC count reaches roughly half the per-story turn
-    ceiling. The task count is reported for the tie-break and never added: a
-    task list also holds steps every row pays (reading skills, running gates),
-    and criteria plus tasks flagged most rows a real project then drove whole.
-    With no ceiling supplied the ratio is undecidable, so `implausible` is None
-    -- never False, which would read as "checked, fine".
+    The task count enters no ratio: a task list also holds steps every row pays
+    (reading skills, running gates). With no ceiling supplied there is no ratio.
+    `implausible` is None whatever the counts are: no verdict is drawn from them.
     """
-    if not turn_ceiling:
-        return {
-            "ac_count": ac_count,
-            "task_count": task_count,
-            "turn_ceiling": None,
-            "ratio": None,
-            "implausible": None,
-        }
     return {
         "ac_count": ac_count,
         "task_count": task_count,
-        "turn_ceiling": turn_ceiling,
-        "ratio": round(ac_count / turn_ceiling, 4),
-        "implausible": ac_count >= turn_ceiling / 2,
+        "turn_ceiling": turn_ceiling or None,
+        "ratio": round(ac_count / turn_ceiling, 4) if turn_ceiling else None,
+        "implausible": None,
     }
 
 
@@ -251,13 +243,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--tasks",
         type=int,
         default=0,
-        help="task count on the row; reported for the tie-break, never added to the threshold",
+        help="task count on the row; reported, and part of no ratio",
     )
     parser.add_argument(
         "--turn-ceiling",
         type=int,
         default=None,
-        help="{workflow.max_turns_per_story}; omit to skip the implausibility test",
+        help="{workflow.max_turns_per_story}, which the printed ratio divides the criteria count by; omit for no ratio",
     )
     parser.add_argument(
         "--parent",

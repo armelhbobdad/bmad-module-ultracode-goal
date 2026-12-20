@@ -35,8 +35,8 @@ does not name the AC. The fix is prose, and `gate_eval.py` still prints
   - `/ucg-resolve` closes it once the story file (a child's parent's) states
     the amended AC, or on the operator's written ruling that a finding is not
     prescribed, logged under the story's key; it records `defer` while an AC
-    reads as `decision_needed` quotes it, leaves the turn count standing, and
-    edits no AC itself;
+    reads as `decision_needed` quotes it, names no turn count, and edits no AC
+    itself;
   - docs/gate-model.md and docs/how-it-works.md describe the route;
   - no script names the kind, and the scripts read it as a decision a resume
     stops on, never a handoff; the reason string the paragraph keys on is the
@@ -335,8 +335,12 @@ def test_the_route_as_it_stood_meets_none_of_it():
     assert "or a production signal downgraded an advance" in old_reloop
     assert "Otherwise, run `bmad-correct-course` to diagnose and adjust, then re-run the story" in old_reloop
     # On main the red-backfill paragraph followed the bullet's first paragraph.
-    assert "(`references/execute.md`, \"Promoting the turn-budget marker\").\n\n  " + _RED_BACKFILL_HEAD in pre
+    assert _RERUN + " Re-run the gate after.\n\n  " + _RED_BACKFILL_HEAD in pre
     assert sorted(name for name, check in _CHECKS.items() if not check(_flat(old_reloop))) == sorted(_CHECKS)
+
+
+# The bullet's first paragraph ends on the re-run and the gate after it.
+_RERUN = "then re-run the story (back through Execute, `references/execute.md`)."
 
 
 def _placed(gate: str) -> bool:
@@ -349,7 +353,7 @@ def _placed(gate: str) -> bool:
         return False
     paragraph = _paragraph(gate)
     return bool(
-        reloop.index("**within the remaining turn budget**") < reloop.index(_HEAD) < reloop.index(_RED_BACKFILL_HEAD)
+        reloop.index(_RERUN) < reloop.index(_HEAD) < reloop.index(_RED_BACKFILL_HEAD)
         and "\n\n  " + _HEAD in reloop
         # The turn bound in any of its names, the counter file included.
         and not re.search(r"max_turns|turn (?:ceiling|budget|count)|\.budget-", paragraph)
@@ -450,10 +454,10 @@ def test_the_escalate_bullet_names_the_case():
     gate = _read(_GATE)
     bullet = _escalate_bullet(gate)
     assert bullet.count(_CLAUSE) == 1
-    assert bullet.index("`evaluated: false` above") < bullet.index(_CLAUSE) < bullet.index("budget exhausted")
+    assert bullet.index("`evaluated: false` above") < bullet.index(_CLAUSE) < bullet.index("a FAIL only operator evidence")
     # The strings the moved-AC and operator-evidence pins hold stay whole.
     assert (
-        "budget exhausted on a FAIL; a FAIL only operator evidence can change, above; or any gate cycle of a story "
+        "a FAIL only operator evidence can change, above; or any gate cycle of a story "
         "with a `.moved-<story_id>` record whose check exits 1 or 2" in bullet
     )
     assert "a FAIL whose operator-evidence check could not read trace's coverage matrix, `evaluated: false` above" in bullet
@@ -513,11 +517,8 @@ _RESOLVE_CHECKS = {
     "the resumed run re-drives the story": lambda r: (
         "record the ruling and close, and the resumed run drives the story again." in r and ".regate-" not in r
     ),
-    # No reset, so the resume's step-0 ceiling read still applies; the text says so.
-    "leaves the turn count standing": lambda r: (
-        "Its turn count stands, so a count already at the ceiling escalates the resume as `budget-overrun` first." in r
-        and ".budget-" not in r
-    ),
+    # The count is a record: the close neither resets it nor says a resume reads it.
+    "names no turn count": lambda r: not re.search(r"\bturn (?:count|ceiling|budget)|budget-overrun|\.budget-", r),
     "defers while an AC still reads as decision_needed quotes it": lambda r: (
         "While an AC it names still reads as `decision_needed` quotes it, say which and record `defer`: a resume "
         "would drive the story to the same downgrade." in r
@@ -598,9 +599,15 @@ def test_ucg_resolve_closes_it_only_on_the_amended_ac():
             "the amendment is the operator's", id="surface-owns-the-amendment",
         ),
         pytest.param(
-            "Its turn count stands, so a count already at the ceiling escalates the resume as `budget-overrun` first.",
-            "It also deletes `.budget-<story_id>.json`.",
-            "leaves the turn count standing", id="close-resets-the-count",
+            "and the resumed run drives the story again.",
+            "and the resumed run drives the story again. It also deletes `.budget-<story_id>.json`.",
+            "names no turn count", id="close-resets-the-count",
+        ),
+        pytest.param(
+            "and the resumed run drives the story again.",
+            "and the resumed run drives the story again. Its turn count stands, so a count already at the ceiling "
+            "escalates the resume first.",
+            "names no turn count", id="seeded-the-count-escalates-the-resume",
         ),
         pytest.param(
             "is not prescribed closes it too, in place of the amendment,", "is not prescribed is recorded as `defer`,",

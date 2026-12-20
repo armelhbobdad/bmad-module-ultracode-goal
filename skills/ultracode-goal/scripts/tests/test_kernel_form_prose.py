@@ -84,8 +84,10 @@ followed by an option, or the name right after `uv run` (with its options),
   the kernel start form a launch armed, and invariant 5's opening, the guard
   knowing TEA's test-artifacts root from the segment record on a pinned
   repository and from `ULTRACODE_TEST_ARTIFACTS` where the hooks start
-  through `uv run`. Its seeded cases, each sentence put back as it was, are
-  reported.
+  through `uv run`. So do the sentences of preflight's step 5, of the
+  heartbeat and of the troubleshooting and architecture pages that say where
+  the Stop hook takes its folder and its turn ceiling. Its seeded cases, each
+  sentence put back as it was, are reported.
 - `test_operating_tips_snippet`: the bullet of `docs/operating-tips.md` that
   checks a sequencing change holds no `python3 -` snippet and shows the
   driver's dry run as a kernel-form command. Its seeded cases, the snippet put
@@ -1087,6 +1089,96 @@ _BESIDE = {
             "through `uv run`, from `ULTRACODE_TEST_ARTIFACTS` in its environment),",
             "5. when the guard is armed with `ULTRACODE_TEST_ARTIFACTS`,",
         ),
+    ),
+    "preflight-stop-hook-values": (
+        "skills/ultracode-goal/references/preflight.md",
+        "**Inject the hook env from the resolved scalars.**",
+        (
+            "the Epic branch prefix there, and the Stop hook the implementation-artifacts folder and its turn ceiling, "
+            "`max_turns_per_story`.",
+        ),
+        (
+            "the Epic branch prefix there, and the Stop hook the implementation-artifacts folder and its turn ceiling, "
+            "`max_turns_per_story`.",
+            "the Epic branch prefix there.",
+        ),
+    ),
+    "execute-heartbeat-ceiling": (
+        "skills/ultracode-goal/references/execute.md",
+        "`budget_used` has exactly two sub-keys and no third",
+        (
+            "the same value preflight already injects into the hook environment where UCG's hooks start through `uv run`",
+            "the one the segment record holds that a 9.0.0 launch wrote from that resolved value",
+            "from which the Stop hook takes its ceiling on a repository that launch pinned and whose UCG hooks start in "
+            "the kernel start form",
+        ),
+        (
+            "the same value preflight already injects into the hook environment where UCG's hooks start through `uv run`, "
+            "and the one the segment record holds that a 9.0.0 launch wrote from that resolved value, from which the "
+            "Stop hook takes its ceiling on a repository that launch pinned and whose UCG hooks start in the kernel "
+            "start form",
+            "the same value preflight already injects into the hook environment",
+        ),
+    ),
+    "execute-heartbeat-ceiling-changed-since": (
+        "skills/ultracode-goal/references/execute.md",
+        "`budget_used` has exactly two sub-keys and no third",
+        (
+            "There the hook keeps the ceiling the last segment launch recorded, so a value changed since reaches it at "
+            "the next launch, and until then the two numbers can differ.",
+        ),
+        (
+            ". There the hook keeps the ceiling the last segment launch recorded, so a value changed since reaches it at "
+            "the next launch, and until then the two numbers can differ.",
+            ", so the number reported here and the number the hook records its turns beside cannot drift apart.",
+        ),
+    ),
+    "troubleshooting-stop-hook-values": (
+        "docs/troubleshooting.md",
+        "**A `customize.toml` override that silently no-ops.**",
+        (
+            "and the Stop hook takes the implementation-artifacts folder and its turn ceiling, `max_turns_per_story`, "
+            "from the same record.",
+        ),
+        (
+            ", and the Stop hook takes the implementation-artifacts folder and its turn ceiling, `max_turns_per_story`, "
+            "from the same record.",
+            ".",
+        ),
+    ),
+    "architecture-stop-hook-values": (
+        "docs/architecture.md",
+        "the hook command holds no environment assignment",
+        (
+            "the Epic branch prefix from there, and the Stop hook the implementation-artifacts folder and its turn "
+            "ceiling, `max_turns_per_story`.",
+        ),
+        (
+            "from there, and the Stop hook the implementation-artifacts folder and its turn ceiling, "
+            "`max_turns_per_story`.",
+            "from there.",
+        ),
+    ),
+    "architecture-budget-override": (
+        "docs/architecture.md",
+        "Merge semantics: **scalars override**",
+        (
+            "on a repository a 9.0.0 launch pinned a branch override reaches the guard, and a budget override the Stop "
+            "hook, through the segment record the launch writes",
+        ),
+        ("a branch override reaches the guard, and a budget override the Stop hook,", "a branch override reaches the guard"),
+    ),
+    "architecture-three-ways": (
+        "docs/architecture.md",
+        "The three TOML layers merge once",
+        ("on a repository a 9.0.0 launch pinned the guard reads the branch value and the Stop hook the budget value",),
+        ("the guard reads the branch value and the Stop hook the budget value", "the guard reads it"),
+    ),
+    "architecture-diagram": (
+        "docs/architecture.md",
+        "flowchart LR BASE",
+        ('SEG -->|"read on a pinned repository"| GUARD["PreToolUse guard and Stop hook in the kernel start form"]',),
+        ("PreToolUse guard and Stop hook in the kernel start form", "PreToolUse guard in the kernel start form"),
     ),
 }
 

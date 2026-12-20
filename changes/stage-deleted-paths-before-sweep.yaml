@@ -1,0 +1,5 @@
+type: fixed
+scope: ultracode-goal
+summary: |
+  Execute's step 2 now stages the deletion of each tracked file a story deletes before every sweep, beside the marks it puts on the story's new files, so a check that walks `git ls-files` no longer meets a missing path; and step 4 leaves such a path out of the story's `git add`, since git refuses a path that matches no file and then stages nothing of the call. The deletions are read with renames off, since git otherwise lists a deleted file whose content a new file repeats as a rename. The finding: git goes on listing a deleted file until its deletion is staged, so a check over the tracked files failed on it at every sweep before the commit, a red that came from the state of the index and not from the story. The stage prose a builder reads grows by the two sentences that say so. A script that stages the deletions was rejected, since which deletions are the story's own is the conductor's to say, as it is for the files it marks; deleting the marks was rejected too, since they are what shows a new file to the same checks.
+issues: [324]

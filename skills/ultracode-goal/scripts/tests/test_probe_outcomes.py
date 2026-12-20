@@ -3,7 +3,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest"]
 # ///
-"""The outcome a probe record states, read as the rules the launch writes need it.
+"""The outcomes four probe records state, read as the code that rests on them needs them.
 
 The segment launch writes an allow rule for the kernel start form in the form
 the allow-rule probe recorded as matching: the recorded start path, written as
@@ -19,12 +19,74 @@ mode: in the outcome table and in each cell's own row alike.
   `prompts`, and the same check reports that cell. The record itself is never
   changed.
 
+A kernel script finds the Claude Code process it runs under by walking its own
+parent chain in the process table. The record of the probe that tried it in
+real sessions, `fixtures/probes/process-walk-linux.json`, must therefore read
+`ancestor-found` for both versions the round ran on, in default and in
+acceptEdits mode, in the outcome table and in each cell's own row, and each
+row's ancestor must be a `claude` process above the script in the chain it
+walked, whose pid is the CLAUDE_PID the hook saw.
+
+- `test_process_walk_finds_the_claude_ancestor`: the real record reads so. Its
+  cases whose ids start with `seeded` each read a copy of the record, written
+  to a temporary folder at test time, with one cell changed in one way, and
+  the same check reports that cell alone.
+
+UCG's guard hands a kernel script the session's identity from its own hook
+input, and the first segment launch arms that guard moments before the call
+that needs it. The record of the probe that armed a hook inside a session and
+made one more tool call, `fixtures/probes/first-launch-hook-handoff.json`, must
+therefore read `fired` for the version the round ran on, in default and in
+acceptEdits mode, in the outcome table and in each cell's own row, and each
+row's hook input must have held `session_id` and `tool_use_id`.
+
+- `test_handoff_hook_fired_with_ids`: the real record reads so. Its cases whose
+  ids start with `seeded` each read a copy of the record, written to a
+  temporary folder at test time, with one cell changed in one way, and the same
+  check reports that cell alone.
+
+The launch of a run rests on both at once: the guard hands it the session's
+identity, and its own walk finds the `claude` process that identity belongs to.
+So both records must read so together, the handoff `fired` on the version the
+round ran on and the walk `ancestor-found` there too, on Linux.
+
+- `test_launch_handoff_and_walk_outcomes`: the two real records read so. Its
+  cases whose ids start with `seeded` each read a copy of both, written to a
+  temporary folder at test time, with one of them changed in one way, and the
+  same check reports that change alone.
+
+A session belongs to the run whose record holds its session id or its `claude`
+process. `/clear` must not take it out of its run, so the record of the probe
+that cleared a session, `fixtures/probes/claude-pid-across-clear.json`, must
+state that one of the two stayed: the hook input kept its `session_id`, or the
+outcome reads `same-pid` and the hook saw one CLAUDE_PID, with one start time,
+before and after.
+
+- `test_clear_keeps_session_id_or_process`: the real record reads so, and so
+  does a copy whose session id stayed while the process changed. Its cases
+  whose ids start with `seeded` each read a copy, written to a temporary folder
+  at test time, changed in one way, and the same check reports that change.
+
+The Stop hook books a turn only in a session of an open run, so a `claude -p`
+session a run's session starts must be told from it by its hook input. The two
+records of the Stop-input probes, `fixtures/probes/stop-input-interactive.json`
+(the version the round ran on) and `stop-input-floor-version.json` (2.1.295),
+must therefore state the outcome `own` for that child's `Stop`, and the hook
+inputs they list must hold it: each child's `Stop` carries the id its session
+started with, and no id a `Stop` of another session of the round carries.
+
+- `test_child_stop_carries_its_own_session_id`: both records and their hook
+  inputs read so. Its cases whose ids start with `seeded` each read a copy of
+  one record and of its hook inputs, written to a temporary folder at test
+  time, with one thing changed, and the same check reports that change alone.
+
 Stdlib + pytest only.
 """
 
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 
 import pytest
@@ -72,3 +134,377 @@ def test_allowlist_rule_matches_without_prompt(case, tmp_path):
         "the outcome table reads 'prompts' for acceptEdits quoted",
         "the row for acceptEdits quoted reads 'prompts'",
     ]
+
+
+_WALK_RECORD = _PROBES / "process-walk-linux.json"
+_WALK_VERSIONS = ("2.1.337", "2.1.295")
+_FOUND = "ancestor-found"
+
+
+def _walk_problems(record: dict) -> list[str]:
+    """Each version and mode whose outcome is not `ancestor-found`, in the table or in the cell's row, and each row
+    whose ancestor is not the `claude` process CLAUDE_PID names, found above the script in the row's chain."""
+    problems = []
+    table = record.get("outcome")
+    rows = record.get("cells")
+    for version in _WALK_VERSIONS:
+        for mode in _MODES:
+            where = f"{version} {mode}"
+            stated = (table.get(version) or {}).get(mode) if isinstance(table, dict) else None
+            if stated != _FOUND:
+                problems.append(f"the outcome table reads {stated!r} for {where}")
+            found = [
+                row
+                for row in rows or ()
+                if isinstance(row, dict) and (row.get("claude_code_version"), row.get("mode")) == (version, mode)
+            ]
+            if len(found) != 1:
+                problems.append(f"{len(found)} rows for {where}, not one")
+                continue
+            row = found[0]
+            if row.get("outcome") != _FOUND:
+                problems.append(f"the row for {where} reads {row.get('outcome')!r}")
+            ancestor = row.get("ancestor") or {}
+            if ancestor.get("name") != "claude" or str(ancestor.get("pid")) != row.get("claude_pid"):
+                problems.append(f"the ancestor of the row for {where} is not the claude process CLAUDE_PID names")
+            if ancestor not in (row.get("chain") or [])[1:]:
+                problems.append(f"the chain of the row for {where} does not hold its ancestor above the script")
+    return problems
+
+
+def _no_ancestor(record: dict, row: dict) -> None:
+    record["outcome"]["2.1.295"]["acceptEdits"] = row["outcome"] = "no-ancestor"
+
+
+def _ancestor_of_another_name(record: dict, row: dict) -> None:
+    row["chain"][2]["name"] = row["ancestor"]["name"] = "sample-shell"
+
+
+def _script_as_its_own_ancestor(record: dict, row: dict) -> None:
+    del row["chain"][:2]
+
+
+_NOT_THE_PROCESS = "the ancestor of the row for 2.1.295 acceptEdits is not the claude process CLAUDE_PID names"
+# Each change to the row for the floor version in acceptEdits mode, and what the check says of it.
+_WALK_SEEDS = {
+    "seeded-a-cell-with-no-ancestor": (
+        _no_ancestor,
+        [
+            "the outcome table reads 'no-ancestor' for 2.1.295 acceptEdits",
+            "the row for 2.1.295 acceptEdits reads 'no-ancestor'",
+        ],
+    ),
+    "seeded-a-cell-left-out": (
+        lambda record, row: record["cells"].remove(row),
+        ["0 rows for 2.1.295 acceptEdits, not one"],
+    ),
+    "seeded-an-ancestor-of-another-name": (_ancestor_of_another_name, [_NOT_THE_PROCESS]),
+    "seeded-an-ancestor-claude-pid-does-not-name": (lambda record, row: row.update(claude_pid="424299"), [_NOT_THE_PROCESS]),
+    "seeded-the-script-as-its-own-ancestor": (
+        _script_as_its_own_ancestor,
+        ["the chain of the row for 2.1.295 acceptEdits does not hold its ancestor above the script"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ["the-probe-record", *_WALK_SEEDS])
+def test_process_walk_finds_the_claude_ancestor(case, tmp_path):
+    record = json.loads(_WALK_RECORD.read_text(encoding="utf-8"))
+    if case == "the-probe-record":
+        assert _walk_problems(record) == []
+        return
+    change, expected = _WALK_SEEDS[case]
+    change(record, next(row for row in record["cells"] if (row["claude_code_version"], row["mode"]) == ("2.1.295", "acceptEdits")))
+    copy = tmp_path / _WALK_RECORD.name
+    copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    assert _walk_problems(json.loads(copy.read_text(encoding="utf-8"))) == expected
+
+
+_HANDOFF_RECORD = _PROBES / "first-launch-hook-handoff.json"
+_HANDED_FIELDS = ("session_id", "tool_use_id")
+_FIRED = "fired"
+
+
+def _handoff_problems(record: dict) -> list[str]:
+    """Each mode of the version the round ran on whose outcome is not `fired`, in the table or in the cell's row, and
+    each row whose hook did not fire or whose input held no session id or no tool call id."""
+    problems = []
+    version = record.get("claude_code_version")
+    table = record.get("outcome")
+    rows = record.get("cells")
+    for mode in _MODES:
+        stated = (table.get(version) or {}).get(mode) if isinstance(table, dict) else None
+        if stated != _FIRED:
+            problems.append(f"the outcome table reads {stated!r} for {mode}")
+        found = [
+            row for row in rows or () if isinstance(row, dict) and (row.get("claude_code_version"), row.get("mode")) == (version, mode)
+        ]
+        if len(found) != 1:
+            problems.append(f"{len(found)} rows for {mode}, not one")
+            continue
+        row = found[0]
+        if row.get("outcome") != _FIRED or row.get("fired") is not True:
+            problems.append(f"the row for {mode} reads {row.get('outcome')!r}, fired {row.get('fired')!r}")
+        missing = [name for name in _HANDED_FIELDS if name not in (row.get("hook_input_fields") or ())]
+        if missing:
+            problems.append(f"the hook input of the row for {mode} held no {' and no '.join(missing)}")
+    return problems
+
+
+def _hook_not_fired(record: dict, row: dict) -> None:
+    record["outcome"][row["claude_code_version"]][row["mode"]] = row["outcome"] = "not-fired"
+    row["fired"] = False
+
+
+def _input_without_a_session_id(record: dict, row: dict) -> None:
+    row["hook_input_fields"].remove("session_id")
+
+
+def _input_without_a_tool_call_id(record: dict, row: dict) -> None:
+    row["hook_input_fields"].remove("tool_use_id")
+
+
+def _row_left_out(record: dict, row: dict) -> None:
+    record["cells"].remove(row)
+
+
+_HANDOFF_SEEDS = {
+    "seeded-hook-not-fired-in-accept-edits-mode": (
+        _hook_not_fired,
+        [
+            "the outcome table reads 'not-fired' for acceptEdits",
+            "the row for acceptEdits reads 'not-fired', fired False",
+        ],
+    ),
+    "seeded-hook-input-without-a-session-id": (
+        _input_without_a_session_id,
+        ["the hook input of the row for acceptEdits held no session_id"],
+    ),
+    "seeded-hook-input-without-a-tool-call-id": (
+        _input_without_a_tool_call_id,
+        ["the hook input of the row for acceptEdits held no tool_use_id"],
+    ),
+    "seeded-row-left-out": (_row_left_out, ["0 rows for acceptEdits, not one"]),
+}
+
+
+@pytest.mark.parametrize("case", ["the-probe-record", *_HANDOFF_SEEDS])
+def test_handoff_hook_fired_with_ids(case, tmp_path):
+    record = json.loads(_HANDOFF_RECORD.read_text(encoding="utf-8"))
+    if case == "the-probe-record":
+        assert _handoff_problems(record) == []
+        return
+    change, expected = _HANDOFF_SEEDS[case]
+    version = record["claude_code_version"]
+    change(record, next(row for row in record["cells"] if (row["claude_code_version"], row["mode"]) == (version, "acceptEdits")))
+    copy = tmp_path / _HANDOFF_RECORD.name
+    copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    assert _handoff_problems(json.loads(copy.read_text(encoding="utf-8"))) == expected
+
+
+def _launch_problems(handoff: dict, walk: dict) -> list[str]:
+    """Where the two records do not state the outcomes a launch needs: the handoff `fired`, and the walk
+    `ancestor-found` on Linux, on the version the handoff's round ran on among others."""
+    problems = [*_handoff_problems(handoff), *_walk_problems(walk)]
+    if walk.get("platform") != "linux":
+        problems.append(f"the walk ran on {walk.get('platform')!r}, not on Linux")
+    version = handoff.get("claude_code_version")
+    if version not in walk["outcome"]:
+        problems.append(f"the walk has no outcome for {version!r}, the version the handoff's round ran on")
+    return problems
+
+
+def _handoff_not_fired(handoff: dict, walk: dict) -> None:
+    handoff["outcome"]["2.1.337"]["default"] = "not-fired"
+
+
+def _walk_found_no_ancestor(handoff: dict, walk: dict) -> None:
+    walk["outcome"]["2.1.337"]["default"] = "no-ancestor"
+
+
+def _handoff_on_a_version_the_walk_never_saw(handoff: dict, walk: dict) -> None:
+    handoff["claude_code_version"] = "9.9.9"
+    handoff["outcome"]["9.9.9"] = handoff["outcome"].pop("2.1.337")
+    for row in handoff["cells"]:
+        if row["claude_code_version"] == "2.1.337":
+            row["claude_code_version"] = "9.9.9"
+
+
+_LAUNCH_SEEDS = {
+    "seeded-handoff-not-fired": (_handoff_not_fired, ["the outcome table reads 'not-fired' for default"]),
+    "seeded-walk-with-no-ancestor": (
+        _walk_found_no_ancestor,
+        ["the outcome table reads 'no-ancestor' for 2.1.337 default"],
+    ),
+    "seeded-walk-on-another-platform": (
+        lambda handoff, walk: walk.update(platform="darwin"),
+        ["the walk ran on 'darwin', not on Linux"],
+    ),
+    "seeded-handoff-on-a-version-the-walk-never-saw": (
+        _handoff_on_a_version_the_walk_never_saw,
+        ["the walk has no outcome for '9.9.9', the version the handoff's round ran on"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ["the-probe-records", *_LAUNCH_SEEDS])
+def test_launch_handoff_and_walk_outcomes(case, tmp_path):
+    records = [json.loads(path.read_text(encoding="utf-8")) for path in (_HANDOFF_RECORD, _WALK_RECORD)]
+    if case == "the-probe-records":
+        assert _launch_problems(*records) == []
+        return
+    change, expected = _LAUNCH_SEEDS[case]
+    change(*records)
+    copies = [tmp_path / path.name for path in (_HANDOFF_RECORD, _WALK_RECORD)]
+    for copy, record in zip(copies, records, strict=True):
+        copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    assert _launch_problems(*(json.loads(copy.read_text(encoding="utf-8")) for copy in copies)) == expected
+
+
+_CLEAR_RECORD = _PROBES / "claude-pid-across-clear.json"
+_SAME_PID = "same-pid"
+
+
+def _clear_problems(record: dict) -> list[str]:
+    """What the record of the `/clear` probe says changed, when neither the session id nor the process stayed."""
+    before, after = record.get("before_clear") or {}, record.get("after_clear") or {}
+    if before.get("session_id") and before["session_id"] == after.get("session_id"):
+        return []
+    problems = []
+    if record.get("outcome") != _SAME_PID:
+        problems.append(f"the outcome reads {record.get('outcome')!r}")
+    for name in ("claude_pid", "claude_start_time"):
+        if not before.get(name) or before[name] != after.get(name):
+            problems.append(f"{name} reads {before.get(name)!r} before the clear and {after.get(name)!r} after it")
+    return problems
+
+
+def _another_process(record: dict) -> None:
+    record["after_clear"].update(claude_pid="424224", claude_start_time=500030999)
+
+
+def _another_process_under_the_same_session(record: dict) -> None:
+    _another_process(record)
+    record["outcome"] = "pid-changed"
+    record["after_clear"]["session_id"] = record["before_clear"]["session_id"]
+
+
+def _no_session_id_and_another_process(record: dict) -> None:
+    _another_process(record)
+    for side in ("before_clear", "after_clear"):
+        record[side]["session_id"] = None
+
+
+_CLEAR_PID_CHANGED = "claude_pid reads '424223' before the clear and '424224' after it"
+_CLEAR_START_CHANGED = "claude_start_time reads 500030553 before the clear and 500030999 after it"
+_CLEAR_SEEDS = {
+    "seeded-outcome-pid-changed": (lambda record: record.update(outcome="pid-changed"), ["the outcome reads 'pid-changed'"]),
+    "seeded-another-process-under-the-outcome-same-pid": (_another_process, [_CLEAR_PID_CHANGED, _CLEAR_START_CHANGED]),
+    "seeded-the-pid-used-again": (
+        lambda record: record["after_clear"].update(claude_start_time=500030999),
+        [_CLEAR_START_CHANGED],
+    ),
+    "seeded-no-session-id-and-another-process": (_no_session_id_and_another_process, [_CLEAR_PID_CHANGED, _CLEAR_START_CHANGED]),
+    "seeded-no-process-recorded": (
+        lambda record: [record[side].pop("claude_pid") for side in ("before_clear", "after_clear")],
+        ["claude_pid reads None before the clear and None after it"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ["the-probe-record", "the-session-id-kept-under-another-process", *_CLEAR_SEEDS])
+def test_clear_keeps_session_id_or_process(case, tmp_path):
+    record = json.loads(_CLEAR_RECORD.read_text(encoding="utf-8"))
+    if case == "the-probe-record":
+        assert _clear_problems(record) == []
+        return
+    change, expected = _CLEAR_SEEDS.get(case, (_another_process_under_the_same_session, []))
+    change(record)
+    copy = tmp_path / _CLEAR_RECORD.name
+    copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    assert _clear_problems(json.loads(copy.read_text(encoding="utf-8"))) == expected
+
+
+_HOOK_INPUTS = Path(__file__).resolve().parents[2] / "assets" / "seeded" / "hook-inputs"
+# Each record of the Stop-input probes, and the version it must name.
+_STOP_INPUTS = {"stop-input-interactive": "2.1.337", "stop-input-floor-version": "2.1.295"}
+_OWN = "own"
+
+
+def _child_stop_problems(probes: Path, inputs: Path, name: str) -> list[str]:
+    """What the record `name` in `probes`, or a hook input it lists, kept in the folder of that name in `inputs`, says
+    other than that a child session's Stop carries the child's own session id, on the version the record must name."""
+    record = json.loads((probes / f"{name}.json").read_text(encoding="utf-8"))
+    problems = []
+    if record.get("claude_code_version") != _STOP_INPUTS[name]:
+        problems.append(f"{name}: the record names the version {record.get('claude_code_version')!r}")
+    stated = (record.get("outcome") or {}).get("child_stop_session_id")
+    if stated != _OWN:
+        problems.append(f"{name}: the outcome reads {stated!r}")
+    ids: dict[tuple[str, str], set] = {}
+    for row in record.get("events") or ():
+        held = json.loads((inputs / name / row["fixture"]).read_text(encoding="utf-8"))
+        ids.setdefault((row["session"], row["hook_event_name"]), set()).add(held.get("session_id"))
+    stops = ids.get(("child", "Stop"), set())
+    if len(stops) != 1 or None in stops:
+        problems.append(f"{name}: the child's Stop inputs hold {len(stops - {None})} session ids, not one")
+    if stops != ids.get(("child", "SessionStart"), set()):
+        problems.append(f"{name}: the child's Stop does not hold the session id the child started with")
+    others = {held for (session, event), found in ids.items() if session != "child" and event == "Stop" for held in found}
+    if not others:
+        problems.append(f"{name}: no other session of the round has a Stop to tell the child's from")
+    if stops & others:
+        problems.append(f"{name}: the child's Stop holds the session id of another session's Stop")
+    return problems
+
+
+def _child_stop_row(record: dict) -> dict:
+    return next(row for row in record["events"] if (row["session"], row["hook_event_name"]) == ("child", "Stop"))
+
+
+def _parents_id(record: dict, inputs: Path) -> None:
+    """The child's Stop input given the session id of the main session's."""
+    main = next(row for row in record["events"] if (row["session"], row["hook_event_name"]) == ("main", "Stop"))
+    path = inputs / _child_stop_row(record)["fixture"]
+    held = json.loads(path.read_text(encoding="utf-8"))
+    held["session_id"] = json.loads((inputs / main["fixture"]).read_text(encoding="utf-8"))["session_id"]
+    path.write_text(json.dumps(held), encoding="utf-8")
+
+
+def _no_id(record: dict, inputs: Path) -> None:
+    path = inputs / _child_stop_row(record)["fixture"]
+    held = json.loads(path.read_text(encoding="utf-8"))
+    del held["session_id"]
+    path.write_text(json.dumps(held), encoding="utf-8")
+
+
+_STARTED_WITH = "{0}: the child's Stop does not hold the session id the child started with"
+_CHILD_SEEDS = {
+    "outcome-parent": (lambda record, inputs: record["outcome"].update(child_stop_session_id="parent"), ["{0}: the outcome reads 'parent'"]),
+    "outcome-no-stop": (lambda record, inputs: record["outcome"].update(child_stop_session_id="no-stop"), ["{0}: the outcome reads 'no-stop'"]),
+    "no-outcome": (lambda record, inputs: record.pop("outcome"), ["{0}: the outcome reads None"]),
+    "another-version": (lambda record, inputs: record.update(claude_code_version="9.9.9"), ["{0}: the record names the version '9.9.9'"]),
+    "the-parents-id-in-the-childs-stop": (_parents_id, [_STARTED_WITH, "{0}: the child's Stop holds the session id of another session's Stop"]),
+    "no-id-in-the-childs-stop": (_no_id, ["{0}: the child's Stop inputs hold 0 session ids, not one", _STARTED_WITH]),
+    "no-stop-of-the-child": (
+        lambda record, inputs: record["events"].remove(_child_stop_row(record)),
+        ["{0}: the child's Stop inputs hold 0 session ids, not one", _STARTED_WITH],
+    ),
+}
+# The record each seeded case changes, so both are.
+_CHILD_CASES = {f"seeded-{name}-{seed}": (name, seed) for name in _STOP_INPUTS for seed in _CHILD_SEEDS}
+
+
+@pytest.mark.parametrize("case", ["the-probe-records", *_CHILD_CASES])
+def test_child_stop_carries_its_own_session_id(case, tmp_path):
+    if case == "the-probe-records":
+        assert [problem for name in _STOP_INPUTS for problem in _child_stop_problems(_PROBES, _HOOK_INPUTS, name)] == []
+        return
+    name, seed = _CHILD_CASES[case]
+    change, expected = _CHILD_SEEDS[seed]
+    inputs = tmp_path / "hook-inputs"
+    shutil.copytree(_HOOK_INPUTS / name, inputs / name)
+    record = json.loads((_PROBES / f"{name}.json").read_text(encoding="utf-8"))
+    change(record, inputs / name)
+    (tmp_path / f"{name}.json").write_text(json.dumps(record, indent=2), encoding="utf-8")
+    assert _child_stop_problems(tmp_path, inputs, name) == [problem.format(name) for problem in expected]

@@ -3,29 +3,52 @@
 # requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
-"""UltraCode-Goal turn-budget Stop hook (Claude Code hook).
+"""UltraCode-Goal turn-count Stop hook (Claude Code hook).
 
-Counts Stop events (turns) for the current story against max_turns_per_story.
-On overrun it writes its turn-ceiling marker and surfaces a clear message, then
-LETS THE STOP PROCEED. The conductor promotes that marker to a budget-overrun
-escalation only when the story's gate escalates it on this count; a story
-that advances gets a sizing note instead (references/execute.md).
+Counts the Stop events (turns) of a run's session for the current story, beside
+max_turns_per_story, and LETS EVERY STOP PROCEED. The count is a record: the
+heartbeat and the run report show it, and no story stops, splits or escalates
+on it. At and past max_turns_per_story the hook says so in one message and goes
+on counting. It writes the counter and no other file: no marker, no escalation
+and no metrics.
 
 Turns are the only thing counted here: this layer sees one event per stop and
-no usage totals, so any other ceiling could never fire and none is claimed.
+no usage totals, so any other ceiling could never fire and none is claimed. A
+Stop hook fires only when Claude is *already* trying to stop, so it cannot
+interrupt a session mid-turn; it is advisory end to end and never blocks. A
+"…or stop after N turns" clause ends a session on a count only inside a /goal
+condition an operator started.
 
-A runaway story is bounded by three layers, in order of authority:
-  1. the "…or stop after N turns" clause inside a /goal condition, but only
-     when an operator started a /goal whose own condition carries one, and then
-     it bounds the session rather than the story: the conductor has no way to
-     start a /goal itself, so in most sessions this layer is absent;
-  2. the gate's re-loop budget: before each re-loop the conductor reads the
-     turn count this hook keeps, and a reloop that would exceed
-     max_turns_per_story becomes an escalate. That count advances once per
-     Stop, so it cannot see re-loops spent inside a single response;
-  3. this hook, as RECORDER. A Stop hook fires only when Claude is *already*
-     trying to stop, so it cannot interrupt a /goal condition mid-turn. It
-     records the overrun and warns; it is advisory end to end and never blocks.
+Armed in the kernel start form (the start-time self-check below says what that
+form is), it books a turn only in a session of an open run: one its fenced copy
+of the record library's run_of places in a run, by the session id the Stop input
+carries or by the live `claude` process CLAUDE_PID names, while the run-history
+chain holds no run-end entry of that run. A run-end entry whose reason is
+`session-gone` is no end for the session whose id the run record holds: a launch
+of another session wrote it, finding the recorded process gone, and the session
+goes on, resumed in another process. Of several runs that name the session,
+run_of's one answer counts: the latest launched of those that hold its session
+id, and only where none does, the latest launched of those that hold its
+process. A chain that is missing or cannot be read says of no run that it ended,
+so the run goes on counting. Where an open run's launch entry names the session
+and its run record is lost (missing, unreadable, malformed, unlike its launch
+entry or in a folder that cannot be listed), the turn is not counted, and stderr
+says so. So the turns go on counting after /clear, which changes the session id
+and keeps the process, and after a resume, which keeps the id and changes the
+process, but not after a /clear of a resumed session, which has neither. A
+`claude -p` session the run's session starts, a second window and any session
+after the run's own end book none. No Stop input is left out by its event name
+or by an agent_id: membership alone decides. In 8.0.0's command form, with no
+argument, the hook reads no record and books every Stop with a current story,
+whichever session it ends.
+
+The count is kept in the artifacts folder of the checkout UCG armed, so only a
+run launched in that checkout is counted. Where the checkout the run record
+names is not the top of the one that was armed when the segment record took the
+folder, as for a run in a linked worktree beside it, or for the main checkout's
+run after a launch in a worktree, the turn is not counted, and stderr says so.
+The two are compared whole, since a worktree can lie inside the main checkout,
+and no folder of one checkout is read as the other's.
 
 A Stop with no current story at all (no ULTRACODE_STORY_ID and no
 .current-story marker, as before a project's first story's step 0 once the
@@ -33,54 +56,49 @@ hooks are armed) is not a story's turn: nothing is counted and nothing is
 written, so the hook never leaves a stray .budget-unknown.json in the tree.
 An empty or unreadable marker (one that is not UTF-8 included) still counts
 against "unknown", because a story may be in flight behind it, and so does a
-story id that holds a NUL byte, which no counter's file name can, or a slash
-or a backslash, which would name the counter and the turn-ceiling marker in
-another folder (outside the state dir, with `..` steps after it), or bytes
-that are not UTF-8 (an ULTRACODE_STORY_ID's), which the marker's text cannot
-hold, or a character the file system's encoding cannot spell, or that is too
-long for a file name: the marker's name, the longer of the two, would pass
-255 bytes. An id whose marker's whole path would pass the longest path the
-system takes counts against "unknown" too, when unknown's marker path does
+story id that names no counter: one that holds a NUL byte, which no file name
+can, or a slash or a backslash, which would name the counter in another folder
+(outside the state dir, with `..` steps after it), or bytes that are not UTF-8
+(an ULTRACODE_STORY_ID's), or a character the file system's encoding cannot
+spell, or that is too long for a file name: the counter's name would pass 255
+bytes. An id whose counter's whole path would pass the longest path the system
+takes counts against "unknown" too, when the path of unknown's counter does
 not; the system says so with ENAMETOOLONG, or on Windows with error 206, and
 where it answers otherwise (Windows may say the path is not found), the turn
-counts against the story and the marker's write says on stderr why it failed.
+counts against the story and the write says on stderr why it failed.
 
-The hook reads and writes only a regular file at the counter's and the
-marker's names. It opens the counter without following a symlink at its name
-or waiting on a FIFO there, and writes each through a new file in the state
-dir renamed onto the name, so neither write goes through a link put there.
-Where it cannot make or rename that file (a state dir it may change files in
-but not add names to, or a path the new file's longer name takes past the
-system's longest), it writes into the file at the name instead, opened the
-same way, and only into a regular file that no other name links to. A
-name that holds a symlink, a FIFO, a folder or any other file that is not a
-regular one is left as it is and said on stderr: at the counter's, the turn
-counts against "unknown" (and goes uncounted when unknown's counter holds one
-too); at the marker's, no marker is written, and the overrun message says so.
+The hook reads and writes only a regular file at the counter's name. It opens
+the counter without following a symlink at its name or waiting on a FIFO
+there, and writes it through a new file in the state dir renamed onto the
+name, so no write goes through a link put there. Where it cannot make or
+rename that file (a state dir it may change files in but not add names to, or
+a path the new file's longer name takes past the system's longest), it writes
+into the file at the name instead, opened the same way, and only into a
+regular file that no other name links to. A counter's name that holds a
+symlink, a FIFO, a folder or any other file that is not a regular one is left
+as it is and said on stderr: the turn counts against "unknown", and goes
+uncounted when unknown's counter holds one too.
 
 The hook exits 0 whatever it is given. Claude Code ignores `onFailure` on
 Stop, so a budget hook that exited 1 would only print a hook error, and the
 turn it should have counted would be lost. The hook reads its input as
 UTF-8, which Claude Code always writes, whatever the locale's codec. A Stop
 event that is not UTF-8, is not a JSON object, or is nested past what Python
-reads, reads as no event. The turn is then counted only where the run
-injects ULTRACODE_IMPL_ARTIFACTS, as 8.0.0's hook form does: it still names
-the state dir, and the story is read from ULTRACODE_STORY_ID or from the
-.current-story marker there. Armed in the kernel start form, whose command
-injects nothing, the hook finds no state dir in an event it could not read,
-and counts no turn. Each such read-past is said
-on stderr, which Claude Code shows in its debug output, and any other error
-ends the hook with exit 0 and its name on stderr.
+reads, reads as no event. The turn is then counted where the values that are
+left still say whose it is and where it goes: in the kernel start form, for a
+run's session told by its process; in 8.0.0's form, where the run injects
+ULTRACODE_IMPL_ARTIFACTS, which still names the state dir. Each such read-past
+is said on stderr, which Claude Code shows in its debug output, and any other
+error ends the hook with exit 0 and its name on stderr.
 
 Below Python 3.15, where the filesystem encoding is not UTF-8 (a start
 under -I takes the locale's codec, such as GB18030 or Big5), the hook counts
 no turn, reads nothing, and says on stderr why and how to start Claude Code
 under a UTF-8 locale, as it does when it was not started in the kernel start
-form: the paths of the records, the counter and the marker cannot be read as
-written.
+form: the paths of the records and the counter cannot be read as written.
 
-Every other Stop counts, including one that ends a response that only
-acknowledged a background task's notification. The Stop input carries the
+Every other Stop of the session counts, including one that ends a response that
+only acknowledged a background task's notification. The Stop input carries the
 response's final text and the tasks still in flight, not its tool calls, and
 the transcript may not hold the final message yet, so the hook cannot tell
 waiting from work and does not try: skipping a Stop on a guess would let a
@@ -91,16 +109,25 @@ turns").
 Hook contract (reads one JSON object on stdin):
   in : {session_id, cwd, hook_event_name:"Stop", ...}
   out: exit 0. We never set decision:"block" (we WANT the stop to proceed);
-       on overrun we emit {systemMessage, suppressOutput:false} so the user
-       sees the overrun. JSON is best-effort; absence is also valid.
+       at and past the ceiling we emit {systemMessage, suppressOutput:false} so
+       the user sees the count. JSON is best-effort; absence is also valid.
 
-State + config (env wins so the conductor injects per-story values):
+Config, in one of two forms. In the kernel start form, from the latest entry of
+the current segment's record whose `workflow_values` object holds each key, the
+object a segment launch writes from preflight's `--workflow-values`:
+  implementation_artifacts    state dir, an absolute path; with none recorded the
+                              turn is not counted, and stderr says so
+  max_turns_per_story         int; default 25
+There neither is read from the environment or from the event's working folder:
+where no segment record reads, or the state root cannot be placed, the turn is
+not counted, and stderr says so. In 8.0.0's form, from the environment:
   ULTRACODE_IMPL_ARTIFACTS    state dir; default <cwd>/_bmad-output/implementation-artifacts
-  ULTRACODE_STORY_ID          current story id; else <impl>/.current-story
   ULTRACODE_MAX_TURNS         int; default 25
+In both forms:
+  ULTRACODE_STORY_ID          current story id; else <impl>/.current-story
 
 Any other ULTRACODE_* variable a conductor still injects is ignored here,
-but for ULTRACODE_STATE_ROOT, which its copy of the record resolver reads.
+but for ULTRACODE_STATE_ROOT, which its copy of the record library reads.
 
 Start-time self-check: the segment launch arms the hook in the kernel start
 form, `<start path> -I -S -B <skill-root>/scripts/hooks/budget_stop.py
@@ -111,11 +138,10 @@ so, before it reads the event, the hook lets the stop go ahead uncounted, exit
 site (`sys.flags.isolated`, `sys.flags.no_site`) on the recorded interpreter:
 the real path of `sys.executable` is the real path of the start path the
 current segment's record holds in its latest entry that has one, read through
-its fenced copy of the record resolver, lib/ucg_records.py; stderr names each
-comparison that failed. Where the scalar leads to a repository with no pin
-witness or no segment record holding a start path, it skips the self-check and
-books as in 8.0.0's form, from its environment and its defaults; started in
-8.0.0's command form, with no argument, it runs no self-check either. On a
+its fenced copy of the record library, lib/ucg_records.py; stderr names each
+comparison that failed. Where the scalar leads to a repository with no segment
+record that reads, or to one that holds no start path, it skips the self-check;
+started in 8.0.0's command form, with no argument, it runs none either. On a
 Python below the tested range, `>=3.11,<3.16` as its fenced copy of
 lib/start_check.py's range holds it, which cannot evaluate this file's
 annotations, it lets the stop go ahead uncounted, exit 0, with one line on
@@ -128,7 +154,6 @@ uncounted, while the guard, whose `onFailure` block refuses every call there
 with Python's own error, says nothing of the version either.
 
 State file: <impl>/.budget-<story>.json  {turns:int}
-Turn-ceiling marker: <impl>/.escalation-<story>.md
 """
 
 import json
@@ -216,9 +241,12 @@ import os
 import pwd
 import re
 import stat
+import subprocess
+from collections.abc import Callable
+from datetime import datetime, timezone
 from pathlib import Path
 from types import MappingProxyType
-from typing import NoReturn
+from typing import NamedTuple, NoReturn
 
 DEFAULT_MAX_TURNS = 25
 
@@ -255,10 +283,10 @@ class _NotRegular(Exception):
 
 
 # This hook imports nothing from lib/ (module docstring), so it keeps its own
-# copy of the record resolver, lib/ucg_records.py, between the two fence
-# lines below: the parts of it the start-time self-check calls, each line
-# the module's own, in the module's order, its reader of `.git` left out,
-# since the hook is handed its common dir.
+# copy of the record library, lib/ucg_records.py, between the two fence lines
+# below: the parts of it the start-time self-check and the membership rule
+# (run_of) call, each line the module's own, in the module's order, its reader
+# of `.git` left out, since the hook is handed its common dir.
 # --- ucg_records copy begin: lib/ucg_records.py, line for line ---
 STATE_ROOT_VARIABLE = "ULTRACODE_STATE_ROOT"
 
@@ -408,6 +436,254 @@ def record_path(kind: str, common_dir: str | os.PathLike, **parts: object) -> Pa
         raise ValueError(f"{relative} is another record's path")
     base = state_root(common_dir) if home == STATE_ROOT else common_dir_home(common_dir)
     return base / relative
+
+
+# ---------------------------------------------------------------------------
+# The process a run belongs to
+# ---------------------------------------------------------------------------
+
+_PROC = "/proc"
+_PS = "/bin/ps"
+# One `-o` per column: a BSD `ps` takes all that follows a column's `=` as its heading, commas included. The name
+# comes last, since it can hold spaces, and `-ww` keeps it whole.
+_PS_ARGUMENTS = ("-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "stat=", "-o", "lstart=", "-o", "comm=")
+_PS_VARIABLES = {"LC_ALL": "C", "TZ": "UTC0"}
+_PS_TIMEOUT = 10  # seconds
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+# The states of a process that ended and whose entry is still there.
+_ENDED = ("Z", "X")
+
+
+class ProcessTableError(Exception):
+    """A reading of the process table that decides nothing: the message says what could not be read."""
+
+
+class Process(NamedTuple):
+    """A live process, as the process table shows it."""
+
+    pid: int
+    parent: int
+    name: str
+    start_time: int
+
+
+def _process_name(name: str, program: str) -> str:
+    """The name of the process `name` whose program file is `program`: `claude` where that file lies in
+    `claude/versions/`, as an install keeps each version of Claude Code, since one started by that path is named by its
+    version."""
+    return "claude" if f"/{os.path.dirname(program)}".endswith("/claude/versions") else name
+
+
+def _program_file(pid: int | str) -> str:
+    """The program file `/proc` gives for the process `pid`; empty where it gives none, as for another account's."""
+    try:
+        return os.readlink(f"{_PROC}/{pid}/exe")
+    except OSError:
+        return ""
+
+
+def _proc_entry(pid: int | str) -> Process | None:
+    """The live process `/proc` shows under `pid`, from one read of its entry; None when it shows none."""
+    path = f"{_PROC}/{pid}/stat"
+    try:
+        with open(path, "rb") as handle:
+            data = handle.read()
+    except (FileNotFoundError, ProcessLookupError):  # the second: reaped between the opening and the read
+        return None
+    except OSError as error:
+        raise ProcessTableError(f"{path} cannot be read ({error})") from None
+    # `<pid> (<name>) <state> <parent> ...`, and the name can hold spaces and parentheses.
+    head, _, rest = data.rpartition(b")")
+    number, _, name = head.partition(b"(")
+    fields = os.fsdecode(rest).split()
+    try:
+        entry = Process(int(number), int(fields[1]), _process_name(os.fsdecode(name), _program_file(pid)), int(fields[19]))
+    except (IndexError, ValueError):
+        raise ProcessTableError(f"{path} reads {data[:200]!r}, which is no entry UCG knows") from None
+    return None if fields[0] in _ENDED else entry
+
+
+def _ps_entry(line: str) -> Process | None:
+    """The live process a line of `ps` shows; None for one that ended."""
+    fields = line.split(None, 8)
+    if fields[2:3] and fields[2].startswith(_ENDED):
+        return None
+    try:
+        pid, parent, _, _, month, day, clock, year, name = fields
+        hour, minute, second = clock.split(":")
+        numbers = [int(number) for number in (year, _MONTHS.index(month) + 1, day, hour, minute, second)]
+        started = datetime(*numbers, tzinfo=timezone.utc)
+        return Process(int(pid), int(parent), _process_name(os.path.basename(name), name), int(started.timestamp()))
+    except ValueError:
+        raise ProcessTableError(f"{_PS} printed {line!r}, which is no entry UCG knows") from None
+
+
+def _process_reader() -> Callable[[int], Process | None]:
+    """What gives the live process of a pid, or None, from the system's process table; refused when the table does
+    not show the process that asks, since no pid missing from it could then be told from one that is gone."""
+    if sys.platform == "linux":
+        own = _proc_entry("self")
+        if own is None or own.pid != os.getpid():
+            raise ProcessTableError(f"{_PROC} does not show process {os.getpid()}, which reads it")
+        return _proc_entry
+    try:
+        done = subprocess.run(
+            [_PS, *_PS_ARGUMENTS], env=_PS_VARIABLES, stdin=subprocess.DEVNULL, capture_output=True, timeout=_PS_TIMEOUT
+        )
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise ProcessTableError(f"{_PS} gave no process table ({error})") from None
+    if done.returncode != 0:
+        raise ProcessTableError(f"{_PS} gave no process table (exit {done.returncode})")
+    lines = {line.split(None, 1)[0]: line for line in os.fsdecode(done.stdout).split("\n") if line.strip()}
+    if str(os.getpid()) not in lines:
+        raise ProcessTableError(f"{_PS} does not show process {os.getpid()}, which reads it")
+    return lambda pid: _ps_entry(lines[str(pid)]) if str(pid) in lines else None
+
+
+def process_entry(pid: int) -> Process | None:
+    """The live process of `pid`, from one reading of the process table; None when no live process has that pid.
+
+    Raises ProcessTableError when the reading decides nothing, or `pid` is no process id.
+    """
+    if type(pid) is not int or pid < 1:
+        raise ProcessTableError(f"{pid!r} is no process id")
+    return _process_reader()(pid)
+
+
+# ---------------------------------------------------------------------------
+# The run records
+# ---------------------------------------------------------------------------
+
+# The highest schema this release reads of a run record, of an entry of the run-history chain and of an Epic-close
+# record.
+_RUN_SCHEMA = 1
+# The entries of the run-history chain that open a run and that end it.
+RUN_LAUNCH_ENTRY = "run-launch"
+RUN_END_ENTRY = "run-end"
+# The reason of the run-end entry a launch writes of a run whose process is gone, as lib/vocab.py names it; the end a run
+# writes itself has none.
+SESSION_GONE = "session-gone"
+# The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost.
+LAUNCH_FIELDS = ("run_id", "segment", "session_id", "pid", "start_time", "mode", "written_at")
+# The kind of each value the rules below read of a run record, its run id and its time apart.
+_RUN_RECORD_KINDS = {"schema": int, "epic": str, "session_id": str, "pid": int, "start_time": int}
+
+
+def _written_at(record: dict) -> datetime | None:
+    """The time `record` was written at; None where it holds none that reads, one that names no zone included."""
+    try:
+        moment = datetime.fromisoformat(record["written_at"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return moment if moment.tzinfo is not None else None
+
+
+def read_run_record(common_dir: str | os.PathLike, run_id: str) -> dict | None:
+    """The record of the run `run_id`; None where it is missing, cannot be read or is malformed: no JSON object of a
+    schema this release reads, another run's record, or one that lacks what says whose run it is."""
+    try:
+        with open(record_path("run-record", common_dir, run_id=run_id), "rb") as handle:
+            record = json.loads(handle.read().decode("utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return None
+    if not isinstance(record, dict) or record.get("run_id") != run_id or _written_at(record) is None:
+        return None
+    if any(type(record.get(name)) is not kind for name, kind in _RUN_RECORD_KINDS.items()):
+        return None
+    return record if 1 <= record["schema"] <= _RUN_SCHEMA and record["session_id"] else None
+
+
+def launched_record(common_dir: str | os.PathLike, entry: dict) -> dict | None:
+    """The record of the run the launch entry `entry` opened; None where it is lost: it does not read
+    (read_run_record), or it differs from the entry in a field the entry repeats."""
+    record = read_run_record(common_dir, entry.get("run_id"))
+    if record is None or any(record.get(name) != entry.get(name) for name in LAUNCH_FIELDS):
+        return None
+    return record
+
+
+# ---------------------------------------------------------------------------
+# Which session belongs to which run, and the run rules
+# ---------------------------------------------------------------------------
+
+
+def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:
+    """Every entry of the log of `kind`, the run-history chain or the Epic-close log; none where it is missing, and
+    None where it cannot be read or a newer release wrote one of its entries."""
+    try:
+        with open(record_path(kind, common_dir), "rb") as handle:
+            entries = log_entries(handle.read(), lambda entry: None, lambda text: None)
+    except FileNotFoundError:
+        return []
+    except (OSError, ValueError):
+        return None
+    return entries if all(entry["schema"] <= _RUN_SCHEMA for entry in entries) else None
+
+
+def _names_session(run: dict, hook_input: dict, process: Process | None) -> bool:
+    """Whether `run`, a run record or a launch entry, holds the session id of `hook_input`, or the process `process` by
+    its pid and its start time."""
+    if run.get("session_id") == hook_input.get("session_id"):
+        return True
+    return process is not None and (run.get("pid"), run.get("start_time")) == (process.pid, process.start_time)
+
+
+def _run_ids(common_dir: str | os.PathLike) -> list[str]:
+    """The run id each run record is kept under, in order; none where their folder is missing. Raises OSError where the
+    folder cannot be listed, which `glob` hides on some of the Pythons UCG runs on."""
+    try:
+        names = os.listdir(record_path("run-record", common_dir, run_id="any").parent)
+    except FileNotFoundError:
+        return []
+    return sorted(Path(name).stem for name in names if name.endswith(".json"))
+
+
+def _launches(chain: list[dict]) -> list[dict]:
+    """The launch entries of the run-history chain `chain`, the latest last."""
+    return [entry for entry in chain if entry.get("entry") == RUN_LAUNCH_ENTRY]
+
+
+def _runs_of(common_dir: str | os.PathLike, launches: list[dict], hook_input: dict, process: Process | None) -> list[dict]:
+    """The record of each run that names the session, the latest launch last. Of the runs the launch entries `launches`
+    opened, only the records whose entry names the session are read, since a record that differs from its entry is
+    lost. A record with no launch entry, as where the chain was lost, is read too, and comes before them, by its time.
+    Raises OSError where the records cannot be listed (_run_ids)."""
+    launched = [entry.get("run_id") for entry in launches]
+    unlisted = [read_run_record(common_dir, run_id) for run_id in _run_ids(common_dir) if run_id not in launched]
+    records = sorted((record for record in unlisted if record is not None), key=_written_at)
+    records += [launched_record(common_dir, entry) for entry in launches if _names_session(entry, hook_input, process)]
+    return [record for record in records if record is not None and _names_session(record, hook_input, process)]
+
+
+def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> dict | None:
+    """The record of the run the session of `hook_input` belongs to, on the repository whose git common dir is
+    `common_dir`; None where it belongs to none.
+
+    `hook_input` is a hook's input, or any mapping that holds the session's `session_id`, as a kernel script has it
+    from its handoff slot. `process` is the session's `claude` process, the one CLAUDE_PID names for a hook and the one
+    walk_to_claude ends at for a script; None where it cannot be told, and then the session id alone decides.
+
+    A session belongs to a run when its session id is the one the run's record holds, or its process is the one the
+    record holds. Of several such runs it is the latest launched, among those that hold its session id where one does.
+    A lost record (launched_record) names no session, and where the records cannot be listed each of them counts as
+    lost. Whether the run ended or its Epic was closed is not asked here.
+    """
+    chain = _run_log("run-history", common_dir) or []
+    try:
+        runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+    except OSError:
+        return None
+    by_id = [run for run in runs if run["session_id"] == hook_input.get("session_id")]
+    return (by_id or runs or [None])[-1]
+
+
+def run_ended(chain: list[dict], run: dict, hook_input: dict) -> bool:
+    """Whether the run-history chain `chain` says that `run`, the record run_of gives for the session of `hook_input`, has
+    ended for that session. A launch ends a run whose process is gone, and the session the record names by its id may be
+    going on in another process, resumed: that end (SESSION_GONE) is none for it."""
+    ends = [entry.get("reason") for entry in chain if entry.get("entry") == RUN_END_ENTRY and entry.get("run_id") == run["run_id"]]
+    resumed = run["session_id"] == hook_input.get("session_id")
+    return any(not resumed or reason != SESSION_GONE for reason in ends)
 # --- ucg_records copy end ---
 
 
@@ -529,8 +805,7 @@ def _kept(data: bytes, starts: list[int], entries: list[dict | None], check, not
 # started as `<start path> -I -S -B <this file> <common dir>`, the common
 # dir of the repository the segment launch armed it for being its one argument,
 # the armed scalar, which it reads in place of the hook input's working folder.
-# Started in 8.0.0's command form, with no argument, it keeps 8.0.0's
-# behaviour and runs no self-check.
+# Started in 8.0.0's command form, with no argument, it runs no self-check.
 # The name of a segment's folder: the current segment is the latest of them that holds a readable record, as the
 # pin library reads it (lib/pin_common.py, current_segment) and the guard does.
 _START_CHECK_SEGMENT = re.compile(r"seg-\d{8}T\d{6}Z", re.ASCII)
@@ -585,8 +860,8 @@ def _start_problems(start: str) -> list[str]:
 
 def _start_check() -> None:
     """Let the stop go ahead uncounted when the hook, armed in the kernel start form on a repository whose segment
-    record holds a start path, does not run isolated with no site on the recorded interpreter. Where the armed
-    scalar leads to no pin witness or no such record, the hook books as in 8.0.0's form."""
+    record holds a start path, does not run isolated with no site on the recorded interpreter. Where no such record
+    reads, or it holds no start path, there is nothing to compare."""
     if len(sys.argv) < 2:
         return
     try:
@@ -644,26 +919,135 @@ def _read_event() -> dict:
 
 
 def _emit(message: str | None) -> NoReturn:
-    """Exit 0 and let the stop proceed; surface a message only on overrun."""
+    """Exit 0 and let the stop proceed; surface a message only at and past the ceiling."""
     if message:
         print(json.dumps({"systemMessage": message, "suppressOutput": False}))
     sys.exit(0)
 
 
-def _int_env(name: str, default: int) -> int:
+# The key an entry of the segment record carries the launch's workflow values under, and the two the hook reads of them.
+_WORKFLOW_VALUES = "workflow_values"
+_FOLDER_KEY = "implementation_artifacts"
+_CEILING_KEY = "max_turns_per_story"
+# The key an entry that arms UCG's hooks names the armed checkout under.
+_ARMED_KEY = "armed_checkout"
+
+
+def _kernel_record(common_dir: str) -> tuple[dict, str | None] | None:
+    """What the current segment's record holds for the hook, armed in the kernel start form on the repository whose git
+    common dir is `common_dir`: the workflow values, for each key of a `workflow_values` object the value the latest
+    entry whose object holds it gives, and the checkout that was armed when the latest of them to hold the artifacts
+    folder was written, since a re-arm in another checkout records no folder; None for it where no entry names one.
+    None, said on stderr, where no segment record reads or the state root cannot be placed."""
     try:
-        return int(os.environ.get(name, "") or default)
-    except ValueError:
-        return default
+        entries, why = _current_entries(common_dir), f"no segment record of the repository whose git common dir is {common_dir} reads"
+    except StateRootError as error:
+        entries, why = None, str(error)
+    if entries is None:
+        _warn(f"{why}; nothing says which run's turns to count or where, so this turn is not counted")
+        return None
+    values, armed, armed_then = {}, None, None
+    for entry in entries:
+        if isinstance(entry.get(_ARMED_KEY), str):
+            armed = entry[_ARMED_KEY]
+        held = entry.get(_WORKFLOW_VALUES)
+        if isinstance(held, dict):
+            values.update(held)
+            armed_then = armed if _FOLDER_KEY in held else armed_then
+    return values, armed_then
 
 
-def _impl_artifacts(cwd: str | None) -> Path | None:
+def _session_process() -> Process | None:
+    """The live process CLAUDE_PID names in the hook's own environment, the session's `claude`; None where it names
+    none, or the process table cannot be read."""
+    try:
+        return process_entry(int(os.environ.get("CLAUDE_PID", "")))
+    except (ValueError, ProcessTableError):
+        return None
+
+
+def _in_open_run(common_dir: str, event: dict) -> dict | None:
+    """The record of the open run of the repository whose git common dir is `common_dir` that the session of the Stop
+    event `event` belongs to: the run run_of places it in, where the run-history chain does not say that it has ended
+    for the session (run_ended); None where there is none. Where run_of places it in none and the launch entry of an open
+    run names it all the same, the run's record is lost, and stderr says so."""
+    process = _session_process()
+    run = run_of(common_dir, event, process)
+    chain = _run_log("run-history", common_dir) or []
+    if run is not None:
+        return None if run_ended(chain, run, event) else run
+    ended = [entry.get("run_id") for entry in chain if entry.get("entry") == RUN_END_ENTRY]
+    named = [entry.get("run_id") for entry in _launches(chain) if _names_session(entry, event, process)]
+    lost = [str(run_id) for run_id in named if run_id not in ended]
+    if lost:
+        _warn(
+            f"the record of this session's run {lost[-1]} is lost: it is missing, changed or cannot be read; this turn is "
+            "not counted"
+        )
+    return None
+
+
+def _top_level(folder: str) -> str | None:
+    """The checkout that holds `folder`, the first folder at or above its real path that holds a `.git`; None where
+    `folder` is gone, whose path may lie in another checkout, or no checkout holds it."""
+    real = Path(os.path.realpath(folder))
+    if not real.is_dir():
+        return None
+    return next((str(above) for above in (real, *real.parents) if os.path.lexists(above / ".git")), None)
+
+
+def _launched_where_armed(run: dict, armed: str | None) -> bool:
+    """Whether the run of the record `run` was launched in the checkout that holds `armed`, the one the recorded
+    artifacts folder was recorded for; True where the segment record names none. Where it was not, stderr says so."""
+    checkout = run.get("checkout")
+    if armed is None or (isinstance(checkout, str) and os.path.realpath(checkout) == _top_level(armed)):
+        return True
+    _warn(
+        f"this session's run {run['run_id']} was launched in {checkout or 'a checkout its record does not name'}, and the "
+        f"count is kept in the artifacts folder of another checkout, {armed}, the one UCG armed; this turn is not counted"
+    )
+    return False
+
+
+def _recorded_folder(values: dict) -> Path | None:
+    """The artifacts folder `values`, the recorded workflow values, hold when it is an absolute path a folder can have;
+    None, said on stderr, for no value or one of another shape, so a relative path is never read against a working
+    folder."""
+    folder = values.get(_FOLDER_KEY)
+    if isinstance(folder, str) and os.path.isabs(folder) and "\0" not in folder:
+        return Path(folder)
+    _warn(
+        f"the current segment's record of the repository whose git common dir is {sys.argv[1]} holds no absolute path "
+        f"under {_FOLDER_KEY}, the folder the count is kept in; this turn is not counted. A segment launch records it "
+        "from preflight's --workflow-values"
+    )
+    return None
+
+
+def _injected_folder(event: dict) -> Path | None:
+    """The artifacts folder in 8.0.0's form: the one the environment gives, else the default under the event's cwd."""
+    cwd = event.get("cwd")
+    if cwd is not None and not isinstance(cwd, str):
+        _warn(f"the Stop event's cwd is a JSON {type(cwd).__name__}, not a string; reading it as no cwd")
+        cwd = None
     env = os.environ.get("ULTRACODE_IMPL_ARTIFACTS")
     if env:
         return Path(env)
-    if cwd:
-        return Path(cwd) / "_bmad-output" / "implementation-artifacts"
-    return None
+    return Path(cwd) / "_bmad-output" / "implementation-artifacts" if cwd else None
+
+
+def _ceiling(value: object) -> int:
+    """The ceiling `value` gives, the recorded one or the environment's text: a whole number, or a text that reads as
+    one; the default for anything else."""
+    try:
+        return int(str(value))
+    except ValueError:
+        return DEFAULT_MAX_TURNS
+
+
+def _counter_name(story: str) -> str:
+    """The name of the story's counter in the artifacts folder."""
+    return f".budget-{story}.json"
 
 
 def _current_story(impl: Path | None) -> str | None:
@@ -680,14 +1064,14 @@ def _current_story(impl: Path | None) -> str | None:
         except (OSError, UnicodeDecodeError):
             return "unknown"
     if "\0" in sid:
-        # Neither the counter nor the marker could be named after it.
+        # No counter could be named after it.
         _warn("the story id holds a NUL byte, which no file name can; counting the turn against unknown")
         return "unknown"
     if "/" in sid or "\\" in sid:
-        # The counter and the marker are named after it inside impl, and a
-        # separator would put them in another folder: with `..` steps after
-        # it, outside impl. A backslash is a separator on Windows only, but
-        # no story id holds one, so it counts the same way everywhere.
+        # The counter is named after it inside impl, and a separator would put
+        # it in another folder: with `..` steps after it, outside impl. A
+        # backslash is a separator on Windows only, but no story id holds one,
+        # so it counts the same way everywhere.
         _warn(
             "the story id holds a path separator, which would name its counter in another folder; "
             "counting the turn against unknown"
@@ -699,15 +1083,12 @@ def _current_story(impl: Path | None) -> str | None:
         sid.encode("utf-8")
     except UnicodeEncodeError:
         # An ULTRACODE_STORY_ID holding bytes that are not UTF-8 decodes to
-        # surrogates: its counter could be named, but the marker's UTF-8 text
-        # could not hold the id, so the ceiling never wrote one.
-        _warn(
-            "the story id holds bytes that are not UTF-8, which its turn-ceiling marker cannot hold; "
-            "counting the turn against unknown"
-        )
+        # surrogates. It names no story, as a pointer that is not UTF-8 names
+        # none.
+        _warn("the story id holds bytes that are not UTF-8; counting the turn against unknown")
         return "unknown"
     try:
-        name_bytes = len(os.fsencode(f".escalation-{sid}.md"))
+        name_bytes = len(os.fsencode(_counter_name(sid)))
     except UnicodeError:
         _warn(
             "the story id holds a character the file system's encoding cannot spell, so no counter "
@@ -715,23 +1096,17 @@ def _current_story(impl: Path | None) -> str | None:
         )
         return "unknown"
     if name_bytes > _NAME_MAX:
-        # The marker's name is two bytes longer than the counter's, so an id
-        # that fits it fits both. Past it, the marker could not be written,
-        # and two bytes further the counter could not be read or written.
+        # Past it, the counter could not be read or written.
         _warn(
-            f"the story id is too long for a file name: its turn-ceiling marker's name would pass "
-            f"{_NAME_MAX} bytes; counting the turn against unknown"
+            f"the story id is too long for a file name: its counter's name would pass {_NAME_MAX} bytes; "
+            "counting the turn against unknown"
         )
         return "unknown"
-    if (
-        impl is not None
-        and _path_too_long(impl / f".escalation-{sid}.md")
-        and not _path_too_long(impl / ".escalation-unknown.md")
-    ):
-        # The same for the whole path, when unknown's marker still fits: a
+    if impl is not None and _path_too_long(impl / _counter_name(sid)) and not _path_too_long(impl / _counter_name("unknown")):
+        # The same for the whole path, when unknown's counter still fits: a
         # shorter id than "unknown" would gain nothing from it.
         _warn(
-            "the path of the story's turn-ceiling marker would pass the longest path the system takes; "
+            "the path of the story's counter would pass the longest path the system takes; "
             "counting the turn against unknown"
         )
         return "unknown"
@@ -861,33 +1236,39 @@ def _not_regular_note(path: Path, outcome: str) -> None:
 
 
 def main() -> None:
-    # Below Python 3.15, a filesystem encoding other than UTF-8 garbles the paths of the records, the counter and the
-    # marker: no turn is counted, before anything is read.
+    # Below Python 3.15, a filesystem encoding other than UTF-8 garbles the paths of the records and the counter: no
+    # turn is counted, before anything is read.
     problem = encoding_problem()
     if problem is not None:
         _warn(f"{problem}; this turn is not counted")
         _emit(None)
     _start_check()
     event = _read_event()
-    cwd = event.get("cwd")
-    if cwd is not None and not isinstance(cwd, str):
-        _warn(f"the Stop event's cwd is a JSON {type(cwd).__name__}, not a string; reading it as no cwd")
-        cwd = None
-    impl = _impl_artifacts(cwd)
-
+    if len(sys.argv) < 2:
+        impl = _injected_folder(event)
+        max_turns = _ceiling(os.environ.get("ULTRACODE_MAX_TURNS"))
+    else:
+        record = _kernel_record(sys.argv[1])
+        if record is None:
+            _emit(None)  # nothing to count by; 8.0.0's values are never read in its place
+        values, armed = record
+        run = _in_open_run(sys.argv[1], event)
+        if run is None or not _launched_where_armed(run, armed):
+            _emit(None)  # no turn of a run that is counted here
+        impl = _recorded_folder(values)
+        max_turns = _ceiling(values.get(_CEILING_KEY))
     if impl is None:
-        _emit(None)  # nowhere to keep state; proceed silently
+        _emit(None)  # nowhere to keep state; proceed
 
     story = _current_story(impl)
     if story is None:
         _emit(None)  # no story yet: not a story's turn to count
-    max_turns = _int_env("ULTRACODE_MAX_TURNS", DEFAULT_MAX_TURNS)
 
-    state_path = impl / f".budget-{story}.json"
+    state_path = impl / _counter_name(story)
     if story != "unknown" and not _regular_or_absent(state_path):
         _not_regular_note(state_path, "counting the turn against unknown")
         story = "unknown"
-        state_path = impl / f".budget-{story}.json"
+        state_path = impl / _counter_name(story)
     if not _regular_or_absent(state_path):
         _not_regular_note(state_path, "this turn is not counted")
         _emit(None)
@@ -897,34 +1278,9 @@ def main() -> None:
 
     if state["turns"] < max_turns:
         _emit(None)
-
-    detail = f"turns {state['turns']}/{max_turns}"
-
-    marker = impl / f".escalation-{story}.md"
-    written = False
-    if not _regular_or_absent(marker):
-        _not_regular_note(marker, "no marker is written")
-    else:
-        try:
-            _write_text(
-                marker,
-                f"# Turn ceiling reached: story {story}\n\n"
-                f"Story turn ceiling reached ({detail}). Unless this story advances at "
-                f"its gate, UltraCode-Goal escalates it: re-scope, split, or hand off. "
-                f"If it advances, this is a sizing note, not an escalation. A Stop hook "
-                f"cannot interrupt a session mid-turn, so this marker is a record: the "
-                f"conductor's checks against this count, at a resume and before each "
-                f"re-loop, are what stop the story.\n",
-            )
-            written = True
-        except (OSError, ValueError) as exc:
-            _warn(f"could not write {marker.name} ({type(exc).__name__})")
-
-    where = f"Marker written to {marker}." if written else f"No marker was written at {marker}: stderr says why."
     _emit(
-        f"UltraCode-Goal: story {story} reached its turn ceiling ({detail}). "
-        f"{where} It escalates if its gate does not advance it; "
-        f"if the gate advances it, the overrun becomes a sizing note."
+        f"UltraCode-Goal: the turns recorded for story {story} have reached {_CEILING_KEY} (turns {state['turns']}/"
+        f"{max_turns}). The count is a record: nothing stops, splits or escalates the story on it."
     )
 
 

@@ -81,33 +81,31 @@ def test_refused_write_predicate_rejects_the_pre_edit_disarm():
     assert not _stops_on_a_refused_write(pre_edit)
 
 
-def _operator_route_is_bounded(rule: str) -> bool:
-    """The terminal route skips every guard check for its one command, so it must
-    be limited to a refused disarm, on the Epic branch, before Execute, with no push."""
-    return bool(
-        re.search(r"A refused \*\*disarm\*\* has one more route", rule)
-        and re.search(
-            r"only after confirming the current branch is `\{workflow\.epic_branch_prefix\}<epic-id>`",
-            rule,
-        )
-        and re.search(r"only for a remediation commit made before Execute", rule)
-        and re.search(r"no push", rule)
-    )
+def _hands_the_operator_no_commit(rule: str) -> bool:
+    """A refused write stands in no commit's way: the remediation commit runs
+    with the hooks armed, so the rule hands the operator no command that makes
+    one, in a terminal or as a `!` command, which would skip every guard check."""
+    return not re.search(r"one more route|in a terminal|`!`|remediation paths|deviation", rule)
 
 
-def test_operator_commit_route_is_bounded():
-    assert _operator_route_is_bounded(_refused_write_rule())
+def test_a_refused_write_hands_the_operator_no_commit():
+    assert _hands_the_operator_no_commit(_refused_write_rule())
 
 
-def test_operator_route_predicate_rejects_an_unbounded_route():
-    """Drop only the branch condition: the route would then be offered on a
-    protected branch, where the guard it bypasses exists to refuse commits."""
-    mutant = _refused_write_rule().replace(
-        "only after confirming the current branch is `{workflow.epic_branch_prefix}<epic-id>`, and ",
-        "",
-    )
-    assert mutant != _refused_write_rule(), "the mutant must actually change the rule"
-    assert not _operator_route_is_bounded(mutant)
+@pytest.mark.parametrize(
+    "route",
+    [
+        "A refused **disarm** has one more route. Hand the operator one command, to run in a terminal outside this "
+        "session, that stages the named remediation paths and commits them on the current branch, with no push.",
+        "Hand the operator one `!`-prefixed command that commits them on the current branch, with no push.",
+    ],
+    ids=["a-command-for-a-terminal", "a-bang-command"],
+)
+def test_the_no_commit_predicate_rejects_an_operator_route(route):
+    """The two routes an earlier release gave a refused disarm."""
+    mutant = _refused_write_rule().replace("If the operator neither approves", f"{route} If the operator neither approves")
+    assert mutant != _refused_write_rule()
+    assert not _hands_the_operator_no_commit(mutant)
 
 
 def test_refusal_stop_covers_every_call_until_the_assertion_passes():
@@ -121,32 +119,6 @@ def test_refusal_stop_covers_every_call_until_the_assertion_passes():
 
 def test_headless_route_names_the_way_back():
     assert re.search(r"The way back is that attended pass, not `/ucg-resolve`", _refused_write_rule())
-
-
-def _operator_route_needs_no_bang(rule: str) -> bool:
-    """Issue #186: Claude Code's docs do not say whether a `!` command passes
-    the PreToolUse hooks, so the route hands a command for a terminal outside
-    the session, and says not to offer it as a `!` command."""
-    return bool(
-        re.search(r"one command, to run in a terminal outside this session", rule)
-        and re.search(r"A command run there is no tool call, so no PreToolUse hook reads it", rule)
-        and re.search(r"Do not offer it as a `!` command in the session", rule)
-        and "`!`-prefixed command" not in rule
-        and "A `!` command runs outside the PreToolUse hooks" not in rule
-    )
-
-
-def test_the_operator_route_does_not_rest_on_bang_mode():
-    assert _operator_route_needs_no_bang(_refused_write_rule())
-
-
-def test_the_bang_predicate_rejects_the_4_0_0_route():
-    pre_edit = (
-        "A refused **disarm** has one more route. Hand the operator one `!`-prefixed command that stages the "
-        "named remediation paths and commits them on the current branch, with no push. A `!` command runs "
-        "outside the PreToolUse hooks, so the commit needs no disarm and the hooks stay armed."
-    )
-    assert not _operator_route_needs_no_bang(pre_edit)
 
 
 def _resume_way_back_is_named(rule: str) -> bool:
@@ -260,187 +232,81 @@ def test_step5_skips_a_no_op_write_and_points_at_the_rule():
 
 # --- Hooks armed for this run (issue #270) ---------------------------------
 #
-# Step 2 spoke of the hooks it finds armed only as a prior run's. Hooks armed
-# for this run before the session starts (an earlier invocation that stopped
-# after step 5, or the operator's own edit) meet the same guard, which refuses
-# the remediation commit while no story is current, and the stage named no
-# route for them. One added paragraph treats them as a prior run's, and keeps
-# the terminal command behind a refused disarm.
+# Hooks armed before the session starts (by a prior run, by an earlier
+# invocation that stopped after step 5, or by the operator's own edit) meet a
+# remediation commit while no story is current, and the guard refuses a commit
+# in the session's own words then. The stage makes that commit with a script of
+# its own, which the guard lets through, so nobody takes the hooks out.
 
-_ARMED_FOR_THIS_RUN = "**Hooks armed for this run.**"
+_COMMIT_STEP = "**The remediation commit.**"
 
 
 def _flat(text: str) -> str:
     return " ".join(text.split())
 
 
-def _armed_for_this_run_paragraph(step2: str) -> str:
-    return next(p for p in step2.split("\n\n") if p.startswith(_ARMED_FOR_THIS_RUN))
+def _commit_step(step2: str) -> str:
+    return _flat(_between(step2, _COMMIT_STEP, "**A refused settings write.**"))
 
 
-def _without_the_armed_for_this_run_paragraph(step2: str) -> str:
-    """Step 2 with the added paragraph cut out, which is step 2 as 8.0.0 left it:
-    the paragraph is the only change the fix makes to the stage."""
-    return step2.replace(_armed_for_this_run_paragraph(step2) + "\n\n", "", 1)
+def _covers_whoever_armed_them(step: str) -> bool:
+    return "UCG's hooks stay armed for it, whoever armed them and whatever `.current-story` holds" in step
 
 
-def _names_the_other_sources(text: str) -> bool:
+def _gives_the_guards_reason(step: str) -> bool:
     return (
-        "The entries need not be a prior run's" in text
-        and "an earlier invocation of this run that stopped after step 5 armed them" in text
-        and "or the operator's own edit of the file" in text
+        "the guard lets a kernel script's call through, and refuses the same commit in words of your own while no story "
+        "is current" in step
     )
 
 
-def _gives_the_guards_reason(text: str) -> bool:
-    return "The guard does not know who armed it: while no story is current it refuses the commit either way" in text
+def _takes_no_hook_out(step: str) -> bool:
+    return "take no hook entry out of `.claude/settings.local.json` for it" in step
 
 
-def _takes_the_prior_run_route(text: str) -> bool:
-    return (
-        "Treat these entries as the two paragraphs above treat a prior run's: disarm them, assert the disarm, make "
-        "the commit, and let step 5 merge them again" in text
-        and "Do not leave them armed because the operator armed them" in text
-    )
+def _hands_over_no_commit(step: str) -> bool:
+    return "and hand the operator no commit in its place" in step
 
 
-def _says_the_session_runs_unguarded(text: str) -> bool:
-    return (
-        "Between the disarm and step 5's re-arm this session runs with neither hook, so no guard reads its commits, "
-        "as on any first run" in text
-    )
+_ARMED_CLAUSES = (_covers_whoever_armed_them, _gives_the_guards_reason, _takes_no_hook_out, _hands_over_no_commit)
 
 
-def _routes_a_refused_disarm(text: str) -> bool:
-    return (
-        'A refused disarm keeps its route, "A refused settings write" below, which ends, attended, in a commit '
-        "command the operator runs in a terminal outside this session" in text
-    )
-
-
-def _routes_a_disarm_the_session_missed(text: str) -> bool:
-    return (
-        "Claude Code's docs say its file watcher can miss a settings edit" in text
-        and "when the guard still refuses the commit after the disarm was asserted, handle that refusal as a "
-        "refused disarm" in text
-    )
-
-
-_ARMED_CLAUSES = (
-    _names_the_other_sources,
-    _gives_the_guards_reason,
-    _takes_the_prior_run_route,
-    _says_the_session_runs_unguarded,
-    _routes_a_refused_disarm,
-    _routes_a_disarm_the_session_missed,
-)
-
-
-def _covers_hooks_armed_for_this_run(step2: str) -> bool:
-    flat = _flat(step2)
-    return all(clause(flat) for clause in _ARMED_CLAUSES)
-
-
-def test_step2_disarm_covers_hooks_armed_for_this_run():
-    assert _covers_hooks_armed_for_this_run(_step2())
-
-
-def test_the_predicate_rejects_step2_as_8_0_0_left_it():
-    """8.0.0's step 2 names only a prior run's hooks, and its disarm, assertion
-    and terminal command must not satisfy the predicate on their own."""
-    before = _without_the_armed_for_this_run_paragraph(_step2())
-    assert before != _step2()
-    assert _ARMED_FOR_THIS_RUN not in before
-    assert "A prior UCG run may have left its PreToolUse guard" in before
-    assert not _covers_hooks_armed_for_this_run(before)
+def test_step2_commit_covers_hooks_armed_for_this_run():
+    step = _commit_step(_step2())
+    assert all(clause(step) for clause in _ARMED_CLAUSES)
 
 
 @pytest.mark.parametrize(
     ("clause", "old", "new"),
     [
-        (_names_the_other_sources, "an earlier invocation of this run that stopped after step 5 armed them, ", ""),
-        (_names_the_other_sources, "or the operator's own edit of the file", "or a prior run"),
-        (_gives_the_guards_reason, "while no story is current it refuses the commit either way",
-         "it lets the commit through when the operator armed it"),
-        (_takes_the_prior_run_route, "disarm them, assert the disarm, make the commit",
-         "leave them armed, make the commit"),
-        (_takes_the_prior_run_route, "Do not leave them armed because the operator armed them",
-         "Leave them armed when the operator armed them"),
-        (_says_the_session_runs_unguarded, " Between the disarm and step 5's re-arm this session runs with neither "
-         "hook, so no guard reads its commits, as on any first run of a project that was never armed.", ""),
-        (_routes_a_refused_disarm, 'keeps its route, "A refused settings write" below',
-         "takes a terminal command at once"),
-        (_routes_a_disarm_the_session_missed, "handle that refusal as a refused disarm", "retry the commit"),
-        (_routes_a_disarm_the_session_missed, "Claude Code's docs say its file watcher can miss a settings edit, so ",
-         ""),
+        (_covers_whoever_armed_them, "whoever armed them and whatever `.current-story` holds", "when a prior run armed them"),
+        (_gives_the_guards_reason, "refuses the same commit in words of your own", "lets a commit in words of your own through too"),
+        (_takes_no_hook_out, "take no hook entry out of", "take both hook entries out of"),
+        (_hands_over_no_commit, "hand the operator no commit in its place", "hand the operator the commit when it is refused"),
     ],
 )
 def test_each_armed_for_this_run_clause_rejects_its_one_clause_mutant(clause, old, new):
-    paragraph = _flat(_armed_for_this_run_paragraph(_step2()))
-    assert paragraph.count(old) == 1, "the mutant's anchor must name one place in the paragraph"
-    mutant = paragraph.replace(old, new)
-    assert mutant != paragraph
-    assert clause(paragraph)
-    assert not clause(mutant)
+    step = _commit_step(_step2())
+    assert step.count(old) == 1, "the mutant's anchor must name one place in the step"
+    assert clause(step)
+    assert not clause(step.replace(old, new))
 
 
-def test_the_paragraph_sits_between_the_disarm_scope_and_the_refused_write():
+def test_the_commit_step_sits_between_the_branch_step_and_the_refused_write():
     step2 = _step2()
     assert (
-        step2.index("**When the disarm applies.**")
-        < step2.index(_ARMED_FOR_THIS_RUN)
+        step2.index("**The branch step: launch the run.**")
+        < step2.index(_COMMIT_STEP)
         < step2.index("**A refused settings write.**")
     )
     # A bold run-in label, not a heading: the health check hashes findings
     # under the enclosing heading, which must stay step 2's.
-    assert not re.search(r"^#+ .*armed for this run", _text(), re.M | re.I)
-
-
-def _opens_no_second_terminal_route(step2: str) -> bool:
-    """The terminal command skips every guard check for its one commit, so the
-    new paragraph may name it only as the end of a refused disarm's route, and
-    must not hand the operator the commit in the disarm's place."""
-    paragraph = _flat(_armed_for_this_run_paragraph(step2))
-    naming = [s for s in re.split(r"(?<=[.!?])\s+", paragraph) if re.search(r"terminal|commit command", s)]
-    return bool(
-        len(naming) == 1
-        and naming[0].startswith('A refused disarm keeps its route, "A refused settings write" below')
-        and "do not hand the operator the commit in the disarm's place" in paragraph
-        and "one more route" not in paragraph
-        and _flat(step2).count("has one more route") == 1
-    )
-
-
-def test_the_new_paragraph_opens_no_second_terminal_route():
-    assert _opens_no_second_terminal_route(_step2())
-    # The route's own bounds are untouched: a refused disarm, the Epic branch,
-    # before Execute, no push.
-    assert _operator_route_is_bounded(_refused_write_rule())
-
-
-@pytest.mark.parametrize(
-    ("old", "new"),
-    [
-        # A route for an operator who wants the hooks kept armed.
-        (" A refused disarm keeps its route,",
-         " When the operator wants them kept armed, hand them the commit as one command to run in a terminal outside "
-         "this session instead. A refused disarm keeps its route,"),
-        (", and do not hand the operator the commit in the disarm's place", ""),
-    ],
-)
-def test_the_terminal_route_predicate_rejects_a_second_route(old, new):
-    step2 = _step2()
-    paragraph = _armed_for_this_run_paragraph(step2)
-    assert _flat(paragraph).count(old) == 1
-    mutant = step2.replace(paragraph, _flat(paragraph).replace(old, new))
-    assert mutant != step2
-    assert not _opens_no_second_terminal_route(mutant)
+    assert not re.search(r"^#+ .*remediation commit", _text(), re.M | re.I)
 
 
 _GS_NO_HAND_ARMING = (
-    "Arming them by hand before a run is not needed: preflight writes them itself, and when it finds them armed "
-    "already and has a commit to make first, it removes them for that commit and merges them back when it arms the "
-    "environment."
+    "Arming them by hand before a run is not needed: preflight writes them itself, and the one commit it makes before "
+    "the first story, its remediation commit, runs with them armed."
 )
 
 

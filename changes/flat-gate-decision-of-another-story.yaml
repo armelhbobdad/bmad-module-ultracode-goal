@@ -1,0 +1,6 @@
+type: breaking
+scope: ultracode-goal
+summary: |
+  `gate_eval.py --story <id>` no longer takes another story's decision from a trace folder that names no file for a story. TEA writes its gate decision as `gate-decision.json` whatever the story, so the file the story before left there was read for whatever story was asked about, and a story that never reached its gate could report `advance`. Where the file's `target` is a story with another id, compared by the numbers both ids open with, or is a story of the Epic asked about, the result is now `NOT_EVALUATED`, so `escalate`, with a reason that names the story the file was made for, and the gate trail shows no status for the story. A file with no `target`, or one whose `target` is an Epic, has no id or holds an id that is no story id, is read as before. The stage prose a gate reads grows by what that `target` counts for.
+migration: |
+  Give each story's gate decision its own name, `gate-decision-<story_id>.json`, as the gate stage does, or run the trace for the story before its gate, so the `gate-decision.json` in the folder is that story's own.

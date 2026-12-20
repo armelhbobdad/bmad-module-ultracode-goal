@@ -78,10 +78,9 @@ _REPLACED_BULLETS = {
     "- **Worst-case envelope:** up to `story count × {workflow.max_turns_per_story}` "
     "turns — a smart default from context already in hand, so a first-timer can "
     "calibrate launch-now vs. launch-after-lunch.": (
-        "- **Turn ceiling:** `{workflow.max_turns_per_story}` turns per story, as the "
-        "Stop hook counts them (one per response). A resumed story already at or "
-        "over the ceiling (unless only its gate is owed), or a re-loop that would "
-        "pass it, escalates instead. It sizes stories; it does not cap time or cost."
+        "- **Turns:** recorded per story as the Stop hook counts them (one per response), "
+        "beside `{workflow.max_turns_per_story}`. Nothing stops at that number, and it "
+        "caps neither time nor cost."
     ),
 }
 
@@ -324,10 +323,12 @@ def test_pre_edit_gate_fixture_differs_only_by_print():
     #      reference named before;
     #  10. and 11. the check after an operator's move of an AC (#222) and its
     #      command: before `gate_eval.py`, `moved_ac_check.py` refuses while
-    #      trace's matrix still scores a moved AC.
+    #      trace's matrix still scores a moved AC;
+    #  12. the paragraph that resolves the production call's two assessments,
+    #      which now names the two files kept for the story.
     live = _gate_run_section()
     added = [p for p in _paragraphs(live) if p not in _paragraphs(fixture)]
-    assert len(added) == 11, [p[:60] for p in added]
+    assert len(added) == 12, [p[:60] for p in added]
     assert _print_paragraph(live) in added, "the verdict-print paragraph must be one of them"
     provenance = [p for p in added if "gate-provenance" in p]
     assert len(provenance) == 1, [p[:60] for p in added]
@@ -352,16 +353,21 @@ def test_pre_edit_gate_fixture_differs_only_by_print():
     # pre-flag invocation blocks the --tests-ran commands replaced. Any other
     # disappearance (a deleted resolution paragraph, a dropped rule) must red
     # here rather than hide behind the additions.
-    # The one exception is the `--story` paragraph, whose old remedy (isolate the
-    # story into a fresh trace dir) was replaced by the per-story naming step: it
-    # must reappear in its new form among the additions, carrying that pointer.
+    # The two exceptions must each reappear in their new form among the additions:
+    # the `--story` paragraph, whose old remedy (isolate the story into a fresh
+    # trace dir) was replaced by the per-story naming step, carrying that pointer,
+    # and the paragraph that resolves the two assessments, naming the story's files.
     removed = [p for p in _paragraphs(fixture) if p not in _paragraphs(live)]
-    assert len(removed) == 3, [p[:60] for p in removed]
+    assert len(removed) == 4, [p[:60] for p in removed]
     blocks = [p for p in removed if p.startswith("```")]
     assert len(blocks) == 2 and all("--tests-ran" not in p for p in blocks), [
         p[:60] for p in removed
     ]
-    story = [p for p in removed if not p.startswith("```")]
+    resolves = "Resolve `{nfr-assessment.md}` and `{test-review.md}` to "
+    assert [p.startswith(resolves) for p in removed].count(True) == 1
+    resolved = [p for p in added if p.startswith(resolves)]
+    assert len(resolved) == 1 and "`nfr-assessment-<story_id>.md` and `test-review-<story_id>.md`" in resolved[0]
+    story = [p for p in removed if not p.startswith(("```", resolves))]
     assert story and story[0].startswith("**`--story` in a shared multi-story trace dir.**")
     assert "isolate the current story's" in story[0]
     rewritten = [p for p in added if p.startswith("**`--story` in a shared multi-story trace dir.**")]

@@ -100,7 +100,7 @@ _STEP3_START = "3. **Production profile only:** `bmad-testarch-test-review`, the
 _LEDGER_ROUTE = (
     "A `CONCERNS`-grade or non-critical finding appends to `{workflow.deferred_work_path}` and the story proceeds."
 )
-_CRITICAL_ROUTE = "A **P0 / critical FAIL never defers**: re-loop within the turn budget or escalate."
+_CRITICAL_ROUTE = "A **P0 / critical FAIL never defers**: re-loop or escalate."
 
 
 def _flat(text: str) -> str:

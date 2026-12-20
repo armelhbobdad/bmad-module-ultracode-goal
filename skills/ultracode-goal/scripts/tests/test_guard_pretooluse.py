@@ -227,11 +227,12 @@ def test_epic_branch_commit_denied_without_tests_marker(tmp_path: Path) -> None:
 
 # --- A remediation commit with no current story (issue #270) ----------------
 #
-# Preflight step 2 disarms UCG's hooks before a remediation commit whoever armed
-# them (references/preflight.md, "Hooks armed for this run"), because the guard
-# refuses that commit while no story is current, even when only a run-folder
-# file is staged. These pins hold the guard to that refusal, so the prose route
-# cannot later be traded for a guard exemption for preflight's commits.
+# Preflight step 2 commits its remediations with `scripts/remediation_commit.py`
+# (references/preflight.md, "The remediation commit"), a kernel call the guard
+# lets through while the hooks stay armed. The same commit in words of the
+# session's own is refused while no story is current, whoever armed the hooks,
+# even when only a run-folder file is staged. These pins hold the guard to that
+# refusal, so no exemption for preflight's commits can take the script's place.
 
 _RUN_FOLDER_FILE = "_bmad-output/implementation-artifacts/.decision-log.md"
 _RUN_ENV = (
