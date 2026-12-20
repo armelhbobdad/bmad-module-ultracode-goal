@@ -24,7 +24,9 @@ gate, and which values its seeded data holds.
   `assets/seeded/` and in the test fixtures the record does not hold is a value
   of `assets/seeded/invented-values.json`, or, in the two capture folders, of
   `assets/seeded/claude-code-values.json` too; every id-shaped and time-shaped
-  value matches a pattern the invented list declares.
+  value matches a pattern the invented list declares, or, outside the two
+  capture folders, is one of its outcome words, which a record's outcome gives
+  in the place of an id.
 
 The three detectors and their exception sets live in `baseline_record.py`,
 which writes the sets into the record at the tag; the lints read them through
@@ -781,6 +783,7 @@ class _Lists:
         self.id_keys = set(keys["id"])
         self.time_keys = set(keys["time"])
         self.patterns = {kind: re.compile(pattern) for kind, pattern in invented["patterns"].items()}
+        self.outcome_words = set(invented["outcome words"])
         self.claude_code = set(claude_code["values"]) | set(claude_code["keys"])
 
     def matches(self, token: str) -> bool:
@@ -829,7 +832,7 @@ def _value_problems(key, value, lists: _Lists, capture: bool) -> list[str]:
     if key in lists.id_keys or key in lists.time_keys:
         shaped.append(value)
     for token in shaped:
-        if not lists.matches(token):
+        if not lists.matches(token) and (capture or token not in lists.outcome_words):
             found.append(f"the id- or time-shaped value {token!r} matches no pattern of the invented list")
     return found
 
@@ -909,6 +912,11 @@ _INVENTED_CASES = {
         f"{_SEEDED}/records/sample-times.jsonl",
         json.dumps({"timestamp": "2026-01-01T00:00:05Z", "pid": 424201, "at": 1767225605, "note": "commit 0123456789abcdef"}) + "\n",
     ),
+    # The words the seeded case below reports inside a capture folder.
+    "outcome-words-outside-the-capture-folders": (
+        f"{_TESTS}/fixtures/sample-new/outcome.json",
+        json.dumps({"outcome": {"fork": {"agent_id": "present", "session_id": "parent"}, "subagent": {"agent_id": "absent", "session_id": "other"}}}),
+    ),
     # Reported.
     "fixture-copy-holds-a-path-in-neither-list": (
         f"{_TESTS}/fixtures/sample-copy/segment-record.jsonl",
@@ -938,6 +946,7 @@ _INVENTED_CASES = {
     "epoch-number-matches-no-pattern": (f"{_TESTS}/fixtures/sample-new/epoch.json", json.dumps({"count": 1700000000})),
     "time-keyed-number-matches-no-pattern": (f"{_TESTS}/fixtures/sample-new/started.json", json.dumps({"timestamp": 42})),
     "claude-code-value-outside-the-capture-folders": (f"{_TESTS}/fixtures/sample-new/story-cc.json", json.dumps({"story": "PreToolUse"})),
+    "outcome-word-in-a-capture-folder": (f"{_SEEDED}/hook-inputs/sample-agent-call.json", json.dumps({"agent_id": "absent"})),
     "fixture-under-the-node-test-folder": ("test/fixtures/sample-new/data.json", json.dumps({"real_path": _UNLISTED_PATH})),
     "value-that-does-not-parse": (f"{_SEEDED}/records/sample-broken.jsonl", '{"story": \n'),
 }
@@ -977,6 +986,7 @@ def _shapes_of_the_lists(lists: _Lists, root: Path) -> None:
                 "listed-values-in-a-new-fixture",
                 "claude-code-values-in-a-capture-folder",
                 "invented-times-and-ids",
+                "outcome-words-outside-the-capture-folders",
             )
         ),
         *(
@@ -1000,6 +1010,7 @@ def _shapes_of_the_lists(lists: _Lists, root: Path) -> None:
                 "epoch-number-matches-no-pattern",
                 "time-keyed-number-matches-no-pattern",
                 "claude-code-value-outside-the-capture-folders",
+                "outcome-word-in-a-capture-folder",
                 "fixture-under-the-node-test-folder",
                 "path-inside-a-list",
                 "value-that-does-not-parse",

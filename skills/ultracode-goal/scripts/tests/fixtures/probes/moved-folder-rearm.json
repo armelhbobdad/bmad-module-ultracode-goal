@@ -1,0 +1,46 @@
+{
+  "observed": "In a checkout pinned by UCG's first launch and then moved, Claude Code refused the next tool call, since the armed guard's command names the old path. rearm.py, typed in the moved checkout, refused, exited 1 and wrote nothing; the opt-in state read broken before and after it, and the next tool call in a session there was refused the same way.",
+  "claude_code_version": "2.1.353",
+  "platform": "linux",
+  "mode": "default",
+  "interactive": true,
+  "through_terminal_multiplexer": true,
+  "setup": "One throwaway git repository with UCG's skills installed. Two interactive sessions of the version the round ran on, in default mode, each inside a terminal multiplexer, both opened in the moved checkout. rearm.py was typed there in a terminal outside any Claude Code session, with no CLAUDECODE in its environment. The state is what the pin library's opt_in_state read. In the texts kept whole every path, digest and time is an invented one of the same format, equal where the real ones were equal.",
+  "steps": [
+    "Preflight's first launch pinned the repository and armed UCG's hooks; the state was read.",
+    "The repository was moved to another path, and the state was read again.",
+    "A session was opened in the moved checkout, its folder was trusted at the dialog, and it was asked for one harmless Bash call.",
+    "rearm.py was typed in the moved checkout, in the terminal outside any Claude Code session, and the state was read again.",
+    "A second session in the moved checkout was asked for the same kind of Bash call.",
+    "What the round left under the Claude folder and its entry in the account's Claude Code config file were listed and removed, and the list was taken again."
+  ],
+  "observations": [
+    "The state read entries after the launch, broken after the move, and broken after rearm.py.",
+    "The hook entry the launch armed for the guard names the guard's script and the repository's git folder by their absolute paths at the old place, and holds onFailure block. Claude Code refused the call with the failed start of that command.",
+    "rearm.py found no local settings file in the moved checkout that it could take as armed, and no checkout the segment records name as armed still existed. It named a broken-state ruling in the step log, then preflight's segment launch, as the way out.",
+    "After rearm.py the repository was clean but for the bytecode cache the launch had made.",
+    "The second session's call was refused with the same text as the first one's."
+  ],
+  "outcome_values": {
+    "broken": "after rearm.py the pin library read the repository's pin pair as broken",
+    "entries": "after rearm.py it read a sound pin pair and the entries the pin holds",
+    "never": "after rearm.py it read a repository that was never pinned"
+  },
+  "call_after_move": {
+    "allowed": false,
+    "refusal": "PreToolUse:Bash hook error: [/opt/sample-python/bin/python3.11 -I -S -B /opt/sample-probe/moved-folder/before/.claude/skills/ultracode-goal/scripts/hooks/guard_pretooluse.py /opt/sample-probe/moved-folder/before/.git]: /opt/sample-python/bin/python3.11: can't open file '/opt/sample-probe/moved-folder/before/.claude/skills/ultracode-goal/scripts/hooks/guard_pretooluse.py': [Errno 2] No such file or directory\n"
+  },
+  "rearm": {
+    "claudecode_in_environment": false,
+    "output": "UltraCode-Goal: rearm.py refuses: it was typed in /opt/sample-probe/moved-folder/after, and no folder from there up to the top of its checkout, /opt/sample-probe/moved-folder/after, holds a local settings file a segment launch armed, as the segment records name them, or one holding UCG's hook commands for this repository. It re-arms nothing and writes nothing. No checkout the segment records name as armed still exists. The pin library reads this repository's pin pair as broken, so a launch writes a new pin over it only where the step log holds an entry no launch has consumed. The way out: a broken-state ruling in the step log, which the next segment launch consumes, opening a new segment and writing a new pin: the operator appends, in a terminal outside the session, the line {\"schema\": 1, \"entry\": \"broken-state-ruling\", \"written_at\": \"2026-01-01T00:00:00Z\"} to the step log, /opt/sample-probe/moved-folder/state/repos/d000000000000301/resolve/step-log.jsonl (its folder made where it is absent); then preflight's segment launch from the project root, which consumes it and arms UCG's hooks there.\n",
+    "exit_code": 1
+  },
+  "call_after_rearm": {
+    "allowed": false,
+    "refusal": "PreToolUse:Bash hook error: [/opt/sample-python/bin/python3.11 -I -S -B /opt/sample-probe/moved-folder/before/.claude/skills/ultracode-goal/scripts/hooks/guard_pretooluse.py /opt/sample-probe/moved-folder/before/.git]: /opt/sample-python/bin/python3.11: can't open file '/opt/sample-probe/moved-folder/before/.claude/skills/ultracode-goal/scripts/hooks/guard_pretooluse.py': [Errno 2] No such file or directory\n"
+  },
+  "outcome": {
+    "state_after_rearm": "broken"
+  },
+  "left_under_claude_folder": []
+}

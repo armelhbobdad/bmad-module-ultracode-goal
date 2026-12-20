@@ -76,6 +76,40 @@ and the permission mode the record names. Its outcome values:
   - same-pid: the hook saw the same `CLAUDE_PID` before and after `/clear`;
   - pid-changed: it saw another one after.
 
+The agent-id probe (`agent-id-in-forks-and-agents.json`): one interactive
+session, run through a terminal multiplexer, with one `PreToolUse` hook armed
+before it started, made one Bash call of its own and had a fork, a subagent and
+the single agent of a workflow make one each. The four hook inputs are fixtures
+under `assets/seeded/hook-inputs/agent-id-in-forks-and-agents/`, the main
+session's being the parent the other three are compared with, each wrapped as
+the handoff fixtures are; `CLAUDE_PID` and `CLAUDE_CODE_SESSION_ID` are the same
+in all four. The record lists the fields of each input, and its
+outcome gives two values for each caller but the main session, which the
+outcome test derives from the fixtures:
+
+  - agent_id: present, the caller's input carries an `agent_id`; absent, it
+    carries none;
+  - session_id: parent, it carries the main session's `session_id`; other, it
+    carries another one, or none.
+
+The moved-folder probe (`moved-folder-rearm.json`): a repository pinned by the
+first launch was moved to another path, a session there made one Bash call,
+`rearm.py` was typed there in a terminal outside any Claude Code session, with
+no `CLAUDECODE` in its environment, and a second session there made one more
+call. The record holds the refusal of the first call, the whole output and the
+exit code of `rearm.py`, and whether the second call was allowed. The sequence
+(the launch, the move, `rearm.py`, each with the state `opt_in_state` read after
+it) is a fixture beside the record, `moved-folder-rearm-sequence.json`; the
+launch leaves the pin sound, and the move leaves it broken. The texts the record
+keeps whole name paths, each of them on the invented list: a refused call's is
+the hook error of the guard command the launch armed, and what `rearm.py` printed
+says what its exit code and the state after it say, down to its last words. Its
+outcome, `state_after_rearm`, is the state the sequence shows after `rearm.py`:
+
+  - broken: the pin pair read as broken;
+  - entries: it read as sound, with the entries the pin holds;
+  - never: the repository read as one that was never pinned.
+
 The Stop-input probes (`stop-input-interactive.json`,
 `stop-input-floor-version.json`): the `Stop`, `SubagentStart` and
 `SubagentStop` inputs seen when a subagent, a workflow agent and a child
@@ -171,13 +205,14 @@ print-mode cell's included, holds no absolute path and no id- or time-shaped
 value that no pattern matches; a kernel call is read word by word. The round's
 capture folders must hold fixtures for the check to read.
 
-The six record checks read the record alone. The fixture checks read the
+The eight record checks read the record alone. The fixture checks read the
 fixtures, their record and the two lists of the capture rule. The outcome
 checks read the records and their fixtures; the test of the outcome across
 `/clear` also runs the capture rule's check by value over its two fixtures and
 its record, the test of the handoff and walk outcomes over the walk record,
-and the test of the Stop-input outcomes over both records and every fixture
-of their two folders. The shape check reads both Stop-input records, the
+the test of the Stop-input outcomes over both records and every fixture of
+their two folders, and the tests of the agent-id and the moved-folder outcomes
+over their own record and fixtures. The shape check reads both Stop-input records, the
 transcript shapes and the Stop inputs; the check by value reads every fixture
 and every record of the round.
 
@@ -3462,4 +3497,573 @@ def test_capture_fixtures_hold_listed_values_only(case):
     change, expect = _VALUE_SEEDS[case]
     change(docs)
     problems = _round_value_problems(docs)
+    assert any(expect in problem for problem in problems), (case, problems)
+
+
+# ---------------------------------------------------------------------------
+# The agent-id record is complete
+# ---------------------------------------------------------------------------
+
+_AGENT_ID_RECORD = _PROBES / "agent-id-in-forks-and-agents.json"
+_AGENT_ID_INPUTS = _HOOK_INPUTS / "agent-id-in-forks-and-agents"
+_MAIN_SESSION = "main-session"
+# Each caller but the main session, with the agent type its input names.
+_AGENT_CALLERS = {"fork": "fork", "subagent": "general-purpose", "workflow-agent": "workflow-subagent"}
+# The variables of the hook's environment that name the session and its claude process.
+_SESSION_VARIABLES = ("CLAUDE_PID", "CLAUDE_CODE_SESSION_ID")
+_AGENT_ID_OUTCOMES = {"agent_id": ("present", "absent"), "session_id": ("parent", "other")}
+_SESSION_RECORD_KEYS = {
+    "observed",
+    "claude_code_version",
+    "platform",
+    "mode",
+    "interactive",
+    "through_terminal_multiplexer",
+    "setup",
+    "steps",
+    "observations",
+    "outcome_values",
+    "outcome",
+    "left_under_claude_folder",
+}
+_AGENT_ID_RECORD_KEYS = {*_SESSION_RECORD_KEYS, "hook_input_fields"}
+
+
+def _session_problems(record: dict, outcomes) -> list[str]:
+    """What the record of an interactive round through a terminal multiplexer holds beside what every record does."""
+    problems = _common_problems(record, outcomes)
+    if record.get("mode") not in _MODES:
+        problems.append("the record names no permission mode")
+    if record.get("interactive") is not True:
+        problems.append("the record does not say the session was interactive")
+    if record.get("through_terminal_multiplexer") is not True:
+        problems.append("the record does not say the session ran through a terminal multiplexer")
+    return problems
+
+
+def _agent_id_record_problems(record: dict) -> list[str]:
+    """What the agent-id record lacks: the fields a hook saw on the call of the main session and of each caller under it."""
+    problems = _session_problems(record, [value for values in _AGENT_ID_OUTCOMES.values() for value in values])
+    fields = record.get("hook_input_fields") if isinstance(record.get("hook_input_fields"), dict) else {}
+    for caller in (_MAIN_SESSION, *_AGENT_CALLERS):
+        if not isinstance(fields.get(caller), list) or not fields[caller]:
+            problems.append(f"the record does not list the hook-input fields of the {caller}'s call")
+    return problems
+
+
+_SESSION_SEEDS = {
+    "seeded-version-missing": (_without("claude_code_version"), "names no Claude Code version"),
+    "seeded-platform-not-this-machine": (_other_platform, "platform is not this machine's"),
+    "seeded-mode-missing": (_without("mode"), "names no permission mode"),
+    "seeded-not-interactive": (_set(interactive=False), "the session was interactive"),
+    "seeded-not-through-a-multiplexer": (_set(through_terminal_multiplexer=False), "ran through a terminal multiplexer"),
+    "seeded-claude-folder-listing-missing": (_without("left_under_claude_folder"), "no listing of what the round left"),
+    "seeded-claude-folder-listing-not-empty": (_left_behind_too, "left 1 item(s) under the Claude folder"),
+}
+
+_AGENT_ID_SEEDS = {
+    **_SESSION_SEEDS,
+    "seeded-observations-missing": (_without("observations"), "the record has no observations"),
+    "seeded-outcome-value-unexplained": (
+        lambda record: record["outcome_values"].pop("parent"),
+        "does not say what each outcome value means",
+    ),
+    "seeded-workflow-agent-fields-missing": (
+        lambda record: record["hook_input_fields"].pop("workflow-agent"),
+        "does not list the hook-input fields of the workflow-agent's call",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", [None, *_AGENT_ID_SEEDS], ids=lambda case: case or "real-record")
+def test_agent_id_record_complete(case):
+    if case is None:
+        assert _agent_id_record_problems(_load(_AGENT_ID_RECORD)) == []
+        return
+    change, expect = _AGENT_ID_SEEDS[case]
+    problems = _agent_id_record_problems(_seeded_record(_AGENT_ID_RECORD, change))
+    assert any(expect in problem for problem in problems), (case, problems)
+
+
+# ---------------------------------------------------------------------------
+# The four hook inputs are fixtures, and the agent-id outcome is what they show
+# ---------------------------------------------------------------------------
+
+
+def _agent_id_shown(hook: dict, parent: dict) -> dict:
+    """The outcome of one caller, read from its hook input beside the main session's."""
+    session = hook.get("session_id")
+    return {
+        "agent_id": "present" if isinstance(hook.get("agent_id"), str) and hook["agent_id"] else "absent",
+        "session_id": "parent" if session and session == parent.get("session_id") else "other",
+    }
+
+
+def _agent_id_outcome_problems(record: dict, fixtures: dict) -> list[str]:
+    """Each fixture is the PreToolUse input of its caller's Bash call, its environment is the main session's, its fields
+    are those the record lists, and the record's outcome is what the fixtures show against the main session's."""
+    names = {f"{caller}.json": caller for caller in (_MAIN_SESSION, *_AGENT_CALLERS)}
+    problems = [f"the fixture {name} is no caller's hook input" for name in sorted(set(fixtures) - set(names))]
+    stated_fields = record.get("hook_input_fields") if isinstance(record.get("hook_input_fields"), dict) else {}
+    hooks, environments = {}, {}
+    for name, caller in names.items():
+        fixture = fixtures.get(name)
+        if fixture is None:
+            problems.append(f"the hook input of the {caller}'s call is not a fixture")
+            continue
+        hook = hooks[caller] = fixture.get("hook_input") if isinstance(fixture.get("hook_input"), dict) else {}
+        environment = fixture.get("hook_environment") if isinstance(fixture.get("hook_environment"), dict) else {}
+        if fixture.get("claude_code_version") != record.get("claude_code_version"):
+            problems.append(f"the fixture {name} is not from the version the record names")
+        if (hook.get("hook_event_name"), hook.get("tool_name")) != ("PreToolUse", "Bash"):
+            problems.append(f"the fixture {name} is not the PreToolUse input of a Bash call")
+        if hook.get("agent_type") != _AGENT_CALLERS.get(caller):
+            problems.append(f"the fixture {name} is not from the {caller}: its agent_type is {hook.get('agent_type')!r}")
+        environments[caller] = {variable: environment.get(variable) for variable in _SESSION_VARIABLES}
+        for variable, value in environments[caller].items():
+            if not value:
+                problems.append(f"the fixture {name} holds no {variable} from the hook's environment")
+            elif value != environments.get(_MAIN_SESSION, environments[caller])[variable]:
+                problems.append(f"the fixture {name} is from another session: its {variable} is not the main session's")
+        if stated_fields.get(caller) != list(hook):
+            problems.append(f"the hook-input fields of the {caller}'s call differ from its fixture's")
+    parent = hooks.get(_MAIN_SESSION, {})
+    if hooks.get(_MAIN_SESSION) is not None:
+        if "agent_id" in parent:
+            problems.append("the main session's hook input carries an agent_id")
+        if parent.get("permission_mode") != record.get("mode"):
+            problems.append("the main session's hook input is not from the mode the record names")
+        if environments[_MAIN_SESSION]["CLAUDE_CODE_SESSION_ID"] != parent.get("session_id"):
+            problems.append("the main session's CLAUDE_CODE_SESSION_ID is not its hook input's session_id")
+    ids = [hook["agent_id"] for hook in hooks.values() if hook.get("agent_id")]
+    if len(set(ids)) != len(ids):
+        problems.append("two callers' hook inputs carry one agent_id")
+    outcome = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
+    if sorted(outcome) != sorted(_AGENT_CALLERS):
+        problems.append(f"the outcome does not state each of {tuple(_AGENT_CALLERS)}")
+    for caller, stated in outcome.items():
+        stated = stated if isinstance(stated, dict) else {}
+        if sorted(stated) != sorted(_AGENT_ID_OUTCOMES) or any(stated[key] not in _AGENT_ID_OUTCOMES[key] for key in stated):
+            problems.append(f"the outcome of the {caller} is not one value each of agent_id and session_id: {stated!r}")
+        if caller in hooks and caller in _AGENT_CALLERS and stated != _agent_id_shown(hooks[caller], parent):
+            problems.append(f"the outcome of the {caller} disagrees with its fixture")
+    return problems
+
+
+def _agent_id_by_value_problems(record: dict, fixtures: dict) -> list[str]:
+    lists = _DISCIPLINE._Lists(_REPO_ROOT)
+    extra = _listed_values()
+    keys, values = _claude_code_list()
+    problems = [
+        problem for name, fixture in sorted(fixtures.items()) for problem in _listed_only_problems(name, fixture, lists, extra, _HOOK_FIXTURE_KEYS)
+    ]
+    problems.extend(_record_value_problems("record", record, _AGENT_ID_RECORD_KEYS, lists))
+    stated_fields = record.get("hook_input_fields") or {}
+    problems.extend(f"record hook_input_fields: {caller!r} is no caller" for caller in stated_fields if caller not in (_MAIN_SESSION, *_AGENT_CALLERS))
+    for field in sorted({field for fields in stated_fields.values() for field in fields}):
+        if field not in keys:
+            problems.append(f"record: the hook-input field {field!r} is not on the Claude Code list")
+    for key in ("claude_code_version", "mode"):
+        if record.get(key) not in values:
+            problems.append(f"record: the {key} {record.get(key)!r} is not on the Claude Code list")
+    return problems
+
+
+def _in_caller(caller: str, change):
+    return _in_hook_input(f"{caller}.json", change)
+
+
+def _agent_id_gone(docs: dict) -> None:
+    """The workflow agent's fixture carries no agent_id, and the record lists its fields so, but keeps its outcome."""
+    del docs["fixtures"]["workflow-agent.json"]["hook_input"]["agent_id"]
+    docs["record"]["hook_input_fields"]["workflow-agent"].remove("agent_id")
+
+
+def _every_environment_off(docs: dict) -> None:
+    for fixture in docs["fixtures"].values():
+        fixture["hook_environment"]["CLAUDE_CODE_SESSION_ID"] = "00000000-0000-4000-8000-000000000008"
+
+
+_AGENT_ID_OUTCOME_SEEDS = {
+    "seeded-outcome-disagrees-with-its-fixture": (
+        _in_record(lambda record: record["outcome"]["subagent"].update(agent_id="absent")),
+        "the outcome of the subagent disagrees with its fixture",
+    ),
+    "seeded-fixture-carries-no-agent-id": (_agent_id_gone, "the outcome of the workflow-agent disagrees with its fixture"),
+    "seeded-fixture-from-another-session": (
+        _in_caller("fork", _set(session_id="00000000-0000-4000-8000-000000000008")),
+        "the outcome of the fork disagrees with its fixture",
+    ),
+    "seeded-outcome-not-a-value": (
+        _in_record(lambda record: record["outcome"]["fork"].update(session_id="same")),
+        "the outcome of the fork is not one value each",
+    ),
+    "seeded-outcome-lacks-a-caller": (_in_record(lambda record: record["outcome"].pop("workflow-agent")), "the outcome does not state each of"),
+    "seeded-fixture-missing": (lambda docs: docs["fixtures"].pop("fork.json"), "the hook input of the fork's call is not a fixture"),
+    "seeded-main-session-fixture-missing": (
+        lambda docs: docs["fixtures"].pop("main-session.json"),
+        "the hook input of the main-session's call is not a fixture",
+    ),
+    "seeded-main-session-carries-an-agent-id": (
+        _in_caller(_MAIN_SESSION, _set(agent_id="a0000000000000017")),
+        "the main session's hook input carries an agent_id",
+    ),
+    "seeded-two-callers-share-an-agent-id": (
+        lambda docs: docs["fixtures"]["fork.json"]["hook_input"].update(agent_id=docs["fixtures"]["subagent.json"]["hook_input"]["agent_id"]),
+        "two callers' hook inputs carry one agent_id",
+    ),
+    "seeded-two-fixtures-swapped": (
+        lambda docs: docs["fixtures"].update({"fork.json": docs["fixtures"]["subagent.json"], "subagent.json": docs["fixtures"]["fork.json"]}),
+        "the fixture fork.json is not from the fork",
+    ),
+    "seeded-fixture-from-another-version": (
+        _in_fixture("subagent.json", _set(claude_code_version=_FLOOR)),
+        "the fixture subagent.json is not from the version the record names",
+    ),
+    "seeded-fields-differ-from-the-fixture": (
+        _in_record(lambda record: record["hook_input_fields"]["fork"].remove("agent_type")),
+        "the hook-input fields of the fork's call differ from its fixture's",
+    ),
+    "seeded-fixture-copy-holds-a-real-looking-path": (
+        _in_caller("fork", _real_looking_cwd),
+        "fork.json: the cwd ",
+    ),
+    "seeded-fixture-agent-id-matches-no-pattern": (
+        _in_caller("subagent", _set(agent_id="a1b2c3d4e5f607182")),
+        "the id- or time-shaped value 'a1b2c3d4e5f607182' matches no pattern",
+    ),
+    "seeded-fixture-agent-id-is-an-outcome-word": (
+        _in_caller("fork", _set(agent_id="absent")),
+        "fork.json: the id- or time-shaped value 'absent' matches no pattern",
+    ),
+    "seeded-fixture-environment-names-another-session": (
+        _in_fixture("fork.json", lambda fixture: fixture["hook_environment"].update(CLAUDE_CODE_SESSION_ID="00000000-0000-4000-8000-000000000008")),
+        "the fixture fork.json is from another session: its CLAUDE_CODE_SESSION_ID is not the main session's",
+    ),
+    "seeded-fixture-environment-names-another-process": (
+        _in_fixture("workflow-agent.json", lambda fixture: fixture["hook_environment"].update(CLAUDE_PID="424299")),
+        "the fixture workflow-agent.json is from another session: its CLAUDE_PID is not the main session's",
+    ),
+    "seeded-every-environment-off-the-hook-inputs": (
+        _every_environment_off,
+        "the main session's CLAUDE_CODE_SESSION_ID is not its hook input's session_id",
+    ),
+    "seeded-fields-of-an-unknown-caller": (
+        _in_record(lambda record: record["hook_input_fields"].update({"/home/sample-user/x": ["session_id"]})),
+        "record hook_input_fields: '/home/sample-user/x' is no caller",
+    ),
+    "seeded-record-free-text-holds-a-path": (
+        _in_record(lambda record: record["steps"].append("The captures went to /opt/sample-probe/agent-ids.")),
+        "record steps: holds the absolute path",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", [None, *_AGENT_ID_OUTCOME_SEEDS], ids=lambda case: case or "real-fixtures")
+def test_agent_id_outcome_stated(case):
+    docs = {"record": _load(_AGENT_ID_RECORD), "fixtures": _hook_fixtures(_AGENT_ID_INPUTS)}
+    if case is None:
+        assert _agent_id_outcome_problems(docs["record"], docs["fixtures"]) == []
+        assert _agent_id_by_value_problems(docs["record"], docs["fixtures"]) == []
+        return
+    change, expect = _AGENT_ID_OUTCOME_SEEDS[case]
+    change(docs)
+    problems = _agent_id_outcome_problems(docs["record"], docs["fixtures"]) + _agent_id_by_value_problems(docs["record"], docs["fixtures"])
+    assert any(expect in problem for problem in problems), (case, problems)
+
+
+# ---------------------------------------------------------------------------
+# The record of rearm.py in a moved checkout is complete
+# ---------------------------------------------------------------------------
+
+_MOVED_RECORD = _PROBES / "moved-folder-rearm.json"
+_MOVED_SEQUENCE = _PROBES / "moved-folder-rearm-sequence.json"
+_BROKEN = "broken"
+_ENTRIES = "entries"
+_STATES = (_BROKEN, _ENTRIES, "never")
+_CALL_KEYS = {"allowed", "refusal"}
+_REARM_KEYS = {"claudecode_in_environment", "output", "exit_code"}
+_MOVED_RECORD_KEYS = {*_SESSION_RECORD_KEYS, "call_after_move", "rearm", "call_after_rearm"}
+_SEQUENCE_KEYS = {"claude_code_version", "sequence"}
+# The parts of rearm.py's refusal on a broken pin pair the record must hold, the last of them its end.
+_REFUSES = "UltraCode-Goal: rearm.py refuses: "
+_WROTE_NOTHING = " It re-arms nothing and writes nothing. "
+_READS_BROKEN = " The pin library reads this repository's pin pair as broken, "
+_BROKEN_WAY_OUT = re.compile(
+    r" The way out: a broken-state ruling in the step log, .* the line "
+    r'\{"schema": 1, "entry": "broken-state-ruling", "written_at": "[^"]+"\} to the step log, /\S+/step-log\.jsonl \(.*\); '
+    r"then preflight's segment launch from the project root, which consumes it and arms UCG's hooks there\.\n\Z"
+)
+_SEQUENCE_STEPS = {
+    "launch": {"step", "checkout", "guard_command", "opt_in_state_after"},
+    "move": {"step", "from", "to", "opt_in_state_after"},
+    "rearm": {"step", "typed_in", "exit_code", "opt_in_state_after"},
+}
+
+
+def _text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _moved_record_problems(record: dict) -> list[str]:
+    """What the record lacks: the refusal after the move, what rearm.py printed and returned outside any session, and
+    whether the call after it was allowed."""
+    problems = _session_problems(record, _STATES)
+    parts = {key: record.get(key) if isinstance(record.get(key), dict) else {} for key in ("call_after_move", "rearm", "call_after_rearm")}
+    if parts["call_after_move"].get("allowed") is not False or not _text(parts["call_after_move"].get("refusal")):
+        problems.append("the record does not hold the refusal Claude Code gave on the call after the move")
+    if parts["rearm"].get("claudecode_in_environment") is not False:
+        problems.append("the record does not say the terminal rearm.py was typed in had no CLAUDECODE")
+    if not _text(parts["rearm"].get("output")):
+        problems.append("the record does not hold what rearm.py printed")
+    if type(parts["rearm"].get("exit_code")) is not int:
+        problems.append("the record does not hold the exit code of rearm.py")
+    allowed = parts["call_after_rearm"].get("allowed")
+    if not isinstance(allowed, bool):
+        problems.append("the record does not say whether the call after rearm.py was allowed")
+    elif allowed is not True and not _text(parts["call_after_rearm"].get("refusal")):
+        problems.append("the record does not hold the refusal Claude Code gave on the call after rearm.py")
+    if allowed is True and "refusal" in parts["call_after_rearm"]:
+        problems.append("the record says the call after rearm.py was allowed, and holds a refusal of it")
+    return problems
+
+
+def _in_part(part: str, change):
+    def seeded(record: dict) -> None:
+        change(record[part])
+
+    return seeded
+
+
+_MOVED_SEEDS = {
+    **_SESSION_SEEDS,
+    "seeded-outcome-value-unexplained": (
+        lambda record: record["outcome_values"].pop("never"),
+        "does not say what each outcome value means",
+    ),
+    "seeded-refusal-after-the-move-missing": (
+        _in_part("call_after_move", _drop("refusal")),
+        "does not hold the refusal Claude Code gave on the call after the move",
+    ),
+    "seeded-call-after-the-move-allowed": (
+        _in_part("call_after_move", _set(allowed=True)),
+        "does not hold the refusal Claude Code gave on the call after the move",
+    ),
+    "seeded-rearm-typed-inside-a-session": (_in_part("rearm", _set(claudecode_in_environment=True)), "had no CLAUDECODE"),
+    "seeded-rearm-output-missing": (_in_part("rearm", _set(output="")), "does not hold what rearm.py printed"),
+    "seeded-rearm-exit-code-missing": (_in_part("rearm", _drop("exit_code")), "does not hold the exit code of rearm.py"),
+    "seeded-call-after-rearm-missing": (_without("call_after_rearm"), "does not say whether the call after rearm.py was allowed"),
+    "seeded-refusal-after-rearm-missing": (
+        _in_part("call_after_rearm", _drop("refusal")),
+        "does not hold the refusal Claude Code gave on the call after rearm.py",
+    ),
+    "seeded-call-after-rearm-allowed-and-refused": (
+        _in_part("call_after_rearm", _set(allowed=True)),
+        "says the call after rearm.py was allowed, and holds a refusal of it",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", [None, *_MOVED_SEEDS], ids=lambda case: case or "real-record")
+def test_moved_folder_rearm_record_complete(case):
+    if case is None:
+        assert _moved_record_problems(_load(_MOVED_RECORD)) == []
+        return
+    change, expect = _MOVED_SEEDS[case]
+    problems = _moved_record_problems(_seeded_record(_MOVED_RECORD, change))
+    assert any(expect in problem for problem in problems), (case, problems)
+
+
+# ---------------------------------------------------------------------------
+# The move and rearm.py are a fixture, and the outcome is the state it shows after rearm.py
+# ---------------------------------------------------------------------------
+
+
+def _rearm_output_problems(output: str, rearm: dict) -> list[str]:
+    """What rearm.py printed agrees with its exit code and the state after it. Where it exited other than 0, that is one
+    refusal that wrote nothing, and, on a broken pin pair, one kept whole, down to the way out it ends with."""
+    if f"typed in {rearm.get('typed_in')}," not in output:
+        return ["what rearm.py printed does not name the folder it was typed in"]
+    if rearm.get("exit_code") == 0:
+        return ["rearm.py exited 0, and what it printed is a refusal"] if output.startswith(_REFUSES) else []
+    problems = []
+    if not output.startswith(_REFUSES) or output.count("\n") != 1 or not output.endswith("\n"):
+        problems.append("rearm.py did not exit 0, and what it printed is not one line of refusal")
+    if _WROTE_NOTHING not in output:
+        problems.append("rearm.py did not exit 0, and what it printed does not say that it re-armed nothing and wrote nothing")
+    broken = rearm.get("opt_in_state_after") == _BROKEN
+    if broken != (_READS_BROKEN in output):
+        problems.append("what rearm.py printed disagrees with the sequence on whether the pin pair reads as broken")
+    if broken and not _BROKEN_WAY_OUT.search(output):
+        problems.append("what rearm.py printed does not end with the way out of a broken pin pair")
+    return problems
+
+
+def _moved_outcome_problems(record: dict, fixture: dict) -> list[str]:
+    """The sequence is a launch, the move of its checkout and rearm.py typed where it went, each with the state after it;
+    the kept texts are the guard's failed start and what rearm.py printed there; the record's outcome is the state after
+    rearm.py."""
+    problems = []
+    if fixture.get("claude_code_version") != record.get("claude_code_version"):
+        problems.append("the sequence is not from the version the record names")
+    steps = fixture.get("sequence") if isinstance(fixture.get("sequence"), list) else []
+    if [step.get("step") for step in steps] != list(_SEQUENCE_STEPS):
+        return [*problems, f"the sequence is not the steps {tuple(_SEQUENCE_STEPS)}, in that order"]
+    launch, move, rearm = steps
+    for step in steps:
+        if step.get("opt_in_state_after") not in _STATES:
+            problems.append(f"the sequence gives no state after the step {step['step']}")
+    if launch.get("opt_in_state_after") != _ENTRIES:
+        problems.append("the sequence's launch did not leave the repository pinned")
+    if move.get("opt_in_state_after") != _BROKEN:
+        problems.append("the sequence's move did not leave the pin pair broken")
+    if not _text(move.get("from")) or move["from"] != launch.get("checkout") or move["from"] == move.get("to"):
+        problems.append("the sequence does not move the checkout its launch pinned to another path")
+    if not _text(move.get("to")) or rearm.get("typed_in") != move["to"]:
+        problems.append("rearm.py was not typed in the moved checkout")
+    stated = {key: record.get(key) if isinstance(record.get(key), dict) else {} for key in ("call_after_move", "rearm", "call_after_rearm", "outcome")}
+    for key in ("call_after_move", "call_after_rearm"):
+        start, _, error = str(stated[key].get("refusal")).partition("]: ")
+        if stated[key].get("allowed") is False and (start != f"PreToolUse:Bash hook error: [{launch.get('guard_command')}" or not error.strip()):
+            problems.append(f"the refusal of the {key.replace('_', ' ')} is not the hook error of the guard command the launch armed")
+    problems.extend(_rearm_output_problems(str(stated["rearm"].get("output")), rearm))
+    if stated["rearm"].get("exit_code") != rearm.get("exit_code"):
+        problems.append("the exit code of rearm.py differs from the sequence's")
+    outcome = stated["outcome"]
+    if set(outcome) != {"state_after_rearm"} or outcome["state_after_rearm"] not in _STATES:
+        problems.append(f"the outcome is not a state_after_rearm out of {_STATES}: {record.get('outcome')!r}")
+    elif outcome["state_after_rearm"] != rearm.get("opt_in_state_after"):
+        problems.append("the outcome disagrees with the state the sequence shows after rearm.py")
+    return problems
+
+
+def _moved_by_value_problems(record: dict, fixture: dict) -> list[str]:
+    """The capture rule's check by value over the sequence and the record: the kept texts hold listed paths and invented
+    ids and times alone, the record's free text no path at all."""
+    d = _DISCIPLINE
+    lists = d._Lists(_REPO_ROOT)
+    _, values = _claude_code_list()
+    problems = _record_value_problems("record", record, _MOVED_RECORD_KEYS, lists)
+    for part, keys in (("call_after_move", _CALL_KEYS), ("rearm", _REARM_KEYS), ("call_after_rearm", _CALL_KEYS)):
+        problems.extend(f"record {part}: the key {key!r} is in no list" for key in record.get(part) or {} if key not in keys)
+    for key in ("claude_code_version", "mode"):
+        if record.get(key) not in values:
+            problems.append(f"record: the {key} {record.get(key)!r} is not on the Claude Code list")
+    problems.extend(f"sequence: the key {key!r} is in no list" for key in fixture if key not in _SEQUENCE_KEYS)
+    for step in fixture.get("sequence") or []:
+        where = f"sequence {step.get('step')}"
+        problems.extend(f"{where}: the key {key!r} is in no list" for key in step if key not in _SEQUENCE_STEPS.get(step.get("step"), ()))
+        problems.extend(_command_problems(f"{where} guard_command", step.get("guard_command"), lists))
+        for key in ("checkout", "from", "to", "typed_in"):
+            if key in step and step[key] not in lists.listed["path"]:
+                problems.append(f"{where}: the {key} {step[key]!r} is in neither list")
+    for key, value in d._pairs(fixture):
+        problems.extend(f"sequence: {problem}" for problem in d._value_problems(key, value, lists, capture=False))
+    return problems
+
+
+_UNLISTED_CHECKOUT = "/srv/sample-unlisted/checkout"
+
+
+def _in_step(index: int, change):
+    def seeded(docs: dict) -> None:
+        change(docs["fixture"]["sequence"][index])
+
+    return seeded
+
+
+def _in_record_part(part: str, change):
+    return _in_record(_in_part(part, change))
+
+
+def _in_rearm_output(change):
+    return _in_record_part("rearm", lambda rearm: rearm.update(output=change(rearm["output"])))
+
+
+def _exit_code_0(docs: dict) -> None:
+    """The record and the sequence both say rearm.py exited 0, but keep what it printed."""
+    docs["record"]["rearm"]["exit_code"] = docs["fixture"]["sequence"][2]["exit_code"] = 0
+
+
+_MOVED_OUTCOME_SEEDS = {
+    "seeded-outcome-disagrees-with-the-sequence": (
+        _in_record_part("outcome", _set(state_after_rearm=_ENTRIES)),
+        "the outcome disagrees with the state the sequence shows after rearm.py",
+    ),
+    "seeded-sequence-shows-another-state": (
+        _in_step(2, _set(opt_in_state_after=_ENTRIES)),
+        "the outcome disagrees with the state the sequence shows after rearm.py",
+    ),
+    "seeded-outcome-not-a-value": (_in_record_part("outcome", _set(state_after_rearm="sound")), "the outcome is not a state_after_rearm out of"),
+    "seeded-sequence-lacks-the-move": (lambda docs: docs["fixture"]["sequence"].pop(1), "the sequence is not the steps"),
+    "seeded-state-after-the-move-missing": (_in_step(1, _drop("opt_in_state_after")), "gives no state after the step move"),
+    "seeded-pin-sound-after-the-move": (_in_step(1, _set(opt_in_state_after=_ENTRIES)), "the sequence's move did not leave the pin pair broken"),
+    "seeded-launch-pinned-nothing": (_in_step(0, _set(opt_in_state_after="never")), "did not leave the repository pinned"),
+    "seeded-checkout-not-moved": (
+        lambda docs: docs["fixture"]["sequence"][1].update(to=docs["fixture"]["sequence"][1]["from"]),
+        "does not move the checkout its launch pinned to another path",
+    ),
+    "seeded-rearm-typed-elsewhere": (
+        lambda docs: docs["fixture"]["sequence"][2].update(typed_in=docs["fixture"]["sequence"][0]["checkout"]),
+        "rearm.py was not typed in the moved checkout",
+    ),
+    "seeded-sequence-from-another-version": (
+        lambda docs: docs["fixture"].update(claude_code_version=_FLOOR),
+        "the sequence is not from the version the record names",
+    ),
+    "seeded-refusal-names-another-command": (
+        _in_record_part("call_after_rearm", _set(refusal="PreToolUse:Bash hook error: [another command]: it failed\n")),
+        "the refusal of the call after rearm is not the hook error of the guard command the launch armed",
+    ),
+    "seeded-refusal-is-no-hook-error": (
+        lambda docs: docs["record"]["call_after_move"].update(refusal=f"ran: {docs['fixture']['sequence'][0]['guard_command']}"),
+        "the refusal of the call after move is not the hook error of the guard command the launch armed",
+    ),
+    "seeded-rearm-output-cut": (
+        _in_rearm_output(lambda output: output.split(" The way out: ")[0] + "\n"),
+        "what rearm.py printed does not end with the way out of a broken pin pair",
+    ),
+    "seeded-rearm-output-says-it-re-armed": (
+        _in_rearm_output(lambda output: output.replace("rearm.py refuses: it", "rearm.py re-armed UCG's hooks: it")),
+        "rearm.py did not exit 0, and what it printed is not one line of refusal",
+    ),
+    "seeded-rearm-output-says-it-wrote-a-pin": (
+        _in_rearm_output(lambda output: output.replace("It re-arms nothing and writes nothing.", "It wrote a new pin.")),
+        "what it printed does not say that it re-armed nothing and wrote nothing",
+    ),
+    "seeded-rearm-output-says-the-pin-is-sound": (
+        _in_rearm_output(lambda output: output.replace("pin pair as broken", "pin pair as sound")),
+        "what rearm.py printed disagrees with the sequence on whether the pin pair reads as broken",
+    ),
+    "seeded-refusal-with-exit-code-0": (_exit_code_0, "rearm.py exited 0, and what it printed is a refusal"),
+    "seeded-exit-code-differs": (_in_record_part("rearm", _set(exit_code=0)), "the exit code of rearm.py differs from the sequence's"),
+    "seeded-fixture-copy-holds-a-real-looking-path": (
+        _in_step(1, _set(to=_UNLISTED_CHECKOUT)),
+        f"sequence move: the to {_UNLISTED_CHECKOUT!r} is in neither list",
+    ),
+    "seeded-refusal-holds-a-real-looking-path": (
+        _in_record_part("call_after_move", lambda call: call.update(refusal=call["refusal"] + f"The checkout was {_UNLISTED_CHECKOUT}.")),
+        f"record: the path {_UNLISTED_CHECKOUT!r} is in neither list",
+    ),
+    "seeded-rearm-output-holds-a-real-looking-time": (
+        _in_record_part("rearm", lambda rearm: rearm.update(output=rearm["output"].replace("2026-01-01T", "2031-05-17T"))),
+        "record: the id- or time-shaped value '2031-05-17T00:00:00Z' matches no pattern",
+    ),
+    "seeded-record-free-text-holds-a-path": (
+        _in_record(lambda record: record["steps"].append("The checkout stood at /opt/sample-probe/moved-folder/after.")),
+        "record steps: holds the absolute path",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", [None, *_MOVED_OUTCOME_SEEDS], ids=lambda case: case or "real-sequence")
+def test_moved_folder_rearm_outcome_stated(case):
+    docs = {"record": _load(_MOVED_RECORD), "fixture": _load(_MOVED_SEQUENCE)}
+    if case is None:
+        assert _moved_outcome_problems(docs["record"], docs["fixture"]) == []
+        assert _moved_by_value_problems(docs["record"], docs["fixture"]) == []
+        return
+    change, expect = _MOVED_OUTCOME_SEEDS[case]
+    change(docs)
+    problems = _moved_outcome_problems(docs["record"], docs["fixture"]) + _moved_by_value_problems(docs["record"], docs["fixture"])
     assert any(expect in problem for problem in problems), (case, problems)
