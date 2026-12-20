@@ -10,6 +10,7 @@
   two decisions after them. Every section of the summary lists something there.
 - `told` runs a kernel script below an audit hook and returns what the process did: each file it opened and how, and
   each other event the hook saw.
+- `within` ends a block that still runs after a number of seconds, a read that waits on a pipe in it among them.
 
 The kernel's modules are loaded inside the functions, never at file level. Every name, key and value is invented.
 
@@ -18,8 +19,10 @@ Stdlib only.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import signal
 import subprocess
 import sys
 import types
@@ -59,6 +62,27 @@ def digest(number: int) -> str:
     return f"{number:064x}"
 
 
+class TimeLimit(BaseException):
+    """A block that ran past its time: no `except Exception` of the code it runs holds it back."""
+
+
+@contextlib.contextmanager
+def within(seconds: float):
+    """Raise TimeLimit inside the block once it has run for `seconds`, and each second after while it still runs: a read
+    that waits on a pipe ends there."""
+
+    def fired(_number, _frame):
+        raise TimeLimit(f"still running after {seconds} s")
+
+    held = signal.signal(signal.SIGALRM, fired)
+    signal.setitimer(signal.ITIMER_REAL, seconds, 1)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, held)
+
+
 def at(second: int) -> str:
     """An invented time, a later one for each later second."""
     return f"2026-01-01T00:{second // 60:02d}:{second % 60:02d}Z"
@@ -90,6 +114,11 @@ class Records:
     def histories(self) -> list[Path]:
         """The two pin-history copies, the common dir's first."""
         return [self.path("pin-history-copy"), self.path("pin-history")]
+
+    def kept(self, segment: str) -> list[Path]:
+        """The two pin-history copies the launch of `segment` kept under its dated name, the common dir's first."""
+        date = segment.removeprefix("seg-")
+        return [self.path("old-pin-history-copy", date=date), self.path("old-pin-history", date=date)]
 
     @property
     def log(self) -> Path:
@@ -139,10 +168,15 @@ class Records:
     def _history(self, entry: dict) -> tuple[dict, str]:
         return entry, library().pin_common.entry_hash(entry)
 
-    def _pin(self, pinned: str, version: str, entries: list[dict]) -> None:
+    def _pin(self, pinned: str, version: str, entries: list[dict], keeps: bool = False) -> None:
         pin_common = library().pin_common
         inputs = {"digest": pinned, "inputs": {"sample-input": {"sha256": digest(99)}}}
         pin_common.write_pin(self.common, inputs, segment_id=self.segment, ucg_version=version)
+        # As a launch that reads a broken-state ruling does, each copy there is kept under its segment's dated name.
+        for path, dated in zip(self.histories, self.kept(self.segment)) if keeps else ():
+            if os.path.lexists(path):
+                os.link(path, dated)
+                os.unlink(path)
         for entry in entries:
             pin_common.append_history(self.common, entry)
 
@@ -154,13 +188,15 @@ class Records:
         version: str = "9.0.0",
         reason: str = "boundary-re-pin",
         opt_in: list | None = None,
+        keeps: bool = False,
         consumed: tuple = (),
         stops: str = "",
         **changed,
     ) -> str:
         """The records of a launch that opens `segment`, with `changed` over the fields recorded before it (the
-        interpreter's version as `interpreter_version`); the digest it pins. It `stops` before its `pin` or before its
-        `launch` entry."""
+        interpreter's version as `interpreter_version`); the digest it pins. With `opt_in` it reads a broken-state
+        ruling, and where it `keeps` the pin-history copies it moves them to their dated names first, as such a launch
+        does. It `stops` before its `pin` or before its `launch` entry."""
         lib = library()
         since, self.segment = lib.pin_common.last_launch_segment(self.common), segment
         interpreter = {"entry": "interpreter", **self._entry_of(_INTERPRETER_FIELDS, changed)}
@@ -171,7 +207,11 @@ class Records:
         _, listed = lib.launch_steps.list_step_log(self.common, segment, since=since)
         pinned, entries = self._next_pin(), []
         if opt_in is not None:
-            names = {"class": "opt-in", "reason": "broken-state-ruling", "entries": opt_in, "old_copy_hashes": {"pin-history": digest(90)}}
+            hashes = {"pin-history": digest(90)}
+            if keeps:
+                kinds = ("pin-history-copy", "pin-history")
+                hashes = {kind: lib.record_io.file_hash(path) if os.path.lexists(path) else None for kind, path in zip(kinds, self.histories)}
+            names = {"class": "opt-in", "reason": "broken-state-ruling", "entries": opt_in, "old_copy_hashes": hashes}
             entries.append({"schema": 1, **names, "segment": segment, "written_at": at(second)})
         told = {"class": "launch", "reason": reason, "segment": segment, "ucg_version": version}
         entries.append({"schema": 1, **told, "pin_digest": pinned, "written_at": at(second)})
@@ -181,7 +221,7 @@ class Records:
         if stops == "pin":
             return pinned
         self.append(self.tip(segment), {"entry": "segment-open", "segment": segment, "opened_at": at(second)})
-        self._pin(pinned, version, entries)
+        self._pin(pinned, version, entries, keeps=keeps)
         if stops == "launch":
             return pinned
         done = {"entry": "launch", "reason": reason, "launched_at": at(second), "pin_digest": pinned, "pin_history_hashes": carried}

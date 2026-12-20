@@ -12,8 +12,10 @@ A shared kernel module, not a command: scripts import it as
 (``lib/segment_summary.py``), by its name, and the release whose scripts first
 write the record that line is read from. A repository stays pinned to the
 release its last launch ran from, whose scripts do not write what a later
-release added: such a line reads ``n/a``, where one whose source has shipped and
-is missing reads ``unreadable``.
+release added: such a line reads ``n/a``. One whose source has shipped is read,
+and reads ``unreadable`` where that source is missing or does not read, but for
+the step log, which is absent until the first decision: the summary tells its
+line from the records that would show it held an entry.
 
 ``shipped(line, version)`` tells the two apart for a pin of UCG ``version``. It
 compares the three numbers of ``major.minor.patch`` and nothing after them, so

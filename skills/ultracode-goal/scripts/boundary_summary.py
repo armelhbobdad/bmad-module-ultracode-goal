@@ -7,13 +7,13 @@
 segment.
 
 ``lib/segment_summary.py`` computes it and says what each line means; `/ucg-status`
-shows the same lines. Each one names the record or file it was read from, and
-none is taken from text a model wrote. It writes nothing.
+shows the same lines. Each one names the records, files or folders it was read
+from, and none is taken from text a model wrote. It writes nothing.
 
-It exits 0, also where there is nothing to read: a folder in no git repository,
-and a repository no segment launch pinned, where the reason goes to stderr and
-nothing to stdout. It takes no argument but ``--help``, and exits 2 on any
-other.
+It exits 0, also where there is nothing to read or it cannot be told: a folder
+in no git repository, a working folder that is gone, and a repository no segment
+launch pinned, where the one line goes to stderr and nothing to stdout. It takes
+no argument but ``--help``, and exits 2 on any other.
 
     <start path> -I -S -B <skill-root>/scripts/boundary_summary.py
 

@@ -46,8 +46,10 @@ FAIL-SOFT ON SOURCES, FAIL-CLOSED ON INVOCATION. This borrows the split
 absent, empty or unparseable file renders `n/a` and the render continues, because
 a status read has no authority and failing closed here would turn a reporting gap
 into a dead end. The boundary summary goes on as well, and tells the two apart: a
-record that is missing or does not read is `unreadable` there, and `n/a` is a line
-whose source a later release ships. The invocation is not a source - a missing
+record the pinned release writes that is missing or does not read is `unreadable`
+there, the step log too unless every place a record that shows an entry of it
+could stand reads, and `n/a` is a line whose source a later release ships. The
+invocation is not a source - a missing
 --impl-artifacts is refused up front (exit 2, nothing rendered), because a render
 rooted at a directory nobody named would describe some other run, or no run, while
 looking exactly like a real answer.

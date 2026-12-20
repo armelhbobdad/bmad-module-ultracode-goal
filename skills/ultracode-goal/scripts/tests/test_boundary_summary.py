@@ -258,10 +258,12 @@ def _damage(path: Path, how: str) -> None:
         path.write_bytes(re.sub(rb'"schema": ?1\b', b'"schema": 2', held))
 
 
-# Two pairs are left out: the resolver of every record reads pin copy 1 first and would wait on a pipe there, and a
-# segment record of a newer schema is the current segment's all the same, which the test after this one holds.
-_LEFT_OUT = {("pin-copy-1", "pipe"), ("segment-record", "of-a-newer-schema")}
+# One pair is left out: a segment record of a newer schema is the current segment's all the same, which the test after
+# this one holds.
+_LEFT_OUT = {("segment-record", "of-a-newer-schema")}
 _HOW = ("absent", "damaged", "folder", "pipe", "device", "of-a-newer-schema")
+# The line of each section that would read a record of the state root, where pin copy 1, which places it, is no file.
+_UNPLACED = "unreadable: pin copy 1 is no regular file, and it names the state root, so no record in the state root is read"
 
 
 @pytest.mark.parametrize("kind, how", [(kind, how) for kind in _READ_IN for how in _HOW if (kind, how) not in _LEFT_OUT])
@@ -279,8 +281,15 @@ def test_missing_reads_unreadable(kind, how, everything):
     before = _sections(everything)
     _damage(path, how)
 
-    told = _sections(everything)
+    # A read that waits on a pipe ends the case here.
+    with summary_records.within(30):
+        told = _sections(everything)
 
+    if kind == "pin-copy-1" and how in ("folder", "pipe", "device"):
+        # The state root lies where pin copy 1 says, so nothing reads that path, and no record of the state root is read.
+        unplaced = _line(_UNPLACED, path)
+        assert told == {**{name: [unplaced] for name in _LINES}, "pin": [_line("unreadable: it is no regular file", path), unplaced]}
+        return
     reason = {
         "absent": "it is absent",
         "folder": "it is no regular file",
@@ -440,7 +449,7 @@ def test_what_a_later_segment_recorded_is_left_out(everything):
     assert told["breaks-and-re-arms"] == [_line(f"none: no pin break and no re-arm of {FIRST}", *sources)]
     assert told["remediation-commits"] == [_line(f"none: no remediation commit of {FIRST}", everything.tip(FIRST))]
     nothing = f"none: no launch before the one of {FIRST} completed, so there is nothing to compare with"
-    assert told["recorded-paths"] == [_line(nothing, everything.segments)]
+    assert told["recorded-paths"] == [_line(nothing, everything.segments, *everything.histories)]
 
 
 def test_no_segment_record_that_reads(everything):
@@ -720,13 +729,12 @@ def test_no_entry_since_the_last_pin(records):
 
 def test_a_step_log_no_record_says_held_an_entry(records):
     """Before the first decision there is no step log, and an empty one holds none either. A listing that counts no
-    entry, or that says where the step log ended in no number, shows none, and neither does a segment's empty folder."""
+    entry, or that says where the step log ended in no number, shows none. The line names the places it looked in."""
     records.launch(FIRST, 1, reason="first-launch")
     records.launch(SECOND, 2)
-    nothing = [_line("none: no decision has been recorded", records.log)]
+    nothing = [_line("none: no decision has been recorded", records.log, records.pins[0], records.segments, *records.histories)]
     assert _section(records, "step-log") == nothing
     records.append(records.listing(), {"to": True}, {"to": "3"}, {"to": None}, {"to": [1]}, {"from": 1})
-    records.record(THIRD).parent.mkdir()
     assert _section(records, "step-log") == nothing
     records.log.parent.mkdir(parents=True, exist_ok=True)
     records.log.write_bytes(b"\n")
@@ -1044,7 +1052,7 @@ def test_no_completed_launch_before_the_segment(records):
     records.launch(FIRST, 1, reason="first-launch", stops="launch")
     records.launch(SECOND, 2)
     assert _section(records, "recorded-paths") == [
-        _line(f"none: no launch before the one of {SECOND} completed, so there is nothing to compare with", records.segments)
+        _line(f"none: no launch before the one of {SECOND} completed, so there is nothing to compare with", records.segments, *records.histories)
     ]
 
 
@@ -1066,14 +1074,15 @@ def test_a_field_a_record_does_not_hold_is_shown_as_not_recorded(records):
 
 
 def test_an_earlier_segment_record_that_does_not_read_is_named(records):
-    """It may be the one of the last completed launch, so the line says so and compares with the one before it."""
+    """The pin history names its segment, so it may be the one of the last completed launch: no older one is compared
+    with in its place."""
     records.launch(FIRST, 1, reason="first-launch", git="/opt/one/git")
     records.launch(SECOND, 2, git="/opt/two/git")
     records.launch(THIRD, 3, git="/opt/three/git")
     _damage(records.record(SECOND), "damaged")
+    untold = f"a pin-history copy names {SECOND}, so the last completed launch before the one of {THIRD} cannot be told"
     assert _section(records, "recorded-paths") == [
-        _line(f"unreadable: {_NOT_WHOLE}{_AS_WRITTEN}", records.record(SECOND)),
-        _changed("git", '"/opt/one/git"', '"/opt/three/git"', FIRST, records.record(FIRST), records.record(THIRD)),
+        _line(f"unreadable: {_NOT_WHOLE}{_AS_WRITTEN}, and {untold}", records.record(SECOND), *records.histories)
     ]
 
 
@@ -1152,8 +1161,15 @@ def test_a_working_folder_that_is_gone(tmp_path, monkeypatch):
     folder.rmdir()
     summary = _lib("segment_summary").of_folder()
     [told] = _lib("segment_summary").rendered_lines(summary["lines"])
-    assert told.startswith("- this folder lies in no git repository UCG reads: ") and "No such file or directory" in told
+    # It reads as no folder, so whether it lies in a repository is not known.
+    assert told == "- unreadable: it is absent, so whether this folder lies in a git repository UCG reads is not known [.]"
     assert summary["pinned"] is False
+    # The script prints that line on stderr and exits 0, started in a folder removed under it.
+    folder.mkdir()
+    moved_out = "import os, sys; os.chdir(sys.argv[1]); os.rmdir(sys.argv[1]); os.execv(sys.argv[2], sys.argv[2:])"
+    start = [summary_records.INTERPRETER, *summary_records.KERNEL_FLAGS, str(_SCRIPTS / "boundary_summary.py")]
+    done = subprocess.run([summary_records.INTERPRETER, "-I", "-c", moved_out, str(folder), *start], capture_output=True, text=True, timeout=120)
+    assert (done.returncode, done.stdout, done.stderr.splitlines()) == (0, "", [told])
 
 
 def test_a_state_root_that_cannot_be_placed(records, monkeypatch):

@@ -203,14 +203,17 @@ with nothing to show, and they mean different things:
 - `n/a`: the record the line is read from first ships in a later UCG release than the one
   the pin names. Nothing is wrong.
 - `unreadable`: a record the pinned release writes is missing, does not read, or holds less
-  than another record shows. The line names the file and the reason: report it, since the
-  summary may then leave something out.
-- `none`: the record reads, and there is nothing to list, or no earlier launch to compare
-  with.
+  than another record shows, or a place where a record that would change the line could
+  stand does not read, so what the line would say is not known. The line names the file or
+  folder and the reason: report it, since the summary may then leave something out.
+- `none`: there is nothing to list, or no earlier launch to compare with, and every record
+  the line names read. The step log is absent until the first decision: its line reads
+  `none` only where every place a record that would show it held an entry could stand
+  reads.
 
 Print a value as it stands: a text an operator typed is shown as JSON, its line ends
 escaped, so it cannot pass for a line of the render. Where no segment launch has pinned the
-repository, or `--repo` lies in no git repository, one line says so.
+repository, or `--repo` lies in no git repository or is not there, one line says so.
 
 **Escalations render from the typed sidecar where one exists.** Where no readable one does,
 the block carries one of two lines, and they mean different things:
