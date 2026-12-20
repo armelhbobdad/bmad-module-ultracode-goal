@@ -29,7 +29,7 @@ The script takes the handoff slot the guard wrote for this very call first
 holding the launch lock, it closes the step log's end
 (``record_io.end_operator_log``): a last line the operator added by hand with no
 line feed gets one, a piece an earlier append cut off is named, and a step log
-that does not read is refused before anything is written. It appends each record
+that does not read is refused before any record is written. It appends each record
 the step writes, and last the step's entry to the step log,
 ``resolve/step-log.jsonl`` under the state root:
 
@@ -51,7 +51,14 @@ the file it stands in. Exit 0 then. Exit 1 on a refusal, whose reason is on
 stderr: no slot, an answer file that is absent, no regular file, no UTF-8 text
 or blank, a step log that does not read, a write that failed. Exit 2 on a kind
 the table does not hold, an answer the step does not take and arguments it does
-not take. None of them records a decision. Stdlib only.
+not take. None of those records a decision. One over a step log that does not
+read may leave that log's lock file, ``resolve/step-log.jsonl.lock``, empty.
+
+Exit 1 too where the entry stands in the step log and the call failed all the
+same: the write of the entry failed once the whole of it was there, the records
+could not be read back, or the step log does not name one of them. The line on
+stderr then says where the entry and its records stand and what failed, and not
+to make the same call again, which would record the decision twice. Stdlib only.
 """
 
 from __future__ import annotations
@@ -94,6 +101,11 @@ class AnswerRefused(Exception):
 
 class WriteRefused(Exception):
     """A decision that cannot be recorded as things stand: the message says why, and the way out."""
+
+
+class EntryStands(Exception):
+    """A call that failed with its entry in the step log: the message says where that and its records stand, and what
+    failed."""
 
 
 class Call(NamedTuple):
@@ -150,6 +162,34 @@ def _close_end(log: Path) -> None:
         raise WriteRefused(f"{error}; {launch_steps.STEP_LOG_WAY_OUT}") from None
 
 
+def _append_entry(common_dir: Path, log: Path, entry: dict, written: str) -> None:
+    """Append `entry` to the step log `log`. A write that fails once the whole entry is there, its line feed alone
+    missing, say, raises EntryStands, whose message `written` opens: what stands, and where."""
+    try:
+        record_io.append(log, entry, operator=True)
+    except OSError as error:
+        line = record_io.encode_line(entry)
+        try:
+            stands = line in map(record_io.encode_line, launch_steps.step_log_entries(common_dir))
+        except (record_io.RecordError, OSError):
+            stands = False  # what the write left is a piece, or nothing that reads
+        if not stands:
+            raise
+        raise EntryStands(f"{written}, and that write then failed: {error}") from None
+
+
+def _read_back(common_dir: Path, records: list[Record], written: str) -> None:
+    """Read each of `records` back by the rule its readers keep (launch_steps.attested), once their entry stands. One that
+    cannot be read, or that no entry names, raises EntryStands, whose message `written` opens: what stands, and where."""
+    try:
+        unnamed = [record.log for record in records if not launch_steps.attested(common_dir, record.log, [record.entry])]
+    except (record_io.RecordError, OSError) as error:
+        raise EntryStands(f"{written}, and could not read them back: {error}") from None
+    if unnamed:
+        logs = ", ".join(map(str, unnamed))
+        raise EntryStands(f"{written}, but the step log names no record written to {logs}, which counts for nothing without that")
+
+
 def _write(kind: str, call: Call) -> dict:
     """Record the answer of `call` to the step `kind`, under the launch lock: its records, then the entry that names
     them, which is returned."""
@@ -173,13 +213,11 @@ def _write(kind: str, call: Call) -> dict:
             record.log.parent.mkdir(parents=True, exist_ok=True)
             record_io.append(record.log, record.entry)
         log.parent.mkdir(parents=True, exist_ok=True)
-        record_io.append(log, entry, operator=True)
-        for record in records:
-            if not launch_steps.attested(common_dir, record.log, [record.entry]):
-                raise WriteRefused(
-                    f"the step log {log} does not name the record written to {record.log}, which counts for nothing "
-                    "without it"
-                )
+        written = f"wrote the entry of this decision to the step log {log}"
+        if records:
+            written += f" and its records to {', '.join(dict.fromkeys(str(record.log) for record in records))}"
+        _append_entry(common_dir, log, entry, written)
+        _read_back(common_dir, records, written)
     return {"entry": entry, "step_log": str(log)}
 
 
@@ -209,6 +247,11 @@ def main(argv: list[str] | None = None) -> int:
     except AnswerRefused as refused:
         print(f"UltraCode-Goal: {_NOTHING}: {refused}.", file=sys.stderr)
         return 2
+    except EntryStands as stands:
+        said = str(stands).rstrip(".")
+        twice = "Do not make the same call again: it would record the decision twice."
+        print(f"UltraCode-Goal: resolve_write.py {said}. {twice}", file=sys.stderr)
+        return 1
     except (
         WriteRefused,
         ucg_records.GitLayoutError,

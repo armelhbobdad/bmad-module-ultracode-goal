@@ -161,7 +161,8 @@ put back as UCG wrote them (``LOG_WAY_OUT``). A piece an append of
 write of that script names it.
 ``attested(common_dir, path, entries)`` is the one rule for a record only an
 attended step writes: it counts where a step-log entry names its log and its
-sha256 under ``records``, and for nothing where none does.
+sha256 under ``records``, whatever that entry's kind, and for nothing where none
+does.
 ``pending_entries(common_dir)`` gives the
 entries no carrier holds the hash of, ``unfinished(common_dir, current)``
 whether the latest segment holds no completed launch, and
@@ -883,9 +884,10 @@ def named_record(common_dir, path, entry: dict) -> dict:
 
 def attested(common_dir, path, entries: list[dict]) -> list[dict]:
     """Those of `entries`, records the log at `path` holds that only an attended step writes, that count: each one a
-    step-log entry names by its log and its sha256 (named_record). One that no entry names counts for nothing: it was
-    written by other means than a step, or by a step stopped before its entry. Every reader of such a record asks here,
-    and raises as read_log does where the step log does not read."""
+    step-log entry names by its log and its sha256 (named_record). The entry's kind is not read: an entry of any kind that
+    names the record counts. One that no entry names counts for nothing: it was written by other means than a step, or by
+    a step stopped before its entry. Every reader of such a record asks here, and raises as read_log does where the step
+    log does not read."""
     held = [entry.get(RECORDS_KEY) for entry in step_log_entries(common_dir)]
     records = [record for named in held if isinstance(named, list) for record in named if isinstance(record, dict)]
     # A key a named record carries beyond these two is one a later release added: it is not read.

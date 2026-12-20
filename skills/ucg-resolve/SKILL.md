@@ -140,7 +140,9 @@ that has a kind:
 
 1. Write the operator's answer word for word, with the Write tool, to
    `.resolve-answer.txt` in the run's own folder, or in
-   `{workflow.implementation_artifacts}` where there is no run folder.
+   `{workflow.implementation_artifacts}` where there is no run folder. Where a refused call
+   left that file there, read it first, then write the new answer over it: the Write tool
+   refuses a file this session has not read.
 2. Make this call, alone:
 
 ```
@@ -155,8 +157,10 @@ input and never as an argument: the guard lets through no kernel call that holds
 redirection, a pipe, a heredoc or a line break.
 
 Exit 0 prints the step-log entry: log it to the decision log and delete the answer file.
-Any other exit recorded no decision: show the operator the line on stderr, keep the answer
-file, and make the same call again once what it names is cleared.
+Any other exit recorded no decision, unless the line on stderr says that the entry was
+written: show the operator that line, keep the answer file, and make the same call again
+once what it names is cleared. Where the line says the entry was written, the entry
+stands in the step log: never make that call again, which would record the decision twice.
 
 ## 1. Enumerate the pending decisions
 

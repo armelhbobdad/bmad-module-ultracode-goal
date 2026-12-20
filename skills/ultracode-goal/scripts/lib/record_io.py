@@ -53,7 +53,7 @@ every object carries ``schema``, an integer from 1.
 - ``append``, with ``operator``, writes that log by the same reading: it ends a
   last line the operator left with no line feed by one, so the line stays an
   entry of its own, names a piece an append cut off, and refuses the log, with
-  nothing written, where a line of the operator's does not read.
+  nothing written to it, where a line of the operator's does not read.
   ``end_operator_log`` makes that closing write alone, for a caller that writes
   other records before its entry.
 - A hash is lowercase sha256 hex: ``file_hash`` over a file's raw bytes,
@@ -433,7 +433,7 @@ def _naming(log: Path) -> Iterator[None]:
 def append(path: str | os.PathLike, record: dict, *, operator: bool = False) -> None:
     """Append `record` as one line to the log at `path`, under its lock, after naming any cut-off bytes at its end. With
     `operator`, the log is one the operator writes by hand as well, the step log: its end is closed by the operator's
-    reading (_operator_closing_write), and a log that does not read by it is refused, with nothing written."""
+    reading (_operator_closing_write), and a log that does not read by it is refused, with nothing written to it."""
     log = Path(path)
     data = encode_line(record)
     with _open_log(log) as out:
@@ -446,8 +446,9 @@ def append(path: str | os.PathLike, record: dict, *, operator: bool = False) -> 
 def end_operator_log(path: str | os.PathLike, *, schema: int) -> None:
     """Close the end of the log at `path`, one the operator writes by hand as well, as `append` with `operator` does
     before its own line, and write no line: for a caller that writes other records first, which this refuses before any
-    of them is written. An absent log stays absent. Raises RecordError where the log does not read, and
-    NewerSchemaError where an entry's schema is higher than `schema`."""
+    of them is written. An absent log stays absent, and one that is there gets its lock file where it has none, a
+    refused one too: another process may wait on that file by then, so it stays. Raises RecordError where the log does not
+    read, and NewerSchemaError where an entry's schema is higher than `schema`."""
     log = Path(path)
     if not log.exists():
         return

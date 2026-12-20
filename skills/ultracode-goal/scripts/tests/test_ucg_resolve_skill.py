@@ -1101,7 +1101,8 @@ _WRITES_THROUGH = {
     "no-keys-to-a-pane": "and never by keys sent to a terminal pane.",
     "the-answer-as-given": (
         "Write the operator's answer word for word, with the Write tool, to `.resolve-answer.txt` in the run's own folder, "
-        "or in `{workflow.implementation_artifacts}` where there is no run folder."
+        "or in `{workflow.implementation_artifacts}` where there is no run folder. Where a refused call left that file there, "
+        "read it first, then write the new answer over it: the Write tool refuses a file this session has not read."
     ),
     "the-answer-by-its-file-alone": (
         "The answer reaches the script in that file alone, never on its standard input and never as an argument: the guard "
@@ -1111,8 +1112,12 @@ _WRITES_THROUGH = {
         "Exit 0 prints the step-log entry: log it to the decision log and delete the answer file."
     ),
     "a-call-that-fails": (
-        "Any other exit recorded no decision: show the operator the line on stderr, keep the answer file, and make the "
-        "same call again once what it names is cleared."
+        "Any other exit recorded no decision, unless the line on stderr says that the entry was written: show the operator "
+        "that line, keep the answer file, and make the same call again once what it names is cleared."
+    ),
+    "a-call-that-fails-with-its-entry-written": (
+        "Where the line says the entry was written, the entry stands in the step log: never make that call again, which would "
+        "record the decision twice."
     ),
     "no-step-of-its-own-yet": (
         "Each step this script records names its kind, and no step below has one yet: their answers go where section 3 says."
@@ -1300,6 +1305,27 @@ _RESUME = {
     ),
 }
 _ORDERS = ["the-order-in-the-rule", "the-order-in-the-parent-skill", "nothing-else-places-a-launch", "the-words-the-scripts-print"]
+# What each page says of a resume or a run that writes no hook entry on a pinned repository: only one that owes no launch
+# writes none, since a launch arms the hooks.
+_OWES_NONE = "that owes no launch writes no hook entry"
+_ARMS_NOTHING = {
+    "SECURITY.md": [f"a resume {_OWES_NONE}"],
+    "docs/architecture.md": [f"a run {_OWES_NONE}"],
+    "docs/getting-started.md": [f"a resume {_OWES_NONE}"],
+    "docs/troubleshooting.md": [f"a resume {_OWES_NONE}"] * 2,
+}
+
+
+def _on_hook_entries() -> dict[str, list[str]]:
+    """What each shipped page says of a resume or a run that writes no hook entry, by the page's path."""
+    root = _SKILL_ROOT.parents[1]
+    skills = [page for page in (root / "skills").rglob("*.md") if "tests" not in page.parts]
+    found = {}
+    for page in [root / "README.md", root / "SECURITY.md", *(root / "docs").glob("*.md"), *skills]:
+        said = re.findall(r"\ba (?:resume|run)\b[^.:;]*? writes no hook entry", _norm(page.read_text(encoding="utf-8")))
+        if said:
+            found[page.relative_to(root).as_posix()] = said
+    return found
 # An act of the rule, by the words a sentence of `execute.md` names one with.
 _LAUNCH_ACTS = re.compile(r"run_launch\.py|normal-mode check|run-end call|`launch` key|\bwaits_on\b|launch it owes|(?:make|makes|holds) (?:no|that) launch")
 # What the hooks route says of the rule: the one sentence beside the rule that names such an act, what a hooks reason
@@ -1326,8 +1352,11 @@ def _resume_places() -> dict[str, str]:
     return {name: _norm(text) for name, text in {_RULE: rule, "SKILL.md": parent, "ucg-resolve": _handoff(), **pages}.items()}
 
 
-@pytest.mark.parametrize("branch", [*_RESUME, *_ORDERS])
+@pytest.mark.parametrize("branch", [*_RESUME, *_ORDERS, "the-pages-on-a-pinned-repository"])
 def test_resume_is_relaunch(branch):
+    if branch == "the-pages-on-a-pinned-repository":
+        assert _on_hook_entries() == _ARMS_NOTHING
+        return
     places = _resume_places()
     rule = [sentence for place, sentence in _RESUME.values() if place == _RULE]
     if branch in _RESUME:
