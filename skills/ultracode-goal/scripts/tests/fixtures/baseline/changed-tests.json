@@ -1596,6 +1596,14 @@
       ],
       "outside": "46f9ee2da8ca7b89974d3ef1837728764989c035670be4bc9fa46b902918e158",
       "words": "the tables two of the three added functions read hold more: an answer file a refused call left is read before it is written over, a failed call whose entry was written is never made again, and no page says that a resume which owes a launch writes no hook entry; each earlier function stays as it was"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "585bfa8d40b5a3e2d41071d3129e00a2a7ae38d802de5eae0f8a449ee1eb75be",
+      "words": "the table one of the three added functions reads holds the skill's new sentence, that one step has a kind so far, in the place of the one that said no step has one; each earlier function stays as it was"
     }
   ]
 }

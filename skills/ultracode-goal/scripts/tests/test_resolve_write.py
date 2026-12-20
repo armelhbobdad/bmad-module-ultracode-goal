@@ -20,9 +20,9 @@
   it holds over them, each refusal of the script, and what it says where the
   entry stands although the call failed.
 
-The shipped script holds no step: each write here runs on a copy of the scripts
-that gains a few invented ones. Each call goes through the guard a segment launch
-armed, below a process named `claude` the test starts (`launched_run.py`).
+Each write here runs on a copy of the scripts that gains a few invented steps
+beside those the shipped script holds. Each call goes through the guard a segment
+launch armed, below a process named `claude` the test starts (`launched_run.py`).
 Every name, key and value is invented.
 
 Stdlib + pytest only.
@@ -59,10 +59,10 @@ from launched_run import (
 
 _WRITER = "resolve_write.py"
 _SEEDED = _SCRIPTS.parent / "assets" / "seeded" / "records" / "step-log.jsonl"
-# The table the shipped script holds, with no step, and the one of a copy: an invented step that writes two records and
-# takes any answer but one, one that writes none, one that refuses while the launch lock is held, one that tells each file
-# opened after it, and two that return what no line of a log can hold.
-_TABLE = "STEPS: dict[str, Callable[[Call], Step]] = {}\n"
+# The line that opens the table of the shipped script, and what a copy holds there, ahead of the shipped steps: an invented
+# step that writes two records and takes any answer but one, one that writes none, one that refuses while the launch lock
+# is held, one that tells each file opened after it, and two that return what no line of a log can hold.
+_TABLE = "STEPS: dict[str, Callable[[Call], Step]] = {"
 _SAMPLE_TABLE = '''\
 def _sample_step(call: Call) -> Step:
     """An invented step: it takes any answer but `sample-other`, and writes a ruling and a queue answer."""
@@ -137,7 +137,6 @@ STEPS: dict[str, Callable[[Call], Step]] = {
     "sample-told-step": _sample_told_step,
     "sample-unwritable-entry": lambda call: _sample_unwritable(call, record=False),
     "sample-unwritable-record": lambda call: _sample_unwritable(call, record=True),
-}
 '''
 
 
@@ -150,12 +149,12 @@ def _library():
 
 
 def _with_steps(root: Path, old: str = "", new: str = "") -> Path:
-    """A copy of the scripts under `root` whose writer holds the invented steps, and the lines `new` in the place of its
-    line `old`, both written without the indentation that line has."""
+    """A copy of the scripts under `root` whose writer holds the invented steps beside its own, and the lines `new` in the
+    place of its line `old`, both written without the indentation that line has."""
     scripts = _copy_of_scripts(root / "sample-skill-root")
     script = scripts / _WRITER
     source = script.read_text(encoding="utf-8")
-    assert source.count(_TABLE) == 1, "the shipped script holds a step of its own"
+    assert source.count(_TABLE) == 1, "the shipped script no longer opens its table of steps on that line"
     source = source.replace(_TABLE, _SAMPLE_TABLE)
     if old:
         [line] = [line for line in source.splitlines(keepends=True) if line.lstrip(" ") == old]
@@ -835,7 +834,7 @@ def test_arguments_it_does_not_take(case, launch_repository, tmp_path):
     assert Path(slot).parent == pinned.slots
 
 
-def test_the_shipped_script_holds_no_step(launch_repository, tmp_path):
+def test_the_shipped_script_holds_no_invented_step(launch_repository, tmp_path):
     pinned = _Pinned(launch_repository, tmp_path)
     before = pinned.files()
     call = _write(pinned)

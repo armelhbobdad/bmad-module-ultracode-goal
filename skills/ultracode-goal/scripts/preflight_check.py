@@ -135,7 +135,10 @@ neither does `--rollup` or `--assert-armed`.
     runs steps 3, 4, 6, 9 and 10, its step 3 keeping what the current
     segment's record holds, appends one `pin-break` entry to the segment
     record in the place of step 7, and appends a pin-history entry of class
-    `ruling`, reason `pin-break`, with the old and the new pin digest.
+    `ruling`, reason `pin-break`, with the old and the new pin digest and, from
+    the latest pending ruling that holds a written ruling, as `resolve_write.py`
+    records one, that ruling, its class and the story boundary; where none
+    does, it leaves those three keys out.
   - Each launch prints, under `changes`, every change of the interpreter's
     start path, real path or version, and of a `git` or `gh` path or real
     path, with the old and the new value, against what the last completed
@@ -3128,14 +3131,25 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     }
 
 
+def _written_ruling(pending: list) -> dict:
+    """What the pin-history entry of a pin break takes from `pending`, the rulings it consumes: the written ruling, its
+    class and the story boundary of the latest one that holds a written ruling, text that is not blank, each value as it
+    stands. A ruling the operator added by hand may hold none of the three, or not all: a key that ruling leaves out, or
+    holds null under, is left out here, and nothing is taken from an earlier one in its place."""
+    for entry, _ in reversed(pending):
+        if isinstance(entry.get("ruling"), str) and entry["ruling"].strip():
+            return {key: entry[key] for key in ("ruling", "ruling_class", "boundary") if entry.get(key) is not None}
+    return {}
+
+
 def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list, options: argparse.Namespace) -> dict:
     """A launch that consumes a pin-break ruling: steps 3, 4, 6, 9 and 10 under the current segment, its entries
     appended to its record in the place of step 7. Every manifest input, the launch plan-row record this segment's
     launch wrote included, is read before it writes anything, so one it cannot read refuses it with nothing written.
     Its writes, in order: the `pin-break` entry (what it armed, its listing's digest and the pin's), the `pin-write`
-    entry, pin copy 1, pin copy 2, the pin-history entry, and last the `pin-break-consumed` entry, which carries the
-    hashes of the step-log entries it consumes: a pin break stopped after any write leaves the ruling pending, and the
-    next preflight runs it again."""
+    entry, pin copy 1, pin copy 2, the pin-history entry, which holds what the operator's ruling says (_written_ruling),
+    and last the `pin-break-consumed` entry, which carries the hashes of the step-log entries it consumes: a pin break
+    stopped after any write leaves the ruling pending, and the next preflight runs it again."""
     settings = launch_steps.read_settings(project_root)
     pin_common.read_inputs(project_root, segment)
     recorded = launch_steps.recorded_fields(common_dir, segment)
@@ -3156,6 +3170,7 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
         "old_pin_digest": pinned[-1] if pinned else None,
         "new_pin_digest": manifest["digest"],
         "written_at": now,
+        **_written_ruling(pending),
     }
     consumed = [digest for _, digest in pending]
     carried = [pin_common.entry_hash(ruling)]

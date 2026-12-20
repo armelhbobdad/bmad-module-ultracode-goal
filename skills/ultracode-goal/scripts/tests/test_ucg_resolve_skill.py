@@ -1119,8 +1119,9 @@ _WRITES_THROUGH = {
         "Where the line says the entry was written, the entry stands in the step log: never make that call again, which would "
         "record the decision twice."
     ),
-    "no-step-of-its-own-yet": (
-        "Each step this script records names its kind, and no step below has one yet: their answers go where section 3 says."
+    "the-one-step-that-has-a-kind": (
+        "Each step this script records names its kind, and one has a kind so far, the pin break below: the answers of the "
+        "pending decisions go where section 3 says."
     ),
 }
 

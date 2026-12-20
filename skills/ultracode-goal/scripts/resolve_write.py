@@ -19,10 +19,23 @@ break, so it fits neither standard input nor an argument.
 ``STEPS`` maps each kind to the function of its step, which takes a ``Call``
 (the repository's common dir, the session and the answer), checks the answer
 and returns a ``Step``: the entry's own fields, and the records it writes, each
-one line of a log under the state root. This release's table is empty: a step
-comes with its row and its function. The function runs under the launch lock,
-and raises ``AnswerRefused`` for an answer the step does not take and
-``WriteRefused`` for a state of the repository that keeps it from being recorded.
+one line of a log under the state root. The function runs under the launch lock,
+and raises ``AnswerRefused`` for an answer the step does not take,
+``WriteRefused`` for a state of the repository that keeps it from being recorded,
+and ``CallSpent`` for one whose way out does not lead back to the same call.
+
+``pin-break-ruling`` is the pin break: a pinned input changed inside a segment,
+and the operator wants the change now, under the same segment. The step takes the
+two classes of ``PIN_BREAK_CLASSES``, and refuses once the pin history holds a pin
+break of the current segment. The answer's first line is ``class: <class>``, its
+second ``boundary: <boundary>``, and everything after the second line is the
+operator's written ruling, kept as given. White space around the class and around
+the boundary is no part of either. The boundary is the key of the story the break
+stands after, or the operator's own words where no story of the segment has
+closed. It is checked to stand on that one line and not to be blank, and is
+compared with no record. The entry holds ``segment``, the current one,
+``ruling_class``, ``boundary`` and ``ruling``, and the step writes no record
+beside it. The next launch writes the new pin (preflight_check.py).
 
 The script takes the handoff slot the guard wrote for this very call first
 (``take_handoff`` in ``lib/ucg_records.py``), which names the session. Then,
@@ -49,10 +62,12 @@ the entries written since the last pin.
 It prints one JSON object: ``entry``, the entry as written, and ``step_log``,
 the file it stands in. Exit 0 then. Exit 1 on a refusal, whose reason is on
 stderr: no slot, an answer file that is absent, no regular file, no UTF-8 text
-or blank, a step log that does not read, a write that failed. Exit 2 on a kind
-the table does not hold, an answer the step does not take and arguments it does
-not take. None of those records a decision. One over a step log that does not
-read may leave that log's lock file, ``resolve/step-log.jsonl.lock``, empty.
+or blank, a second pin break of a segment, a pin break asked for where either
+pin-history copy is absent or does not read, a step log that does not read, a
+write that failed. Exit 2 on a kind the table does not hold, an answer the step
+does not take and arguments it does not take. None of those records a decision.
+One over a step log that does not read may leave that log's lock file,
+``resolve/step-log.jsonl.lock``, empty.
 
 Exit 1 too where the entry stands in the step log and the call failed all the
 same: the write of the entry failed once the whole of it was there, the records
@@ -90,7 +105,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from lib import launch_steps, record_io, ucg_records
+from lib import launch_steps, pin_common, record_io, ucg_records
 
 _NOTHING = "resolve_write.py recorded no decision"
 
@@ -101,6 +116,11 @@ class AnswerRefused(Exception):
 
 class WriteRefused(Exception):
     """A decision that cannot be recorded as things stand: the message says why, and the way out."""
+
+
+class CallSpent(Exception):
+    """A decision that is not recorded, and whose way out does not lead back to the same call: the message says why, the
+    way out, and not to make that call again."""
 
 
 class EntryStands(Exception):
@@ -130,8 +150,87 @@ class Step(NamedTuple):
     records: list[Record]
 
 
+# The classes of defect a pin break is for, and what each is.
+PIN_BREAK_CLASSES = {
+    "integrity-defect": (
+        "a defect that lets an unchecked tree reach the Epic branch, lets a judge input be forged or skipped, moves the "
+        "Epic branch or a protected branch outside a guarded commit or a landing, or lets a P0 criterion defer"
+    ),
+    "stops-every-story": "a defect that stops every story of the segment",
+}
+# The reasons of the `ruling` entries a re-arm writes in the pin history (rearm.py). An entry of any other reason, or of
+# none, is a pin break.
+_REARMED = ("interpreter-gone", "hooks-rearmed")
+
+
+def _pin_break_answer(answer: str) -> tuple[str, str, str]:
+    """The class, the boundary and the ruling of a pin break, read from the lines of `answer`, each ended by a line feed."""
+    lines = answer.split("\n", 2)
+    if len(lines) == 3 and lines[0].startswith("class:") and lines[1].startswith("boundary:"):
+        ruling_class, boundary = (line.partition(":")[2].strip() for line in lines[:2])
+        if ruling_class in PIN_BREAK_CLASSES and boundary and lines[2].strip():
+            return ruling_class, boundary, lines[2]
+    classes = ", or ".join(f"`{name}`, {meaning}" for name, meaning in PIN_BREAK_CLASSES.items())
+    raise AnswerRefused(
+        "the pin break takes an answer whose first line is `class: <class>`, whose second line is `boundary: <boundary>`, "
+        "and whose lines after those two are the operator's written ruling, with none of the three blank. The class is "
+        f"{classes}. The boundary is the key of the story the break stands after, or the operator's own words where no "
+        "story of the segment has closed"
+    )
+
+
+def _pin_breaks(common_dir: Path, segment: str) -> list[dict]:
+    """The pin breaks the pin history holds of `segment`: its entries of class `ruling`, a re-arm's left out, each taken
+    from either copy, since a launch that stopped between its two appends leaves one copy a line short. Where either copy
+    is absent or does not read, an earlier break may be missing from what is left, and they cannot be counted."""
+    entries, unread = [], []
+    for kind in ("pin-history-copy", "pin-history"):
+        history = ucg_records.record_path(kind, common_dir)
+        try:
+            held = record_io.read_lines(history, schema=pin_common.HISTORY_SCHEMA)
+        except record_io.NewerSchemaError:
+            raise
+        except record_io.RecordError as error:
+            unread.append(str(error))
+        except OSError as error:
+            unread.append(f"{history}: {error.strerror}")
+        else:
+            entries += [entry for entry in held if entry not in entries]
+    if unread:
+        way_out = pin_common.operator_appends(launch_steps.BROKEN_STATE_RULING, common_dir)
+        raise CallSpent(
+            f"the pin breaks of the segment {segment} cannot be counted: {'; '.join(unread)}. The way out: "
+            f"{pin_common.BROKEN_PIN_WAY_OUT}: {way_out}. Do not make the same call again: that pin takes the pinned files "
+            "as they stand at that launch"
+        )
+    return [
+        entry
+        for entry in entries
+        if entry.get("segment") == segment and entry.get("class") == "ruling" and entry.get("reason") not in _REARMED
+    ]
+
+
+def _pin_break(call: Call) -> Step:
+    """The segment's one pin break. The answer is read first, then the breaks the segment has had are counted."""
+    ruling_class, boundary, ruling = _pin_break_answer(call.answer)
+    segment = pin_common.current_segment(call.common_dir)
+    breaks = _pin_breaks(call.common_dir, segment)
+    if breaks:
+        made = f"made at {breaks[-1].get('written_at', 'a time its entry does not give')}"
+        if breaks[-1].get("boundary") is not None:
+            made += f", at the story boundary {breaks[-1]['boundary']!r}"
+        raise CallSpent(
+            f"the segment {segment} has had its one pin break, {made}. The ways out: restore the pinned inputs, or declare "
+            "the boundary in `/ucg-resolve`, which ends the segment. Do not make the same call again: neither way out "
+            "leads back to it"
+        )
+    return Step({"segment": segment, "ruling_class": ruling_class, "boundary": boundary, "ruling": ruling}, [])
+
+
 # Each kind of step-log entry this script writes, and the function of its step.
-STEPS: dict[str, Callable[[Call], Step]] = {}
+STEPS: dict[str, Callable[[Call], Step]] = {
+    launch_steps.PIN_BREAK_RULING: _pin_break,
+}
 
 
 def _answer(file: Path) -> str:
@@ -238,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
         common_dir = ucg_records.find_common_dir()
         handoff = ucg_records.take_handoff(common_dir)
         if args.kind not in STEPS:
-            held = ", ".join(sorted(STEPS)) or "none in this release"
+            held = ", ".join(sorted(STEPS))
             raise AnswerRefused(f"no step is of the kind {args.kind!r}. The kinds it takes: {held}")
         printed = _write(args.kind, Call(common_dir, handoff.session_id, _answer(args.answer_file)))
     except ucg_records.HandoffMissing as missing:
@@ -247,6 +346,9 @@ def main(argv: list[str] | None = None) -> int:
     except AnswerRefused as refused:
         print(f"UltraCode-Goal: {_NOTHING}: {refused}.", file=sys.stderr)
         return 2
+    except CallSpent as spent:
+        print(f"UltraCode-Goal: {_NOTHING}: {spent}.", file=sys.stderr)
+        return 1
     except EntryStands as stands:
         said = str(stands).rstrip(".")
         twice = "Do not make the same call again: it would record the decision twice."

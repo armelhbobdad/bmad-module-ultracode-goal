@@ -135,8 +135,8 @@ real answer.
 `{ucg-root}/scripts/resolve_write.py` is the one writer of the step log and of the records
 an attended step writes. It writes a step's records, then the step-log entry that names
 them, and a record no entry names counts for nothing. Each step this script records names
-its kind, and no step below has one yet: their answers go where section 3 says. For a step
-that has a kind:
+its kind, and one has a kind so far, the pin break below: the answers of the pending
+decisions go where section 3 says. For a step that has a kind:
 
 1. Write the operator's answer word for word, with the Write tool, to
    `.resolve-answer.txt` in the run's own folder, or in
@@ -161,6 +161,37 @@ Any other exit recorded no decision, unless the line on stderr says that the ent
 written: show the operator that line, keep the answer file, and make the same call again
 once what it names is cleared. Where the line says the entry was written, the entry
 stands in the step log: never make that call again, which would record the decision twice.
+
+### The segment's one pin break: `pin-break-ruling`
+
+This step is for an operator who asks for it: a pinned input changed inside a segment, and
+they want the change now, under the same segment. A segment takes one pin break, at a story
+boundary (the guard refuses the call in mid-story), and for two classes only:
+
+- `integrity-defect`: a defect that lets an unchecked tree reach the Epic branch, lets a
+  judge input be forged or skipped, moves the Epic branch or a protected branch outside a
+  guarded commit or a landing, or lets a P0 criterion defer.
+- `stops-every-story`: a defect that stops every story of the segment.
+
+Ask the operator for three things, and choose or word none of them yourself: the class, the
+story boundary (the key of the story the break stands after, or their own words where no
+story of the segment has closed), and their ruling, on as many lines as they give it. The
+answer file holds the three in this form:
+
+```
+class: <class>
+boundary: <story boundary>
+<the operator's ruling>
+```
+
+Then make the call above with the kind `pin-break-ruling`. It writes the step-log entry and
+no other record: the next UCG run's preflight writes the new pin under the same segment, or
+in a new segment where the launch of this one never completed.
+
+Exit 2 names the form and the two classes: ask the operator for what is missing, write the
+answer in that form and call again. Where the line on stderr says that the segment has had
+its one pin break, or that its pin breaks cannot be counted, do not make the same call
+again: show the operator that line, which names the way out.
 
 ## 1. Enumerate the pending decisions
 
