@@ -1604,6 +1604,30 @@
       ],
       "outside": "585bfa8d40b5a3e2d41071d3129e00a2a7ae38d802de5eae0f8a449ee1eb75be",
       "words": "the table one of the three added functions reads holds the skill's new sentence, that one step has a kind so far, in the place of the one that said no step has one; each earlier function stays as it was"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/fixtures/ucg_status/status_render_writes.py.txt",
+      "done": [
+        "regenerated"
+      ],
+      "sha256": "caf53fcae08156843290285c91395cdfdcef94ab1af944b29ccecf67ace428f9",
+      "words": "the shipped renderer plus its one added write, made again for the boundary summary the renderer shows"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_status_renderer.py",
+      "done": [
+        "extended"
+      ],
+      "outside": "12055797cdce6a8cd4dc97dba300bcc3e27b0f743dc606a5cb55635270dc8089",
+      "words": "a test function: the view with the boundary summary leaves the work tree, its common dir and the state root's base as they were, and a copy whose view writes is found"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "20acf9eed7c585d8e5c6907896ddf4d6859019d11f5710e9071e4bf984e2ff64",
+      "words": "the status skill's table of rows now names the boundary summary, and the reviewed sentence before the table takes the rows in, so its digest follows; it says nothing of a hook's rejection"
     }
   ]
 }

@@ -1,0 +1,678 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11,<3.16"
+# dependencies = []
+# ///
+"""The boundary summary: what UCG's records hold of a repository's current segment, computed from those records alone.
+
+A shared kernel module, not a command: scripts import it as
+``from lib import segment_summary``. `boundary_summary.py` prints the summary of
+the working folder's repository, and `status_render.py` the one of the
+repository it is given, with the same lines. It reads and nothing else: it
+writes no file, takes no lock and starts no process. Of the repository it opens
+UCG's records and what `.git` itself points with, so no file a model writes: no
+story file, decision log, run report, ledger or heartbeat.
+
+``of_folder(folder)`` is the summary of the repository that folder lies in, and
+``of_repository(common_dir)`` the one of the repository whose git common dir is
+`common_dir`. Both return plain JSON data, ``pinned`` (whether a segment launch
+pinned it) and ``lines``, which a record can hold. Each line is an object with
+the name of its section (``line``), its ``state``, and the files it was read
+from (``sources``, absolute paths). ``rendered(summary)`` is its text.
+
+The sections, in order:
+
+- ``pin``: what the two pin copies hold.
+- ``segment``: the current segment (``pin_common.current_segment``) and its
+  launch, after each later segment whose record does not read.
+- ``pin-history``: the entries of the segment, in the order the copies hold
+  them, each once, with the copies that hold it.
+- ``step-log``: the entries since the last pin, from where
+  ``launch_steps.step_log_since`` puts its end: the segment's own last pin, or,
+  where the segment's launch did not complete, the last completed launch's.
+- ``breaks-and-re-arms``: the segment's pin breaks and re-arms
+  (``break_and_rearm_lines``).
+- ``recorded-paths``: each field a launch records of the interpreter, git and gh
+  that differs between the last completed launch before the segment's and now.
+  It is told against what that launch itself recorded, where a launch prints its
+  changes against the latest value of that segment, a re-arm's included.
+- ``remediation-commits``: the commits made before a run's first story, as the
+  segment's tip record holds them.
+
+The states of a line:
+
+- ``n/a``: its source first ships in a later release than the pin's
+  (``lib/metrics_sources.py``).
+- ``unreadable``: a source that has shipped is missing or does not read, with
+  the reason. The other sources of the section are still read.
+- ``none``: its source reads, and there is nothing to list.
+- ``read``: what the source holds. ``fields`` are the values as the record holds
+  them; ``unreadable`` names those whose own source does not read, and ``notes``
+  says what the values alone do not.
+
+Whatever else goes wrong in one section, an entry no record can hold among
+them, makes that section one ``unreadable`` line that names the error, and the
+others stand.
+
+In the text each line stands on one line. A value is bare where it is one word
+no other value could be taken for, and else JSON, every character that does not
+print written as a JSON escape, so a text a person typed reads back exactly,
+adds no line and moves no cursor. Nothing is cut. A key a record is meant to
+hold and does not reads ``none recorded``, and a path or a version recorded as
+null ``absent``. The ``schema`` key is left out: a record of a newer one than this
+release reads is ``unreadable``.
+
+Stdlib only.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import stat
+from pathlib import Path
+
+from lib import launch_steps, metrics_sources, pin_common, record_io, ucg_records
+from lib.ids import SEGMENT_ID
+from lib.ucg_records import record_path
+
+READ, NONE, UNREADABLE, NOT_SHIPPED = "read", "none", "unreadable", "n/a"
+# The line of a repository nothing is read from: it is no section, and has no heading.
+REPOSITORY = "repository"
+# The segment-record entry `rearm.py` writes.
+REARM_ENTRY = "rearm"
+
+_INTERPRETER_PATHS = ("start_path", "real_path")
+_OLD_AND_NEW_PATHS = tuple(f"{when}_{field}" for when in ("old", "new") for field in _INTERPRETER_PATHS)
+_EVERY_ENTRY = "so where the last pin stands is not known and every entry of the step log is listed"
+
+
+def _line(name: str, state: str, sources, **held) -> dict:
+    return {"line": name, "state": state, "sources": [str(source) for source in sources], **held}
+
+
+def _item(name: str, fields: dict, sources, *, unreadable=(), notes=()) -> dict:
+    """A line that shows `fields`, the record's schema left out."""
+    held = {key: value for key, value in fields.items() if key != record_io.SCHEMA_KEY}
+    return _line(name, READ, sources, fields=held, unreadable=list(unreadable), notes=list(notes))
+
+
+def _why(error: Exception, path=None) -> str:
+    """The reason a line gives for `error`, met while it read the record at `path`."""
+    if isinstance(error, FileNotFoundError):
+        return "it is absent"
+    if isinstance(error, record_io.RecordError):
+        return str(error).removeprefix(f"{path}: ")
+    if isinstance(error, OSError):
+        return f"it cannot be read ({type(error).__name__})"
+    return f"{type(error).__name__}: {error}"
+
+
+def _unreadable(name: str, path, error: Exception) -> dict:
+    return _line(name, UNREADABLE, [path], text=_why(error, path))
+
+
+def _present(path: Path) -> None:
+    """Raise where no regular file stands at `path`: a pipe would hold the reader for ever."""
+    if not stat.S_ISREG(os.stat(path).st_mode):
+        raise record_io.RecordError("it is no regular file")
+
+
+def _log(path: Path, schema: int) -> list[dict]:
+    """Every entry of the log at `path`, which a launch always writes: one that is absent raises too."""
+    _present(path)
+    return launch_steps.read_log(path, schema)
+
+
+# ---------------------------------------------------------------------------
+# The pin, and the segment
+# ---------------------------------------------------------------------------
+
+
+def _pin_copy(common_dir, kind: str) -> tuple[bytes, dict]:
+    """The bytes and the record of the pin copy `kind`."""
+    path = record_path(kind, common_dir)
+    _present(path)
+    return path.read_bytes(), record_io.read(path, schema=pin_common.PIN_SCHEMA)
+
+
+def _pin_lines(common_dir, _segment) -> list[dict]:
+    lines, held = [], []
+    for kind in ("pin-copy-1", "pin-copy-2"):
+        path = record_path(kind, common_dir)
+        try:
+            data, pin = _pin_copy(common_dir, kind)
+            if kind == "pin-copy-1" and pin_common.read_pin(common_dir) is None:
+                raise record_io.RecordError("it holds no pin UCG reads, which names the common dir it serves, a state root and a manifest")
+        except (OSError, record_io.RecordError) as error:
+            lines.append(_unreadable("pin", path, error))
+            continue
+        held.append((data, pin, path))
+        if kind != "pin-copy-1":
+            continue
+        if metrics_sources.release(pin.get("ucg_version")) is None:
+            lines.append(_line("pin", UNREADABLE, [path], text=f"its ucg_version, {_shown(pin.get('ucg_version'))}, is no release"))
+        if not ucg_records.same_common_dir(pin["common_dir"], common_dir):
+            served = _json(pin["common_dir"])
+            lines.append(_line("pin", READ, [path], text=f"it serves another git common dir, {served}: this repository folder was moved or copied"))
+    same = len(held) == 2 and held[0][0] == held[1][0]
+    shown = [(held[0][1], [path for _data, _pin, path in held])] if same else [(pin, [path]) for _data, pin, path in held]
+    for pin, paths in shown:
+        lines.append(_item("pin", {key: pin[key] for key in _ALWAYS["pin"] if key in pin}, paths))
+    if len(held) == 2 and not same:
+        lines.append(_line("pin", READ, [path for _data, _pin, path in held], text="the two pin copies do not hold the same bytes"))
+    return lines
+
+
+def _segments_folder(common_dir) -> Path:
+    # The folder every segment's folder lies in, found through a segment id that stands for any.
+    return record_path("segment-record", common_dir, segment_id="any", name="any").parent.parent
+
+
+def _segment_record(common_dir, segment: str) -> Path:
+    return record_path("segment-record", common_dir, segment_id=segment, name=pin_common.SEGMENT_RECORD)
+
+
+def _no_segment(name: str, common_dir, more: str = "") -> dict:
+    return _line(name, UNREADABLE, [_segments_folder(common_dir)], text=f"no segment record under it reads{more}")
+
+
+def _pinned_segment(common_dir) -> str | None:
+    """The segment pin copy 1 names; None where that copy does not read or names none."""
+    try:
+        pin = pin_common.read_pin(common_dir) or {}
+    except record_io.NewerSchemaError:
+        return None
+    named = pin.get("segment")
+    return named if isinstance(named, str) and SEGMENT_ID.fullmatch(named) else None
+
+
+def _segment_lines(common_dir, segment: str | None) -> list[dict]:
+    lines = []
+    # A record that reads would make its segment the current one, so none of these does.
+    named = {*pin_common.segments_latest_first(common_dir), _pinned_segment(common_dir)} - {None}
+    for later in sorted((name for name in named if segment is None or name > segment), reverse=True):
+        path = _segment_record(common_dir, later)
+        try:
+            _log(path, pin_common.SEGMENT_SCHEMA)
+        except (OSError, record_io.RecordError) as error:
+            lines.append(_unreadable("segment", path, error))
+    if segment is None:
+        return [*lines, _no_segment("segment", common_dir)]
+    path = _segment_record(common_dir, segment)
+    try:
+        launches = [entry for entry in _log(path, pin_common.SEGMENT_SCHEMA) if entry.get("entry") == pin_common.LAUNCH_ENTRY]
+    except (OSError, record_io.RecordError) as error:
+        return [*lines, _unreadable("segment", path, error)]
+    if not launches:
+        text = f"the launch of {segment} did not complete: its record holds no {pin_common.LAUNCH_ENTRY} entry"
+        return [*lines, _line("segment", READ, [path], text=text)]
+    told = {"segment": segment, **{key: launches[0][key] for key in ("reason", "launched_at") if key in launches[0]}}
+    return [*lines, _item("segment", told, [path])]
+
+
+# ---------------------------------------------------------------------------
+# The pin history
+# ---------------------------------------------------------------------------
+
+
+def _histories(common_dir, name: str) -> tuple[list[dict], list[tuple[Path, bytes, list[bytes]]]]:
+    """The `unreadable` line of each pin-history copy that does not read, for the section `name`, and each one that
+    does: its path, its bytes, and its lines by the log rule."""
+    lines, copies = [], []
+    for kind in ("pin-history-copy", "pin-history"):
+        path = record_path(kind, common_dir)
+        try:
+            _present(path)
+            data = path.read_bytes()
+            held = record_io.log_lines(data)
+            for line in held:
+                record_io.check(json.loads(line), schema=pin_common.HISTORY_SCHEMA)
+        except (OSError, record_io.RecordError) as error:
+            lines.append(_unreadable(name, path, error))
+        else:
+            copies.append((path, data, held))
+    return lines, copies
+
+
+def _merged(copies: list[tuple[Path, bytes, list[bytes]]]) -> list[tuple[bytes, list[Path]]]:
+    """Each line of the pin-history copies `copies`, once, with the copies that hold it: in the order the first copy
+    holds them, a line only the second holds after the one it follows there."""
+    order: list[bytes] = []
+    for _path, _data, lines in copies:
+        place = 0
+        for line in lines:
+            if line not in order:
+                order.insert(place, line)
+            place = order.index(line) + 1
+    return [(line, [path for path, _data, lines in copies if line in lines]) for line in order]
+
+
+def _entries_of(copies, segment: str) -> list[tuple[str, dict, list[Path]]]:
+    """Each pin-history entry of `segment`, one that names no segment among them, with its hash and the copies that
+    hold it. An entry of another segment is left out."""
+    found = []
+    for line, paths in _merged(copies):
+        entry = json.loads(line)
+        named = entry.get("segment")
+        if named == segment or not (isinstance(named, str) and SEGMENT_ID.fullmatch(named)):
+            found.append((pin_common.line_hash(line), entry, paths))
+    return found
+
+
+def _carried(entry: dict) -> list[str]:
+    """The hashes of the pin-history entries the segment-record entry `entry` carries."""
+    hashes = entry.get(pin_common.CARRIED_KEY)
+    return [value for value in hashes if isinstance(value, str)] if isinstance(hashes, list) else []
+
+
+def _pin_history_lines(common_dir, segment: str | None) -> list[dict]:
+    if segment is None:
+        return [_no_segment("pin-history", common_dir)]
+    lines, copies = _histories(common_dir, "pin-history")
+    if not copies:
+        return lines
+    paths = [path for path, _data, _held in copies]
+    found = _entries_of(copies, segment)
+    lines += [_item("pin-history", entry, held_by) for _digest, entry, held_by in found]
+    # A launch and a pin break write the entry that carries these hashes last, once both copies hold the lines.
+    record = _segment_record(common_dir, segment)
+    written = (pin_common.LAUNCH_ENTRY, launch_steps.PIN_BREAK_CLOSING)
+    completed = [entry for entry in pin_common.segment_entries(common_dir, segment) or () if entry.get("entry") in written]
+    held = {pin_common.line_hash(line) for _path, _data, held_lines in copies for line in held_lines}
+    lost = list(dict.fromkeys(digest for entry in completed for digest in _carried(entry) if digest not in held))
+    which = "neither copy" if len(copies) == 2 else "no copy that reads"
+    for digest in lost:
+        text = f"{which} holds the entry whose hash is {_shown(digest)}, which the segment's record carries"
+        lines.append(_line("pin-history", UNREADABLE, [*paths, record], text=text))
+    if len(copies) == 2 and not pin_common.histories_agree(copies[0][1], copies[1][1], pin_common.carried_hashes(common_dir)):
+        lines.append(_line("pin-history", READ, paths, text="the two pin-history copies do not agree"))
+    if not found and not lost:
+        lines.append(_line("pin-history", NONE, paths, text=f"none: no entry of {segment}"))
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# The step log since the last pin
+# ---------------------------------------------------------------------------
+
+
+def _listing(common_dir, segment: str) -> Path:
+    return record_path("segment-record", common_dir, segment_id=segment, name=launch_steps.STEP_LOG_LISTING)
+
+
+def _ends(entries: list[dict]) -> list[int]:
+    """Where each step-log listing of `entries` says the step log ended."""
+    return [entry["to"] for entry in entries if isinstance(entry.get("to"), int) and not isinstance(entry["to"], bool)]
+
+
+def _empty_step_log(common_dir, log: Path) -> dict:
+    """The line of a step log that is absent or holds no entry. It holds none before the first decision; where another
+    record shows that it held one, a listing of a segment that counts one or a segment record that carries the hash of
+    one it consumed, it lost it. Where none does and one of those records does not read, that is not known."""
+    unread = None
+    for segment in pin_common.segments_latest_first(common_dir):
+        for path in (_listing(common_dir, segment), _segment_record(common_dir, segment)):
+            try:
+                entries = _log(path, launch_steps.LISTING_SCHEMA)
+            except FileNotFoundError:
+                continue
+            except (OSError, record_io.RecordError) as error:
+                why = f"{_why(error, path)}, so whether the step log held an entry is not known"
+                unread = unread or _line("step-log", UNREADABLE, [path], text=why)
+                continue
+            if any(end > 0 for end in _ends(entries)) or any(entry.get(launch_steps.CONSUMED_KEY) for entry in entries):
+                text = "it holds no entry, and another record shows that it held one"
+                return _line("step-log", UNREADABLE, [log, path], text=text)
+    return unread or _line("step-log", NONE, [log], text="none: no decision has been recorded")
+
+
+def _step_log_lines(common_dir, segment: str | None) -> list[dict]:
+    log = record_path("step-log", common_dir)
+    try:
+        if os.path.lexists(log):
+            _present(log)
+        entries = launch_steps.step_log_entries(common_dir)
+    except (OSError, record_io.RecordError) as error:
+        return [_unreadable("step-log", log, error)]
+    if not entries:
+        return [_empty_step_log(common_dir, log)]
+    if segment is None:
+        return [_no_segment("step-log", common_dir, f", {_EVERY_ENTRY}"), *(_item("step-log", entry, [log]) for entry in entries)]
+    since, start, lines, sources = pin_common.last_launch_segment(common_dir), 0, [], [log]
+    where = _segment_record(common_dir, segment)
+    try:
+        # Whether the pin of a re-arm's listing completed is read from both pin-history copies, a folder there as none.
+        for kind in ("pin-history-copy", "pin-history"):
+            where = record_path(kind, common_dir)
+            if where.exists() and not where.is_dir():
+                _present(where)
+        # The segment's own listing, of its launch, a pin break or a re-arm, once the pin it was made for completed.
+        where = _segment_record(common_dir, segment)
+        if launch_steps.completed_listings(common_dir, segment):
+            since = segment
+        if since is not None:
+            where = _listing(common_dir, since)
+            sources = [log, where]
+            listed = _log(where, launch_steps.LISTING_SCHEMA)
+            completed = launch_steps.completed_listings(common_dir, since)
+            ends = _ends([entry for entry in listed if pin_common.entry_hash(entry) in completed])
+            if not ends:
+                raise record_io.RecordError("it holds no listing of a completed pin")
+            if not 0 <= ends[-1] <= len(entries):
+                text = f"it holds fewer entries ({len(entries)}) than the last pin's listing counts ({ends[-1]}), so every entry of the step log is listed"
+                lines = [_line("step-log", UNREADABLE, sources, text=text)]
+            start, entries = launch_steps.step_log_since(common_dir, since)
+    except Exception as error:  # noqa: BLE001 (whatever keeps the start from being told, the entries are still listed)
+        lines += [_line("step-log", UNREADABLE, [where], text=f"{_why(error, where)}, {_EVERY_ENTRY}")]
+    lines += [_item("step-log", entry, [log]) for entry in entries[start:]]
+    return lines or [_line("step-log", NONE, sources, text="none: no entry since the last pin")]
+
+
+# ---------------------------------------------------------------------------
+# Pin breaks and re-arms
+# ---------------------------------------------------------------------------
+
+_RULING_FIELDS = ("reason", "old_pin_digest", "new_pin_digest", "ruling", "ruling_class", "boundary")
+
+
+def break_and_rearm_lines(common_dir, segment: str) -> list[dict]:
+    """The lines of the pin breaks and re-arms of `segment`, the current segment or one that ended.
+
+    One line for each `pin-break` and `rearm` entry of its record, in order, joined by the hash it carries to the
+    `ruling` entry of the pin history, which holds its reason, its pin digests and the operator's ruling. The old
+    interpreter paths are the ones the record held before that entry, the new ones the entry's own. A pin break no
+    `pin-break-consumed` entry follows stopped part way, and the one that ran again is another line. A re-arm that wrote
+    no pin has no `ruling` entry. A `ruling` entry of the segment no such entry carries is a line too, after them."""
+    name, record = "breaks-and-re-arms", _segment_record(common_dir, segment)
+    lines, copies = _histories(common_dir, name)
+    read = [path for path, _data, _held in copies]
+    try:
+        entries = _log(record, pin_common.SEGMENT_SCHEMA)
+    except (OSError, record_io.RecordError) as error:
+        lines.append(_unreadable(name, record, error))
+        entries = []
+    else:
+        read.insert(0, record)
+    rulings = {digest: (entry, paths) for digest, entry, paths in _entries_of(copies, segment) if entry.get("class") == "ruling"}
+    items, joined, held = [], set(), {}
+    for index, entry in enumerate(entries):
+        own = {field: entry[field] for field in _INTERPRETER_PATHS if field in entry}
+        kind = entry.get("entry")
+        if kind in (launch_steps.PIN_BREAK_ENTRY, REARM_ENTRY):
+            carried = _carried(entry)
+            found = [digest for digest in carried if digest in rulings]
+            joined.update(found)
+            fields = {key: entry[key] for key in ("entry", "written_at") if key in entry}
+            fields.update({f"old_{field}": value for field, value in held.items()})
+            fields.update({f"new_{field}": value for field, value in own.items()})
+            if pin_common.PIN_DIGEST_KEY in entry:
+                fields["new_pin_digest"] = entry[pin_common.PIN_DIGEST_KEY]
+            stopped = []
+            if kind == launch_steps.PIN_BREAK_ENTRY and not _closed(entries[index + 1 :]):
+                stopped = [f"it stopped part way, since no {launch_steps.PIN_BREAK_CLOSING} entry follows it"]
+            for ruling, paths in (rulings[digest] for digest in found):
+                told = {**fields, **{key: ruling[key] for key in _RULING_FIELDS if key in ruling}}
+                items.append(_item(name, told, [record, *paths], notes=stopped))
+            if carried and not found:
+                note = f"no pin-history copy that reads holds the ruling entry it carries, {_shown(carried[-1])}"
+                sources = [record, *(path for path, _data, _held in copies)]
+                items.append(_item(name, fields, sources, unreadable=("reason", "old_pin_digest"), notes=[note, *stopped]))
+            elif not carried:
+                items.append(_item(name, fields, [record], notes=["it wrote no pin", *stopped]))
+        held.update(own)
+    for digest, (ruling, paths) in rulings.items():
+        if digest not in joined:
+            fields = {key: ruling[key] for key in ("written_at", *_RULING_FIELDS) if key in ruling}
+            note = f"no {launch_steps.PIN_BREAK_ENTRY} or {REARM_ENTRY} entry of the segment's record carries it"
+            items.append(_item(name, fields, [*paths, record], unreadable=("entry", *_OLD_AND_NEW_PATHS), notes=[note]))
+    if not items and read:
+        lines.append(_line(name, NONE, read, text=f"none: no pin break and no re-arm of {segment}"))
+    return lines + items
+
+
+def _closed(later: list[dict]) -> bool:
+    """Whether the closing entry of a pin break is among the entries `later`, after it and before the next one's."""
+    for entry in later:
+        if entry.get("entry") == launch_steps.PIN_BREAK_CLOSING:
+            return True
+        if entry.get("entry") == launch_steps.PIN_BREAK_ENTRY:
+            return False
+    return False
+
+
+def _break_and_rearm_lines(common_dir, segment: str | None) -> list[dict]:
+    return [_no_segment("breaks-and-re-arms", common_dir)] if segment is None else break_and_rearm_lines(common_dir, segment)
+
+
+# ---------------------------------------------------------------------------
+# The recorded interpreter and tool paths
+# ---------------------------------------------------------------------------
+
+
+def _recorded(entries: list[dict]) -> dict:
+    """The latest value `entries` of a segment record hold of each field a launch records, a null one kept."""
+    held = {}
+    for entry in entries:
+        held.update({field: entry[field] for field in launch_steps.RECORDED_FIELDS if field in entry})
+    return held
+
+
+def _recorded_path_lines(common_dir, segment: str | None) -> list[dict]:
+    name = "recorded-paths"
+    if segment is None:
+        return [_no_segment(name, common_dir)]
+    record = _segment_record(common_dir, segment)
+    now = _recorded(_log(record, pin_common.SEGMENT_SCHEMA))
+    lines = []
+    for earlier in (found for found in pin_common.segments_latest_first(common_dir) if found < segment):
+        path = _segment_record(common_dir, earlier)
+        try:
+            entries = _log(path, pin_common.SEGMENT_SCHEMA)
+        except (OSError, record_io.RecordError) as error:
+            lines.append(_unreadable(name, path, error))
+            continue
+        launch = next((index for index, entry in enumerate(entries) if entry.get("entry") == pin_common.LAUNCH_ENTRY), None)
+        if launch is None:
+            continue
+        then = _recorded(entries[: launch + 1])
+        # A field neither record holds is no field that stayed the same.
+        changed = [field for field in launch_steps.RECORDED_FIELDS if field not in then or field not in now or then[field] != now[field]]
+        for field in changed:
+            held = {key: values[field] for key, values in (("old", then), ("new", now)) if field in values}
+            lines.append(_item(name, {"field": field, **held, "since": earlier}, [path, record]))
+        if not changed:
+            lines.append(_line(name, NONE, [path, record], text=f"none changed since the launch of {earlier}"))
+        return lines
+    text = f"none: no launch before the one of {segment} completed, so there is nothing to compare with"
+    return [*lines, _line(name, NONE, [_segments_folder(common_dir)], text=text)]
+
+
+# ---------------------------------------------------------------------------
+# Remediation commits
+# ---------------------------------------------------------------------------
+
+
+def _remediation_lines(common_dir, segment: str | None) -> list[dict]:
+    name = "remediation-commits"
+    if segment is None:
+        return [_no_segment(name, common_dir)]
+    path = record_path("tip-record", common_dir, segment_id=segment)
+    try:
+        _present(path)
+        entries = ucg_records.tip_entries(common_dir, segment)
+        if not entries:
+            raise record_io.RecordError("it holds no entry, and a segment launch writes its first")
+    except (OSError, record_io.RecordError) as error:
+        return [_unreadable(name, path, error)]
+    commits = [_item(name, entry, [path]) for entry in entries if entry.get("entry") == ucg_records.REMEDIATION_ENTRY]
+    return commits or [_line(name, NONE, [path], text=f"none: no remediation commit of {segment}")]
+
+
+# ---------------------------------------------------------------------------
+# The summary
+# ---------------------------------------------------------------------------
+
+# Each section: its name, its heading, the record a line names where the section fails as a whole, and its lines.
+_SECTIONS = (
+    ("pin", "Pin", "pin-copy-1", _pin_lines),
+    ("segment", "Segment", "segment-record", _segment_lines),
+    ("pin-history", "Pin history of the segment", "pin-history-copy", _pin_history_lines),
+    ("step-log", "Step log since the last pin", "step-log", _step_log_lines),
+    ("breaks-and-re-arms", "Pin breaks and re-arms of the segment", "segment-record", _break_and_rearm_lines),
+    (
+        "recorded-paths",
+        "Interpreter, git and gh since the last completed launch before the segment's",
+        "segment-record",
+        _recorded_path_lines,
+    ),
+    ("remediation-commits", "Remediation commits of the segment", "tip-record", _remediation_lines),
+)
+
+
+def _pinned_version(common_dir):
+    """The UCG version pin copy 1 names; None where that copy does not read."""
+    try:
+        return (pin_common.read_pin(common_dir) or {}).get("ucg_version")
+    except record_io.NewerSchemaError:
+        return None
+
+
+def _failed(name: str, kind: str, common_dir, segment: str | None, error: Exception) -> dict:
+    """The one line of a section that met `error`, which nothing in it foresaw."""
+    if segment is None and "{segment_id}" in ucg_records.RECORD_KINDS[kind][1]:
+        source = _segments_folder(common_dir)
+    else:
+        source = record_path(kind, common_dir, segment_id=segment, name=pin_common.SEGMENT_RECORD)
+    return _line(name, UNREADABLE, [source], text=_why(error, source))
+
+
+def of_repository(common_dir) -> dict:
+    """The summary of the repository whose git common dir is `common_dir`."""
+    copies = ucg_records.common_dir_home(common_dir)
+    try:
+        if not pin_common.has_pin(common_dir):
+            looked_in = [copies, ucg_records.state_root(common_dir)]
+            return {"pinned": False, "lines": [_line(REPOSITORY, NONE, looked_in, text="no segment launch has pinned this repository")]}
+        version, segment = _pinned_version(common_dir), pin_common.current_segment(common_dir)
+    except Exception as error:  # noqa: BLE001 (a state root that cannot be placed, say: the one line names it)
+        return {"pinned": False, "lines": [_line(REPOSITORY, UNREADABLE, [copies], text=_why(error))]}
+    lines = []
+    for name, _heading, kind, lines_of in _SECTIONS:
+        if not metrics_sources.shipped(name, version):
+            release = metrics_sources.FIRST_SHIPPED[name]
+            text = f"its source first ships in UCG {release}, and the pin names UCG {_shown(version)}"
+            lines.append(_line(name, NOT_SHIPPED, [record_path("pin-copy-1", common_dir)], text=text))
+            continue
+        try:
+            told = lines_of(common_dir, segment)
+            # A record must be able to hold the summary, and its text must be one that prints.
+            record_io.encode_line({record_io.SCHEMA_KEY: 1, "lines": told})
+            rendered_lines(told)
+        except Exception as error:  # noqa: BLE001 (the line names it, and the other sections stand)
+            told = [_failed(name, kind, common_dir, segment, error)]
+        lines += told
+    return {"pinned": True, "lines": lines}
+
+
+def of_folder(folder=None) -> dict:
+    """The summary of the repository `folder` lies in, the working folder where it is None."""
+    where = "." if folder is None else folder
+    try:
+        where = os.path.realpath(where)
+        common_dir = ucg_records.find_common_dir(where)
+    except (ucg_records.GitLayoutError, OSError) as error:
+        return {"pinned": False, "lines": [_line(REPOSITORY, NONE, [where], text=f"this folder lies in no git repository UCG reads: {error}")]}
+    return of_repository(common_dir)
+
+
+# ---------------------------------------------------------------------------
+# Its text
+# ---------------------------------------------------------------------------
+
+# The keys a line of each section shows first, in this order, whether the record holds them or not. Every other key it
+# holds follows, by name.
+_ALWAYS = {
+    "pin": ("ucg_version", "pin_digest", "segment", "written_at"),
+    "segment": ("segment", "reason", "launched_at"),
+    "pin-history": ("class", "reason", "written_at"),
+    "step-log": ("entry", "written_at", "session_id", launch_steps.RECORDS_KEY, "answer"),
+    "breaks-and-re-arms": ("entry", "reason", "written_at", "old_pin_digest", "new_pin_digest", *_OLD_AND_NEW_PATHS),
+    "recorded-paths": ("field", "old", "new", "since"),
+    "remediation-commits": ("branch", "old_tip", "new_tip", "written_at", "paths"),
+}
+# The values shown as JSON whatever they hold: the texts a person typed.
+_TYPED = frozenset({"answer", "ruling", "boundary"})
+# The values that are a path, or a version beside one, where null is how a launch records an absent tool.
+_PATHS = frozenset({"old", "new", *_OLD_AND_NEW_PATHS})
+# A word that reads as itself beside `: `, `; `, `, ` and the brackets of a source. A path starts with none of these.
+_WORD = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:+/@-]*", re.ASCII)
+_NOT_WORDS = frozenset({"none", "absent", UNREADABLE, NOT_SHIPPED})
+
+
+def _escaped(text: str) -> str:
+    """`text` with every character that does not print written as a JSON string writes it escaped."""
+    return "".join(character if character.isprintable() else json.dumps(character)[1:-1] for character in text)
+
+
+def _json(value) -> str:
+    return _escaped(json.dumps(value, ensure_ascii=False, sort_keys=True))
+
+
+def _shown(value) -> str:
+    """`value` as it is where it is one word that reads as no JSON value and none of the words a line uses for a value
+    that is not there; else as JSON."""
+    if not isinstance(value, str) or not _WORD.fullmatch(value) or value in _NOT_WORDS:
+        return _json(value)
+    try:
+        json.loads(value)
+    except ValueError:
+        return value
+    return _json(value)
+
+
+def _field(key: str, line: dict) -> str:
+    """The field `key` of the line `line`."""
+    if key in line["unreadable"]:
+        shown = UNREADABLE
+    elif key not in line["fields"]:
+        shown = "none recorded"
+    elif line["fields"][key] is None and key in _PATHS:
+        shown = "absent"
+    else:
+        shown = (_json if key in _TYPED else _shown)(line["fields"][key])
+    return f"{_shown(key)}: {shown}"
+
+
+def _source(path: str) -> str:
+    return path if path.isprintable() and not re.search(r'[\s",\[\]\\]', path) else _json(path)
+
+
+def rendered_lines(lines: list[dict]) -> list[str]:
+    """The text of each of `lines`, in order: what it says, then its sources in brackets."""
+    told = []
+    for line in lines:
+        if "fields" in line:
+            first = _ALWAYS[line["line"]]
+            rest = sorted(key for key in line["fields"] if key not in first)
+            text = "; ".join([*(_field(key, line) for key in (*first, *rest)), *map(_escaped, line["notes"])])
+        else:
+            text = _escaped(line["text"])
+        if line["state"] in (UNREADABLE, NOT_SHIPPED):
+            text = f"{line['state']}: {text}"
+        told.append(f"- {text} [{', '.join(map(_source, line['sources']))}]")
+    return told
+
+
+def rendered(summary: dict) -> list[str]:
+    """The text of `summary`, a line each, with a heading for it and one for each section."""
+    headings = {name: heading for name, heading, _kind, _lines_of in _SECTIONS}
+    told, above = ["## Boundary summary", ""], None
+    for line in summary["lines"]:
+        if line["line"] != above:
+            above = line["line"]
+            heading = [f"### {headings[above]}", ""] if above in headings else []
+            told += [*([""] if told[-1] else []), *heading]
+        told += rendered_lines([line])
+    return [*told, ""]

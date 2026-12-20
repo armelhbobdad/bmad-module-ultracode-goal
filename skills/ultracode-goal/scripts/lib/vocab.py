@@ -182,6 +182,7 @@ GIT_PROGRAM_KEYS = (
 )
 
 KERNEL_SCRIPTS = (
+    "boundary_summary.py",
     "carry_build_cache.py",
     "claim_check.py",
     "drive_epic.py",

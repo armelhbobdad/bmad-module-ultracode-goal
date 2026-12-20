@@ -1,6 +1,6 @@
 ---
 name: ucg-status
-description: Read-only status view over an ultracode-goal run, rendered from the files that run already wrote - the heartbeat snapshot, the decision-log tail, the deferred-work ledger, the escalation sidecars, and an index of known run folders. Launches nothing, attaches to nothing, writes nothing. Use when an operator asks "what is this run doing", wants to check on a long or headless run, asks which runs exist or whether one is still live, or runs `/ucg-status`.
+description: Read-only status view over an ultracode-goal run, rendered from the files that run already wrote - the heartbeat snapshot, the decision-log tail, the deferred-work ledger, the escalation sidecars, and an index of known run folders - and the boundary summary, which lists what UCG's own records hold of the repository's current segment. Launches nothing, attaches to nothing, writes nothing. Use when an operator asks "what is this run doing", wants to check on a long or headless run, asks which runs exist or whether one is still live, or runs `/ucg-status`.
 ---
 
 # UCG Status
@@ -10,6 +10,8 @@ description: Read-only status view over an ultracode-goal run, rendered from the
 `/ucg-status` answers **"what is this run doing"** from artifacts alone. It is the read
 side over what the spine already produces: it starts no run, attaches to no session,
 resumes nothing, and writes nothing. Everything it shows was on disk before it ran.
+Beside the run it shows the **boundary summary**: what UCG's own records hold of the
+repository's current segment, whether a run has started or not.
 
 That read-only property is the whole point, not a limitation. A status view is most
 useful against a run that is currently going, and a reader that touched the run's
@@ -140,8 +142,10 @@ flag is where an operator whose runs live elsewhere says so. Only the runs index
 
 `--impl-artifacts` is required and the renderer refuses to run without it (exit 2, nothing
 rendered). Every **source** it reads is optional: an absent, empty or unparseable file
-renders `n/a` and the render continues. That split is deliberate and matches the rest of
-the module; `status_render.py` carries the reasoning behind it.
+of the run renders `n/a` and the render continues, as it does where a record of the
+boundary summary does not read, which that summary says in its own words (see below). That
+split is deliberate and matches the rest of the module; `status_render.py` carries the
+reasoning behind it.
 
 Pass `--impl-artifacts <dir>` yourself when the operator names an **isolated-track** run,
 taking the dir that run recorded in its `.decision-log.md`
@@ -159,12 +163,14 @@ Three things are worth saying out loud alongside it:
 
 - **The `[machine-derived]` suffix is exclusive.** Only two rendered fields carry it: the
   gate's own reason strings, copied across unedited from the gate result the spine last
-  read, and the turn counter the Stop hook maintains. Every other row is copied from an
-  artifact a model wrote - except the runs index's `live` / `terminal` word, which the
-  renderer derives from the files on disk, not from anything a model maintained.
-- **`no run:` means no heartbeat file, not a broken read.** The runs index still renders
-  below it, so a reader who is simply pointed at the wrong artifacts directory can see
-  which runs do exist.
+  read, and the turn counter the Stop hook maintains. The other rows about a run are copied
+  from artifacts a model wrote - except the runs index's `live` / `terminal` word, which the
+  renderer derives from the files on disk, not from anything a model maintained. The lines
+  of the boundary summary come from no such artifact: each names, in brackets, the record
+  it was read from, which UCG's scripts write, and the operator too where it is the step log.
+- **`no run:` means no heartbeat file, not a broken read.** The boundary summary and the
+  runs index still render below it, so a reader who is simply pointed at the wrong artifacts
+  directory can see which runs do exist.
 - **`live` means no run report is on disk yet, not that a process is attached.** A run
   whose session died mid-flight renders `live` for good. The one recency signal is the
   heartbeat's `Updated` row, and it belongs to the run that wrote the heartbeat rather
@@ -187,7 +193,24 @@ Three things are worth saying out loud alongside it:
 | escalations | one block per escalation on disk (see below) |
 | deferred work | every row of the ledger, across every run it has accumulated |
 | decision log tail | the run's own account of itself, last lines - only when `--run-dir` was passed (§1) |
+| boundary summary | what UCG's records hold of the current segment of the repository `--repo` names: the pin, the launch, the pin history, the step log since the last pin, the pin breaks and re-arms, the changed interpreter, `git` and `gh`, and the remediation commits (see below) |
 | runs index | every known run folder, `terminal` once it holds a run report, else `live` |
+
+**The boundary summary describes the repository, not the run.** The view reads it from the
+records each time, starts nothing for it and stores nothing. Three words stand for a line
+with nothing to show, and they mean different things:
+
+- `n/a`: the record the line is read from first ships in a later UCG release than the one
+  the pin names. Nothing is wrong.
+- `unreadable`: a record the pinned release writes is missing, does not read, or holds less
+  than another record shows. The line names the file and the reason: report it, since the
+  summary may then leave something out.
+- `none`: the record reads, and there is nothing to list, or no earlier launch to compare
+  with.
+
+Print a value as it stands: a text an operator typed is shown as JSON, its line ends
+escaped, so it cannot pass for a line of the render. Where no segment launch has pinned the
+repository, or `--repo` lies in no git repository, one line says so.
 
 **Escalations render from the typed sidecar where one exists.** Where no readable one does,
 the block carries one of two lines, and they mean different things:

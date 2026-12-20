@@ -70,6 +70,7 @@ skills/ultracode-goal/
 │   ├── gate_trail.py              #   per-story evidence trail (gate-trail.md) at finalize
 │   ├── formalize_check.py         #   readiness kernel behind the /ucg-formalize gate
 │   ├── status_render.py           #   read-side render behind /ucg-status
+│   ├── boundary_summary.py        #   prints the boundary summary: what UCG's records hold of the repository's current segment
 │   ├── red_ids.py                 #   preflight-RED identity (the resolve join key)
 │   ├── story_sizing.py            #   decomposition sizing + parent-AC claim reconciliation + split record
 │   ├── claim_check.py             #   pre-commit: paths a message names that the staged diff skips
@@ -86,9 +87,11 @@ skills/ultracode-goal/
 │   ├── lib/ids.py                 #   the one home of the id formats: run, segment and RED ids
 │   ├── lib/launch_steps.py        #   the segment launch steps, some of which rearm.py runs too: the interpreter chooser, the git and gh paths, the arming of UCG's hooks and allow rule in the kernel start form, the segment record's writer and the step-log listing
 │   ├── lib/mem_common.py          #   shared Cross-Session Recall primitives and the run store
+│   ├── lib/metrics_sources.py     #   the release that first ships the source of each line of the boundary summary
 │   ├── lib/native_windows.py      #   the refusal on native Windows every kernel script calls first, and the hooks' warning
 │   ├── lib/pin_common.py          #   the pin library: has_pin, opt_in_state, the manifest, the pin and pin-history writer
 │   ├── lib/record_io.py           #   atomic record writes, locked log appends, canonical hashes, schema-aware reads
+│   ├── lib/segment_summary.py     #   computes the boundary summary from UCG's records, read-only, and renders it, for boundary_summary.py and /ucg-status
 │   ├── lib/start_check.py         #   the start-time checks every kernel script runs after the native-Windows refusal: the tested range, and the kernel start form on a pinned repository
 │   ├── lib/ucg_records.py         #   the one record resolver: the state root, the common dir's copies, every record's path; also the walk to the Claude Code process a script runs under, the handoff slots, and the run records a session's run and current story are read from
 │   ├── lib/vocab.py               #   the one vocabulary: kinds, classes, reasons, rule ids, the kernel script list
