@@ -146,16 +146,22 @@ of the kinds ``boundary-declaration``, ``pin-break-ruling`` and
 ``broken-state-ruling`` (``TRIGGER_KINDS``, by the key ``entry``) are the ones
 a launch consumes, by writing the sha256 of each entry's line, as the record
 writer writes it, under ``consumed_step_log_entries`` (``CONSUMED_KEY``) in its
-carrier. No kernel script writes the step log: the operator appends each entry
-in a terminal outside the session, as the line a refusal names
+carrier. Two hands write the step log: ``resolve_write.py``, the one kernel
+script that does, and the operator, who appends an entry of those kinds in a
+terminal outside the session, as the line a refusal names
 (``pin_common.operator_appends``). So a line there that holds only white
 space (a file made with ``echo >``, a blank line an editor leaves) is no
 entry, a last line an editor saved with no line feed is read as a whole line,
 and a line that does not read, after the last whole entry too, or that UCG
 cannot write back as a line (a NaN, a lone surrogate), refuses naming the line
 by its place in the file and the way out of mending or removing it outside the
-session (``STEP_LOG_WAY_OUT``), where a
-log UCG writes names its lines put back as UCG wrote them (``LOG_WAY_OUT``).
+session (``STEP_LOG_WAY_OUT``), where a log UCG alone writes names its lines
+put back as UCG wrote them (``LOG_WAY_OUT``). A piece an append of
+``resolve_write.py`` cut off refuses the log in the same words, until the next
+write of that script names it.
+``attested(common_dir, path, entries)`` is the one rule for a record only an
+attended step writes: it counts where a step-log entry names its log and its
+sha256 under ``records``, and for nothing where none does.
 ``pending_entries(common_dir)`` gives the
 entries no carrier holds the hash of, ``unfinished(common_dir, current)``
 whether the latest segment holds no completed launch, and
@@ -812,10 +818,12 @@ STEP_LOG_LISTING = "step-log-listing"
 LISTING_DIGEST_KEY = "step_log_listing_digest"
 STEP_LOG_SCHEMA = 1
 LISTING_SCHEMA = 1
+# The key a step-log entry names the records its step wrote under.
+RECORDS_KEY = "records"
 
 
-# What a refusal on a log that does not read as one names as the way out: for a log UCG writes, its lines put back;
-# for the step log, which only the operator writes, the line it names mended or removed.
+# What a refusal on a log that does not read as one names as the way out: for a log UCG alone writes, its lines put
+# back; for the step log, which the operator writes by hand as well, the line it names mended or removed.
 LOG_WAY_OUT = "put its lines back as UCG wrote them, outside the session"
 STEP_LOG_WAY_OUT = "mend or remove that line, outside the session"
 
@@ -825,10 +833,10 @@ def read_log(path, schema: int, *, operator: bool = False) -> list[dict]:
     that release, where an entry carries a schema a newer UCG release wrote; record_io.RecordError, naming the file,
     the line and the way out, where it does not read as a log; and the OSError of a read that fails otherwise, which
     names the file. A log a launch reads as holding no entry sets what it consumed pending again. With `operator`, the
-    log is one only the operator writes, the step log (record_io.read_lines): a line that holds only white space is no
-    entry, a last line with no line feed is read as a whole line, a line after the last whole entry and an entry UCG
-    cannot write back refuse it, each refusal naming the line by its place in the file, and the way out is the line
-    mended or removed (STEP_LOG_WAY_OUT), not put back as UCG wrote it (LOG_WAY_OUT)."""
+    log is one the operator writes by hand as well, the step log (record_io.read_lines): a line that holds only white
+    space is no entry, a last line with no line feed is read as a whole line, a line after the last whole entry and an
+    entry UCG cannot write back refuse it, each refusal naming the line by its place in the file, and the way out is
+    the line mended or removed (STEP_LOG_WAY_OUT), not put back as UCG wrote it (LOG_WAY_OUT)."""
     try:
         return record_io.read_lines(path, schema=schema, operator=operator)
     except FileNotFoundError:
@@ -861,10 +869,28 @@ def refuse_unreadable_logs(common_dir, since: str | None) -> None:
 
 
 def step_log_entries(common_dir) -> list[dict]:
-    """Every entry of the step log, in order, read as a log only the operator writes (read_log's `operator`): a line
-    that holds only white space is no entry, and a line that does not read is named with the way out of mending or
-    removing it."""
+    """Every entry of the step log, in order, read as a log the operator writes by hand as well (read_log's `operator`):
+    a line that holds only white space is no entry, and a line that does not read is named with the way out of mending
+    or removing it."""
     return read_log(record_path("step-log", common_dir), STEP_LOG_SCHEMA, operator=True)
+
+
+def named_record(common_dir, path, entry: dict) -> dict:
+    """What a step-log entry holds under RECORDS_KEY of `entry`, a record in the log at `path`: the log, from the state
+    root, and the sha256 of the record's line."""
+    return {"record": Path(path).relative_to(state_root(common_dir)).as_posix(), "sha256": pin_common.entry_hash(entry)}
+
+
+def attested(common_dir, path, entries: list[dict]) -> list[dict]:
+    """Those of `entries`, records the log at `path` holds that only an attended step writes, that count: each one a
+    step-log entry names by its log and its sha256 (named_record). One that no entry names counts for nothing: it was
+    written by other means than a step, or by a step stopped before its entry. Every reader of such a record asks here,
+    and raises as read_log does where the step log does not read."""
+    held = [entry.get(RECORDS_KEY) for entry in step_log_entries(common_dir)]
+    records = [record for named in held if isinstance(named, list) for record in named if isinstance(record, dict)]
+    # A key a named record carries beyond these two is one a later release added: it is not read.
+    pairs = [(record.get("record"), record.get("sha256")) for record in records]
+    return [entry for entry in entries if tuple(named_record(common_dir, path, entry).values()) in pairs]
 
 
 # The segment-record entries of a pin break: the first, which records its listing's digest, and the closing one, which

@@ -469,8 +469,9 @@ def test_the_route_follows_the_sweep_and_the_precondition_points_at_it():
 def test_the_preflight_bullet_hands_a_resume_to_that_route():
     flat = _flat(_hooks_bullet())
     assert (
-        "a resume, which never reaches this stage, re-merges through this bullet when its `--assert-armed` "
-        "names the missing key (`references/execute.md`, the re-assertion sweep)" in flat
+        "a resume, which never reaches this stage, re-arms the guard through the launch it owes, where step 1's check "
+        "lets that launch run, before its `--assert-armed` can name the missing key (`references/execute.md`, the resume "
+        "rule and the re-assertion sweep)" in flat
     )
 
 
@@ -485,12 +486,15 @@ _OPERATORS_REASON_FIRST = {
     "preflight.md Hooks bullet": (
         "the re-assertion sweep), unless a reason that is the operator's to fix stands beside it (a skills failure, "
         "or a Claude Code below the minimum): that resume escalates the story it was about to drive first, and the "
-        "resume after the operator's fix re-merges."
+        "resume after the operator's fix re-arms the guard through the launch it owes, where step 1's check lets that "
+        "launch run."
     ),
     "execute.md resume route": (
-        "meets this reason and re-arms here, unless a reason that is the operator's to fix (a skills failure, or a "
+        "re-arms through the launch it owes, which the resume rule makes before the sweep above where the check lets it "
+        "(where the check holds that launch, the resume rule stops the run and this paragraph re-merges nothing), and the "
+        "sweep then does not meet this reason, unless a reason that is the operator's to fix (a skills failure, or a "
         "Claude Code below the minimum) stands beside it: the paragraph above takes the escalation route first, and "
-        "the resume after the operator's fix re-arms here."
+        "the resume after the operator's fix re-arms through the launch it owes, where the check lets it."
     ),
     # The route's own lead, which orders the re-merge for every hooks reason.
     "execute.md resume route lead": (
@@ -512,7 +516,7 @@ _OPERATORS_REASON_FIRST = {
     # sent the operator back to the resume after `claude update` without
     # saying that this one makes the protected write.
     "getting-started.md": (
-        "A resume that finds the hooks need re-arming (the first after an update to 4.x does, unless it first "
+        "A resume that re-arms the hooks through the launch it owes (the first after an update to 4.x does, unless it first "
         "escalates a reason that is yours to fix, such as a Claude Code older than 2.1.295; then the resume after "
         "your fix does) writes the file again: make that resume attended too"
     ),

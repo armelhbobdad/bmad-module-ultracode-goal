@@ -58,6 +58,7 @@ skills/ultracode-goal/
 │   ├── rearm.py                   #   the one recovery command, typed in a terminal when UCG's armed hooks cannot start or refuse their own start: re-arms them in the kernel start form, else refuses
 │   ├── run_launch.py              #   launches a run: creates the Epic branch where it is absent, records the run's session and its `claude` process from the guard's handoff slot, and closes each run whose process is gone; with `--end`, ends the session's run and records its last story's outcome, and with `--end --epic-close` also closes its Epic once the roll-up passes
 │   ├── remediation_commit.py      #   commits the tracked changes there are before a run's first story, on the Epic branch, and records the branch's move
+│   ├── resolve_write.py           #   the one writer of an operator's decisions: a step's records, then the step-log entry that names them, its answer read from a file
 │   ├── gate_eval.py               #   gate status -> verdict (the completion authority)
 │   ├── operator_owed.py           #   is a gate FAIL owed only operator-evidence ACs' records? (fail-closed)
 │   ├── moved_ac_check.py          #   does trace's matrix still score an AC the operator moved out? (fail-closed)

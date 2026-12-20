@@ -88,6 +88,25 @@ scripts hold the stop.
   another copy, `rearm.py` refuses and names the command of the copy it chose: type that
   one.
 
+## First step: end the run in its own window
+
+In a run's own window, the session that launched a run, the first step is the run-end
+call, made before any pending decision is read and before any answer is asked for, taken
+or recorded:
+
+```
+<start path> -I -S -B {ucg-root}/scripts/run_launch.py --end
+```
+
+Where this session has no open run the call changes nothing and exits 0, so make it
+wherever you cannot tell whether this window is a run's own. Make it from inside the
+project's checkout. It prints one JSON object: show the operator its `way_out` line as
+printed, and do not follow it at the hand-back, whose resume is a new launch (section 4).
+When it is refused or exits non-zero, make it once more, a refusal under
+`G-kernel-form-04` waited out first; when that fails too, take no answer in a run's own
+window: show the operator what the call printed, and ask for the pass in a new Claude
+Code session. In a session that launched no run, say what it printed and go on.
+
 ## On Activation
 
 `/ucg-resolve` normally runs **cold**: the operator arrives at a run that stopped, in a
@@ -110,6 +129,34 @@ If a scalar cannot be resolved, do not pass an unresolved `{…}` token to a pat
 which scalar failed and stop. A decision surface rooted at a path nobody resolved would
 enumerate some other run's pending work, or none at all, while looking exactly like a
 real answer.
+
+## A step whose answer `resolve_write.py` records
+
+`{ucg-root}/scripts/resolve_write.py` is the one writer of the step log and of the records
+an attended step writes. It writes a step's records, then the step-log entry that names
+them, and a record no entry names counts for nothing. Each step this script records names
+its kind, and no step below has one yet: their answers go where section 3 says. For a step
+that has a kind:
+
+1. Write the operator's answer word for word, with the Write tool, to
+   `.resolve-answer.txt` in the run's own folder, or in
+   `{workflow.implementation_artifacts}` where there is no run folder.
+2. Make this call, alone:
+
+```
+<start path> -I -S -B {ucg-root}/scripts/resolve_write.py --kind <the step's kind> --answer-file <that file>
+```
+
+Make the call only in the kernel start form, never in the first-launch form Conventions
+gives, and only from an interactive session, the one the operator answers in: never
+through a subagent, never through a headless call (`claude -p`), and never by keys sent to
+a terminal pane. The answer reaches the script in that file alone, never on its standard
+input and never as an argument: the guard lets through no kernel call that holds a
+redirection, a pipe, a heredoc or a line break.
+
+Exit 0 prints the step-log entry: log it to the decision log and delete the answer file.
+Any other exit recorded no decision: show the operator the line on stderr, keep the answer
+file, and make the same call again once what it names is cleared.
 
 ## 1. Enumerate the pending decisions
 
@@ -480,6 +527,11 @@ may skip, because the two arrive from different places:
   advanced, which is precisely what the shipped resume rule exists to prevent. When every
   story advanced and a story's `.evidence-owed-<story_id>` is on disk, the resume drives no
   story: it makes that story's owed evidence commit and goes to Finalize.
+
+After a pass that ended the run in its own window, that resume is a new launch, and no step
+of this skill continues a story under the ended run: where the hand-back goes into Execute,
+`{ucg-root}/references/execute.md`'s resume rule runs preflight's normal-mode check, then
+`run_launch.py`, then the re-assertion sweep.
 
 Either branch **re-asserts**, never rebuilds, the Epic branch, both hooks, the
 allowlist, the `.mem-state.json` recall latch, and the in-flight story's baseline marker.

@@ -299,6 +299,17 @@ _REVIEWED = {
     "a re-plan proposed, which parks the criterion and no run": ("propose the re-plan and stop there, re-gating nothing.",),
     "why an escalation writes no settings file": ("the run stops on the operator's reason either way",),
     "a loop of the driver's, not a run": ("an unattended loop would read a healthy advance as no progress and halt.",),
+    "a stop of the resume rule, whose rule for each of its stops makes the run-end call before the stop and the emit": (
+        "make no launch through `run_launch.py` and stop the run, with nothing of the launch written.",
+        "holds the launch and fails nothing in the sweep), the run stops all the same.",
+        "as the branch step's last bullet says, stop the run before any story start.",
+    ),
+    "that rule itself": (
+        "and then make the run-end call, `run_launch.py --end`, attended and headless, as \"End the run before the STOP\" in",
+    ),
+    "a held launch, which the hooks route leaves to the resume rule's stop": (
+        "(where the check holds that launch, the resume rule stops the run and this paragraph re-merges nothing)",
+    ),
 }
 
 

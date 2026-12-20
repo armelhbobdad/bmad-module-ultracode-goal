@@ -748,6 +748,7 @@ KERNEL_SCRIPTS = (
     "rearm.py",
     "red_ids.py",
     "remediation_commit.py",
+    "resolve_write.py",
     "run_launch.py",
     "status_render.py",
     "story_sizing.py",

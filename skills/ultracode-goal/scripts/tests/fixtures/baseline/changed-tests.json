@@ -1566,6 +1566,28 @@
       ],
       "outside": "f71e562fbd5bd54e0504c82f326e496e8a6af07a02de895335685c51ffa10ebb",
       "words": "the scan for writers of a split record also sees a file name a function of any script gives, with one seeded case, and the sizing verdict has a case past four times the ceiling and one with children"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "51612e2750cd241d56185787e31e0a6366048fc884389d67bb0c64f98b0fbece",
+      "words": "three functions added: the skill's first step ends the run of its window before any answer, one kernel script records a step's answer, in the kernel start form alone, and every resume into Execute runs preflight's check and the run launch before the sweep; each earlier function stays as it was"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_hook_onfailure_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_a_resume_re_arms_only_once_no_operators_reason_stands_beside_it": "a3950a42b62fe5cdc62941cd665292ef59007a471a9e9bfccf48c91600c693f5",
+        "test_the_preflight_bullet_hands_a_resume_to_that_route": "7aa6778be1b4effa8a436b0763ce47f0739cce89f27d493184ae2ae690bb7aae"
+      },
+      "outside": "fd84940a572ea50b7b554cf0f54199925435c800918eae98a684e77975a53d8c",
+      "words": "a resume re-arms the guard through the launch it owes, not by a merge of its own, so the pinned sentences of the hooks bullet, the hooks-reason paragraph and the getting-started page take those words: the bullet's test changed, and the table that test_a_resume_re_arms_only_once_no_operators_reason_stands_beside_it reads, whose own source is the same"
     }
   ]
 }

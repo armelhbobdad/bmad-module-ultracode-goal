@@ -1018,3 +1018,343 @@ def test_the_unread_matrix_close_pin_rejects_a_mutant(old, new):
     close = _close_bullet(_text())
     assert close.count(old) == 1
     assert not _closes_the_unread_matrix_escalation(close.replace(old, new))
+
+
+# --- the run ends first, one script writes, and the resume is a new launch ----
+
+_KERNEL_CALL = "<start path> -I -S -B {ucg-root}/scripts/"
+_END_HEADING = "First step: end the run in its own window"
+_WRITE_HEADING = "A step whose answer `resolve_write.py` records"
+
+
+def _commands(text: str) -> list[str]:
+    """The first line of each fenced block of `text`, in order."""
+    return [block.split("\n", 1)[0] for block in re.findall(r"^```[a-z]*\n(.*?)^```$", text, re.MULTILINE | re.DOTALL)]
+
+
+def _headings(text: str) -> list[str]:
+    return re.findall(r"^## (.+)$", text, re.MULTILINE)
+
+
+# What the first step says, and why a pass that left a sentence out would take an answer beneath an open run.
+_END_FIRST = {
+    "before-any-answer": (
+        "In a run's own window, the session that launched a run, the first step is the run-end call, made before any "
+        "pending decision is read and before any answer is asked for, taken or recorded:"
+    ),
+    "where-it-cannot-tell": (
+        "Where this session has no open run the call changes nothing and exits 0, so make it wherever you cannot tell "
+        "whether this window is a run's own."
+    ),
+    "the-way-out-it-prints": (
+        "It prints one JSON object: show the operator its `way_out` line as printed, and do not follow it at the "
+        "hand-back, whose resume is a new launch (section 4)."
+    ),
+    "a-call-that-fails": (
+        "When it is refused or exits non-zero, make it once more, a refusal under `G-kernel-form-04` waited out first; "
+        "when that fails too, take no answer in a run's own window: show the operator what the call printed, and ask "
+        "for the pass in a new Claude Code session."
+    ),
+}
+
+
+def _end_first_problems(text: str) -> list[str]:
+    """How `text` differs from a skill whose first step ends the run: that step's place, its command, its words."""
+    headings, problems = _headings(text), []
+    if _END_HEADING not in headings or headings.index(_END_HEADING) > headings.index("On Activation"):
+        problems.append("the step does not come first")
+    if _commands(text)[:1] != [f"{_KERNEL_CALL}run_launch.py --end"]:
+        problems.append("the first command is not the run-end call")
+    problems += [name for name, sentence in _END_FIRST.items() if sentence not in _norm(text)]
+    return problems
+
+
+def _without_first_step(text: str) -> str:
+    section = _section(text, _END_HEADING)
+    return text.replace(section, "")
+
+
+@pytest.mark.parametrize("case", ["the-skill", "seeded-the-step-after-the-answers", "seeded-no-such-step", "seeded-another-command"])
+def test_ends_run_first(case):
+    text = _text()
+    if case == "the-skill":
+        assert _end_first_problems(text) == []
+        # The option stands in the script the command names, and the skill makes the call nowhere else.
+        assert '"--end"' in (_SKILL_ROOT / "scripts" / "run_launch.py").read_text(encoding="utf-8")
+        assert text.count("run_launch.py --end") == 1
+        return
+    section = _section(text, _END_HEADING)
+    seeded = {
+        "seeded-the-step-after-the-answers": _without_first_step(text) + "\n" + section,
+        "seeded-no-such-step": _without_first_step(text),
+        "seeded-another-command": text.replace("run_launch.py --end", "run_launch.py --epic 61"),
+    }[case]
+    assert _end_first_problems(seeded) != []
+
+
+# What the skill says of a call of the writer, one parameter each.
+_WRITES_THROUGH = {
+    "the-kernel-form": "Make the call only in the kernel start form, never in the first-launch form Conventions gives,",
+    "an-interactive-session": "and only from an interactive session, the one the operator answers in:",
+    "no-subagent": "never through a subagent,",
+    "no-headless-call": "never through a headless call (`claude -p`),",
+    "no-keys-to-a-pane": "and never by keys sent to a terminal pane.",
+    "the-answer-as-given": (
+        "Write the operator's answer word for word, with the Write tool, to `.resolve-answer.txt` in the run's own folder, "
+        "or in `{workflow.implementation_artifacts}` where there is no run folder."
+    ),
+    "the-answer-by-its-file-alone": (
+        "The answer reaches the script in that file alone, never on its standard input and never as an argument: the guard "
+        "lets through no kernel call that holds a redirection, a pipe, a heredoc or a line break."
+    ),
+    "the-file-after-the-call": (
+        "Exit 0 prints the step-log entry: log it to the decision log and delete the answer file."
+    ),
+    "a-call-that-fails": (
+        "Any other exit recorded no decision: show the operator the line on stderr, keep the answer file, and make the "
+        "same call again once what it names is cleared."
+    ),
+    "no-step-of-its-own-yet": (
+        "Each step this script records names its kind, and no step below has one yet: their answers go where section 3 says."
+    ),
+}
+
+
+def _writer_calls(skills: Path, changed: dict | None = None) -> list[tuple[str, str]]:
+    """Each line of the shipped skill texts that makes a call of the writer, by its file: one that gives it an option, or
+    starts it. `changed` gives other text for a file."""
+    found = []
+    for path in sorted(skills.rglob("*.md")):
+        name = path.relative_to(skills).as_posix()
+        if "/tests/" in name or "/assets/" in name:
+            continue
+        text = (changed or {}).get(name) or path.read_text(encoding="utf-8")
+        for line in text.splitlines():
+            if re.search(r"resolve_write\.py['\"]?\s+-|(?:uv run|python[\d.]*|-B)\s+\S*resolve_write\.py", line):
+                found.append((name, line.strip()))
+    return found
+
+
+_THE_WRITER_CALL = [("ucg-resolve/SKILL.md", f"{_KERNEL_CALL}resolve_write.py --kind <the step's kind> --answer-file <that file>")]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        *_WRITES_THROUGH,
+        "one-call-in-the-shipped-text",
+        "the-answer-file-with-a-run-folder",
+        "the-answer-file-with-no-run-folder",
+        "seeded-a-call-in-the-first-launch-form",
+        "seeded-a-call-in-a-stage-file",
+    ],
+)
+def test_writes_only_through_kernel_form(case, request, tmp_path):
+    if case in _WRITES_THROUGH:
+        assert _WRITES_THROUGH[case] in _norm(_section(_text(), _WRITE_HEADING))
+        # The words of the call stand there once, so no second passage gives another way to it.
+        assert len(re.findall(r"\bsubagent\b|claude -p|terminal pane", _section(_text(), _WRITE_HEADING))) == 3
+        return
+    skills = _SKILL_ROOT.parent
+    if case == "one-call-in-the-shipped-text":
+        assert _writer_calls(skills) == _THE_WRITER_CALL and _THE_WRITER_CALL[0][1] in _commands(_text())
+        return
+    if case.startswith("seeded-"):
+        added = f"\n{_KERNEL_CALL}resolve_write.py --kind sample-step --answer-file sample.txt\n"
+        name = "ultracode-goal/references/execute.md"
+        if case == "seeded-a-call-in-the-first-launch-form":
+            added, name = "\nuv run {ucg-root}/scripts/resolve_write.py --kind sample-step\n", "ucg-resolve/SKILL.md"
+        seeded = {name: (skills / name).read_text(encoding="utf-8") + added}
+        assert _writer_calls(skills, seeded) not in ([], _THE_WRITER_CALL)
+        return
+    # The place the skill names holds the answer the script reads, and the guard lets the Write tool make it.
+    from test_resolve_write import _Pinned, _entries, _log, _with_steps
+
+    section = _section(_text(), _WRITE_HEADING)
+    [file] = set(re.findall(r"`(\.resolve-[\w.-]+)`", section))
+    pinned = _Pinned(request.getfixturevalue("launch_repository"), tmp_path, _with_steps(tmp_path))
+    output = pinned.repo / "_bmad-output"
+    folder = output / "ultracode-goal" / "sample-run"
+    if case == "the-answer-file-with-no-run-folder":
+        assert "{workflow.implementation_artifacts}" in section
+        folder = output / "implementation-artifacts"
+    answer = folder / file
+    written = {"tool_name": "Write", "tool_input": {"file_path": str(answer), "content": "sample-keep\n"}}
+    assert pinned.launched(pinned.guard([], **written)).done.stdout == ""
+    folder.mkdir(parents=True)
+    answer.write_text("sample-keep\n", encoding="utf-8")
+    call = [str(pinned.script.with_name("resolve_write.py")), "--kind", "sample-step", "--answer-file", str(answer)]
+    pinned.launched(pinned.call(call))
+    assert [entry["answer"] for entry in _entries(_log(pinned))] == ["sample-keep\n"]
+    assert (output / "ultracode-goal").exists() is (case == "the-answer-file-with-a-run-folder")
+
+
+# The resume rule, a sentence a branch: where the sentence stands, and the whole of it. `execute.md`'s resume rule routes
+# every resume into Execute, the hand-back of a pass that ended the run among them.
+_RULE = "execute.md"
+_RESUME = {
+    "every-resume-runs-the-check": (_RULE, "**Every resume routed into Execute runs preflight's normal-mode check first.**"),
+    "by-the-step-1-command": (
+        _RULE,
+        "A `drive_epic.py` spawn, a re-invocation after a step-log entry written from another session, and the hand-back of a "
+        "`/ucg-resolve` pass that ended the run in its own window all do: by the command `references/preflight.md`'s step 1 "
+        "gives, with no command of its own, so that every key that command passes in `--workflow-values` reaches the check, and "
+        "by that one call alone, with no other step of Stage 2 beside it.",
+    ),
+    "before-the-first-assert-armed-call-and-the-fresh-one": (
+        _RULE,
+        "The check comes before the resume's first `--assert-armed` call, the owed-evidence one below included, and after such "
+        "a pass before the fresh call the decision-pending paragraph makes, so that a boundary declaration, a pin-break ruling "
+        "or a broken-state ruling no launch has consumed gets its re-pin from the check that consumes it.",
+    ),
+    "routes-on-the-exit-and-the-key": (_RULE, "Then route on the check's exit and its `launch` key."),
+    "launches-where-no-blocker-holds-an-owed-launch": (
+        _RULE,
+        "Where the check exits 0 and its `launch` key is absent, holds a `segment` or names no blocker under `waits_on`, run "
+        "`run_launch.py --end`, which ends a run of this session still open and changes nothing where there is none, right "
+        "after it `run_launch.py` as the branch step of `references/preflight.md` calls it, and then the re-assertion sweep.",
+    ),
+    "goes-on-after-the-run-end-call": (
+        _RULE,
+        "The resume goes on from `--end` to `run_launch.py`: it does not follow the way out that call prints.",
+    ),
+    "a-held-launch-or-a-check-that-exits-1": (
+        _RULE,
+        "Where the key names a blocker under `waits_on`, or the check exits 1, make no launch through `run_launch.py` and stop "
+        "the run, with nothing of the launch written.",
+    ),
+    "a-held-launch-the-sweep-routes": (
+        _RULE,
+        "Where the key names `story_skills` or `cc_version` there, alone or beside others, run the `--assert-armed` sweep for "
+        "the story about to be driven before that stop, with `--no-start`, since no story starts: each of those reasons takes "
+        "the route the sweep paragraph gives it (its escalation route, or `decision-pending` where that story's sidecar is "
+        "already open), and the run stops there.",
+    ),
+    "a-held-launch-the-sweep-does-not-name": (
+        _RULE,
+        "Where that sweep names neither (a version `claude --version` cannot give holds the launch and fails nothing in the "
+        "sweep), the run stops all the same.",
+    ),
+    "a-decision-pending-route-that-waits": (
+        _RULE,
+        "Attended, the `decision-pending` route waits, and its fresh `--assert-armed` call comes only after the check has run "
+        "again and routed the resume by this rule.",
+    ),
+    "a-launch-script-that-exits-1": (
+        _RULE,
+        "Where `run_launch.py`, or the `--end` call before it, exits 1, and exits 1 again when made once more as the branch "
+        "step's last bullet says, stop the run before any story start.",
+    ),
+    "an-attended-stop-ends-the-run": (
+        _RULE,
+        "At each of these stops but one that a route of the sweep paragraph ends, which ends as that route does, log the "
+        "blockers or the script's message to `.decision-log.md`, remove the recall latch with `mem_recall.py unlatch`, and then "
+        "make the run-end call, `run_launch.py --end`, attended and headless, as \"End the run before the STOP\" in "
+        "`references/preflight.md` says and by its rules: it changes nothing when no run is open, an attended operator is shown "
+        "its `way_out` line, and a call that fails twice holds up neither the stop nor the emit.",
+    ),
+    "a-headless-stop-ends-the-run-before-the-envelope": (
+        _RULE,
+        "Headless, emit the `blocked` envelope only after that call, through `scripts/headless_envelope.py`, its `reason` naming "
+        "the first of those blockers or the script's message, as step 4's blocked exit does.",
+    ),
+    "the-verdict-is-no-gate": (
+        _RULE,
+        "The check's verdict is otherwise context, never a gate: where no launch is owed its blockers stop nothing, the Stage-2 "
+        "formalize gate is not re-run, nothing is purged, and the resume puts no question on the permission mode, which stays "
+        "step 4's.",
+    ),
+    "the-parent-skill": (
+        "SKILL.md",
+        "A resume routed into Execute runs preflight's normal-mode check and then, where that check's `launch` key allows it, "
+        "`run_launch.py`, as `references/execute.md`'s resume rule routes them, before the re-assertion sweep.",
+    ),
+    "the-hand-back": (
+        "ucg-resolve",
+        "After a pass that ended the run in its own window, that resume is a new launch, and no step of this skill continues a "
+        "story under the ended run: where the hand-back goes into Execute, `{ucg-root}/references/execute.md`'s resume rule runs "
+        "preflight's normal-mode check, then `run_launch.py`, then the re-assertion sweep.",
+    ),
+    "the-troubleshooting-page": (
+        "troubleshooting.md",
+        "Before that, the resume runs preflight's check and makes the launch it owes; the Epic branch, hooks, and allowlist are "
+        "then **re-asserted, not rebuilt**, before continuing.",
+    ),
+    "the-troubleshooting-pages-stops": (
+        "troubleshooting.md",
+        "Three cases stop instead. When something holds the launch the resume owes (a missing story skill, say), or the check "
+        "exits 1, the run stops with nothing of the launch written. When `run_launch.py` exits 1, the run stops before any story "
+        "start. The decision log names the blocker or the message: clear it, then resume. And when the story it would re-enter "
+        "still has an open escalation",
+    ),
+    "how-it-works": (
+        "how-it-works.md",
+        "Before that re-assertion the resume runs preflight's check and makes the launch it owes: it stops with nothing of the "
+        "launch written where that launch is held or the check exits 1, and before any story start where `run_launch.py` exits 1.",
+    ),
+    "getting-started": (
+        "getting-started.md",
+        "From then on, a session that resumes the Epic routes into Execute, makes the launch it owes and otherwise only re-checks "
+        "the hooks, so `-H` and `drive_epic.py` can take over. Such a session stops with nothing of the launch written where that "
+        "launch is held or preflight's check exits 1, and before any story start where `run_launch.py` exits 1.",
+    ),
+}
+_ORDERS = ["the-order-in-the-rule", "the-order-in-the-parent-skill", "nothing-else-places-a-launch", "the-words-the-scripts-print"]
+# An act of the rule, by the words a sentence of `execute.md` names one with.
+_LAUNCH_ACTS = re.compile(r"run_launch\.py|normal-mode check|run-end call|`launch` key|\bwaits_on\b|launch it owes|(?:make|makes|holds) (?:no|that) launch")
+# What the hooks route says of the rule: the one sentence beside the rule that names such an act, what a hooks reason
+# meets where the launch is held, and the one that leaves the rule's check standing.
+_BESIDE_THE_RULE = (
+    "A guard item without `\"onFailure\": \"block\"` is the one every run armed by UCG 3.x or earlier carries, so the first resume "
+    "after an update re-arms through the launch it owes, which the resume rule makes before the sweep above where the check lets "
+    "it (where the check holds that launch, the resume rule stops the run and this paragraph re-merges nothing), and the sweep "
+    "then does not meet this reason, unless a reason that is the operator's to fix (a skills failure, or a Claude Code below the "
+    "minimum) stands beside it: the paragraph above takes the escalation route first, and the resume after the operator's fix "
+    "re-arms through the launch it owes, where the check lets it.",
+    "Run none of preflight's checks, remediation or launch gate beyond the check the resume rule runs first, and rebuild "
+    "nothing else:",
+)
+
+
+def _resume_places() -> dict[str, str]:
+    """The text of each place the rule stands in: the resume rule's own paragraph, the parent skill's Resume paragraph,
+    the hand-back, and the pages."""
+    docs = _SKILL_ROOT.parents[1] / "docs"
+    [rule] = [line for line in _EXECUTE.read_text(encoding="utf-8").splitlines() if line.startswith("**On resume,")]
+    [parent] = [line for line in _PARENT_SKILL.read_text(encoding="utf-8").splitlines() if line.startswith("**Resume.**")]
+    pages = {name: (docs / name).read_text(encoding="utf-8") for name in ("troubleshooting.md", "how-it-works.md", "getting-started.md")}
+    return {name: _norm(text) for name, text in {_RULE: rule, "SKILL.md": parent, "ucg-resolve": _handoff(), **pages}.items()}
+
+
+@pytest.mark.parametrize("branch", [*_RESUME, *_ORDERS])
+def test_resume_is_relaunch(branch):
+    places = _resume_places()
+    rule = [sentence for place, sentence in _RESUME.values() if place == _RULE]
+    if branch in _RESUME:
+        place, sentence = _RESUME[branch]
+        assert places[place].count(sentence) == 1
+    elif branch == "the-order-in-the-rule":
+        # The rule stands whole between the paragraph's lead and its first passage that makes an `--assert-armed` call.
+        lead, owed = "baseline marker before continuing**.", "Before the next story's step 0, also check whether the last advanced story's"
+        assert " ".join([lead, *rule, owed]) in places[_RULE]
+        assert "`--assert-armed`" not in places[_RULE].split(rule[0])[0]
+    elif branch == "the-order-in-the-parent-skill":
+        # Right after the re-entry rule, and before the route of a run that never reached Execute.
+        named = _RESUME["the-parent-skill"][1]
+        assert f"`references/execute.md` says what counts as open). {named} If instead it blocked at Stage 1" in places["SKILL.md"]
+    elif branch == "nothing-else-places-a-launch":
+        text = _norm(_EXECUTE.read_text(encoding="utf-8"))
+        assert [text.count(sentence) for sentence in _BESIDE_THE_RULE] == [1, 1]
+        left = text.replace(_BESIDE_THE_RULE[0], "")
+        for sentence in rule:
+            left = left.replace(sentence, "")
+        assert [sentence for sentence in _sentences(left) if _LAUNCH_ACTS.search(sentence)] == []
+    else:
+        check, launch = ((_SKILL_ROOT / "scripts" / name).read_text(encoding="utf-8") for name in ("preflight_check.py", "run_launch.py"))
+        named = {check: ("waits_on", "segment", "story_skills", "cc_version", "--no-start"), launch: ("--end", "way_out")}
+        assert [word for source, words in named.items() for word in words if f'"{word}"' not in source] == []
+        # The command the rule names stands in preflight's step 1, and the rule spells none of its own.
+        preflight = (_SKILL_ROOT / "references" / "preflight.md").read_text(encoding="utf-8")
+        step = _section(preflight, "1. Run the mechanical check")
+        assert "preflight_check.py --project-root" in _commands(step)[0] and "--workflow-values" in _commands(step)[0]
+        assert "preflight_check.py" not in " ".join(rule) and "**End the run before the STOP**" in preflight

@@ -45,11 +45,17 @@ every object carries ``schema``, an integer from 1.
   among them included, each with a note on stderr naming the log and the
   offset, and hands on no cut-line entry. Any other line that is not a whole
   entry, and a cut-line entry naming other bytes than the run right before it,
-  refuse the log. With ``operator``, it reads a log only the operator writes,
-  the step log, where nothing appends: a line that holds only white space is
-  no entry, a last line with no line feed reads as a whole line, a line after
-  the last whole entry and an entry ``encode_line`` cannot write refuse the
-  log, and a refusal names a line by its place in the file.
+  refuse the log. With ``operator``, it reads the log an operator writes by
+  hand as well, the step log: a line that holds only white space is no entry, a
+  last line with no line feed reads as a whole line, a line after the last
+  whole entry and an entry ``encode_line`` cannot write refuse the log, and a
+  refusal names a line by its place in the file.
+- ``append``, with ``operator``, writes that log by the same reading: it ends a
+  last line the operator left with no line feed by one, so the line stays an
+  entry of its own, names a piece an append cut off, and refuses the log, with
+  nothing written, where a line of the operator's does not read.
+  ``end_operator_log`` makes that closing write alone, for a caller that writes
+  other records before its entry.
 - A hash is lowercase sha256 hex: ``file_hash`` over a file's raw bytes,
   ``canonical_hash`` over canonical JSON (sorted keys, ``,`` and ``:``
   separators, no ASCII escaping, every string in Unicode normal form C).
@@ -377,17 +383,76 @@ def held_lock(path: str | os.PathLike) -> Iterator[int]:
         os.close(lock)
 
 
-def append(path: str | os.PathLike, record: dict) -> None:
-    """Append `record` as one line to the log at `path`, under its lock, after naming any cut-off bytes at its end."""
-    log = Path(path)
-    data = encode_line(record)
+def _operator_closing_write(log: Path, check) -> bytes:
+    """What an append to `log`, which the operator writes by hand as well, puts before its own line, by the operator's
+    reading (_operator_entries). Nothing where the log ends in a line break after its last whole entry, or after a blank
+    line. A line break alone where the last line is whole, or blank, and has none. Where an append cut off there left a
+    piece, what _closing_write puts after one, its offset counted in the bytes that reading reads. An append's piece is
+    the log's last line with no line break, or a line `#` ends, which a closing write cut off in turn left: any other
+    line after the last whole entry is the operator's, and is never named. Raises RecordError where the log, ended so,
+    still does not read: `check` is called on each entry."""
+    data = log.read_bytes()
+    tail = data[data.rfind(b"\n") + 1 :]
+    kept, _numbers = _operator_lines(data)
+    starts, entries = _lines(kept)
+    last = max((index for index, entry in enumerate(entries) if entry is not None), default=-1)
+    closing = b"\n" if tail else b""
+    if last + 1 < len(starts):
+        start = starts[last + 1]
+        run = kept[start:]
+        if tail and not _blank(tail):
+            closing, run = _CUT_END, run[:-1] + _CUT_END
+        if all(line.endswith(b"#") for line in run.split(b"\n")[:-1]):
+            closing += _encode_line(_cut_line_entry(run, start))
+    _operator_entries(data + closing, check, lambda text: None)
+    return closing
+
+
+@contextlib.contextmanager
+def _open_log(log: Path) -> Iterator[int]:
+    """Hold the lock of the log at `log` for the body of a `with`, which gets the log opened to append to it."""
     with held_lock(log.with_name(log.name + ".lock")):
         out = os.open(log, os.O_RDWR | os.O_APPEND | os.O_CREAT | os.O_CLOEXEC, 0o600)
         try:
-            _write_all(out, _closing_write(out))
-            _write_all(out, data)
+            yield out
         finally:
             os.close(out)
+
+
+@contextlib.contextmanager
+def _naming(log: Path) -> Iterator[None]:
+    """Name the file `log` in a RecordError of the body of a `with`, as read_lines does."""
+    try:
+        yield
+    except NewerSchemaError:
+        raise
+    except RecordError as error:
+        raise RecordError(f"{log}: {error}") from None
+
+
+def append(path: str | os.PathLike, record: dict, *, operator: bool = False) -> None:
+    """Append `record` as one line to the log at `path`, under its lock, after naming any cut-off bytes at its end. With
+    `operator`, the log is one the operator writes by hand as well, the step log: its end is closed by the operator's
+    reading (_operator_closing_write), and a log that does not read by it is refused, with nothing written."""
+    log = Path(path)
+    data = encode_line(record)
+    with _open_log(log) as out:
+        with _naming(log):
+            closing = _operator_closing_write(log, lambda entry: None) if operator else _closing_write(out)
+        _write_all(out, closing)
+        _write_all(out, data)
+
+
+def end_operator_log(path: str | os.PathLike, *, schema: int) -> None:
+    """Close the end of the log at `path`, one the operator writes by hand as well, as `append` with `operator` does
+    before its own line, and write no line: for a caller that writes other records first, which this refuses before any
+    of them is written. An absent log stays absent. Raises RecordError where the log does not read, and
+    NewerSchemaError where an entry's schema is higher than `schema`."""
+    log = Path(path)
+    if not log.exists():
+        return
+    with _open_log(log) as out, _naming(log):
+        _write_all(out, _operator_closing_write(log, lambda entry: _checked(log, entry, schema)))
 
 
 # ---------------------------------------------------------------------------
@@ -437,7 +502,7 @@ def _blank(line: bytes) -> bool:
 
 
 def _operator_lines(data: bytes) -> tuple[bytes, list[int]]:
-    """The bytes of a log only the operator writes, as the log rule then reads them, and the line number in the file
+    """The bytes of a log the operator writes by hand, as the log rule then reads them, and the line number in the file
     of each of their lines: a line that holds only white space (_blank) passed over, and a last line no line feed
     ends given one."""
     pieces = data.split(b"\n")
@@ -450,7 +515,7 @@ def _operator_lines(data: bytes) -> tuple[bytes, list[int]]:
 _LINE_NUMBER = re.compile(r"line (\d+)")
 
 
-# The deepest an entry of a log only the operator writes nests its lists and objects, the entry itself the first level.
+# The deepest an entry of a log the operator writes by hand nests its lists and objects, the entry itself the first level.
 # A fixed depth, far short of where Python's JSON reader and writer stop: UCG writes such an entry back inside a record
 # of its own, a few levels deeper, so one read just short of that stop would fail a write after the first.
 _OPERATOR_LEVELS = 100
@@ -470,13 +535,13 @@ def _nested_past(value: object, levels: int) -> bool:
 
 
 def _operator_entries(data: bytes, check, note) -> list[dict]:
-    """Every entry of a log holding `data` that only the operator writes, the step log, in order, by the rule the
+    """Every entry of a log holding `data` that the operator writes by hand, the step log, in order, by the rule the
     fenced log_entries keeps, read in the bytes _operator_lines gives: a line that holds only white space is no entry,
-    and a last line no line feed ends is read as that line ended by one. A line after the last whole entry is no
-    append under way, since UCG appends nothing there: it refuses the log, as does an entry UCG cannot write back as
-    a line (encode_line: a NaN or infinite number, or a lone surrogate) or one nested more than _OPERATOR_LEVELS deep,
-    and a line nested deeper than Python's JSON reader goes reads as one that is not a whole entry. Each refusal and
-    note names a line by its number in the file."""
+    and a last line no line feed ends is read as that line ended by one. A line after the last whole entry refuses the
+    log, since it can be the operator's own: what an append of UCG's cut off there refuses it too, until the next append
+    names it. So does an entry UCG cannot write back as a line (encode_line: a NaN or infinite number, or a lone
+    surrogate) or one nested more than _OPERATOR_LEVELS deep, and a line nested deeper than Python's JSON reader goes
+    reads as one that is not a whole entry. Each refusal and note names a line by its number in the file."""
     kept, numbers = _operator_lines(data)
 
     def in_file(text: str) -> str:
@@ -516,7 +581,7 @@ def _operator_entries(data: bytes, check, note) -> list[dict]:
 def read_lines(path: str | os.PathLike, *, schema: int, operator: bool = False) -> list[dict]:
     """Every entry of the log at `path`, in order: cut-off bytes left out or skipped, no cut-line entry handed on, by
     the rule the fenced log_entries keeps for every reader, each entry's schema checked against `schema`. With
-    `operator`, the log is one only the operator writes, by hand or in an editor, the step log, read as
+    `operator`, the log is one the operator writes as well, by hand or in an editor, the step log, read as
     _operator_entries reads it: a line that holds only white space is no entry, a last line with no line feed is read
     as a whole line, a line after the last whole entry and an entry UCG cannot write back refuse the log, and a refusal
     names a line by its place in the file. No UCG writer leaves a blank line in a log, and a blank line holds no entry

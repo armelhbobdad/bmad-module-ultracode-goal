@@ -23,9 +23,9 @@ is one.
   as an argument is refused, exit 2, and takes nothing.
 - `test_no_slot_refused`: a call the guard never saw exits 1 and changes no file
   of the repository or under the state root: a story start, which prints its
-  manifest, not armed, with the refusal as the first reason, and
-  `remediation_commit.py` with a tracked change to commit, which prints nothing
-  on stdout.
+  manifest, not armed, with the refusal as the first reason, and, each printing
+  nothing on stdout, `remediation_commit.py` with a tracked change to commit and
+  `resolve_write.py` with an answer to read.
 - `test_no_slot_manifest`: that manifest of a story start, with sound hooks and
   with hooks in the command form of a release that pinned nothing: the checks
   as they read, and their reasons after the refusal. No start is recorded.
@@ -245,13 +245,19 @@ def _refusal_problems(pinned: _Pinned, folder: Path, args: tuple = (), **session
     [
         pytest.param(_PREFLIGHT, id="preflight_check--assert-armed"),
         pytest.param("remediation_commit.py", id="remediation_commit"),
+        pytest.param("resolve_write.py", id="resolve_write"),
     ],
 )
 def test_no_slot_refused(script, launch_repository, tmp_path):
     pinned = _Pinned(launch_repository, script=script)
     # A tracked change, which a commit would take along.
     (pinned.repo / "pytest.ini").write_text("[pytest]\naddopts = -q\n", encoding="utf-8")
-    problems, done = _refusal_problems(pinned, tmp_path)
+    args = ()
+    if script == "resolve_write.py":
+        # The call of a decision whose answer is there to read.
+        (pinned.repo / ".sample-answer.txt").write_text("sample words", encoding="utf-8")
+        args = ("--kind", "sample-step", "--answer-file", str(pinned.repo / ".sample-answer.txt"))
+    problems, done = _refusal_problems(pinned, tmp_path, args)
     assert problems == []
     assert f"{script} found no fresh handoff slot" in done.stderr
     assert not pinned.folder.exists()
