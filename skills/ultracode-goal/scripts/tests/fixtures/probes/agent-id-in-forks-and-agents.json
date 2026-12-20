@@ -1,0 +1,113 @@
+{
+  "observed": "In one interactive session, the PreToolUse hook input of a Bash call made by a fork, by a subagent and by the agent of a workflow carried an agent_id of its own beside the main session's session_id; the input of the main session's own call carried no agent_id.",
+  "claude_code_version": "2.1.353",
+  "platform": "linux",
+  "mode": "default",
+  "interactive": true,
+  "through_terminal_multiplexer": true,
+  "setup": "One throwaway git repository whose local settings file held one PreToolUse hook with the matcher *, armed before the session started. One interactive session of the version the round ran on, in default mode, inside a terminal multiplexer. The hook recorded its input, the names of some environment variables and its own parent chain, and answered with an empty object, which gives no decision. The four inputs kept are those of the four Bash calls. Their ids, paths and texts are invented, equal where the real ones were equal. Their model and context window size are stand-ins too, the same in all four, as the real ones were: they say nothing of the model the session ran on.",
+  "steps": [
+    "The folder was trusted at its dialog, and the session was asked for four calls, one after another.",
+    "The session made one Bash call of its own, an echo of one word.",
+    "The session started a fork with the Agent tool (subagent_type fork), and the fork made one Bash call, an echo of another word.",
+    "The session started a subagent with the Agent tool (subagent_type general-purpose), and the subagent made one Bash call, an echo of another word.",
+    "The session started a workflow of one single agent; the workflow's launch dialog was answered with the plain Yes, and the agent made one Bash call, an echo of another word. Nothing else asked.",
+    "What the round left under the Claude folder and its entry in the account's Claude Code config file were listed and removed, and the list was taken again."
+  ],
+  "observations": [
+    "The main session's input held neither agent_id nor agent_type.",
+    "The fork's, the subagent's and the workflow agent's inputs each held an agent_id of their own and an agent_type: fork, general-purpose and workflow-subagent.",
+    "All four inputs held the same session_id, the main session's, and the same transcript_path, cwd and scratchpad_dir; CLAUDE_PID and CLAUDE_CODE_SESSION_ID in the hook's environment were the same for all four too.",
+    "The fork's input gave bubble as its permission_mode; the other three gave default, the session's mode.",
+    "The fork's input held the prompt_id of the main session's call; the subagent's and the workflow agent's each held another one, that of the call that started it."
+  ],
+  "outcome_values": {
+    "present": "agent_id: the hook input of that caller's call carries an agent_id",
+    "absent": "agent_id: the hook input of that caller's call carries none",
+    "parent": "session_id: the hook input of that caller's call carries the session_id of the main session's own call",
+    "other": "session_id: it carries another one, or none"
+  },
+  "hook_input_fields": {
+    "main-session": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "fork": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "agent_id",
+      "agent_type",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "subagent": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "agent_id",
+      "agent_type",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "workflow-agent": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "agent_id",
+      "agent_type",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ]
+  },
+  "outcome": {
+    "fork": {
+      "agent_id": "present",
+      "session_id": "parent"
+    },
+    "subagent": {
+      "agent_id": "present",
+      "session_id": "parent"
+    },
+    "workflow-agent": {
+      "agent_id": "present",
+      "session_id": "parent"
+    }
+  },
+  "left_under_claude_folder": []
+}

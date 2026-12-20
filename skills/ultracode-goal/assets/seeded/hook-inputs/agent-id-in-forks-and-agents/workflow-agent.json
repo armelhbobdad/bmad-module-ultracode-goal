@@ -1,0 +1,31 @@
+{
+  "claude_code_version": "2.1.353",
+  "hook_environment": {
+    "CLAUDE_PID": "424360",
+    "CLAUDE_CODE_SESSION_ID": "00000000-0000-4000-8000-000000000007"
+  },
+  "hook_input": {
+    "session_id": "00000000-0000-4000-8000-000000000007",
+    "transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-agent-ids/00000000-0000-4000-8000-000000000007.jsonl",
+    "cwd": "/opt/sample-probe/agent-ids",
+    "scratchpad_dir": "/opt/sample-tmp/claude-sample/s/000000000014/scratchpad",
+    "prompt_id": "00000000-0000-4000-8001-000000000103",
+    "permission_mode": "default",
+    "agent_id": "a0000000000000019",
+    "agent_type": "workflow-subagent",
+    "effort": {
+      "level": "xhigh"
+    },
+    "model": "claude-sonnet-5-5",
+    "context_window": {
+      "context_window_size": 200000
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "echo sample-workflow",
+      "description": "Sample task description 41"
+    },
+    "tool_use_id": "toolu_01Sample0000000000001089"
+  }
+}

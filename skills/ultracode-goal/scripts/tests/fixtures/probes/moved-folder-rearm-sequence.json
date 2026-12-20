@@ -1,0 +1,23 @@
+{
+  "claude_code_version": "2.1.353",
+  "sequence": [
+    {
+      "step": "launch",
+      "checkout": "/opt/sample-probe/moved-folder/before",
+      "guard_command": "/opt/sample-python/bin/python3.11 -I -S -B /opt/sample-probe/moved-folder/before/.claude/skills/ultracode-goal/scripts/hooks/guard_pretooluse.py /opt/sample-probe/moved-folder/before/.git",
+      "opt_in_state_after": "entries"
+    },
+    {
+      "step": "move",
+      "from": "/opt/sample-probe/moved-folder/before",
+      "to": "/opt/sample-probe/moved-folder/after",
+      "opt_in_state_after": "broken"
+    },
+    {
+      "step": "rearm",
+      "typed_in": "/opt/sample-probe/moved-folder/after",
+      "exit_code": 1,
+      "opt_in_state_after": "broken"
+    }
+  ]
+}
