@@ -220,9 +220,9 @@ their words as given, in no set form. Then make the call above with the kind
 the operator the two counts it holds, and whether it is marked `short`.
 
 The script refuses the declaration while the run of another open session is in the middle of
-a story, and its line on stderr names that run. Where the line says that a declaration
-stands already, or that a launch is due, do not make the same call again: show the operator
-that line, which names the way out.
+a story, the session you left for a new one included, and its line on stderr names that run.
+Where the line says that a declaration stands already, or that a launch is due, do not make
+the same call again: show the operator that line, which names the way out.
 
 ## 1. Enumerate the pending decisions
 

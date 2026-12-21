@@ -93,11 +93,12 @@ consumes no entry, and prints `{"waits_on": [<the other blockers' ids>]}`
 under the key. A project root in no git repository runs no launch step, and
 neither does `--rollup` or `--assert-armed`.
   - A first launch, or one consuming a boundary declaration or a
-    broken-state ruling, opens a new segment: it writes the previous
-    segment's end plan-row record when that segment has none that counts
-    (step 2), its rows read from the checkout and the folder that segment's
+    broken-state ruling, opens a new segment: it writes the end plan-row
+    record of the latest segment before it (after a launch that stopped, the
+    one it left half-made) when none stands there (`_end_record_stands`,
+    step 2), its rows read from the checkout and the folder that segment's
     record names (`end_plan_rows`), with the path and the reason beside them
-    where no sprint status gives a row; makes
+    where the sprint status is absent, does not read or holds no row; makes
     the state root, chooses the interpreter and takes the `git` and `gh`
     paths (step 3, `lib/launch_steps.py`), keeping what the previous
     segment's record holds: the chooser gets its interpreter, and each `git`
@@ -136,17 +137,18 @@ neither does `--rollup` or `--assert-armed`.
     sha256; and prints the step-log entries since the last pin, which it
     stores in the segment's folder (step 10).
   - Before the new segment's record, and once the hooks are armed, that launch
-    writes what is left to write of the segment that ended, the one of the last
-    completed launch: where it consumes a boundary declaration, the closing and
-    the run-end entries of each open run whose process cannot be told live from
-    gone, as `run_launch.py` writes them of a run whose process is gone, with a
-    line on stderr naming each; and, where that segment is short of its minimum
-    and no declaration counted its stories, a `short-segment` entry with the
-    count (`mark_short` in `lib/boundary.py`). A run-history chain that does
-    not read refuses the launch of a declaration, with nothing written. It
-    prints every pin break and re-arm of that segment under
-    `breaks_and_rearms`, an item that says so where there is none, or where no
-    launch completed before.
+    writes two things more, where a launch completed before it. Where it
+    consumes a boundary declaration, it writes the closing and the run-end
+    entries of each open run, of whatever segment, whose process cannot be told
+    live from gone, as `run_launch.py` writes them of a run whose process is
+    gone, with a line on stderr naming each; a run-history chain that does not
+    read refuses that launch, with nothing written. And where the segment that
+    ended, the one of the last completed launch and never a half-made one, is
+    short of its minimum and no declaration counted its stories, it writes a
+    `short-segment` entry with the count to that segment's record (`mark_short`
+    in `lib/boundary.py`). It prints every pin break and re-arm of the segment
+    that ended under `breaks_and_rearms`, an item that says so where there is
+    none, or where no launch completed before.
   - One consuming a pin-break ruling and nothing else keeps the segment: it
     runs steps 3, 4, 6, 9 and 10, its step 3 keeping what the current
     segment's record holds, appends one `pin-break` entry to the segment
@@ -2866,9 +2868,9 @@ def _end_record_stands(common_dir: Path, segment: str) -> bool:
 
 
 def _write_missing_end_record(project_root: Path, common_dir: Path, previous: str, impl_artifacts: Path, epic: str) -> None:
-    """Launch step 2: the end plan-row record of the previous segment (end_plan_rows), where none stands
-    (_end_record_stands), with the rows of the Epic its launch record names (the current Epic when that record cannot be
-    read, or names none)."""
+    """Launch step 2: the end plan-row record (end_plan_rows) of `previous`, the latest segment before the new one, half-made
+    or not, where none stands (_end_record_stands), with the rows of the Epic its launch record names (the current Epic
+    when that record cannot be read, or names none)."""
     if _end_record_stands(common_dir, previous):
         return
     path = ucg_records.record_path("segment-record", common_dir, segment_id=previous, name=pin_common.LAUNCH_PLAN_ROWS)
@@ -3114,9 +3116,10 @@ def _undecidable_runs(common_dir: Path, pending: list) -> list:
 
 
 def _end_segment(common_dir: Path, ended: str | None, undecidable: list) -> list[dict]:
-    """What a launch that opens a new segment writes and prints of `ended`, the segment of the last completed launch, None
-    where none completed: the end of each run of `undecidable`; the `short-segment` entry of one that is short and that no
-    declaration counted (boundary.mark_short); and, printed, its pin breaks and re-arms."""
+    """What a launch that opens a new segment writes once the hooks are armed, and what it prints of `ended`, the segment of
+    the last completed launch. It writes the end of each run of `undecidable`, of whatever segment, and the `short-segment`
+    entry of `ended` where that one is short and no declaration counted it (boundary.mark_short); it prints the pin breaks
+    and re-arms of `ended`. Where `ended` is None, since no launch completed, it writes nothing."""
     if ended is None:
         return [{"segment": None, "none": "no launch completed before this one, so no segment ended"}]
     with _loading_scripts():
@@ -3139,12 +3142,15 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     launch (pin_common.last_launch_segment), never against a segment a cut or refused launch left half-made, and a
     first launch tells no change. Every manifest input it does not write itself is read before it writes anything, so
     one it cannot read refuses it with nothing written, and so does a run-history chain that does not read where it
-    consumes a boundary declaration; a pin-history pair an earlier append left one line apart is brought level before the
-    new segment's record, while the segment whose record carries that line is current.
+    consumes a boundary declaration after a completed launch; a pin-history pair an earlier append left one line apart is
+    brought level before the new segment's record, while the segment whose record carries that line is current.
 
-    What it writes of the segment that ended comes before the new segment's record: the end plan-row record it lacks
-    (_write_missing_end_record), and, once the hooks are armed, the ends of the open runs and the `short-segment` entry
-    (_end_segment). A launch stopped after any of them runs again whole, and finds the ones it wrote.
+    What it writes of earlier segments comes before the new segment's record. The end plan-row record is the current
+    segment's, where none stands (_write_missing_end_record): after a launch that stopped, that is the segment it left
+    half-made. The rest follows once the hooks are armed, where a launch completed before this one (_end_segment): the ends
+    of the open runs, and the `short-segment` entry of the segment that ended, the one of the last completed launch. A
+    launch stopped after any of them runs again whole, and finds the ones it wrote: it writes a closing entry again only
+    where the run-end entry after it was not reached.
 
     Its other writes, in order: the segment record's first entries, the launch plan-row record, the step-log listing, the
     `pin-write` entry (the pin's digest and the hashes of the pin-history entries it appends), the tip record's

@@ -3,7 +3,8 @@
 # requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
-"""Two tables by release: when the source of each line of the boundary summary first ships, and the shortest segment.
+"""Two tables by release: when the source of each line of the boundary summary first ships, and how many gated stories
+a segment is asked for.
 
 A shared kernel module, not a command: scripts import it as
 ``from lib import metrics_sources``.
@@ -24,8 +25,9 @@ can be called later than a version that is no release (``release`` reads none),
 so every line has shipped for it.
 
 ``MINIMUM_GATED_STORIES`` is the second table: a release, and how many gated
-stories a segment pinned to it has at least. A segment that ends with fewer is
-marked ``short``. A release has a row where it changes the number.
+stories it asks of a segment pinned to it. A segment that ends with fewer is
+marked ``short`` (``lib/boundary.py``). A release has a row where it changes the
+number.
 ``minimum_gated_stories(version)`` is the one reader: the row of the latest
 release not later than UCG ``version``, compared as above. A version earlier
 than the first row, or one that is no release, takes the first row. The segment
@@ -71,7 +73,7 @@ def shipped(line: str, version: object) -> bool:
 
 
 def minimum_gated_stories(version: object) -> int:
-    """How many gated stories a segment pinned to UCG `version` has at least."""
+    """How many gated stories UCG `version` asks of a segment pinned to it."""
     rows, pinned = sorted(MINIMUM_GATED_STORIES, key=release), release(version)
     reached = [row for row in rows if pinned is not None and release(row) <= pinned]
     return MINIMUM_GATED_STORIES[reached[-1] if reached else rows[0]]

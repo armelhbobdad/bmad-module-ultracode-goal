@@ -7,7 +7,8 @@
 
 - `test_minimum_gated_stories_per_segment`: the table's row for release 9.0.0,
   the row the reader takes for each kind of version, and the number a segment
-  launch records, shown with a copy of the kernel whose table holds others.
+  launch records, shown with a copy of the kernel whose table holds others;
+  `preflight_check.py` binds no name to the number of release 9.0.0.
 
 Every name, key and value is invented, but for the release and its minimum.
 
@@ -16,6 +17,7 @@ Stdlib + pytest only.
 
 from __future__ import annotations
 
+import importlib
 import json
 from pathlib import Path
 
@@ -68,6 +70,8 @@ def test_minimum_gated_stories_per_segment(case, launch_repository, monkeypatch,
         assert table.MINIMUM_GATED_STORIES["9.0.0"] == 3
         assert table.minimum_gated_stories("9.0.0") == 3
         assert all(table.release(name) is not None for name in table.MINIMUM_GATED_STORIES)
+        # No name of preflight's own is bound to that number, read or not.
+        assert [name for name, value in vars(importlib.import_module("preflight_check")).items() if value == 3] == []
         return
     if case in _READ:
         version, minimum = _READ[case]

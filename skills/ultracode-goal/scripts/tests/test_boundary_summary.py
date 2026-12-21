@@ -1147,6 +1147,13 @@ def _the_latest_pass(records) -> tuple:
     return SECOND, at(100), at(130), 30
 
 
+def _declared_since(records) -> tuple:
+    """This segment was declared itself since, and no launch has consumed that declaration yet."""
+    records.launch(SECOND, 20, consumed=(records.declaration(10),))
+    records.declaration(100)
+    return FIRST, at(10), at(20), 10
+
+
 def _past_an_abandoned_declaration(records) -> tuple:
     unnamed = {"entry": "boundary", "segment": FIRST, "gated_stories": 3, "minimum_gated_stories": 3}
     records.append(records.record(), {**unnamed, "declared_at": at(10)})
@@ -1170,6 +1177,7 @@ _PASSES = {
     "the-next-segment": _next_segment,
     "past-a-launch-that-stopped": _past_a_stopped_launch,
     "the-latest-of-two": _the_latest_pass,
+    "beside-the-segments-own-declaration": _declared_since,
     "past-a-declaration-no-entry-names": _past_an_abandoned_declaration,
     "over-midnight": _over_midnight,
     "in-one-second": _in_one_second,

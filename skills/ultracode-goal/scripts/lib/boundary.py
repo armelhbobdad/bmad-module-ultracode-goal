@@ -3,7 +3,7 @@
 # requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
-"""The boundary declaration: what ends a segment, and what it writes.
+"""The boundary declaration: what it refuses, what it writes, and how the gated stories of a segment are counted.
 
 A shared kernel module, not a command: scripts import it as
 ``from lib import boundary``. ``declaration(common_dir, session_id)`` is the
@@ -29,8 +29,9 @@ them from a launch's or a run's own. Each counts where a step-log entry names it
 (``launch_steps.attested``), so a declaration cut off before its step-log entry
 left nothing that counts. The call made again takes each of the first three it
 left as it stands, where what it would write is the same but for its time, and
-writes it anew where it is not. The ``boundary`` entry it writes anew, since the
-time in it is the one a boundary pass is measured from.
+writes it anew where it is not. The ``boundary`` entry it writes anew too, unless
+the one left is of the same second, since the time in it is the one a boundary
+pass is measured from.
 
 It refuses a segment whose launch did not complete, a second declaration before a
 launch consumed the first, a record it needs that is absent or does not read, and
@@ -39,13 +40,14 @@ a live run of another session in the middle of a story.
 ``mark_short(common_dir, segment)`` is what a launch asks of the segment it ends
 where no declaration counted its stories: one the operator declared by hand, or a
 broken-state ruling ended. Where that segment is short, it appends an entry of its
-own kind, ``short-segment``, to that segment's record, once.
+own kind, ``short-segment``, to that segment's record. A launch that runs again
+after it stopped appends another only where the count is another one by then.
 
 A segment's gated stories are the ones its tip record holds
-(``ucg_records.gated_stories``), with the last story of each run that is still
-open and has no recorded outcome: the outcome a launch that ended that run now would
-record for it (``_ending`` in ``run_launch.py``) counts as its latest, and is not
-written.
+(``ucg_records.gated_stories``), with the last story of each open run where it was
+started in that segment and has no recorded outcome: the outcome a launch that
+ended that run now would record for it (``_ending`` in ``run_launch.py``) counts as
+its latest, and is not written.
 
 Stdlib only.
 """
@@ -163,15 +165,17 @@ def _lines(common_dir, log: Path, schema: int) -> list[dict]:
 
 
 def _current(common_dir) -> str | None:
-    """The current segment (pin_common.current_segment). Raises where a later one is there whose record does not read, or
-    whose record is gone and pin copy 1 names it: the declaration would then end an earlier segment than the one in use.
-    Every segment record is looked at here before a reader opens it, and the step log before this is called."""
+    """The current segment (pin_common.current_segment). Raises where the record of a segment does not read, whichever it
+    is, and where pin copy 1 names a later one than the current whose record is gone: the declaration would then end an
+    earlier segment than the one in use. Every segment record is looked at here before a reader opens it, and the step log
+    before this is called."""
     names = pin_common.segments_latest_first(common_dir)
     for name in names:
         launch_steps.refuse_special_file(_segment_log(common_dir, name, pin_common.SEGMENT_RECORD))
     current = pin_common.current_segment(common_dir)
     for name in names:
-        # A record that reads makes its segment the current one, so this raises for each later one that is there.
+        # A record that reads makes its segment the current one, so this raises for each later one that is there. What a
+        # launch consumed is told from every record, so an earlier one that does not read raises here too.
         launch_steps.read_log(_segment_log(common_dir, name, pin_common.SEGMENT_RECORD), pin_common.SEGMENT_SCHEMA)
     pinned = (pin_common.read_pin(common_dir) or {}).get("segment")
     if isinstance(pinned, str) and SEGMENT_ID.fullmatch(pinned) and (current is None or pinned > current):

@@ -100,8 +100,8 @@ refusal, 2 on arguments it does not take.
 
 An open run whose process a reading does not decide stays open here. The segment
 launch that consumes a boundary declaration ends it (``preflight_check.py``),
-through ``undecidable_runs`` and ``end_undecidable_runs`` below: the same two
-entries, with the same reasons.
+through ``undecidable_runs`` and ``end_undecidable_runs`` below, where a launch
+completed before it: the same two entries, with the same reasons.
 
 ``--end`` takes no argument of a launch and ends the run of the session that
 makes the call: the one ``run_of`` (``lib/ucg_records.py``) names, the latest launched
@@ -153,8 +153,10 @@ its reasons), all the ``remediation_commits`` of the Epic branch with their path
 the ``step_log_entries`` since the last pin, and the ``breaks_and_rearms``: every pin
 break and re-arm (``break_and_rearm_listing`` in ``lib/segment_summary.py``) of each
 segment a run of the Epic was launched in or a story of the Epic was started in, and
-of the current one, in order. A list that cannot be read is null. In that last one a
-segment whose records do not read is an item that says so, and refuses nothing.
+of the current one, in order. A list that cannot be read is null: ``breaks_and_rearms``
+is where the tip record of any segment does not read, which refuses the close as
+above. A segment record or a pin-history copy that does not read is an item of that
+list that says so, and refuses nothing.
 ``way_out`` says so where the close lifted the rules from the session. Exit 1 where
 the close is refused, each reason on stderr too. Made again in the same session,
 the call judges an Epic that is not closed yet once more, whether or not its run

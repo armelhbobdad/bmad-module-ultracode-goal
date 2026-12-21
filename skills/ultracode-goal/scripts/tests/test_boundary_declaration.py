@@ -13,8 +13,9 @@ consumes it.
   and preflight's flags are the baseline's and at most three more.
 - `test_writes_summary_closing_and_end_record`: the four records of a
   declaration, in their order, and the step-log entry that names them.
-- `test_stored_copy_written_once`: the stored summary stays as it is through each
-  later step of the segment and the launch that ends it.
+- `test_stored_copy_written_once`: the stored summary stays as it is, and is not
+  written anew, through each later step of the segment and the launch that ends
+  it, after each of which the summary says something else.
 - `test_new_segment_after_declaration`: the launch that consumes a declaration
   opens a segment of its own, and a re-arm's pin keeps the segment.
 - `test_short_mark`: the count of gated stories against the segment's minimum.
@@ -124,6 +125,13 @@ def _tip_log(pinned: _Pinned, segment: str | None = None) -> Path:
     return pinned.state_root / "tip" / f"{segment or pinned.segment}.jsonl"
 
 
+def _as_it_stands(path: Path) -> tuple[bytes, int, int]:
+    """What the file at `path` holds, which file it is, and when it was last written: one that is written anew differs in
+    one of the last two, also where it holds the same bytes."""
+    status = path.stat()
+    return path.read_bytes(), status.st_ino, status.st_mtime_ns
+
+
 def _declared(pinned: _Pinned, answer: str = _ANSWER, **changed) -> dict:
     """What a declaration made through the step printed, which must be recorded."""
     done = pinned.launched(_write(pinned, answer, kind=_KIND, **changed)).done
@@ -161,13 +169,14 @@ def _rearmed(pinned: _Pinned, tmp_path: Path, *, another: bool = False) -> None:
     [pinned.hook] = _ucg_commands(settings, "PreToolUse", "guard_pretooluse.py")
 
 
-def _gated(pinned: _Pinned, *stories: tuple[str, str]) -> None:
-    """A closing entry in the segment's tip record for each story and outcome of `stories`, as the end of a run leaves
-    one."""
+def _gated(pinned: _Pinned, *stories: tuple[str, str], segment: str | None = None) -> None:
+    """A closing entry in the tip record of `segment`, the one launched when None, for each story and outcome of
+    `stories`, as the end of a run leaves one."""
     for index, (story, outcome) in enumerate(stories):
         told = {"story": story, "outcome": outcome, "reasons": ["Sample reason."]}
         run = f"epic-61-20260101T0000{index:02d}Z"
-        _append(_tip_log(pinned), {"entry": "closing", "run_id": run, "story_outcome": told, "written_at": "2026-01-01T00:00:00Z"})
+        closing = {"entry": "closing", "run_id": run, "story_outcome": told, "written_at": "2026-01-01T00:00:00Z"}
+        _append(_tip_log(pinned, segment), closing)
 
 
 # ---------------------------------------------------------------------------
@@ -366,27 +375,35 @@ def test_writes_summary_closing_and_end_record(launch_repository, tmp_path):
     assert records.previous_story(records.run_entries(_common(pinned), run), "") is None
 
 
-# Each later step of the segment a declaration closed, and the launch that ends it.
+# Each later step of the segment a declaration closed, and the launch that ends it. After each of them, the refused one
+# included, the summary says something else than the stored copy, which was taken before the declaration's own step-log
+# entry was there to be listed.
 _LATER_STEPS = {
     "another-decision": lambda pinned, _tmp_path: pinned.launched(_write(pinned, _ASKED, kind="pin-break-ruling")),
     "a-re-arm": _rearmed,
     "a-second-declaration": lambda pinned, _tmp_path: pinned.session(_write(pinned, _ANSWER, kind=_KIND)),
     "a-run": lambda pinned, _tmp_path: pinned.launched(pinned.call(), pinned.start_of(_FIRST), pinned.end()),
+    "an-epic-close": lambda pinned, _tmp_path: pinned.launched(pinned.call(), pinned.close()),
+    "a-remediation-commit": lambda pinned, _tmp_path: pinned.launched(pinned.call(), pinned.remediate("one")),
     "the-launch-that-ends-it": lambda pinned, _tmp_path: _launches(pinned),
 }
 
 
 @pytest.mark.parametrize("step", list(_LATER_STEPS))
 def test_stored_copy_written_once(step, launch_repository, tmp_path):
-    pinned = _Closable(launch_repository, tmp_path)
+    # A pin of the release that first writes the records the summary reads: before it, each line says so and stays.
+    pinned = _Closable(launch_repository, tmp_path, summary_records.installed(launch_repository, "9.0.0"))
+    summary = _summary(pinned)
     _declared(pinned)
     stored = _segment_log(pinned, "boundary-summary")
-    held, files = stored.read_bytes(), pinned.files()
-    assert len(held.splitlines()) == 1 and json.loads(held)["summary"]["lines"]
+    held, files = _as_it_stands(stored), pinned.files()
+    [entry] = _entries(stored)
+    assert entry["summary"] == summary
     assert not os.path.realpath(stored).startswith(os.path.realpath(pinned.repo) + os.sep)
     _LATER_STEPS[step](pinned, tmp_path)
     assert pinned.files() != files, "the step changed nothing"
-    assert stored.read_bytes() == held
+    assert _summary(pinned) != summary, "the summary still says what the stored copy holds"
+    assert _as_it_stands(stored) == held
 
 
 # ---------------------------------------------------------------------------
@@ -507,7 +524,7 @@ _UNDECIDABLE = {
 }
 
 
-@pytest.mark.parametrize("how", ["declared-through-the-step", "declared-by-hand"])
+@pytest.mark.parametrize("how", ["declared-through-the-step", "declared-by-hand", "declared-a-segment-later"])
 @pytest.mark.parametrize("case", list(_UNDECIDABLE))
 def test_undecidable_run_ended_at_next_launch(case, how, launch_repository, tmp_path):
     started, changed, reason = _UNDECIDABLE[case]
@@ -515,10 +532,16 @@ def test_undecidable_run_ended_at_next_launch(case, how, launch_repository, tmp_
     pinned.launched(pinned.call(), *([pinned.start_of(_SECOND)] if started else []))
     [run] = pinned.records().values()
     pinned.change(**changed)
-    if how == "declared-by-hand":
-        _by_hand(pinned, json.dumps(_declaration(5)) + "\n")
-    else:
+    second = None
+    if how == "declared-a-segment-later":
+        # The launch that consumes a ruling leaves the run open, so the one after it ends a run of an earlier segment.
+        _ended_by_a_ruling(pinned)
+        second = _launches(pinned)["segment"]
+        assert second != pinned.segment
+    if how == "declared-through-the-step":
         _declared(pinned, **_ELSE)
+    else:
+        _by_hand(pinned, json.dumps(_declaration(5)) + "\n")
     before, held = datetime.now(timezone.utc), pinned.closings()
     assert _run_ends(pinned.chain()) == []
     done = pinned.fixture.run(script=pinned.script.with_name("preflight_check.py"), kernel_form=True)
@@ -534,6 +557,8 @@ def test_undecidable_run_ended_at_next_launch(case, how, launch_repository, tmp_
     outcome = "advance" if reason == "session-gone" else "unreadable"
     assert [(*_told(closing), closing["reason"]) for closing in closings] == ([(run["run_id"], _SECOND, outcome, reason)] if started else [])
     assert pinned.closings(launch["segment"]) == []
+    if second is not None:
+        assert pinned.closings(second) == [] and [mark["gated_stories"] for mark in _marks(pinned, second)] == [0]
 
 
 # ---------------------------------------------------------------------------
@@ -614,11 +639,16 @@ _CUTS = {
 }
 
 
-def _with_stops(root: Path) -> Path:
-    """A copy of the scripts whose record writer stops its process at the append SAMPLE_STOP names."""
-    scripts = _copy_of_scripts(root / "sample-skill-root")
+def _stops_an_append(scripts: Path) -> None:
+    """Have the record writer of the copy `scripts` stop its process at the append SAMPLE_STOP names."""
     with open(scripts / "lib" / "record_io.py", "a", encoding="utf-8") as module:
         module.write(_STOPS_AN_APPEND)
+
+
+def _with_stops(root: Path) -> Path:
+    """A copy of the scripts whose record writer stops so."""
+    scripts = _copy_of_scripts(root / "sample-skill-root")
+    _stops_an_append(scripts)
     return scripts
 
 
@@ -635,7 +665,7 @@ def _cut_off(pinned: _Pinned, stop: str) -> None:
 
 @pytest.mark.parametrize("cut", list(_CUTS))
 def test_a_declaration_cut_off_is_completed_by_a_repeat(cut, launch_repository, tmp_path):
-    pinned = _Closable(launch_repository, tmp_path, _with_stops(tmp_path))
+    pinned = _Closable(launch_repository, tmp_path, summary_records.installed(launch_repository, "9.0.0", _stops_an_append))
     _cut_off(pinned, _CUTS[cut])
     logs = [_segment_log(pinned, "boundary-summary"), _segment_log(pinned, "plan-rows-end"), _tip_log(pinned)]
     number, _, how = _CUTS[cut].partition(" ")
@@ -643,10 +673,10 @@ def test_a_declaration_cut_off_is_completed_by_a_repeat(cut, launch_repository, 
     if cut != "part-way-through-the-step-log-entry":
         # Nothing it left counts: no boundary is recorded, and no launch is due.
         assert _boundaries(pinned) == [] and _entries(_log(pinned)) == []
-    left = [log.read_bytes() for log in logs[:whole]]
+    left = [_as_it_stands(log) for log in logs[:whole]]
     printed = json.loads(pinned.launched(_write(pinned, _ANSWER, kind=_KIND)).done.stdout)
     # What the cut-off call wrote whole is used again as it stands.
-    assert [log.read_bytes() for log in logs[:whole]] == left
+    assert [_as_it_stands(log) for log in logs[:whole]] == left
     # The last line of the step log is the one entry of a decision there.
     assert [line for line in map(json.loads, _log(pinned).read_bytes().splitlines()[-1:])] == [printed["entry"]]
     assert _library().launch_steps.step_log_entries(_common(pinned)) == [printed["entry"]]
@@ -654,6 +684,7 @@ def test_a_declaration_cut_off_is_completed_by_a_repeat(cut, launch_repository, 
     names = [_named(pinned, log, record) for log, record in zip(logs, (stored, rows, closing))]
     assert printed["entry"]["records"] == [*names, _named(pinned, _segment_file(pinned), printed["boundary"])]
     assert (stored["entry"], rows["entry"], closing["entry"]) == ("boundary-summary", "plan-rows", "closing")
+    assert [line["state"] for line in stored["summary"]["lines"] if line["line"] == "segment"] == ["read"]
     assert _boundaries(pinned) == [printed["boundary"]]
     # The next launch consumes that one decision.
     launched = pinned.fixture.run(script=pinned.script.with_name("preflight_check.py"), kernel_form=True)
@@ -991,6 +1022,7 @@ def test_a_declaration_waits_on_no_pipe(which, launch_repository, tmp_path, monk
 # library's own.
 _UNREAD = {
     "a-later-segments-record": (lambda p: _put_back(_later_segment(p), _spoilt), f"segments/{_LATER}/segment.jsonl: line 1"),
+    "an-earlier-segments-record": (lambda p: _put_back(_of_the_earlier_segment(p, _segment_file), _spoilt), "segment.jsonl: line 1"),
     "the-record-of-the-segment-the-pin-names": (lambda p: _put_back(_segment_file(p), _spoilt), "segment.jsonl: line 1"),
     "no-record-of-the-segment-the-pin-names": (lambda p: _put_back(_segment_file(p), Path.unlink), "it is absent, and the pin names its segment"),
     "the-run-history-chain": (lambda p: _with_an_earlier_run(p) and _put_back(p.chain_file, _spoilt), "run-history.jsonl: line 1"),
@@ -1125,12 +1157,51 @@ def test_a_last_story_that_cannot_be_read(launch_repository, tmp_path):
     assert _run_ends(pinned.chain()) == [(run["run_id"], "session-gone")] and pinned.closings() == []
 
 
-def test_a_story_of_the_segment_before_counts_there_alone(launch_repository, tmp_path):
-    pinned = _Closable(launch_repository, tmp_path)
+def _a_story_with_no_outcome(pinned: _Closable) -> None:
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
-    _by_hand(pinned, json.dumps(_declaration(5)) + "\n")
+    _ended_by_hand(pinned)
+
+
+def _the_minimum_and_a_boundary_entry(pinned: _Closable) -> None:
+    _gated(pinned, *((story, "advance") for story in (_FIRST, _SECOND, _THIRD)))
+    _declared(pinned)
+
+
+def _as_many_stories_and_a_mark(pinned: _Closable) -> None:
+    """The launch that ends it marks it with the count the next segment has, too."""
+    _gated(pinned, (_FIRST, "advance"))
+    _ended_by_hand(pinned)
+
+
+# What the segment before the one that ends holds, each of which would make that one's count, or its mark, another.
+_THE_ONE_BEFORE = {
+    "a-story-with-no-outcome-on-record": _a_story_with_no_outcome,
+    "enough-gated-stories-and-a-boundary-entry": _the_minimum_and_a_boundary_entry,
+    "as-many-gated-stories-and-a-mark": _as_many_stories_and_a_mark,
+}
+
+
+@pytest.mark.parametrize("ends", ["declared", "declared-by-hand"])
+@pytest.mark.parametrize("before", list(_THE_ONE_BEFORE))
+def test_a_story_of_the_segment_before_counts_there_alone(before, ends, launch_repository, tmp_path):
+    """Neither in the count of a declaration nor in the mark of a launch, which adds nothing to the record of that
+    segment."""
+    pinned = _Closable(launch_repository, tmp_path, summary_records.installed(launch_repository, "9.0.0"))
+    _THE_ONE_BEFORE[before](pinned)
+    earlier, first = pinned.segment, _segment_file(pinned)
     _opens_the_next(pinned)
-    assert _count(pinned)["gated_stories"] == 0
+    # An outcome recorded there since makes its count another than the one its record holds.
+    _gated(pinned, (_FOURTH, "advance"), segment=earlier)
+    held, second = first.read_bytes(), pinned.segment
+    _gated(pinned, (_FOURTH, "advance"))
+    told, counts = {"gated_stories": 1, "minimum_gated_stories": 3, "short": True}, []
+    if ends == "declared":
+        counts.append(_count(pinned))
+    else:
+        _ended_by_hand(pinned, 6)
+    _opens_the_next(pinned)
+    counts += [{key: mark[key] for key in told} for mark in _marks(pinned, second)]
+    assert counts == [told] and first.read_bytes() == held
 
 
 def _with_a_later_minimum(scripts: Path) -> None:
@@ -1283,6 +1354,10 @@ def test_a_launch_stopped_after_the_mark_leaves_it(stories, launch_repository, t
     # The end plan-row record, then the mark: the process stops there, twice over.
     assert _preflight(pinned, SAMPLE_STOP="2 whole").returncode == 9 and len(_marks(pinned)) == 1
     assert _preflight(pinned, SAMPLE_STOP="1 whole").returncode == 9 and len(_marks(pinned)) == 1
+    # The later segment that stop left half-made holds gated stories too, fewer than the minimum: none of them counts for the
+    # one before it.
+    [_, half_made] = _segments(pinned)
+    _gated(pinned, (_THIRD, "advance"), (_FOURTH, "advance"), segment=half_made)
     since = {"one-more-since": [(_SECOND, "advance")], "enough-since": [(_SECOND, "advance"), (_THIRD, "defer")]}.get(stories, [])
     _gated(pinned, *since)
     first = pinned.segment
@@ -1293,6 +1368,9 @@ def test_a_launch_stopped_after_the_mark_leaves_it(stories, launch_repository, t
     _opens_the_next(pinned)
     counts = [(mark["gated_stories"], mark.get("short")) for mark in _marks(pinned, first)]
     assert counts == {"the-same-stories": [(1, True)], "one-more-since": [(1, True), (2, True)], "enough-since": [(1, True), (3, None)]}[stories]
+    # Each of the two has its end plan-row record once, and no launch marks the half-made one, which is no segment that ended.
+    assert [len(_entries(_segment_log(pinned, "plan-rows-end", segment))) for segment in (first, half_made)] == [1, 1]
+    assert _marks(pinned, half_made) == []
 
 
 @pytest.mark.parametrize("case", ["a-tip-record-that-does-not-read", "no-tip-record", "a-pipe", "a-chain-that-does-not-read"])
@@ -1653,10 +1731,14 @@ def test_a_segment_that_fails_in_the_listing_is_one_item(records, monkeypatch):
 
 
 @pytest.mark.parametrize("ends", ["declared", "declared-by-hand", "a-broken-state-ruling"])
-@pytest.mark.parametrize("held", ["none", "a-pin-break"])
+@pytest.mark.parametrize("held", ["none", "a-pin-break", "none-after-a-segment-with-one", "a-pin-break-after-a-segment-with-one"])
 def test_each_launch_that_opens_a_segment_lists_the_one_that_ended(ends, held, launch_repository, tmp_path):
     pinned = _Pinned(launch_repository, tmp_path)
-    printed = _broken(pinned)[1] if held == "a-pin-break" else {}
+    if held.endswith("-after-a-segment-with-one"):
+        _broken(pinned, turns=62)
+        _ended_by_hand(pinned, 1)
+        _opens_the_next(pinned)
+    printed = _broken(pinned)[1] if held.startswith("a-pin-break") else {}
     # A pin break keeps its segment, which has not ended: its launch lists nothing of it.
     assert "breaks_and_rearms" not in printed
     expected, first = _listed(pinned), pinned.segment
@@ -1665,7 +1747,7 @@ def test_each_launch_that_opens_a_segment_lists_the_one_that_ended(ends, held, l
     else:
         (_ended_by_hand if ends == "declared-by-hand" else _ended_by_a_ruling)(pinned)
     listed = _launches(pinned)["breaks_and_rearms"]
-    if held == "none":
+    if held.startswith("none"):
         assert listed == [_none_of(first, _segment_file(pinned), *_histories(pinned))]
     else:
         assert len(expected) == 1 and [{key: item[key] for key in expected[0]} for item in listed] == expected
@@ -1684,10 +1766,10 @@ def test_a_launch_after_one_that_stopped_lists_the_segment_that_ended(launch_rep
     assert [{key: item[key] for key in expected[0]} for item in listed] == expected
 
 
-@pytest.mark.parametrize("started", ["", "a-story-started-in-the-second"])
-def test_a_close_lists_every_segment_of_its_epic(started, launch_repository, tmp_path):
+@pytest.mark.parametrize("case", ["", "a-story-started-in-the-second", "a-segment-record-that-does-not-read", "a-pin-history-copy-that-does-not-read"])
+def test_a_close_lists_every_segment_of_its_epic(case, launch_repository, tmp_path):
     """The first segment had a run of the Epic and a pin break, the second a run of another Epic and a pin break, and the
-    third, the current one, a re-arm."""
+    third, the current one, a re-arm. A record of a segment that does not read is an item, and refuses nothing."""
     pinned = _Closable(launch_repository, tmp_path)
     segments = []
     for epic in ("61", "62"):
@@ -1696,15 +1778,21 @@ def test_a_close_lists_every_segment_of_its_epic(started, launch_repository, tmp
         segments.append(pinned.segment)
         _ended_by_hand(pinned, int(epic) - 50)
         _opens_the_next(pinned)
-    if started:
+    if case == "a-story-started-in-the-second":
         # The story's Epic is told by its key, whatever run started it.
         _append(_tip_log(pinned, segments[1]), {"entry": "story-start", "run_id": "epic-60-20260101T000000Z", "story": _FIRST, "segment": segments[1]})
     _rearmed(pinned, tmp_path)
+    if case == "a-segment-record-that-does-not-read":
+        _spoilt(_segment_log(pinned, "segment", segments[0]))
+    elif case == "a-pin-history-copy-that-does-not-read":
+        _spoilt(_histories(pinned)[1])
     printed, done = pinned.tried(pinned.call(), pinned.close())
     close = printed[-1]["epic_close"]
     assert close["closed"] is True, done.stderr
-    expected = [(segments[0], "pin-break"), *([(segments[1], "pin-break")] if started else []), (pinned.segment, "hooks-rearmed")]
-    assert [(item["segment"], item["reason"]) for item in close["breaks_and_rearms"]] == expected
+    expected = [(segments[0], "pin-break"), *([(segments[1], "pin-break")] if case == "a-story-started-in-the-second" else []), (pinned.segment, "hooks-rearmed")]
+    assert [(item["segment"], item["reason"]) for item in close["breaks_and_rearms"] if "reason" in item] == expected
+    unread = {"a-segment-record-that-does-not-read": segments[:1], "a-pin-history-copy-that-does-not-read": [segments[0], pinned.segment]}
+    assert [item["segment"] for item in close["breaks_and_rearms"] if "unreadable" in item] == unread.get(case, [])
 
 
 # ---------------------------------------------------------------------------
@@ -1713,7 +1801,7 @@ def test_a_close_lists_every_segment_of_its_epic(started, launch_repository, tmp
 
 
 def test_what_changed_since_a_cut_off_call_is_written_anew(launch_repository, tmp_path):
-    pinned = _Closable(launch_repository, tmp_path, _with_stops(tmp_path))
+    pinned = _Closable(launch_repository, tmp_path, summary_records.installed(launch_repository, "9.0.0", _stops_an_append))
     _cut_off(pinned, "4 whole")
     logs = [_segment_log(pinned, "boundary-summary"), _segment_log(pinned, "plan-rows-end"), _tip_log(pinned)]
     left = [log.read_bytes() for log in logs]
@@ -1722,8 +1810,10 @@ def test_what_changed_since_a_cut_off_call_is_written_anew(launch_repository, tm
     _by_hand(pinned, json.dumps({"schema": 1, "entry": "sample-decision", "written_at": "2026-01-02T03:04:05Z"}) + "\n")
     pinned.sprint(third="review")
     _gated(pinned, (_FIRST, "advance"))
+    summary = _summary(pinned)
     printed = _declared(pinned)
     # The summary and the rows differ from what the call had left, and the closing entry does not.
+    assert [entry["summary"] == summary for entry in _entries(logs[0])] == [False, True]
     counts = [len(_entries(log)) for log in logs]
     assert counts == [2, 2, len(left[2].splitlines()) + 1] and all(log.read_bytes().startswith(held) for log, held in zip(logs, left))
     assert [entry["entry"] for entry in _entries(logs[2])] == ["segment-open", "closing", "closing"]
@@ -1736,6 +1826,18 @@ def test_what_changed_since_a_cut_off_call_is_written_anew(launch_repository, tm
     assert _written_boundaries(pinned) == [abandoned, printed["boundary"]] and _boundaries(pinned) == [printed["boundary"]]
     assert (abandoned["gated_stories"], printed["boundary"]["gated_stories"]) == (0, 1)
     assert abandoned["declared_at"] < printed["boundary"]["declared_at"]
+
+
+@pytest.mark.parametrize("second, boundary_stands", [(5, True), (6, False)])
+def test_a_boundary_entry_left_stands_for_its_own_second(second, boundary_stands, launch_repository, tmp_path, monkeypatch):
+    """Where the rest of what a cut-off call left stands whatever the time."""
+    pinned = _Closable(launch_repository, tmp_path)
+    record_io = _library().record_io
+    monkeypatch.setattr(record_io, "utc_time", lambda: summary_records.at(5))
+    for record in _asked_directly(pinned, monkeypatch)[1]:
+        record_io.append(record.log, record.entry)
+    monkeypatch.setattr(record_io, "utc_time", lambda: summary_records.at(second))
+    assert [record.stands for record in _asked_directly(pinned, monkeypatch)[1]] == [True, True, True, boundary_stands]
 
 
 # Each kind of white space a trimming step takes away, at both ends, and a text in another step's form.
@@ -2004,6 +2106,19 @@ def _by_a_line_added_by_hand(records):
     return [f"no time was recorded: the declaration that opened {SECOND} was added to the step log by hand"], [[records.log, records.record()]]
 
 
+def _by_hand_after_a_pass_with_a_time(records):
+    records.launch(SECOND, 20, consumed=(records.declaration(10),))
+    records.launch(THIRD, 40, consumed=(records.declaration(30, by_hand=True),))
+    return [f"no time was recorded: the declaration that opened {THIRD} was added to the step log by hand"], [[records.log, records.record()]]
+
+
+def _after_a_ruling_and_a_pass_with_a_time(records):
+    records.launch(SECOND, 20, consumed=(records.declaration(10),))
+    ruling = _digest(records.decision(30, entry="broken-state-ruling"))
+    records.launch(THIRD, 40, consumed=(ruling,))
+    return [f"none: no declaration opened {THIRD}"], [[records.record(), records.log]]
+
+
 def _its_boundary_entry_lost(records):
     records.launch(SECOND, 20, consumed=(records.declaration(10),))
     _without_the_lines_of(records.record(FIRST), "boundary")
@@ -2087,7 +2202,9 @@ def _past_a_segment_that_never_pinned(records):
 _PASSES = {
     "none-before-a-first-segment": _first_segment,
     "none-after-a-ruling-of-another-kind": _after_a_ruling,
+    "none-after-a-ruling-and-a-pass-with-a-time": _after_a_ruling_and_a_pass_with_a_time,
     "no-time-of-a-line-added-by-hand": _by_a_line_added_by_hand,
+    "no-time-of-a-line-added-by-hand-after-a-pass-with-a-time": _by_hand_after_a_pass_with_a_time,
     "a-boundary-entry-that-is-lost": _its_boundary_entry_lost,
     "a-step-log-entry-that-is-lost": _its_step_log_entry_lost,
     "a-launch-entry-that-names-nothing-consumed": _nothing_said_of_what_was_consumed,

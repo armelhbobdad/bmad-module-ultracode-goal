@@ -88,7 +88,7 @@ skills/ultracode-goal/
 │   ├── lib/ids.py                 #   the one home of the id formats: run, segment and RED ids
 │   ├── lib/launch_steps.py        #   the segment launch steps, some of which rearm.py runs too: the interpreter chooser, the git and gh paths, the arming of UCG's hooks and allow rule in the kernel start form, the segment record's writer and the step-log listing
 │   ├── lib/mem_common.py          #   shared Cross-Session Recall primitives and the run store
-│   ├── lib/metrics_sources.py     #   the release that first ships the source of each line of the boundary summary, and the least number of gated stories a segment has to hold, by release
+│   ├── lib/metrics_sources.py     #   the release that first ships the source of each line of the boundary summary, and how many gated stories a release asks of a segment
 │   ├── lib/native_windows.py      #   the refusal on native Windows every kernel script calls first, and the hooks' warning
 │   ├── lib/pin_common.py          #   the pin library: has_pin, opt_in_state, the manifest, the pin and pin-history writer
 │   ├── lib/record_io.py           #   atomic record writes, locked log appends, canonical hashes, schema-aware reads
