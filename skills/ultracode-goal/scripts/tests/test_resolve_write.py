@@ -863,8 +863,9 @@ _HOOKS = "ultracode-goal/scripts/hooks"
 _WRITER_PLACE = (f"ultracode-goal/scripts/{_WRITER}", "_write")
 # Where the shipped code names the step log, the tip rulings or the queue: the record library and its copies in the two
 # hooks, which place the logs; the words of a refusal that names the step log; its reader; the boundary summary, whose
-# line of the step log has that name and reads it; and the one writer. The health check's parser names a subcommand
-# `queue`, which writes a file of its own.
+# line of the step log has that name and reads it, and whose line of the boundary pass looks at its file; and the one
+# writer, whose step of a boundary declaration looks at it first. The health check's parser names a subcommand `queue`,
+# which writes a file of its own.
 _PLACES = {
     (_RECORDS, "the module"),
     (f"{_HOOKS}/guard_pretooluse.py", "the module"),
@@ -876,7 +877,9 @@ _PLACES = {
     ("ultracode-goal/scripts/lib/segment_summary.py", "the module"),
     ("ultracode-goal/scripts/lib/segment_summary.py", "_empty_step_log"),
     ("ultracode-goal/scripts/lib/segment_summary.py", "_step_log_lines"),
+    ("ultracode-goal/scripts/lib/segment_summary.py", "_boundary_pass_lines"),
     ("ultracode-goal/scripts/health_check_fp.py", "main"),
+    (f"ultracode-goal/scripts/{_WRITER}", "_boundary"),
     _WRITER_PLACE,
 }
 # The kind of one of the logs, or its file's name or path, as a whole string: no sentence.

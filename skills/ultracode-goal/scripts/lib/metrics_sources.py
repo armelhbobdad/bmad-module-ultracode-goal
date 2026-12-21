@@ -3,7 +3,7 @@
 # requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
-"""The release that first ships the source of each line of the boundary summary.
+"""Two tables by release: when the source of each line of the boundary summary first ships, and the shortest segment.
 
 A shared kernel module, not a command: scripts import it as
 ``from lib import metrics_sources``.
@@ -23,6 +23,14 @@ a pre-release or a build of a release ships what that release ships. Nothing
 can be called later than a version that is no release (``release`` reads none),
 so every line has shipped for it.
 
+``MINIMUM_GATED_STORIES`` is the second table: a release, and how many gated
+stories a segment pinned to it has at least. A segment that ends with fewer is
+marked ``short``. A release has a row where it changes the number.
+``minimum_gated_stories(version)`` is the one reader: the row of the latest
+release not later than UCG ``version``, compared as above. A version earlier
+than the first row, or one that is no release, takes the first row. The segment
+launch records what it reads there, and holds no number of its own.
+
 Stdlib only.
 """
 
@@ -38,6 +46,11 @@ FIRST_SHIPPED = {
     "breaks-and-re-arms": "9.0.0",
     "recorded-paths": "9.0.0",
     "remediation-commits": "9.0.0",
+    "boundary-pass": "9.0.0",
+}
+
+MINIMUM_GATED_STORIES = {
+    "9.0.0": 3,
 }
 
 _RELEASE = re.compile(r"(\d{1,9})\.(\d{1,9})\.(\d{1,9})(?:[-+][0-9A-Za-z.+-]+)?", re.ASCII)
@@ -55,3 +68,10 @@ def shipped(line: str, version: object) -> bool:
     `version` that is no release."""
     pinned = release(version)
     return pinned is None or release(FIRST_SHIPPED[line]) <= pinned
+
+
+def minimum_gated_stories(version: object) -> int:
+    """How many gated stories a segment pinned to UCG `version` has at least."""
+    rows, pinned = sorted(MINIMUM_GATED_STORIES, key=release), release(version)
+    reached = [row for row in rows if pinned is not None and release(row) <= pinned]
+    return MINIMUM_GATED_STORIES[reached[-1] if reached else rows[0]]

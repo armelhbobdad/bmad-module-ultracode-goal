@@ -74,7 +74,9 @@ its start time, and this module reads both from the process table:
   (Linux's states Z and X) runs no more, so it is none. A table or an entry
   that cannot be read or understood raises ``ProcessTableError``;
 - ``process_is_live(pid, start_time)`` is False only when one reading shows
-  that no live process has both. Whatever cannot be decided reads live.
+  that no live process has both. Whatever cannot be decided reads live;
+- ``process_liveness(pid, start_time)`` tells the two apart: True for a process
+  the table shows, False for one it does not, and None where it cannot be decided.
 
 On Linux the table is ``/proc``, each process one read of its ``stat`` entry.
 The name is the kernel's, the base name of the path the process was started
@@ -154,9 +156,11 @@ A segment's tip record, ``tip/<segment id>.jsonl``, holds one story-start entry
 for each story start ``preflight_check.py --assert-armed`` made. Such an entry
 names the run, the story and, where no closing entry of the run carries it, the
 outcome of the story before it; a closing entry, which the end of a run leaves,
-names the run and the outcome of its last story. The functions below read both
-kinds, and never ``.current-story``, a file the session writes. A record of
-theirs that cannot be read raises, naming the file and the way out:
+names the run and the outcome of its last story. One a boundary declaration
+leaves (``lib/boundary.py``) names neither, so it ends no run and gates no story.
+The functions below read both kinds, and never ``.current-story``, a file the
+session writes. A record of theirs that cannot be read raises, naming the file
+and the way out:
 
 - ``run_entries`` is every entry of one run, from the record of the segment it was
   launched in to the latest one, since a re-pin opens a segment inside a run;
@@ -552,6 +556,19 @@ def process_is_live(pid: int, start_time: int) -> bool:
     if entry is None:
         return False
     return type(start_time) is not int or entry.start_time == start_time
+
+
+def process_liveness(pid: int, start_time: int) -> bool | None:
+    """Whether a process recorded by its pid and start time still runs, as process_is_live tells it, but for what cannot
+    be decided, which is None: a table or an entry that does not read, a `pid` that is no process id, and a live process
+    of that pid where `start_time` is no number to know it by."""
+    try:
+        entry = process_entry(pid)
+    except ProcessTableError:
+        return None
+    if entry is None:
+        return False
+    return None if type(start_time) is not int else entry.start_time == start_time
 
 
 def walk_to_claude() -> ProcessWalk:
@@ -971,7 +988,7 @@ def previous_story(entries: list[dict], story: str) -> str | None:
     """The story whose outcome a start of `story` made now has to record, from the entries of its run (run_entries):
     the latest story with a start among them other than `story` itself. None where there is none, and where a closing
     entry after that story's latest start carries its outcome already. One that holds a reason carries it not: a launch
-    wrote it, which found the run's process gone or its record lost, and this run goes on."""
+    wrote it, which found the run's process gone or not to be told, or its record lost, and this run goes on."""
     for index in range(len(entries) - 1, -1, -1):
         entry = entries[index]
         if entry.get("entry") != STORY_START_ENTRY or entry.get("story") == story:

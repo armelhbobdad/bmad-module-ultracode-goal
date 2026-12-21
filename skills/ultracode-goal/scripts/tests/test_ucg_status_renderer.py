@@ -1080,7 +1080,7 @@ def test_summary_view_writes_nothing(view, launch_repository, tmp_path):
     assert (done.returncode, done.stderr) == (0, "")
     summary = done.stdout.partition("\n## Boundary summary\n")[2].partition("\n## Runs\n")[0]
     sections = [section.strip().splitlines() for section in summary.split("\n### ")[1:]]
-    assert len(sections) == 7
+    assert len(sections) == 8
     for heading, _blank, *lines in sections:
         assert lines and not [line for line in lines if line.startswith(("- none", "- n/a", "- unreadable"))], heading
     changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}

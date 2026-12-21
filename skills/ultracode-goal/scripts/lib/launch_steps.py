@@ -124,10 +124,13 @@ common_dir, skill_root)`` is what ``arm`` writes, computed and not written, so
 ``rearm.py`` can hash the file as a re-arm on the recorded start path would
 leave it, naming this copy's hook scripts or another copy's.
 
-Step 7, ``write_segment_record(common_dir, segment_id, entries)``, is the one
-function that writes the segment record, ``segments/<segment id>/segment.jsonl``
-under the state root: it appends each entry in order, each carrying the schema
-and the segment. A launch writes the result of step 3 there as the entries
+Step 7, ``write_segment_record(common_dir, segment_id, entries)``, is the function
+a launch, a pin break and a re-arm write the segment record through,
+``segments/<segment id>/segment.jsonl`` under the state root: it appends each
+entry in order, each carrying the schema and the segment. One entry of that record
+is appended by other means: the ``boundary`` entry of a declaration
+(``BOUNDARY_ENTRY``), which ``resolve_write.py`` appends as it does every record
+of its steps. A launch writes the result of step 3 there as the entries
 ``interpreter`` and ``tool-paths``, and a pin break one entry of its own; every
 reader of a field takes it from the latest entry that holds it, a field whose
 value is null held by none.
@@ -796,7 +799,8 @@ def unwritable_tip_record(record, whose: str) -> str:
 
 def write_segment_record(common_dir, segment_id: str, entries: list[dict]) -> None:
     """Launch step 7: append `entries`, in order, to the segment record of `segment_id`, each carrying the schema and
-    the segment; the one function that writes the segment record."""
+    the segment. Every entry of that record is written here but the `boundary` entry of a declaration, which
+    resolve_write.py appends with the declaration's other records (lib/boundary.py)."""
     path = record_path("segment-record", common_dir, segment_id=segment_id, name=pin_common.SEGMENT_RECORD)
     path.parent.mkdir(parents=True, exist_ok=True)
     for entry in entries:
@@ -827,6 +831,19 @@ RECORDS_KEY = "records"
 # back; for the step log, which the operator writes by hand as well, the line it names mended or removed.
 LOG_WAY_OUT = "put its lines back as UCG wrote them, outside the session"
 STEP_LOG_WAY_OUT = "mend or remove that line, outside the session"
+
+
+def refuse_special_file(path) -> None:
+    """Raise record_io.RecordError, with the way out, where what stands at `path` is no regular file: a pipe or a device
+    would hold the caller that reads it next for ever. Nothing at `path`, or a link to nothing, raises nothing."""
+    try:
+        regular = stat.S_ISREG(os.stat(path).st_mode)
+    except FileNotFoundError:
+        return
+    if not regular:
+        raise record_io.RecordError(
+            f"{path}: it is no regular file; move it aside and put the file UCG wrote back in its place, outside the session"
+        )
 
 
 def read_log(path, schema: int, *, operator: bool = False) -> list[dict]:
@@ -899,6 +916,8 @@ def attested(common_dir, path, entries: list[dict]) -> list[dict]:
 # it writes last once its pin is written.
 PIN_BREAK_ENTRY = "pin-break"
 PIN_BREAK_CLOSING = "pin-break-consumed"
+# The segment-record entry of a boundary declaration: it counts where a step-log entry names it (attested).
+BOUNDARY_ENTRY = "boundary"
 
 
 def completed_listings(common_dir, segment: str) -> set[str]:

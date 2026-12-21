@@ -1628,6 +1628,14 @@
       ],
       "outside": "20acf9eed7c585d8e5c6907896ddf4d6859019d11f5710e9071e4bf984e2ff64",
       "words": "the status skill's table of rows now names the boundary summary, and the reviewed sentence before the table takes the rows in, so its digest follows; it says nothing of a hook's rejection"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "e17d5f7a0be1f12075d20ecd11361219e5ee8e9a3eaa113fe64f750f10b4c6b0",
+      "words": "the table one of the three added functions reads holds the skill's new sentences: that two steps have a kind so far, that the call is made from inside the checkout, which sessions the guard refuses it from, and the way out in the middle of a story; each earlier function stays as it was"
     }
   ]
 }

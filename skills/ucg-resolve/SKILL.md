@@ -135,8 +135,8 @@ real answer.
 `{ucg-root}/scripts/resolve_write.py` is the one writer of the step log and of the records
 an attended step writes. It writes a step's records, then the step-log entry that names
 them, and a record no entry names counts for nothing. Each step this script records names
-its kind, and one has a kind so far, the pin break below: the answers of the pending
-decisions go where section 3 says. For a step that has a kind:
+its kind, and two have a kind so far, the pin break and the boundary declaration below: the
+answers of the pending decisions go where section 3 says. For a step that has a kind:
 
 1. Write the operator's answer word for word, with the Write tool, to
    `.resolve-answer.txt` in the run's own folder, or in
@@ -155,6 +155,13 @@ through a subagent, never through a headless call (`claude -p`), and never by ke
 a terminal pane. The answer reaches the script in that file alone, never on its standard
 input and never as an argument: the guard lets through no kernel call that holds a
 redirection, a pipe, a heredoc or a line break.
+
+Make it from inside the project's checkout. On a repository a launch pinned, UCG's guard
+refuses this call from an agent and from a headless run's session: an attended session
+answers then, and makes the call itself. It refuses it too while this session's own run is
+in the middle of a story: make the call of the first step above, which ends the run and puts
+the story's outcome on record, then this one again, or answer from a new Claude Code
+session.
 
 Exit 0 prints the step-log entry: log it to the decision log and delete the answer file.
 Any other exit recorded no decision, unless the line on stderr says that the entry was
@@ -192,6 +199,30 @@ Exit 2 names the form and the two classes: ask the operator for what is missing,
 answer in that form and call again. Where the line on stderr says that the segment has had
 its one pin break, or that its pin breaks cannot be counted, do not make the same call
 again: show the operator that line, which names the way out.
+
+### The end of the segment: `boundary-declaration`
+
+This step is for an operator who asks for it: they want the current segment to end here, at
+a story boundary, and the next run to go on in a new one. Before you ask for their words,
+tell them what it does:
+
+- It records the boundary summary as it reads now, the sprint status's rows, a closing entry
+  and how many stories of the segment are gated, and then the step-log entry.
+- The next UCG run's preflight launches the new segment, which pins the files as they stand
+  then. A pin-break ruling that no launch has consumed yet is consumed with the declaration,
+  and the pin history gets no entry of it.
+- A segment with fewer gated stories than its UCG release asks for is marked `short`. It
+  ends all the same.
+
+Ask the operator to declare the boundary, and word nothing yourself: the answer file holds
+their words as given, in no set form. Then make the call above with the kind
+`boundary-declaration`. Exit 0 prints the `boundary` entry beside the step-log entry: tell
+the operator the two counts it holds, and whether it is marked `short`.
+
+The script refuses the declaration while the run of another open session is in the middle of
+a story, and its line on stderr names that run. Where the line says that a declaration
+stands already, or that a launch is due, do not make the same call again: show the operator
+that line, which names the way out.
 
 ## 1. Enumerate the pending decisions
 

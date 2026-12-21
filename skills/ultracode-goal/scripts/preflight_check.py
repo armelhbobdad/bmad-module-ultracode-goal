@@ -94,7 +94,10 @@ under the key. A project root in no git repository runs no launch step, and
 neither does `--rollup` or `--assert-armed`.
   - A first launch, or one consuming a boundary declaration or a
     broken-state ruling, opens a new segment: it writes the previous
-    segment's end plan-row record when that segment has none (step 2); makes
+    segment's end plan-row record when that segment has none that counts
+    (step 2), its rows read from the checkout and the folder that segment's
+    record names (`end_plan_rows`), with the path and the reason beside them
+    where no sprint status gives a row; makes
     the state root, chooses the interpreter and takes the `git` and `gh`
     paths (step 3, `lib/launch_steps.py`), keeping what the previous
     segment's record holds: the chooser gets its interpreter, and each `git`
@@ -117,7 +120,8 @@ neither does `--rollup` or `--assert-armed`.
     then the launch entry with its time, the pin digest,
     the remote's address and `git ls-remote --get-url` value without their
     userinfo, the BMAD release, the `permissions.allow` list as step 4 left
-    it, the minimum length in gated stories, the step-log listing's digest and
+    it, the minimum length in gated stories that `lib/metrics_sources.py`
+    gives for this UCG release, the step-log listing's digest and
     the hashes of the step-log entries it consumes and of the pin-history
     entries it is about to append; writes the tip record's segment-open entry with the tips
     of the Epic branch and of every branch the guard protects, read from the
@@ -131,6 +135,18 @@ neither does `--rollup` or `--assert-armed`.
     appending an `opt-in` entry with the ruling's entries and each old copy's
     sha256; and prints the step-log entries since the last pin, which it
     stores in the segment's folder (step 10).
+  - Before the new segment's record, and once the hooks are armed, that launch
+    writes what is left to write of the segment that ended, the one of the last
+    completed launch: where it consumes a boundary declaration, the closing and
+    the run-end entries of each open run whose process cannot be told live from
+    gone, as `run_launch.py` writes them of a run whose process is gone, with a
+    line on stderr naming each; and, where that segment is short of its minimum
+    and no declaration counted its stories, a `short-segment` entry with the
+    count (`mark_short` in `lib/boundary.py`). A run-history chain that does
+    not read refuses the launch of a declaration, with nothing written. It
+    prints every pin break and re-arm of that segment under
+    `breaks_and_rearms`, an item that says so where there is none, or where no
+    launch completed before.
   - One consuming a pin-break ruling and nothing else keeps the segment: it
     runs steps 3, 4, 6, 9 and 10, its step 3 keeping what the current
     segment's record holds, appends one `pin-break` entry to the segment
@@ -311,7 +327,7 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
-from lib import ids, launch_steps, pin_common, record_io, ucg_records  # noqa: E402  (the scripts folder, set above)
+from lib import boundary, ids, launch_steps, metrics_sources, pin_common, record_io, segment_summary, ucg_records  # noqa: E402  (the scripts folder, set above)
 from lib.vocab import GIT_PROGRAM_KEYS  # noqa: E402  (the scripts folder, set above)
 
 # Minimum Claude Code versions the unattended run depends on.
@@ -2707,8 +2723,9 @@ def _resolve(path_arg: str, project_root: Path) -> Path:
 LAUNCH_BLOCKERS = ("git_branch", "git_clean")
 # The end plan-row record's name in its segment's folder.
 END_PLAN_ROWS = "plan-rows-end"
-# The minimum length in gated stories of a segment.
-MINIMUM_GATED_STORIES = 3
+# The folder the shipped run values name for `implementation_artifacts`: an end plan-row record is read from there where
+# neither the segment's record nor the launch names one.
+_IMPL_ARTIFACTS = "{project-root}/_bmad-output/implementation-artifacts"
 # The two launches a pin-history entry of class `launch` names by its reason, and the reason of a pin break's entry.
 FIRST_LAUNCH = "first-launch"
 BOUNDARY_RE_PIN = "boundary-re-pin"
@@ -2791,18 +2808,68 @@ def _plan_rows(project_root: Path, impl_artifacts: Path, epic: str) -> list[dict
     return [{"story": key, "status": value} for key, value in rows.items() if _epic_id_of(key) == epic]
 
 
+def _plan_row_record(segment: str, point: str, epic: str, rows: list[dict]) -> dict:
+    """A plan-row record, but for its time: the Epic's story rows at the segment's launch (`point` launch) or at its end."""
+    return {"schema": 1, "entry": "plan-rows", "point": point, "epic": epic, "segment": segment, "rows": rows}
+
+
 def _write_plan_rows(common_dir: Path, segment: str, name: str, point: str, epic: str, rows: list[dict]) -> None:
-    """A plan-row record: the Epic's story rows at the segment's launch (`point` launch) or at its end."""
+    """Append a plan-row record (_plan_row_record) to the log `name` in the segment's folder."""
     path = ucg_records.record_path("segment-record", common_dir, segment_id=segment, name=name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    record = {"schema": 1, "entry": "plan-rows", "point": point, "epic": epic, "segment": segment, "rows": rows}
-    record_io.append(path, dict(record, written_at=record_io.utc_time()))
+    record_io.append(path, dict(_plan_row_record(segment, point, epic, rows), written_at=record_io.utc_time()))
+
+
+def end_plan_rows(common_dir: Path, segment: str, epic: str, project_root: Path, impl_artifacts: Path | None = None) -> dict:
+    """The end plan-row record of `segment` but for its time, which launch step 2 and a boundary declaration
+    (lib/boundary.py) both write: the rows of the Epic `epic` in the sprint status of the checkout the segment's hooks were
+    last armed in, looked for first under the `implementation_artifacts` folder its record holds (_locate_sprint_status).
+    Where that checkout is not recorded, or is no folder any more, the sprint status is the one of `project_root`; where no
+    folder is recorded, the one in `impl_artifacts`, or in the shipped default folder where that is None. Where it is
+    absent, cannot be read or holds no row of any kind, `sprint_status_unread` names its path and says which, so that `rows`
+    left empty never reads as an Epic with no stories."""
+    armed = [entry.get(launch_steps.ARMED_CHECKOUT_KEY) for entry in pin_common.segment_entries(common_dir, segment) or ()]
+    checkout = [folder for folder in armed if isinstance(folder, str)][-1:]
+    root = Path(checkout[0]) if checkout and os.path.isdir(checkout[0]) else project_root
+    folder = launch_steps.recorded_workflow_values(common_dir, segment).get("implementation_artifacts")
+    if isinstance(folder, str) and folder.strip():
+        impl_artifacts = _resolve(folder, root)
+    elif impl_artifacts is None:
+        impl_artifacts = _resolve(_IMPL_ARTIFACTS, root)
+    path, unread = _locate_sprint_status(root, impl_artifacts), None
+    if path is None:
+        path = impl_artifacts / "sprint-status.yaml"
+        unread = "it is no regular file" if os.path.exists(path) else "it is absent"
+    else:
+        try:
+            if not _parse_development_status(path.read_text(encoding="utf-8")):
+                unread = "it holds no row under development_status"
+        except OSError as error:
+            unread = f"it cannot be read: {error.strerror}"
+        except UnicodeDecodeError:
+            unread = "it is no UTF-8 text"
+    record = _plan_row_record(segment, "end", epic, [] if unread else _plan_rows(root, impl_artifacts, epic))
+    return record if unread is None else {**record, "sprint_status_unread": {"path": str(path), "reason": unread}}
+
+
+def _end_record_stands(common_dir: Path, segment: str) -> bool:
+    """Whether `segment` has an end plan-row record launch step 2 leaves as it is: one with no mark of a declaration, which
+    a launch wrote; one of a declaration that a step-log entry names (launch_steps.attested), where one a declaration cut
+    off left counts for nothing; and one that does not read, or is no regular file."""
+    log = ucg_records.record_path("segment-record", common_dir, segment_id=segment, name=END_PLAN_ROWS)
+    try:
+        launch_steps.refuse_special_file(log)
+        held = launch_steps.read_log(log, 1)
+        return any(boundary.WRITTEN_BY not in entry for entry in held) or bool(launch_steps.attested(common_dir, log, held))
+    except (OSError, record_io.RecordError):
+        return True
 
 
 def _write_missing_end_record(project_root: Path, common_dir: Path, previous: str, impl_artifacts: Path, epic: str) -> None:
-    """Launch step 2: the end plan-row record of the previous segment, when it has none, with the rows of the Epic its
-    launch record names (the current Epic when that record cannot be read)."""
-    if os.path.lexists(ucg_records.record_path("segment-record", common_dir, segment_id=previous, name=END_PLAN_ROWS)):
+    """Launch step 2: the end plan-row record of the previous segment (end_plan_rows), where none stands
+    (_end_record_stands), with the rows of the Epic its launch record names (the current Epic when that record cannot be
+    read, or names none)."""
+    if _end_record_stands(common_dir, previous):
         return
     path = ucg_records.record_path("segment-record", common_dir, segment_id=previous, name=pin_common.LAUNCH_PLAN_ROWS)
     try:
@@ -2810,8 +2877,11 @@ def _write_missing_end_record(project_root: Path, common_dir: Path, previous: st
     except (OSError, record_io.RecordError) as error:
         print(f"UCG could not read {path} ({error}); the launch reads it as holding no entry", file=sys.stderr)
         launched = []
-    epic = launched[-1]["epic"] if launched else epic
-    _write_plan_rows(common_dir, previous, END_PLAN_ROWS, "end", epic, _plan_rows(project_root, impl_artifacts, epic))
+    named = launched[-1].get("epic") if launched else None
+    epic = named if isinstance(named, str) and named else epic
+    record = end_plan_rows(common_dir, previous, epic, project_root, impl_artifacts)
+    log = ucg_records.record_path("segment-record", common_dir, segment_id=previous, name=END_PLAN_ROWS)
+    record_io.append(log, dict(record, written_at=record_io.utc_time()))
 
 
 def _tip(project_root: Path, branch: str) -> str | None:
@@ -3020,6 +3090,44 @@ def _pin_write(reason: str, now: str, digest: str, carried: list[str]) -> dict:
     return {"entry": pin_common.PIN_WRITE_ENTRY, "reason": reason, "written_at": now, "pin_digest": digest, pin_common.CARRIED_KEY: carried}
 
 
+@contextlib.contextmanager
+def _loading_scripts():
+    """Load other kernel scripts as modules in this process: each runs the start-time self-check as it is loaded, which
+    this process passed when it started. Where no file stands at the recorded start path that check refuses every script
+    but this one (lib/start_check.py), and would end the launch that is about to record a new start path."""
+    checked, start_check.self_check = start_check.self_check, lambda status, script: None
+    try:
+        yield
+    finally:
+        start_check.self_check = checked
+
+
+def _undecidable_runs(common_dir: Path, pending: list) -> list:
+    """The open runs whose process cannot be told live from gone (undecidable_runs in run_launch.py), which a launch that
+    consumes a boundary declaration ends; none where `pending` holds no declaration."""
+    if all(entry["entry"] != launch_steps.BOUNDARY_DECLARATION for entry, _ in pending):
+        return []
+    with _loading_scripts():
+        import run_launch  # noqa: PLC0415  (sibling script, path set above; run_launch.py loads this one too)
+
+        return run_launch.undecidable_runs(common_dir)
+
+
+def _end_segment(common_dir: Path, ended: str | None, undecidable: list) -> list[dict]:
+    """What a launch that opens a new segment writes and prints of `ended`, the segment of the last completed launch, None
+    where none completed: the end of each run of `undecidable`; the `short-segment` entry of one that is short and that no
+    declaration counted (boundary.mark_short); and, printed, its pin breaks and re-arms."""
+    if ended is None:
+        return [{"segment": None, "none": "no launch completed before this one, so no segment ended"}]
+    with _loading_scripts():
+        if undecidable:
+            import run_launch  # noqa: PLC0415  (sibling script, path set above; run_launch.py loads this one too)
+
+            run_launch.end_undecidable_runs(common_dir, undecidable)
+        boundary.mark_short(common_dir, ended)
+    return segment_summary.break_and_rearm_listing(common_dir, [ended])
+
+
 def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: list, options: argparse.Namespace) -> dict:
     """A launch that opens a new segment: steps 2 to 10, the local settings file read for step 4 before step 2, and
     the segment record's entries of step 3's result written before anything else lands in the new segment's folder:
@@ -3030,10 +3138,15 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     the one the hooks were last armed from; its changes and its step-log listing are told against the last completed
     launch (pin_common.last_launch_segment), never against a segment a cut or refused launch left half-made, and a
     first launch tells no change. Every manifest input it does not write itself is read before it writes anything, so
-    one it cannot read refuses it with nothing written; a pin-history pair an earlier append left one line apart is
-    brought level before the new segment's record, while the segment whose record carries that line is current.
+    one it cannot read refuses it with nothing written, and so does a run-history chain that does not read where it
+    consumes a boundary declaration; a pin-history pair an earlier append left one line apart is brought level before the
+    new segment's record, while the segment whose record carries that line is current.
 
-    Its writes, in order: the segment record's first entries, the launch plan-row record, the step-log listing, the
+    What it writes of the segment that ended comes before the new segment's record: the end plan-row record it lacks
+    (_write_missing_end_record), and, once the hooks are armed, the ends of the open runs and the `short-segment` entry
+    (_end_segment). A launch stopped after any of them runs again whole, and finds the ones it wrote.
+
+    Its other writes, in order: the segment record's first entries, the launch plan-row record, the step-log listing, the
     `pin-write` entry (the pin's digest and the hashes of the pin-history entries it appends), the tip record's
     segment-open entry, pin copy 1, pin copy 2, the pin-history entries, and last the `launch` entry, which carries the
     hashes of the step-log entries it consumes. A launch stopped after any write leaves a segment with no `launch`
@@ -3049,24 +3162,26 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         carried = launch_steps.recorded_workflow_values(common_dir, previous)
         if carried:
             options = _launch_options(options.epic, options.impl_artifacts, options.epic_branch_prefix, carried)
-    if previous is not None:
-        _write_missing_end_record(project_root, common_dir, previous, options.impl_artifacts, options.epic)
-    recorded = launch_steps.recorded_fields(common_dir, previous)
     # What the last completed launch recorded, a null included: the changes are told against it, and the step-log
     # entries since its listing are the ones since the last pin. None at a first launch, even one a refused first
     # launch left a record before.
     launched = None if reason == FIRST_LAUNCH else pin_common.last_launch_segment(common_dir)
+    rows = _plan_rows(project_root, options.impl_artifacts, options.epic)
+    undecidable = [] if launched is None else _undecidable_runs(common_dir, pending)
+    if previous is not None:
+        _write_missing_end_record(project_root, common_dir, previous, options.impl_artifacts, options.epic)
+    recorded = launch_steps.recorded_fields(common_dir, previous)
     last = {} if launched is None else launch_steps.recorded_fields(common_dir, launched, nulls=True)
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
     launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
     pin_common.level_histories(common_dir)
+    breaks_and_rearms = _end_segment(common_dir, launched, undecidable)
     # Past every segment folder, not only the current segment: a folder a stopped launch left, whose record does not
     # read, is no segment's, and a new segment never writes into it. A folder whose name reads as no time, or as one
     # no second follows (seg-99991231T235959Z), no launch made, and it is passed over.
     folders = [name for name in pin_common.segments_latest_first(common_dir) if _followed(name)]
     segment = new_segment_id(folders[0] if folders else None)
     launch_steps.write_segment_record(common_dir, segment, _segment_fields(project_root, found, options.workflow_values))
-    rows = _plan_rows(project_root, options.impl_artifacts, options.epic)
     _write_plan_rows(common_dir, segment, pin_common.LAUNCH_PLAN_ROWS, "launch", options.epic, rows)
     manifest = pin_common.manifest(project_root, segment)
     listing, listing_digest = launch_steps.list_step_log(common_dir, segment, since=launched)
@@ -3114,7 +3229,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         **_remote(project_root),
         "bmad_release": _bmad_release(project_root),
         "permissions_allow": _permissions_allow(project_root),
-        "minimum_gated_stories": MINIMUM_GATED_STORIES,
+        "minimum_gated_stories": metrics_sources.minimum_gated_stories(version),
         launch_steps.LISTING_DIGEST_KEY: listing_digest,
         launch_steps.CONSUMED_KEY: consumed,
         pin_common.CARRIED_KEY: carried,
@@ -3128,6 +3243,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         "pin_digest": manifest["digest"],
         "consumed": consumed,
         "step_log_listing": listing,
+        "breaks_and_rearms": breaks_and_rearms,
     }
 
 

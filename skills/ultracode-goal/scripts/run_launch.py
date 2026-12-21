@@ -98,6 +98,11 @@ reason of each run it closed; and ``epic_branch``, the Epic branch's ``name``
 and ``tip`` and whether this launch ``created`` it. Exit 0 then, 1 on a
 refusal, 2 on arguments it does not take.
 
+An open run whose process a reading does not decide stays open here. The segment
+launch that consumes a boundary declaration ends it (``preflight_check.py``),
+through ``undecidable_runs`` and ``end_undecidable_runs`` below: the same two
+entries, with the same reasons.
+
 ``--end`` takes no argument of a launch and ends the run of the session that
 makes the call: the one ``run_of`` (``lib/ucg_records.py``) names, the latest launched
 of several, where it has not ended for that session (``run_ended`` there): a run
@@ -145,7 +150,11 @@ one of these holds:
 It prints a fourth key, ``epic_close``: the ``epic``, whether it is ``closed``, each
 reason it is ``refused`` for, the ``rollup`` (its verdict, the gate status it read and
 its reasons), all the ``remediation_commits`` of the Epic branch with their paths,
-and the ``step_log_entries`` since the last pin. A list that cannot be read is null.
+the ``step_log_entries`` since the last pin, and the ``breaks_and_rearms``: every pin
+break and re-arm (``break_and_rearm_listing`` in ``lib/segment_summary.py``) of each
+segment a run of the Epic was launched in or a story of the Epic was started in, and
+of the current one, in order. A list that cannot be read is null. In that last one a
+segment whose records do not read is an item that says so, and refuses nothing.
 ``way_out`` says so where the close lifted the rules from the session. Exit 1 where
 the close is refused, each reason on stderr too. Made again in the same session,
 the call judges an Epic that is not closed yet once more, whether or not its run
@@ -183,7 +192,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-from lib import ids, launch_steps, pin_common, record_io, ucg_records
+from lib import ids, launch_steps, pin_common, record_io, segment_summary, ucg_records
 from lib.git_call import git_call
 from lib.vocab import RUN_END_REASONS
 
@@ -538,10 +547,29 @@ def _write_end(common_dir: Path, chain_file: Path, end: dict, closing: _Closing 
     record_io.append(chain_file, {"schema": _CHAIN_SCHEMA, **written})
 
 
+def _tip_segments(common_dir: Path) -> list[str]:
+    """Each segment that has a tip record, in order."""
+    folder = ucg_records.record_path("tip-record", common_dir, segment_id="any").parent
+    return sorted(path.stem for path in folder.glob("*.jsonl") if ids.SEGMENT_ID.fullmatch(path.stem))
+
+
+def _ending(common_dir: Path, launch: dict, record: dict | None) -> tuple[dict, _Closing | None, str | None]:
+    """What another session's launch writes to end the run the launch entry `launch` opened, whose record is `record`
+    (None where it is lost): the run's id and the reason of its end, its closing, and why that cannot be read, None where
+    it can."""
+    closing, problem = None, None
+    try:
+        for segment in _tip_segments(common_dir):
+            launch_steps.refuse_special_file(ucg_records.record_path("tip-record", common_dir, segment_id=segment))
+        closing = _closing(common_dir, launch, record)
+    except Exception as error:  # noqa: BLE001  (whatever an earlier run left, the launch goes on)
+        problem = str(error)
+    return {"run_id": launch.get("run_id"), "reason": RECORD_LOST if record is None else ucg_records.SESSION_GONE}, closing, problem
+
+
 def _gone_runs(common_dir: Path, chain: list[dict], claude: ucg_records.Process) -> list[tuple[dict, _Closing | None, str | None]]:
-    """Each open run of `chain` whose process is gone, and each whose record is lost and whose process is `claude`, the
-    one that launches now: its id and the reason of its end, its closing, and why that cannot be read, None where it
-    can."""
+    """The ending (_ending) of each open run of `chain` whose process is gone, and of each whose record is lost and whose
+    process is `claude`, the one that launches now."""
     gone = []
     for launch in _open_runs(chain):
         own = (launch.get("pid"), launch.get("start_time")) == (claude.pid, claude.start_time)
@@ -550,13 +578,42 @@ def _gone_runs(common_dir: Path, chain: list[dict], claude: ucg_records.Process)
         record = ucg_records.launched_record(common_dir, launch)
         if own and record is not None:
             continue
-        closing, problem = None, None
-        try:
-            closing = _closing(common_dir, launch, record)
-        except Exception as error:  # noqa: BLE001  (whatever an earlier run left, the launch goes on)
-            problem = str(error)
-        gone.append(({"run_id": launch.get("run_id"), "reason": RECORD_LOST if record is None else ucg_records.SESSION_GONE}, closing, problem))
+        gone.append(_ending(common_dir, launch, record))
     return gone
+
+
+def undecidable_runs(common_dir: Path) -> list[tuple[dict, _Closing | None, str | None]]:
+    """The ending (_ending) of each open run whose process a reading does not decide (ucg_records.process_liveness), for a
+    segment launch that consumes a boundary declaration: it reads them before its first write and has them written by
+    end_undecidable_runs. A run whose process is live, or gone, is none of them. Raises where the run-history chain
+    cannot be read; a run record that cannot be read, or is no regular file, is lost."""
+    chain_file = ucg_records.record_path("run-history", common_dir)
+    launch_steps.refuse_special_file(chain_file)
+    found = []
+    for launch in _open_runs(launch_steps.read_log(chain_file, _CHAIN_SCHEMA)):
+        if ucg_records.process_liveness(launch.get("pid"), launch.get("start_time")) is not None:
+            continue
+        try:
+            launch_steps.refuse_special_file(ucg_records.record_path("run-record", common_dir, run_id=launch.get("run_id")))
+            record = ucg_records.launched_record(common_dir, launch)
+        except (ValueError, OSError):
+            record = None
+        found.append(_ending(common_dir, launch, record))
+    return found
+
+
+def end_undecidable_runs(common_dir: Path, ended: list[tuple[dict, _Closing | None, str | None]]) -> None:
+    """Append the closing entry, where it can be read, and then the run-end entry of each run of `ended`, as
+    undecidable_runs gives them, and name each on stderr."""
+    chain_file = ucg_records.record_path("run-history", common_dir)
+    for end, closing, problem in ended:
+        _write_end(common_dir, chain_file, end, closing)
+        unread = "" if problem is None else f", with no closing entry, since the last story it started cannot be read: {problem}"
+        print(
+            f"UltraCode-Goal: the run {end['run_id']} was still open and whether its process runs cannot be told, so this "
+            f"launch ended it, for the reason `{end['reason']}`{unread}",
+            file=sys.stderr,
+        )
 
 
 def _named_headless(runs: list[dict], segment: str, session_id: str, claude: ucg_records.Process) -> bool:
@@ -659,21 +716,24 @@ def _taken_back(branch: str, commits: list[dict]) -> bool:
     return since is not None and None not in moves and not since & set().union(*moves)
 
 
+def _starts_a_story_of(epic: str, entry: dict) -> bool:
+    """Whether `entry`, of a tip record, is the start of a story of the Epic `epic`, a story's Epic told as the roll-up
+    tells it."""
+    import preflight_check  # noqa: PLC0415  (sibling script, path set above)
+
+    return entry.get("entry") == ucg_records.STORY_START_ENTRY and preflight_check._epic_id_of(str(entry.get("story"))) == epic
+
+
 def _remediation(common_dir: Path, segment: str | None, epic: str) -> tuple[list[dict], str]:
     """Every remediation commit of the branch of the Epic `epic`, in the order they were made, in any segment; and why
     they refuse the close of the Epic, empty where they do not."""
-    import preflight_check  # noqa: PLC0415  (sibling script, path set above)
-
     branch = _epic_branch(launch_steps.recorded_workflow_values(common_dir, segment), epic)
-    folder = ucg_records.record_path("tip-record", common_dir, segment_id="any").parent
-    segments = sorted(path.stem for path in folder.glob("*.jsonl") if ids.SEGMENT_ID.fullmatch(path.stem))
     commits, waiting = [], []
-    for entry in (entry for name in segments for entry in ucg_records.tip_entries(common_dir, name)):
+    for entry in (entry for name in _tip_segments(common_dir) for entry in ucg_records.tip_entries(common_dir, name)):
         if entry.get("entry") == ucg_records.REMEDIATION_ENTRY and entry.get("branch") == branch:
             commits.append({name: entry.get(name) for name in ("branch", "old_tip", "new_tip", "paths", "written_at")})
             waiting.append(commits[-1])
-        # A story's Epic is told as the roll-up tells it.
-        elif entry.get("entry") == ucg_records.STORY_START_ENTRY and preflight_check._epic_id_of(str(entry.get("story"))) == epic:
+        elif _starts_a_story_of(epic, entry):
             waiting = []
     # Taken back all together, or one by one: what the operator reverted is no longer asked for.
     whole = not waiting or _taken_back(branch, waiting)
@@ -695,6 +755,22 @@ def _remediation(common_dir: Path, segment: str | None, epic: str) -> tuple[list
 def _steps_since_the_pin(common_dir: Path, segment: str | None) -> list[dict]:
     start, entries = launch_steps.step_log_since(common_dir, segment)
     return entries[start:]
+
+
+def _breaks_and_rearms(common_dir: Path, segment: str | None, epic: str) -> list[dict]:
+    """The pin breaks and re-arms (segment_summary.break_and_rearm_listing) of each segment a run of the Epic `epic` was
+    launched in, as its launch entry's run id names the Epic, or a story of it was started in, and of the current one,
+    `segment`: each segment once, in order."""
+    chain = launch_steps.read_log(ucg_records.record_path("run-history", common_dir), _CHAIN_SCHEMA)
+    named = {segment}
+    for entry in chain:
+        if entry.get("entry") == ucg_records.RUN_LAUNCH_ENTRY and str(entry.get("run_id")).rpartition("-")[0] == f"{ids.RUN_PREFIX}{epic}":
+            named.add(entry.get("segment"))
+    for name in _tip_segments(common_dir):
+        if any(_starts_a_story_of(epic, entry) for entry in ucg_records.tip_entries(common_dir, name)):
+            named.add(name)
+    of_the_epic = sorted(name for name in named if isinstance(name, str) and ids.SEGMENT_ID.fullmatch(name))
+    return segment_summary.break_and_rearm_listing(common_dir, of_the_epic)
 
 
 def _rollup(common_dir: Path, segment: str | None, run: dict) -> tuple[dict | None, str]:
@@ -761,6 +837,7 @@ def _close_epic(common_dir: Path, segment: str | None, run: dict) -> dict:
     closed, rollup = ucg_records._epic_closed(common_dir, run), None
     commits, standing = attempt("the remediation commits of the Epic branch cannot be read", _remediation, segment, run["epic"]) or (None, "")
     steps = attempt("the step-log entries since the last pin cannot be read", _steps_since_the_pin, segment)
+    breaks = attempt("the pin breaks and re-arms of the Epic's segments cannot be read", _breaks_and_rearms, segment, run["epic"])
     if not closed:
         rollup, failed = attempt("the Epic's roll-up cannot be read", _rollup, segment, run) or (None, "")
         refused += [reason for reason in (standing, failed) if reason]
@@ -774,6 +851,7 @@ def _close_epic(common_dir: Path, segment: str | None, run: dict) -> dict:
         "rollup": rollup,
         "remediation_commits": commits,
         "step_log_entries": steps,
+        "breaks_and_rearms": breaks,
     }
 
 

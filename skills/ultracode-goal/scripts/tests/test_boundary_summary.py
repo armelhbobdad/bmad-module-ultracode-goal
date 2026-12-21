@@ -176,7 +176,7 @@ def test_no_figure_from_prose(read, everything, tmp_path):
 # The states of a line
 # ---------------------------------------------------------------------------
 
-_LINES = ("pin", "segment", "pin-history", "step-log", "breaks-and-re-arms", "recorded-paths", "remediation-commits")
+_LINES = ("pin", "segment", "pin-history", "step-log", "breaks-and-re-arms", "recorded-paths", "remediation-commits", "boundary-pass")
 
 
 @pytest.mark.parametrize(
@@ -1125,6 +1125,73 @@ def test_a_tip_record_with_no_entry_reads_unreadable(records):
 
 
 # ---------------------------------------------------------------------------
+# The boundary pass
+# ---------------------------------------------------------------------------
+
+
+def _next_segment(records) -> tuple:
+    records.launch(SECOND, 175, consumed=(records.declaration(100),))
+    return FIRST, at(100), at(175), 75
+
+
+def _past_a_stopped_launch(records) -> tuple:
+    declared = records.declaration(100)
+    records.launch(SECOND, 130, stops="launch")
+    records.launch(THIRD, 190, consumed=(declared,))
+    return FIRST, at(100), at(190), 90
+
+
+def _the_latest_pass(records) -> tuple:
+    records.launch(SECOND, 20, consumed=(records.declaration(10),))
+    records.launch(THIRD, 130, consumed=(records.declaration(100),))
+    return SECOND, at(100), at(130), 30
+
+
+def _past_an_abandoned_declaration(records) -> tuple:
+    unnamed = {"entry": "boundary", "segment": FIRST, "gated_stories": 3, "minimum_gated_stories": 3}
+    records.append(records.record(), {**unnamed, "declared_at": at(10)})
+    declared = records.declaration(100)
+    records.append(records.record(), {**unnamed, "declared_at": at(20)})
+    records.launch(SECOND, 110, consumed=(declared,))
+    return FIRST, at(100), at(110), 10
+
+
+def _over_midnight(records) -> tuple:
+    records.launch(SECOND, 20, consumed=(records.declaration(5, declared_at="2025-12-31T23:59:50Z"),))
+    return FIRST, "2025-12-31T23:59:50Z", at(20), 30
+
+
+def _in_one_second(records) -> tuple:
+    records.launch(SECOND, 100, consumed=(records.declaration(100),))
+    return FIRST, at(100), at(100), 0
+
+
+_PASSES = {
+    "the-next-segment": _next_segment,
+    "past-a-launch-that-stopped": _past_a_stopped_launch,
+    "the-latest-of-two": _the_latest_pass,
+    "past-a-declaration-no-entry-names": _past_an_abandoned_declaration,
+    "over-midnight": _over_midnight,
+    "in-one-second": _in_one_second,
+}
+
+
+@pytest.mark.parametrize("case", list(_PASSES))
+def test_boundary_pass_duration(case, records):
+    """From the declaration's time in the record of the segment before to the launch time in the record of this one."""
+    records.launch(FIRST, 1, reason="first-launch")
+    ended, declared, launched, seconds = _PASSES[case](records)
+    assert _section(records, "boundary-pass") == [
+        _line(
+            f"ended: {ended}; declared_at: {declared}; launched_at: {launched}; seconds: {seconds}",
+            records.record(ended),
+            records.record(),
+            records.log,
+        )
+    ]
+
+
+# ---------------------------------------------------------------------------
 # A repository with nothing to read
 # ---------------------------------------------------------------------------
 
@@ -1274,7 +1341,7 @@ def test_typed_text_fakes_no_line(text, records):
     records.decision(5, text, entry=text, **{f"k{text}": text})
     read = json.JSONDecoder().raw_decode
     told = _sections(records)
-    assert [len(told[name]) for name in _LINES] == [1, 1, 2, 1, 1, 1, 1]
+    assert [len(told[name]) for name in _LINES] == [1, 1, 2, 1, 1, 1, 1, 1]
     for line in (line for lines in told.values() for line in lines):
         assert all(character.isprintable() for character in line), line
     [log], [tip], [pin_break] = told["step-log"], told["remediation-commits"], told["breaks-and-re-arms"]
@@ -1553,9 +1620,9 @@ def test_the_state_of_each_line(records):
 
     assert [line["state"] for line in _summary(records)["lines"]] == ["none"]
     records.launch(FIRST, 1, reason="first-launch")
-    listed, nothing = ("pin", "segment", "pin-history"), ("step-log", "breaks-and-re-arms", "recorded-paths", "remediation-commits")
+    listed, nothing = _LINES[:3], _LINES[3:]
     assert states() == {**dict.fromkeys(listed, ["read"]), **dict.fromkeys(nothing, ["none"])}
-    records.launch(SECOND, 2)
+    records.launch(SECOND, 2, consumed=(records.declaration(1),))
     records.remediation(3, ["sample.txt"])
     records.pin_break(4, git="/opt/new/git")
     records.decision(5)
@@ -1580,6 +1647,7 @@ def test_the_text_has_a_heading_for_each_section(everything):
         "### Pin breaks and re-arms of the segment",
         "### Interpreter, git and gh since the last completed launch before the segment's",
         "### Remediation commits of the segment",
+        "### Boundary pass before the segment",
     ]
     assert [line for line in told if line.startswith("- ")] == module.rendered_lines(summary["lines"])
     assert all(line == "" or line.startswith(("#", "- ")) for line in told)
@@ -1688,7 +1756,7 @@ def test_reads_what_the_scripts_wrote(launch_repository, tmp_path):
             lines = told.setdefault(line[4:], [])
         elif line.startswith("- "):
             lines.append(line)
-    pin, segment, history, log, breaks, paths, commits = told.values()
+    pin, segment, history, log, breaks, paths, commits, passed = told.values()
     assert re.match(rf"- ucg_version: 9\.0\.0; pin_digest: [0-9a-f]{{64}}; segment: {pinned.segment}; written_at: 2\S+Z \[\S+, \S+\]$", pin[0])
     assert re.match(rf"- segment: {pinned.segment}; reason: boundary-re-pin; launched_at: 2\S+Z \[", segment[0])
     assert [re.match(r"- class: (\S+); reason: (\S+); ", line).groups() for line in history] == [
@@ -1711,6 +1779,9 @@ def test_reads_what_the_scripts_wrote(launch_repository, tmp_path):
     assert all(f"; since: {pinned.first} [" in line for line in paths)
     [commit] = commits
     assert '"pytest.ini"' in commit and "branch: ultracode/epic-61; " in commit
+    # The declaration was added by hand, which records no time.
+    [untimed] = passed
+    assert untimed.startswith(f"- no time was recorded: the declaration that opened {pinned.segment} was added to the step log by hand [")
     assert not [line for lines in told.values() for line in lines if "unreadable" in line or "n/a" in line]
 
 

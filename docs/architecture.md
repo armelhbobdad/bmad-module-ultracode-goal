@@ -83,11 +83,12 @@ skills/ultracode-goal/
 │   ├── merge_customization.py     #   install-time UCG-awareness fragment merge
 │   ├── merge_help_csv.py          #   install-time help-CSV merge
 │   ├── lib/__init__.py            #   empty: makes lib/ a regular package, so the scripts' own lib/ wins over a lib of the project's
+│   ├── lib/boundary.py            #   the boundary declaration, which resolve_write.py calls: what it refuses, the four records it writes, the count of a segment's gated stories, and the mark of a short segment that no declaration counted
 │   ├── lib/git_call.py            #   the one entry point of every kernel git call: absolute git, no GIT_* variable; a read runs no hook, file-system monitor, external diff, textconv or gpg program and reads no replace ref
 │   ├── lib/ids.py                 #   the one home of the id formats: run, segment and RED ids
 │   ├── lib/launch_steps.py        #   the segment launch steps, some of which rearm.py runs too: the interpreter chooser, the git and gh paths, the arming of UCG's hooks and allow rule in the kernel start form, the segment record's writer and the step-log listing
 │   ├── lib/mem_common.py          #   shared Cross-Session Recall primitives and the run store
-│   ├── lib/metrics_sources.py     #   the release that first ships the source of each line of the boundary summary
+│   ├── lib/metrics_sources.py     #   the release that first ships the source of each line of the boundary summary, and the least number of gated stories a segment has to hold, by release
 │   ├── lib/native_windows.py      #   the refusal on native Windows every kernel script calls first, and the hooks' warning
 │   ├── lib/pin_common.py          #   the pin library: has_pin, opt_in_state, the manifest, the pin and pin-history writer
 │   ├── lib/record_io.py           #   atomic record writes, locked log appends, canonical hashes, schema-aware reads

@@ -86,7 +86,7 @@ from launched_run import (
 _OTHER_EPIC = "62"
 # The calls of a second session, which a run whose story started keeps no remediation commit from.
 _ELSE = {"session_id": _OTHER_SESSION}
-_CLOSE_KEYS = {"epic", "closed", "refused", "rollup", "remediation_commits", "step_log_entries"}
+_CLOSE_KEYS = {"epic", "closed", "refused", "rollup", "remediation_commits", "step_log_entries", "breaks_and_rearms"}
 
 
 class _Closable(_Driven):
@@ -745,13 +745,14 @@ def _broken(case: str, pinned: _Closable) -> Path:
     return path
 
 
-# Each record that stands in the way of a close, and the list the call cannot print then.
+# Each record that stands in the way of a close, and the lists the call cannot print then, each refused for its own reason.
+_LISTS = ("remediation_commits", "step_log_entries", "breaks_and_rearms")
 _BROKEN = {
-    "a-step-log-that-does-not-read": "step_log_entries",
-    "an-earlier-tip-record-that-does-not-read": "remediation_commits",
-    "an-epic-close-log-that-does-not-read": None,
-    "an-epic-close-log-a-newer-release-wrote": None,
-    "an-epic-close-log-that-cannot-be-written": None,
+    "a-step-log-that-does-not-read": ["step_log_entries"],
+    "an-earlier-tip-record-that-does-not-read": ["remediation_commits", "breaks_and_rearms"],
+    "an-epic-close-log-that-does-not-read": [],
+    "an-epic-close-log-a-newer-release-wrote": [],
+    "an-epic-close-log-that-cannot-be-written": [],
 }
 
 
@@ -764,10 +765,10 @@ def test_epic_close_refused_where_a_record_does_not_read(case, launch_repository
     [told], done = pinned.tried(pinned.close())
     close = _close_told(told, done, False)
     assert told["ended"] is not None and pinned.chain()[-1]["entry"] == "run-end" and len(pinned.closings()) == 1
-    assert len(close["refused"]) == 1 and path.name in close["refused"][0]
+    assert len(close["refused"]) == max(1, len(_BROKEN[case])) and all(path.name in reason for reason in close["refused"])
     assert (path.read_bytes() if path.is_file() else None) == held
     assert pinned.close_file.is_file() is (path == pinned.close_file and held is not None)
-    assert [name for name in ("remediation_commits", "step_log_entries") if close[name] is None] == [name for name in [_BROKEN[case]] if name]
+    assert [name for name in _LISTS if close[name] is None] == _BROKEN[case]
 
 
 def test_epic_close_names_each_reason_it_is_refused_for(launch_repository, tmp_path):

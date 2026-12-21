@@ -37,6 +37,17 @@ compared with no record. The entry holds ``segment``, the current one,
 ``ruling_class``, ``boundary`` and ``ruling``, and the step writes no record
 beside it. The next launch writes the new pin (preflight_check.py).
 
+``boundary-declaration`` ends the current segment. Its answer is the operator's
+own words, kept as given: any text that is not blank declares the boundary. The
+step writes the four records of ``lib/boundary.py`` (the stored summary, the end
+plan-row record, the segment's closing entry and its ``boundary`` entry), and its
+step-log entry holds ``segment``, the one it ends. It refuses a segment whose
+launch did not complete, a second declaration before a launch consumed the first,
+a record it needs that is absent or does not read, and a live run of another
+session in the middle of a story. The guard refuses this script from a subagent,
+a headless run and a session in the middle of a story, whatever the step. The
+next launch opens the next segment (preflight_check.py).
+
 The script takes the handoff slot the guard wrote for this very call first
 (``take_handoff`` in ``lib/ucg_records.py``), which names the session. Then,
 holding the launch lock, it closes the step log's end
@@ -54,20 +65,24 @@ the step writes, and last the step's entry to the step log,
 
 A record with no entry that names it counts for nothing where it is read
 (``launch_steps.attested``). So a call stopped between its records and its entry
-decided nothing, and the same call made again records the decision. The script
-reads its own records back by that rule before it says they are written. It never
-changes an earlier line. The next segment launch and the close of the Epic list
-the entries written since the last pin.
+decided nothing, and the same call made again records the decision: a record its
+step finds as the stopped call left it is named as it stands, and is not appended
+a second time. The script reads its own records back by that rule before it says
+they are written. It never changes an earlier line. The next segment launch and
+the close of the Epic list the entries written since the last pin.
 
-It prints one JSON object: ``entry``, the entry as written, and ``step_log``,
-the file it stands in. Exit 0 then. Exit 1 on a refusal, whose reason is on
-stderr: no slot, an answer file that is absent, no regular file, no UTF-8 text
-or blank, a second pin break of a segment, a pin break asked for where either
-pin-history copy is absent or does not read, a step log that does not read, a
-write that failed. Exit 2 on a kind the table does not hold, an answer the step
-does not take and arguments it does not take. None of those records a decision.
-One over a step log that does not read may leave that log's lock file,
-``resolve/step-log.jsonl.lock``, empty.
+It prints one JSON object: ``entry``, the entry as written, ``step_log``,
+the file it stands in, and each record the step shows the operator, under its own
+kind: the ``boundary`` entry of a declaration. Exit 0 then. Exit 1 on a refusal,
+whose reason is on stderr: no slot, an answer file that is absent, no regular
+file, no UTF-8 text or blank, a second pin break of a segment, a pin break asked
+for where either pin-history copy is absent or does not read, a boundary
+declaration ``lib/boundary.py`` refuses, a step log that does not read, a write
+that failed. Exit 2 on a kind the table does not hold, an answer the step does
+not take and arguments it does not take. None of those records a decision. One
+over a step log that does not read may leave that log's lock file,
+``resolve/step-log.jsonl.lock``, empty, and a declaration refused over one that
+ended in a piece leaves the entry that names the piece.
 
 Exit 1 too where the entry stands in the step log and the call failed all the
 same: the write of the entry failed once the whole of it was there, the records
@@ -105,7 +120,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from lib import launch_steps, pin_common, record_io, ucg_records
+from lib import boundary, launch_steps, pin_common, record_io, ucg_records
 
 _NOTHING = "resolve_write.py recorded no decision"
 
@@ -137,10 +152,13 @@ class Call(NamedTuple):
 
 
 class Record(NamedTuple):
-    """A record a step writes: the log it goes into, a file under the state root, and the whole of its line."""
+    """A record a step writes: the log it goes into, a file under the state root, and the whole of its line; whether that
+    line stands there already, so that it is named and not appended; and whether the call prints it."""
 
     log: Path
     entry: dict
+    stands: bool = False
+    shown: bool = False
 
 
 class Step(NamedTuple):
@@ -227,8 +245,29 @@ def _pin_break(call: Call) -> Step:
     return Step({"segment": segment, "ruling_class": ruling_class, "boundary": boundary, "ruling": ruling}, [])
 
 
+def _boundary(call: Call) -> Step:
+    """The end of the current segment, with the records of lib/boundary.py. The summary among them quotes the step log, so
+    a last line that a stopped call left cut is closed first: a call after that one then finds the summary it stored."""
+    log = ucg_records.record_path("step-log", call.common_dir)
+    launch_steps.refuse_special_file(log)
+    try:
+        launch_steps.step_log_entries(call.common_dir)
+    except record_io.NewerSchemaError:
+        raise
+    except record_io.RecordError:
+        _close_end(log)
+    try:
+        segment, written = boundary.declaration(call.common_dir, call.session_id)
+    except boundary.DeclarationRefused as refused:
+        raise WriteRefused(str(refused)) from None
+    except boundary.DeclarationSpent as spent:
+        raise CallSpent(str(spent)) from None
+    return Step({"segment": segment}, [Record(*record) for record in written])
+
+
 # Each kind of step-log entry this script writes, and the function of its step.
 STEPS: dict[str, Callable[[Call], Step]] = {
+    launch_steps.BOUNDARY_DECLARATION: _boundary,
     launch_steps.PIN_BREAK_RULING: _pin_break,
 }
 
@@ -291,7 +330,7 @@ def _read_back(common_dir: Path, records: list[Record], written: str) -> None:
 
 def _write(kind: str, call: Call) -> dict:
     """Record the answer of `call` to the step `kind`, under the launch lock: its records, then the entry that names
-    them, which is returned."""
+    them. Returned is what the call prints."""
     common_dir = call.common_dir
     log = ucg_records.record_path("step-log", common_dir)
     with launch_steps.launch_lock(common_dir):
@@ -309,15 +348,16 @@ def _write(kind: str, call: Call) -> dict:
         record_io.encode_line(entry)  # an entry that is no log line fails here, before anything is written
         _close_end(log)
         for record in records:
-            record.log.parent.mkdir(parents=True, exist_ok=True)
-            record_io.append(record.log, record.entry)
+            if not record.stands:
+                record.log.parent.mkdir(parents=True, exist_ok=True)
+                record_io.append(record.log, record.entry)
         log.parent.mkdir(parents=True, exist_ok=True)
         written = f"wrote the entry of this decision to the step log {log}"
         if records:
             written += f" and its records to {', '.join(dict.fromkeys(str(record.log) for record in records))}"
         _append_entry(common_dir, log, entry, written)
         _read_back(common_dir, records, written)
-    return {"entry": entry, "step_log": str(log)}
+    return {"entry": entry, "step_log": str(log), **{record.entry["entry"]: record.entry for record in records if record.shown}}
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -267,6 +267,19 @@ class Records:
         self._pin(pinned, version, [ruling])
         return old, pinned
 
+    def declaration(self, second: int, *, by_hand: bool = False, **changed) -> str:
+        """The records of a boundary declaration of the current segment that the summary reads, as `resolve_write.py`
+        writes them: the `boundary` entry of its record, with `changed` over its fields, and the step-log entry that names
+        it. `by_hand`, the step-log line alone, as the operator adds one. The hash of that entry, for the launch that
+        consumes it."""
+        lib, named = library(), []
+        if not by_hand:
+            entry = {"schema": 1, "entry": "boundary", "segment": self.segment, "declared_at": at(second), "gated_stories": 3}
+            entry.update(minimum_gated_stories=3, **changed)
+            self.append(self.record(), entry)
+            named.append(lib.launch_steps.named_record(self.common, self.record(), entry))
+        return lib.pin_common.entry_hash(self.decision(second, entry="boundary-declaration", records=named))
+
     def remediation(self, second: int, paths: list, **fields) -> dict:
         """The tip-record entry of a remediation commit of the current segment."""
         entry = {"entry": "remediation", "branch": "ultracode/epic-61", "old_tip": digest(second)[:40], "new_tip": digest(second + 1)[:40]}
