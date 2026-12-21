@@ -70,7 +70,7 @@ from test_epic_close import _Closable
 from test_rearm import _TYPED, _break, _rearm, _ucg_commands, _with_found, _without_run_values
 from test_resolve_refusals import _NEW_SESSION, _answer, _refusal_problems
 from test_resolve_write import _SEEDED, _TAKEN, _answer_file, _by_hand, _declaration, _entries, _launches, _log, _write, launch_base
-from test_segment_launch import _MAIN_GUARD, _append_the_named_line, _seeded_copy
+from test_segment_launch import _MAIN_GUARD, _seeded_copy
 
 _WRITER = "resolve_write.py"
 _KIND = "pin-break-ruling"
@@ -741,11 +741,15 @@ def test_breaks_that_cannot_be_counted(case, copies, state, launch_repository, t
     assert [str(path) in said for path in histories] == [at in _COPIES[copies] for at in (0, 1)]
     assert said.count(cause) == len(_COPIES[copies])
     way_out = "a broken-state ruling in the step log, which the next segment launch consumes, opening a new segment and writing a new pin"
-    assert f". The way out: {way_out}: the operator appends, in a terminal outside the session, the line " in said
+    # The guard let this very call through, so it can write the slot of the step it names, and there is no line to append.
+    assert f". The way out: {way_out}: the broken-state ruling in `/ucg-resolve` writes that entry from the operator's answer" in said
+    assert "the operator appends" not in said
     assert said.endswith(". Do not make the same call again: that pin takes the pinned files as they stand at that launch.")
-    # The way out is one: that line, added as given, has the next launch open a segment, whose pin holds the changed file.
+    # The way out is one: such an entry has the next launch open a segment, whose pin holds the changed file.
     _change_a_pinned_input(pinned, 63)
-    [old, _], ruling = _pins(pinned), _append_the_named_line(said)
+    ruling = {"schema": 1, "entry": "broken-state-ruling", "written_at": "2026-01-02T03:04:05Z"}
+    _by_hand(pinned, json.dumps(ruling) + "\n")
+    [old, _] = _pins(pinned)
     if case == "a-folder":
         # A launch keeps no folder under a copy's dated name: it names the folder, which the operator moves away first.
         done = pinned.fixture.run(script=pinned.script.with_name("preflight_check.py"), kernel_form=True)

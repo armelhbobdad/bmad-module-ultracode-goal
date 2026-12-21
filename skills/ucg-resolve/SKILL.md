@@ -107,6 +107,14 @@ When it is refused or exits non-zero, make it once more, a refusal under
 window: show the operator what the call printed, and ask for the pass in a new Claude
 Code session. In a session that launched no run, say what it printed and go on.
 
+One state is the exception. Where no segment folder holds a readable segment record with a
+start path, UCG's guard refuses every kernel call but preflight and `resolve_write.py`, the
+run-end call among them, and its refusal says so. There, make no run-end call, or no second
+one, and go at once to the step the refusal that sent the operator here names: the
+broken-state ruling on a pin pair that reads as broken, the pin-break ruling where a pinned
+file changed on a sound one. Where the guard refuses that step's call because a story of this
+window's own run is open, answer from a new Claude Code session.
+
 ## On Activation
 
 `/ucg-resolve` normally runs **cold**: the operator arrives at a run that stopped, in a
@@ -135,8 +143,8 @@ real answer.
 `{ucg-root}/scripts/resolve_write.py` is the one writer of the step log and of the records
 an attended step writes. It writes a step's records, then the step-log entry that names
 them, and a record no entry names counts for nothing. Each step this script records names
-its kind, and two have a kind so far, the pin break and the boundary declaration below: the
-answers of the pending decisions go where section 3 says. For a step that has a kind:
+its kind, and three have a kind so far, the pin break, the boundary declaration and the
+broken-state ruling below: the answers of the pending decisions go where section 3 says. For a step that has a kind:
 
 1. Write the operator's answer word for word, with the Write tool, to
    `.resolve-answer.txt` in the run's own folder, or in
@@ -223,6 +231,36 @@ The script refuses the declaration while the run of another open session is in t
 a story, the session you left for a new one included, and its line on stderr names that run.
 Where the line says that a declaration stands already, or that a launch is due, do not make
 the same call again: show the operator that line, which names the way out.
+
+### A broken pin: `broken-state-ruling`
+
+This step is for an operator a refusal sent here for it, where the pin library reads the pin
+as broken: two pin copies or two pin-history copies differ, one is absent or does not read, or
+pin copy 1 names the folder's old place, after a move or a copy of the repository folder.
+First write `stands:` alone to the answer file and make the call above with the kind `broken-state-ruling`. It records nothing,
+exits 2, and prints what each of the four files of the pin holds, the copy names it takes and,
+after a move or a copy, the old state root with the kinds of records left there. Show the
+operator that text as printed and ask which pin-history copy's opt-in set stands; choose none
+yourself. The answer file then holds their choice, and their own words where they give some:
+
+```
+stands: <copy>
+<the operator's words>
+```
+
+Then make the call again. It writes the step-log entry and changes no file of the pin. The
+next UCG run's preflight opens a new segment, writes a new pin, keeps each old pin-history
+copy it would write over under a dated name and starts both afresh from that set; what the
+old state root holds
+stays there, and the new segment reads none of it. Where the line on stderr says that the pin
+reads as sound, that a stopped launch left the pair so, or that a ruling waits already, do not
+make the same call again: show the operator that line, which names the way out.
+
+In a moved folder whose hook commands name a skill folder that moved with it, the operator
+types `rearm.py` in that folder first, in a terminal outside the session, then you answer from
+a new Claude Code session opened there. In a copied folder UCG's hook commands name the
+original's skill folder, before the launch and after it, since a launch arms from the copy it
+runs from: there `{ucg-root}` is the original's, as Conventions says.
 
 ## 1. Enumerate the pending decisions
 

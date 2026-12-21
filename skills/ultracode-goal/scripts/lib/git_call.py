@@ -17,7 +17,10 @@ test keeps the two equal.
   dir holds pin copy 1, a call starts the ``git`` path the current segment's
   record holds in its latest entry that has one (a null value holds none),
   found through ``lib/ucg_records.py``, whatever PATH holds first, while it
-  can start (an absolute path to an executable file). On a repository with no
+  can start (an absolute path to an executable file). In a moved or a copied
+  repository folder the two scripts that clear it (``read_the_old_root``) take
+  it from the record below the state root pin copy 1 still names, and every
+  other process finds none under the current one. On a repository with no
   pin copy 1, from a working folder in no repository, where no entry holds
   one, and where the one it holds is gone or cannot start, a call starts the
   ``git`` resolved once per
@@ -148,6 +151,18 @@ def can_start(path) -> bool:
     return isinstance(path, str) and os.path.isabs(path) and os.path.isfile(path) and os.access(path, os.X_OK)
 
 
+# Whether this process reads the recorded `git` path below the state root a moved or a copied folder left behind, where
+# there is one: set by read_the_old_root.
+_reads_the_old_root: list[bool] = []
+
+
+def read_the_old_root() -> None:
+    """Have every git call of this process take the recorded `git` path from below the state root pin copy 1 names while
+    that names another place (ucg_records.old_root). Called by the two scripts that clear such a folder as they start
+    (start_check.OLD_ROOT_SCRIPTS), and by no module."""
+    _reads_the_old_root[:] = [True]
+
+
 def _recorded_git() -> str | None:
     """The `git` path the current segment's record holds in its latest entry that has one, on the repository of the
     process's working folder when its common dir holds pin copy 1, when it can start: an absolute path to an
@@ -157,9 +172,10 @@ def _recorded_git() -> str | None:
         common_dir = ucg_records.find_common_dir()
         if not os.path.lexists(ucg_records.record_path("pin-copy-1", common_dir)):
             return None
+        root = ucg_records.old_root(common_dir) if _reads_the_old_root else None
         # With no segment there is no record to read: its path names none, and reading it fails.
-        segment = str(pin_common.current_segment(common_dir))
-        record = ucg_records.record_path("segment-record", common_dir, segment_id=segment, name=pin_common.SEGMENT_RECORD)
+        segment = str(pin_common.current_segment(common_dir, root))
+        record = ucg_records.path_below(root, "segment-record", common_dir, segment_id=segment, name=pin_common.SEGMENT_RECORD)
         entries = record_io.read_lines(record, schema=pin_common.SEGMENT_SCHEMA)
     except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError, ValueError):
         return None

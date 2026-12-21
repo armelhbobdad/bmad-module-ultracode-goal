@@ -77,13 +77,15 @@ records it writes beside the pin.
   fails closed and lets preflight through in the kernel start form on its own
   hook command's start path; that preflight launches where the pinned files
   hash as pinned, refuses in one line naming a pin-break ruling in the step
-  log, the line the operator appends outside the session and the file that
-  changed where one changed, and with such a ruling pending, or that line
-  appended as given, launches and consumes it. Where the pin pair is broken by
-  another cause, the guard's deny and preflight name the broken-pin way out,
-  the guard's saying that a pending pin-break ruling lets the launch run too,
-  and the broken-state ruling's line each names, appended as given, lets the
-  next preflight launch.
+  log, the step of `/ucg-resolve` that writes it and the file that changed
+  where one changed, and with such a ruling pending launches and consumes it.
+  Where the pin pair is broken by another cause, the guard's deny and
+  preflight name the broken-pin way out, the guard's saying that a pending
+  pin-break ruling lets the launch run too. Preflight names the step of
+  `/ucg-resolve` that writes the broken-state ruling, and no line to append,
+  since the armed guard can write that step's slot; a guard that cannot tell
+  its session's process, and so writes no slot, gives the line, which,
+  appended as given, lets the next preflight launch.
 - A launch due on a latest segment with no completed launch, its clock
   reading the same second as the launch that left it, names its segment a
   second past every segment folder and completes.
@@ -2039,10 +2041,10 @@ def test_launch_due_on_an_unfinished_segment(state, inputs, repository):
         lines = [line for line in done.stderr.strip().splitlines() if not line.startswith("UCG could not read ")]
         assert len(lines) == 1 and "pin-break ruling in the step log" in lines[0], lines
         assert "_bmad/custom/ultracode-goal.toml" in lines[0], lines[0]
-        assert "the operator appends, in a terminal outside the session" in lines[0], lines[0]
-        # The line it names, appended as given: the next preflight launches and consumes it.
-        ruling = _append_the_named_line(lines[0])
-        assert ruling["entry"] == "pin-break-ruling", ruling
+        # The checkout's guard can write that step's slot, so it gives no line to append.
+        assert "the pin-break ruling in `/ucg-resolve` writes that entry" in lines[0] and "the operator appends" not in lines[0], lines[0]
+        # With such an entry the next preflight launches and consumes it.
+        ruling = _declare(fixture, "pin-break-ruling", segment=first["segment"], story=_STORY)
         done = subprocess.run(argv, cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180)
         assert done.returncode == 0, done.stderr
         printed = json.loads(done.stdout)["launch"]
@@ -2140,14 +2142,16 @@ def test_relaunch_in_the_same_second(state, repository, tmp_path):
     assert _completed(fixture, again, script.parent) == []
 
 
-@pytest.mark.parametrize("pending", ["the-guards-line-appended", "preflights-line-appended", "a-pin-break-ruling-pending"])
+@pytest.mark.parametrize("pending", ["the-guards-line-appended", "the-step-preflight-names", "a-pin-break-ruling-pending"])
 def test_broken_pin_names_its_way_out(pending, repository):
     """A pin pair broken by a cause no launch leaves, with no segment record that reads: the guard's fail-closed deny
     names the way out the pin library gives for a broken pin, not a launch, and that a pending pin-break ruling or
     boundary declaration lets the launch run too; preflight, with nothing to consume, refuses naming it too. Each
-    names the broken-state ruling's line, which the operator appends outside the session, and that line, appended as
-    given, lets the next preflight launch. A pending pin-break ruling lets preflight launch at once and consumes it,
-    as a pin break writes its pin whatever the pair reads."""
+    names the step of `/ucg-resolve` that writes the broken-state ruling. The guard, run here with no session process it
+    can tell and so able to write no slot for that step, gives the line the operator appends outside the session too;
+    preflight, on a checkout whose guard can write one, gives none. That line, appended as given, and such an entry each
+    let the next preflight launch. A pending pin-break ruling lets preflight launch at once and consumes it, as a pin
+    break writes its pin whatever the pair reads."""
     fixture = repository
     lib = _lib()
     first = _launched(fixture)
@@ -2168,8 +2172,14 @@ def test_broken_pin_names_its_way_out(pending, repository):
         assert _completed(fixture, json.loads(done.stdout)["launch"]) == []
         return
     assert done.returncode == 1 and lib.pin_common.BROKEN_PIN_WAY_OUT in done.stderr, done.stderr
-    # The line the guard or preflight names, appended as given, then preflight: a new segment and a sound pin.
-    ruling = _append_the_named_line(reason if pending == "the-guards-line-appended" else done.stderr)
+    # The line the guard names, appended as given, or the entry of the step preflight names, then preflight: a new
+    # segment and a sound pin.
+    assert all("the broken-state ruling in `/ucg-resolve` writes that entry" in named for named in (said, done.stderr)), done.stderr
+    assert "the operator appends" not in done.stderr, done.stderr
+    if pending == "the-guards-line-appended":
+        ruling = _append_the_named_line(reason)
+    else:
+        ruling = _declare(fixture, "broken-state-ruling", entries=["sample-entry"])
     assert ruling["entry"] == "broken-state-ruling", ruling
     done = subprocess.run(argv, cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180)
     assert done.returncode == 0, done.stderr

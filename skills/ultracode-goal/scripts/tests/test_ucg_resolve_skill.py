@@ -1119,9 +1119,9 @@ _WRITES_THROUGH = {
         "Where the line says the entry was written, the entry stands in the step log: never make that call again, which would "
         "record the decision twice."
     ),
-    "the-two-steps-that-have-a-kind": (
-        "Each step this script records names its kind, and two have a kind so far, the pin break and the boundary declaration "
-        "below: the answers of the pending decisions go where section 3 says."
+    "the-three-steps-that-have-a-kind": (
+        "Each step this script records names its kind, and three have a kind so far, the pin break, the boundary declaration "
+        "and the broken-state ruling below: the answers of the pending decisions go where section 3 says."
     ),
     "from-inside-the-checkout": "Make it from inside the project's checkout.",
     "what-the-guard-refuses": (

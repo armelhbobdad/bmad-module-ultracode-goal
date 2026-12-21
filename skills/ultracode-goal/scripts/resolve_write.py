@@ -48,6 +48,40 @@ session in the middle of a story. The guard refuses this script from a subagent,
 a headless run and a session in the middle of a story, whatever the step. The
 next launch opens the next segment (preflight_check.py).
 
+``broken-state-ruling`` clears a pin the pin library reads as broken
+(``pin_common.opt_in_state``): the two pin copies or the two pin-history copies
+differ, one is absent or does not read, or pin copy 1 records another common dir,
+as after a move or a copy of the repository folder. The operator names the
+pin-history copy whose opt-in set stands, on the answer's first line,
+``stands: <copy>``; the lines after it are their own words, or none. The step
+chooses nothing. A call whose first line names no copy it takes is refused, exit
+2, with what each of the four files of the pin holds (``pin_common.witnesses``:
+its path, whether it reads, absent or why it does not read, its sha256, what it
+names, and whether it differs from its pair), the names it takes (a copy that
+reads; ``none`` where neither does, for no set) and the state root pin copy 1
+still records, where that is another, with the kinds of records left there
+(``ucg_records.records_below``). The entry holds ``entries``, the set the named
+copy folds, ``standing``, ``witnesses``, ``old_state_root`` (null where pin copy
+1 records the current common dir) and ``left_there``. The step writes no record
+beside it and changes none of the four files. It refuses, exit 1, whatever the
+answer, a record a newer release wrote, a pin that reads as sound, a pair a
+segment launch stopped while it wrote the pin left so (the launch that is due
+completes it), and a broken-state ruling no launch has consumed yet. The next
+launch writes the new pin, keeps the old pin-history copies under dated names
+and starts both afresh from that set (preflight_check.py); it opens a new segment,
+and what the old state root holds stays there, read by nothing that launch writes.
+
+In a moved or a copied folder the guard armed there still passes the common
+dir pin copy 1 records, so the slot of this call lies below the state root that
+names (``take_handoff`` with ``old``), and so do the recorded start path and the
+``git`` path it starts on (``start_check.OLD_ROOT_SCRIPTS``,
+``git_call.read_the_old_root``); every record it writes goes under the current
+common dir's own state root.
+
+Where no segment record holds a start path, the guard lets this script through,
+as it does preflight, in the kernel start form on the start path its own hook
+command names.
+
 The script takes the handoff slot the guard wrote for this very call first
 (``take_handoff`` in ``lib/ucg_records.py``), which names the session. Then,
 holding the launch lock, it closes the step log's end
@@ -76,9 +110,10 @@ the file it stands in, and each record the step shows the operator, under its ow
 kind: the ``boundary`` entry of a declaration. Exit 0 then. Exit 1 on a refusal,
 whose reason is on stderr: no slot, an answer file that is absent, no regular
 file, no UTF-8 text or blank, a second pin break of a segment, a pin break asked
-for where either pin-history copy is absent or does not read, a boundary
-declaration ``lib/boundary.py`` refuses, a step log that does not read, a write
-that failed. Exit 2 on a kind the table does not hold, an answer the step does
+for where either pin-history copy is absent or does not read (its way out is the
+broken-state ruling, named as the step of `/ucg-resolve` that writes it), a
+boundary declaration ``lib/boundary.py`` refuses, a broken-state ruling the
+state refuses, a step log that does not read, a write that failed. Exit 2 on a kind the table does not hold, an answer the step does
 not take and arguments it does not take. None of those records a decision. One
 over a step log that does not read may leave that log's lock file,
 ``resolve/step-log.jsonl.lock``, empty, and a declaration refused over one that
@@ -120,7 +155,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from lib import boundary, launch_steps, pin_common, record_io, ucg_records
+from lib import boundary, git_call, launch_steps, pin_common, record_io, ucg_records
 
 _NOTHING = "resolve_write.py recorded no decision"
 
@@ -205,6 +240,8 @@ def _pin_breaks(common_dir: Path, segment: str) -> list[dict]:
     for kind in ("pin-history-copy", "pin-history"):
         history = ucg_records.record_path(kind, common_dir)
         try:
+            if not history.is_dir():  # a folder's own read says so; a pipe's may never end
+                launch_steps.refuse_special_file(history)
             held = record_io.read_lines(history, schema=pin_common.HISTORY_SCHEMA)
         except record_io.NewerSchemaError:
             raise
@@ -215,7 +252,8 @@ def _pin_breaks(common_dir: Path, segment: str) -> list[dict]:
         else:
             entries += [entry for entry in held if entry not in entries]
     if unread:
-        way_out = pin_common.operator_appends(launch_steps.BROKEN_STATE_RULING, common_dir)
+        # The guard wrote the slot of this very call, so it can write that step's too.
+        way_out = pin_common.resolve_step(launch_steps.BROKEN_STATE_RULING, common_dir, True)
         raise CallSpent(
             f"the pin breaks of the segment {segment} cannot be counted: {'; '.join(unread)}. The way out: "
             f"{pin_common.BROKEN_PIN_WAY_OUT}: {way_out}. Do not make the same call again: that pin takes the pinned files "
@@ -265,10 +303,92 @@ def _boundary(call: Call) -> Step:
     return Step({"segment": segment}, [Record(*record) for record in written])
 
 
+# The one word a broken-state ruling takes in the place of a copy, where neither pin-history copy reads: no opt-in set stands.
+_NO_COPY = "none"
+
+
+def _shown(item: dict) -> str:
+    """One of the four files of the pin (pin_common.witnesses), as the refusal of an answer that names no copy shows it."""
+    said = f"- {item['witness']}, {item['path']}: {item['state']}"
+    if "reason" in item:
+        said += f" ({item['reason']})"
+    if item["sha256"] is not None:
+        said += f", sha256 {item['sha256']}"
+    names = item["names"]
+    if names is not None and "count" in names:
+        entries = ", ".join(f"`{name}`" for name in names[pin_common.ENTRIES_KEY]) or "none"
+        said += f", {names['count']} entries, whose opt-in set is: {entries}"
+    elif names is not None:
+        said += f", naming the common dir {names['common_dir']}, the segment {names['segment']} and the pin digest {names['pin_digest']}"
+    pair = {True: "it differs from its pair", False: "it agrees with its pair", None: "whether it differs from its pair cannot be told"}
+    return f"{said}; {pair[item['differs_from_pair']]}"
+
+
+def _standing(answer: str, held: list[dict], root: Path | None, left: dict) -> tuple[str, list]:
+    """The pin-history copy the first line of `answer` names, and the opt-in set it folds, from the four files `held`. Only a
+    copy that reads can be named; where neither does, the one word taken is `none`, for no set. Any other answer raises
+    AnswerRefused, whose message shows the four files, the names it takes, and what lies below the old state root `root`,
+    by `left`."""
+    sets = {item["witness"]: item["names"][pin_common.ENTRIES_KEY] for item in held if item["names"] and "count" in item["names"]}
+    takes = sets or {_NO_COPY: []}
+    key, _colon, named = answer.split("\n", 1)[0].partition(":")
+    if key == "stands" and named.strip() in takes:
+        return named.strip(), takes[named.strip()]
+    behind = "none" if root is None else str(root)
+    if root is not None:
+        kinds = ", ".join(f"{count} {kind}" for kind, count in left.items()) or "no record of UCG's"
+        behind += f", where the new segment leaves what it holds: {kinds}"
+    raise AnswerRefused(
+        "the broken-state ruling takes an answer whose first line is `stands: <copy>`, the pin-history copy whose opt-in set "
+        "stands, and whose lines after it are the operator's own words, or none. What each of the four files of the pin "
+        "holds:\n" + "\n".join(map(_shown, held)) + f"\nthe names it takes here: {', '.join(f'`{name}`' for name in takes)}"
+        f"\nthe old state root: {behind}"
+    )
+
+
+def _broken_state(call: Call) -> Step:
+    """The ruling on a pin the pin library reads as broken: the operator names the pin-history copy whose opt-in set stands,
+    and the next launch opens a segment whose pin and whose two history copies start from that set. The state is read
+    before the answer: a record a newer release wrote, a pin that is not broken, one a stopped launch left half-written
+    and a ruling that waits each refuse it, whatever the answer says."""
+    common_dir = call.common_dir
+    # A file of the four a newer release wrote ends the step here (pin_common.witnesses).
+    held = pin_common.witnesses(common_dir)
+    spent = "Do not make the same call again"
+    if pin_common.opt_in_state(common_dir).state != pin_common.BROKEN:
+        raise CallSpent(f"the pin library reads this repository's pin as sound, so there is nothing to clear. {spent}")
+    stopped = [segment for segment in pin_common.half_made_since_launch(common_dir) if pin_common.half_written_by(common_dir, segment)]
+    if stopped:
+        raise CallSpent(
+            f"the pin reads as broken, but a segment launch that stopped while it wrote the pin left it so, the one of the "
+            f"segment {stopped[0]}, and the launch that is due completes the pin with no ruling. The way out: run preflight, "
+            f"whose segment launch is due. {spent}"
+        )
+    waiting = [entry for entry, _digest in launch_steps.pending_entries(common_dir) if entry["entry"] == launch_steps.BROKEN_STATE_RULING]
+    if waiting:
+        raise CallSpent(
+            f"the step log {ucg_records.record_path('step-log', common_dir)} holds a broken-state ruling no launch has "
+            f"consumed, written at {waiting[-1].get('written_at', 'a time it does not give')}. The way out: run preflight, "
+            f"whose segment launch consumes it. {spent}"
+        )
+    root = ucg_records.old_root(common_dir)
+    left = {} if root is None else ucg_records.records_below(root)
+    standing, entries = _standing(call.answer, held, root, left)
+    fields = {
+        pin_common.ENTRIES_KEY: entries,
+        "standing": standing,
+        "witnesses": held,
+        "old_state_root": None if root is None else str(root),
+        "left_there": left,
+    }
+    return Step(fields, [])
+
+
 # Each kind of step-log entry this script writes, and the function of its step.
 STEPS: dict[str, Callable[[Call], Step]] = {
     launch_steps.BOUNDARY_DECLARATION: _boundary,
     launch_steps.PIN_BREAK_RULING: _pin_break,
+    launch_steps.BROKEN_STATE_RULING: _broken_state,
 }
 
 
@@ -373,9 +493,11 @@ def main(argv: list[str] | None = None) -> int:
         help="The file that holds the operator's answer, word for word, written first with the Write tool.",
     )
     args = parser.parse_args(argv)
+    # In a moved or a copied folder the `git` path and the handoff slot are below the state root pin copy 1 still names.
+    git_call.read_the_old_root()
     try:
         common_dir = ucg_records.find_common_dir()
-        handoff = ucg_records.take_handoff(common_dir)
+        handoff = ucg_records.take_handoff(common_dir, old=True)
         if args.kind not in STEPS:
             held = ", ".join(sorted(STEPS))
             raise AnswerRefused(f"no step is of the kind {args.kind!r}. The kinds it takes: {held}")

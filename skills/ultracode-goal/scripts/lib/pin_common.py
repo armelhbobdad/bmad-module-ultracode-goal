@@ -140,12 +140,27 @@ asks it under the launch lock before it writes anything.
   be read or holds no manifest; ``differences(pinned, current)`` names each
   input of a manifest whose hash differs from the one the pin holds, with
   both hashes. ``rearm.py`` prints them before it writes.
+- ``witnesses(common_dir)`` is what each of the four files of the pin holds,
+  as the broken-state ruling shows them (``resolve_write.py``): in a moved or a
+  copied folder the state root's two are read below the state root pin copy 1
+  still names (``ucg_records.old_root``), and left there. The readers of the
+  current segment and its record take that root too (``root``), and so does
+  ``manifest`` (``state``) for the plan-row record. ``histories_go_on`` tells
+  whether a launch that does not start the pin-history copies afresh leaves
+  them agreeing. ``file_bytes`` reads a file only once it is no pipe or device,
+  whose read may never end, and every reader of the four files reads through it.
+- The way out of a refusal whose answer is a step-log entry is the step of
+  `/ucg-resolve` that writes it (``resolve_step``), with the line the operator
+  appends in a terminal outside the session (``operator_appends``) only where no
+  armed guard can write the handoff slot that step takes. Both stand in the
+  fenced block the guard holds line for line.
 
 Stdlib only; POSIX only (through ``lib/record_io.py``).
 """
 
 from __future__ import annotations
 
+import errno
 import hashlib
 import json
 import os
@@ -157,7 +172,7 @@ from typing import NamedTuple
 from lib import record_io
 from lib.ids import SEGMENT_ID
 from lib.record_io import RecordError, log_lines
-from lib.ucg_records import find_common_dir, record_path, same_common_dir, state_root
+from lib.ucg_records import find_common_dir, old_root, path_below, record_path, same_common_dir, state_root
 
 # --- has_pin copy begin: the standard library and the resolver's bare names only, so the guard can hold this block line for line ---
 # The segment record's name in its segment's folder.
@@ -271,6 +286,28 @@ def operator_appends(kind: str, common_dir) -> str:
     )
 
 
+def resolve_step(kind: str, common_dir, armed: bool, where: str = "") -> str:
+    """The words of a refusal whose way out is a step-log entry of `kind`: the step of `/ucg-resolve` that writes it from
+    the operator's answer, `where` naming the session it is answered in where that is another than this one. Only where
+    no armed guard can write the handoff slot that step takes (`armed` false) does the line the operator appends
+    follow."""
+    named, _dash, last = kind.rpartition("-")
+    step = f"the {named} {last} in `/ucg-resolve` writes that entry from the operator's answer"
+    if armed:
+        return f"{step}{where}"
+    return f"{step}, but no armed guard of UCG's can write the handoff slot of that step here, so {operator_appends(kind, common_dir)}"
+
+
+def file_bytes(path) -> bytes:
+    """The bytes of the file at `path`, which is looked at before it is opened: a read of a pipe or of a device there may
+    never end. Raises the OSError of the look or of the read, a folder's among them, and one of its own where such a thing
+    stands there."""
+    mode = os.stat(path).st_mode
+    if not stat.S_ISREG(mode) and not stat.S_ISDIR(mode):
+        raise OSError(errno.EINVAL, "it is no regular file", str(path))
+    return Path(path).read_bytes()
+
+
 def line_hash(line: bytes) -> str:
     """The hash of one pin-history line, its line break included."""
     return hashlib.sha256(line).hexdigest()
@@ -313,8 +350,8 @@ def pin_pair_sound(common_dir, carried) -> bool:
     agreeing (histories_agree) by the hashes `carried`, those the current segment's record carries. Anything else
     reads broken."""
     try:
-        pins = [Path(record_path(kind, common_dir)).read_bytes() for kind in ("pin-copy-1", "pin-copy-2")]
-        histories = [Path(record_path(kind, common_dir)).read_bytes() for kind in ("pin-history-copy", "pin-history")]
+        pins = [file_bytes(record_path(kind, common_dir)) for kind in ("pin-copy-1", "pin-copy-2")]
+        histories = [file_bytes(record_path(kind, common_dir)) for kind in ("pin-history-copy", "pin-history")]
     except OSError:
         return False
     if pins[0] != pins[1] or pin_held(pins[0], common_dir) is None:
@@ -423,10 +460,11 @@ LAUNCH_ENTRY = "launch"
 PIN_WRITE_ENTRY = "pin-write"
 
 
-def segments_latest_first(common_dir) -> list[str]:
+def segments_latest_first(common_dir, root: Path | None = None) -> list[str]:
     """The segment ids that name a folder in the state root's segments folder, the latest first; none where that
-    folder cannot be listed."""
-    segments = record_path("segment-record", common_dir, segment_id=_HAS_PIN_ANY_SEGMENT, name=SEGMENT_RECORD).parent.parent
+    folder cannot be listed. With `root`, here and in the readers below, the state root read is that one, the one a moved
+    or a copied folder left behind (ucg_records.old_root)."""
+    segments = path_below(root, "segment-record", common_dir, segment_id=_HAS_PIN_ANY_SEGMENT, name=SEGMENT_RECORD).parent.parent
     try:
         names = os.listdir(segments)
     except OSError:
@@ -434,12 +472,12 @@ def segments_latest_first(common_dir) -> list[str]:
     return sorted((name for name in names if SEGMENT_ID.fullmatch(name)), reverse=True)
 
 
-def segment_entries(common_dir, segment: str) -> list[dict] | None:
+def segment_entries(common_dir, segment: str, root: Path | None = None) -> list[dict] | None:
     """The entries of the record of the segment `segment` when it reads: a regular file that opens and reads, as a
     log by the rule every reader of a log keeps (record_io.log_entries), whatever schema its entries carry; None
     otherwise (absent, a folder, a link to nothing, a pipe, one this account cannot read, or one with a line that is
     not a whole entry before its last whole entry)."""
-    path = record_path("segment-record", common_dir, segment_id=segment, name=SEGMENT_RECORD)
+    path = path_below(root, "segment-record", common_dir, segment_id=segment, name=SEGMENT_RECORD)
     try:
         if not stat.S_ISREG(os.stat(path).st_mode):
             return None
@@ -450,12 +488,12 @@ def segment_entries(common_dir, segment: str) -> list[dict] | None:
         return None
 
 
-def current_segment(common_dir) -> str | None:
+def current_segment(common_dir, root: Path | None = None) -> str | None:
     """The latest of the segment ids whose folder in the state root's segments folder holds a record that reads
     (segment_entries); None when no folder holds one. A folder with no record, or with one that does not read, is
     skipped, by the guard and the Stop hook alike."""
-    for segment in segments_latest_first(common_dir):
-        if segment_entries(common_dir, segment) is not None:
+    for segment in segments_latest_first(common_dir, root):
+        if segment_entries(common_dir, segment, root) is not None:
             return segment
     return None
 
@@ -470,17 +508,17 @@ def last_launch_segment(common_dir) -> str | None:
     return None
 
 
-def carried_hashes(common_dir) -> frozenset[str]:
+def carried_hashes(common_dir, root: Path | None = None) -> frozenset[str]:
     """The pin-history entry hashes the current segment's record carries; none where it cannot be read."""
-    segment = current_segment(common_dir)
+    segment = current_segment(common_dir, root)
     if segment is None:
         return frozenset()
-    return _carried_by(common_dir, segment)
+    return _carried_by(common_dir, segment, root)
 
 
-def _carried_by(common_dir, segment: str) -> frozenset[str]:
+def _carried_by(common_dir, segment: str, root: Path | None = None) -> frozenset[str]:
     """The pin-history entry hashes the record of the segment `segment` carries; none where it cannot be read."""
-    record = record_path("segment-record", common_dir, segment_id=segment, name=SEGMENT_RECORD)
+    record = path_below(root, "segment-record", common_dir, segment_id=segment, name=SEGMENT_RECORD)
     try:
         entries = record_io.read_lines(record, schema=SEGMENT_SCHEMA)
     except (OSError, record_io.RecordError):
@@ -515,7 +553,7 @@ def fold(history: list[dict]) -> tuple[str, ...]:
 
 def _read_bytes(path: Path) -> bytes:
     try:
-        return path.read_bytes()
+        return file_bytes(path)
     except OSError:
         raise _Broken from None
 
@@ -559,14 +597,17 @@ def refuse_newer_records(common_dir) -> None:
     for kind in ("pin-copy-1", "pin-copy-2"):
         path = record_path(kind, common_dir)
         try:
-            record_io.check(json.loads(path.read_bytes()), schema=PIN_SCHEMA)
+            record_io.check(json.loads(file_bytes(path)), schema=PIN_SCHEMA)
         except record_io.NewerSchemaError as error:
             raise record_io.NewerSchemaError(f"{path}: {error}") from None
         except (OSError, ValueError, RecordError):
             continue
     for kind in ("pin-history-copy", "pin-history"):
+        path = record_path(kind, common_dir)
         try:
-            record_io.read_lines(record_path(kind, common_dir), schema=HISTORY_SCHEMA)
+            if not stat.S_ISREG(os.stat(path).st_mode):
+                continue
+            record_io.read_lines(path, schema=HISTORY_SCHEMA)
         except record_io.NewerSchemaError:
             raise
         except (OSError, RecordError):
@@ -581,6 +622,98 @@ def opt_in_state(common_dir) -> OptInState:
         return OptInState(ENTRIES, _pinned_entries(common_dir))
     except _Broken:
         return OptInState(BROKEN)
+
+
+# The four files of the pin, in the order a ruling shows them: each pair one after the other.
+WITNESS_KINDS = ("pin-copy-1", "pin-copy-2", "pin-history-copy", "pin-history")
+# What a witness says of its file, under `state`.
+READ, ABSENT, UNREADABLE = "read", "absent", "unreadable"
+# What a pin copy names, as a witness holds it.
+_PIN_NAMES = ("common_dir", "segment", PIN_DIGEST_KEY)
+
+
+def _witness_names(kind: str, path: Path, data: bytes) -> dict:
+    """What the file at `path`, a witness of `kind` holding `data`, names: a pin copy's common dir, segment and pin digest;
+    a pin-history copy's number of entries and the opt-in set they fold. Raises ValueError, its words saying why, where it
+    does not read, and record_io.NewerSchemaError, naming the file, where a newer release wrote it."""
+    if kind in ("pin-copy-1", "pin-copy-2"):
+        try:
+            record = _pin_record(path, data)
+        except _Broken:
+            raise ValueError("it holds no pin UCG reads: a JSON object with a schema, a common dir and an absolute state root") from None
+        return {name: record.get(name) for name in _PIN_NAMES}
+    try:
+        history = record_io.log_entries(data, lambda entry: record_io.check(entry, schema=HISTORY_SCHEMA), lambda text: None)
+    except record_io.NewerSchemaError as error:
+        raise record_io.NewerSchemaError(f"{path}: {error}") from None
+    return {"count": len(history), ENTRIES_KEY: list(fold(history))}
+
+
+def _witness(kind: str, path: Path) -> tuple[dict, bytes | None]:
+    """One of the four files of the pin, as witnesses gives it, but for its pair; and its bytes, None where they cannot be
+    read."""
+    said = {"witness": kind, "path": str(path)}
+    unread = {"sha256": None, "names": None}
+    try:
+        data = file_bytes(path)
+    except (FileNotFoundError, NotADirectoryError):
+        if os.path.islink(path):
+            return {**said, "state": UNREADABLE, "reason": "it is a link that leads nowhere", **unread}, None
+        return {**said, "state": ABSENT, **unread}, None
+    except OSError as error:
+        return {**said, "state": UNREADABLE, "reason": error.strerror or type(error).__name__, **unread}, None
+    try:
+        names = _witness_names(kind, path, data)
+    except record_io.NewerSchemaError:
+        raise
+    except ValueError as error:
+        return {**said, "state": UNREADABLE, "reason": str(error), "sha256": line_hash(data), "names": None}, data
+    return {**said, "state": READ, "sha256": line_hash(data), "names": names}, data
+
+
+def witnesses(common_dir) -> list[dict]:
+    """What each of the four files of the pin holds (WITNESS_KINDS), for the operator who rules on a pin that reads as
+    broken: its `witness`, the name of its kind; its `path`; its `state`, READ, ABSENT or UNREADABLE, with the `reason` of
+    the last; the `sha256` of its bytes and what it `names` (_witness_names), None for each where there is none; and
+    `differs_from_pair`, whether it differs from the other copy of its pair: bytes for a pin copy, the agreement rule
+    (histories_agree) for a history, one that is there beside one that is not differing, and None where that cannot be
+    told, the bytes of one that is there not read.
+
+    In a moved or a copied folder the two files a state root holds are the ones below the root pin copy 1 records
+    (ucg_records.old_root), read there and left as they are. A file a newer release wrote raises
+    record_io.NewerSchemaError, naming it."""
+    root = old_root(common_dir)
+    held = [
+        _witness(kind, path_below(root, kind, common_dir) if kind in _HAS_PIN_STATE_ROOT_FILES else record_path(kind, common_dir))
+        for kind in WITNESS_KINDS
+    ]
+    found = []
+    for pair, agree in (
+        (held[:2], lambda first, second: first == second),
+        (held[2:], lambda first, second: first == second or histories_agree(first, second, carried_hashes(common_dir, root))),
+    ):
+        absent = [item["state"] == ABSENT for item, _data in pair]
+        if any(absent):
+            differs = not all(absent)
+        elif any(data is None for _item, data in pair):
+            differs = None
+        else:
+            differs = not agree(*(data for _item, data in pair))
+        found += [{**item, "differs_from_pair": differs} for item, _data in pair]
+    return found
+
+
+def histories_go_on(common_dir) -> bool:
+    """Whether a launch that starts neither pin-history copy afresh leaves the two agreeing: they agree by the hashes the
+    current segment's record carries (histories_agree), so the launch adds the same lines to both, or neither holds a
+    byte, so it writes the first lines of both. A broken-state ruling's launch alone starts them afresh."""
+    try:
+        first, second = (_held(path) for path in _history_copies(common_dir))
+    except OSError:
+        return False
+    if not first and not second:
+        return True
+    return first is not None and second is not None and histories_agree(first, second, carried_hashes(common_dir))
 
 
 def pin_written(common_dir, segment: str) -> str | None:
@@ -612,7 +745,7 @@ def history_hashes(common_dir) -> frozenset[str]:
     held = []
     for kind in ("pin-history-copy", "pin-history"):
         try:
-            held.append({line_hash(line) for line in log_lines(record_path(kind, common_dir).read_bytes())})
+            held.append({line_hash(line) for line in log_lines(file_bytes(record_path(kind, common_dir)))})
         except (OSError, RecordError):
             return frozenset()
     return frozenset(held[0] & held[1])
@@ -638,7 +771,7 @@ def half_written_by(common_dir, segment: str) -> bool:
     held = []
     for kind in ("pin-copy-1", "pin-copy-2", "pin-history-copy", "pin-history"):
         try:
-            held.append(record_path(kind, common_dir).read_bytes())
+            held.append(file_bytes(record_path(kind, common_dir)))
         except FileNotFoundError:
             held.append(None)
         except OSError:
@@ -703,7 +836,7 @@ def write_pin(common_dir, manifest: dict, *, segment_id: str, ucg_version: str) 
 def _held(path: Path) -> bytes | None:
     """The bytes of a pin-history copy, None where it is absent."""
     try:
-        return path.read_bytes()
+        return file_bytes(path)
     except FileNotFoundError:
         return None
 
@@ -964,12 +1097,13 @@ def read_inputs(project_root, segment_id: str | None = None) -> None:
         _input(record_path("segment-record", find_common_dir(root), segment_id=segment_id, name=LAUNCH_PLAN_ROWS), _file_hash)
 
 
-def manifest(project_root, segment_id: str) -> dict:
+def manifest(project_root, segment_id: str, state: Path | None = None) -> dict:
     """The manifest of the project at `project_root` for the segment `segment_id`: each input's lines and hash, by
-    its name, and the digest over every input's hash."""
+    its name, and the digest over every input's hash. With `state`, the segment's launch plan-row record is the one below
+    that state root (ucg_records.old_root)."""
     root = Path(project_root)
     inputs = _project_inputs(root)
-    plan_rows = record_path("segment-record", find_common_dir(root), segment_id=segment_id, name=LAUNCH_PLAN_ROWS)
+    plan_rows = path_below(state, "segment-record", find_common_dir(root), segment_id=segment_id, name=LAUNCH_PLAN_ROWS)
     inputs[PLAN_ROW_INPUT] = _input(plan_rows, _file_hash)
     return {
         "digest": record_io.canonical_hash({name: value["sha256"] for name, value in inputs.items()}),

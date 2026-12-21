@@ -93,6 +93,18 @@ main session's own call; and the hook inputs the round kept must hold it so.
   to a temporary folder at test time, with one thing changed, and the same check
   reports that change alone.
 
+A pinned checkout that moves leaves its pin pair naming a folder that is gone.
+The ruling `/ucg-resolve` records for a broken pair, and the launch that
+consumes it, are the way out only where the pair still reads `broken` once
+`rearm.py` was typed there. So the record of the probe that moved a checkout,
+`fixtures/probes/moved-folder-rearm.json`, must state `broken` as the state after
+`rearm.py`, and that `rearm.py` refused there, with exit 1.
+
+- `test_moved_folder_reads_broken_after_rearm`: the real record reads so. Its
+  cases whose ids start with `seeded` each read a copy of the record, written to
+  a temporary folder at test time, with one thing changed, and the same check
+  reports that change alone.
+
 Stdlib + pytest only.
 """
 
@@ -611,3 +623,53 @@ def test_agent_inputs_carry_agent_id(case, tmp_path):
     path.write_text(json.dumps(kept), encoding="utf-8")
     (tmp_path / f"{_AGENT_IDS}.json").write_text(json.dumps(record), encoding="utf-8")
     assert _agent_id_problems(tmp_path, tmp_path) == [expected.format(caller)]
+
+
+_MOVED_RECORD = _PROBES / "moved-folder-rearm.json"
+_BROKEN = "broken"
+
+
+def _moved_problems(record: dict) -> list[str]:
+    """What the record of the moved checkout says other than that `rearm.py` refused there and left the state `broken`."""
+    problems = []
+    stated = (record.get("outcome") or {}).get("state_after_rearm")
+    if stated != _BROKEN:
+        problems.append(f"the outcome reads {stated!r} after rearm.py")
+    if _BROKEN not in (record.get("outcome_values") or {}):
+        problems.append("the values an outcome can have hold no broken")
+    code = (record.get("rearm") or {}).get("exit_code")
+    if code != 1:
+        problems.append(f"rearm.py exited {code!r}")
+    return problems
+
+
+# Each change to a copy of the record, and what the check says of it.
+_MOVED_SEEDS = {
+    "seeded-the-state-reads-entries": (
+        lambda record: record["outcome"].update(state_after_rearm="entries"),
+        ["the outcome reads 'entries' after rearm.py"],
+    ),
+    "seeded-the-state-reads-never": (
+        lambda record: record["outcome"].update(state_after_rearm="never"),
+        ["the outcome reads 'never' after rearm.py"],
+    ),
+    "seeded-no-outcome": (lambda record: record.pop("outcome"), ["the outcome reads None after rearm.py"]),
+    "seeded-broken-means-nothing": (
+        lambda record: record["outcome_values"].pop(_BROKEN),
+        ["the values an outcome can have hold no broken"],
+    ),
+    "seeded-rearm-did-not-refuse": (lambda record: record["rearm"].update(exit_code=0), ["rearm.py exited 0"]),
+}
+
+
+@pytest.mark.parametrize("case", ["the-probe-record", *_MOVED_SEEDS])
+def test_moved_folder_reads_broken_after_rearm(case, tmp_path):
+    record = json.loads(_MOVED_RECORD.read_text(encoding="utf-8"))
+    if case == "the-probe-record":
+        assert _moved_problems(record) == []
+        return
+    change, expected = _MOVED_SEEDS[case]
+    change(record)
+    copy = tmp_path / _MOVED_RECORD.name
+    copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    assert _moved_problems(json.loads(copy.read_text(encoding="utf-8"))) == expected

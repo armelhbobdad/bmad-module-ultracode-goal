@@ -1636,6 +1636,14 @@
       ],
       "outside": "e17d5f7a0be1f12075d20ecd11361219e5ee8e9a3eaa113fe64f750f10b4c6b0",
       "words": "the table one of the three added functions reads holds the skill's new sentences: that two steps have a kind so far, that the call is made from inside the checkout, which sessions the guard refuses it from, and the way out in the middle of a story; each earlier function stays as it was"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "d51b0bd085e30a8943fb31df396d6223d5e5f2fa4392986461d2a15f04016151",
+      "words": "the table one of the three added functions reads holds the skill's new sentence, that three steps have a kind so far, the broken-state ruling among them, in the place of the one that said two have; each earlier function stays as it was"
     }
   ]
 }

@@ -52,11 +52,19 @@ path and the common dir it serves, the state root comes from it:
 - while it names another common dir (a moved or a copied repository folder),
   the state root is ``<base>/repos/<key>/`` for the current common dir,
   ``<base>`` being the folder its state-root path lies under;
-- while it cannot be read (no JSON object, or no absolute state-root path or no
-  common dir in it), no base can come from it, and the state root is the one a
-  repository with no pin copy 1 gets.
+- while it cannot be read (no regular file, no JSON object, or no absolute
+  state-root path or no common dir in it), no base can come from it, and the
+  state root is the one a repository with no pin copy 1 gets.
 
 So a test whose first launch ran under a moved base keeps that base.
+
+In a moved or a copied folder the records written before lie under another state
+root, the one pin copy 1 still names. ``old_place(common_dir)`` gives it, with the
+common dir it serves, and ``old_root`` the root alone; ``path_below`` gives a
+record's path below it, and ``records_below`` counts what it holds, by kind. They
+serve the readers that clear such a folder, and nothing else: every record goes
+under ``state_root(common_dir)``, and ``record_path`` gives no path below the old
+root.
 
 The records kept as they were before the state root existed (the health-check
 seen cache, the split records beside the story files) are not served here.
@@ -115,7 +123,8 @@ agent id of the hook input, under a key both sides build on their own:
   ``sys.orig_argv``.
 
 ``take_handoff(common_dir)`` takes the fresh slot of the calling script and
-removes it, once for each slot, and raises ``HandoffMissing`` where there is
+removes it, once for each slot, looking below the state root a moved or a copied
+folder left behind first where the script asks for that (``old``), and raises ``HandoffMissing`` where there is
 none: its message names the key and, in the one wording every script prints, the
 ways out, after the cause where it can tell one: a repository no launch pinned,
 a walk that ended at process 1, as it does for a call typed in a terminal and
@@ -375,6 +384,9 @@ def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
     """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read."""
     path = common_dir_home(common_dir) / RECORD_KINDS["pin-copy-1"][1]
     try:
+        # A read of a pipe or of a device there may never end.
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return None
         with open(path, "rb") as handle:
             record = json.loads(handle.read())
     except (OSError, ValueError):
@@ -424,6 +436,80 @@ def record_path(kind: str, common_dir: str | os.PathLike, **parts: object) -> Pa
         raise ValueError(f"{relative} is another record's path")
     base = state_root(common_dir) if home == STATE_ROOT else common_dir_home(common_dir)
     return base / relative
+
+
+# ---------------------------------------------------------------------------
+# The state root a moved or a copied folder left behind
+# ---------------------------------------------------------------------------
+
+
+class OldPlace(NamedTuple):
+    """Where pin copy 1 says a repository was pinned, while that is another place than the one it is in now: the state
+    root it records, and the git common dir it serves."""
+
+    state_root: Path
+    common_dir: str
+
+
+def old_place(common_dir: str | os.PathLike) -> OldPlace | None:
+    """The place pin copy 1 records while it names another common dir than `common_dir`, as in a moved or a copied
+    repository folder, whose earlier records lie under that state root. It is there to read from: every record is
+    written under state_root(common_dir), and no path record_path gives lies under the old one. None in any other state,
+    pin copy 1 absent or not readable among them, since nothing names an old place then."""
+    pinned = _pinned_location(common_dir)
+    if pinned is None or same_common_dir(pinned[1], common_dir):
+        return None
+    return OldPlace(*pinned)
+
+
+def old_root(common_dir: str | os.PathLike) -> Path | None:
+    """The state root of old_place, None where there is none."""
+    place = old_place(common_dir)
+    return None if place is None else place.state_root
+
+
+def path_below(root: Path | None, kind: str, common_dir: str | os.PathLike, **parts: object) -> Path:
+    """The path of a record of `kind`, one a state root holds, below the state root `root`, to read it there; the path
+    record_path gives where `root` is None."""
+    path = record_path(kind, common_dir, **parts)
+    return path if root is None else root / path.relative_to(state_root(common_dir))
+
+
+def _named_files(folder: Path, components: list[str]) -> list[str]:
+    """The files below `folder` whose path there reads as the parts `components` of a template, each by that path. A
+    folder that is not there holds none, and one that cannot be read raises the OSError."""
+    part = components[0]
+    pattern = re.compile("".join(re.escape(piece) if index % 2 == 0 else f"(?:{_PART_VALUE.pattern})" for index, piece in enumerate(_PART.split(part))))
+    try:
+        names = os.listdir(folder) if _PART.search(part) else [part]
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    found = []
+    for name in sorted(filter(pattern.fullmatch, names)):
+        if len(components) > 1:
+            found += [f"{name}/{below}" for below in _named_files(folder / name, components[1:])]
+            continue
+        try:
+            if stat.S_ISREG(os.stat(folder / name).st_mode):
+                found.append(name)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return found
+
+
+def records_below(root: Path) -> dict[str, int]:
+    """Each kind of RECORD_KINDS a state root holds that has a file below the state root `root`, with the number of its
+    files: those whose path there is one its template gives. A lock, a file of a name no record takes and one of no kind
+    are none. A folder there that cannot be read raises the OSError."""
+    held = {}
+    for kind, (home, template) in RECORD_KINDS.items():
+        if home != STATE_ROOT:
+            continue
+        files = _named_files(root, template.split("/"))
+        count = sum(1 for file in files if file == template or (home, file) not in _FIXED)
+        if count:
+            held[kind] = count
+    return held
 
 
 # ---------------------------------------------------------------------------
@@ -641,9 +727,9 @@ def shown_processes(chain: tuple[Process, ...]) -> str:
     return ", ".join(f"{entry.pid} {_NAME_HIDDEN.sub('?', entry.name)[:_NAME_SHOWN]}" for entry in chain) or "none"
 
 
-def _no_slot_cause(common_dir: str | os.PathLike, walk: ProcessWalk, slots: Path) -> str:
-    """Why the guard wrote no slot in the folder `slots`, or none the process that walked `walk` can find, with the way
-    out, where that can be told; empty where it cannot."""
+def _no_slot_cause(common_dir: str | os.PathLike, walk: ProcessWalk, looked: list[Path]) -> str:
+    """Why the guard wrote no slot in the folders `looked`, those the slot was looked for in, or none the process that
+    walked `walk` can find, with the way out, where that can be told; empty where it cannot."""
     from lib import pin_common  # noqa: PLC0415
 
     if not pin_common.has_pin(common_dir):
@@ -658,13 +744,14 @@ def _no_slot_cause(common_dir: str | os.PathLike, walk: ProcessWalk, slots: Path
                 "sandbox or another container. Make it as a `Bash` tool call of the session, outside the sandbox. "
             )
         return ""
-    folder = next(folder for folder in (slots, *slots.parents) if os.path.lexists(folder))
-    if os.access(folder, os.W_OK | os.X_OK):
-        return ""
-    return (
-        f"{folder} cannot be written by this account, so UCG's guard could not write the slot there: make it writable "
-        "for this account again. "
-    )
+    for slots in looked:
+        folder = next(folder for folder in (slots, *slots.parents) if os.path.lexists(folder))
+        if not os.access(folder, os.W_OK | os.X_OK):
+            return (
+                f"{folder} cannot be written by this account, so UCG's guard could not write the slot there: make it "
+                "writable for this account again. "
+            )
+    return ""
 
 
 class Handoff(NamedTuple):
@@ -684,10 +771,16 @@ def fresh_handoff_keys(common_dir: str | os.PathLike) -> list[str]:
     return sorted(path.stem for path in folder.glob("*.json") if fresh_handoff(path, HANDOFF_FRESH_SECONDS) is not None)
 
 
-def take_handoff(common_dir: str | os.PathLike, walk: ProcessWalk | None = None) -> Handoff:
+def take_handoff(common_dir: str | os.PathLike, walk: ProcessWalk | None = None, *, old: bool = False) -> Handoff:
     """Take the handoff slot UCG's guard wrote for the call that started this process, on the pinned repository whose
     git common dir is `common_dir`, and remove it. `walk` is what walk_to_claude gave this process, for a script that
     uses it too; made here when None.
+
+    With `old`, which the two scripts that clear a moved or a copied folder give (preflight_check.py and
+    resolve_write.py), the slot is looked for below the state root pin copy 1 records where that names another place
+    (old_place): the guard armed there still carries the old common dir, and writes its slots below that root. Where
+    none is there it is looked for under the current one too, since a launch stopped before it wrote pin copy 1 left
+    the hooks armed for the current common dir.
 
     The slot's key is the nearest `claude` process above this one and the hash of this process's own command line from
     the script path onward. Raises HandoffMissing, having written nothing, when no fresh slot of that key is there,
@@ -703,15 +796,19 @@ def take_handoff(common_dir: str | os.PathLike, walk: ProcessWalk | None = None)
     slot: dict = {}
     # With no `claude` process the key is none a guard writes, and the path gives the folder alone.
     identity = {"pid": 1, "start_time": 1} if claude is None else {"pid": claude.pid, "start_time": claude.start_time}
-    path = record_path("handoff-slot", common_dir, **identity, command_hash=hashed)
+    left = old_root(common_dir) if old else None
+    roots = [None] if left is None else [left, None]
+    paths = [path_below(root, "handoff-slot", common_dir, **identity, command_hash=hashed) for root in roots]
     if claude is not None:
-        sought = f"it looked for {path.stem} in {path.parent}"
-        found = fresh_handoff(path, HANDOFF_FRESH_SECONDS)
-        if found is not None:
-            # The removal takes the slot: of two scripts that read it, one removes it.
-            with contextlib.suppress(OSError):
-                os.unlink(path)
-                slot = found
+        sought = f"it looked for {paths[0].stem} in {' and in '.join(str(path.parent) for path in paths)}"
+        for path in paths:
+            found = fresh_handoff(path, HANDOFF_FRESH_SECONDS)
+            if found is not None:
+                # The removal takes the slot: of two scripts that read it, one removes it.
+                with contextlib.suppress(OSError):
+                    os.unlink(path)
+                    slot = found
+                break
     else:
         walked = f" (the processes walked: {shown_processes(walk.chain)})"
         sought = (
@@ -722,7 +819,8 @@ def take_handoff(common_dir: str | os.PathLike, walk: ProcessWalk | None = None)
     if not session_id:
         raise HandoffMissing(
             f"{os.path.basename(words[0])} found no fresh handoff slot for this call, so it cannot tell the session it "
-            f"runs in and stops before it writes anything: {sought}. {_no_slot_cause(common_dir, walk, path.parent)}UCG's "
+            f"runs in and stops before it writes anything: {sought}. "
+            f"{_no_slot_cause(common_dir, walk, [path.parent for path in paths])}UCG's "
             f"guard writes one slot for each kernel call it lets through, for one script to take within "
             f"{HANDOFF_FRESH_SECONDS} seconds. {_NO_HANDOFF_WAYS_OUT}",
             walked,

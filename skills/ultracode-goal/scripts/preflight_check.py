@@ -133,9 +133,18 @@ neither does `--rollup` or `--assert-armed`.
     copies, then appends the pin-history entry of class `launch`, reason
     `first-launch` or `boundary-re-pin` (step 9), after, for a broken-state
     ruling, keeping each old pin-history copy under a dated name and
-    appending an `opt-in` entry with the ruling's entries and each old copy's
-    sha256; and prints the step-log entries since the last pin, which it
-    stores in the segment's folder (step 10).
+    appending an `opt-in` entry with the ruling's entries, each old copy's
+    sha256 and the ruling's step-log entry (`step_log_entry`: its hash, and
+    its time, session and named copy where it holds them); and prints the
+    step-log entries since the last pin, which it stores in the segment's
+    folder (step 10). In a moved or a copied folder the second old copy lies
+    below the state root pin copy 1 still names: it is hashed there and left
+    there under its own name, and nothing else of that root is copied or
+    changed. Before it writes anything such a launch refuses where something
+    that is no regular file stands at a pin-history copy's place, or a folder
+    at a pin copy's, naming it; its `pin-write` entry holds the old copies'
+    hashes and the ruling's hash, so a launch of the same ruling that stopped
+    after it, and runs again once they were moved, records the same hashes.
   - Before the new segment's record, and once the hooks are armed, that launch
     writes two things more, where a launch completed before it. Where it
     consumes a boundary declaration, it writes the closing and the run-end
@@ -249,6 +258,15 @@ them. `armed` certifies what `.claude/settings.local.json` holds, not that
 the running Claude Code session loaded those hooks, which no script can see:
 preflight step 5's last bullet proves that with a `git commit --dry-run` the
 guard must refuse (references/preflight.md).
+In a moved or a copied folder, whose pin copy 1 records another common dir, it
+takes its handoff slot, the recorded start path and the `git` path from below
+the state root pin copy 1 names, as the guard armed there reads them, and writes
+every record under the current common dir's own state root. A refusal whose way
+out is a step-log entry names the step of `/ucg-resolve` that writes it, with the
+line the operator appends only where no armed guard of UCG's can write that
+step's slot (launch_steps.way_to_entry); where a folder, or a link that leads
+nowhere, stands at the launch lock's place, or a file at the state root's, the
+refusal names it and says to move it away (launch_steps.in_the_way).
 On a repository that holds a pin witness, it first takes the handoff slot UCG's
 guard wrote for this very call (lib/ucg_records.py, take_handoff) and reports
 under `handoff` the `session_id`, `tool_use_id` and `agent_id` the guard read
@@ -328,7 +346,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
+from lib.git_call import git_call, read_the_old_root  # noqa: E402  (the scripts folder, set above)
 from lib import boundary, ids, launch_steps, metrics_sources, pin_common, record_io, segment_summary, ucg_records  # noqa: E402  (the scripts folder, set above)
 from lib.vocab import GIT_PROGRAM_KEYS  # noqa: E402  (the scripts folder, set above)
 
@@ -1971,7 +1989,7 @@ def _pinned_start(project_root: Path) -> tuple[str | None, Path] | None:
         common_dir = ucg_records.find_common_dir(project_root)
         if not pin_common.has_pin(common_dir):
             return None
-        return start_check.recorded_start_path(common_dir), common_dir
+        return start_check.start_in_use(common_dir, old=True), common_dir
     except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError, ValueError):
         return None
 
@@ -1992,7 +2010,7 @@ def _this_call(project_root: Path) -> _Call | None:
     if pinned is None:
         return None
     walk = ucg_records.walk_to_claude()
-    return _Call(pinned[1], ucg_records.take_handoff(pinned[1], walk), walk.ancestor)
+    return _Call(pinned[1], ucg_records.take_handoff(pinned[1], walk, old=True), walk.ancestor)
 
 
 def _in_eight_x_form(command: str) -> bool:
@@ -3066,18 +3084,55 @@ def _segment_fields(project_root: Path, found: dict, workflow_values: dict | Non
 _HISTORY_COPIES = (("pin-history-copy", "old-pin-history-copy"), ("pin-history", "old-pin-history"))
 
 
-def _old_history_hashes(common_dir: Path) -> dict:
-    """The sha256 of each pin-history copy by its kind, None for one that is absent."""
-    hashes = {}
-    for kind, _dated in _HISTORY_COPIES:
-        path = ucg_records.record_path(kind, common_dir)
-        hashes[kind] = record_io.file_hash(path) if os.path.lexists(path) else None
-    return hashes
+# The key a pin-history entry of class `opt-in`, and the `pin-write` entry of the launch that writes it, hold the hashes of
+# the old pin-history copies under, and the key they hold the ruling's step-log entry under.
+_OLD_COPY_HASHES = "old_copy_hashes"
+_RULING_ENTRY = "step_log_entry"
+# What such an entry takes from the ruling's step-log entry beside its hash.
+_RULING_FIELDS = ("written_at", "session_id", "standing")
+
+
+def _old_histories(common_dir: Path) -> dict[str, Path]:
+    """Where each of the two pin-history copies a broken-state ruling was made over lies, by its kind: in a moved or a
+    copied folder the second one below the state root pin copy 1 still names (ucg_records.old_root)."""
+    return {
+        "pin-history-copy": ucg_records.record_path("pin-history-copy", common_dir),
+        "pin-history": ucg_records.path_below(ucg_records.old_root(common_dir), "pin-history", common_dir),
+    }
+
+
+def _refuse_what_cannot_be_kept(common_dir: Path) -> None:
+    """Before a launch that consumes a broken-state ruling writes anything: raise record_io.RecordError where what stands at
+    the place of a pin-history copy is no regular file, which it can neither hash nor keep under a dated name, or a folder
+    stands at the place of a pin copy, which it cannot write over."""
+    kept = [*_old_histories(common_dir).values(), *(ucg_records.record_path(kind, common_dir) for kind, _dated in _HISTORY_COPIES)]
+    written = [ucg_records.record_path(kind, common_dir) for kind in ("pin-copy-1", "pin-copy-2")]
+    for path in [*(path for path in kept if os.path.lexists(path) and not path.is_file()), *(path for path in written if path.is_dir())]:
+        raise record_io.RecordError(
+            f"{path}: it is no regular file, so the launch can neither keep what stands there nor write a new file in its "
+            "place; move it away, outside the session"
+        )
+
+
+def _old_history_hashes(common_dir: Path, ruling: str) -> dict:
+    """The sha256 of each pin-history copy the broken-state ruling whose step-log entry has the hash `ruling` was made over
+    (_old_histories), by its kind, None for one that is absent. A launch of that ruling that stopped once pin copy 1 was
+    its own may have moved them, or left pin copy 1 naming no old state root: the hashes are then the ones its `pin-write`
+    entry holds."""
+    pinned = pin_common.read_pin(common_dir) or {}
+    for segment in pin_common.half_made_since_launch(common_dir):
+        if (pinned.get("segment"), pinned.get(pin_common.PIN_DIGEST_KEY)) != (segment, pin_common.pin_written(common_dir, segment)):
+            continue
+        for entry in pin_common.segment_entries(common_dir, segment) or ():
+            if entry.get("entry") == pin_common.PIN_WRITE_ENTRY and entry.get(_RULING_ENTRY) == ruling:
+                return entry[_OLD_COPY_HASHES]
+    return {kind: record_io.file_hash(path) if os.path.lexists(path) else None for kind, path in _old_histories(common_dir).items()}
 
 
 def _keep_old_histories(common_dir: Path, segment: str) -> None:
     """Keep each pin-history copy present under its dated name, the stamp of the segment `segment`, so the next
-    append starts it afresh."""
+    append starts it afresh. The one below the state root a moved or a copied folder left behind stays where it is, under
+    its own name."""
     date = segment[len(ids.SEGMENT_PREFIX) :]
     for kind, dated in _HISTORY_COPIES:
         old = ucg_records.record_path(kind, common_dir)
@@ -3138,7 +3193,8 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     as the source of the start path and the run values. Given no `--workflow-values`, it carries forward the run
     values the current segment's record holds (launch_steps.recorded_workflow_values) into the new one's, the tips it
     records and the Epic branch's prefix read from them. Its step 3 keeps what the current segment's record holds,
-    the one the hooks were last armed from; its changes and its step-log listing are told against the last completed
+    the one the hooks were last armed from, in a moved or a copied folder the one below the state root pin copy 1 still
+    names (launch_steps.kept_fields); its changes and its step-log listing are told against the last completed
     launch (pin_common.last_launch_segment), never against a segment a cut or refused launch left half-made, and a
     first launch tells no change. Every manifest input it does not write itself is read before it writes anything, so
     one it cannot read refuses it with nothing written, and so does a run-history chain that does not read where it
@@ -3158,7 +3214,12 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     hashes of the step-log entries it consumes. A launch stopped after any write leaves a segment with no `launch`
     entry and every trigger it consumes still pending, so the next preflight launches again (_segment_launch); one
     stopped between its two pin copies leaves pin copy 1 naming its segment and the digest its `pin-write` entry
-    holds, which tells that pin pair apart from one broken any other way (pin_common.half_written_by)."""
+    holds, which tells that pin pair apart from one broken any other way (pin_common.half_written_by).
+
+    A launch that consumes a broken-state ruling refuses first where it could not keep the old pin-history copies
+    (_refuse_what_cannot_be_kept). Its `opt-in` entry holds the set of the last ruling it consumes, the sha256 of each old
+    copy where it lies (_old_histories), and that ruling's step-log entry; its `pin-write` entry holds the same hashes and
+    the ruling's hash, which a launch of the same ruling that stopped after it reads back (_old_history_hashes)."""
     settings = launch_steps.read_settings(project_root)
     pin_common.read_inputs(project_root)
     previous = pin_common.current_segment(common_dir)
@@ -3168,6 +3229,9 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         carried = launch_steps.recorded_workflow_values(common_dir, previous)
         if carried:
             options = _launch_options(options.epic, options.impl_artifacts, options.epic_branch_prefix, carried)
+    rulings = [(entry, digest) for entry, digest in pending if entry["entry"] == launch_steps.BROKEN_STATE_RULING]
+    if rulings:
+        _refuse_what_cannot_be_kept(common_dir)
     # What the last completed launch recorded, a null included: the changes are told against it, and the step-log
     # entries since its listing are the ones since the last pin. None at a first launch, even one a refused first
     # launch left a record before.
@@ -3176,7 +3240,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     undecidable = [] if launched is None else _undecidable_runs(common_dir, pending)
     if previous is not None:
         _write_missing_end_record(project_root, common_dir, previous, options.impl_artifacts, options.epic)
-    recorded = launch_steps.recorded_fields(common_dir, previous)
+    recorded = launch_steps.kept_fields(common_dir, previous)
     last = {} if launched is None else launch_steps.recorded_fields(common_dir, launched, nulls=True)
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
     launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
@@ -3192,21 +3256,23 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     manifest = pin_common.manifest(project_root, segment)
     listing, listing_digest = launch_steps.list_step_log(common_dir, segment, since=launched)
     version, now = _ucg_version(project_root), record_io.utc_time()
-    rulings = [entry for entry, _ in pending if entry["entry"] == launch_steps.BROKEN_STATE_RULING]
-    history = []
+    history, kept = [], {}
     if rulings:
-        names = rulings[-1].get(pin_common.ENTRIES_KEY)
+        ruling, digest = rulings[-1]
+        names, hashes = ruling.get(pin_common.ENTRIES_KEY), _old_history_hashes(common_dir, digest)
         history.append(
             {
                 "schema": pin_common.HISTORY_SCHEMA,
                 "class": pin_common.OPT_IN_CLASS,
                 "reason": launch_steps.BROKEN_STATE_RULING,
                 pin_common.ENTRIES_KEY: names if isinstance(names, list) else [],
-                "old_copy_hashes": _old_history_hashes(common_dir),
+                _OLD_COPY_HASHES: hashes,
+                _RULING_ENTRY: {"sha256": digest, **{key: ruling[key] for key in _RULING_FIELDS if ruling.get(key) is not None}},
                 "segment": segment,
                 "written_at": now,
             }
         )
+        kept = {_OLD_COPY_HASHES: hashes, _RULING_ENTRY: digest}
     history.append(
         {
             "schema": pin_common.HISTORY_SCHEMA,
@@ -3220,7 +3286,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     )
     consumed = [digest for _, digest in pending]
     carried = [pin_common.entry_hash(entry) for entry in history]
-    launch_steps.write_segment_record(common_dir, segment, [_pin_write(reason, now, manifest["digest"], carried)])
+    launch_steps.write_segment_record(common_dir, segment, [{**_pin_write(reason, now, manifest["digest"], carried), **kept}])
     _write_segment_open(project_root, common_dir, segment, options.epic_branch, options.protected)
     pin_common.write_pin(common_dir, manifest, segment_id=segment, ucg_version=version)
     if rulings:
@@ -3375,7 +3441,7 @@ def _baseline_kept(project_root: Path, common_dir: Path) -> None:
             f"{ucg_records.record_path('pin-copy-1', common_dir)}, and pin copy 2, "
             f"{ucg_records.record_path('pin-copy-2', common_dir)}, with their pin histories) as broken, and a new pin "
             f"would hide that. The way out: {pin_common.BROKEN_PIN_WAY_OUT}: "
-            f"{pin_common.operator_appends(launch_steps.BROKEN_STATE_RULING, common_dir)}; then run preflight again."
+            f"{launch_steps.way_to_entry(launch_steps.BROKEN_STATE_RULING, common_dir, [project_root])}; then run preflight again."
         )
     held: list[tuple[str, str]] = []
     for kind in ("pin-copy-1", "pin-copy-2"):
@@ -3417,7 +3483,8 @@ def _baseline_kept(project_root: Path, common_dir: Path) -> None:
         "UCG could not launch the segment: this repository's latest segment holds no completed launch, so a launch is "
         f"due, but files the pin hashes{named} no longer hash to the digest the pin holds, and a launch takes changed "
         "files as its baseline only where a step-log entry accepts them. The way out: a pin-break ruling in the step "
-        f"log, which the next segment launch consumes: {pin_common.operator_appends(launch_steps.PIN_BREAK_RULING, common_dir)}; "
+        "log, which the next segment launch consumes: "
+        f"{launch_steps.way_to_entry(launch_steps.PIN_BREAK_RULING, common_dir, [project_root])}; "
         "or the files put back as the pin hashed them; then run preflight again."
     )
 
@@ -3491,9 +3558,13 @@ def _launch_lock(common_dir: Path):
         yield
 
 
-def _unusable(error: OSError) -> str:
+def _unusable(error: OSError, project_root: Path) -> str:
     """The words of a launch refusal for `error`, an OSError on a file the launch reads or writes past the state
-    root's making: the file, the system's reason and the way out, on one line."""
+    root's making: what stands in the way at the launch lock's or the state root's place (launch_steps.in_the_way), else
+    the file and the system's reason; and the way out, on one line."""
+    obstacle = launch_steps.in_the_way(error, project_root)
+    if obstacle is not None:
+        return obstacle.replace("\n", " ")
     path = error.filename if error.filename is not None else "a file under the state root"
     reason = error.strerror or type(error).__name__
     return f"{path} cannot be read or written ({reason}); make it readable and writable for this account again".replace("\n", " ")
@@ -3623,7 +3694,8 @@ def main(argv: list[str] | None = None) -> int:
 
     # The self-check let preflight start on the interpreter it runs on, the recorded start path being gone: only a due
     # segment launch records a new one.
-    gone = start_check.gone_start_path()
+    read_the_old_root()
+    gone = start_check.gone_start_path(old=True)
     if gone is not None and (args.rollup or args.assert_armed or not _launch_due_here()):
         print(_gone_refusal(gone), file=sys.stderr)
         return 1
@@ -3675,7 +3747,7 @@ def main(argv: list[str] | None = None) -> int:
             try:
                 _record_story_start(project_root, call, args.story, manifest["checks"])
             except (OSError, ValueError) as error:  # a RecordError, and a text no UTF-8 record can hold, are ValueErrors
-                said = _unusable(error) if isinstance(error, OSError) else error
+                said = _unusable(error, project_root) if isinstance(error, OSError) else error
                 print(f"UltraCode-Goal: preflight_check.py could not record the story start: {said}. Then make the same call again.", file=sys.stderr)
                 return 1
         print(json.dumps(manifest, indent=2))
@@ -3703,11 +3775,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"UCG could not launch the segment: {refusal}, then run preflight again.", file=sys.stderr)
         return 1
     except OSError as error:
-        print(f"UCG could not launch the segment: {_unusable(error)}, then run preflight again.", file=sys.stderr)
+        print(f"UCG could not launch the segment: {_unusable(error, project_root)}, then run preflight again.", file=sys.stderr)
         return 1
     if launch is not None:
         report["launch"] = launch
-    start = start_check.pinned_start_path(project_root)
+    start = start_check.pinned_start_path(project_root, old=True)
     report["start_path"] = start
     report["start_path_quoted"] = None if start is None else start_check.quoted(start)
     spelling = _spelling_line(project_root, start) if launch is not None and "segment" in launch else None

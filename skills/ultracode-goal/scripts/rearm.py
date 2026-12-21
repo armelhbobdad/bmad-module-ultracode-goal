@@ -85,8 +85,11 @@ command of UCG's for this repository.
 On a pin the pin library reads as broken (``opt_in_state``), the
 two pin copies differing among them, it refuses, says what differs and names
 the way out, a broken-state ruling in the step log, which the next segment
-launch consumes: the line the operator appends there in a terminal outside
-the session (``operator_appends``). Where the pair reads broken only as a
+launch consumes: the step of `/ucg-resolve` that writes it, with the line the
+operator appends in a terminal outside the session only where no armed guard
+of UCG's can write that step's handoff slot (``launch_steps.way_to_entry``);
+and, where an entry already in the step log lets the launch that is due write
+a new pin over the pair, that launch alone. Where the pair reads broken only as a
 launch stopped while it wrote the pin left it (``pin_common.half_written_by``
 for a segment since the last completed launch), it names the segment launch
 that is due instead, which completes the pin with no step-log entry, as
@@ -156,16 +159,49 @@ plan-row record input from the segment pin copy 1 names. It says which next
 step works: preflight's segment launch, due there, which takes the re-armed
 local settings file as the pinned one where it differs from it only in UCG's
 hook commands, since every arming rewrites them; a pin-break ruling first,
-whose line the operator appends, where another input differs; and a
-broken-state ruling first where the pin pair reads as broken. The guard
-refuses every kernel call but preflight until a launch writes a segment
-record. It prints
+named as the step of `/ucg-resolve` that writes it, where another input
+differs; and a broken-state ruling first where the pin pair reads as broken.
+The guard refuses every kernel call but preflight and resolve_write.py until a
+launch writes a segment record. It prints
 what it found
 and what it wrote as one JSON object on stdout, and one closing line on
 stderr, and exits 0.
 
 It never starts the Stop hook, which books a turn while a story is current:
 step 4 rewrites its command with the guard's.
+
+In a moved or a copied repository folder, whose pin copy 1 records another
+common dir (``ucg_records.old_place``), the pin reads as broken until a
+broken-state ruling and the launch that consumes it, and no segment record lies
+under the folder's own state root. There it works on the nearest local settings
+file at or above the folder it is typed in, no higher than the top of its
+checkout, that holds UCG's hook commands, and re-arms it only where those
+commands name a skill folder that is gone, as after a move of a folder that holds
+its skill copy: with this copy's hook scripts, passing as their scalar the common
+dir pin copy 1 records, so that the guard they start reads the records left
+under the state root pin copy 1 names and writes its handoff slots there. It
+shows the differences against pin copy 1 (the plan-row record read below that
+root), every step-log entry of that root since its last pin and of the current
+one, and waits for the word; under the launch lock it reads the records of both
+roots again. The start path is the one recorded there while the guard starts and
+passes its check on it, else one launch step 3 chooses. Where it changes, the
+``rearm`` entry goes to that record, the one that guard reads, only where the old
+common dir is gone (a move); where it is still there (a copy) it refuses and
+writes nothing, naming the start path, that record and that common dir, and says
+to type rearm.py in the original first. It writes no pin and no pin-history
+entry, and names the next step: the broken-state ruling in `/ucg-resolve`,
+answered in a new Claude Code session opened in that folder, then the launch
+that consumes it; or that launch alone where an entry already in the step log
+lets it write a new pin. Where the hook commands name a skill folder that is
+there, as in a copy, it refuses, says so, and names the ruling; so it does where
+no settings file there holds UCG's hook commands, and where the state root of the
+old common dir holds no pin a guard armed for it would find. Each names the ruling
+as the step of `/ucg-resolve` that writes it, with the line the operator appends
+where no armed guard of UCG's can write that step's slot.
+
+A refusal on a file of the records that names a folder, or a link that leads
+nowhere, at the launch lock's place, or a file at the state root's, names what
+stands there and says to move it away (``launch_steps.in_the_way``).
 
 It writes no compiled module (``__pycache__``) into the skill copy it runs
 from, before the word or after it.
@@ -234,6 +270,7 @@ import argparse
 import json
 import os
 import shlex
+import stat
 import subprocess
 from pathlib import Path
 
@@ -304,12 +341,12 @@ def _armed_start(settings: dict) -> str | None:
     return None
 
 
-def _armed_checkouts(common_dir) -> list[str]:
+def _armed_checkouts(common_dir, root: Path | None = None) -> list[str]:
     """The real path of each checkout an arming entry of any segment record that reads names (`armed_checkout`), the
-    latest segment's first, each once."""
+    latest segment's first, each once. With `root`, of the records below that state root (ucg_records.old_root)."""
     named: list[str] = []
-    for segment in pin_common.segments_latest_first(common_dir):
-        for entry in reversed(pin_common.segment_entries(common_dir, segment) or []):
+    for segment in pin_common.segments_latest_first(common_dir, root):
+        for entry in reversed(pin_common.segment_entries(common_dir, segment, root) or []):
             checkout = entry.get(launch_steps.ARMED_CHECKOUT_KEY)
             if isinstance(checkout, str) and os.path.realpath(checkout) not in named:
                 named.append(os.path.realpath(checkout))
@@ -367,6 +404,30 @@ def _needs_ruling(common_dir) -> bool:
     return pin_common.opt_in_state(common_dir).state == pin_common.BROKEN and _half_written(common_dir) is None
 
 
+def _folders(here: str, top: str) -> list[str]:
+    """Each folder from `here` up to the top of its checkout, `top`, the nearest first."""
+    folder = Path(os.path.realpath(here))
+    return [str(each) for each in (folder, *folder.parents) if each == Path(top) or Path(top) in each.parents]
+
+
+def _waits(common_dir) -> str | None:
+    """The kind, in words, of the entry the step log already holds that lets the launch that is due write a sound pin
+    (launch_steps.clearing_entry); None where there is none."""
+    entry = launch_steps.clearing_entry(common_dir)
+    return None if entry is None else entry["entry"].replace("-", " ").replace("broken state", "broken-state").replace("pin break", "pin-break")
+
+
+def _entry_then_launch(common_dir, folders, kind: str, named: str) -> str:
+    """The words of a way out that is a step-log entry of `kind`, `named`, and the segment launch that consumes it: the
+    step of `/ucg-resolve` that writes that entry (launch_steps.way_to_entry), its line only where no armed guard can
+    write that step's slot; and, where an entry that waits already lets the launch write a sound pin, that launch alone,
+    since no second one is needed (_waits). The words end where the caller says what the launch does."""
+    waits = _waits(common_dir)
+    if waits is not None:
+        return f"preflight's segment launch, since the step log already holds a {waits} no launch has consumed; that launch"
+    return f"{named}: {launch_steps.way_to_entry(kind, common_dir, folders)}; then preflight's segment launch, which"
+
+
 def _no_armed_folder(here: str, top: str, armed: list[str], common_dir) -> str:
     """The refusal where no folder from `here` up to its checkout's top is one a re-arm works on, naming each checkout
     the segment records name as armed that still exists, never one that is gone. Where none still exists, the way out
@@ -374,6 +435,7 @@ def _no_armed_folder(here: str, top: str, armed: list[str], common_dir) -> str:
     pin before it where the pin library reads the pin pair as broken and no stopped launch left it half-written
     (_needs_ruling), and, where no launch is due
     (launch_steps.launch_due), with a boundary declaration before it, which makes one due."""
+    folders = _folders(here, top)
     said = (
         f"it was typed in {os.path.realpath(here)}, and no folder from there up to the top of its checkout, {top}, "
         "holds a local settings file a segment launch armed, as the segment records name them, or one holding UCG's "
@@ -386,55 +448,63 @@ def _no_armed_folder(here: str, top: str, armed: list[str], common_dir) -> str:
             "segment launch armed, as the segment records name it. The way out: type rearm.py again from that folder, "
             "or from a folder below it that lies in no other checkout."
         )
-    gone = f"{said} No checkout the segment records name as armed still exists."
+    gone = said + _none_left(common_dir)
     if _needs_ruling(common_dir):
         return (
             f"{gone} The pin library reads this repository's pin pair as broken, so a launch writes a new pin over it "
-            f"only where the step log holds an entry no launch has consumed. The way out: {pin_common.BROKEN_PIN_WAY_OUT}: "
-            f"{pin_common.operator_appends(launch_steps.BROKEN_STATE_RULING, common_dir)}; then preflight's segment launch "
-            "from the project root, which consumes it and arms UCG's hooks there."
+            "only where the step log holds an entry no launch has consumed. The way out: "
+            f"{_entry_then_launch(common_dir, folders, launch_steps.BROKEN_STATE_RULING, pin_common.BROKEN_PIN_WAY_OUT)} "
+            "consumes it, writes a new pin and, started from the project root, arms UCG's hooks there."
         )
     if launch_steps.launch_due(common_dir):
         return f"{gone} The way out: preflight's segment launch from the project root, which is due and arms UCG's hooks there."
     return (
         f"{gone} No segment launch is due, since the latest segment holds a completed launch and the step log no entry "
         "a launch consumes, so preflight alone arms nothing. The way out: a boundary declaration in the step log, which "
-        f"the next segment launch consumes: {pin_common.operator_appends(launch_steps.BOUNDARY_DECLARATION, common_dir)}; "
+        f"the next segment launch consumes: {launch_steps.way_to_entry(launch_steps.BOUNDARY_DECLARATION, common_dir, folders)}; "
         "then preflight's segment launch from the project root, which consumes it and arms UCG's hooks there."
     )
 
 
-# Said where no segment record that reads holds a start path: the guard refuses every kernel call but preflight until
-# a launch writes a segment record, and that launch is due.
+def _none_left(common_dir) -> str:
+    """A sentence that says no checkout the segment records name as armed still exists, those a moved or a copied folder
+    left behind among them; empty where one of these does, as the original of a copy."""
+    root = ucg_records.old_root(common_dir)
+    left = [] if root is None else _armed_checkouts(common_dir, root)
+    return "" if any(map(os.path.isdir, left)) else " No checkout the segment records name as armed still exists."
+
+
+# Said where no segment record that reads holds a start path: the guard refuses every kernel call but preflight and
+# resolve_write.py until a launch writes a segment record, and that launch is due.
 _NEXT_STEP = (
     "The next step is preflight's segment launch, due on a pinned repository whose latest segment holds no completed "
-    "launch: it writes a new segment record, which the guard needs before it lets a kernel call through"
+    "launch: it writes a new segment record, which the guard needs before it lets any other kernel call through"
 )
 
 
-def _launch_next(common_dir, others: list[str]) -> str:
-    """The next step that works where no segment record that reads holds a start path: preflight's segment launch,
-    which keeps the baseline where every input is as the pin holds it but UCG's hook commands, which every arming
-    rewrites; after a pin-break ruling where the inputs `others` differ from the pinned ones other than in those
-    commands; after a broken-state ruling where the pin library reads the pin pair as broken and no stopped launch left
-    it half-written (_needs_ruling)."""
+def _launch_next(common_dir, folder: str, others: list[str]) -> str:
+    """The next step that works where no segment record that reads holds a start path, `folder` being the one a re-arm
+    works on: preflight's segment launch, which keeps the baseline where every input is as the pin holds it but UCG's
+    hook commands, which every arming rewrites; after a pin-break ruling where the inputs `others` differ from the pinned
+    ones other than in those commands; after a broken-state ruling where the pin library reads the pin pair as broken and
+    no stopped launch left it half-written (_needs_ruling)."""
     if _needs_ruling(common_dir):
         return (
             f"The pin library reads this repository's pin pair as broken, so a launch writes a new pin over it only "
-            f"where the step log holds an entry no launch has consumed. The next step: {pin_common.BROKEN_PIN_WAY_OUT}: "
-            f"{pin_common.operator_appends(launch_steps.BROKEN_STATE_RULING, common_dir)}; then preflight's segment "
-            "launch, which consumes it and writes a new segment record, which the guard needs before it lets a kernel "
-            "call through."
+            "where the step log holds an entry no launch has consumed. The next step: "
+            f"{_entry_then_launch(common_dir, [folder], launch_steps.BROKEN_STATE_RULING, pin_common.BROKEN_PIN_WAY_OUT)} "
+            "consumes it and writes a new segment record, which the guard needs before it lets any other kernel call "
+            "through."
         )
     if others:
         return (
             "These inputs differ from the pinned ones other than in UCG's hook commands: "
             + ", ".join(f"`{name}`" for name in others)
             + ", and the segment launch takes changed files as its baseline only where a step-log entry accepts them. "
-            "The next step: a pin-break ruling in the step log, which that launch consumes: "
-            f"{pin_common.operator_appends(launch_steps.PIN_BREAK_RULING, common_dir)}; then preflight's segment launch, "
-            "due on a pinned repository whose latest segment holds no completed launch, which writes a new segment "
-            "record, which the guard needs before it lets a kernel call through."
+            "The next step: "
+            + _entry_then_launch(common_dir, [folder], launch_steps.PIN_BREAK_RULING, "a pin-break ruling in the step log, which that launch consumes")
+            + " consumes it, is due on a pinned repository whose latest segment holds no completed launch, and writes a "
+            "new segment record, which the guard needs before it lets any other kernel call through."
         )
     return (
         f"{_NEXT_STEP}; it takes the local settings file as the pinned one where it differs from it only in UCG's hook "
@@ -442,14 +512,15 @@ def _launch_next(common_dir, others: list[str]) -> str:
     )
 
 
-def _broken_pin(common_dir) -> str:
-    """The refusal on a pin pair the pin library reads as broken, naming what differs."""
+def _broken_pin(common_dir, folder: str) -> str:
+    """The refusal on a pin pair the pin library reads as broken, naming what differs, for a re-arm that works on
+    `folder`."""
     copies = [ucg_records.record_path(name, common_dir) for name in ("pin-copy-1", "pin-copy-2")]
     histories = [ucg_records.record_path(name, common_dir) for name in ("pin-history-copy", "pin-history")]
     read = []
     for path in copies:
         try:
-            read.append(path.read_bytes())
+            read.append(pin_common.file_bytes(path))
         except OSError:
             read.append(None)
     if read[0] is None or read[0] != read[1]:
@@ -461,9 +532,9 @@ def _broken_pin(common_dir) -> str:
         )
     return (
         f"the pin library reads this repository's pin as broken, since {what}. A re-arm would write both pin copies "
-        f"from pin copy 1 alone and hide that, so it re-arms nothing and writes nothing. The way out: {pin_common.BROKEN_PIN_WAY_OUT}: "
-        f"{pin_common.operator_appends(launch_steps.BROKEN_STATE_RULING, common_dir)}; then preflight's segment launch from the "
-        "project root, which consumes it and arms UCG's hooks there."
+        "from pin copy 1 alone and hide that, so it re-arms nothing and writes nothing. The way out: "
+        f"{_entry_then_launch(common_dir, [folder], launch_steps.BROKEN_STATE_RULING, pin_common.BROKEN_PIN_WAY_OUT)} consumes it, "
+        "writes a new pin and, started from the project root, arms UCG's hooks there."
     )
 
 
@@ -482,18 +553,27 @@ def _half_written_pin(common_dir, segment: str) -> str:
 def _records_now(common_dir) -> tuple:
     """What a launch changes and a re-arm reads before it waits for the word: the current segment, and the bytes of
     both pin copies and both pin-history copies, None for one that is absent."""
-    held = []
-    for kind in ("pin-copy-1", "pin-copy-2", "pin-history-copy", "pin-history"):
-        try:
-            held.append(ucg_records.record_path(kind, common_dir).read_bytes())
-        except FileNotFoundError:
-            held.append(None)
-    return pin_common.current_segment(common_dir), tuple(held)
+    return pin_common.current_segment(common_dir), tuple(_held(ucg_records.record_path(kind, common_dir)) for kind in pin_common.WITNESS_KINDS)
+
+
+def _held(path: Path) -> bytes | str | None:
+    """The bytes of the file at `path`; None where it is absent, and a word that says so where a pipe or a device stands
+    there, whose read may never end: the pin library reads the pin pair as broken by it. Raises the OSError of any other
+    read."""
+    try:
+        mode = os.stat(path).st_mode
+        return path.read_bytes() if stat.S_ISREG(mode) or stat.S_ISDIR(mode) else "no file"
+    except FileNotFoundError:
+        return None
 
 
 def _unusable(error: OSError) -> str:
     """The words of a refusal for `error`, an OSError on a file or folder of the records it reads or writes: the path,
-    the system's reason and the way out, on one line, as preflight's are."""
+    the system's reason and the way out, on one line, as preflight's are; or what stands where the launch lock or the
+    state root belongs (launch_steps.in_the_way)."""
+    stands = launch_steps.in_the_way(error, os.getcwd())
+    if stands is not None:
+        return f"{stands}, {_REARM_AGAIN}".replace("\n", " ")
     path = error.filename if error.filename is not None else "a file under the state root"
     reason = error.strerror or type(error).__name__
     return f"{path} cannot be read or written ({reason}); make it readable and writable for this account again, {_REARM_AGAIN}".replace("\n", " ")
@@ -815,7 +895,9 @@ def _shown(seen: dict) -> str:
         lines.append(f"  {difference['input']}: pinned {difference['pinned'] or 'none'}, now {difference['current']}{note}")
     lines += ["", f"Every step-log entry since the last pin ({len(seen['since'])}):"]
     lines += [f"  {json.dumps(entry)}" for entry in seen["since"]] or ["  none"]
-    if seen["probe_exit"] == 0:
+    if "on" in seen:
+        interpreter = seen["on"]
+    elif seen["probe_exit"] == 0:
         interpreter = f"{seen['named']} {seen['probed']}, whose interpreter passes the self-check"
     elif seen["probed"] is None:
         interpreter = "the interpreter inside the tested range that launch step 3 chooses, since there is no start path to probe"
@@ -829,7 +911,9 @@ def _shown(seen: dict) -> str:
         "What it writes once you type the word:",
         f"  UCG's hooks and the allow rule, in the kernel start form, on {interpreter};",
     ]
-    if seen["segment"] is None:
+    if "entry" in seen:
+        lines.append(f"  {seen['entry']};")
+    elif seen["segment"] is None:
         lines.append("  no segment-record entry, since no segment folder under the state root holds a record that reads;")
     else:
         lines.append(f"  an entry appended to the record of the segment {seen['segment']}, naming that interpreter;")
@@ -845,6 +929,205 @@ def _shown(seen: dict) -> str:
     return "\n".join(lines)
 
 
+def _not_given(seen: dict) -> str | None:
+    """Show what it found, `seen`, and wait for the word: None where the operator typed it, else the refusal."""
+    not_typed = _not_typed()
+    if not_typed is not None:
+        return not_typed
+    print(_shown(seen), file=sys.stderr)
+    typed = sys.stdin.readline()
+    if typed.removesuffix("\n") == WORD:
+        return None
+    return (
+        f"it read {json.dumps(typed)} where it waits for the word {WORD}, so it wrote nothing; type rearm.py again, "
+        f"and the word {WORD}, to re-arm UCG's hooks"
+    )
+
+
+def _changed_meanwhile() -> str:
+    """The refusal where the records are not the ones it showed, read again under the launch lock."""
+    return (
+        f"a segment launch changed this repository's segment or pin pair while it waited for the word {WORD}, "
+        "so the differences it showed no longer hold, and it wrote nothing. The next step: type "
+        f"`{_rearm_command(launch_steps.SKILL_ROOT)}` again in a terminal outside the session, which reads the "
+        "records as they are now"
+    )
+
+
+# ---------------------------------------------------------------------------
+# A moved or a copied repository folder
+# ---------------------------------------------------------------------------
+
+
+def _hooked_folder(here: str, top: str) -> str | None:
+    """The nearest folder at or above `here`, no higher than the top of its checkout, `top`, whose local settings file
+    holds a hook command of UCG's that names a skill copy (launch_steps.hook_roots), whatever common dir it passes; None
+    where none does."""
+    for folder in _folders(here, top):
+        try:
+            if launch_steps.hook_roots(json.loads(Path(folder, pin_common.LOCAL_SETTINGS).read_text(encoding="utf-8"))):
+                return folder
+        except (OSError, ValueError, AttributeError, TypeError):
+            continue
+    return None
+
+
+def _way_out_there(common_dir, folder: str) -> str:
+    """The way out of a pin that reads as broken since the folder moved or was copied, for a refusal on `folder`: the
+    segment launch alone where a launch stopped while it wrote the pin left it so (_half_written)."""
+    if not _needs_ruling(common_dir):
+        return "The way out: preflight's segment launch from the project root, which is due, completes the pin and arms UCG's hooks there."
+    return (
+        "The way out: "
+        f"{_entry_then_launch(common_dir, [folder], launch_steps.BROKEN_STATE_RULING, pin_common.BROKEN_PIN_WAY_OUT)} consumes it, "
+        "writes a new pin and, started from the project root, arms UCG's hooks there."
+    )
+
+
+def _rearm_left_behind(here: str, top: str, common_dir, place: ucg_records.OldPlace) -> int:
+    """Re-arm UCG's hooks in a repository folder pin copy 1 names another place for, `place`, as after a move of the
+    folder: only where the hook commands of the nearest local settings file that holds some name a skill folder that is
+    gone. They then name this copy's hook scripts and pass the common dir pin copy 1 records, so that the guard they start
+    reads the records left under the old state root, and writes the handoff slots `/ucg-resolve` needs under it. It writes
+    no pin and no pin-history entry, and names the broken-state ruling as the next step; the exit status."""
+    old, root = place.common_dir, launch_steps.SKILL_ROOT
+    pin = pin_common.read_pin(common_dir)
+    folder = _hooked_folder(here, top)
+    if folder is None:
+        return _refuse(_no_armed_folder(here, top, [], common_dir))
+    settings_file = os.path.join(folder, pin_common.LOCAL_SETTINGS)
+    settings = launch_steps.read_settings(folder)
+    not_a_string = _not_a_string(settings, settings_file)
+    if not_a_string is not None:
+        return _refuse(not_a_string)
+    pin_file = ucg_records.record_path("pin-copy-1", common_dir)
+    said = f"pin copy 1, {pin_file}, records the git common dir {old}, not this repository's, as after a move or a copy of the folder"
+    named = _armed_roots(settings)
+    gone = [each for each in named if not os.path.isdir(each) and _unsearchable(each) is None]
+    if not gone:
+        works = launch_steps.slot_writer(common_dir, [folder]) == os.path.realpath(folder)
+        return _refuse(
+            f"{said}, so the pin library reads this repository's pin as broken, and UCG's hook commands in {settings_file} "
+            f"name the skill copy at {' and at '.join(named)}, which is there. "
+            + ("UCG's hooks work there already, so it" if works else "Here it re-arms only hooks whose skill folder is gone, so it")
+            + f" re-arms nothing and writes nothing.{_none_left(common_dir)} {_way_out_there(common_dir, folder)}"
+        )
+    if not _has_hook_scripts(root):
+        return _refuse(_no_hook_scripts(root, settings, [], folder))
+    # The guard finds the records by the common dir its command passes: where it would find no pin by that one, it could
+    # write no slot, and the hooks would be armed for nothing.
+    found = ucg_records.state_root(old)
+    if found != place.state_root or not pin_common.has_pin(old):
+        elsewhere = "" if found == place.state_root else f", but UCG looks for its records under {found} ({ucg_records.STATE_ROOT_VARIABLE} may have been set otherwise)"
+        return _refuse(
+            f"{said}, and the state root {place.state_root}{elsewhere}; a guard armed for that common dir finds no pin there, so "
+            f"it could write no handoff slot. It re-arms nothing and writes nothing. {_way_out_there(common_dir, folder)}"
+        )
+    segment = pin_common.current_segment(old)
+    launch_steps.refuse_unreadable_logs(old, segment)
+    before = (_records_now(common_dir), _records_now(old))
+    recorded = start_check.recorded_start_path(old)
+    probed = recorded if recorded is not None else _armed_start(settings)
+    started = None
+    if probed is not None:
+        started = _probe(launch_steps.hook_command(probed, launch_steps.GUARD_HOOK, old, root), folder, settings_file)
+    passed = started is not None and started.returncode == 0
+    # The search runs from a state root, and only the old one is there before the word is typed.
+    chosen = launch_steps.choose_interpreter(top, place.state_root, {"start_path": probed} if passed else None)
+    start = chosen["start_path"]
+    # The guard takes the start path from the segment record it reads, so another one has to be on record there: under the
+    # old state root, which is this folder's own past where the old common dir is gone, and another repository's where not.
+    record = ucg_records.record_path("segment-record", old, segment_id=str(segment), name=pin_common.SEGMENT_RECORD)
+    changes = recorded is not None and start != recorded
+    if changes and os.path.lexists(old):
+        return _refuse(
+            f"{said}, and hooks armed here run on the start path the segment record {record} names, {recorded}, on which the "
+            f"guard does not start and pass its own check. That record belongs to the repository whose git common dir is {old}, "
+            "which is still there, so nothing is written to it from here. It re-arms nothing and writes nothing. The way out: "
+            f"type rearm.py in the original first (`{_rearm_command(root)}`, typed in its checkout), which records a start path "
+            "that starts, then type rearm.py again here."
+        )
+    segment_pinned = (pin or {}).get("segment")
+    differences = None
+    if pin is not None and isinstance(segment_pinned, str) and pin_common.SEGMENT_ID.fullmatch(segment_pinned):
+        differences = pin_common.differences(pin["manifest"], pin_common.manifest(folder, segment_pinned, place.state_root))
+    rearmed = launch_steps.rearmed_hashes(settings, common_dir, old)
+    position, log = launch_steps.step_log_since(old, segment)
+    since = [*log[position:], *launch_steps.step_log_entries(common_dir)]
+    if changes:
+        entry_line = f"an entry appended to the record of the segment {segment}, {record}, naming that interpreter"
+    else:
+        entry_line = f"no segment-record entry, since {'that start path is on record' if recorded is not None else 'no segment record holds a start path'} under {place.state_root}"
+    not_given = _not_given(
+        {
+            "faults": [f"they name the skill copy at {' and at '.join(gone)}, which is gone, and {said}"],
+            "pinned_elsewhere": None,
+            "settings_file": settings_file,
+            "pin_file": pin_file,
+            "differences": differences,
+            "hooks_only": pin is not None and pin["manifest"].get(pin_common.LOCAL_SETTINGS) in rearmed,
+            "since": since,
+            "on": f"the start path {start}, naming this skill copy's hook scripts and passing the common dir {old}",
+            "entry": entry_line,
+            "no_pin": "the pin library reads the pin as broken until a broken-state ruling and the segment launch that consumes it",
+        }
+    )
+    if not_given is not None:
+        return _refuse(not_given)
+    with launch_steps.launch_lock(common_dir):
+        launch_steps.refuse_unreadable_logs(common_dir, None)
+        launch_steps.refuse_unreadable_logs(old, segment)
+        if (_records_now(common_dir), _records_now(old)) != before:
+            return _refuse(_changed_meanwhile())
+        written = launch_steps.arm(folder, common_dir, start, settings, root, old)
+        entry = None
+        if changes:
+            tools = launch_steps.tool_paths()
+            entry = {"entry": _ENTRY, "written_at": record_io.utc_time(), **chosen, **tools, **launch_steps.armed_fields(folder, root)}
+            launch_steps.write_segment_record(old, segment, [entry])
+    shown = {
+        "found": {
+            "recorded_start_path": recorded,
+            "guard_commands": _guard_commands(settings),
+            "start_path_probed": probed,
+            "probe_exit": None if started is None else started.returncode,
+            "probe_stderr": None if started is None else started.stderr[-2000:],
+        },
+        "interpreter": chosen,
+        **written,
+        "old_state_root": str(place.state_root),
+        "segment": segment,
+        "differences": differences,
+        "step_log_entries": since,
+        "segment_record_entry": entry,
+        "pin_history_entry": None,
+        "new_pin_digest": None,
+    }
+    print(json.dumps({"rearmed": shown}, indent=2))
+    appended = "" if entry is None else f", appended an entry naming it to {record}"
+    print(
+        f"{_SAID} re-armed UCG's hooks in {settings_file} on {start}{appended}, and wrote no pin and no pin-history entry. "
+        + _next_there(common_dir, folder),
+        file=sys.stderr,
+    )
+    return 0
+
+
+def _next_there(common_dir, folder: str) -> str:
+    """The next step after a re-arm in a moved folder: the broken-state ruling, answered in a new Claude Code session
+    opened in the folder whose hooks were armed, then the launch that consumes it; the launch alone where an entry that
+    waits, or a launch stopped while it wrote the pin, needs no ruling."""
+    if not _needs_ruling(common_dir) or _waits(common_dir) is not None:
+        return _way_out_there(common_dir, folder).replace("The way out", "The next step", 1)
+    writer = launch_steps.slot_writer(common_dir, [folder])
+    where = f", in a new Claude Code session opened in {writer}" if writer is not None else ""
+    return (
+        "The pin library reads the pin as broken until a ruling clears it. The next step: "
+        f"{pin_common.BROKEN_PIN_WAY_OUT}: {pin_common.resolve_step(launch_steps.BROKEN_STATE_RULING, common_dir, writer is not None, where)}; "
+        "then preflight's segment launch, which consumes it, writes a new pin and arms UCG's hooks for the folder as it is now."
+    )
+
+
 def rearm(here: str) -> int:
     """Re-arm UCG's hooks in the folder a re-arm works on at or above the folder `here` (_chosen_folder), or refuse;
     the exit status. Raises the errors `main` turns into a refusal."""
@@ -856,6 +1139,10 @@ def rearm(here: str) -> int:
     # release wrote, ends it before it shows anything: read as holding no entry, it would append to a record a newer
     # release wrote, or list the step log from its start. It lists from the current segment's listings.
     launch_steps.refuse_unreadable_logs(common_dir, pin_common.current_segment(common_dir))
+    # A folder that moved, or was copied, has no segment here, and its hooks may name a skill folder that is gone.
+    place = ucg_records.old_place(common_dir)
+    if place is not None:
+        return _rearm_left_behind(here, top, common_dir, place)
     # What a launch would change while the operator reads the differences, taken again under the launch lock after
     # the word.
     before = _records_now(common_dir)
@@ -924,12 +1211,13 @@ def rearm(here: str) -> int:
     if not faults:
         sound = _sound(settings_file, probed, named)
         if recorded is None:
-            # No segment record that reads holds a start path: the guard lets no kernel call through but preflight's.
-            sound += " No segment record that reads holds a start path. " + _launch_next(common_dir, compared()[2])
+            # No segment record that reads holds a start path: the guard lets no kernel call through but preflight's and
+            # resolve_write.py's.
+            sound += " No segment record that reads holds a start path. " + _launch_next(common_dir, folder, compared()[2])
         return _refuse(sound)
     if pin_common.opt_in_state(common_dir).state == pin_common.BROKEN:
         half = _half_written(common_dir)
-        return _refuse(_broken_pin(common_dir) if half is None else _half_written_pin(common_dir, half))
+        return _refuse(_broken_pin(common_dir, folder) if half is None else _half_written_pin(common_dir, half))
     differences, hooks_only, others = compared()
     if pin is None:
         no_pin = f"pin copy 1, {pin_file}, cannot be read or holds no manifest, so no input could be compared with the pinned one"
@@ -970,16 +1258,9 @@ def rearm(here: str) -> int:
         "no_pin": no_pin,
         "reason": reason,
     }
-    not_typed = _not_typed()
-    if not_typed is not None:
-        return _refuse(not_typed)
-    print(_shown(seen), file=sys.stderr)
-    typed = sys.stdin.readline()
-    if typed.removesuffix("\n") != WORD:
-        return _refuse(
-            f"it read {json.dumps(typed)} where it waits for the word {WORD}, so it wrote nothing; type rearm.py again, "
-            f"and the word {WORD}, to re-arm UCG's hooks"
-        )
+    not_given = _not_given(seen)
+    if not_given is not None:
+        return _refuse(not_given)
     # The writes run under the launch lock, on the records as they were shown: a launch that ran while the operator
     # read the differences changed what they rest on.
     with launch_steps.launch_lock(common_dir):
@@ -987,12 +1268,7 @@ def rearm(here: str) -> int:
         # a record that no longer reads would otherwise pass for another current segment.
         launch_steps.refuse_unreadable_logs(common_dir, segment)
         if _records_now(common_dir) != before:
-            return _refuse(
-                f"a segment launch changed this repository's segment or pin pair while it waited for the word {WORD}, "
-                "so the differences it showed no longer hold, and it wrote nothing. The next step: type "
-                f"`{_rearm_command(launch_steps.SKILL_ROOT)}` again in a terminal outside the session, which reads the "
-                "records as they are now"
-            )
+            return _refuse(_changed_meanwhile())
         passed = started is not None and started.returncode == 0
         found = launch_steps.interpreter_and_tool_paths(folder, common_dir, {"start_path": probed} if passed else None)
         written = launch_steps.arm(folder, common_dir, found["interpreter"]["start_path"], settings, chosen)
@@ -1038,7 +1314,7 @@ def rearm(here: str) -> int:
         else:
             closing = f"{_SAID} re-armed UCG's hooks on {rearmed}{appended} and wrote no new pin, since {no_pin}."
         if segment is None:
-            closing += " " + _launch_next(common_dir, others)
+            closing += " " + _launch_next(common_dir, folder, others)
         shown = {
             "found": {
                 "recorded_start_path": recorded,

@@ -1591,7 +1591,9 @@ def test_no_pin_where_the_pin_or_segment_cannot_be_read(case, launch_repository,
     words = _words(closing)
     assert "appended no segment-record entry" in words and "no segment record is there to carry one" in words, closing
     assert "These inputs differ from the pinned ones other than in UCG's hook commands: `plan-row-record`" in words, closing
-    assert '"entry": "pin-break-ruling"' in words and "then preflight's segment launch" in words, closing
+    # The hooks it just armed can write that step's slot, so it gives no line to append.
+    assert "the pin-break ruling in `/ucg-resolve` writes that entry" in words and "then preflight's segment launch" in words, closing
+    assert '"entry": ' not in words, closing
 
 
 # ---------------------------------------------------------------------------
@@ -2031,8 +2033,9 @@ def test_no_armed_checkout_left(case, launch_repository, tmp_path):
     """Where no checkout the segment records name as armed still exists, `rearm.py` refuses, writes nothing and names
     the way out that works: with only a removed linked worktree armed and no launch due, a boundary declaration's
     line, which the operator appends outside the session, then preflight from the project root; with the main checkout
-    moved, the pin pair reads broken and it names the broken-state ruling's line. Each line, appended as given, lets
-    the next preflight launch and arm UCG's hooks in the checkout it was typed in."""
+    moved, and its skill copy not, the pin pair reads broken and it names the broken-state ruling of `/ucg-resolve`, with
+    no line, since the guard armed there can write that step's slot. The line, appended as given, and such an entry each
+    let the next preflight launch and arm UCG's hooks in the checkout it was typed in."""
     fixture = launch_repository
     env = _without_run_values(fixture.env)
     if case == "only-a-removed-worktree-was-armed":
@@ -2048,20 +2051,26 @@ def test_no_armed_checkout_left(case, launch_repository, tmp_path):
         _pin(fixture, env=env)
         typed_in = tmp_path / "sample-moved-checkout"
         fixture.repo.rename(typed_in)
-        kind = "broken-state-ruling"
 
     done = _rearm(fixture, env=env, cwd=typed_in, answer=_TYPED)
 
     said = _words(done.stderr)
     assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr)
     assert "No checkout the segment records name as armed still exists" in said, said
-    assert "the operator appends, in a terminal outside the session" in said, said
-    assert not (typed_in / _SETTINGS).exists() or case == "the-main-checkout-moved"
-    entry = _append_the_named_line(said)
-    assert entry["entry"] == kind, entry
-
-    # In the kernel start form where a segment record still names a start path, as preflight then needs.
-    launched = fixture.run(env=env, project_root=typed_in, cwd=typed_in, kernel_form=case.startswith("only"))
+    if case == "the-main-checkout-moved":
+        assert "the broken-state ruling in `/ucg-resolve` writes that entry" in said and "the operator appends" not in said, said
+        root = hashlib.sha256(os.path.realpath(typed_in / ".git").encode("utf-8")).hexdigest()[:16]
+        log = fixture.state_base / "repos" / root / "resolve" / "step-log.jsonl"
+        _append_line(log, {"schema": 1, "entry": "broken-state-ruling", "written_at": "2026-01-01T00:00:01Z", "entries": ["sample-entry"]})
+        argv = _preflight_the_guard_lets_through(types.SimpleNamespace(repo=typed_in))
+        launched = subprocess.run(argv, cwd=typed_in, env=env, capture_output=True, text=True, timeout=180)
+    else:
+        assert "the operator appends, in a terminal outside the session" in said, said
+        assert not (typed_in / _SETTINGS).exists()
+        entry = _append_the_named_line(said)
+        assert entry["entry"] == kind, entry
+        # In the kernel start form, since a segment record still names a start path.
+        launched = fixture.run(env=env, project_root=typed_in, cwd=typed_in, kernel_form=True)
 
     assert launched.returncode == 0, launched.stderr
     printed = json.loads(launched.stdout)["launch"]
