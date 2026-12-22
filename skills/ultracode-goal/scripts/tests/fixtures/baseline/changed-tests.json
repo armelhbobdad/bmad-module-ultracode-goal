@@ -1664,6 +1664,15 @@
       "words": "the override now honours a RED close only from the step log: the six cases that close a RED write that close as a step-log entry of a throwaway repository, through a new helper, in place of a decisions-file entry, and a fixture runs every case outside any repository with a state root of its own; four test functions are added for the reader, the integrity kinds, the id library and the escalation closes"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_red_ids.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "0ba10ee84d1594460a6f4cf1aa3afdc1fe83bae02c21df9bedece7d78f30fd4a",
+      "words": "the cases a script that reads no step log would pass each get a copy of the reader or of the override with a fault put in, which they must fail; two cases are added for a close whose session or time is blank, and one test function for the ids the command line prints, which must be the minted ones; each earlier function stays as it was"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_preflight_hook_liveness_prose.py",
       "done": [
         "changed",
