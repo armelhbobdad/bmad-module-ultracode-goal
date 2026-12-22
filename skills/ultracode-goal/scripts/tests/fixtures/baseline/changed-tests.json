@@ -1685,6 +1685,16 @@
       "words": "a test function: the view with the boundary summary leaves the work tree, its common dir and the state root's base as they were, and a copy whose view writes is found"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_status_renderer.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_a_done_row_marks_the_story_advanced_after_the_heartbeat_drops_it": "8e8a850ab17d71959fedc55f0b80eed41e448134a082433f4b616f9e920428ac"
+      },
+      "words": "the comment of the test of a done row says why a heartbeat can hold no entry of the story: an earlier release wrote it"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
       "done": [
         "helpers changed"
@@ -1893,6 +1903,15 @@
       ],
       "outside": "72a7eaa4e10151c9130a7a418ca929d37aa951fa78afc450d3e54455ecf81c84",
       "words": "the pins of what the ledger takes name the part of a criterion only CI can judge, in the stage text and on two docs pages; the list of reviewed sentences holds the new text of four of them, one on the kinds of re-loop the gate trail shows as escalated"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed",
+        "reviewed list extended"
+      ],
+      "outside": "24a157b78d3de229b63182f2599fc3474233ec852cc1d2a02c47e6ee48d23d07",
+      "words": "the list of reviewed sentences holds the status view's table as it reads now, its row on the boundary summary naming the time the pass over the boundary took"
     },
     {
       "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",

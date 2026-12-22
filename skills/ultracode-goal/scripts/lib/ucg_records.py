@@ -42,7 +42,9 @@ record, read from the account database and never from ``HOME``. A base that
 cannot be placed is refused with ``StateRootError``: an ``ULTRACODE_STATE_ROOT``
 that is not an absolute path (a relative one, or one starting with ``~``, would
 be read against each process's working folder), and a user id the account
-database holds no record for.
+database holds no record for. A folder inside the repository is taken, and is the
+operator's own choice: UCG's records then lie in the work tree, where git and any
+command on that tree reach them.
 
 Once the segment launch has written pin copy 1, which records the state-root
 path and the common dir it serves, the state root comes from it:

@@ -194,7 +194,7 @@ Three things are worth saying out loud alongside it:
 | escalations | one block per escalation on disk (see below) |
 | deferred work | every row of the ledger, across every run it has accumulated |
 | decision log tail | the run's own account of itself, last lines - only when `--run-dir` was passed (§1) |
-| boundary summary | what UCG's records hold of the current segment of the repository `--repo` names: the pin, the launch, the pin history, the step log since the last pin, the pin breaks and re-arms, the changed interpreter, `git` and `gh`, and the remediation commits (see below) |
+| boundary summary | what UCG's records hold of the current segment of the repository `--repo` names: the pin, the launch, the pin history, the step log since the last pin, the pin breaks and re-arms, the changed interpreter, `git` and `gh`, the remediation commits, and how long the pass over the boundary before the segment took (see below) |
 | runs index | every known run folder, `terminal` once it holds a run report, else `live` |
 
 **The boundary summary describes the repository, not the run.** The view reads it from the
@@ -215,6 +215,11 @@ with nothing to show, and they mean different things:
 Print a value as it stands: a text an operator typed is shown as JSON, its line ends
 escaped, so it cannot pass for a line of the render. Where no segment launch has pinned the
 repository, or `--repo` lies in no git repository or is not there, one line says so.
+
+Some losses leave no trace, so the summary cannot show them: a step log that lost its first
+line can hide a later entry, a tip record that lost its last line reads as if that line had
+never been written, and with pin copy 1 and the state root both gone the view says that no
+segment launch has pinned the repository.
 
 **Escalations render from the typed sidecar where one exists.** Where no readable one does,
 the block carries one of two lines, and they mean different things:

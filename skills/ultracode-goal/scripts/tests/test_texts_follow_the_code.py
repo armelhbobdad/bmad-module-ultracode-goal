@@ -4,7 +4,7 @@
 # dependencies = ["pytest"]
 # ///
 """What the docs pages, the stage files and the scripts' own texts say of the limit on failed rounds, of the runs a
-launch ends and of a boundary, held against the code.
+launch ends, of the guard's rules, of a boundary and of its summary, held against the code.
 
 - The list of escalation kinds in references/execute.md names each kind of lib/vocab.py that a story stops with, but for
   the two hand-offs the same file sets out elsewhere.
@@ -145,6 +145,84 @@ _SAID = {
         "docs/how-it-works.md",
         'Correct["Fix round via ucg-dev-story"]',
         'Correct["bmad-correct-course"]',
+    ),
+    "the-rules-beside-the-seven-invariants": (
+        "SECURITY.md",
+        "It enforces seven invariants, and on a repository a 9.0.0 launch pinned the rules set out after them too:",
+        "It enforces seven invariants:",
+    ),
+    "the-rules-on-calls-of-ucg-s-own-scripts": (
+        "SECURITY.md",
+        "Three are on the session that calls `resolve_write.py`, the script that records an operator's decision: the guard refuses "
+        "that call from an agent (`G-attended-step-01`), from the session of a headless run of the current segment, open or ended "
+        "(`G-attended-step-02`), and from a session whose own run is in the middle of a story (`G-attended-step-03`)",
+        "",
+    ),
+    "the-rules-on-the-architecture-page": (
+        "docs/architecture.md",
+        "On a repository a 9.0.0 launch pinned, the guard holds rules beside the seven:",
+        "",
+    ),
+    "the-writer-s-callers": (
+        "docs/architecture.md",
+        "the guard refuses its call from an agent, a headless run's session and a session in the middle of a story",
+        "",
+    ),
+    "the-summary-in-the-comparison": (
+        "docs/comparison.md",
+        "to assemble all of it on demand, beside a summary of what UCG's own records hold of the current segment |",
+        "to assemble all of it on demand |",
+    ),
+    "the-summary-among-the-files-of-the-view": (
+        "docs/comparison.md",
+        "assembled from those same files and, for the boundary summary, from UCG's own records:",
+        "assembled from those same files:",
+    ),
+    "the-summary-in-the-file-layout": (
+        "docs/architecture.md",
+        "# Read-only status view over a run, with the boundary summary of the repository",
+        "# Read-only status view over a run",
+    ),
+    "the-summary-in-the-help-catalog": (
+        _SKILL + "assets/module-help.csv",
+        "an index of known run folders, and the boundary summary of what UCG's own records hold of the current segment.",
+        "and an index of known run folders.",
+    ),
+    "the-summary-in-the-briefing": (
+        _SKILL + "references/preflight.md",
+        "beside the boundary summary of what UCG's own records hold of the current segment, and shows the run without touching it.",
+        "and shows the run without touching it.",
+    ),
+    "what-the-summary-shows-last": (
+        "skills/ucg-status/SKILL.md",
+        "the remediation commits, and how long the pass over the boundary before the segment took (see below)",
+        "and the remediation commits (see below)",
+    ),
+    "the-losses-the-summary-cannot-show": (
+        "skills/ucg-status/SKILL.md",
+        "Some losses leave no trace, so the summary cannot show them:",
+        "",
+    ),
+    "the-limit-stops-in-the-help-catalog": (
+        _SKILL + "assets/module-help.csv",
+        "the deferred-work ledger and the pending stops at the limit on failed rounds, walk them",
+        "and the deferred-work ledger, walk them",
+    ),
+    "the-limit-stops-of-a-blocked-drive": (
+        "docs/operating-tips.md",
+        "every pending decision, from the sidecars and from the stops at the limit on failed rounds, and walks them.",
+        "every pending decision from the sidecars and walks them.",
+    ),
+    "the-limit-on-the-reloop-edge": (
+        "docs/how-it-works.md",
+        "The limit on failed rounds bounds that edge too: at `max_failed_rounds` failed checks in a row (3 by default) the story "
+        "escalates with kind `failed-round-limit` before its next fix round is planned, until the operator grants it more.",
+        "",
+    ),
+    "a-state-root-inside-the-repository": (
+        _SKILL + "scripts/lib/ucg_records.py",
+        "A folder inside the repository is taken, and is the operator's own choice:",
+        "",
     ),
     "the-reloop-in-the-gate-stage": (
         "docs/how-it-works.md",

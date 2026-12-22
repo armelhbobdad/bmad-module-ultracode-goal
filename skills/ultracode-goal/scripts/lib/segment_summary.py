@@ -35,7 +35,8 @@ The sections, in order:
   ``launch_steps.step_log_since`` puts its end: the latest listing of the
   segment whose pin completed (of its launch, of a pin break that closed, or of
   a re-arm whose pin-history lines both copies hold), or, where the segment has
-  none, the one of the last completed launch.
+  none, the one of the last completed launch. Where the records of a later pin do
+  not all stand, the first entry says that the list starts at an earlier one.
 - ``breaks-and-re-arms``: the segment's pin breaks and re-arms
   (``break_and_rearm_lines``).
 - ``recorded-paths``: each field a launch records of the interpreter, git and gh
@@ -122,6 +123,7 @@ REARM_ENTRY = "rearm"
 
 _INTERPRETER_PATHS = ("start_path", "real_path")
 _OLD_AND_NEW_PATHS = tuple(f"{when}_{field}" for when in ("old", "new") for field in _INTERPRETER_PATHS)
+_MOVED_BACK = "listed since an earlier pin, for the records of a later one do not all stand"
 _EVERY_ENTRY = "so where the last pin stands is not known and every entry of the step log is listed"
 _NO_PIN = "it holds no pin UCG reads, which names the common dir it serves, a state root and a manifest"
 _NOT_PLACED = "pin copy 1 is no regular file, and it names the state root, so no record in the state root is read"
@@ -485,7 +487,7 @@ def _step_log_lines(common_dir, segment: str | None) -> list[dict]:
         return [_empty_step_log(common_dir, log)]
     if segment is None:
         return [_no_segment("step-log", common_dir, f", {_EVERY_ENTRY}"), *(_item("step-log", entry, [log]) for entry in entries)]
-    since, start, lines, sources = pin_common.last_launch_segment(common_dir), 0, [], [log]
+    since, start, lines, sources, moved = pin_common.last_launch_segment(common_dir), 0, [], [log], False
     where = _segment_record(common_dir, segment)
     try:
         # Whether the pin of a re-arm's listing completed is read from both pin-history copies, a folder there as none.
@@ -508,10 +510,13 @@ def _step_log_lines(common_dir, segment: str | None) -> list[dict]:
             if not 0 <= ends[-1] <= len(entries):
                 text = f"it holds fewer entries ({len(entries)}) than the last pin's listing counts ({ends[-1]}), so every entry of the step log is listed"
                 lines = [_line("step-log", UNREADABLE, sources, text=text)]
+            # A listing after that one, or one the record names that is not there, is of a pin whose records do not all stand.
+            moved = max(_ends(listed)) > ends[-1] or not completed <= {pin_common.entry_hash(entry) for entry in listed}
             start, entries = launch_steps.step_log_since(common_dir, since)
     except Exception as error:  # noqa: BLE001 (whatever keeps the start from being told, the entries are still listed)
         lines += [_line("step-log", UNREADABLE, [where], text=f"{_why(error, where)}, {_EVERY_ENTRY}")]
-    lines += [_item("step-log", entry, [log]) for entry in entries[start:]]
+    first = [_MOVED_BACK] if moved else []
+    lines += [_item("step-log", entry, [log], notes=() if index else first) for index, entry in enumerate(entries[start:])]
     return lines or [_line("step-log", NONE, sources, text="none: no entry since the last pin")]
 
 

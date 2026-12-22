@@ -1136,7 +1136,7 @@ def completed_listings(common_dir, segment: str) -> set[str]:
     """The digests of the step-log listings of the segment `segment` whose pin completed, as its record holds them:
     the one its `launch` entry records; each one a `pin-break` entry records once the `pin-break-consumed` entry that
     closes it follows; and each one another entry records (a rearm.py entry, which it writes before its pin) once both
-    pin-history copies hold every line that entry carries. A listing a launch, a pin break or a re-arm stopped after
+    pin-history copies hold every line that entry carries, each named by its hash, a string. A listing a launch, a pin break or a re-arm stopped after
     left is none of them."""
     done: set[str] = set()
     opened = None
@@ -1156,7 +1156,7 @@ def completed_listings(common_dir, segment: str) -> set[str]:
         else:
             carried = entry.get(pin_common.CARRIED_KEY)
             pinned = pin_common.history_hashes(common_dir) if pinned is None else pinned
-            if isinstance(carried, list) and carried and set(carried) <= pinned:
+            if isinstance(carried, list) and carried and all(isinstance(one, str) for one in carried) and set(carried) <= pinned:
                 done.add(digest)
     return done
 

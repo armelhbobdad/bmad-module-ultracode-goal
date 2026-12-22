@@ -2977,7 +2977,7 @@ _HOOK_REJECTION_SENTENCES = {
     "ucg-status SKILL.md": (
         ("**A story that still owes its gate evidence commit says so on its row.**", "883232a2fd3c"),
         ("Report the story as advanced at its gate with its evidence commit owed w", "59b5c97c5839"),
-        ("The one recency signal is the heartbeat's `Updated` row, and it belongs ", "052fb0fc76a2"),
+        ("The one recency signal is the heartbeat's `Updated` row, and it belongs ", "1cf0a0ab1926"),
         ("The render does not read `HEAD`, so it does not say which of the two hol", "8dc561829a92"),
         ("The story renders under stories as `gate evidence commit owed when its m", "8f107ecf7571"),
         # Reviewed: the native Windows way out, as in SKILL.md; nothing of a

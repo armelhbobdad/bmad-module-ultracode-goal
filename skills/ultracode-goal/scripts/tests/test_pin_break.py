@@ -46,7 +46,7 @@ under the same segment, with one pin-history entry that holds the three.
   `test_a_newer_releases_history_keeps_the_readers_words`: a pin-history copy
   that is absent or does not read.
 - `test_mid_story_repin_refused`: the guard refuses the step in mid-story, and
-  lets the same call through once no story is open.
+  lets the same call through once the run has ended, or from a new session.
 - `test_writes_no_opt_in`: the launch that consumes a pin break writes no entry
   of class `opt-in`.
 - `test_a_ruling_added_by_hand`, `test_which_ruling_the_entry_holds` and
@@ -1323,7 +1323,7 @@ def test_mid_story_repin_refused(way_out, log, launch_repository, tmp_path):
     denied = _answer(pinned.session(call).done)
     assert _refusal_problems(pinned, "mid-story", denied, len(entries)) == []
     assert _changed_files(files, pinned.files(), pinned) == [] and len(entries) == (log == "beside-an-earlier-entry")
-    # The same words once no story is open: past the end of the run, or in a session of no run.
+    # The same words past the end of the run, or from a new session, which is in no run.
     if way_out == "after-the-runs-end":
         pinned.launched(pinned.end(), call)
     else:

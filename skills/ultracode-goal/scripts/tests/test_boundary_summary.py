@@ -696,6 +696,9 @@ def test_lists_step_log(after, records):
         _line(f'entry: sample-decision; written_at: {entry["written_at"]}; session_id: sample-session; records: []; answer: "Sample answer.\\n"', records.log)
         for entry in since
     ]
+    if after is _after_a_pin_break_stopped_part_way:
+        # Its listing stands, and the entry that closes the pin break does not.
+        expected[0] = expected[0].replace('\\n"', '\\n"; listed since an earlier pin, for the records of a later one do not all stand', 1)
     assert _section(records, "step-log") == expected
 
 
@@ -794,25 +797,17 @@ def test_a_step_log_shorter_than_its_listing_lists_every_entry(records):
     assert [re.search(r"written_at: (\S+);", line)[1] for line in told[1:]] == [at(1), at(3)]
 
 
-@pytest.mark.parametrize("damage", ["no-listing-of-a-completed-pin", "carried-hashes-of-another-type"])
-def test_a_step_log_with_no_place_to_start_from_lists_every_entry(damage, records):
+def test_a_step_log_with_no_place_to_start_from_lists_every_entry(records):
     records.decision(1)
     records.launch(FIRST, 2, reason="first-launch")
-    if damage == "no-listing-of-a-completed-pin":
-        listing = json.loads(records.listing().read_bytes())
-        records.listing().write_bytes(summary_records.library().record_io.encode_line({**listing, "listed_at": at(59)}))
-        reason, source = "it holds no listing of a completed pin", records.listing()
-    else:
-        entry = {"schema": 1, "entry": "rearm", "step_log_listing_digest": digest(61), "pin_history_hashes": [{}]}
-        records.append(records.record(), entry)
-        # The words of the error are the interpreter's own, which differ between its releases.
-        with pytest.raises(TypeError) as met:
-            set(entry["pin_history_hashes"])
-        reason, source = f"TypeError: {met.value}", records.record()
+    listing = json.loads(records.listing().read_bytes())
+    records.listing().write_bytes(summary_records.library().record_io.encode_line({**listing, "listed_at": at(59)}))
     records.decision(3)
     told = _section(records, "step-log")
     assert told[0] == _line(
-        f"unreadable: {reason}, so where the last pin stands is not known and every entry of the step log is listed", source
+        "unreadable: it holds no listing of a completed pin, so where the last pin stands is not known and every entry of the "
+        "step log is listed",
+        records.listing(),
     )
     assert [re.search(r"written_at: (\S+);", line)[1] for line in told[1:]] == [at(1), at(3)]
 
@@ -1776,6 +1771,12 @@ def test_reads_what_the_scripts_wrote(launch_repository, tmp_path):
     digests = [re.search(r"old_pin_digest: ([0-9a-f]{64}); new_pin_digest: ([0-9a-f]{64}); ", line).groups() for line in breaks]
     assert [re.match(r"- entry: (\S+); reason: (\S+); ", line).groups() for line in breaks] == [("pin-break", "pin-break"), ("rearm", "hooks-rearmed")]
     assert digests[0][1] == digests[1][0] and digests[1][1] in pin[0]
+    # The digest the pin break pinned over is the launch's, and each time is the one its script recorded.
+    record = _lib("ucg_records").record_path("segment-record", pinned.repo / ".git", segment_id=pinned.segment, name="segment")
+    held = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
+    assert digests[0][0] == next(entry["pin_digest"] for entry in held if entry["entry"] == "launch")
+    times = [entry["written_at"] for entry in held if entry["entry"] in ("pin-break", "rearm")]
+    assert [re.search(r"; written_at: (\S+); ", line)[1] for line in breaks] == times
     start, real = json.dumps(pinned.start), json.dumps(os.path.realpath(pinned.start))
     for line in breaks:
         assert f"old_start_path: {start}; old_real_path: {real}; new_start_path: {start}; new_real_path: {real}" in line

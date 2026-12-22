@@ -579,8 +579,9 @@ def test_a_story_that_did_not_advance_keeps_its_marker_pending(tmp_path, verdict
 
 
 def test_a_done_row_marks_the_story_advanced_after_the_heartbeat_drops_it(tmp_path):
-    # Under drive_epic.py a later spawn's heartbeat lists in-scope stories only,
-    # so S1 is gone from it; its `done` row still says the gate advanced it.
+    # The heartbeat holds no entry of S1, as one an 8.x release's later spawn
+    # under drive_epic.py wrote, which listed its in-scope stories only; its
+    # `done` row still says the gate advanced it.
     render = _ceiling_render(tmp_path, None, sprint_row="done")
     stories = render.split("## Stories", 1)[1].split("## Escalations", 1)[0]
     escalations = render.split("## Escalations", 1)[1].split("## Deferred work", 1)[0]
