@@ -1,0 +1,19 @@
+{
+  "claude_code_version": "2.1.353",
+  "readings": [
+    {
+      "reading": "before-resume",
+      "bash_call_mode": "default",
+      "session_id": "00000000-0000-4000-8000-000000000021",
+      "mods_folder": "/opt/sample-home/.claude/dev-mods/00000000-0000-4000-8000-000000000021",
+      "mod_loaded": true
+    },
+    {
+      "reading": "after-resume",
+      "bash_call_mode": "default",
+      "session_id": "00000000-0000-4000-8000-000000000021",
+      "mods_folder": "/opt/sample-home/.claude/dev-mods/00000000-0000-4000-8000-000000000021",
+      "mod_loaded": true
+    }
+  ]
+}
