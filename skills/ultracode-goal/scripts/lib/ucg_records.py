@@ -182,9 +182,12 @@ and the way out:
   which ``preflight_check.py`` records in the story-start entry under
   ``failed_rounds``. It reads the tip record of each segment up to the start's,
   the gate-start record (``tip/gate-worktrees.jsonl``) and the step log, and no
-  other file and no clock; a record of those three that does not read, a link to
-  nothing or a pipe among them, raises, and none reads as holding no entry. Its
-  own docstring gives the rules of the count.
+  other file and no clock. A record of those three that does not read, a link to
+  nothing or a pipe among them, raises rather than reading as holding no entry;
+  the bytes after the last whole entry of a tip record or of the gate-start
+  record, an append cut off part-way, are left out with a note on stderr, as
+  ``launch_steps.read_log`` reads those records. Its own docstring gives the rules
+  of the count.
 
 Stdlib only, and, inside the functions that need them, ``lib/vocab.py`` for that
 bound and the step-log kinds that restart a story's count of failed rounds,
@@ -1093,7 +1096,7 @@ class Grant(NamedTuple):
 class FailedRounds(NamedTuple):
     """What a start finds of its story's count of failed rounds (failed_rounds): the six values its entry records, by
     the names ROUND_FIELDS gives, and two it does not: whether it names the gate loop with no gate cycle behind it, and
-    the grants it found."""
+    the grants it found that the previous start did not."""
 
     fix_round: str | None
     count: int
@@ -1258,12 +1261,12 @@ def failed_rounds(
     start; `route` the route preflight_check.py gives the start; `epic_tip` the commit the Epic branch `epic_branch`
     points at, None where there is none.
 
-    It reads three records and nothing else, and compares no clock, the `written_at` of an entry among them: the tip
-    record of each segment up to `segment`, in the order of the segments' ids, which is the order of their launches,
-    each record's entries in their order; the gate-start record; and the step log. A record not yet written holds no
-    entry. The story's previous start is the latest of its story-start entries so read, and its latest counted start
-    the latest of them that counted. An entry that holds no FAILED_ROUNDS key, as one an earlier release wrote, reads
-    as a start that counted nothing and found 0 of each.
+    It reads three kinds of record and no other file, and compares no clock, the `written_at` of an entry among them:
+    the tip record of each segment up to `segment`, in the order of the segments' ids, which is the order of their
+    launches, each record's entries in their order; the gate-start record; and the step log. A record not yet written
+    holds no entry. The story's previous start is the latest of its story-start entries so read, and its latest counted
+    start the latest of them that counted. An entry that holds no FAILED_ROUNDS key, as one an earlier release wrote,
+    reads as a start that counted nothing and found 0 of each.
 
     - `gate_starts` is the number of the story's gate-start entries. One is new when there are more of them than the
       latest counted start found, or than 0 where there is none.
@@ -1273,11 +1276,12 @@ def failed_rounds(
       the review loop or a gate-start entry is new. A plain start counts nothing.
     - `resets` is the number of the story's resets: each step-log entry of the story whose kind is one of
       lib/vocab.py's COUNT_RESTART_STEP_KINDS, and each tip-record entry that records the story's outcome as one of
-      PASSED_OUTCOMES with a gate-start entry of the story behind it that no counted start found. The gate-start record
-      and the tip records share no order, so such an outcome's standing is settled once, at the story's first start
-      after it, the current one where there is none: it is a reset where that start found more gate-start entries than
-      the latest counted start before the outcome, or than 0 where there is none. A gate cycle opened after the outcome
-      and before that start reads as one behind it. Once found, a reset stays one, unless a record is rewritten.
+      PASSED_OUTCOMES with a gate-start entry of the story behind it that no counted start before it found. The
+      gate-start record and the tip records share no order, so such an outcome's standing is settled once, at the
+      story's first start after it, the current one where there is none: it is a reset where that start found more
+      gate-start entries than the latest counted start before the outcome, or than 0 where there is none. A gate cycle
+      opened after the outcome and before that start reads as one behind it. Once found, a reset stays one, unless a
+      record is rewritten.
     - The count after the start is the previous start's, or 0 where the start finds more resets than the previous start
       found, plus one where the start counts.
 
@@ -1286,10 +1290,15 @@ def failed_rounds(
     COUNT_RESTART_STEP_KINDS, that the previous start did not find, each a new reset, beside the story-start entry of
     the story whose line has the sha256 the grant names under GRANT_STOP_KEY.
 
-    Raises record_io.RecordError, naming the file and the way out, where one of the three records does not read, and
-    reads none of them as holding no entry: a link to nothing, a pipe, a folder, a line that is no entry, or an entry a
-    newer release wrote (record_io.NewerSchemaError); and where a story-start entry of the story holds FAILED_ROUNDS in
-    a shape this release does not read. A read that fails otherwise raises its OSError, which names the file."""
+    Raises record_io.RecordError, naming the file and the way out, where a record it reads does not read as
+    launch_steps.read_log reads it, and reads no such record as holding no entry: a link to nothing, a pipe, a folder,
+    a line that read_log refuses as no whole entry, or an entry a newer release wrote (record_io.NewerSchemaError); and
+    where a story-start entry of the story holds FAILED_ROUNDS in a shape this release does not read. read_log refuses
+    not every line that is no whole entry: in a tip record and in the gate-start record, the bytes after the last whole
+    entry, an append under way or cut off part-way, are left out with a note on stderr, and a run of lines that a
+    cut-line entry right after it names is skipped with one, so a gate-start entry cut off part-way is none; in the step
+    log, which the operator writes by hand as well, such a last line raises. A read that fails otherwise raises its
+    OSError, which names the file."""
     from lib import launch_steps, pin_common, vocab  # noqa: PLC0415
 
     segments = [name for name in reversed(pin_common.segments_latest_first(common_dir)) if name <= segment]

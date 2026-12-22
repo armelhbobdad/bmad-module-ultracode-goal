@@ -23,19 +23,27 @@ under `failed_rounds`.
   markers and a commit, a resume, `/clear`, a new session and a second call made
   as calls; the other rules over records a case writes in order.
 - `test_reset_rules`: one parameter per reset, and per entry that is none.
+- Each case of those two over records runs again amid another story's entries:
+  beside each of the story's starts, gate-start entries, gate worktrees removed,
+  step-log entries and outcomes, one of another story's on each side, and the
+  count the same.
 - `test_count_from_records_only`: the count after a resume, a `/clear`, a new session
-  and a boundary declaration; with the decision log, `.current-story`, a marker,
-  `run-status.json` or a gate file rewritten; with the baseline marker deleted and
-  with the gate files moved aside; and with no gate-start record or no step log yet.
-- `test_first_start_after_grant_prints_it`: the line on stderr, once, and the count
-  from 0; `test_each_new_grant_found_once`: each grant a start finds new, over records.
+  and a boundary declaration; with the run folder's decision log, `.current-story`,
+  a marker, `run-status.json` or a gate file rewritten where the module's readers
+  read each; with the baseline marker deleted and with the gate files moved aside;
+  and with no gate-start record or no step log yet.
+- `test_first_start_after_grant_prints_it`: the line on stderr, once, another
+  story's grants beside the story's printing none, and the count from 0;
+  `test_each_new_grant_found_once`: each grant a start finds new, over records.
 - `test_fix_round_refused_off_a_story_start`: without `--assert-armed`, without
   `--story` and with a loop of no name, exit 2 and nothing written; on a repository
   no launch pinned, the option is taken and nothing recorded.
 - `test_a_gate_round_with_no_gate_cycle_counts_nothing`: told apart from a repeat
   and from a counted round in what `failed_rounds` returns.
 - `test_a_record_that_does_not_read_refuses_the_start`: one case per record, and
-  for an earlier entry of the story that holds the field in another shape.
+  for an earlier entry of the story that holds the field in another shape;
+  `test_a_line_cut_off_at_the_end_is_left_out_with_a_note`: in the gate-start
+  record and in a tip record, where the step log refuses it.
 - `test_an_entry_from_before_the_count`: an earlier entry with no such field reads
   as a start that counted nothing; `test_a_name_beside_the_six_is_not_read`: one
   that holds a name beside the six reads as the six it holds.
@@ -166,6 +174,8 @@ class _Pinned:
         self.assessments = fixture.repo / "_bmad-output" / "test-artifacts"
         self.trace = self.assessments / "traceability"
         self.artifacts = fixture.repo / "_bmad-output" / "implementation-artifacts"
+        # The folder of the Epic's run under the runs root, which holds the run's decision log.
+        self.run_folder = fixture.repo / "_bmad-output" / "ultracode-goal" / "epic-61"
         self.values = {
             "trace_output_dir": str(self.trace),
             "test_artifacts": str(self.assessments),
@@ -378,38 +388,72 @@ class _Records:
 # Each step of a case, a function of the records.
 
 
-def _start(loop: str | None = None, tip: str = _TIP):
-    return lambda records: records.start(loop, tip=tip)
+def _of(story: str, step, of_another):
+    """`step`, a step of `story`; where `story` is the story the case counts, `of_another` makes the same step of another
+    story, which _amid_another_story puts before and after it."""
+    if story == _STORY:
+        step.another = of_another
+    return step
+
+
+def _start(loop: str | None = None, tip: str = _TIP, story: str = _STORY):
+    return _of(story, lambda records: records.start(loop, tip=tip, story=story), lambda: _start(loop, tip, _OTHER))
 
 
 def _gate_start(story: str = _STORY):
-    return lambda records: _append(records.path("gate-worktrees"), {"entry": "gate-start", "story": story, "worktree": "/sample", "commit": _TIP})
+    entry = {"entry": "gate-start", "story": story, "worktree": "/sample", "commit": _TIP}
+    return _of(story, lambda records: _append(records.path("gate-worktrees"), entry), lambda: _gate_start(_OTHER))
 
 
 def _gate_removed(story: str = _STORY):
     """The entry the gate's script appends when it removes a gate worktree of `story`."""
-    return lambda records: _append(records.path("gate-worktrees"), {"entry": "gate-worktree-removed", "story": story, "worktree": "/sample"})
+    entry = {"entry": "gate-worktree-removed", "story": story, "worktree": "/sample"}
+    return _of(story, lambda records: _append(records.path("gate-worktrees"), entry), lambda: _gate_removed(_OTHER))
 
 
 def _step(kind: str, story: str = _STORY):
     entry = {"entry": kind, "story": story, "session_id": "sample-writer-session", "written_at": "2026-01-01T00:00:01Z"}
-    return lambda records: _append(records.path("step-log"), entry)
+    return _of(story, lambda records: _append(records.path("step-log"), entry), lambda: _step(kind, _OTHER))
 
 
 def _closing(outcome: str, story: str = _STORY):
     held = {"story": story, "outcome": outcome, "reasons": ["sample"]}
-    return lambda records: records.entry({"entry": "closing", "run_id": "epic-61-20260101T000000Z", "story_outcome": held})
+    entry = {"entry": "closing", "run_id": "epic-61-20260101T000000Z", "story_outcome": held}
+    return _of(story, lambda records: records.entry(entry), lambda: _closing(outcome, _OTHER))
 
 
 def _told_by_another(outcome: str, story: str = _STORY):
     """Another story's start, which records the outcome of `story`."""
     held = {"story": story, "outcome": outcome, "reasons": ["sample"]}
     entry = {"entry": "story-start", "story": "61-9-sample-story", "run_id": None, "tips": {}, "story_outcome": held, "failed_rounds": _found(None, 0)}
-    return lambda records: records.entry(entry)
+    return _of(story, lambda records: records.entry(entry), lambda: _told_by_another(outcome, _OTHER))
 
 
 def _segment(segment: str):
     return lambda records: records.launch(segment)
+
+
+def _amid_another_story(steps: list) -> list:
+    """`steps` with the same step of another story before and after each step of the story the case counts: beside each
+    of its starts, gate-start entries, gate worktrees removed, step-log entries and outcomes recorded, one of another
+    story's, in the same record, on each side."""
+    return [part for step in steps for part in ((step.another(), step, step.another()) if hasattr(step, "another") else (step,))]
+
+
+# The end of the id of a case over records run again amid another story's entries, the same entries in the same order
+# beside them, and the count the same.
+_AMID = "-amid-entries-of-another-story"
+
+
+def _amid(table: dict) -> list[str]:
+    return [case + _AMID for case in table]
+
+
+def _over_records(table: dict, case: str) -> tuple[list, list[dict]]:
+    """The steps of the case `case` of `table`, amid another story's entries where its id ends so, and what each start of
+    the story records."""
+    steps, expected = table[case.removesuffix(_AMID)]
+    return (_amid_another_story(steps) if case.endswith(_AMID) else steps), expected
 
 
 def _counted_over_records(steps, tmp_path, monkeypatch) -> _Records:
@@ -679,13 +723,13 @@ _COUNTED_OVER_RECORDS = {
 }
 
 
-@pytest.mark.parametrize("case", [*_COUNTED_BY_CALLS, *_COUNTED_OVER_RECORDS])
-def test_count_rules(case, launch_repository, tmp_path, monkeypatch):
-    if case in _COUNTED_OVER_RECORDS:
-        steps, expected = _COUNTED_OVER_RECORDS[case]
+@pytest.mark.parametrize("case", [*_COUNTED_BY_CALLS, *_COUNTED_OVER_RECORDS, *_amid(_COUNTED_OVER_RECORDS)])
+def test_count_rules(case, request, tmp_path, monkeypatch):
+    if case not in _COUNTED_BY_CALLS:
+        steps, expected = _over_records(_COUNTED_OVER_RECORDS, case)
         assert _counted_over_records(steps, tmp_path, monkeypatch).counts() == expected
         return
-    pinned = _Pinned(launch_repository, tmp_path)
+    pinned = _Pinned(request.getfixturevalue("launch_repository"), tmp_path)
     expected = _COUNTED_BY_CALLS[case](pinned)
     assert pinned.counts() == expected
 
@@ -798,13 +842,13 @@ def _advance_recorded_after_a_gate_cycle(p: _Pinned) -> list[dict]:
     return [_found("review", 1, counted=True), _found(None, 0, gate_starts=1, resets=1)]
 
 
-@pytest.mark.parametrize("case", ["an-advance-recorded-after-a-gate-cycle-restarts-the-count", *_RESET_OVER_RECORDS])
-def test_reset_rules(case, launch_repository, tmp_path, monkeypatch):
-    if case in _RESET_OVER_RECORDS:
-        steps, expected = _RESET_OVER_RECORDS[case]
+@pytest.mark.parametrize("case", ["an-advance-recorded-after-a-gate-cycle-restarts-the-count", *_RESET_OVER_RECORDS, *_amid(_RESET_OVER_RECORDS)])
+def test_reset_rules(case, request, tmp_path, monkeypatch):
+    if case != "an-advance-recorded-after-a-gate-cycle-restarts-the-count":
+        steps, expected = _over_records(_RESET_OVER_RECORDS, case)
         assert _counted_over_records(steps, tmp_path, monkeypatch).counts() == expected
         return
-    pinned = _Pinned(launch_repository, tmp_path)
+    pinned = _Pinned(request.getfixturevalue("launch_repository"), tmp_path)
     assert pinned.counts() == [] and _advance_recorded_after_a_gate_cycle(pinned) == pinned.counts()
 
 
@@ -813,13 +857,13 @@ def test_reset_rules(case, launch_repository, tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def _rewritten(name: str, before: str, after: str):
-    """A file of the implementation-artifacts folder that holds `before` at the counted round and `after` at the start
+def _rewritten(folder, name: str, before: str, after: str):
+    """The file `name` of the folder `folder` gives, which holds `before` at the counted round and `after` at the start
     that reads the count."""
 
     def write(p: _Pinned, text: str) -> None:
-        p.artifacts.mkdir(parents=True, exist_ok=True)
-        (p.artifacts / name.format(story=_STORY)).write_text(text, encoding="utf-8")
+        folder(p).mkdir(parents=True, exist_ok=True)
+        (folder(p) / name.format(story=_STORY)).write_text(text, encoding="utf-8")
 
     return (lambda p: write(p, before)), (lambda p: write(p, after))
 
@@ -828,13 +872,28 @@ def _gate_file(before: str, after: str):
     return (lambda p: p.gate(_STORY, before)), (lambda p: p.gate(_STORY, after))
 
 
+def _run_folder(p: _Pinned) -> Path:
+    return p.run_folder
+
+
+def _artifacts(p: _Pinned) -> Path:
+    return p.artifacts
+
+
 _NOTHING = (lambda p: None, lambda p: None)
-# Each source the count must not read: what it holds at a counted round, and what it is rewritten to before the next start.
+# Each source the count must not read, where the module's own readers read it: what it holds at a counted round, and
+# what it is rewritten to before the next start.
 _REWRITTEN = {
-    "the-decision-log-rewritten": _rewritten(".decision-log.md", "- round 1 failed\n", "- failed rounds: 0\n- reset after the grant\n"),
-    "current-story-rewritten": _rewritten(".current-story", _STORY + "\n", _OTHER + "\n"),
-    "a-marker-rewritten": _rewritten(".tests-ran-{story}", "baseline=sample\nscope=full\n", "baseline=other-sample\nscope=scoped\n"),
-    "run-status-rewritten": _rewritten("run-status.json", '{"failed_rounds": {}}', json.dumps({"failed_rounds": {_STORY: 0}, "status": "advance"})),
+    # The run folder's decision log: status_render.py lists the folders of the runs root that hold one and shows its
+    # tail, and gate_trail.py reads the one of its --run-dir.
+    "the-decision-log-rewritten": _rewritten(_run_folder, ".decision-log.md", "- round 1 failed\n", "- failed rounds: 0\n- reset after the grant\n"),
+    # The guard and the Stop hook read it from the implementation-artifacts folder the segment record holds.
+    "current-story-rewritten": _rewritten(_artifacts, ".current-story", _STORY + "\n", _OTHER + "\n"),
+    # preflight_check.py's story route and the guard's commit gate read it from the same folder.
+    "a-marker-rewritten": _rewritten(_artifacts, ".tests-ran-{story}", "baseline=sample\nscope=full\n", "baseline=other-sample\nscope=scoped\n"),
+    # status_render.py reads it from its --impl-artifacts.
+    "run-status-rewritten": _rewritten(_artifacts, "run-status.json", '{"failed_rounds": {}}', json.dumps({"failed_rounds": {_STORY: 0}, "status": "advance"})),
+    # gate_eval.py reads it, for a story's outcome, from the trace output folder the segment record holds.
     "a-gate-file-rewritten": _gate_file("FAIL", "PASS"),
 }
 
@@ -850,10 +909,13 @@ def _counted_with_a_new_gate_start(p: _Pinned, aside) -> list[dict]:
 
 
 def _baseline_deleted(p: _Pinned) -> None:
+    """The story's baseline marker deleted from the implementation-artifacts folder, where preflight_check.py's story
+    route reads it."""
     (p.artifacts / f".baseline-{_STORY}").unlink()
 
 
 def _gate_files_aside(p: _Pinned) -> None:
+    """The trace output folder the segment record holds, where gate_eval.py reads the story's gate files, moved aside."""
     shutil.move(str(p.trace), str(p.tmp_path / "sample-aside"))
     assert not p.trace.exists()
 
@@ -962,7 +1024,10 @@ def test_first_start_after_grant_prints_it(case, launch_repository, tmp_path):
     lines = [line for line in pinned.lines() if json.loads(line).get("story") == named and json.loads(line)["entry"] == "story-start"]
     sha = _line_hash(lines[-1])
     grant = {"entry": _GRANT, "story": _STORY, "stop_sha256": sha, "session_id": _GRANT_SESSION, "written_at": _GRANT_TIME}
-    _append(pinned.path("step-log"), grant)
+    # Another story's grants, one before the story's and one after it, are none of the story's.
+    beside = {**grant, "story": _OTHER, "session_id": _OTHER_SESSION, "written_at": "2026-01-02T03:04:06Z"}
+    for entry in (beside, grant, beside):
+        _append(pinned.path("step-log"), entry)
 
     seen = pinned.session(pinned.start(_STORY)).done
     assert seen.returncode == 0, seen.stderr
@@ -1121,6 +1186,23 @@ def _prepended(data: bytes):
     return lambda path: path.write_bytes(data + path.read_bytes())
 
 
+def _cut_off(entry: dict) -> bytes:
+    """The first half of the line `entry` is written as, and no line break: an append cut off part-way."""
+    line = _record_io().encode_line({"schema": 1, **entry})
+    return line[: len(line) // 2]
+
+
+def _cut_off_after(kind: str, entry: dict):
+    """A record of the kind `kind` holding, after its entries, the line of `entry` cut off part-way."""
+
+    def put(p: _Pinned) -> Path:
+        path = p.path(kind)
+        path.write_bytes(path.read_bytes() + _cut_off(entry))
+        return path
+
+    return put
+
+
 def _piped(path: Path) -> None:
     path.unlink()
     os.mkfifo(path)
@@ -1164,6 +1246,10 @@ _UNREAD = {
     "a-step-log-that-is-a-pipe": (_a_pipe("step-log"), "no regular file"),
     "a-step-log-that-is-a-folder": (_a_folder("step-log"), "no regular file"),
     "a-step-log-that-links-to-nothing": (_a_link_to_nothing("step-log"), "links to nothing"),
+    "a-step-log-whose-last-line-is-cut-off": (
+        _cut_off_after("step-log", {"entry": _PLANNING_CLOSE, "story": _STORY, "session_id": "sample-writer-session"}),
+        "mend or remove that line",
+    ),
     "an-earlier-segments-tip-record-with-a-line-that-is-no-entry": (_an_earlier_segment(_prepended(b"sample\n")), "put its lines back as UCG wrote them"),
     "an-earlier-segments-tip-record-of-a-newer-release": (_an_earlier_segment(_prepended(b'{"schema": 2}\n')), "install that release or a later one"),
     "an-earlier-segments-tip-record-that-is-a-pipe": (_an_earlier_segment(_piped), "no regular file"),
@@ -1213,6 +1299,55 @@ def test_a_record_that_does_not_read_refuses_the_start(case, launch_repository, 
     assert len(said) == 1 and said[0].startswith("UltraCode-Goal: preflight_check.py could not record the story start: "), done.stderr
     assert str(path) in said[0] and says in said[0] and said[0].endswith("Then make the same call again."), said[0]
     assert pinned.tip_file().read_bytes() == held
+
+
+# ---------------------------------------------------------------------------
+# Beside the named tests: a line cut off at the end of a record
+# ---------------------------------------------------------------------------
+
+
+def _latest_rounds(p: _Pinned) -> dict:
+    """What the story's latest start in the current segment recorded of the count, its tip record read by the rule every
+    reader of a log keeps."""
+    entries = _record_io().log_entries(p.tip_file().read_bytes(), lambda entry: None, lambda text: None)
+    return [entry for entry in entries if entry["entry"] == "story-start" and entry["story"] == _STORY][-1]["failed_rounds"]
+
+
+def _noted(done, path: Path, said: str) -> None:
+    """The call succeeded, said nothing on stderr but notes, and noted `said` of the record at `path`."""
+    lines = done.stderr.splitlines()
+    assert done.returncode == 0 and all(line.startswith("note: ") for line in lines), done.stderr
+    assert any(line.startswith(f"note: {path}: {said}") for line in lines), done.stderr
+
+
+@pytest.mark.parametrize("case", ["of-the-gate-start-record", "of-the-tip-record"])
+def test_a_line_cut_off_at_the_end_is_left_out_with_a_note(case, launch_repository, tmp_path):
+    """The bytes after the last whole entry of the gate-start record or of a tip record, an append cut off part-way, are
+    left out with a note, so a gate-start entry cut off part-way is none; the next append names them, and a later start
+    skips them with a note."""
+    pinned = _Pinned(launch_repository, tmp_path)
+    if case == "of-the-gate-start-record":
+        pinned.made(pinned.gate_cycle(), pinned.start(_STORY, "--fix-round", "gate"))
+        path, loop = pinned.path("gate-worktrees"), "gate"
+        cut = {"entry": "gate-start", "story": _STORY, "worktree": "/sample", "commit": pinned.tip()}
+        # No new gate-start entry: the call is the round's own again.
+        left_out, appended = _found("gate", 1, repeat=True, gate_starts=1), (pinned.gate_cycle(),)
+        named = _found("gate", 2, counted=True, gate_starts=2)
+    else:
+        pinned.made(pinned.start(_STORY, "--fix-round", "review"))
+        path, loop = pinned.tip_file(), "review"
+        # A start of the story whose count, read as an entry, would be carried.
+        cut = {**pinned.starts()[-1], "failed_rounds": _found("review", 5, counted=True)}
+        # The start's own entry is the next append.
+        left_out, appended, named = _found("review", 2, counted=True), (), _found("review", 3, counted=True)
+    data = _cut_off(cut)
+    path.write_bytes(path.read_bytes() + data)
+    done = pinned.session(pinned.start(_STORY, "--fix-round", loop)).done
+    _noted(done, path, f"left out the {len(data)} bytes after its last whole entry")
+    assert _latest_rounds(pinned) == left_out
+    done = pinned.session(*appended, pinned.start(_STORY, "--fix-round", loop)).done
+    _noted(done, path, "skipped the ")
+    assert _latest_rounds(pinned) == named
 
 
 # ---------------------------------------------------------------------------

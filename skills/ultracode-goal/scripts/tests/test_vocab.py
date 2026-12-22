@@ -150,6 +150,7 @@ def _kebab_problems(vocab) -> list[str]:
         *vocab.RULE_CLASSES,
         *vocab.RED_KINDS,
         *vocab.ESCALATION_KINDS,
+        *vocab.COUNT_RESTART_STEP_KINDS,
         *vocab.PIN_HISTORY_CLASSES,
         *(reason for reasons in vocab.PIN_HISTORY_CLASSES.values() for reason in reasons),
         *vocab.DENY_KINDS,
@@ -168,6 +169,7 @@ def _kebab_problems(vocab) -> list[str]:
         pytest.param((('"coupled-stories"', '"coupled stories"'),), "coupled stories", id="seeded-escalation-kind-with-a-space"),
         pytest.param((('"start-self-check": None', '"startSelfCheck": None'),), "startSelfCheck", id="seeded-deny-kind-in-camel-case"),
         pytest.param((('"coupled-stories"', '"coupled-stories\\n"'),), "coupled-stories", id="seeded-escalation-kind-ending-in-a-line-break"),
+        pytest.param((('"ac-amendment-close"', '"ac_amendment_close"'),), "ac_amendment_close", id="seeded-count-restart-step-kind-with-an-underscore"),
     ],
 )
 def test_values_kebab_case(tmp_path, edits, expect):

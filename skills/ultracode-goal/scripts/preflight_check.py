@@ -321,8 +321,8 @@ the script names the cause and the way out on stderr and exits 1, with nothing
 on stdout and no entry. A start that finds a new reset of its story's count in a
 grant entry of the step log prints, on stderr, one line for each such entry: its
 time, its session, and the loop the story-start entry it names recorded, or that
-no story-start entry of the story has the sha256 it names. A call with no
-`--story` starts no story and appends nothing.
+that entry recorded none, or that no story-start entry of the story has the
+sha256 it names. A call with no `--story` starts no story and appends nothing.
 
   uv run preflight_check.py --assert-armed --project-root <path> \
       --impl-artifacts <path> [--story <id> [--no-start] [--fix-round gate|review]] \
@@ -3702,9 +3702,10 @@ def main(argv: list[str] | None = None) -> int:
         choices=ucg_records.FIX_ROUND_LOOPS,
         help="assert-armed with --story only, and never with --no-start: the "
         "start opens a fix round of the story, and names the loop that sent it "
-        "back, the gate or the code review. The story-start entry records it, "
-        "with the story's count of failed rounds after the start; it starts "
-        "no segment action, and the manifest is the same.",
+        "back, the gate or the code review. Where the start is recorded, its "
+        "story-start entry records it, with the story's count of failed rounds "
+        "after the start; it starts no segment action, and the manifest is the "
+        "same.",
     )
     parser.add_argument(
         "--run-id",
