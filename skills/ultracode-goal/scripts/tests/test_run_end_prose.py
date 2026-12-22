@@ -257,6 +257,9 @@ _REVIEWED = {
         "this is not step 4's stop",
         "the run has stopped here (interactive)",
     ),
+    "the limit on failed rounds, a stop of the story and not of the run": (
+        "At the limit the story stops before its next fix round is planned, and asks",
+    ),
     "a refused write, whose attended and headless stops are the two bullets below it": (
         "until the assertion that write serves has passed, as a stop.",
     ),

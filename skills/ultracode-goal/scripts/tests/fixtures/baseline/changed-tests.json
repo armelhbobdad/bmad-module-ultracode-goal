@@ -1701,6 +1701,74 @@
       ],
       "outside": "a390937e518b3815f2604890ae1fa9640df0f0758c39ac4a07ff805f5ee12c91",
       "words": "the reviewed list gains the four sentences of the resolve skill that name the count of a story's failed rounds and what restarts it, which is not the turn count"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_own_context_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_execute_step_3_points_at_the_rule": "1c13172f12adbed9e6fd7f7b329e23e7f4a1a212f6e1ce4e5021b31212686d56",
+        "test_step_3_predicate_rejects_a_one_clause_mutant": "d5c6806d33052afed487e3f223c7361bcfd07f401b8bd4ce775e303624242ab0"
+      },
+      "outside": "f2e0bda34ed1f9d3494ff0443400028b83ef5fb384890cb9d078dfa9d3767fae",
+      "words": "step 3 now holds the call that opens a fix round, after its opening and before its two pointers, so the whole-step pin does too, and a step with that call taken out is one more mutant it rejects"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_execute_code_review_rider_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_the_whole_step_pin_holds_with_the_sentence_and_rejects_the_step_without_it": "b6b88cb802794227a4790c6e65a9c6527501b87f37d61983000a146b48e73ea9"
+      },
+      "words": "the whole-step pin this test loads now holds the call that opens a fix round; the test's own source stays as it was"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_assert_armed.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_an_operator_s_reason_is_escalated_before_any_other_is_fixed": "0d0550d352f09d374e555278f342c266c055b180f9d3f7597c66bb0d43643901",
+        "test_the_operator_first_predicate_rejects_the_pre_review_sweep": "ec6a11eada80118c136117622147c3346dae384090ac3b72b597c6d283ca403f"
+      },
+      "outside": "a29ddab4aecb2ffa0cbe1a604fd07e5a3dbc32cf1353f53550e78ada1491c4a3",
+      "words": "the route of the limit on failed rounds writes a sidecar too, so the pinned list of the routes that do gains it, and the two mutants that shorten the list follow its words"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_ac_prescribed_downgrade_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_the_route_as_it_stood_meets_none_of_it": "fe8c28fec6e94519302142d9a5d951f04ce9cb1c43eee0d0bb5dad83c47f28bd"
+      },
+      "words": "the re-loop route works out its own fix where it ran correct-course, so the check that it re-ran every downgrade reads that sentence, and the route now names the amendment's escalation kind once outside the paragraph, where it says which readings its call comes after"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "changed",
+        "helpers changed",
+        "reviewed list extended"
+      ],
+      "test_functions": {
+        "test_execute_routes_a_stopped_gate_cycle_to_where_it_stopped": "14c61cf181b97f9a34ca2db313dfd5e03d62599ad9dab813260224bbce56f965",
+        "test_fifth_case_predicate_rejects_a_dropped_or_redriving_form": "c1a3253982d75b21280a3c0cf6c4c35b77146bf92ae76d22f9b7eb3344dd540e"
+      },
+      "outside": "29a6da8e8efb1c2429dc4521cde6a8ac307375ad00f36a3db1d6d82a6d67c617",
+      "words": "the steps a stopped re-loop resumes name the fix handed to the dev skill in place of correct-course, and the reviewed list gains the preflight sentence on the resolved values, whose new key names failed rounds and no hook"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "97d58181ba4aa55ee1b56a12cedc5c36e9f2c2d4c1fa9571457034b5958516c9",
+      "words": "the preflight sentence on the resolved values gains the limit on failed rounds, so its digest in the reviewed list follows; it still names the turn ceiling as a value for the record"
     }
   ]
 }

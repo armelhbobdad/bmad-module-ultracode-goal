@@ -1,0 +1,5 @@
+type: fixed
+scope: ultracode-goal
+summary: |
+  A resume that finds, in a story not yet done that it may drive, a criterion the Epic's test design gave no priority now runs the Epic's test design again, once for all such criteria, before it drives or gates a story, and logs in `.decision-log.md` that it did and for which criteria. An amendment or a planning change made after test design ran is what adds such a criterion. The resume looks once its check of the environment has passed and no escalation of the story it goes back to is open, with `--light` as without it. The finding: test design ran once, before the first story, so trace picked the priority of a criterion added later on its own reading, and the priority decides how much of that criterion the gate asks for. The stage prose a builder reads grows by the paragraph that says so. A script was rejected, since the test design is a document whose priorities no script reads; deleting the priorities was rejected too, since the gate's thresholds rest on them.
+issues: [336]

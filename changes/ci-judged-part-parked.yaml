@@ -1,0 +1,5 @@
+type: fixed
+scope: ultracode-goal
+summary: |
+  The gate now has one rule for a part of an acceptance criterion that only CI can judge on a later pull request, such as a check on another operating system: trace does not score it, the run parks it as a deferred-work row naming the criterion and that part, and it is read on the Epic's pull request. It stops nothing. The finding: the gate had no rule for such a part, which no run on the operator's machine can show passing, so each gate chose for itself whether trace counted it as a gap. The stage prose a gate reads grows by the paragraph that holds the rule and by the line of the ledger's schema that names the row. A script was rejected, since none reads from a criterion's words which part of it only CI can judge; deleting such parts from the criteria was rejected too, since the Epic's pull request is where they are met.
+issues: [330]

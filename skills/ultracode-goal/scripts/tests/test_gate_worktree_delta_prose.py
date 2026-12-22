@@ -2783,6 +2783,10 @@ _HOOK_REJECTION_SENTENCES = {
     "preflight.md": (
         ("**Arm the guard so that a guard that fails refuses the call.** Each UCG ", "4a00a29a754b"),
         ("- The same PreToolUse guard also enforces the Cross-Session Recall latch", "76381c13dda0"),
+        # Reviewed: the resolved values the launch call passes, the settings a
+        # hook reads and the limit on failed rounds among them; it names no
+        # commit and no hook's rejection of one.
+        ("Pass `--workflow-values` on this call and on every re-run of it in step ", "3726d80f74b7"),
         # Reviewed (#186): a settings write the permission layer refuses on a
         # resume, routed through an escalation /ucg-resolve closes; it says
         # nothing of a hook's rejection of the evidence commit.
@@ -3338,8 +3342,8 @@ def _fifth(para: str) -> bool:
         and re.search(r"resume gate\.md's `reloop` route where the log stopped \(", para)
         # M16: what "where the log stopped" means, step by step.
         and re.search(
-            r"\(the generalize step when this re-loop's `class:` lines are not logged yet, then `bmad-correct-course`, "
-            r"then the story's re-run through the story loop below\)",
+            r"\(the generalize step when this re-loop's `class:` lines are not logged yet, then the fix handed to "
+            r"`ucg-dev-story`, then the story's re-run through the story loop below\)",
             para,
         )
         and _FIRST_FORM_ENTRY in re.sub(r"\s+", " ", para)
@@ -3401,8 +3405,8 @@ def test_fifth_case_predicate_rejects_the_first_wording():
     [
         # M16
         (
-            " (the generalize step when this re-loop's `class:` lines are not logged yet, then `bmad-correct-course`, "
-            "then the story's re-run through the story loop below)",
+            " (the generalize step when this re-loop's `class:` lines are not logged yet, then the fix handed to "
+            "`ucg-dev-story`, then the story's re-run through the story loop below)",
             "",
         ),
         # The pre-fix fifth case had two forms: a later cycle that died after automate with no backfill line read

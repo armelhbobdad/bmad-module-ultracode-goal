@@ -505,7 +505,9 @@ def test_the_whole_step_pin_holds_with_the_sentence_and_rejects_the_step_without
 
 def test_the_step_without_the_sentence_is_the_step_before_the_edit():
     """Taking the sentence out leaves exactly the step the pin held before it:
-    the opening, the two pointers and the code-review rider."""
+    the opening, the call that opens a fix round, the two pointers and the
+    code-review rider."""
     pins = _own_context_pins()
-    before = " ".join((pins._STEP3_OPENING, pins._POINTER_8_1_0, pins._POINTER, pins._CODE_REVIEW_RIDER))
+    held = (pins._STEP3_OPENING, pins._FIX_ROUND_CALL, pins._POINTER_8_1_0, pins._POINTER, pins._CODE_REVIEW_RIDER)
+    before = " ".join(held)
     assert _flat(_step3(_without_the_sentence())).strip() == before

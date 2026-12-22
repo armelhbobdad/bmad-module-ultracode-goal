@@ -1686,7 +1686,7 @@ def _operator_reason_goes_first(execute: str) -> bool:
         "then stop." in flat
         and "When one stands beside other reasons, a hooks reason included, take this route first and fix none of "
         "the others" in flat
-        and "the skills, Claude Code version and refused-write routes in this file each write" in flat
+        and "the skills, Claude Code version, refused-write and `failed-round-limit` routes in this file each write" in flat
     )
 
 
@@ -1704,10 +1704,10 @@ def test_the_operator_first_predicate_rejects_the_pre_review_sweep() -> None:
         + "For either, take the sub-skill halt catch-all's route (below) for the story about to be driven: write "
         "`escalation-<story_id>.json` with `decision_needed` quoting that reason, then stop."
         + flat[end + len("The resume after the operator's fix meets the others again and fixes them then.") :]
-    ).replace("the skills, Claude Code version and refused-write", "the skills and refused-write")
+    ).replace("the skills, Claude Code version, refused-write", "the skills, refused-write")
     assert not _operator_reason_goes_first(pre_review)
     # One clause back at a time: each is load-bearing.
-    assert not _operator_reason_goes_first(flat.replace("the skills, Claude Code version and refused-write", "the skills and refused-write"))
+    assert not _operator_reason_goes_first(flat.replace("the skills, Claude Code version, refused-write", "the skills, refused-write"))
     assert not _operator_reason_goes_first(flat.replace("take this route first and fix none of the others", "x"))
 
 
