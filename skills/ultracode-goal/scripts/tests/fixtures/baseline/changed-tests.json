@@ -304,6 +304,18 @@
       "words": "the kernel scripts import lib/ from their own folder, so the helper that writes the mutant with the first key check copies the lib folder beside it, and the test that installs the harness under a project with its own pyproject.toml copies the lib folder beside the script, as an install holds it"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_mutate_check.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_a_mutant_that_breaks_collection_is_no_kill": "69fd86d1a019602863d2f3af8ba001badd1c6fb2a7828c55b2f04ee05b39fc98"
+      },
+      "outside": "97bdb429a46ac95f5160ab9ceabd9d834580cce503d72022f68247c911b3c33d",
+      "words": "the case of a mutant that breaks collection prints, where it fails, what the row's own runs of pytest printed, which a new helper keeps in a file; what it asserts is as before"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_formalize_check.py",
       "done": [
         "helpers changed"

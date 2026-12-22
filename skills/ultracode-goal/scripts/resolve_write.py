@@ -14,6 +14,13 @@ checkout:
 The first form records a decision, and all below is of it but the paragraphs that
 name the option of the second, which records nothing.
 
+On a repository a segment launch pinned, UCG's guard refuses either call, whatever
+the step, from an agent (``G-attended-step-01``), from a headless run's session
+(``G-attended-step-02``) and from a session whose own run is in the middle of a
+story (``G-attended-step-03``). The way out of the first two is an attended session
+that makes the call itself; of the last, the end of that run (``run_launch.py
+--end``), or a new Claude Code session.
+
 ``KIND`` names the step the operator answered, a row of ``STEPS``. ``PATH`` is
 the file that holds the answer, word for word, which the session writes first
 with the Write tool. The answer comes in that file alone: UCG's guard lets
@@ -62,9 +69,8 @@ plan-row record, the segment's closing entry and its ``boundary`` entry), and it
 step-log entry holds ``segment``, the one it ends. It refuses a segment whose
 launch did not complete, a second declaration before a launch consumed the first,
 a record it needs that is absent or does not read, and a live run of another
-session in the middle of a story. The guard refuses this script from a subagent,
-a headless run and a session in the middle of a story, whatever the step. The
-next launch opens the next segment (preflight_check.py).
+session in the middle of a story. The next launch opens the next segment
+(preflight_check.py).
 
 ``broken-state-ruling`` clears a pin the pin library reads as broken
 (``pin_common.opt_in_state``): the two pin copies or the two pin-history copies

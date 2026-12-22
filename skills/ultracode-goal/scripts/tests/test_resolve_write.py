@@ -1362,21 +1362,34 @@ def test_no_close_on_a_repository_no_launch_pinned(case, launch_repository, tmp_
     assert _changed_files(before, pinned.files(), pinned) == [] and not _log(pinned).exists()
 
 
-# What two texts say of a close, each in the file that says it, and a wrong copy of each.
-_SAID_OF_A_CLOSE = {
+# What a text says of a step, in the file that says it, and a wrong copy of it.
+_SAID_OF_A_STEP = {
     "a-close-in-decisions": (
         "ultracode-goal/references/preflight.md",
         '"action": "close|defer"}]}`) drops no RED:',
         '"action": "close|defer"}]}`) drops its RED too:',
     ),
     "a-close-of-an-integrity-red": ("ucg-resolve/SKILL.md", "The call refuses a close of one, exit 2,", "The call refuses a close of one, exit 1,"),
+    "a-pin-break-a-new-segment-covers": (
+        "ucg-resolve/SKILL.md",
+        "It opens a new segment instead where the launch of this one never completed, or where a boundary declaration or a "
+        "broken-state ruling waits beside the pin break: that segment's pin covers every change, so the pin history gets no "
+        "entry of the pin break, and the ruling stays in the step log, whose entries since the last pin that launch prints.",
+        "It opens a new segment instead where the launch of this one never completed.",
+    ),
+    "the-sessions-the-guard-refuses": (
+        "ultracode-goal/scripts/resolve_write.py",
+        "UCG's guard refuses either call, whatever the step, from an agent (``G-attended-step-01``), from a headless run's "
+        "session (``G-attended-step-02``) and from a session whose own run is in the middle of a story (``G-attended-step-03``).",
+        "",
+    ),
 }
 
 
 @pytest.mark.parametrize("copy", ["shipped", "seeded"])
-@pytest.mark.parametrize("case", list(_SAID_OF_A_CLOSE))
-def test_what_the_texts_say_of_a_close(case, copy):
-    file, said, wrong = _SAID_OF_A_CLOSE[case]
+@pytest.mark.parametrize("case", list(_SAID_OF_A_STEP))
+def test_what_the_texts_say_of_a_step(case, copy):
+    file, said, wrong = _SAID_OF_A_STEP[case]
     text = " ".join((_SCRIPTS.parents[1] / file).read_text(encoding="utf-8").split())
     if copy == "seeded":
         text = text.replace(said, wrong)

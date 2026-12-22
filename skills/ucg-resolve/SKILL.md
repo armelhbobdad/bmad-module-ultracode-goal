@@ -202,8 +202,11 @@ boundary: <story boundary>
 ```
 
 Then make the call above with the kind `pin-break-ruling`. It writes the step-log entry and
-no other record: the next UCG run's preflight writes the new pin under the same segment, or
-in a new segment where the launch of this one never completed.
+no other record: the next UCG run's preflight writes the new pin under the same segment. It
+opens a new segment instead where the launch of this one never completed, or where a boundary
+declaration or a broken-state ruling waits beside the pin break: that segment's pin covers
+every change, so the pin history gets no entry of the pin break, and the ruling stays in the
+step log, whose entries since the last pin that launch prints.
 
 Exit 2 names the form and the two classes: ask the operator for what is missing, write the
 answer in that form and call again. Where the line on stderr says that the segment has had

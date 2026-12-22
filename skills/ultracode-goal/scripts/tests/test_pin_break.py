@@ -70,6 +70,7 @@ Stdlib + pytest only.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -95,13 +96,19 @@ _RULING = "Sample words of the ruling.\n"
 _ASKED = f"class: {_DEFECT}\nboundary: {_FIRST}\n{_RULING}"
 _ASKED_AGAIN = f"class: {_STOPS}\nboundary: {_SECOND}\nOther sample words.\n"
 _OPENING = "UltraCode-Goal: resolve_write.py recorded no decision: "
+# The table of the classes the step takes, whole, with what it says of each.
+_CLASSES = {
+    _DEFECT: (
+        "a defect that lets an unchecked tree reach the Epic branch, lets a judge input be forged or skipped, moves the "
+        "Epic branch or a protected branch outside a guarded commit or a landing, or lets a P0 criterion defer"
+    ),
+    _STOPS: "a defect that stops every story of the segment",
+}
 # What the step says of every answer it does not take.
 _TAKES = (
     f"{_OPENING}the pin break takes an answer whose first line is `class: <class>`, whose second line is `boundary: "
     "<boundary>`, and whose lines after those two are the operator's written ruling, with none of the three blank. The "
-    "class is `integrity-defect`, a defect that lets an unchecked tree reach the Epic branch, lets a judge input be "
-    "forged or skipped, moves the Epic branch or a protected branch outside a guarded commit or a landing, or lets a P0 "
-    "criterion defer, or `stops-every-story`, a defect that stops every story of the segment. The boundary is the key of "
+    f"class is `{_DEFECT}`, {_CLASSES[_DEFECT]}, or `{_STOPS}`, {_CLASSES[_STOPS]}. The boundary is the key of "
     "the story the break stands after, or the operator's own words where no story of the segment has closed."
 )
 _WAYS_OUT = (
@@ -559,6 +566,8 @@ _OTHER_CLASSES = {
     "white-space-alone": " \t",
     "an-upper-case-letter": "Integrity-defect",
     "spaces-for-its-hyphens": "stops every story",
+    "an-underscore-for-its-hyphen": "integrity_defect",
+    "what-the-step-says-of-one": _CLASSES[_STOPS],
     "a-piece-of-one": "integrity",
     "one-and-more-words": "integrity-defect of the sample",
     "both-at-once": "integrity-defect, stops-every-story",
@@ -575,6 +584,39 @@ def test_class_values(case, launch_repository, tmp_path):
         assert _refused(pinned, f"class: {_OTHER_CLASSES[case]}\nboundary: {_FIRST}\n{_RULING}", 2) == _TAKES
         return
     assert _recorded(pinned, f"class: {case}\nboundary: {_FIRST}\n{_RULING}")["ruling_class"] == case
+
+
+# The look-up of a class, and what a step that takes more of them would hold in its place, with what it then takes.
+_LOOKED_UP = "if ruling_class in PIN_BREAK_CLASSES and"
+_WIDER = {
+    "seeded-an-underscore": ('if ruling_class.replace("_", "-") in PIN_BREAK_CLASSES and', "an-underscore-for-its-hyphen"),
+    "seeded-what-it-says-of-one": ("if ruling_class in {*PIN_BREAK_CLASSES, *PIN_BREAK_CLASSES.values()} and", "what-the-step-says-of-one"),
+    "seeded-a-third-class": ('if ruling_class in {*PIN_BREAK_CLASSES, "sample-class"} and', "another-word"),
+}
+
+
+@pytest.mark.parametrize("case", ["the-shipped-step", *_WIDER])
+def test_the_classes_the_step_takes(case):
+    _records()  # puts the scripts folder on the import path
+    import resolve_write
+
+    read, wider = resolve_write._pin_break_answer, None
+    if case in _WIDER:
+        looked_up, wider = _WIDER[case]
+        source = inspect.getsource(read)
+        assert source.count(_LOOKED_UP) == 1
+        space = dict(vars(resolve_write))
+        exec(compile(source.replace(_LOOKED_UP, looked_up), "a copy of the step", "exec"), space)  # noqa: S102
+        read = space[read.__name__]
+
+    def takes(ruling_class: str) -> bool:
+        try:
+            return read(f"class: {ruling_class}\nboundary: {_FIRST}\n{_RULING}")[0] == ruling_class
+        except resolve_write.AnswerRefused:
+            return False
+
+    assert resolve_write.PIN_BREAK_CLASSES == _CLASSES and [takes(name) for name in _CLASSES] == [True, True]
+    assert [name for name, ruling_class in _OTHER_CLASSES.items() if takes(ruling_class)] == ([wider] if wider else [])
 
 
 _OTHER_FORMS = {
