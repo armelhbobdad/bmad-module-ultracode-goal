@@ -1938,6 +1938,25 @@
       ],
       "outside": "686ac503c74351245466b4d36797963145f994d057f42a852441e82e849c464e",
       "words": "the pins of what the ledger takes name the part of a criterion only CI can judge"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "5ee21c2490c39d9e2481006d3f811840dcbac0ba320f033aa0259d52ef831665",
+      "words": "the reviewed list follows two sentences of the resolve skill on the limit stops still pending: the one that says a close prints that story's stop no more has a new digest, and the one that says what the listing holds now names the restart of the story's count; both name the count of failed rounds, which is not the turn count"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_no_reader_reads_an_orphaned_entry": "8615007c002db042829cba1c34ab3b1370386ff449c40f2fecaaecca92c0992a",
+        "test_a_later_preflight_raises_an_orphaned_red_again": "cfcfbb6d9d85eed303e20acfd46865d529bc765105bb409b83ec6053ca2bbfc9"
+      },
+      "words": "the two tests that call red_ids.py give it a repository of their own and a state root under their own folder, so neither reads the state root of the checkout they run in; what each asserts is as before"
     }
   ]
 }

@@ -415,7 +415,8 @@ _RECORD_ONLY = {
         ("A stop they do not grant stays pending, whatever becomes of its sidecar,", "6cda1487f1b4"),
         ("### The closes that restart a story's count: `ac-amendment-close`, `plan", "eabce268ec29"),
         ("Its entry restarts the story's count of failed rounds, so the story has ", "63aa69b6b1ba"),
-        ("One of the two closes above restarts its story's count and leaves the st", "53fed19074f5"),
+        ("It records nothing, and prints one JSON object whose `pending_limit_stop", "723b0293c7fe"),
+        ("One of the two closes above restarts its story's count, so the call prin", "86570546d803"),
     },
     "ucg-status": {
         ("- **The `[machine-derived]` suffix is exclusive.** Only two rendered fie", "420d1a091cf7"),

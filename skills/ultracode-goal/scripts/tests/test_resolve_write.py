@@ -1749,8 +1749,8 @@ _CHECKS_REMOVED = {
     "a-second-grant-for-a-stop-already-granted": ("    if stop.grant is not None:\n", "    if False:\n"),
     "a-grant-for-a-stop-of-another-reason": ("    if stop.reason != ucg_records.LIMIT_STOP:\n", "    if False:\n"),
     "a-grant-for-a-stop-of-another-story": (
-        "stop for stop in _stops(call.common_dir) if stop.story == story]\n",
-        "stop for stop in _stops(call.common_dir)]\n",
+        "stop for stop in _stops(call.common_dir, sha256) if stop.story == story]\n",
+        "stop for stop in _stops(call.common_dir, sha256)]\n",
     ),
     "a-grant-for-an-earlier-limit-stop-while-a-later-one-is-pending": ("    if stop.stopped_again is not None:\n", "    if False:\n"),
     "a-grant-for-a-limit-stop-a-counted-start-followed": ("    if stop.went_on is not None:\n", "    if False:\n"),
@@ -1830,8 +1830,8 @@ def test_a_close_written_while_its_sidecar_is_open(case, kind, launch_repository
         (pinned.impl / f"escalation-{_STORY}.json").unlink()
         after = pinned.started()
         assert (after.entry["failed_rounds"]["count"], after.entry["failed_rounds"]["resets"]) == (0, 1)
-        # No grant names the stop and no later start counted, so it is pending still.
-        assert pinned.listed() == [_item(stop)]
+        # The count restarted after the stop, so the story needs no grant for it.
+        assert stop.entry["failed_rounds"]["resets"] == 0 and pinned.listed() == []
 
 
 @pytest.mark.parametrize("case", ["in-the-checkout-the-call-is-made-from", "from-a-folder-below-its-top", "a-relative-folder-from-below-its-top"])
@@ -1961,14 +1961,16 @@ def test_each_story_has_its_own_pending_stop(launch_repository, tmp_path):
     later = pinned.at_the_limit(story=_OTHER_STORY)
     assert later.segment != again.segment and pinned.listed() == [_item(again), _item(later)]
     assert (_item(later)["limit"], _item(later)["count"], _item(again)["limit"]) == (2, 2, 1)
-    # A grant of the other story that names this one's stop, added by hand, answers neither.
-    _by_hand(pinned, json.dumps({"schema": 1, "entry": _GRANT, "story": _OTHER_STORY, "stop_sha256": again.sha}) + "\n")
-    # Nor does an entry of another kind that names both.
+    # An entry of another kind that names both answers neither.
     _by_hand(pinned, json.dumps({"schema": 1, "entry": "sample-step", "story": _STORY, "stop_sha256": again.sha}) + "\n")
     assert pinned.listed() == [_item(again), _item(later)]
-    # A grant of its own does, whatever else the line leaves out, and the refusal of a second says so.
+    # A grant of the other story that names this one's stop, added by hand, leaves this one's pending, and restarts the
+    # other story's count, whose stop needs no grant after it.
+    _by_hand(pinned, json.dumps({"schema": 1, "entry": _GRANT, "story": _OTHER_STORY, "stop_sha256": again.sha}) + "\n")
+    assert pinned.listed() == [_item(again)]
+    # A grant of its own does answer it, whatever else the line leaves out, and the refusal of a second says so.
     _by_hand(pinned, json.dumps({"schema": 1, "entry": _GRANT, "story": _STORY, "stop_sha256": again.sha}) + "\n")
-    assert pinned.listed() == [_item(later)]
+    assert pinned.listed() == []
     done = pinned.session(_write(pinned, _grant_of(again), kind=_GRANT)).done
     assert done.returncode == 1 and "written at a time its entry does not give" in done.stderr, done.stderr
     # A counted start of a story leaves none of its stops pending, one no grant named included.
@@ -2029,7 +2031,7 @@ _TIP_ENTRIES = {
     "the-tip-record-a-count-of-another-shape": (_changed_entry(failed_rounds={"count": 1}), _BADLY_SHAPED),
 }
 _UNREAD_RECORDS = {
-    **{f"{record}-{name}": (record, *stands) for record in ("the-tip-record", "an-earlier-tip-record", "the-step-log") for name, stands in _STANDS.items()},
+    **{f"{record}-{name}": (record, *stands) for record in ("the-tip-record", "the-step-log") for name, stands in _STANDS.items()},
     **{name: ("the-tip-record", *stands) for name, stands in _TIP_ENTRIES.items()},
 }
 
@@ -2039,13 +2041,8 @@ _UNREAD_RECORDS = {
 def test_a_record_that_does_not_read_is_never_nothing_pending(case, asked, launch_repository, tmp_path):
     record, change, words = _UNREAD_RECORDS[case]
     pinned = _Limited(launch_repository, tmp_path)
-    if record == "an-earlier-tip-record":
-        path = pinned.tip()
-        pinned.next_segment(1)
-        stop = pinned.at_the_limit()
-    else:
-        stop = pinned.at_the_limit()
-        path = pinned.tip() if record == "the-tip-record" else _log(pinned)
+    stop = pinned.at_the_limit()
+    path = pinned.tip() if record == "the-tip-record" else _log(pinned)
     path.parent.mkdir(exist_ok=True)
     change(path)
     call = pinned.listing() if asked == "the-listing" else _write(pinned, _grant_of(stop), kind=_GRANT)

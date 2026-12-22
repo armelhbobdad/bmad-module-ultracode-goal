@@ -802,12 +802,16 @@ def test_the_status_pin_reds_on_the_hand_back_without_the_pointer():
     assert not _only_orphans_points_at_status(old)
 
 
-def test_no_reader_reads_an_orphaned_entry(tmp_path):
+def test_no_reader_reads_an_orphaned_entry(tmp_path, monkeypatch):
     """No reader that blocks reads an orphaned entry. With the orphaned entries
     in `.decisions.json` or without them, preflight's override keeps the same
     reds, the same ids read as closed, and the resume reads the same sidecar
     state. The entries an item carries are the RED's id and the sidecar's ids,
     so the pass can tell the two apart by an exact compare."""
+    import ucg_git
+
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(tmp_path / "state"))
+    common_dir = ucg_git.init(tmp_path / "repository") / ".git"
     red_ids, preflight_check = _load_script("red_ids"), _load_script("preflight_check")
     impl = tmp_path / "impl"
     impl.mkdir()
@@ -844,7 +848,7 @@ def test_no_reader_reads_an_orphaned_entry(tmp_path):
 
     def readers() -> tuple:
         return (
-            red_ids.apply(scan, impl),
+            red_ids.apply(scan, impl, common_dir=common_dir),
             red_ids.closed_ids(decisions),
             preflight_check._escalation_of(impl, "7-1", tmp_path),
         )
@@ -864,7 +868,7 @@ def test_no_reader_reads_an_orphaned_entry(tmp_path):
     assert not {entry["id"] for entry in orphaned} & carried
 
 
-def test_a_later_preflight_raises_an_orphaned_red_again(tmp_path):
+def test_a_later_preflight_raises_an_orphaned_red_again(tmp_path, monkeypatch):
     """`.preflight-reds.json` is one project-wide file each preflight replaces.
     Epic B's preflight raises a RED and the operator defers it. Epic A's
     preflight then writes the file from its own scan, so no RED carries B's
@@ -872,6 +876,11 @@ def test_a_later_preflight_raises_an_orphaned_red_again(tmp_path):
     RED again under the same id, the defer suppresses nothing, and the hard
     gate blocks on it: the pass after that preflight carries the entry's id
     and asks it."""
+    import ucg_git
+
+    # red_ids.py finds the repository from the working folder, as in the call preflight.md makes.
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(tmp_path / "state"))
+    monkeypatch.chdir(ucg_git.init(tmp_path / "repository"))
     red_ids = _load_script("red_ids")
     impl = tmp_path / "impl"
     impl.mkdir()
