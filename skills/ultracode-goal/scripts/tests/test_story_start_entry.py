@@ -279,11 +279,15 @@ def _an_old_claude_code(pinned: _Pinned, tools: Path) -> None:
 
 
 # Each case of a start that is not armed: what is wrong, each check that is RED, in the manifest's order, and for each
-# one thing its check read. Together they turn every check of the arming RED.
+# one thing its check read. Together they turn every check of the arming RED but the hook environment's, which no pinned
+# repository is asked; an edit of the settings file and a skill that is gone change a pinned input too.
 _NOT_ARMED = {
-    "not-armed": (_off_the_epic_branch_with_open_hooks, {"branch": ("current", "main"), "hooks": ("guard_on_failure_block", False)}),
-    "not-armed-by-hooks-of-another-form": (_hooks_of_another_form, {"hook_env": ("asked", True)}),
-    "not-armed-by-a-story-skill-gone": (_a_story_skill_gone, {"skills": ("missing", ["ucg-dev-story"])}),
+    "not-armed": (
+        _off_the_epic_branch_with_open_hooks,
+        {"branch": ("current", "main"), "hooks": ("guard_on_failure_block", False), "pin": ("faults", [])},
+    ),
+    "not-armed-by-hooks-of-another-form": (_hooks_of_another_form, {"hooks": ("commands_start_scripts", False), "pin": ("faults", [])}),
+    "not-armed-by-a-story-skill-gone": (_a_story_skill_gone, {"skills": ("missing", ["ucg-dev-story"]), "pin": ("faults", [])}),
     "not-armed-by-an-old-claude-code": (_an_old_claude_code, {"cc_version": ("version", "2.1.200 (Claude Code)")}),
 }
 # Each case of a start in no run that another start came before, by the session that made that one.
@@ -1091,8 +1095,12 @@ def test_a_start_beside_a_lost_tip_record(launch_repository, tmp_path):
 def test_a_pin_that_cannot_be_read_is_recorded_as_none(launch_repository, tmp_path):
     pinned = _Pinned(launch_repository, tmp_path)
     pinned.pin_file.write_text(json.dumps(dict(pinned.pin, manifest="sample")), encoding="utf-8")
-    pinned.made(pinned.start(_FIRST))
-    assert pinned.starts()[-1]["pin_digest"] is None
+    done = pinned.session(pinned.start(_FIRST)).done
+    # The start is not armed, for the pin alone, and still leaves its entry.
+    [manifest] = _printed(done.stdout)
+    assert (done.returncode, manifest["armed"]) == (1, False), done.stderr
+    entry = pinned.starts()[-1]
+    assert entry["pin_digest"] is None and [red["check"] for red in entry["reds"]] == ["pin"], entry
 
 
 # ---------------------------------------------------------------------------

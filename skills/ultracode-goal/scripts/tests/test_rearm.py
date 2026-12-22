@@ -146,7 +146,8 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   case per kind of input, or the local settings file differing outside UCG's
   hook commands and the allow list, it re-arms the hooks and appends its
   segment-record entry, writes no pin and no pin-history entry, and says so,
-  naming each input that differs.
+  naming each input that differs, that the next story start shows them, and
+  the re-pin that takes them as pinned.
 - `test_readers_take_latest_entry`: after a re-arm on another interpreter, the
   guard's kernel-form rule, the kernel scripts' self-check, `lib/git_call.py`
   and the guard's copy of it each take their value from the re-arm's entry,
@@ -161,7 +162,8 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
 - `test_no_pin_where_the_pin_or_segment_cannot_be_read`: with no segment's
   folder left, and with both pin copies holding the same pin record with no
   manifest (a pair the pin library reads as agreeing, whose inputs none can
-  compare), it re-arms and writes no pin, naming why.
+  compare), it re-arms and writes no pin, naming why, and that the next story
+  start shows it where a segment record is there to start one.
 - `test_refusal_where_a_pinned_input_cannot_be_read`: where an input the pin
   hashes cannot be read, it refuses before it shows the word, naming the file.
 - `test_a_gone_start_path_and_a_broken_pin_end_in_a_launch`: the recorded
@@ -918,6 +920,9 @@ _DIFFERENCE = re.compile(r"^  (\S+): pinned (\S+), now (\S+?)(, only in UCG's ho
 _HASH = re.compile(r"[0-9a-f]{64}")
 # The first words of the line rearm.py ends on once it wrote.
 _CLOSING = "UltraCode-Goal: rearm.py re-armed"
+# What that line adds where it wrote no new pin and a story start can come next, and the ways out it ends on.
+_NEXT_START = " The next story start shows this as a failed check, pin-mismatch, until what differs from the pin is put back as it was or you "
+_WAYS_OUT = "re-pin at a story boundary, through the pin break or the boundary declaration in `/ucg-resolve` (a segment takes one pin break)."
 # The kernel script a kernel call in the tests starts, and the rule id of the guard's kernel-form rule.
 _KERNEL_SCRIPT = _SCRIPTS / "gate_eval.py"
 _KERNEL_FORM_RULE = "G-kernel-form-02"
@@ -1160,7 +1165,7 @@ def test_new_pin_same_segment(case, launch_repository, tmp_path):
     assert carrier["segment"] == old_pin["segment"] and carrier["pin_digest"] == new_pin["pin_digest"], carrier
     assert carrier["pin_history_hashes"] == [hashlib.sha256(added[0]).hexdigest()], carrier
     assert carrier["start_path"] == (start if _TRIGGERS[trigger] == "recorded" else str(found)), carrier
-    assert "wrote a new pin" in _closing(done.stderr), done.stderr
+    assert "wrote a new pin" in _closing(done.stderr) and _NEXT_START.strip() not in _closing(done.stderr), done.stderr
 
 
 # ---------------------------------------------------------------------------
@@ -1267,7 +1272,10 @@ def test_other_difference_no_pin(case, launch_repository, tmp_path):
     # It says it wrote no new pin, naming each input that differs other than in UCG's hook commands.
     closing = _closing(done.stderr)
     assert "wrote no new pin" in closing, closing
-    assert sorted(re.findall(r"`([^`]+)`", closing)) == sorted(inputs), closing
+    # Then that the next story start shows them, with the re-pin that takes them as pinned.
+    before, after = closing.split(_NEXT_START)
+    assert sorted(re.findall(r"`([^`]+)`", before)) == sorted(inputs), closing
+    assert after == _WAYS_OUT, closing
 
 
 # ---------------------------------------------------------------------------
@@ -1581,7 +1589,10 @@ def test_no_pin_where_the_pin_or_segment_cannot_be_read(case, launch_repository,
     if case == "both-pin-copies-holding-no-manifest":
         assert "\n  none compared: pin copy 1 cannot be read or holds no manifest\n" in done.stderr, done.stderr
         assert f"pin copy 1, {_pin_file(fixture)}, cannot be read or holds no manifest" in _words(closing), closing
+        assert closing.endswith(_NEXT_START + _WAYS_OUT), closing
         return
+    # No story starts before a launch writes a segment record: the line says nothing of the next one.
+    assert _NEXT_START.strip() not in closing, closing
     # No segment's folder to append to: none is made, and it says so before and after it writes. The plan-row record the
     # pin hashed went with its segment's folder, so it names the step that works: a pin-break ruling, then preflight's
     # segment launch.
@@ -1894,7 +1905,7 @@ def test_other_skill_copy(case, launch_repository, tmp_path):
     assert _ucg_commands(settings, "Stop", _STOP_HOOK) == [_kernel_form(start, _STOP_HOOK, common, other / "scripts")]
     assert _pins(fixture) == old_pins, "rearm.py wrote a pin or a pin-history entry"
     named = f"the pinned hook commands name the skill copy at {armed_from}, not this one at {other}, and no pin is written over a changed skill copy"
-    assert f"no new pin, since {named}." in said and f"wrote no new pin, since {named}." in said, said
+    assert f"no new pin, since {named}." in said and f"wrote no new pin, since {named}.{_NEXT_START}{_WAYS_OUT}" in said, said
     assert "other than in UCG's hook commands" not in said, said
 
 

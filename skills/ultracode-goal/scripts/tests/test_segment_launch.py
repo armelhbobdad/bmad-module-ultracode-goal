@@ -2639,8 +2639,12 @@ def test_no_command_writes_opt_in(segment, repository, tmp_path):
 
     for story in _STORY_STARTS:
         done = fixture.run(args=("--assert-armed", "--story", story), **run)
-        # On the Epic branch of an armed repository every story start holds.
-        assert (done.returncode, json.loads(done.stdout)["armed"]) == (0, True), (done.stdout, done.stderr)
+        # On the Epic branch of an armed repository every story start holds, but the seeded copy's: no segment record
+        # carries the entry it writes, which fails the pin check alone.
+        started = json.loads(done.stdout)
+        failing = [name for name, check in started["checks"].items() if isinstance(check, dict) and check.get("ok") is False]
+        held = (1, False, ["pin"]) if segment.startswith("seeded") else (0, True, [])
+        assert (done.returncode, started["armed"], failing) == held, (done.stdout, done.stderr)
         written += [f"after the story start of {story}, {entry}" for entry in _opt_in_entries_written(fixture)]
 
     if segment.startswith("seeded"):
@@ -2737,12 +2741,14 @@ def test_no_settings_rewrite_inside_segment(preflight, repository, tmp_path):
         done = fixture.run(args=("--assert-armed", "--story", _STORY))
         manifest = json.loads(done.stdout)
         # On the Epic branch the story start exits 1 for the Stop hook taken out above alone: the hooks check, and the
-        # hook values the kernel form no longer stands in for.
+        # pin check, which hashes the settings file it was taken out of.
         checks = manifest["checks"]
         failing = sorted(name for name, check in checks.items() if isinstance(check, dict) and check.get("ok") is False)
-        assert (done.returncode, manifest["armed"], failing) == (1, False, ["hook_env", "hooks"]), done.stdout
+        assert (done.returncode, manifest["armed"], failing) == (1, False, ["hooks", "pin"]), done.stdout
         assert (checks["hooks"]["guard_present"], checks["hooks"]["budget_present"]) == (True, False), checks["hooks"]
-        assert manifest["reasons"][0] == "Stop budget hook (budget_stop.py) not armed", manifest["reasons"]
+        assert [difference["input"] for difference in checks["pin"]["differences"]] == [".claude/settings.local.json"], checks["pin"]
+        assert len(manifest["reasons"]) == 2 and str(local) in manifest["reasons"][0], manifest["reasons"]
+        assert manifest["reasons"][1] == "Stop budget hook (budget_stop.py) not armed", manifest["reasons"]
         assert "launch" not in manifest
     elif preflight == "later-attended-session-launch":
         assert "launch" not in _report(_attended_run(fixture))

@@ -702,14 +702,14 @@ def read_settings(project_root) -> dict:
     ArmingError for a file the arming cannot rewrite."""
     settings_file = _settings_path(project_root)
     try:
-        text = settings_file.read_text(encoding="utf-8")
+        text = pin_common.file_bytes(settings_file).decode("utf-8")
     except FileNotFoundError:
         return {}
     except (OSError, UnicodeDecodeError) as error:
         raise _refused(settings_file, f"it cannot be read ({type(error).__name__})") from None
     try:
         settings = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: JSON nested too deep
         raise _refused(settings_file, "it is no JSON") from None
     if not isinstance(settings, dict):
         raise _refused(settings_file, "it holds no JSON object")
@@ -821,7 +821,7 @@ _STEP_SCRIPT = "resolve_write.py"
 def _json_object(path: Path) -> dict:
     """The JSON object the file at `path` holds; an empty one where it holds none, or cannot be read."""
     try:
-        held = json.loads(path.read_text(encoding="utf-8"))
+        held = json.loads(pin_common.file_bytes(path).decode("utf-8"))
     except (OSError, ValueError, RecursionError):
         return {}
     return held if isinstance(held, dict) else {}

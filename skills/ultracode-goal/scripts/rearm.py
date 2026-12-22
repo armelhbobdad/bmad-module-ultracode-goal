@@ -151,7 +151,10 @@ the re-arm's. Then:
   the skill copy the pinned hook commands name beside this one where they
   name another, each input that differs from the pinned one other than in
   UCG's hook commands, or pin copy 1 where it cannot be read or holds no
-  manifest.
+  manifest. It says too that the next story start shows this as a failed
+  check, and names the re-pin that takes what differs as pinned
+  (``pin_common.RE_PIN``), but where no segment record is there to start a
+  story under.
 
 Where no segment folder holds a record that reads it appends no entry and
 writes no pin, since no record is there to carry one, and it hashes the pin's
@@ -892,7 +895,7 @@ def _shown(seen: dict) -> str:
             note = ", only in UCG's hook commands"
         elif difference["input"] == pin_common.LOCAL_SETTINGS and seen["pinned_elsewhere"]:
             note = f", only in UCG's hook commands, which the pin holds naming the skill copy at {seen['pinned_elsewhere']}"
-        lines.append(f"  {difference['input']}: pinned {difference['pinned'] or 'none'}, now {difference['current']}{note}")
+        lines.append(f"  {difference['input']}: pinned {difference['pinned'] or 'none'}, now {difference['current'] or 'none'}{note}")
     lines += ["", f"Every step-log entry since the last pin ({len(seen['since'])}):"]
     lines += [f"  {json.dumps(entry)}" for entry in seen["since"]] or ["  none"]
     if "on" in seen:
@@ -1315,6 +1318,11 @@ def rearm(here: str) -> int:
             closing = f"{_SAID} re-armed UCG's hooks on {rearmed}{appended} and wrote no new pin, since {no_pin}."
         if segment is None:
             closing += " " + _launch_next(common_dir, folder, others)
+        elif ruling is None:
+            closing += (
+                f" The next story start shows this as a failed check, {pin_common.PIN_MISMATCH}, until what differs from the pin "
+                f"is put back as it was or you {pin_common.RE_PIN}."
+            )
         shown = {
             "found": {
                 "recorded_start_path": recorded,

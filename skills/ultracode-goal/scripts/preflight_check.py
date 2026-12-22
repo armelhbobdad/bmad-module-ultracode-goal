@@ -246,16 +246,18 @@ splits it, into `<env> uv run <script>` (an unquoted path with a space, or an
 assignment quoted with its name, does not, and that hook never starts; a
 shell operator, redirection or expansion fails it too), or, on a repository
 that holds a pin witness, into the kernel start form the segment launch
-arms (the recorded start path, `-I -S -B`, the hook and the repository's
-common dir, and nothing else), the five injected hook env vars
+arms and into no other (the start path of the latest segment-record entry that
+holds one, `-I -S -B`, the hook and the repository's common dir, and nothing
+else), the five injected hook env vars
 (accepted from the hook command strings OR the inherited process env, both
-of which preflight step 5 permits; none is asked of hooks armed in the kernel
-start form, which read their values from the segment record), the UCG
+of which preflight step 5 permits; none is asked on a repository that holds a
+pin witness, where the hooks read their values from the segment record), the UCG
 story skills (a manual deletion between spawns, or an interrupted UCG install
-or update, can remove them), and the Claude Code version against the
+or update, can remove them), the Claude Code version against the
 minimums step 1 enforces (`checks.cc_version`: below 2.1.295 Claude Code
 ignores the guard's "onFailure", and a version `claude --version` cannot
-give is reported with `read: false` and fails nothing), reports the recall latch WITHOUT
+give is reported with `read: false` and fails nothing), and, on a repository
+that holds a pin witness, the pin (`checks.pin`, below), reports the recall latch WITHOUT
 certifying it (re-latching stays a model-owned Stage 1 step on every resume;
 a present latch also reports its `latch_version` and a derived `store_ok`
 colour, red for anything but a green latch v2),
@@ -265,8 +267,8 @@ decision-pending (an open escalation-<story>.json, which outranks the rest),
 story-boundary (no baseline), gate-owed (committed, green, un-gated, which
 requires --trace-output evidence and never fires without it; or a re-gate owed,
 a .regate-<story> marker naming HEAD), or mid-story.
-Exit 0 iff branch+hooks+env+skills are armed and the Claude Code version is
-not below a minimum, and no story start below sets `armed` false (one the limit
+Exit 0 iff branch+hooks+env+skills are armed, the Claude Code version is
+not below a minimum and the pin check passes, and no story start below sets `armed` false (one the limit
 on failed rounds stops, or one at that limit with its escalation sidecar open);
 the latch, the tracked fact and
 the story block never move the exit code, because they inform model-owned actions rather than certify
@@ -274,6 +276,27 @@ them. `armed` certifies what `.claude/settings.local.json` holds, not that
 the running Claude Code session loaded those hooks, which no script can see:
 preflight step 5's last bullet proves that with a `git commit --dry-run` the
 guard must refuse (references/preflight.md).
+The pin check works the manifest out again (lib/pin_common.py, manifest) and
+compares it with the pin, and reads the pin itself against what the segment
+records say was written. It fails on an input whose hash is not the pinned one;
+on a pin copy that is gone, does not read or is not the pin the records name; on
+an opt-in entry the two pin-history copies do not both hold or the records do
+not bear out; and on an input that does not read. Each of its reasons starts
+with the RED kind `pin-mismatch` and names the files by their paths (the folder,
+where the pin holds one hash for a folder) and the ways out that work as things
+stand: restore the input, or re-pin at a story boundary; put a pin file back, or
+the broken-state ruling where the pin library reads the pin as broken; make the
+input readable again. They stand after the reasons on the story skills and the
+Claude Code version, and before the one on a hook command in another form, which
+names `rearm.py`: each is the operator's to fix, and says that the story about to
+be driven is escalated first. A failed start changes nothing the next one
+compares with, and no option, environment variable or step-log entry clears the
+check while the difference stands. It sees no change undone between two story
+starts, and none made alike in both pin copies to what they hold on no record,
+the time and the UCG version. Only a repository that holds no pin witness and
+a folder in no repository read as not pinned, where the check passes with `asked`
+false: where which of them it is cannot be told, the check fails, and so do the
+hooks.
 In a moved or a copied folder, whose pin copy 1 records another common dir, it
 takes its handoff slot, the recorded start path and the `git` path from below
 the state root pin copy 1 names, as the guard armed there reads them, and writes
@@ -2039,16 +2062,31 @@ def _command_problem(command: str, script: str) -> str | None:
 _KERNEL_FLAGS = list(start_check.KERNEL_FLAGS)
 
 
-def _pinned_start(project_root: Path) -> tuple[str | None, Path] | None:
-    """On a repository that holds a pin witness, the start path its current segment's record holds (None where it
-    holds none) and its common dir; None on a repository with no pin witness, or none at all."""
+class _Place(NamedTuple):
+    """What a call knows of the pin of a project root's repository: the git common dir of one that holds a pin witness,
+    None on a repository that holds none, in a folder that lies in no repository, and where it cannot be told; the start
+    path the pinned one's segment record names (start_check.start_in_use), None where it names none; and why it cannot be
+    told, None where it can."""
+
+    common_dir: Path | None
+    start: str | None = None
+    untold: str | None = None
+
+
+def _place(project_root: Path) -> _Place:
+    """Whether the repository of `project_root` is pinned, and where. Only a repository whose git common dir is found and
+    that holds no pin witness (pin_common.has_pin), and a folder with no `.git` at or above it, read as not pinned: an
+    error on the way, a `.git` layout UCG does not know or a state root it cannot place among them, says neither."""
+    folder = Path(os.path.realpath(project_root))
+    if not any(os.path.lexists(each / ".git") for each in (folder, *folder.parents)):
+        return _Place(None)
     try:
-        common_dir = ucg_records.find_common_dir(project_root)
+        common_dir = ucg_records.find_common_dir(folder)
         if not pin_common.has_pin(common_dir):
-            return None
-        return start_check.start_in_use(common_dir, old=True), common_dir
-    except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError, ValueError):
-        return None
+            return _Place(None)
+        return _Place(common_dir, start_check.start_in_use(common_dir, old=True))
+    except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError, ValueError) as error:
+        return _Place(None, untold=_unusable(error, project_root) if isinstance(error, OSError) else str(error))
 
 
 class _Call(NamedTuple):
@@ -2061,25 +2099,14 @@ class _Call(NamedTuple):
 
 
 def _this_call(project_root: Path) -> _Call | None:
-    """This call, its handoff slot taken; None on a repository with no pin witness, or none at all, where no slot is
-    asked for. Raises ucg_records.HandoffMissing when there is none to take."""
-    pinned = _pinned_start(project_root)
-    if pinned is None:
+    """This call, its handoff slot taken; None on a repository with no pin witness, in no repository, and where which of
+    them it is cannot be told (_place), where no slot is asked for. Raises ucg_records.HandoffMissing when there is none to
+    take."""
+    common_dir = _place(project_root).common_dir
+    if common_dir is None:
         return None
     walk = ucg_records.walk_to_claude()
-    return _Call(pinned[1], ucg_records.take_handoff(pinned[1], walk, old=True), walk.ancestor)
-
-
-def _in_eight_x_form(command: str) -> bool:
-    """Whether `command` is in 8.0.0's command form, `<env> uv run <script>`, as far as its first words tell: a
-    leading assignment, or `uv` as the command. A command whose quoting does not parse, or that starts with no
-    word, is not."""
-    tokens = _shell_tokens(command)
-    if not tokens or tokens[0][0] != "word":
-        return False
-    if _ASSIGNMENT.match(tokens[0][2]):
-        return True
-    return _last_path_part(tokens[0][1]) in ("uv", "uv.exe")
+    return _Call(common_dir, ucg_records.take_handoff(common_dir, walk, old=True), walk.ancestor)
 
 
 def _kernel_command_problem(command: str, script: str, start: str | None, common_dir: Path) -> str | None:
@@ -2111,7 +2138,17 @@ def _kernel_command_problem(command: str, script: str, start: str | None, common
     return None
 
 
-def _assert_hooks(project_root: Path) -> dict:
+def _local_settings(project_root: Path) -> dict | None:
+    """The object the local settings file of `project_root` holds; None where the file is absent, does not read (a pipe or a
+    device in its place among them, which no read may wait on) or holds none."""
+    try:
+        settings = json.loads(pin_common.file_bytes(project_root / pin_common.LOCAL_SETTINGS).decode("utf-8"))
+    except (OSError, ValueError, RecursionError):  # RecursionError: JSON nested too deep
+        return None
+    return settings if isinstance(settings, dict) else None
+
+
+def _assert_hooks(project_root: Path, place: _Place | None = None) -> dict:
     """Are both UCG hooks armed, with the PreToolUse matcher in all-tools form,
     `"onFailure": "block"` on every guard item, and every UCG hook command one
     the shell splits into `<env> uv run <script>`, or, on a repository that
@@ -2126,18 +2163,19 @@ def _assert_hooks(project_root: Path) -> dict:
     the whole item, so the guard does not run at all. The Stop budget hook's
     item is not read for it: Claude Code ignores the key on Stop. Each UCG
     command, the budget hook's too, is read the way the shell splits it
-    (`_command_problem`). On a repository that holds a pin witness, a command
-    not in 8.0.0's form (`_in_eight_x_form`) is read as the kernel start form
-    the launch arms, naming the recorded start path and the repository's
-    common dir (`_kernel_command_problem`); `kernel_form` is true when both
-    hooks are present and every UCG command is read so, and then the hook
-    environment is not asked (`_assert_hook_env`). Fail-closed: a missing or
-    unparseable settings file is NOT armed.
+    (`_command_problem`). On a repository that holds a pin witness (`place`,
+    read here when it is None), every UCG command is read as the kernel start
+    form the launch arms, naming the recorded start path and the repository's
+    common dir (`_kernel_command_problem`), so one in 8.0.0's form is not armed
+    there; `kernel_form` is true when both hooks are present and are read so.
+    Fail-closed: a settings file that is missing, does not parse or holds no
+    object (`_local_settings`) is NOT armed, and neither is any hook where it
+    cannot be told whether the repository holds a pin witness, since the form
+    to read it in cannot be told then.
     """
-    settings_path = project_root / ".claude" / "settings.local.json"
-    try:
-        settings = json.loads(settings_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError, UnicodeDecodeError):
+    place = _place(project_root) if place is None else place
+    settings = _local_settings(project_root)
+    if settings is None:
         return {
             "settings_readable": False,
             "guard_present": False,
@@ -2160,14 +2198,13 @@ def _assert_hooks(project_root: Path) -> dict:
     # One line per UCG item, in file order, whose command would not start its
     # script; empty when every one would (or when there is none to read).
     problems: list[str] = []
-    pinned = _pinned_start(project_root)
-    kernel_items = 0
     for event, script, entry in [("PreToolUse", _GUARD_SCRIPT, e) for _, e in guard] + [
         ("Stop", _BUDGET_SCRIPT, e) for e in budget
     ]:
-        if pinned is not None and not _in_eight_x_form(entry["command"]):
-            kernel_items += 1
-            problem = _kernel_command_problem(entry["command"], script, *pinned)
+        if place.untold is not None:
+            break
+        if place.common_dir is not None:
+            problem = _kernel_command_problem(entry["command"], script, place.start, place.common_dir)
         else:
             problem = _command_problem(entry["command"], script)
         if problem is not None:
@@ -2179,15 +2216,16 @@ def _assert_hooks(project_root: Path) -> dict:
         "matcher_all_tools": matcher_ok,
         "guard_on_failure_block": on_failure_ok,
         "guard_on_failure": on_failure,
-        "commands_start_scripts": not problems,
+        "commands_start_scripts": not problems and place.untold is None,
         "command_problems": problems,
-        "kernel_form": bool(guard) and bool(budget) and kernel_items == len(guard) + len(budget),
-        "ok": bool(guard) and bool(budget) and matcher_ok and on_failure_ok and not problems,
+        "kernel_form": bool(guard) and bool(budget) and place.common_dir is not None,
+        "ok": bool(guard) and bool(budget) and matcher_ok and on_failure_ok and not problems and place.untold is None,
     }
 
 
 # How a reason that is the operator's to fix (the story skills, the Claude
-# Code version) ends on a resume, and how a hooks reason defers to one: the
+# Code version, the pin, a hook command on a pinned repository) ends on a
+# resume, and how a hooks reason defers to one: the
 # re-assertion sweep in references/execute.md escalates it before it fixes
 # any other, since the run stops on it either way and a hooks re-merge writes
 # a protected file that a headless session may be refused.
@@ -2241,21 +2279,34 @@ def _command_reason(problems: list[str]) -> str:
     )
 
 
-def _assert_hook_env(project_root: Path, kernel_form: bool = False) -> dict:
+def _rearm_command() -> str:
+    """The recovery command as the operator types it, in a terminal outside any session, from this skill copy."""
+    return f"uv run --no-config {start_check.quoted(launch_steps.SKILL_ROOT)}/scripts/{start_check.REARM}"
+
+
+def _form_reason(problems: list[str]) -> str:
+    """The named reason for a UCG hook command on a pinned repository that is not the one the segment launch arms, each
+    problem saying what the shell would start instead. No session merges a hook there: rearm.py arms both again."""
+    return (
+        f"UCG hook command is not in the kernel start form that a segment launch arms on a pinned repository ({'; '.join(problems)}). "
+        "UCG's hooks run there on the interpreter the segment record names alone, isolated: started another way, the guard "
+        "refuses every tool call, or lets calls through unchecked, and the Stop hook counts no turn. The way out: type "
+        f"`{_rearm_command()}` in this checkout, in a terminal outside any Claude Code session, which arms both hooks again in "
+        f"that form. {_ESCALATE_FIRST}"
+    )
+
+
+def _assert_hook_env(project_root: Path, asked: bool = True) -> dict:
     """Where each injected hook var lives: the hook command string, the process
     env, or nowhere. `ok` is all-five-present — a missing var is an invariant
     silently enforcing nothing, which is the exact state this mode exists to
-    surface. Hooks armed in the kernel start form on a pinned repository read
-    their values from the segment record, so none is asked of them: `asked` is
-    false, and nothing is missing."""
-    if kernel_form:
+    surface. With `asked` false, as on a pinned repository, none is asked and
+    nothing is missing: the hooks there read their values from the segment
+    record, and one armed in 8.0.0's form, whose command would inject them, is
+    not armed at all (`_assert_hooks`)."""
+    if not asked:
         return {"asked": False, "sources": {}, "missing": [], "ok": True}
-    settings_path = project_root / ".claude" / "settings.local.json"
-    try:
-        settings = json.loads(settings_path.read_text(encoding="utf-8"))
-        commands = [c for _, _, c in _hook_commands(settings)]
-    except (OSError, ValueError, UnicodeDecodeError):
-        commands = []
+    commands = [c for _, _, c in _hook_commands(_local_settings(project_root) or {})]
     sources: dict[str, str] = {}
     for var in HOOK_ENV_VARS:
         # Boundary-anchored per command: `X_ULTRACODE_MAX_TURNS=1` must not
@@ -2318,6 +2369,313 @@ def _cc_version_reason(version: dict) -> str:
         "operator's call, and a session keeps the version it started with. %s"
         % (_cc_version_detail(version["version"], version["below"]), version["minimum"], _ESCALATE_FIRST)
     )
+
+
+# The key the pin check holds the words of what it could not read under.
+_UNREAD = "unread"
+# The two files of each pair of the pin, by their kinds (pin_common.WITNESS_KINDS).
+_PIN_COPIES, _HISTORIES = pin_common.WITNESS_KINDS[:2], pin_common.WITNESS_KINDS[2:]
+# What a differing input is now, and how a reason says so of its path: a folder, a file, gone, or no input this release lists.
+_FOLDER, _FILE, _GONE, _UNLISTED = "folder", "file", "gone", "unlisted"
+_FOUND = {_FOLDER: " (a folder)", _FILE: "", _GONE: " (it is gone)", _UNLISTED: " (this release of UCG hashes no such input)"}
+
+
+def _carried(entry: dict) -> list[str]:
+    """The hashes of the pin-history entries a segment-record entry carries."""
+    held = entry.get(pin_common.CARRIED_KEY)
+    return [value for value in held if isinstance(value, str)] if isinstance(held, list) else []
+
+
+def _latest_pins(records: list[tuple[str, list[dict]]], lines: set[str]) -> set[str]:
+    """The digests a pin copy may hold, by the segment records `records`, the latest first: that of the last pin written
+    whole, which is the latest whose pin-history entries, by the hashes its segment-record entry carries, all stand among
+    `lines`; and that of each write after it, which stopped before it was whole, and may have written the pin or not."""
+    found: set[str] = set()
+    for _segment, entries in records:
+        for entry in reversed(entries):
+            digest = entry.get(pin_common.PIN_DIGEST_KEY)
+            if isinstance(digest, str):
+                found.add(digest)
+                if lines.issuperset(_carried(entry)):
+                    return found
+    return found
+
+
+def _written_pin(common_dir: Path, item: dict, latest: set[str]) -> tuple[dict | None, str | None, Path]:
+    """The pin that the pin copy `item` (pin_common.witnesses) holds, where it is one UCG's records say was written, else
+    None; what is wrong, None where nothing is; and the file that is wrong, the copy itself or the record of the segment it
+    names, where that is there and does not read. That pin serves this repository, its digest is that of the manifest it
+    holds, the record of the segment it names holds a pin of that digest, and no later pin was written (`latest`,
+    _latest_pins). The time and the UCG version a pin copy holds are on no record: a change of either alone, made alike in
+    both copies, is not told."""
+    path = Path(item["path"])
+    if item["state"] == pin_common.ABSENT:
+        return None, "it is absent", path
+    if item["state"] == pin_common.UNREADABLE:
+        return None, f"it cannot be read: {item['reason']}", path
+    pin = json.loads(pin_common.file_bytes(path))
+    if not ucg_records.same_common_dir(pin["common_dir"], common_dir):
+        elsewhere = f"it serves the git common dir {pin['common_dir']}, not this repository's, {common_dir}"
+        return None, f"{elsewhere}, as in a folder that was moved or copied", path
+    manifest, digest, segment = pin.get("manifest"), pin.get(pin_common.PIN_DIGEST_KEY), pin.get("segment")
+    if not isinstance(manifest, dict):
+        return None, "it holds no manifest", path
+    if digest != record_io.canonical_hash(manifest):
+        return None, "its pin digest is not the digest of the manifest it holds", path
+    if not isinstance(segment, str) or not ids.SEGMENT_ID.fullmatch(segment):
+        return None, "it names no segment", path
+    record = ucg_records.record_path("segment-record", common_dir, segment_id=segment, name=pin_common.SEGMENT_RECORD)
+    entries = pin_common.segment_entries(common_dir, segment)
+    if entries is None and os.path.lexists(record):
+        return None, "it does not read, and it is the record of the segment this pin copy names, so nothing says that this pin was written", record
+    if digest not in [entry.get(pin_common.PIN_DIGEST_KEY) for entry in entries or ()]:
+        return None, f"the record of the segment it names, {record}, {'is absent' if entries is None else 'holds no pin of its digest'}", path
+    if digest not in latest:
+        return None, "a later pin was written since, as the segment records say", path
+    return pin, None, path
+
+
+def _opt_in_faults(records: list[tuple[str, list[dict]]], lines: dict[str, list[bytes] | None]) -> dict[str, list[str]]:
+    """What is wrong with the opt-in record, by the pin-history copy it is wrong in. `lines` is what each copy holds, None
+    for one that is absent or does not read, which holds no opt-in entry; `records` the segment records, the latest first.
+    A copy is at fault for an entry of class `opt-in` whose hash no segment record carries, which was added or edited there;
+    for one it lacks that a segment record carries and the other copy holds; and, where both copies read, both are for an
+    entry neither holds that a segment record says was written since the two were last started afresh, as the launch that
+    consumes a broken-state ruling starts them. A record carries an entry's hash alone, so which class such an entry was of
+    cannot be told. Where neither copy holds an opt-in entry and one of them is absent or does not read, there is no
+    opt-in record to compare: that pair is the pin library's to read (pin_common.opt_in_state)."""
+    on_record = {digest for _segment, entries in records for entry in entries for digest in _carried(entry)}
+    opted = {
+        kind: [line for line in held or () if json.loads(line).get(pin_common.CLASS_KEY) == pin_common.OPT_IN_CLASS]
+        for kind, held in lines.items()
+    }
+
+    def shown(line: bytes) -> str:
+        return f"the opt-in entry of {json.dumps(json.loads(line).get(pin_common.ENTRIES_KEY))}, whose hash is {pin_common.line_hash(line)}"
+
+    faults: dict[str, list[str]] = {kind: [] for kind in lines}
+    for kind, other in (_HISTORIES, _HISTORIES[::-1]):
+        faults[kind] += [f"it holds {shown(line)}, which no segment record carries" for line in opted[kind] if pin_common.line_hash(line) not in on_record]
+        faults[kind] += [
+            f"it lacks {shown(line)}, which the other copy holds"
+            for line in opted[other]
+            if line not in opted[kind] and pin_common.line_hash(line) in on_record
+        ]
+        if set(opted[kind]) == set(opted[other]) and opted[kind] != opted[other]:
+            faults[kind].append("it holds the opt-in entries of the other copy in another order or number")
+    if None in lines.values():
+        return faults
+    held = {pin_common.line_hash(line) for copy in lines.values() for line in copy or ()}
+    # The entries a write appends before it writes the pin and the pin history: the write may have stopped in between.
+    announced = (PIN_BREAK, pin_common.PIN_WRITE_ENTRY, segment_summary.REARM_ENTRY)
+    for segment, entries in records:
+        for digest in dict.fromkeys(digest for entry in entries if entry.get("entry") not in announced for digest in _carried(entry)):
+            if digest not in held:
+                for kind in lines:
+                    faults[kind].append(f"it no longer holds the entry whose hash is {digest}, which the record of the segment {segment} carries")
+        if any(entry.get("entry") == pin_common.PIN_WRITE_ENTRY and _RULING_ENTRY in entry for entry in entries):
+            break
+    return faults
+
+
+def _pin_faults(common_dir: Path) -> tuple[list[dict], dict | None]:
+    """What is wrong with the pin itself, each fault as the `witness` it is told of (pin_common.WITNESS_KINDS), the `path` of
+    the file at fault, which is that witness or the segment record that does not read, and the `fault`, in words: the two
+    pin copies, read against the segment records and against each other, and the opt-in record of the two pin-history
+    copies; and the pin the inputs are compared with, the one of pin copy 1, else of pin copy 2, that is not at fault on its
+    own (_written_pin), None where neither is. In a moved or a copied folder the segment records are the ones below the state
+    root pin copy 1 still names. Raises record_io.NewerSchemaError, naming the file, where a newer release wrote one of the
+    four."""
+    copies = pin_common.witnesses(common_dir)
+    root = ucg_records.old_root(common_dir)
+    records = [(segment, pin_common.segment_entries(common_dir, segment, root) or []) for segment in pin_common.segments_latest_first(common_dir, root)]
+    lines: dict[str, list[bytes] | None] = {}
+    for item in copies[2:]:
+        try:
+            lines[item["witness"]] = record_io.log_lines(pin_common.file_bytes(item["path"]))
+        except (OSError, record_io.RecordError):
+            lines[item["witness"]] = None
+    latest = _latest_pins(records, {pin_common.line_hash(line) for held in lines.values() for line in held or ()})
+    faults: dict[str, list[str]] = {}
+    paths = {item["witness"]: item["path"] for item in copies}
+    pins = []
+    for item in copies[:2]:
+        pin, fault, wrong = _written_pin(common_dir, item, latest)
+        faults[item["witness"]] = [] if fault is None else [fault]
+        paths[item["witness"]] = str(wrong)
+        pins += [] if pin is None else [pin]
+    if len(pins) == 2 and copies[0]["differs_from_pair"]:
+        for kind in _PIN_COPIES:
+            faults[kind].append("the two pin copies differ, though they hold the same bytes when UCG writes them")
+    faults.update(_opt_in_faults(records, lines))
+    found = [{"witness": kind, "path": paths[kind], "fault": "; ".join(faults[kind])} for kind in pin_common.WITNESS_KINDS if faults[kind]]
+    return found, pins[0] if pins else None
+
+
+def _found_as(difference: dict, current: dict) -> str:
+    """What the input of `difference` is in the manifest `current` (_FOUND)."""
+    if difference["current"] is None:
+        return _UNLISTED
+    kinds = [kind for relative, kind, _value in current["inputs"][difference["input"]]["entries"] if relative == "."]
+    return _FOLDER if "dir" in kinds else _GONE if "absent" in kinds else _FILE
+
+
+def _assert_pin(project_root: Path, place: _Place) -> dict:
+    """The pin check every story start runs on a pinned repository: the manifest worked out again (pin_common.manifest),
+    compared with the pin, and the pin itself read against what UCG's records say was written.
+
+    It holds the `kind` of its RED; whether it was `asked`, false on a repository with no pin witness and in no repository,
+    where it is ok; the `segment` and the `pin_digest` of the pin the inputs were compared with, null where none could be;
+    the `differences` (pin_common.differences), each input by its name, its `path` on disk, what is `found` there now, the
+    hash `pinned` and the hash now, `current`; the `faults` of the pin itself (_pin_faults); and, under `unread`, the words
+    of what it could not read, which ended it there. Fail-closed: any of the last three turns `ok` false.
+
+    The plan-row record compared is that of the segment the pin names, the one it was written for: where a later segment's
+    launch stopped before it wrote its pin, the pin still names the earlier segment, and stays compared with that one's
+    record, which every reader of the pin takes too, until the launch that is due writes a new pin."""
+    check: dict = {
+        "kind": pin_common.PIN_MISMATCH,
+        "asked": place.common_dir is not None or place.untold is not None,
+        "segment": None,
+        "pin_digest": None,
+        "differences": [],
+        "faults": [],
+        _UNREAD: place.untold,
+        "ok": place.untold is None,
+    }
+    if place.common_dir is None:
+        return check
+    try:
+        faults, pinned = _pin_faults(place.common_dir)
+    except (OSError, ValueError) as error:  # a pin a newer release wrote is a ValueError
+        return {**check, _UNREAD: _unusable(error, project_root) if isinstance(error, OSError) else str(error), "ok": False}
+    check.update(faults=faults, ok=not faults)
+    if pinned is None:
+        return check
+    segment = pinned["segment"]
+    check.update(segment=segment, pin_digest=pinned[pin_common.PIN_DIGEST_KEY])
+    try:
+        current = pin_common.manifest(project_root, segment)
+    except pin_common.ManifestError as unread:
+        return {**check, _UNREAD: str(unread), "ok": False}
+    differences = [
+        {
+            "input": difference["input"],
+            "path": str(pin_common.input_path(project_root, difference["input"], segment)),
+            "found": _found_as(difference, current),
+            "pinned": difference["pinned"],
+            "current": difference["current"],
+        }
+        for difference in pin_common.differences(pinned["manifest"], current)
+    ]
+    return {**check, "differences": differences, "ok": check["ok"] and not differences}
+
+
+def _due_launch_writes(common_dir: Path, broken: bool) -> bool:
+    """Whether the segment launch that is due writes a sound pin over what is wrong with the pin, with nothing more to
+    decide: over a pair the pin library reads as broken (`broken`), where a stopped launch left it half-written
+    (pin_common.half_written_by) or the step log holds an entry that lets it (launch_steps.clearing_entry); over another,
+    where the latest segment holds no completed launch (launch_steps.unfinished)."""
+    if not broken:
+        return launch_steps.unfinished(common_dir, pin_common.current_segment(common_dir))
+    return (
+        any(pin_common.half_written_by(common_dir, segment) for segment in pin_common.half_made_since_launch(common_dir))
+        or launch_steps.clearing_entry(common_dir) is not None
+    )
+
+
+_DUE_LAUNCH = "run preflight_check.py with the run's own options: the segment launch that is due writes a new pin"
+
+
+def _refuse_logs_a_launch_refuses(common_dir: Path) -> None:
+    """Raise as a segment launch does where the step log or a segment record does not read (launch_steps.read_log), a pipe
+    or a device in the place of one told before anything reads it, which would never end."""
+    records = [
+        ucg_records.record_path("segment-record", common_dir, segment_id=segment, name=pin_common.SEGMENT_RECORD)
+        for segment in pin_common.segments_latest_first(common_dir)
+    ]
+    for path in (ucg_records.record_path("step-log", common_dir), *records):
+        launch_steps.refuse_special_file(path)
+    launch_steps.refuse_unreadable_logs(common_dir, None)
+
+
+def _fault_ways(project_root: Path, common_dir: Path, faults: list[dict], broken: bool) -> str:
+    """The ways out of `faults`, all of the pin copies or all of the opt-in record, each one that works as things stand,
+    `broken` being whether the pin library reads the pin as broken. Only the operator can put a file back: the guard
+    refuses a session's write there."""
+
+    def ruling() -> str:
+        return f"{pin_common.BROKEN_PIN_WAY_OUT}: {launch_steps.way_to_entry(launch_steps.BROKEN_STATE_RULING, common_dir, [project_root])}"
+
+    if ucg_records.old_root(common_dir) is not None:
+        # In a moved or a copied folder the files are as UCG wrote them: there is nothing to put back.
+        return ruling()
+    one = len({fault["path"] for fault in faults}) == 1
+    put_back = f"put the {'file' if one else 'files'} back as {'it was' if one else 'they were'}, outside the session"
+    try:
+        _refuse_logs_a_launch_refuses(common_dir)
+    except (OSError, record_io.RecordError) as unread:
+        return f"{put_back}; no segment launch writes another pin while a log it reads does not read ({unread})"
+    if broken:
+        return _DUE_LAUNCH if _due_launch_writes(common_dir, broken) else f"{put_back}, or make {ruling()}"
+    if faults[0]["witness"] in _PIN_COPIES:
+        try:
+            boundary._current(common_dir)
+        except boundary.DeclarationRefused:
+            # The pin names a segment whose record is gone, which no declaration ends.
+            return f"{put_back}, or {pin_common.PIN_BREAK_RE_PIN}"
+        return f"{put_back}, or {pin_common.RE_PIN}"
+    if len(faults) == 1:
+        # The one copy lacks the last entry the other holds, which the next launch or pin break adds to it.
+        return _DUE_LAUNCH if _due_launch_writes(common_dir, broken) else f"{put_back}, or {pin_common.RE_PIN}"
+    return (
+        f"{put_back}; no re-pin clears this, since a launch adds to the two copies and changes no entry of them. Where no "
+        f"copy of them is kept, move one of the two aside, outside the session, so that the pin reads as broken, and make {ruling()}"
+    )
+
+
+def _pin_reasons(project_root: Path, place: _Place, pin: dict) -> list[str]:
+    """The named reasons of the pin check `pin` (_assert_pin), each with its ways out and the operator's to fix: a fault of
+    the pin copies, one of the opt-in record, what could not be read, and the inputs that differ."""
+    if pin["ok"]:
+        return []
+    if place.common_dir is None:
+        return [
+            f"{pin_common.PIN_MISMATCH}: it cannot be told what pin this repository holds, if any, so none was checked: "
+            f"{pin[_UNREAD]}. {_ESCALATE_FIRST}"
+        ]
+    reasons = []
+    broken = bool(pin["faults"]) and pin_common.opt_in_state(place.common_dir).state == pin_common.BROKEN
+    for kinds, said in (
+        (_PIN_COPIES, "the pin is not the one UCG's records say was written"),
+        (_HISTORIES, "the opt-in record is not the one the pin holds"),
+    ):
+        faults = [fault for fault in pin["faults"] if fault["witness"] in kinds]
+        if faults:
+            listed = "; ".join(f"{fault['witness']}, {fault['path']}: {fault['fault']}" for fault in faults)
+            uncompared = " Neither pin copy holds a pin UCG's records name, so no input could be compared."
+            reasons.append(
+                f"{pin_common.PIN_MISMATCH}: {said} ({listed})."
+                + (uncompared if pin["segment"] is None and kinds is _PIN_COPIES else "")
+                + " The way out: "
+                f"{_fault_ways(project_root, place.common_dir, faults, broken)}. {_ESCALATE_FIRST}"
+            )
+    if pin[_UNREAD] is not None:
+        reasons.append(
+            f"{pin_common.PIN_MISMATCH}: {pin[_UNREAD]}. Until then nothing else could be compared, and a segment launch refuses on "
+            f"it too, so a re-pin is no way out. {_ESCALATE_FIRST}"
+        )
+    if pin["differences"]:
+        listed = ", ".join(f"{difference['path']}{_FOUND[difference['found']]}" for difference in pin["differences"])
+        folders = any(difference["found"] == _FOLDER for difference in pin["differences"])
+        # No re-pin writes over a pair the pin library reads as broken: the launch that clears that one pins the inputs too.
+        re_pin = "let the segment launch that the reason on the pin leads to pin them as they then stand" if broken else pin_common.RE_PIN
+        reasons.append(
+            f"{pin_common.PIN_MISMATCH}: what the pin of the segment {pin['segment']} holds has changed since: {listed}. "
+            + ("The pin holds one hash for each folder, so which file below it changed cannot be told. " if folders else "")
+            + f"The ways out: restore each as it was, what was added taken away again, or {re_pin}. {_ESCALATE_FIRST}"
+        )
+    return reasons
 
 
 def _assert_branch(
@@ -2712,7 +3070,7 @@ def _assert_story(
 
 
 # The checks of --assert-armed whose `ok` decides `armed`, by their names in `checks`: one that is not `ok` is a RED.
-_ARMING_CHECKS = ("branch", "hooks", "hook_env", "skills", "cc_version")
+_ARMING_CHECKS = ("branch", "hooks", "hook_env", "skills", "cc_version", "pin")
 
 
 def _reds(checks: dict) -> list[dict]:
@@ -2731,16 +3089,19 @@ def build_assert_armed(
     trace_output: Path | None,
 ) -> dict:
     branch = _assert_branch(project_root, epic_branch_prefix, protected)
-    hooks = _assert_hooks(project_root)
-    hook_env = _assert_hook_env(project_root, hooks["kernel_form"])
+    place = _place(project_root)
+    hooks = _assert_hooks(project_root, place)
+    hook_env = _assert_hook_env(project_root, asked=place == _Place(None))
     skills = _assert_story_skills(project_root)
     cc_version = _assert_cc_version()
+    pin = _assert_pin(project_root, place)
     checks: dict = {
         "branch": branch,
         "hooks": hooks,
         "hook_env": hook_env,
         "skills": skills,
         "cc_version": cc_version,
+        "pin": pin,
         "latch": _read_latch(impl_artifacts, run_id),
         # Reported, never a reason to fail: a resumed session has no step-1
         # report, and execute.md's ignored-tree rule keys on this fact.
@@ -2759,6 +3120,14 @@ def build_assert_armed(
         )
     if not cc_version["ok"]:
         reasons.append(_cc_version_reason(cc_version))
+    reasons += _pin_reasons(project_root, place, pin)
+    if place.untold is not None:
+        reasons.append(
+            "the form of UCG's hook commands cannot be told, so they read as not armed: the form to read them in is another "
+            f"on a pinned repository, and the reason on the pin says why that cannot be told. {_ESCALATE_FIRST}"
+        )
+    elif place.common_dir is not None and hooks["command_problems"]:
+        reasons.append(_form_reason(hooks["command_problems"]))
     if not branch["ok"]:
         reasons.append(
             "branch %r is not an epic branch under prefix %r (or is protected)"
@@ -2778,7 +3147,7 @@ def build_assert_armed(
             )
         if hooks["guard_present"] and not hooks["guard_on_failure_block"]:
             reasons.append(_on_failure_reason(hooks["guard_on_failure"]))
-        if hooks["command_problems"]:
+        if hooks["command_problems"] and place.common_dir is None:
             reasons.append(_command_reason(hooks["command_problems"]))
     if not hook_env["ok"]:
         reasons.append(
@@ -3849,16 +4218,17 @@ def main(argv: list[str] | None = None) -> int:
         help="Emit only the resume manifest: branch, hooks (incl. the all-tools "
         "matcher, the guard's \"onFailure\": \"block\", and each hook command "
         "splitting into <env> uv run <script>, or on a pinned repository into "
-        "the kernel start form), injected hook env (none asked of the kernel "
-        "start form), "
+        "the kernel start form alone), injected hook env (none asked on a "
+        "pinned repository), "
         "the UCG story "
         "skills (ucg-create-story, ucg-dev-story), the Claude Code version "
         "(claude --version, against the minimums the cc_version blocker "
-        "enforces), the recall latch "
-        "(reported, never certified), and, with --story, the story's "
+        "enforces), the pin (on a pinned repository: every pinned input "
+        "against the pin, and the pin against the segment records), the "
+        "recall latch (reported, never certified), and, with --story, the story's "
         "artifact-derived resume route. Exit 0 iff branch+hooks+env+skills are "
-        "armed and the version is not below a minimum (one it cannot read "
-        "fails nothing). On a pinned repository it first takes the handoff "
+        "armed, the version is not below a minimum (one it cannot read "
+        "fails nothing) and the pin check passes. On a pinned repository it first takes the handoff "
         "slot UCG's guard wrote for this call, and exits 1, not armed, with "
         "the refusal as the first of the reasons, where there is none; with "
         "--story it then appends the story's start to the segment's tip "
@@ -4054,19 +4424,14 @@ def _launch_due_here() -> bool:
         return True
 
 
-# The recovery command's script, which the operator types under `uv run --no-config`.
-_REARM = "rearm.py"
-
-
 def _gone_refusal(gone: str) -> str:
     """The one line preflight refuses in where no file stands at the recorded start path `gone` any more and no
     segment launch is due, or a mode that launches nothing was asked for."""
-    rearm = f"uv run --no-config {start_check.quoted(launch_steps.SKILL_ROOT)}/scripts/{_REARM}"
     return (
         f"UltraCode-Goal: preflight_check.py refuses: the recorded start path {gone}, the interpreter this repository's "
         "kernel scripts start on, is gone, and only a due segment launch records a new one, which this run does not "
         "make (no launch is due, or --rollup or --assert-armed was given). The next step: rearm.py, typed in a "
-        f"terminal outside the session, `{rearm}`, which arms UCG's hooks again on an interpreter it finds and records "
+        f"terminal outside the session, `{_rearm_command()}`, which arms UCG's hooks again on an interpreter it finds and records "
         "its start path."
     )
 

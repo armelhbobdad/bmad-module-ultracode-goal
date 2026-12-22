@@ -884,8 +884,9 @@ _WRITER_PLACE = (f"ultracode-goal/scripts/{_WRITER}", "_write")
 # it, and whose line of the boundary pass looks at its file; and the one writer, whose step of a boundary declaration
 # looks at it first, whose step of a broken-state ruling names it in a refusal, and whose step of a pin break looks at
 # it, and closes its end, before it reads it for a ruling that waits (_unconsumed_breaks), and names it in the refusal of
-# one, and whose step of a grant reads the grants it holds (_grants). The health check's parser names a subcommand
-# `queue`, which writes a file of its own.
+# one, and whose step of a grant reads the grants it holds (_grants); and the story start's check of the pin, which looks
+# at it as a launch does before it names a way out. The health check's parser names a subcommand `queue`, which writes a
+# file of its own.
 _PLACES = {
     (_RECORDS, "the module"),
     (_RECORDS, "failed_rounds"),
@@ -899,6 +900,7 @@ _PLACES = {
     ("ultracode-goal/scripts/lib/segment_summary.py", "_empty_step_log"),
     ("ultracode-goal/scripts/lib/segment_summary.py", "_step_log_lines"),
     ("ultracode-goal/scripts/lib/segment_summary.py", "_boundary_pass_lines"),
+    ("ultracode-goal/scripts/preflight_check.py", "_refuse_logs_a_launch_refuses"),
     ("ultracode-goal/scripts/health_check_fp.py", "main"),
     (f"ultracode-goal/scripts/{_WRITER}", "_boundary"),
     (f"ultracode-goal/scripts/{_WRITER}", "_broken_state"),

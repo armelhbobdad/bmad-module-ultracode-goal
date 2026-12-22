@@ -138,8 +138,12 @@ asks it under the launch lock before it writes anything.
   like).
 - ``read_pin(common_dir)`` is the pin pin copy 1 holds, None where it cannot
   be read or holds no manifest; ``differences(pinned, current)`` names each
-  input of a manifest whose hash differs from the one the pin holds, with
-  both hashes. ``rearm.py`` prints them before it writes.
+  input whose hash in a manifest differs from the one the pin holds, with both
+  hashes, an input only the pin holds among them, and ``input_path`` says where
+  an input lies. ``preflight_check.py --assert-armed`` fails a story start on
+  any of them, under the kind ``PIN_MISMATCH``, and ``rearm.py`` prints them
+  before it writes; ``RE_PIN`` names the re-pin that takes changed inputs as
+  pinned, for both.
 - ``witnesses(common_dir)`` is what each of the four files of the pin holds,
   as the broken-state ruling shows them (``resolve_write.py``): in a moved or a
   copied folder the state root's two are read below the state root pin copy 1
@@ -173,6 +177,7 @@ from lib import record_io
 from lib.ids import SEGMENT_ID
 from lib.record_io import RecordError, log_lines
 from lib.ucg_records import find_common_dir, old_root, path_below, record_path, same_common_dir, state_root
+from lib.vocab import RED_KINDS
 
 # --- has_pin copy begin: the standard library and the resolver's bare names only, so the guard can hold this block line for line ---
 # The segment record's name in its segment's folder.
@@ -364,6 +369,14 @@ def pin_pair_sound(common_dir, carried) -> bool:
 
 HISTORY_SCHEMA = 1
 SEGMENT_SCHEMA = 1
+# The kind of the failed check on a pin: the one RED kind of lib/vocab.py's on it, which no close drops.
+[PIN_MISMATCH] = [kind for kind in RED_KINDS if kind.startswith("pin-")]
+# The re-pin that takes changed inputs as the pinned ones, as each report of a difference names it, and the one that is left
+# where no boundary declaration can be made. Neither writes a pin over a pair the pin library reads as broken:
+# BROKEN_PIN_WAY_OUT does.
+_IN_THE_RESOLVE_SKILL = "in `/ucg-resolve` (a segment takes one pin break)"
+RE_PIN = f"re-pin at a story boundary, through the pin break or the boundary declaration {_IN_THE_RESOLVE_SKILL}"
+PIN_BREAK_RE_PIN = f"re-pin at a story boundary, through the pin break {_IN_THE_RESOLVE_SKILL}"
 
 # The launch plan-row record's name in its segment's folder.
 LAUNCH_PLAN_ROWS = "plan-rows-launch"
@@ -565,7 +578,7 @@ def _pin_record(path: Path, data: bytes) -> dict:
         record_io.check(record, schema=PIN_SCHEMA)
     except record_io.NewerSchemaError as error:
         raise record_io.NewerSchemaError(f"{path}: {error}") from None
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: JSON nested too deep
         raise _Broken from None
     root, served = record.get("state_root"), record.get("common_dir")
     if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
@@ -963,7 +976,7 @@ def _settings_kind_and_hash(data: bytes) -> tuple[str, str]:
         settings = json.loads(data)
         if isinstance(settings, dict):
             return "settings", line_hash(_settings_json(_without_allow_list(settings)))
-    except ValueError:
+    except (ValueError, RecursionError):  # RecursionError: JSON nested too deep
         pass
     return "file", line_hash(data)
 
@@ -1111,6 +1124,20 @@ def manifest(project_root, segment_id: str, state: Path | None = None) -> dict:
     }
 
 
+def input_path(project_root, name: str, segment_id: str) -> Path:
+    """Where the manifest input `name` of the project at `project_root` lies, as a path a person can open: the launch
+    plan-row record of the segment `segment_id`; the folder of a skill in the personal skills folder, never the name the
+    manifest gives it; else the path below the project root that its name is."""
+    if name == PLAN_ROW_INPUT:
+        return record_path("segment-record", find_common_dir(project_root), segment_id=segment_id, name=LAUNCH_PLAN_ROWS)
+    home, _slash, skill = name.partition("/")
+    if home == PERSONAL_SKILLS_INPUT:
+        folder = personal_skills_folder()
+        # Where no home folder can be resolved there is none to open: the place as a shell writes it.
+        return Path("~/.claude/skills" if folder is None else os.path.abspath(folder), skill)
+    return Path(project_root, name)
+
+
 def digest_with(manifest: dict, name: str, sha256: str) -> str:
     """The digest of the manifest `manifest` with `sha256` taken as the hash of its input `name`."""
     return record_io.canonical_hash({key: sha256 if key == name else value["sha256"] for key, value in manifest["inputs"].items()})
@@ -1130,9 +1157,11 @@ def read_pin(common_dir) -> dict | None:
 def differences(pinned: dict, current: dict) -> list[dict]:
     """Each input of the manifest `current` whose hash differs from the one the pin's manifest `pinned` (the hash of
     each input by its name) holds for it, in the manifest's order: its name, the hash pinned (None where the pin
-    holds none) and its hash now."""
-    return [
+    holds none) and its hash now. After them, each input the pin holds that the manifest no longer lists, as one another
+    release pinned may: its hash now is None."""
+    changed = [
         {"input": name, "pinned": pinned.get(name), "current": value["sha256"]}
         for name, value in current["inputs"].items()
         if value["sha256"] != pinned.get(name)
     ]
+    return changed + [{"input": name, "pinned": sha256, "current": None} for name, sha256 in pinned.items() if name not in current["inputs"]]
