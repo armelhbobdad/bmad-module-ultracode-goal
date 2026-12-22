@@ -314,7 +314,9 @@ root. The entry holds:
     output folder, the folder its sweep left its marker in
     (implementation_artifacts) and, in production, TEA's test-artifacts
     folder, each as the segment record holds it; `unreadable`, with its
-    reasons, where that verdict cannot be had;
+    reasons, where that verdict cannot be had; and, for a verdict that lets the
+    story through, the number of the story's gate-start entries then on record,
+    `gate_starts`, unless that record does not read;
   - under `failed_rounds`, what the start found of the story's count of failed
     rounds (lib/ucg_records.py, failed_rounds, which gives the rules), from the
     tip records, the gate-start record and the step log alone: `fix_round`, the
@@ -323,19 +325,28 @@ root. The entry holds:
     one and whether it was that round's own call made again; and `gate_starts`
     and `resets`, the numbers of the story's gate-start entries and of its resets
     it found; null where a record the count reads does not read;
+  - under `failed_rounds_carried`, what the next start compares besides, carried
+    on from the story's starts before this one, so that it reads no tip record
+    behind this entry's: `counted_gate_starts` and `counted_tip`, the number of
+    gate-start entries the story's latest counted start found and the commit the
+    Epic branch pointed at then, both null where none counted;
+    `most_gate_starts`, the most of them a start of the story found; and
+    `step_resets`, the number of the story's step-log entries that restart the
+    count; null where `failed_rounds` is;
   - under `failed_round_stop`, the stop the start makes, null where it makes
     none: its `reason`, the `limit` the segment's launch entry recorded
     (`max_failed_rounds`, 3 where it holds none), and the `record` the stop
     names, null where it names none. The first reason that holds is taken:
-    `unreadable-record`, a record the count reads does not read (a story-start
-    entry of the story whose `failed_rounds` this release does not read
-    included), that record named, with null under `failed_rounds` and under the
-    outcome; `shrunk-record`, the gate-start record holds fewer gate-start
-    entries of the story than an earlier start of it found there, or is gone,
-    that record named; `no-gate-cycle`, a start that names the gate loop finds no
-    gate cycle of the story after its latest counted fix round and is no repeat
-    of that round's own; and `limit`, the count after the start stands at the
-    limit or above it, a plain start's and a repeat's too.
+    `unreadable-record`, a record the count reads does not read (one this account
+    cannot read, and a story-start entry of the story whose `failed_rounds` or
+    `failed_rounds_carried` this release does not read, included), that record
+    named, with null under both of those keys and under the outcome;
+    `shrunk-record`, the gate-start record holds fewer gate-start entries of the
+    story than an earlier start of it found there, or is gone, that record named;
+    `no-gate-cycle`, a start that names the gate loop finds no gate cycle of the
+    story after its latest counted fix round, is no repeat of that round's own and
+    names no gate cycle older than that record; and `limit`, the count after the
+    start stands at the limit or above it, a plain start's and a repeat's too.
 A start that stops prints the manifest with `armed` false and the story block's
 `route` set to `failed-round-limit`, and exits 1: one line, on stderr and as the
 last of the `reasons`, names the story, what stopped it, the sha256 of the
@@ -353,11 +364,11 @@ recorded. It starts no segment action, and on a repository with no pin witness
 it records nothing, as no start is recorded there.
 A session in no run, a key of the git configuration and an unreadable outcome
 turn nothing RED, and the printed manifest shows none of the entry. Where the
-entry cannot be written (no segment record that reads, a record this account
-cannot read or write, a record the count reads that does not read while the
-story's escalation sidecar is open, a pin a newer release wrote), the script
-names the cause and the way out on stderr and exits 1, with nothing on stdout
-and no entry. A start that finds a new reset of its story's count in a
+entry cannot be written (no segment record that reads, a record the count does
+not read that this account cannot read, one it cannot write, a record the count
+reads that does not read while the story's escalation sidecar is open, a pin a
+newer release wrote), the script names the cause and the way out on stderr and
+exits 1, with nothing on stdout and no entry. A start that finds a new reset of its story's count in a
 grant entry of the step log prints, on stderr, one line for each such entry: its
 time, its session, and the loop the story-start entry it names recorded, or that
 that entry recorded none, or that no story-start entry of the story has the
@@ -3018,7 +3029,8 @@ def story_outcome(project_root: Path, common_dir: Path, segment: str, run: dict,
     The outcome is `unreadable`, its reasons saying why, where there is no such verdict: a gate profile UCG does not
     know, a folder the segment record does not hold, an assessment that is not there, or a gate decision that is
     missing, that gate_eval.py cannot read or whose status it does not know. That the gate's own call was one of a
-    partial cycle is not read again: it leaves nothing on disk."""
+    partial cycle is not read again: it leaves nothing on disk. One that passed holds the number of the story's
+    gate-start entries on record too (ucg_records.passed_outcome)."""
 
     def told(outcome: str, reasons: list[str]) -> dict:
         return {"story": story, "outcome": outcome, "reasons": reasons}
@@ -3049,7 +3061,8 @@ def story_outcome(project_root: Path, common_dir: Path, segment: str, run: dict,
     except Exception as error:  # noqa: BLE001  (whatever a gate file holds, the story start goes on)
         return told(ucg_records.UNREADABLE, [f"gate_eval.py could not read the gate files: {type(error).__name__}: {error}"])
     gated = found["verdict"] in ucg_records.GATED_OUTCOMES
-    return told(found["verdict"] if gated else ucg_records.UNREADABLE, found["reasons"])
+    outcome = told(found["verdict"] if gated else ucg_records.UNREADABLE, found["reasons"])
+    return ucg_records.passed_outcome(common_dir, story, outcome) if outcome["outcome"] in ucg_records.PASSED_OUTCOMES else outcome
 
 
 class _Started(NamedTuple):
@@ -3084,13 +3097,18 @@ def _stop_of(rounds: ucg_records.FailedRounds, limit: int, route: str) -> str | 
 
 
 # The restore of a record a stop names, which only the operator can make.
-_RESTORE = "put it back as it was, from where you keep a copy of it (UCG keeps none), then make the same call again"
+_CALL_AGAIN = "then make the same call again"
+_RESTORE = f"put it back as it was, from where you keep a copy of it (UCG keeps none), {_CALL_AGAIN}"
 
 
-def _stop_line(story: str, stop: dict, rounds: ucg_records.FailedRounds | None, sha: str | None, refusal: str | None = None) -> str:
+def _stop_line(
+    story: str, stop: dict, rounds: ucg_records.FailedRounds | None, sha: str | None, unread: ucg_records.UnreadRecord | None = None
+) -> str:
     """The line a start of `story` that stops prints: `stop`, what its entry holds under FAILED_ROUND_STOP; `rounds`,
     what it found of the count, None where a record did not read; `sha`, the sha256 of its story-start entry, None where
-    it appended none; and `refusal`, the words of the refusal of a record that did not read."""
+    it appended none; and `unread`, the refusal of a record that did not read. The way out of a fault in one line of
+    that record comes first and its restore second; that of a read the system refused is the only one, as a restore
+    clears no such refusal; any other record a stop names has its restore."""
     reason, limit, record = stop["reason"], stop["limit"], stop["record"]
     head = f"UltraCode-Goal: the story {story} stops"
     recorded = "no story-start entry is recorded, as that record is the one it would go to" if sha is None else f"its story-start entry has the sha256 {sha}"
@@ -3115,8 +3133,15 @@ def _stop_line(story: str, stop: dict, rounds: ucg_records.FailedRounds | None, 
     elif reason == ucg_records.SHRUNK_STOP:
         said = f"the gate-start record {record} is gone, though an earlier start of the story found gate-start entries of it there ({rounds.most_gate_starts})"
     else:
-        said = f"a record its count of failed rounds reads does not read ({refusal})"
-    return f"{head}: {said}; {recorded}. Way out: restore {record}: {_RESTORE}."
+        said = f"a record its count of failed rounds reads does not read ({unread.fault})"
+    restore = f"restore {record}: {_RESTORE}"
+    if unread is None or unread.way_out is None:
+        ways = f"Way out: {restore}"
+    elif unread.way_out == ucg_records.READABLE_WAY_OUT:
+        ways = f"Way out: {unread.way_out}, {_CALL_AGAIN}"
+    else:
+        ways = f"Ways out: {unread.way_out}; or {restore}"
+    return f"{head}: {said}; {recorded}. {ways}."
 
 
 def _record_story_start(project_root: Path, call: _Call, story: str, checks: dict, fix_round: str | None) -> _Started:
@@ -3145,19 +3170,18 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
     try:
         held = ucg_records.tip_entries(common_dir, segment, checked=True)
     except ucg_records.UnreadRecord as unread:
-        return _Started(None, True, _stop_line(story, unread_stop(unread), None, None, str(unread)))
+        return _Started(None, True, _stop_line(story, unread_stop(unread), None, None, unread))
     opened = next((entry for entry in held if entry.get("entry") == ucg_records.SEGMENT_OPEN_ENTRY), {})
     run = ucg_records.run_of(common_dir, {"session_id": call.handoff.session_id}, call.claude)
     tips = _branch_tips(project_root, opened, checks["branch"]["current"])
-    epic_branch = opened.get("epic_branch", {}).get("name")
     try:
         rounds = ucg_records.failed_rounds(
-            common_dir, segment, story, fix_round=fix_round, route=route, epic_branch=epic_branch, epic_tip=tips.get(epic_branch)
+            common_dir, segment, story, fix_round=fix_round, route=route, epic_tip=tips.get(opened.get("epic_branch", {}).get("name"))
         )
-    except ucg_records.UnreadRecord as unread:
-        stop, refusal = unread_stop(unread), str(unread)
+    except ucg_records.UnreadRecord as error:
+        stop, unread = unread_stop(error), error
         if unread.path == path:
-            return _Started(None, True, _stop_line(story, stop, None, None, refusal))
+            return _Started(None, True, _stop_line(story, stop, None, None, unread))
         # The start stopped before it could count: it reads no other tip record, and records no outcome, which a later
         # start records.
         rounds, outcome = None, None
@@ -3166,7 +3190,7 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
         outcome = None if before is None else story_outcome(project_root, common_dir, segment, run, before)
         reason = _stop_of(rounds, limit, route)
         shrunk = str(ucg_records.record_path("gate-worktrees", common_dir)) if reason == ucg_records.SHRUNK_STOP else None
-        stop, refusal = (None if reason is None else {"reason": reason, "limit": limit, "record": shrunk}), None
+        stop, unread = (None if reason is None else {"reason": reason, "limit": limit, "record": shrunk}), None
     entry = {
         "schema": ucg_records.TIP_SCHEMA,
         "entry": ucg_records.STORY_START_ENTRY,
@@ -3181,12 +3205,13 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
         "interpreter": {"real_path": os.path.realpath(sys.executable), "version": platform.python_version()},
         ucg_records.STORY_OUTCOME: outcome,
         ucg_records.FAILED_ROUNDS: None if rounds is None else rounds.recorded(),
+        ucg_records.FAILED_ROUNDS_CARRIED: None if rounds is None else rounds.carried(),
         ucg_records.FAILED_ROUND_STOP: stop,
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     record_io.append(path, entry)
     if stop is not None:
-        return _Started(rounds, True, _stop_line(story, stop, rounds, pin_common.entry_hash(entry), refusal))
+        return _Started(rounds, True, _stop_line(story, stop, rounds, pin_common.entry_hash(entry), unread))
     if route == ucg_records.DECISION_PENDING and rounds.count >= limit:
         return _Started(rounds, False, _pending_line(story, rounds, limit))
     return _Started(rounds, False, None)
