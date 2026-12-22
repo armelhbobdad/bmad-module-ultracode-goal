@@ -26,16 +26,31 @@ and ``CallSpent`` for one whose way out does not lead back to the same call.
 
 ``pin-break-ruling`` is the pin break: a pinned input changed inside a segment,
 and the operator wants the change now, under the same segment. The step takes the
-two classes of ``PIN_BREAK_CLASSES``, and refuses once the pin history holds a pin
-break of the current segment. The answer's first line is ``class: <class>``, its
-second ``boundary: <boundary>``, and everything after the second line is the
+two classes of ``PIN_BREAK_CLASSES``. The answer's first line is ``class: <class>``,
+its second ``boundary: <boundary>``, and everything after the second line is the
 operator's written ruling, kept as given. White space around the class and around
 the boundary is no part of either. The boundary is the key of the story the break
 stands after, or the operator's own words where no story of the segment has
 closed. It is checked to stand on that one line and not to be blank, and is
 compared with no record. The entry holds ``segment``, the current one,
 ``ruling_class``, ``boundary`` and ``ruling``, and the step writes no record
-beside it. The next launch writes the new pin (preflight_check.py).
+beside it. The next launch writes the new pin (preflight_check.py), and writes the
+entry's sha256 into the segment record, which is how a launch tells an entry it
+consumed (``launch_steps.pending_entries``).
+
+The step reads the answer first. It then refuses, exit 1, once the pin history
+holds a pin break of the current segment, and, once it has counted those, while
+the step log holds a pin-break ruling no launch has consumed, written through this
+step or added by hand, whatever segment it names: the next launch consumes every
+one that waits. That refusal names the step log and the time of the last ruling
+that waits (its ``written_at``, or, where that is absent, no text or blank, words
+that say its entry gives no time), says that it waits for the next segment launch,
+which consumes it, and names the same two ways out as the first: restore the
+pinned inputs, or declare the boundary in ``/ucg-resolve``, which ends the
+segment. To tell what waits, the step reads the step log and every segment
+record, once it has found that none of them that is there is other than a regular
+file; where the step log does not read as it stands, its end is closed first, as
+below, so that a piece an append cut off is named, and then read past.
 
 ``boundary-declaration`` ends the current segment. Its answer is the operator's
 own words, kept as given: any text that is not blank declares the boundary. The
@@ -125,13 +140,18 @@ whose reason is on stderr: no slot, an answer file that is absent, no regular
 file, no UTF-8 text or blank, a second pin break of a segment, a second close of
 a RED, a pin break asked
 for where either pin-history copy is absent or does not read (its way out is the
-broken-state ruling, named as the step of `/ucg-resolve` that writes it), a
+broken-state ruling, named as the step of `/ucg-resolve` that writes it), a pin
+break asked for while a pin-break ruling no launch has consumed waits in the step
+log, or where the step log or a segment record is no regular file, or a segment
+record does not read, one a newer release wrote a line of among them (what waits
+cannot be told then), a
 boundary declaration ``lib/boundary.py`` refuses, a broken-state ruling the
 state refuses, a step log that does not read, a write that failed. Exit 2 on a kind the table does not hold, an answer the step does
 not take (a RED close of an integrity RED among them) and arguments it does not take. None of those records a decision. One
 over a step log that does not read may leave that log's lock file,
 ``resolve/step-log.jsonl.lock``, empty, and a declaration refused over one that
-ended in a piece leaves the entry that names the piece.
+ended in a piece leaves the entry that names the piece, as does a pin break refused
+for a ruling that waits or for a segment record that does not read.
 
 Exit 1 too where the entry stands in the step log and the call failed all the
 same: the write of the entry failed once the whole of it was there, the records
@@ -280,8 +300,32 @@ def _pin_breaks(common_dir: Path, segment: str) -> list[dict]:
     ]
 
 
+def _unconsumed_breaks(common_dir: Path) -> list[dict]:
+    """The pin-break rulings the step log holds that no launch has consumed, in order, read by the reader a launch tells
+    what it consumes by (launch_steps.pending_entries): of any segment, since the next launch consumes every entry that
+    waits, whatever segment it names. The step log and each segment record are looked at before anything reads them, so
+    a pipe in the place of one refuses the call. Where the step log does not read as it stands, its end is closed first,
+    as a write closes it: a piece an append cut off is named, and the log then reads; a line that does not read, or one
+    a newer release wrote, refuses the call there. Raises record_io.RecordError, a record a newer release wrote among
+    them, where the step log or a segment record does not read, and WriteRefused where the step log does not read once
+    its end is closed: whether a launch consumed an entry cannot be told then."""
+    log = ucg_records.record_path("step-log", common_dir)
+    records = [
+        ucg_records.record_path("segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD)
+        for name in pin_common.segments_latest_first(common_dir)
+    ]
+    for path in (log, *records):
+        launch_steps.refuse_special_file(path)
+    try:
+        launch_steps.step_log_entries(common_dir)
+    except record_io.RecordError:
+        _close_end(log)
+    return [entry for entry, _digest in launch_steps.pending_entries(common_dir) if entry["entry"] == launch_steps.PIN_BREAK_RULING]
+
+
 def _pin_break(call: Call) -> Step:
-    """The segment's one pin break. The answer is read first, then the breaks the segment has had are counted."""
+    """The segment's one pin break. The answer is read first, then the breaks the segment has had are counted, and then
+    the step log is read for a ruling that waits for the launch that consumes it."""
     ruling_class, boundary, ruling = _pin_break_answer(call.answer)
     segment = pin_common.current_segment(call.common_dir)
     breaks = _pin_breaks(call.common_dir, segment)
@@ -293,6 +337,21 @@ def _pin_break(call: Call) -> Step:
             f"the segment {segment} has had its one pin break, {made}. The ways out: restore the pinned inputs, or declare "
             "the boundary in `/ucg-resolve`, which ends the segment. Do not make the same call again: neither way out "
             "leads back to it"
+        )
+    # A ruling that waits is looked for after the count. The count's refusal holds for the rest of the segment, past the
+    # launch that consumes such a ruling, so where both hold it is the one that tells the operator most, and it stands as
+    # it did. Neither hides a way out of the other: both name the same two, and the broken-state ruling that a history
+    # which cannot be counted asks for is one the next launch consumes beside a ruling that waits.
+    unconsumed = _unconsumed_breaks(call.common_dir)
+    if unconsumed:
+        made = unconsumed[-1].get("written_at")
+        if not isinstance(made, str) or not made.strip():
+            made = "a time its entry does not give"
+        raise CallSpent(
+            f"the step log {ucg_records.record_path('step-log', call.common_dir)} holds a pin-break ruling no launch has "
+            f"consumed, written at {made}: it waits for the next segment launch, which consumes it. The ways out: restore "
+            "the pinned inputs, or declare the boundary in `/ucg-resolve`, which ends the segment. Do not make the same "
+            "call again: neither way out leads back to it"
         )
     return Step({"segment": segment, "ruling_class": ruling_class, "boundary": boundary, "ruling": ruling}, [])
 
