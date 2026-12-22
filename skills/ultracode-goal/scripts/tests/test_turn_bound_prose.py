@@ -411,6 +411,11 @@ _RECORD_ONLY = {
         ("Record the operator's answer, delete only the sidecar, and leave `{workf", "417dfc3ed618"),
         # Another sense: a moved criterion's number.
         ("An AC the operator moves out of the story in writing needs no record, an", "cb100990a337"),
+        # Another sense: the count of a story's failed rounds, and what restarts it.
+        ("A stop they do not grant stays pending, whatever becomes of its sidecar,", "6cda1487f1b4"),
+        ("### The closes that restart a story's count: `ac-amendment-close`, `plan", "eabce268ec29"),
+        ("Its entry restarts the story's count of failed rounds, so the story has ", "63aa69b6b1ba"),
+        ("One of the two closes above restarts its story's count and leaves the st", "53fed19074f5"),
     },
     "ucg-status": {
         ("- **The `[machine-derived]` suffix is exclusive.** Only two rendered fie", "420d1a091cf7"),

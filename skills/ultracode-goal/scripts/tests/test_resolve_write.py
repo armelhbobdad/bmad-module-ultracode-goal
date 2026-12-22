@@ -19,6 +19,17 @@
   override `/ucg-resolve` re-applies nor the next preflight's scan raises that
   RED again; a close of an integrity RED, one of another form and a second
   close of one RED are refused, and write nothing.
+- `test_grant_entry_and_pending_stops`: the grant of more rounds, one step-log
+  entry that names the story and the sha256 of the stop's story-start entry, and
+  the pending limit stops as the script lists them, over real story starts; after
+  the grant the story's next start counts from 0.
+- `test_grant_and_close_entries_refused`, `test_grant_and_close_entries_twin` and
+  `test_grant_and_close_entries_name_exits`: each grant and each close with nothing
+  behind it exits 1 and writes nothing, is written once the check it falls to is
+  taken out of a copy of the scripts, and names what it found and its way out.
+- Beside those three steps: a close written while its sidecar is open and where
+  that is looked for, the answer forms, the records that do not read, the
+  listing's options and its handoff slot, and the kinds taken from the vocabulary.
 - Beside those: a line the operator added by hand with no line feed stays an
   entry of its own, a piece an append cut off is named by the next write, the
   operator's own bad line is refused, the order of a write's acts and the locks
@@ -45,6 +56,7 @@ import sys
 import textwrap
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 import pytest
 
@@ -872,7 +884,8 @@ _WRITER_PLACE = (f"ultracode-goal/scripts/{_WRITER}", "_write")
 # it, and whose line of the boundary pass looks at its file; and the one writer, whose step of a boundary declaration
 # looks at it first, whose step of a broken-state ruling names it in a refusal, and whose step of a pin break looks at
 # it, and closes its end, before it reads it for a ruling that waits (_unconsumed_breaks), and names it in the refusal of
-# one. The health check's parser names a subcommand `queue`, which writes a file of its own.
+# one, and whose step of a grant reads the grants it holds (_grants). The health check's parser names a subcommand
+# `queue`, which writes a file of its own.
 _PLACES = {
     (_RECORDS, "the module"),
     (_RECORDS, "failed_rounds"),
@@ -891,6 +904,7 @@ _PLACES = {
     (f"ultracode-goal/scripts/{_WRITER}", "_broken_state"),
     (f"ultracode-goal/scripts/{_WRITER}", "_unconsumed_breaks"),
     (f"ultracode-goal/scripts/{_WRITER}", "_pin_break"),
+    (f"ultracode-goal/scripts/{_WRITER}", "_grants"),
     _WRITER_PLACE,
 }
 # The kind of one of the logs, or its file's name or path, as a whole string: no sentence.
@@ -1098,3 +1112,738 @@ def test_red_close_written_and_honoured(case, launch_repository, tmp_path, monke
         sidecar = _red_ids_call(pinned, impl, *words)
         assert [red["id"] for red in sidecar["reds"]] == [red_id for red_id in (first, other) if red_id not in closed]
         assert [tombstone["id"] for tombstone in sidecar["resolved"]] == sorted(closed)
+
+
+# ---------------------------------------------------------------------------
+# The grant of more rounds, the closes that restart the count, and the listing of the pending limit stops
+# ---------------------------------------------------------------------------
+
+_STORY, _OTHER_STORY = "61-1-sample-story", "61-2-sample-story"
+# The step kinds and the escalation kinds, spelled here on their own.
+_GRANT, _AMENDMENT_CLOSE, _PLANNING_CLOSE = "failed-round-grant", "ac-amendment-close", "planning-change-close"
+_AMENDMENT, _PLANNING, _AT_THE_LIMIT = "ac-amendment-needed", "planning-change-needed", "failed-round-limit"
+_CLOSED_BY = {_AMENDMENT_CLOSE: _AMENDMENT, _PLANNING_CLOSE: _PLANNING}
+_ROUND_WORDS = "  Sample words of the answer.\n\n  On more lines.  \n"
+_OPENING = "UltraCode-Goal: resolve_write.py recorded no decision: "
+
+
+class _Start(NamedTuple):
+    """A story start as made: its entry, the sha256 of that entry's line, the segment it lies in, and its stderr."""
+
+    entry: dict
+    sha: str
+    segment: str
+    said: str
+
+
+class _Limited(_Pinned):
+    """A pinned repository whose segment holds the limit `limit` on failed rounds and its implementation-artifacts folder,
+    as `folder` where one is given, and the starts, the sidecars and the listing of its stories."""
+
+    def __init__(self, fixture, tmp_path: Path, scripts: Path = _SCRIPTS, *, limit: int = 1, folder: str | None = None):
+        self.impl = fixture.repo / "_bmad-output" / "implementation-artifacts"
+        super().__init__(fixture, tmp_path, scripts, values={"implementation_artifacts": folder or str(self.impl), "max_failed_rounds": limit})
+
+    def tip(self, segment: str | None = None) -> Path:
+        return self.state_root / "tip" / f"{segment or self.segment}.jsonl"
+
+    def started(self, *options: str, story: str = _STORY, code: int = 0) -> _Start:
+        """A story start of `story` with `options`, in a session of its own, which must exit `code`."""
+        named = ("--project-root", str(self.repo), "--impl-artifacts", str(self.impl))
+        words = [str(self.script.with_name("preflight_check.py")), *named, "--assert-armed", "--story", story, *options]
+        done = self.session(self.call(words)).done
+        assert done.returncode == code, (done.stdout, done.stderr)
+        line = self.tip().read_bytes().splitlines(keepends=True)[-1]
+        entry = json.loads(line)
+        assert (entry["entry"], entry["story"]) == ("story-start", story)
+        return _Start(entry, hashlib.sha256(line).hexdigest(), self.segment, done.stderr)
+
+    def at_the_limit(self, story: str = _STORY, *, plain: bool = False) -> _Start:
+        """A start of `story` the limit stops: one that opens a fix round, or a plain one."""
+        start = self.started(*(() if plain else ("--fix-round", "review")), story=story, code=1)
+        assert start.entry["failed_round_stop"]["reason"] == "limit"
+        return start
+
+    def with_no_gate_cycle(self, story: str = _STORY) -> _Start:
+        """A start of `story` that stops for another reason than the limit: it names the gate loop, once the Epic branch
+        moved past the story's latest start, and no gate cycle of the story is on record."""
+        _git_helper().git(self.repo, "commit", "-q", "--allow-empty", "-m", "Sample work")
+        start = self.started("--fix-round", "gate", story=story, code=1)
+        assert start.entry["failed_round_stop"]["reason"] == "no-gate-cycle"
+        return start
+
+    def next_segment(self, limit: int) -> None:
+        """The boundary declared, and the next segment launched with the limit `limit`."""
+        _by_hand(self, json.dumps(_declaration(5)) + "\n")
+        values = json.dumps({"implementation_artifacts": str(self.impl), "max_failed_rounds": limit})
+        script = self.script.with_name("preflight_check.py")
+        done = self.fixture.run(script=script, kernel_form=True, args=("--workflow-values", values))
+        assert done.returncode == 0, done.stderr
+        earlier, self.segment = self.segment, json.loads(done.stdout)["launch"]["segment"]
+        assert self.segment > earlier
+
+    def sidecar(self, kind: str, *, decision: str = "Sample decision.", story: str = _STORY) -> dict:
+        """The story's open escalation sidecar, as the stage text writes one; its fields."""
+        self.impl.mkdir(parents=True, exist_ok=True)
+        body = {"source": f"sample/{story}.md:1", "kind": kind, "decision_needed": decision, "evidence": "sample"}
+        (self.impl / f"escalation-{story}.json").write_text(json.dumps(body), encoding="utf-8")
+        return body
+
+    def closed_in_decisions(self, sidecar: dict) -> str:
+        """The close of `sidecar` in the decisions file, under its own id; the id."""
+        _records()
+        import red_ids
+
+        minted = red_ids.mint_id(sidecar["kind"], sidecar["source"], sidecar["decision_needed"])
+        body = {"decisions": [{"id": minted, "answer": "Sample answer.", "action": "close"}]}
+        (self.impl / ".decisions.json").write_text(json.dumps(body), encoding="utf-8")
+        return minted
+
+    def listing(self, **changed) -> str:
+        """The shell text of one call that lists the pending limit stops."""
+        return self.call([str(self.script.with_name(_WRITER)), "--pending-limit-stops"], **changed)
+
+    def listed(self) -> list[dict]:
+        """The pending limit stops as the script lists them: it says nothing on stderr and leaves every file as it was."""
+        call, before = self.listing(), self.files()
+        done = self.session(call).done
+        assert (done.returncode, done.stderr) == (0, ""), done.stderr
+        assert _changed_files(before, self.files(), self) == []
+        assert not list(self.slots.glob("*.json"))
+        printed = json.loads(done.stdout)
+        assert list(printed) == ["pending_limit_stops"]
+        return printed["pending_limit_stops"]
+
+
+def _grant_of(stop: _Start, story: str | None = None) -> str:
+    """The answer that grants the stop of the start `stop`."""
+    return f"story: {story or stop.entry['story']}\nstop: {stop.sha}\n{_ROUND_WORDS}"
+
+
+def _close_of(story: str = _STORY) -> str:
+    return f"story: {story}\n{_ROUND_WORDS}"
+
+
+def _item(stop: _Start) -> dict:
+    """What the listing holds of the start `stop`."""
+    return {
+        "story": stop.entry["story"],
+        "stop_sha256": stop.sha,
+        "count": stop.entry["failed_rounds"]["count"],
+        "limit": stop.entry["failed_round_stop"]["limit"],
+        "loop": stop.entry["failed_rounds"]["fix_round"],
+        "segment": stop.segment,
+        "written_at": stop.entry["written_at"],
+    }
+
+
+def _recorded(pinned: _Pinned, answer: str, kind: str, **fields) -> dict:
+    """The entry of the write of `answer` to the step `kind`, which must hold `fields` beside the common ones, and be all
+    the call changes."""
+    call = _write(pinned, answer, kind=kind)
+    earlier, before, files = _entries(_log(pinned)), datetime.now(timezone.utc), pinned.files()
+    done = pinned.launched(call).done
+    [*held, entry] = _entries(_log(pinned))
+    assert held == earlier
+    assert json.loads(done.stdout) == {"entry": entry, "step_log": str(_log(pinned))} and done.stderr == ""
+    common = {"schema": 1, "entry": kind, "session_id": _stand_in().SESSION_ID, "records": [], "answer": answer}
+    assert entry == {**common, "written_at": _time_in(entry, before), **fields}
+    log = _log(pinned)
+    assert set(_changed_files(files, pinned.files(), pinned)) <= {str(log), f"{log}.lock", str(log.parent)}
+    return entry
+
+
+def _granted(pinned: _Pinned, stop: _Start) -> dict:
+    return _recorded(pinned, _grant_of(stop), _GRANT, story=stop.entry["story"], stop_sha256=stop.sha)
+
+
+_GRANTED = [
+    "a-stop-with-no-escalation-sidecar",
+    "a-stop-with-its-escalation-sidecar",
+    "a-decision-pending-start-between-the-stop-and-the-grant",
+    "a-second-stop-of-one-story-after-a-grant",
+    "a-stop-of-another-reason-never-listed",
+    "a-grant-after-which-the-next-start-counts-from-0",
+]
+
+
+@pytest.mark.parametrize("case", _GRANTED)
+def test_grant_entry_and_pending_stops(case, launch_repository, tmp_path):
+    pinned = _Limited(launch_repository, tmp_path, limit=2 if case.endswith("counts-from-0") else 1)
+    if case == "a-stop-of-another-reason-never-listed":
+        # The other reason before the story's limit stop, after it, and on a story that has no other.
+        pinned.with_no_gate_cycle(_OTHER_STORY)
+        assert pinned.listed() == []
+        pinned.with_no_gate_cycle()
+        stop = pinned.at_the_limit()
+        pinned.with_no_gate_cycle()
+        assert pinned.listed() == [_item(stop)]
+        return
+    if case.endswith("counts-from-0"):
+        first = pinned.started("--fix-round", "review")
+        assert first.entry["failed_rounds"]["count"] == 1 and pinned.listed() == []
+        stop = pinned.at_the_limit()
+        grant = _granted(pinned, stop)
+        after = pinned.started()
+        assert after.said.splitlines() == [
+            f"UltraCode-Goal: the story {_STORY} counts its failed rounds from 0 again after the {_GRANT} entry of the step log written "
+            f"at {grant['written_at']} in the session {grant['session_id']}; the story-start entry it names recorded the fix-round loop review."
+        ]
+        assert after.entry["failed_rounds"] == {"fix_round": None, "count": 0, "counted": False, "repeat": False, "gate_starts": 0, "resets": 1}
+        assert after.entry["failed_round_stop"] is None
+        # The limit's rounds are the story's again, the one the stop interrupted the first of them.
+        assert pinned.started("--fix-round", "review").entry["failed_rounds"]["count"] == 1
+        assert pinned.at_the_limit().entry["failed_rounds"]["count"] == 2
+        return
+    stop = pinned.at_the_limit()
+    if case == "a-stop-with-no-escalation-sidecar":
+        assert not list(pinned.repo.rglob("escalation-*"))
+    else:
+        pinned.sidecar(_AT_THE_LIMIT, decision=stop.said.strip())
+    assert pinned.listed() == [_item(stop)]
+    if case.startswith("a-decision-pending"):
+        between = pinned.started(code=1)
+        assert between.entry["failed_round_stop"] is None and between.sha != stop.sha
+        assert pinned.listed() == [_item(stop)]
+    _granted(pinned, stop)
+    assert pinned.listed() == []
+    if case.startswith("a-second-stop"):
+        (pinned.impl / f"escalation-{_STORY}.json").unlink()
+        pinned.started()
+        later = pinned.at_the_limit()
+        assert later.sha != stop.sha and pinned.listed() == [_item(later)]
+        _granted(pinned, later)
+        assert pinned.listed() == []
+
+
+# Each call refused: the kind, what stands before it, which returns the answer, and the words the refusal holds of what it
+# found and of its way out, `{...}` standing for what the case gives.
+
+
+class _Asked(NamedTuple):
+    """An answer a case gives, and what the refusal must name of what it found."""
+
+    answer: str
+    names: list[str]
+
+
+def _never_stopped(pinned: _Limited) -> _Asked:
+    plain = pinned.started()
+    return _Asked(_grant_of(plain), [f"no stop of the story {_STORY} is recorded", plain.sha, f"the story {_STORY} has none"])
+
+
+def _granted_already(pinned: _Limited) -> _Asked:
+    stop = pinned.at_the_limit()
+    entry = _granted(pinned, stop)
+    return _Asked(_grant_of(stop), [stop.sha, f"is granted already, by the entry of the step log written at {entry['written_at']}"])
+
+
+def _of_another_reason(pinned: _Limited) -> _Asked:
+    stop = pinned.with_no_gate_cycle()
+    return _Asked(_grant_of(stop), [stop.sha, "is no stop at the limit: its reason is `no-gate-cycle`", "the line its own start printed"])
+
+
+def _of_another_story(pinned: _Limited) -> _Asked:
+    others, own = pinned.at_the_limit(story=_OTHER_STORY), pinned.at_the_limit()
+    named = [f"no stop of the story {_STORY} is recorded", others.sha, f"the one of the story {_STORY} has the sha256 {own.sha}"]
+    return _Asked(_grant_of(others, _STORY), named)
+
+
+def _an_earlier_one(pinned: _Limited) -> _Asked:
+    earlier, later = pinned.at_the_limit(), pinned.at_the_limit(plain=True)
+    return _Asked(_grant_of(earlier), [earlier.sha, "stopped at the limit after it", later.entry["written_at"], f"has the sha256 {later.sha}"])
+
+
+def _a_counted_start_after(pinned: _Limited) -> _Asked:
+    stop = pinned.at_the_limit()
+    pinned.next_segment(5)
+    after = pinned.started("--fix-round", "review")
+    assert after.entry["failed_rounds"]["counted"] is True
+    return _Asked(_grant_of(stop), [stop.sha, f"opened a fix round after it, at {after.entry['written_at']}", f"the story {_STORY} has none"])
+
+
+def _no_sidecar(kind: str):
+    def made(pinned: _Limited) -> _Asked:
+        # Another story's sidecar of that kind is open.
+        pinned.sidecar(_CLOSED_BY[kind], story=_OTHER_STORY)
+        return _Asked(_close_of(), [f"there is no escalation sidecar at {pinned.impl / f'escalation-{_STORY}.json'}"])
+
+    return made
+
+
+def _of_kind(held: str):
+    def made(pinned: _Limited) -> _Asked:
+        pinned.sidecar(held)
+        return _Asked(_close_of(), [f"escalation-{_STORY}.json holds the kind `{held}`"])
+
+    return made
+
+
+def _closed_already(kind: str):
+    def made(pinned: _Limited) -> _Asked:
+        pinned.closed_in_decisions(pinned.sidecar(_CLOSED_BY[kind]))
+        return _Asked(_close_of(), [f"escalation-{_STORY}.json is closed already", "`.decisions.json` holds its close"])
+
+    return made
+
+
+def _unreadable_sidecar(pinned: _Limited) -> _Asked:
+    pinned.impl.mkdir(parents=True, exist_ok=True)
+    (pinned.impl / f"escalation-{_STORY}.json").write_text("{no object", encoding="utf-8")
+    return _Asked(_close_of(), [f"escalation-{_STORY}.json cannot be read"])
+
+
+_OTHER_CLOSE = {_AMENDMENT_CLOSE: _PLANNING_CLOSE, _PLANNING_CLOSE: _AMENDMENT_CLOSE}
+_CLOSE_NAMES = {_AMENDMENT_CLOSE: "an-amendment-close", _PLANNING_CLOSE: "a-planning-change-close"}
+_ROUND_REFUSALS = {
+    "a-grant-for-a-story-with-no-pending-limit-stop": (_GRANT, _never_stopped),
+    "a-second-grant-for-a-stop-already-granted": (_GRANT, _granted_already),
+    "a-grant-for-a-stop-of-another-reason": (_GRANT, _of_another_reason),
+    "a-grant-for-a-stop-of-another-story": (_GRANT, _of_another_story),
+    "a-grant-for-an-earlier-limit-stop-while-a-later-one-is-pending": (_GRANT, _an_earlier_one),
+    "a-grant-for-a-limit-stop-a-counted-start-followed": (_GRANT, _a_counted_start_after),
+    **{f"{name}-with-no-sidecar": (kind, _no_sidecar(kind)) for kind, name in _CLOSE_NAMES.items()},
+    **{f"{name}-with-the-sidecar-of-the-other-close": (kind, _of_kind(_CLOSED_BY[_OTHER_CLOSE[kind]])) for kind, name in _CLOSE_NAMES.items()},
+    **{f"{name}-with-a-limit-stops-sidecar": (kind, _of_kind(_AT_THE_LIMIT)) for kind, name in _CLOSE_NAMES.items()},
+    **{f"{name}-with-a-hand-off": (kind, _of_kind("story-decomposed")) for kind, name in _CLOSE_NAMES.items()},
+    **{f"{name}-with-a-sidecar-closed-already": (kind, _closed_already(kind)) for kind, name in _CLOSE_NAMES.items()},
+    **{f"{name}-with-a-sidecar-that-does-not-read": (kind, _unreadable_sidecar) for kind, name in _CLOSE_NAMES.items()},
+}
+
+
+def _asked(case: str, fixture, tmp_path: Path, scripts: Path = _SCRIPTS) -> tuple[subprocess.CompletedProcess, _Asked, list[str], list[dict]]:
+    """The call of `case`, made with `scripts`: the finished call, what was asked, the files it changed and the entries it
+    added to the step log."""
+    kind, made = _ROUND_REFUSALS[case]
+    pinned = _Limited(fixture, tmp_path, scripts)
+    asked = made(pinned)
+    call = _write(pinned, asked.answer, kind=kind)
+    held, before = _entries(_log(pinned)), pinned.files()
+    done = pinned.session(call).done
+    return done, asked, _changed_files(before, pinned.files(), pinned), _entries(_log(pinned))[len(held) :]
+
+
+def _refusal_problems(done: subprocess.CompletedProcess, changed: list[str], added: list[dict]) -> list[str]:
+    """How a call differs from one refused for the state of the records, which writes nothing."""
+    checks = {
+        "it exits 1": done.returncode == 1,
+        "it prints nothing": done.stdout == "",
+        "one line says why": len(done.stderr.splitlines()) == 1 and done.stderr.startswith(_OPENING),
+        "it writes nothing": (changed, added) == ([], []),
+    }
+    return [name for name, holds in checks.items() if not holds]
+
+
+@pytest.mark.parametrize("case", list(_ROUND_REFUSALS))
+def test_grant_and_close_entries_refused(case, launch_repository, tmp_path):
+    done, _asked_for, changed, added = _asked(case, launch_repository, tmp_path)
+    assert _refusal_problems(done, changed, added) == [], (done.stdout, done.stderr, changed)
+
+
+# The check each refused case falls to, by the text a Twin takes it out of the script with: the anchor, and what is put
+# in its place.
+_NO_SUCH_STOP = ("        found = _no_such_stop(story, sha256)\n", "        found = None\n")
+_NO_SIDECAR = ('        found = f"there is no escalation sidecar at {path}"\n', "        found = None\n")
+_UNREAD_SIDECAR = ('        found = f"the escalation sidecar {path} cannot be read"\n', "        found = None\n")
+_ANOTHER_KIND = ('    elif sidecar["kind"] != kind:\n', "    elif False:\n")
+_CLOSED_ONE = ('    elif sidecar["state"] != "open":\n', "    elif False:\n")
+_CHECKS_REMOVED = {
+    "a-grant-for-a-story-with-no-pending-limit-stop": _NO_SUCH_STOP,
+    "a-second-grant-for-a-stop-already-granted": ("    if stop.grant is not None:\n", "    if False:\n"),
+    "a-grant-for-a-stop-of-another-reason": ("    if stop.reason != ucg_records.LIMIT_STOP:\n", "    if False:\n"),
+    "a-grant-for-a-stop-of-another-story": (
+        "stop for stop in _stops(call.common_dir) if stop.story == story]\n",
+        "stop for stop in _stops(call.common_dir)]\n",
+    ),
+    "a-grant-for-an-earlier-limit-stop-while-a-later-one-is-pending": ("    if stop.stopped_again is not None:\n", "    if False:\n"),
+    "a-grant-for-a-limit-stop-a-counted-start-followed": ("    if stop.went_on is not None:\n", "    if False:\n"),
+    **{f"{name}-with-no-sidecar": _NO_SIDECAR for name in _CLOSE_NAMES.values()},
+    **{f"{name}-with-the-sidecar-of-the-other-close": _ANOTHER_KIND for name in _CLOSE_NAMES.values()},
+    **{f"{name}-with-a-limit-stops-sidecar": _ANOTHER_KIND for name in _CLOSE_NAMES.values()},
+    # A hand-off is neither of the kind nor open: its kind is the check met first, and the one removed takes both.
+    **{
+        f"{name}-with-a-hand-off": ('    elif sidecar["kind"] != kind:\n        found =', '    elif sidecar["kind"] != kind:\n        _ =')
+        for name in _CLOSE_NAMES.values()
+    },
+    **{f"{name}-with-a-sidecar-closed-already": _CLOSED_ONE for name in _CLOSE_NAMES.values()},
+    **{f"{name}-with-a-sidecar-that-does-not-read": _UNREAD_SIDECAR for name in _CLOSE_NAMES.values()},
+}
+
+
+@pytest.mark.parametrize("case", list(_ROUND_REFUSALS))
+def test_grant_and_close_entries_twin(case, launch_repository, tmp_path):
+    line, instead = _CHECKS_REMOVED[case]
+    scripts = _copy_of_scripts(tmp_path / "sample-skill-root")
+    source = (scripts / _WRITER).read_text(encoding="utf-8")
+    assert source.count(line) == 1, line
+    (scripts / _WRITER).write_text(source.replace(line, instead), encoding="utf-8")
+    done, asked, changed, added = _asked(case, launch_repository, tmp_path, scripts)
+    assert done.returncode == 0, done.stderr
+    # The entry the shipped script refuses is written, so the check of the refused case reports it.
+    kind, _made = _ROUND_REFUSALS[case]
+    assert [(entry["entry"], entry["story"], entry["answer"]) for entry in added] == [(kind, _STORY, asked.answer)]
+    assert _refusal_problems(done, changed, added) == ["it exits 1", "it prints nothing", "one line says why", "it writes nothing"]
+
+
+_ANSWERS_A_STOP = "A grant answers a pending limit stop, which `/ucg-resolve` lists: "
+_ANSWERED_BY = {
+    _AMENDMENT_CLOSE: f"An amendment close answers an open `{_AMENDMENT}` escalation of the story",
+    _PLANNING_CLOSE: f"A planning-change close answers an open `{_PLANNING}` escalation of the story",
+}
+_NOT_AGAIN = "Do not make the same call again"
+
+
+@pytest.mark.parametrize("case", list(_ROUND_REFUSALS))
+def test_grant_and_close_entries_name_exits(case, launch_repository, tmp_path):
+    kind, _made = _ROUND_REFUSALS[case]
+    done, asked, _changed, _added = _asked(case, launch_repository, tmp_path)
+    [line] = done.stderr.splitlines()
+    assert line.startswith(_OPENING), line
+    assert [words for words in (*asked.names, _ANSWERS_A_STOP if kind == _GRANT else _ANSWERED_BY[kind]) if words not in line] == [], line
+    # The one refusal whose way out leads back to the same call says so, and no other does.
+    if case.endswith("does-not-read"):
+        assert "put back a file that reads" in line and line.endswith("Once that is cleared, make the same call again.") and _NOT_AGAIN not in line
+    else:
+        assert line.endswith(f"{_NOT_AGAIN}.") and line.count("the same call again") == 1, line
+    if case.endswith("closed-already"):
+        assert "delete that sidecar" in line, line
+
+
+# Beside the named tests: the closes as written, and what each reads.
+
+
+# The implementation-artifacts folder as the segment's record holds it.
+_FOLDERS = {
+    "an-absolute-folder": None,
+    "a-folder-under-the-project-root-token": "{project-root}/_bmad-output/implementation-artifacts",
+    "a-folder-relative-to-the-project": "_bmad-output/implementation-artifacts",
+}
+
+
+@pytest.mark.parametrize("kind", list(_CLOSED_BY))
+@pytest.mark.parametrize("case", list(_FOLDERS))
+def test_a_close_written_while_its_sidecar_is_open(case, kind, launch_repository, tmp_path):
+    pinned = _Limited(launch_repository, tmp_path, folder=_FOLDERS[case])
+    stop = pinned.at_the_limit()
+    pinned.sidecar(_CLOSED_BY[kind])
+    _recorded(pinned, _close_of(), kind, story=_STORY)
+    # The step leaves the sidecar where it is, and the story's next start finds the reset.
+    assert (pinned.impl / f"escalation-{_STORY}.json").is_file()
+    if case == "an-absolute-folder":
+        (pinned.impl / f"escalation-{_STORY}.json").unlink()
+        after = pinned.started()
+        assert (after.entry["failed_rounds"]["count"], after.entry["failed_rounds"]["resets"]) == (0, 1)
+        # No grant names the stop and no later start counted, so it is pending still.
+        assert pinned.listed() == [_item(stop)]
+
+
+@pytest.mark.parametrize("case", ["in-the-checkout-the-call-is-made-from", "from-a-folder-below-its-top", "a-relative-folder-from-below-its-top"])
+def test_a_close_looks_in_the_checkout_of_its_call(case, launch_repository, tmp_path):
+    """A linked worktree has an artifacts folder of its own, where the call made there looks."""
+    held = "a-folder-relative-to-the-project" if case.startswith("a-relative") else "a-folder-under-the-project-root-token"
+    pinned = _Limited(launch_repository, tmp_path, folder=_FOLDERS[held])
+    pinned.sidecar(_AMENDMENT)
+    cwd = pinned.repo / "_bmad-output"
+    if case.startswith("in-the-checkout"):
+        cwd = tmp_path / "sample-checkout"
+        _git_helper().git(pinned.repo, "worktree", "add", "-q", "--detach", str(cwd))
+    words = [str(pinned.script.with_name(_WRITER)), "--kind", _AMENDMENT_CLOSE, "--answer-file", str(_answer_file(pinned, _close_of()))]
+    done = pinned.session(pinned.call(words, cwd)).done
+    if case.startswith("in-the-checkout"):
+        elsewhere = cwd / "_bmad-output" / "implementation-artifacts" / f"escalation-{_STORY}.json"
+        assert done.returncode == 1 and f"there is no escalation sidecar at {elsewhere}" in done.stderr, done.stderr
+        return
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("held", ["no-such-key", "an-empty-text", "no-text"])
+@pytest.mark.parametrize("kind", list(_CLOSED_BY))
+def test_a_close_with_no_folder_on_record(kind, held, launch_repository, tmp_path):
+    values = {"no-such-key": {}, "an-empty-text": {"implementation_artifacts": ""}, "no-text": {"implementation_artifacts": 7}}[held]
+    pinned = _Pinned(launch_repository, tmp_path, values=values)
+    call = _write(pinned, _close_of(), kind=kind)
+    before = pinned.files()
+    done = pinned.session(call).done
+    assert _refusal_problems(done, _changed_files(before, pinned.files(), pinned), _entries(_log(pinned))) == [], done.stderr
+    assert f"the record of the segment {pinned.segment} holds no folder under `implementation_artifacts`" in done.stderr
+    assert "declare the boundary in `/ucg-resolve`" in done.stderr and done.stderr.endswith("make the same call again.\n")
+
+
+@pytest.mark.parametrize("asked", ["the-listing", _GRANT, *_CLOSED_BY])
+def test_with_no_segment_record_that_reads(asked, launch_repository, tmp_path):
+    """With no segment record to read, what is pending is not known: no call reads it as nothing pending."""
+    pinned = _Limited(launch_repository, tmp_path)
+    stop = pinned.at_the_limit()
+    pinned.sidecar(_CLOSED_BY.get(asked, _AMENDMENT))
+    call = pinned.listing() if asked == "the-listing" else _write(pinned, _grant_of(stop) if asked == _GRANT else _close_of(), kind=asked)
+    (pinned.state_root / "segments").rename(pinned.state_root / "sample-segments")
+    before = pinned.files()
+    done = pinned.session(call).done
+    assert _refusal_problems(done, _changed_files(before, pinned.files(), pinned), _entries(_log(pinned))) == [], done.stderr
+    assert f"no segment record under {pinned.state_root} can be read" in done.stderr and "run preflight" in done.stderr
+
+
+# What a form refusal says, and each answer that is refused for its form: the kind, and the answer, {sha} standing for
+# the sha256 of the story's pending stop.
+_GRANT_FORM = "whose first line is `story: <story key>`, whose second line is `stop: <sha256>`"
+_CLOSE_FORM_OF = {
+    _AMENDMENT_CLOSE: "the amendment close takes an answer whose first line is `story: <story key>`",
+    _PLANNING_CLOSE: "the planning-change close takes an answer whose first line is `story: <story key>`",
+}
+_WRONG_FORMS = {
+    "a-grant-with-another-first-line": (_GRANT, f"red: {_STORY}\nstop: {{sha}}\nSample.\n"),
+    "a-grant-with-another-second-line": (_GRANT, f"story: {_STORY}\nstory: {{sha}}\nSample.\n"),
+    "a-grant-with-the-two-lines-turned-round": (_GRANT, f"stop: {{sha}}\nstory: {_STORY}\nSample.\n"),
+    "a-grant-with-no-story": (_GRANT, "story: \nstop: {sha}\nSample.\n"),
+    "a-grant-with-a-sha256-cut-short": (_GRANT, f"story: {_STORY}\nstop: 0123456789ab\nSample.\n"),
+    "a-grant-with-a-longer-sha256": (_GRANT, f"story: {_STORY}\nstop: {{sha}}0\nSample.\n"),
+    "a-grant-with-a-sha256-in-capitals": (_GRANT, f"story: {_STORY}\nstop: {'AB' * 32}\nSample.\n"),
+    "a-grant-with-no-words": (_GRANT, f"story: {_STORY}\nstop: {{sha}}\n \t\n"),
+    "a-grant-of-two-lines": (_GRANT, f"story: {_STORY}\nstop: {{sha}}"),
+    "a-grant-of-one-line": (_GRANT, f"story: {_STORY}"),
+    "a-grant-with-a-path-as-its-story": (_GRANT, f"story: ../{_STORY}\nstop: {{sha}}\nSample.\n"),
+    **{
+        f"{_CLOSE_NAMES[kind]}-{name}": (kind, answer)
+        for kind in _CLOSED_BY
+        for name, answer in {
+            "with-another-first-line": f"stop: {_STORY}\nSample.\n",
+            "with-no-story": "story:  \nSample.\n",
+            "with-no-words": f"story: {_STORY}\n \n",
+            "of-one-line": f"story: {_STORY}",
+            "with-a-slash-in-its-story": f"story: sample/{_STORY}\nSample.\n",
+            "with-a-backslash-in-its-story": f"story: sample\\{_STORY}\nSample.\n",
+            "with-two-dots-as-its-story": "story: ..\nSample.\n",
+            "with-one-dot-as-its-story": "story: .\nSample.\n",
+            "with-a-nul-in-its-story": f"story: {_STORY}\0x\nSample.\n",
+        }.items()
+    },
+}
+
+
+@pytest.mark.parametrize("case", list(_WRONG_FORMS))
+def test_a_round_answer_in_another_form(case, launch_repository, tmp_path):
+    kind, answer = _WRONG_FORMS[case]
+    pinned = _Limited(launch_repository, tmp_path)
+    stop = pinned.at_the_limit()
+    pinned.sidecar(_CLOSED_BY.get(kind, _AT_THE_LIMIT))
+    call = _write(pinned, answer.replace("{sha}", stop.sha), kind=kind)
+    before = pinned.files()
+    done = pinned.session(call).done
+    assert (done.returncode, done.stdout, len(done.stderr.splitlines())) == (2, "", 1), done.stderr
+    assert done.stderr.startswith(_OPENING) and (_GRANT_FORM if kind == _GRANT else _CLOSE_FORM_OF[kind]) in done.stderr
+    assert "not blank" in done.stderr and "a plain file-name component" in done.stderr
+    assert _changed_files(before, pinned.files(), pinned) == []
+
+
+@pytest.mark.parametrize("kind", [_GRANT, *_CLOSED_BY])
+def test_white_space_around_the_key_is_no_part_of_it(kind, launch_repository, tmp_path):
+    pinned = _Limited(launch_repository, tmp_path)
+    stop = pinned.at_the_limit()
+    pinned.sidecar(_CLOSED_BY.get(kind, _AT_THE_LIMIT))
+    named = {"stop_sha256": stop.sha} if kind == _GRANT else {}
+    second = f"stop:\t {stop.sha} \r\n" if kind == _GRANT else ""
+    _recorded(pinned, f"story: \t{_STORY}  \n{second}{_ROUND_WORDS}", kind, story=_STORY, **named)
+
+
+def test_each_story_has_its_own_pending_stop(launch_repository, tmp_path):
+    """Two stories stopped across two segments: the grant of one, and the other story's counted start, touch the other's
+    stop in nothing; a plain start that stops again takes the earlier stop's place; and a stop in the next segment
+    stands beside one of the segment before."""
+    pinned = _Limited(launch_repository, tmp_path)
+    first, other = pinned.at_the_limit(), pinned.at_the_limit(story=_OTHER_STORY)
+    assert pinned.listed() == [_item(first), _item(other)]
+    again = pinned.at_the_limit(plain=True)
+    assert again.entry["failed_rounds"]["fix_round"] is None
+    assert pinned.listed() == [_item(other), _item(again)]
+    pinned.next_segment(2)
+    _granted(pinned, other)
+    assert pinned.listed() == [_item(again)]
+    pinned.started("--fix-round", "review", story=_OTHER_STORY)
+    later = pinned.at_the_limit(story=_OTHER_STORY)
+    assert later.segment != again.segment and pinned.listed() == [_item(again), _item(later)]
+    assert (_item(later)["limit"], _item(later)["count"], _item(again)["limit"]) == (2, 2, 1)
+    # A grant of the other story that names this one's stop, added by hand, answers neither.
+    _by_hand(pinned, json.dumps({"schema": 1, "entry": _GRANT, "story": _OTHER_STORY, "stop_sha256": again.sha}) + "\n")
+    # Nor does an entry of another kind that names both.
+    _by_hand(pinned, json.dumps({"schema": 1, "entry": "sample-step", "story": _STORY, "stop_sha256": again.sha}) + "\n")
+    assert pinned.listed() == [_item(again), _item(later)]
+    # A grant of its own does, whatever else the line leaves out, and the refusal of a second says so.
+    _by_hand(pinned, json.dumps({"schema": 1, "entry": _GRANT, "story": _STORY, "stop_sha256": again.sha}) + "\n")
+    assert pinned.listed() == [_item(later)]
+    done = pinned.session(_write(pinned, _grant_of(again), kind=_GRANT)).done
+    assert done.returncode == 1 and "written at a time its entry does not give" in done.stderr, done.stderr
+    # A counted start of a story leaves none of its stops pending, one no grant named included.
+    assert pinned.started("--fix-round", "review", story=_OTHER_STORY).entry["failed_rounds"]["counted"] is True
+    assert pinned.listed() == []
+
+
+# ---------------------------------------------------------------------------
+# What the listing and the grant read, and the listing's call
+# ---------------------------------------------------------------------------
+
+
+def _bad_line(path: Path) -> None:
+    path.write_bytes(b"no entry\n" + (path.read_bytes() if path.exists() else b""))
+
+
+def _newer_line(path: Path) -> None:
+    path.write_bytes((path.read_bytes() if path.exists() else b"") + b'{"schema":2}\n')
+
+
+def _a_pipe(path: Path) -> None:
+    path.unlink(missing_ok=True)
+    os.mkfifo(path)
+
+
+def _a_folder(path: Path) -> None:
+    path.unlink(missing_ok=True)
+    path.mkdir()
+
+
+def _a_link_to_nothing(path: Path) -> None:
+    path.unlink(missing_ok=True)
+    path.symlink_to(path.with_name("sample-nothing"))
+
+
+def _changed_entry(**changed):
+    """The last entry of the log changed in the fields `changed`."""
+
+    def change(path: Path) -> None:
+        *lines, last = path.read_bytes().splitlines(keepends=True)
+        path.write_bytes(b"".join(lines) + json.dumps({**json.loads(last), **changed}).encode("utf-8") + b"\n")
+
+    return change
+
+
+_BADLY_SHAPED = "in a shape this release does not read"
+# What stands at a record's place, and what the refusal says of it, for each of the records read.
+_STANDS = {
+    "a-line-that-does-not-read": (_bad_line, "line 1 is not a whole entry"),
+    "a-line-of-a-newer-release": (_newer_line, "a newer UCG release wrote this record"),
+    "a-pipe": (_a_pipe, "it is no regular file"),
+    "a-folder": (_a_folder, "it is no regular file"),
+    "a-link-to-nothing": (_a_link_to_nothing, "it links to nothing"),
+}
+_TIP_ENTRIES = {
+    "the-tip-record-a-start-with-no-story": (_changed_entry(story=None), _BADLY_SHAPED),
+    "the-tip-record-a-stop-that-is-no-object": (_changed_entry(failed_round_stop="limit"), _BADLY_SHAPED),
+    "the-tip-record-a-count-of-another-shape": (_changed_entry(failed_rounds={"count": 1}), _BADLY_SHAPED),
+}
+_UNREAD_RECORDS = {
+    **{f"{record}-{name}": (record, *stands) for record in ("the-tip-record", "an-earlier-tip-record", "the-step-log") for name, stands in _STANDS.items()},
+    **{name: ("the-tip-record", *stands) for name, stands in _TIP_ENTRIES.items()},
+}
+
+
+@pytest.mark.parametrize("asked", ["the-listing", "the-grant"])
+@pytest.mark.parametrize("case", list(_UNREAD_RECORDS))
+def test_a_record_that_does_not_read_is_never_nothing_pending(case, asked, launch_repository, tmp_path):
+    record, change, words = _UNREAD_RECORDS[case]
+    pinned = _Limited(launch_repository, tmp_path)
+    if record == "an-earlier-tip-record":
+        path = pinned.tip()
+        pinned.next_segment(1)
+        stop = pinned.at_the_limit()
+    else:
+        stop = pinned.at_the_limit()
+        path = pinned.tip() if record == "the-tip-record" else _log(pinned)
+    path.parent.mkdir(exist_ok=True)
+    change(path)
+    call = pinned.listing() if asked == "the-listing" else _write(pinned, _grant_of(stop), kind=_GRANT)
+    stands = os.lstat(path)[:7]
+    done = pinned.session(call).done
+    assert (done.returncode, done.stdout) == (1, ""), done.stderr
+    [line] = done.stderr.splitlines()
+    assert line.startswith(_OPENING) and str(path) in line and words in line, line
+    assert line.endswith("Once that is cleared, make the same call again.")
+    assert os.lstat(path)[:7] == stands
+
+
+def test_a_start_a_record_that_did_not_read_stopped_is_passed_over(launch_repository, tmp_path):
+    """Such a start holds no count: it neither answers the limit stop before it nor keeps the listing from reading it."""
+    pinned = _Limited(launch_repository, tmp_path)
+    stop = pinned.at_the_limit()
+    log = _log(pinned)
+    log.parent.mkdir(exist_ok=True)
+    log.write_bytes(b"no entry\n")
+    unread = pinned.started(code=1)
+    assert unread.entry["failed_rounds"] is None and unread.entry["failed_round_stop"]["reason"] == "unreadable-record"
+    log.unlink()
+    assert pinned.listed() == [_item(stop)]
+
+
+@pytest.mark.parametrize("case", ["two-listings-in-one-session", "a-listing-then-a-grant"])
+def test_the_listing_takes_the_slot_of_its_call(case, launch_repository, tmp_path):
+    """The guard refuses a call while the slot of the one before stands, so a listing that left its own would block it."""
+    pinned = _Limited(launch_repository, tmp_path)
+    stop = pinned.at_the_limit()
+    then = pinned.listing() if case.startswith("two") else _write(pinned, _grant_of(stop), kind=_GRANT)
+    pinned.launched(pinned.listing(), then)
+    assert not list(pinned.slots.glob("*.json"))
+    # With no slot of its own, the call is refused, as each call of the script is.
+    words = [str(pinned.script.with_name(_WRITER)), "--pending-limit-stops"]
+    done = pinned.session(pinned.command(words)).done
+    assert (done.returncode, done.stdout) == (1, "") and "handoff" in done.stderr, done.stderr
+
+
+def test_the_listing_takes_no_agents_call(launch_repository, tmp_path):
+    """The guard refuses the listing from an agent, as it refuses every call of the script."""
+    pinned = _Limited(launch_repository, tmp_path)
+    words = [str(pinned.script.with_name(_WRITER)), "--pending-limit-stops"]
+    done = pinned.session(pinned.guard(words, agent_id="sample-agent", agent_type="general-purpose")).done
+    assert json.loads(done.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
+
+
+@pytest.mark.parametrize("beside", ["--kind", "--answer-file"])
+def test_the_listing_is_asked_for_alone(beside, launch_repository, tmp_path):
+    pinned = _Limited(launch_repository, tmp_path)
+    value = _GRANT if beside == "--kind" else str(_answer_file(pinned, "Sample.\n"))
+    call = pinned.call([str(pinned.script.with_name(_WRITER)), "--pending-limit-stops", beside, value])
+    done = pinned.session(call).done
+    assert (done.returncode, done.stdout) == (2, "") and "usage:" in done.stderr
+    assert "--pending-limit-stops is taken alone" in done.stderr
+
+
+@pytest.mark.parametrize("left_out", ["--kind", "--answer-file", "both"])
+def test_the_options_of_a_write_stay_required(left_out, launch_repository, tmp_path):
+    pinned = _Limited(launch_repository, tmp_path)
+    given = {"--kind": _GRANT, "--answer-file": str(_answer_file(pinned, "Sample.\n"))}
+    words = [word for option, value in given.items() if left_out not in (option, "both") for word in (option, value)]
+    done = pinned.session(pinned.call([str(pinned.script.with_name(_WRITER)), *words])).done
+    missing = "--kind, --answer-file" if left_out == "both" else left_out
+    assert (done.returncode, done.stdout) == (2, "") and f"the following arguments are required: {missing}\n" in done.stderr
+
+
+_SPELLS_NONE = ["the-script-spells-neither", *(f"seeded-a-{place}-that-spells-one" for place in ("message", "comment", "docstring"))]
+
+
+@pytest.mark.parametrize("case", _SPELLS_NONE)
+def test_the_writer_takes_the_escalation_kinds_from_the_vocabulary(case):
+    source = (_SCRIPTS / _WRITER).read_text(encoding="utf-8")
+    if case.startswith("seeded"):
+        source += {
+            "message": f"\n\ndef _sample():\n    raise CallSpent('no {_AMENDMENT} escalation')\n",
+            "comment": f"\n# {_PLANNING}\n",
+            "docstring": f'\n\ndef _sample():\n    """An {_AMENDMENT} escalation."""\n',
+        }[case.split("-")[2]]
+    spelled = [kind for kind in _CLOSED_BY.values() if kind in source]
+    assert len(spelled) == (1 if case.startswith("seeded") else 0)
+    if not case.startswith("seeded"):
+        # The kinds of the steps are the vocabulary's too: no string of the code is one of them alone.
+        texts = {node.value for node in ast.walk(ast.parse(source)) if isinstance(node, ast.Constant)}
+        assert texts & {_GRANT, _AMENDMENT_CLOSE, _PLANNING_CLOSE} == set()
+        _records()
+        import resolve_write
+
+        assert {_GRANT, _AMENDMENT_CLOSE, _PLANNING_CLOSE} <= set(resolve_write.STEPS)
+
+
+@pytest.mark.parametrize("case", ["a-kind-no-escalation-answers", "a-kind-two-escalations-answer"])
+def test_a_vocabulary_the_closes_cannot_be_read_from_fails_at_load(case, tmp_path):
+    scripts = _copy_of_scripts(tmp_path / "sample-skill-root")
+    vocabulary = scripts / "lib" / "vocab.py"
+    source, line = vocabulary.read_text(encoding="utf-8"), f'    "{_AMENDMENT}",\n'
+    assert source.count(line) == 1
+    vocabulary.write_text(source.replace(line, "" if case.startswith("a-kind-no") else line + '    "ac-amendment-sample",\n'), encoding="utf-8")
+    done = subprocess.run([sys.executable, *_KERNEL_FLAGS, str(scripts / _WRITER), "--help"], cwd=tmp_path, capture_output=True, text=True, timeout=120)
+    assert done.returncode != 0 and "ValueError" in done.stderr, done.stderr

@@ -1,6 +1,6 @@
 ---
 name: ucg-resolve
-description: Decide-surface for a blocked or escalated ultracode-goal run. Reconstructs every pending decision from on-disk artifacts alone - the typed escalation sidecars, the single preflight RED sidecar, and the deferred-work ledger's decision rows - walks them in one guided pass, records each answer, applies what a close resolves, and hands control back to the existing resume. Use when an operator returns to a run that stopped, asks what is pending or what still needs deciding, wants to answer a preflight RED so it does not re-fire at the next preflight, or runs `/ucg-resolve`.
+description: Decide-surface for a blocked or escalated ultracode-goal run. Reconstructs every pending decision from on-disk artifacts alone - the typed escalation sidecars, the single preflight RED sidecar, the deferred-work ledger's decision rows, and the pending stops at the limit on failed rounds - walks them in one guided pass, records each answer, applies what a close resolves, and hands control back to the existing resume. Use when an operator returns to a run that stopped, asks what is pending or what still needs deciding, wants to answer a preflight RED so it does not re-fire at the next preflight, or runs `/ucg-resolve`.
 ---
 
 # UCG Resolve
@@ -143,9 +143,10 @@ real answer.
 `{ucg-root}/scripts/resolve_write.py` is the one writer of the step log and of the records
 an attended step writes. It writes a step's records, then the step-log entry that names
 them, and a record no entry names counts for nothing. Each step this script records names
-its kind, and four have a kind so far, the pin break, the boundary declaration, the
-broken-state ruling and a preflight RED's close below: the answers of the pending decisions
-go where section 3 says. For a step that has a kind:
+its kind, and seven have a kind so far, the pin break, the boundary declaration, the
+broken-state ruling, a preflight RED's close, the grant of more rounds, the amendment close
+and the planning-change close below: the answers of the pending decisions go where section 3
+says. For a step that has a kind:
 
 1. Write the operator's answer word for word, with the Write tool, to
    `.resolve-answer.txt` in the run's own folder, or in
@@ -295,14 +296,75 @@ call, so the script refuses it: a RED raised there, by a preflight whose segment
 mechanical blocker held, can be closed only once a later preflight's segment launch has
 pinned the repository.
 
+### More rounds for a story at the limit: `failed-round-grant`
+
+This step answers a pending limit stop, which section 1 lists: a story that stopped at
+`max_failed_rounds` failed checks in a row. One grant answers one stop, and a stop of another
+reason takes none: the line its start printed names its ways out. Tell the operator what a
+grant does: the story's next start counts its failed rounds from 0, so a grant allows as many
+more failed checks in a row as the limit, three with the limit at 3, the last of which stops
+the story again. The choice is theirs, between the grant and the choices an escalation has:
+pick none for them and word none of their answer. A stop they do not grant stays pending,
+whatever becomes of its sidecar, and with the sidecar gone the story's next start stops at the
+limit again, unless something else restarted its count.
+
+Take the story's key and the stop's `stop_sha256` from the listing. The answer file holds the
+three in this form:
+
+```
+story: <story key>
+stop: <the stop's sha256>
+<the operator's answer>
+```
+
+Then make the call above with the kind `failed-round-grant`. It writes the step-log entry,
+which names the story under `story` and the stop under `stop_sha256`, and no other record.
+Once the call has written the grant's entry, and only then, close the sidecar the stop was
+shown with, where it has one: record its `close` in `.decisions.json` under the sidecar's own
+`id`, which the id layer prints from the sidecar's own fields (section 1), then delete that
+sidecar. Where the call wrote no entry, do neither. A grant closes its item, whether or
+not the stop has a sidecar.
+
+Exit 2 names the form: ask the operator for what is missing, write the answer in that form and
+call again. Where the line on stderr says that the stop is not one that is pending, do not
+make the same call again: show the operator that line, and make the listing of section 1 again.
+
+### The closes that restart a story's count: `ac-amendment-close`, `planning-change-close`
+
+This step is the first act of the `close` of an escalation (section 3): `ac-amendment-close`
+for one of the kind `ac-amendment-needed`, `planning-change-close` for one of the kind
+`planning-change-needed`. Its entry restarts the story's count of failed rounds, so the story
+has the whole limit again. Word none of the operator's answer. The answer file holds it below
+the story's key, the `<story_id>` of the sidecar's file name:
+
+```
+story: <story key>
+<the operator's answer>
+```
+
+Make the call above with that kind while the sidecar is still open: the script refuses the
+entry unless the story's sidecar is there, reads, is open and holds the kind that close
+answers. The call writes the step-log entry, which names the story under `story`, and no other
+record, and leaves the sidecar where it is. Where the call wrote no entry, record no `close`
+and delete no sidecar.
+
+Exit 2 names the form: ask the operator for what is missing, write the answer in that form and
+call again. Where the line on stderr says that there is no such sidecar, that it holds another
+kind or that it is closed already, do not make the same call again: show the operator that line.
+
+On a repository no segment launch has pinned, UCG's guard writes no handoff slot for this
+call, so the script refuses it: an escalation an earlier release left there can be closed only
+once a preflight's segment launch has pinned the repository.
+
 ## 1. Enumerate the pending decisions
 
 This surface applies answers and clears artifacts, so it is for a run that has **stopped**.
 An operator who only wants to know what is pending gets that from the read-only
 `/ucg-status`; begin this pass only when they are here to decide.
 
-Three sources, all on disk. Read these and nothing else. The run's transcript is gone,
-and anything not written down is not a pending decision this surface can honor.
+Three sources, all on disk, and the listing of the pending limit stops below them. Read these
+and nothing else. The run's transcript is gone, and anything not written down is not a pending
+decision this surface can honor.
 
 1. **The typed escalation sidecars**: `{workflow.implementation_artifacts}/escalation-<story_id>.json`,
    one per escalating story, each a single object with the four string fields `source`,
@@ -323,7 +385,35 @@ and anything not written down is not a pending decision this surface can honor.
    or bullet-list ledger yield no rows here rather than a crash: the same three properties
    the in-repo reader has (`{ucg-root}/scripts/status_render.py`, `ledger_rows()`).
 
-**Every pending item is keyed by a stable `id`.**
+**The pending limit stops** are listed by one more call, made alone and from the same session
+and checkout as a call that records an answer:
+
+```
+<start path> -I -S -B {ucg-root}/scripts/resolve_write.py --pending-limit-stops
+```
+
+It records nothing, and prints one JSON object whose `pending_limit_stops` holds each story's
+latest stop at the limit on failed rounds that no grant names and no counted fix round
+followed, read from the records of the story starts: its `story`, its `stop_sha256`, the
+`count` of failed rounds, the `limit`, the `loop` that sent the story back (null where its
+start named none), the `segment` and the time. Each stop it prints is a pending item, with a
+sidecar or without one: offer the operator the grant for it, the step above
+(`failed-round-grant`). A stop and the story's sidecar whose `decision_needed` holds that
+stop's `stop_sha256` are one item: show it once, as that stop, beside what the sidecar holds.
+A stop with no such sidecar is an item of its own, and its grant has no sidecar to close. A
+sidecar of the kind `failed-round-limit` whose `decision_needed` holds the `stop_sha256` of no
+stop it prints is an item like any other sidecar, and no grant is offered for it.
+
+A stop is pending while this call prints it, whatever `.decisions.json` holds. One of the two
+closes above restarts its story's count and leaves the stop listed until a fix round of the
+story counts: where the decision log shows one made after the stop, say so. Where the call
+is refused or exits non-zero, show the operator the line it printed and say that the pending
+limit stops are not known: that is never an empty list. On a repository no segment launch has
+pinned, the script refuses this call too, and no stop is pending there, since a story start
+records none before that launch.
+
+**Every pending item is keyed by a stable `id`**, but a limit stop with no sidecar, which its
+`stop_sha256` names.
 
 **For a preflight RED, read the `id` off the sidecar entry, never re-derive it.** Each
 entry in `.preflight-reds.json` carries its own minted `id`, written there by the preflight
@@ -441,7 +531,11 @@ cannot be ruled out.
 ## 3. Record the answer, then apply its disposition
 
 Every answer lands in `{workflow.implementation_artifacts}/.decisions.json` but a preflight
-RED's `close`, which the RED-close step above records in the step log:
+RED's `close`, which the RED-close step above records in the step log, and the answer to a
+limit stop with no sidecar: its grant stands in the step log, and any other answer in the
+decision log alone. The grant of a stop with a sidecar, and the `close` of an
+`ac-amendment-needed` or a `planning-change-needed` escalation, stand in both, the step log
+first. The file's shape:
 
 ```json
 {"decisions": [{"id": "<the pending item's stable id>",
@@ -600,6 +694,12 @@ The two dispositions are genuinely different things, not two names for one:
   this surface to record or for the resumed run to apply, so whatever the operator rules
   for it is their own edit of those files: record `defer` until they have made it, then
   `close`.
+  **Closing a `planning-change-needed` escalation needs the planning change made.** The
+  change its `decision_needed` proposes is the operator's own to make, through
+  `bmad-correct-course` run attended or by hand, before the close: until it is made, record
+  `defer`. This surface makes none of it. That close writes its step-log entry first, by the
+  step above (`planning-change-close`): once the entry is written, and only then, record the
+  close in `.decisions.json` and delete the sidecar.
   **Closing an `ac-amendment-needed` escalation needs the amended AC in the story file.**
   The gate wrote it because a production signal failed on findings the story's own AC
   prescribes, and the gate has no waiver for a failed production signal
@@ -614,7 +714,9 @@ The two dispositions are genuinely different things, not two names for one:
   where every later gate cycle of the story reads it. A decomposed child's AC lives in its
   parent's story file, which the run never edits and which every sibling reads, so for a
   child the close waits on the parent's story file stating the amended text, the operator's
-  own edit of that file. An amendment keeps the AC's number and its claim, so, unlike a
+  own edit of that file. That close writes its step-log entry first, by the step above
+  (`ac-amendment-close`): once the entry is written, and only then, record the close in
+  `.decisions.json` and delete the sidecar. An amendment keeps the AC's number and its claim, so, unlike a
   move, it retires nothing a sibling reads. This surface never edits an AC itself.
 - **`defer`**: the decision is not made yet. Record the entry **without clearing
   anything**. The artifact stays exactly where it is, the item stays pending, and the next

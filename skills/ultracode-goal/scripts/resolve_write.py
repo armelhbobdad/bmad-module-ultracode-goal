@@ -9,6 +9,10 @@ Usage, as one tool call of the session the operator answers in, from inside the
 checkout:
 
     <start path> -I -S -B <skill-root>/scripts/resolve_write.py --kind KIND --answer-file PATH
+    <start path> -I -S -B <skill-root>/scripts/resolve_write.py --pending-limit-stops
+
+The first form records a decision, and all below is of it but the paragraphs that
+name the option of the second, which records nothing.
 
 ``KIND`` names the step the operator answered, a row of ``STEPS``. ``PATH`` is
 the file that holds the answer, word for word, which the session writes first
@@ -99,6 +103,46 @@ exit 2, a RED whose kind ``lib/vocab.py`` marks not overridable, an integrity
 RED, naming its exits, whatever the step log holds, and, exit 1, a RED the step
 log closes already, naming the time of that close.
 
+``failed-round-grant`` grants a story more rounds after a stop at the limit on
+failed rounds. The answer's first line is ``story: <story key>``, its second
+``stop: <sha256>``, the sha256 of the line of the story-start entry that records
+the stop, and the lines after those two are the operator's own words, kept as
+given, which must not be blank. White space around the key and around the sha256
+is no part of either. The entry holds ``story`` and ``stop_sha256``. The stop must
+be pending: the latest stop of its story whose reason is the limit, over the tip
+records of every segment, that no grant of the story in the step log names and
+that no counted start of the story followed; a plain start after it, one an open
+escalation sidecar held included, leaves it pending unless the limit stopped that
+start too, whose stop then takes its place. The step refuses, exit 1, a stop of
+another reason, one of another story, one granted already, one a counted start
+followed and one that is not its story's latest at the limit. The story's next
+start finds the grant and counts from 0 (``ucg_records.failed_rounds``).
+
+``ac-amendment-close`` and ``planning-change-close`` restart a story's count the
+same way, once the operator closes the story's escalation for an amendment of an
+acceptance criterion or for a change of the planning documents. The answer's first
+line is ``story: <story key>``, and the lines after it are the operator's own
+words, which must not be blank. The entry holds ``story``. The step refuses, exit
+1, unless the story's escalation sidecar is there, reads, holds the kind that
+close answers and is open (``preflight_check._escalation_of``), in the
+implementation-artifacts folder the current segment's record holds, resolved in
+the checkout the call is made from; it checks nothing of the amendment or of the
+change, and does not touch the sidecar, which ``/ucg-resolve`` deletes after it.
+None of these three steps writes a record beside its entry. A story key that is no
+plain file-name component is refused with the answer's form.
+
+``--pending-limit-stops``, taken alone, lists the pending limit stops, as the grant
+tells one, whether or not an escalation sidecar stands for them. It takes the
+call's handoff slot as every call does, writes no record and no entry, and prints
+one JSON object, ``{"pending_limit_stops": [...]}``: for each stop, in the order
+they were recorded, ``story``, ``stop_sha256``, the ``count`` and the ``loop`` its
+start recorded (null for a plain start), the ``limit`` it stopped at, the
+``segment`` whose tip record holds it and its ``written_at``. Exit 0, for an empty
+list too. It and the grant refuse, exit 1, where no segment record reads, and where
+the step log or a segment's tip record is no regular file, does not read, holds a
+line a newer release wrote or a story start in a shape this release does not read,
+naming the file; a segment with no tip record holds no stop.
+
 In a moved or a copied folder the guard armed there still passes the common
 dir pin copy 1 records, so the slot of this call lies below the state root that
 names (``take_handoff`` with ``old``), and so do the recorded start path and the
@@ -146,8 +190,11 @@ log, or where the step log or a segment record is no regular file, or a segment
 record does not read, one a newer release wrote a line of among them (what waits
 cannot be told then), a
 boundary declaration ``lib/boundary.py`` refuses, a broken-state ruling the
-state refuses, a step log that does not read, a write that failed. Exit 2 on a kind the table does not hold, an answer the step does
-not take (a RED close of an integrity RED among them) and arguments it does not take. None of those records a decision. One
+state refuses, a grant or a close of an escalation the state refuses, a step log
+that does not read, a write that failed. Exit 2 on a kind the table does not hold,
+an answer the step does not take (a RED close of an integrity RED among them) and
+arguments it does not take, ``--pending-limit-stops`` beside another option among
+them. None of those records a decision. One
 over a step log that does not read may leave that log's lock file,
 ``resolve/step-log.jsonl.lock``, empty, and a declaration refused over one that
 ended in a piece leaves the entry that names the piece, as does a pin break refused
@@ -184,12 +231,13 @@ start_check.self_check(1, __file__)
 import argparse
 import json
 import os
+import re
 import stat
 from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from lib import boundary, git_call, ids, launch_steps, pin_common, record_io, ucg_records
+from lib import boundary, git_call, ids, launch_steps, pin_common, record_io, ucg_records, vocab
 
 _NOTHING = "resolve_write.py recorded no decision"
 
@@ -493,12 +541,269 @@ def _red_close(call: Call) -> Step:
     return Step({launch_steps.RED_ID_KEY: red}, [])
 
 
+# The steps whose entry restarts a story's count of failed rounds, as lib/vocab.py names them.
+_GRANT, _AMENDMENT_CLOSE, _PLANNING_CLOSE = vocab.COUNT_RESTART_STEP_KINDS
+
+
+def _escalation_closed_by(step: str) -> str:
+    """The escalation kind the step `step` closes: the one of lib/vocab.py's ESCALATION_KINDS that differs from it in its
+    last word alone. A vocabulary that holds none, or two, stops the script as it loads."""
+    [kind] = [kind for kind in vocab.ESCALATION_KINDS if kind.rpartition("-")[0] == step.rpartition("-")[0]]
+    return kind
+
+
+# Each of the two closes: how a message names it, and the kind of the escalation it answers.
+_CLOSES = {
+    _AMENDMENT_CLOSE: ("amendment close", _escalation_closed_by(_AMENDMENT_CLOSE)),
+    _PLANNING_CLOSE: ("planning-change close", _escalation_closed_by(_PLANNING_CLOSE)),
+}
+_SHA256 = re.compile(r"[0-9a-f]{64}", re.ASCII)
+_NO_TIME = "a time its entry does not give"
+
+
+class _Stop(NamedTuple):
+    """A story-start entry that records a stop, of whatever reason: its story, the sha256 of its line, the reason and the
+    limit of the stop, the count and the loop the start recorded, the segment whose tip record holds it and its time;
+    then what answered or followed it: the first grant of the story in the step log that names that sha256, the time of
+    the first later start of the story that counted, and that of the first one the limit stopped, each None where there
+    is none."""
+
+    story: str
+    sha256: str
+    reason: object
+    limit: object
+    count: int | None
+    loop: str | None
+    segment: str
+    written_at: object
+    grant: dict | None
+    went_on: object
+    stopped_again: object
+
+
+def _segment_in_use(common_dir: Path) -> str:
+    """The current segment. Raises WriteRefused where no segment record reads: which tip records there are, and where a
+    story's sidecar lies, cannot be told then, and neither is ever taken for nothing pending."""
+    segment = pin_common.current_segment(common_dir)
+    if segment is None:
+        raise WriteRefused(
+            f"no segment record under {ucg_records.state_root(common_dir)} can be read. The way out: run preflight, whose "
+            "segment launch writes one"
+        )
+    return segment
+
+
+def _story_starts(common_dir: Path) -> list[tuple[str, dict, dict | None]]:
+    """Every story-start entry of the tip records, in the order of the segments and then of each record's entries: its
+    segment, the entry, and what it holds of the count of failed rounds, None for a start that a record which did not
+    read stopped before it could count. Raises ucg_records.UnreadRecord, naming the record, where one does not read, or
+    holds a start in a shape this release does not read."""
+    _segment_in_use(common_dir)
+    starts = []
+    for segment in reversed(pin_common.segments_latest_first(common_dir)):
+        path = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
+        for entry in ucg_records.tip_entries(common_dir, segment, checked=True):
+            if entry.get("entry") != ucg_records.STORY_START_ENTRY:
+                continue
+            story, stop = entry.get("story"), entry.get(ucg_records.FAILED_ROUND_STOP)
+            if not isinstance(story, str) or not isinstance(stop, (dict, type(None))):
+                said = f"{path}: a story-start entry holds its story or its stop in a shape this release does not read"
+                raise ucg_records.UnreadRecord(path, record_io.RecordError(f"{said}; {launch_steps.LOG_WAY_OUT}"))
+            rounds = None if ucg_records._stopped_unread(entry) else ucg_records._rounds_of(path, entry, story)
+            starts.append((segment, entry, rounds))
+    return starts
+
+
+def _grants(common_dir: Path) -> list[dict]:
+    """Every grant the step log holds, in order, whatever its line leaves out. Raises ucg_records.UnreadRecord, naming the
+    step log, where it does not read."""
+    log = ucg_records.record_path("step-log", common_dir)
+    return [entry for entry in ucg_records._counted_log(log, launch_steps.STEP_LOG_SCHEMA, operator=True) if entry.get("entry") == _GRANT]
+
+
+def _stops(common_dir: Path) -> list[_Stop]:
+    """Every stop the story starts record, in the order they were recorded, each with what answered or followed it. Raises
+    as _story_starts and _grants do."""
+    starts, grants = _story_starts(common_dir), _grants(common_dir)
+    stops = []
+    for index, (segment, entry, rounds) in enumerate(starts):
+        stop, story = entry.get(ucg_records.FAILED_ROUND_STOP), entry["story"]
+        if stop is None:
+            continue
+        sha256 = pin_common.entry_hash(entry)
+        named = [grant for grant in grants if grant.get("story") == story and grant.get(ucg_records.GRANT_STOP_KEY) == sha256]
+        later = [(start, held) for _segment, start, held in starts[index + 1 :] if start["story"] == story]
+        counted = [_written_at(start) for start, held in later if held is not None and held["counted"]]
+        again = [_written_at(start) for start, _held in later if (start.get(ucg_records.FAILED_ROUND_STOP) or {}).get("reason") == ucg_records.LIMIT_STOP]
+        stops.append(
+            _Stop(
+                story=story,
+                sha256=sha256,
+                reason=stop.get("reason"),
+                limit=stop.get("limit"),
+                count=None if rounds is None else rounds["count"],
+                loop=None if rounds is None else rounds["fix_round"],
+                segment=segment,
+                written_at=entry.get("written_at"),
+                grant=next(iter(named), None),
+                went_on=next(iter(counted), None),
+                stopped_again=next(iter(again), None),
+            )
+        )
+    return stops
+
+
+def _written_at(entry: dict) -> str:
+    """The time `entry` gives, or words that say it gives none, as an entry the operator added by hand may."""
+    written = entry.get("written_at")
+    return written if isinstance(written, str) and written.strip() else _NO_TIME
+
+
+def _why_not_pending(stop: _Stop) -> str | None:
+    """What keeps `stop` from being a pending limit stop; None where it is one: the latest stop of its story whose reason
+    is the limit, with no grant that names it and no counted start of the story after it. A plain start after it, one a
+    decision was pending at included, leaves it pending."""
+    named = f"the stop of the story {stop.story} whose entry has the sha256 {stop.sha256}"
+    if stop.reason != ucg_records.LIMIT_STOP:
+        return f"{named} is no stop at the limit: its reason is `{stop.reason}`, and its ways out are in the line its own start printed"
+    if stop.grant is not None:
+        return f"{named} is granted already, by the entry of the step log written at {_written_at(stop.grant)}, and a stop takes one grant"
+    if stop.went_on is not None:
+        return f"{named} is behind the story, which opened a fix round after it, at {stop.went_on}"
+    if stop.stopped_again is not None:
+        return f"{named} is not the story's latest: another start stopped at the limit after it, at {stop.stopped_again}"
+    return None
+
+
+def _pending_limit_stops(common_dir: Path) -> list[dict]:
+    """The pending limit stops, in the order they were recorded, at most one for each story."""
+    return [
+        {
+            "story": stop.story,
+            ucg_records.GRANT_STOP_KEY: stop.sha256,
+            "count": stop.count,
+            "limit": stop.limit,
+            "loop": stop.loop,
+            "segment": stop.segment,
+            "written_at": stop.written_at,
+        }
+        for stop in _stops(common_dir)
+        if _why_not_pending(stop) is None
+    ]
+
+
+def _named_story(line: str) -> str | None:
+    """The story key the line `story: <story key>` names, white space around it no part of it; None where `line` is no such
+    line or the key is no plain file-name component, since it names a file (the story's escalation sidecar)."""
+    key, _colon, named = line.partition(":")
+    story = named.strip()
+    plain = story not in ("", ".", "..") and not set(story) & set("/\\\0")
+    return story if key == "story" and plain else None
+
+
+# What each form refusal says of the story key.
+_PLAIN_KEY = "The story key is a plain file-name component, with no path separator and no NUL, and not `.` or `..`"
+
+
+def _grant_answer(answer: str) -> tuple[str, str]:
+    """The story and the sha256 of the stop a grant names on the first two lines of `answer`, white space around each no
+    part of it; the lines after those two are the operator's own words, which are not blank."""
+    first, second, words = (*answer.split("\n", 2), "", "")[:3]
+    story = _named_story(first)
+    key, _colon, named = second.partition(":")
+    sha256 = named.strip()
+    if story is not None and key == "stop" and _SHA256.fullmatch(sha256) and words.strip():
+        return story, sha256
+    raise AnswerRefused(
+        "the grant takes an answer whose first line is `story: <story key>`, whose second line is `stop: <sha256>`, the "
+        f"sha256 `--pending-limit-stops` prints of the stop under `{ucg_records.GRANT_STOP_KEY}`, and whose lines after "
+        f"those two are the operator's own words, which are not blank. {_PLAIN_KEY}"
+    )
+
+
+def _no_such_stop(story: str, sha256: str) -> str:
+    return f"no stop of the story {story} is recorded whose story-start entry has the sha256 {sha256}"
+
+
+def _grant(call: Call) -> Step:
+    """The grant of more rounds to a story, for the one stop it names, which must be pending (_why_not_pending). The step
+    writes no record beside its entry."""
+    story, sha256 = _grant_answer(call.answer)
+    stops = [stop for stop in _stops(call.common_dir) if stop.story == story]
+    named = next((stop for stop in stops if stop.sha256 == sha256), None)
+    if named is None:
+        found = _no_such_stop(story, sha256)
+    else:
+        found = _why_not_pending(named)
+    if found is None:
+        return Step({"story": story, ucg_records.GRANT_STOP_KEY: sha256}, [])
+    pending = next((stop.sha256 for stop in stops if _why_not_pending(stop) is None), None)
+    lists = f"the story {story} has none" if pending is None else f"the one of the story {story} has the sha256 {pending}"
+    raise CallSpent(f"{found}. A grant answers a pending limit stop, which `/ucg-resolve` lists: {lists}. Do not make the same call again")
+
+
+def _artifacts_folder(common_dir: Path) -> tuple[Path, Path]:
+    """The implementation-artifacts folder the current segment's record holds, its project-root token and a relative path
+    resolved against the project in the checkout the call is made from, and that project's root."""
+    import preflight_check  # noqa: PLC0415  (sibling script, path set above)
+    import run_launch  # noqa: PLC0415  (sibling script, path set above)
+
+    segment = _segment_in_use(common_dir)
+    folder = launch_steps.recorded_workflow_values(common_dir, segment).get("implementation_artifacts")
+    if not isinstance(folder, str) or not folder:
+        raise WriteRefused(
+            f"the record of the segment {segment} holds no folder under `implementation_artifacts`, so where the story's "
+            "escalation sidecar lies is not known. The way out: declare the boundary in `/ucg-resolve`, then run preflight "
+            "with that folder in its --workflow-values, whose segment launch records it"
+        )
+    root = run_launch._project_root(common_dir, segment, launch_steps.top_level(os.getcwd()))
+    return preflight_check._resolve(folder, root), root
+
+
+def _close(call: Call, step: str) -> Step:
+    """The close `step` of a story's escalation, which restarts the story's count of failed rounds: the story's sidecar must
+    be open, as a story start reads one (preflight_check._escalation_of), with the kind that close answers. The step
+    writes no record beside its entry, and leaves the sidecar where it is."""
+    import preflight_check  # noqa: PLC0415  (sibling script, path set above)
+
+    name, kind = _CLOSES[step]
+    first, _line_feed, words = call.answer.partition("\n")
+    story = _named_story(first)
+    if story is None or not words.strip():
+        raise AnswerRefused(
+            f"the {name} takes an answer whose first line is `story: <story key>`, and whose lines after that one are the "
+            f"operator's own words, which are not blank. {_PLAIN_KEY}"
+        )
+    folder, root = _artifacts_folder(call.common_dir)
+    path = folder / f"escalation-{story}.json"
+    sidecar = preflight_check._escalation_of(folder, story, root)
+    found, way_out = None, None
+    if sidecar is None:
+        found = f"there is no escalation sidecar at {path}"
+    elif not sidecar["readable"]:
+        found = f"the escalation sidecar {path} cannot be read"
+        way_out = "put back a file that reads, as the run wrote it, outside the session"
+    elif sidecar["kind"] != kind:
+        found = f"the escalation sidecar {path} holds the kind `{sidecar['kind']}`"
+    elif sidecar["state"] != "open":
+        found = f"the escalation sidecar {path} is closed already: `.decisions.json` holds its close, so delete that sidecar"
+    if found is None:
+        return Step({"story": story}, [])
+    answers = f"{found}. {'An' if name[0] in 'aeiou' else 'A'} {name} answers an open `{kind}` escalation of the story"
+    if way_out is not None:
+        raise WriteRefused(f"{answers}. The way out: {way_out}")
+    raise CallSpent(f"{answers}: list the pending decisions in `/ucg-resolve` again. Do not make the same call again")
+
+
 # Each kind of step-log entry this script writes, and the function of its step.
 STEPS: dict[str, Callable[[Call], Step]] = {
     launch_steps.BOUNDARY_DECLARATION: _boundary,
     launch_steps.PIN_BREAK_RULING: _pin_break,
     launch_steps.BROKEN_STATE_RULING: _broken_state,
     launch_steps.RED_CLOSE: _red_close,
+    _GRANT: _grant,
+    _AMENDMENT_CLOSE: lambda call: _close(call, _AMENDMENT_CLOSE),
+    _PLANNING_CLOSE: lambda call: _close(call, _PLANNING_CLOSE),
 }
 
 
@@ -594,24 +899,37 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Record an operator's decision: the records of its step, and the step-log entry that names them."
     )
-    parser.add_argument("--kind", required=True, help="The step the operator answered.")
+    parser.add_argument("--kind", help="The step the operator answered.")
     parser.add_argument(
         "--answer-file",
-        required=True,
         metavar="PATH",
         type=Path,
         help="The file that holds the operator's answer, word for word, written first with the Write tool.",
     )
+    parser.add_argument(
+        "--pending-limit-stops",
+        action="store_true",
+        help="Record nothing, and print the pending stops at the limit on failed rounds, which a grant answers; taken alone.",
+    )
     args = parser.parse_args(argv)
+    given = {"--kind": args.kind, "--answer-file": args.answer_file}
+    missing = [option for option, value in given.items() if value is None]
+    if args.pending_limit_stops and len(missing) < len(given):
+        parser.error("--pending-limit-stops is taken alone, without --kind or --answer-file")
+    if missing and not args.pending_limit_stops:
+        parser.error(f"the following arguments are required: {', '.join(missing)}")
     # In a moved or a copied folder the `git` path and the handoff slot are below the state root pin copy 1 still names.
     git_call.read_the_old_root()
     try:
         common_dir = ucg_records.find_common_dir()
         handoff = ucg_records.take_handoff(common_dir, old=True)
-        if args.kind not in STEPS:
+        if args.pending_limit_stops:
+            printed = {"pending_limit_stops": _pending_limit_stops(common_dir)}
+        elif args.kind not in STEPS:
             held = ", ".join(sorted(STEPS))
             raise AnswerRefused(f"no step is of the kind {args.kind!r}. The kinds it takes: {held}")
-        printed = _write(args.kind, Call(common_dir, handoff.session_id, _answer(args.answer_file)))
+        else:
+            printed = _write(args.kind, Call(common_dir, handoff.session_id, _answer(args.answer_file)))
     except ucg_records.HandoffMissing as missing:
         print(f"UltraCode-Goal: {missing}", file=sys.stderr)
         return 1
@@ -631,6 +949,7 @@ def main(argv: list[str] | None = None) -> int:
         ucg_records.GitLayoutError,
         ucg_records.StateRootError,
         launch_steps.StateRootUnmade,
+        ucg_records.UnreadRecord,
         record_io.RecordError,
         OSError,
     ) as error:

@@ -1119,10 +1119,10 @@ _WRITES_THROUGH = {
         "Where the line says the entry was written, the entry stands in the step log: never make that call again, which would "
         "record the decision twice."
     ),
-    "the-four-steps-that-have-a-kind": (
-        "Each step this script records names its kind, and four have a kind so far, the pin break, the boundary declaration, "
-        "the broken-state ruling and a preflight RED's close below: the answers of the pending decisions go where section 3 "
-        "says."
+    "the-seven-steps-that-have-a-kind": (
+        "Each step this script records names its kind, and seven have a kind so far, the pin break, the boundary declaration, "
+        "the broken-state ruling, a preflight RED's close, the grant of more rounds, the amendment close and the "
+        "planning-change close below: the answers of the pending decisions go where section 3 says."
     ),
     "from-inside-the-checkout": "Make it from inside the project's checkout.",
     "what-the-guard-refuses": (
@@ -1152,7 +1152,11 @@ def _writer_calls(skills: Path, changed: dict | None = None) -> list[tuple[str, 
     return found
 
 
-_THE_WRITER_CALL = [("ucg-resolve/SKILL.md", f"{_KERNEL_CALL}resolve_write.py --kind <the step's kind> --answer-file <that file>")]
+# The one call that records an answer, and the one that lists the pending limit stops and records nothing.
+_THE_WRITER_CALL = [
+    ("ucg-resolve/SKILL.md", f"{_KERNEL_CALL}resolve_write.py --kind <the step's kind> --answer-file <that file>"),
+    ("ucg-resolve/SKILL.md", f"{_KERNEL_CALL}resolve_write.py --pending-limit-stops"),
+]
 
 
 @pytest.mark.parametrize(
@@ -1487,3 +1491,173 @@ def test_a_red_closed_in_decisions_alone_is_offered_again(case, tmp_path, monkey
     old, new, failed = _RED_CLOSE_SEEDS[case]
     seeded = _mutate(text, old, new)
     assert failed in _red_close_problems(seeded)
+
+
+# --- the pending limit stops, their grant, and the two closes that restart a story's count ---------------------------
+_LISTING_CALL = f"{_KERNEL_CALL}resolve_write.py --pending-limit-stops"
+_AMENDMENT_LEAD = "**Closing an `ac-amendment-needed` escalation needs the amended AC in the story file.**"
+_PLANNING_LEAD = "**Closing a `planning-change-needed` escalation needs the planning change made.**"
+
+
+def _step_of(text: str, kind: str) -> str:
+    """The skill's subsection of the step of the kind `kind`, up to the next heading, normalized; empty where it has none."""
+    m = re.search(r"^### [^\n]*`" + re.escape(kind) + r"`[^\n]*\n(.*?)(?=^#)", text, re.MULTILINE | re.DOTALL)
+    return _norm(m.group(1)) if m else ""
+
+
+def _rule_of(text: str, lead: str) -> str:
+    """The rule of the `close` disposition that opens with `lead`, up to the next rule or the bullet's end."""
+    close = _norm(_disposition_in(text, "close"))
+    return lead + close.split(lead, 1)[1].split(" **Closing ", 1)[0] if lead in close else ""
+
+
+# Each part of the pass, one parameter each: where the skill says it, and the sentences that say it there.
+_LIMIT_PARTS = {
+    "a-stop-and-the-sidecar-that-holds-its-sha256-shown-once": (
+        lambda text: _norm(_section(text, "1.")),
+        (
+            _LISTING_CALL,
+            "Each stop it prints is a pending item, with a sidecar or without one: offer the operator the grant for it, the "
+            "step above (`failed-round-grant`).",
+            "A stop and the story's sidecar whose `decision_needed` holds that stop's `stop_sha256` are one item: show it once, "
+            "as that stop, beside what the sidecar holds.",
+            "A stop with no such sidecar is an item of its own, and its grant has no sidecar to close.",
+        ),
+    ),
+    "a-limit-sidecar-with-no-pending-stop-shown-as-any-other": (
+        lambda text: _norm(_section(text, "1.")),
+        (
+            "A sidecar of the kind `failed-round-limit` whose `decision_needed` holds the `stop_sha256` of no stop it prints is "
+            "an item like any other sidecar, and no grant is offered for it.",
+        ),
+    ),
+    "the-grant-closes-the-stops-sidecar-once-its-entry-is-written": (
+        lambda text: _step_of(text, "failed-round-grant"),
+        (
+            "Once the call has written the grant's entry, and only then, close the sidecar the stop was shown with, where it has "
+            "one: record its `close` in `.decisions.json` under the sidecar's own `id`, which the id layer prints from the "
+            "sidecar's own fields (section 1), then delete that sidecar.",
+            "Where the call wrote no entry, do neither.",
+        ),
+    ),
+    "the-amendment-close-writes-its-entry-first": (
+        lambda text: _rule_of(text, _AMENDMENT_LEAD),
+        (
+            "That close writes its step-log entry first, by the step above (`ac-amendment-close`): once the entry is written, "
+            "and only then, record the close in `.decisions.json` and delete the sidecar.",
+        ),
+    ),
+    "the-planning-change-close-writes-its-entry-first": (
+        lambda text: _rule_of(text, _PLANNING_LEAD),
+        (
+            "The change its `decision_needed` proposes is the operator's own to make, through `bmad-correct-course` run attended "
+            "or by hand, before the close: until it is made, record `defer`.",
+            "That close writes its step-log entry first, by the step above (`planning-change-close`): once the entry is written, "
+            "and only then, record the close in `.decisions.json` and delete the sidecar.",
+        ),
+    ),
+}
+
+
+def _unsaid(text: str, part: str) -> list[str]:
+    """The sentences of `part` the skill does not say where that part is told."""
+    where, sentences = _LIMIT_PARTS[part]
+    told = where(text)
+    return [sentence for sentence in sentences if sentence not in told]
+
+
+# One clause of a part changed at a time: the part, the clause, and what is put in its place.
+_ONCE, _ALIKE, _GRANT_CLOSES, _AMENDED, _PLANNED = _LIMIT_PARTS
+_LIMIT_MUTANTS = {
+    "seeded-a-listing-made-by-hand": (_ONCE, "resolve_write.py --pending-limit-stops", "status_render.py --pending-limit-stops"),
+    "seeded-no-grant-offered": (_ONCE, "offer the operator the grant for it", "show the operator the line of it"),
+    "seeded-a-stop-without-a-sidecar-left-out": (_ONCE, "with a sidecar or without one", "where it has a sidecar"),
+    "seeded-a-stop-and-its-sidecar-shown-twice": (_ONCE, "are one item: show it once", "are two items: show each"),
+    "seeded-a-stop-matched-by-its-story": (_ONCE, "holds that stop's `stop_sha256` are one item", "names that story are one item"),
+    "seeded-a-lone-limit-sidecar-dropped": (_ALIKE, "is an item like any other sidecar", "is no item of this pass"),
+    "seeded-a-lone-limit-sidecar-granted": (_ALIKE, "and no grant is offered for it", "and a grant is offered for it"),
+    "seeded-the-sidecar-closed-before-the-grant": (_GRANT_CLOSES, "Once the call has written the grant's entry, and only then,", "Before the call,"),
+    "seeded-the-sidecar-closed-under-the-stops-sha256": (_GRANT_CLOSES, "under the sidecar's own `id`", "under the stop's `stop_sha256`"),
+    "seeded-the-sidecar-left-on-disk": (_GRANT_CLOSES, "then delete that sidecar", "and leave that sidecar"),
+    "seeded-the-sidecar-closed-after-a-refused-grant": (_GRANT_CLOSES, "Where the call wrote no entry, do neither.", "Where the call wrote no entry, do both."),
+    "seeded-an-amendment-closed-with-its-entry-last": (_AMENDED, "writes its step-log entry first, by the step above (`ac-amendment-close`)", "writes its step-log entry last"),
+    "seeded-an-amendment-closed-whatever-the-call-did": (
+        _AMENDED, "(`ac-amendment-close`): once the entry is written, and only then,", "(`ac-amendment-close`): whether or not the entry is written,"
+    ),
+    "seeded-a-planning-change-closed-with-its-entry-last": (
+        _PLANNED, "writes its step-log entry first, by the step above (`planning-change-close`)", "writes its step-log entry last"
+    ),
+    "seeded-a-planning-change-closed-whatever-the-call-did": (
+        _PLANNED, "(`planning-change-close`): once the entry is written, and only then,", "(`planning-change-close`): whether or not the entry is written,"
+    ),
+    "seeded-a-planning-change-made-by-the-pass": (_PLANNED, "is the operator's own to make", "is this pass's to make"),
+    "seeded-a-planning-change-closed-before-it-is-made": (_PLANNED, "until it is made, record `defer`", "until it is made, record `close`"),
+}
+# A part tried for real: the listing against the sidecar the stop asks for, and each close in the order the skill gives.
+_LIMIT_TRIED = {
+    "the-listed-sha256-stands-in-its-own-stops-sidecar-alone": None,
+    "a-grant-then-its-sidecar-closed-lets-the-story-go-on": "failed-round-grant",
+    "an-amendment-close-then-its-sidecar-closed-lets-the-story-go-on": "ac-amendment-close",
+    "a-planning-change-close-then-its-sidecar-closed-lets-the-story-go-on": "planning-change-close",
+    "a-close-recorded-before-its-entry-loses-the-entry": "ac-amendment-close",
+}
+
+
+@pytest.mark.parametrize("case", [*_LIMIT_PARTS, *_LIMIT_MUTANTS, *_LIMIT_TRIED])
+def test_limit_stops_and_closes(case, request, tmp_path):
+    text = _text()
+    if case in _LIMIT_PARTS:
+        assert _unsaid(text, case) == []
+        return
+    if case in _LIMIT_MUTANTS:
+        part, old, new = _LIMIT_MUTANTS[case]
+        assert _unsaid(text, part) == [] and _unsaid(_mutate(text, old, new), part) != []
+        return
+    from test_resolve_write import _CLOSED_BY, _Limited, _entries, _log, _write
+
+    kind = _LIMIT_TRIED[case]
+    pinned = _Limited(request.getfixturevalue("launch_repository"), tmp_path)
+    preflight_check = _load_script("preflight_check")
+    path = pinned.impl / "escalation-61-1-sample-story.json"
+
+    def state() -> str | None:
+        found = preflight_check._escalation_of(pinned.impl, "61-1-sample-story", pinned.repo)
+        return found and found["state"]
+
+    stop = pinned.at_the_limit()
+    # The stop's sidecar copies the line its start printed.
+    sidecar = pinned.sidecar(_CLOSED_BY.get(kind, "failed-round-limit"), decision=stop.said.strip())
+    [item] = pinned.listed()
+    if kind is None:
+        assert item["stop_sha256"] in sidecar["decision_needed"]
+        pinned.launched(_write(pinned, f"story: {item['story']}\nstop: {item['stop_sha256']}\nSample.\n", kind="failed-round-grant"))
+        path.unlink()
+        pinned.started()
+        pinned.at_the_limit()
+        # The stop after the grant is another one: the sidecar of the first holds nothing of it.
+        [later] = pinned.listed()
+        assert later["stop_sha256"] not in sidecar["decision_needed"]
+        return
+    # The answer in the form the skill gives, filled from the listing.
+    raw = re.search(r"^### [^\n]*`" + kind + r"`[^\n]*\n(.*?)(?=^#)", text, re.MULTILINE | re.DOTALL)
+    assert raw is not None, "the skill has no subsection of that step"
+    [form] = re.findall(r"^```\n(story:.*?)^```$", raw.group(1), re.MULTILINE | re.DOTALL)
+    filled = {"<story key>": item["story"], "<the stop's sha256>": item["stop_sha256"], "<the operator's answer>": "Sample answer."}
+    answer = re.sub(r"<[^>]+>", lambda found: filled[found.group()], form)
+    assert state() == "open"
+    if case.startswith("a-close-recorded"):
+        pinned.closed_in_decisions(sidecar)
+        done = pinned.session(_write(pinned, answer, kind=kind)).done
+        assert done.returncode == 1 and "is closed already" in done.stderr and _entries(_log(pinned)) == [], done.stderr
+        return
+    pinned.launched(_write(pinned, answer, kind=kind))
+    [entry] = _entries(_log(pinned))
+    assert (entry["entry"], entry["story"], entry["answer"]) == (kind, "61-1-sample-story", answer) and state() == "open"
+    # The id layer prints the id the close is recorded under, and the resume then reads the escalation as closed.
+    words = [str(pinned.script.with_name("red_ids.py")), "--mint-one", *(" ".join(sidecar[name].split()) for name in ("kind", "source", "decision_needed"))]
+    minted = pinned.launched(pinned.call(words)).done.stdout.strip()
+    assert pinned.closed_in_decisions(sidecar) == minted and state() == "closed"
+    path.unlink()
+    assert state() is None
+    after = pinned.started()
+    assert (after.entry["failed_rounds"]["count"], after.entry["failed_round_stop"]) == (0, None)

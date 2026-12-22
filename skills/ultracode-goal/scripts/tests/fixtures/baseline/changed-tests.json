@@ -1684,6 +1684,23 @@
       ],
       "outside": "9e260f4ae3f78d92c85ce7b37110ddcaee3eedecd3918dcc1756267b2b473b12",
       "words": "the table the writer check reads holds the skill's new sentence, that four steps have a kind so far, a preflight RED's close among them, in the place of the one that said three have; one test function is added for a RED closed in the decisions file alone, which the pass offers again; each earlier function stays as it was"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "helpers changed",
+        "extended"
+      ],
+      "outside": "0bd2a0fde31513aadf54f57ead3ffcdbf5e82a4f57316c0ccf4dcabe55bb261f",
+      "words": "the tables the writer check reads hold the skill's new sentence, that seven steps have a kind so far, the grant of more rounds and the two closes that restart a story's count among them, in the place of the one that said four have, and the second call of the writer the skill makes, which lists the pending limit stops; one test function is added for those stops, their grant and the two closes; each earlier function stays as it was"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "a390937e518b3815f2604890ae1fa9640df0f0758c39ac4a07ff805f5ee12c91",
+      "words": "the reviewed list gains the four sentences of the resolve skill that name the count of a story's failed rounds and what restarts it, which is not the turn count"
     }
   ]
 }
