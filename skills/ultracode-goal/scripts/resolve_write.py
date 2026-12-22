@@ -669,7 +669,7 @@ def _story_starts(common_dir: Path, named: str | None = None) -> list[_Started]:
 def _pass_over(segment: str, why: str) -> None:
     """Say on stderr that the listing leaves out the stops of `segment`, a segment before the current one, and why."""
     print(
-        f"UltraCode-Goal: resolve_write.py --pending-limit-stops passes over the segment {segment}, so which stops of it are "
+        f"UltraCode-Goal: the listing of the pending limit stops passes over the segment {segment}, so which stops of it are "
         f"pending is not known: {why}.",
         file=sys.stderr,
     )
