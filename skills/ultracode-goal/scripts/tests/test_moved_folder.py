@@ -43,7 +43,9 @@ import shlex
 import shutil
 import stat
 import subprocess
+import time
 import types
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -138,6 +140,17 @@ def _ready(pinned: _Pinned, how: str) -> _Pinned:
     if pinned.repo in pinned.script.parents and how == "moved":
         _armed_again(found)
     return found
+
+
+def _past_the_second_of(segment: str) -> None:
+    """Wait until the clock has left the second the segment id `segment` names. A segment id, and the dated name a launch
+    gives a pin-history copy it keeps, are to the second, and a launch at a state root that holds no segment takes the
+    second it runs in. So two launches a test makes within one second, at the two state roots one folder has had, can be
+    given the same id or the same dated name, where a person moving or copying a folder, ruling and launching again
+    takes longer than a second."""
+    named = datetime.strptime(segment.removeprefix("seg-"), "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc)
+    while datetime.now(timezone.utc).replace(microsecond=0) <= named:
+        time.sleep(0.05)
 
 
 @pytest.mark.parametrize("skill", ["a-skill-copy-in-the-folder", "a-skill-copy-elsewhere"])
@@ -319,6 +332,7 @@ def test_rearmed_with_current_common_dir(how, pin):  # noqa: F811
     # Before the launch the hooks carry the common dir pin copy 1 records, so the guard reads that segment.
     assert scalars() == [os.path.realpath(pinned.repo / ".git")] * 2
     _ruled(found, _COPY)
+    _past_the_second_of(first)
     launch = _launched(found)
     assert scalars() == [str(_common(found))] * 2 and str(_common(found)) != os.path.realpath(pinned.repo / ".git")
     assert launch["segment"] > first
@@ -642,7 +656,7 @@ def test_a_folder_moved_back_clears_the_same_way(pin):  # noqa: F811
     _same_set(pinned)
     first_root, there = pinned.state_root, _elsewhere(pinned, "moved")
     _ruled(there, _COPY)
-    _launched(there)
+    moved_launch = _launched(there)
     new_root = there.state_root
     stale = (first_root / "pin" / "history.jsonl").read_bytes()
     there.repo.rename(pinned.repo)
@@ -652,6 +666,7 @@ def test_a_folder_moved_back_clears_the_same_way(pin):  # noqa: F811
     ruling = _ruled(back, _HISTORY)
     assert ruling["old_state_root"] == str(new_root) and ruling["entries"] == [_SHARED]
     before = _but_slots(_tree(new_root), new_root)
+    _past_the_second_of(moved_launch["segment"])
     launch = _launched(back)
     assert back.state_root == first_root and _state(back) == ("entries", [_SHARED])
     dated = first_root / "pin" / f"history-{launch['segment'].removeprefix('seg-')}.jsonl"
