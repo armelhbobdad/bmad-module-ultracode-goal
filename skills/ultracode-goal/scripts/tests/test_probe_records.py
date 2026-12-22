@@ -110,6 +110,64 @@ outcome, `state_after_rearm`, is the state the sequence shows after `rearm.py`:
   - entries: it read as sound, with the entries the pin holds;
   - never: the repository read as one that was never pinned.
 
+The resumed-session probe (`session-mods-resumed-run.json`): one interactive
+session, run through a terminal multiplexer, wrote a mod into its own mods
+folder, ended, and was resumed by its id. The session id, the mods folder and
+whether the mod had loaded, read before the resume and after it, are one fixture
+beside the record, `session-mods-resumed-run-readings.json`, each reading with
+the permission mode of the Bash call its session id comes from, the one the
+record names. Whether the mod loaded decides nothing. Its outcome gives two values, which the outcome test
+derives from the readings:
+
+  - session_id: kept, the two readings give one `session_id`; changed, they give
+    two;
+  - mods_folder: keyed-by-session-id, each reading's mods folder is the one
+    named by that reading's `session_id`; other, one is not.
+
+The message-target probe (`sendmessage-target-forms.json`): interactive
+sessions, run through a terminal multiplexer, made one `SendMessage` call per
+way of naming a target: another session by its name, by its name and its ref,
+and in a subscription, the sender of a received message, a subagent by its agent
+id, `main`, a teammate, and a team's lead. The hook input of each is a fixture
+under `assets/seeded/hook-inputs/sendmessage-target-forms/`, one per form, named
+after it. The record says what each form's target is and the `recipient_kind` its
+input held, lists the fields of each hook input, and names the targets the round
+did not try. Its outcome gives, per form, the field of the tool input that names
+the target, `to`, or null when none does; the fixture test derives it as the
+field beside `recipient_kind` whose value the input repeats in `recipient`.
+
+The teammate probe (`teammate-hook-inputs.json`): one session started a named
+subagent with agent teams off, the control, and two started a teammate each with
+agent teams on, one in-process and one in a split pane; each teammate made one
+Bash call. The hook inputs of the three starts and of the two teammates' own
+calls are fixtures under `assets/seeded/hook-inputs/teammate-hook-inputs/`. Each
+wraps the input as the handoff fixtures do and says besides whether the variable
+that turns agent teams on was in the hook's environment, whose value the round
+did not keep. The start calls hold the fields of the control's, so that variable
+alone, of what a fixture holds, tells them from it. The record lists the fields
+of each hook input, and holds `CLAUDE_PID` as each teammate's own call saw it:
+the lead's for the in-process one, whose call carries an `agent_id` and the
+lead's `session_id`, and another for the split-pane one, whose call carries no
+`agent_id` and a `session_id` of its own. Its outcome values, one for each kind
+of teammate, which the start-call test derives from the fixtures:
+
+  - identifiable: the input of the call that starts the teammate, or the teams
+    variable in the hook's environment, tells it from the control's;
+  - not-identifiable: neither does.
+
+The worktree probe (`enterworktree-hooks-fire.json`): one interactive session,
+run through a terminal multiplexer, made one Bash call, entered a git worktree
+outside the repository's folder with `EnterWorktree`, made one Bash call inside,
+left the worktree and made one more. The four hook inputs are fixtures under
+`assets/seeded/hook-inputs/enterworktree-hooks-fire/`, with `CLAUDE_PROJECT_DIR`
+beside the two variables the handoff fixtures hold. The record lists the fields
+of each hook input and says, per call, whether `cwd` and `CLAUDE_PROJECT_DIR`
+named the repository's folder or the worktree. Its outcome values:
+
+  - hooks-fire: the hook ran on the call inside the worktree, and its input is a
+    fixture;
+  - hooks-silent: it did not run on that call; such a record has no fixture of it.
+
 The Stop-input probes (`stop-input-interactive.json`,
 `stop-input-floor-version.json`): the `Stop`, `SubagentStart` and
 `SubagentStop` inputs seen when a subagent, a workflow agent and a child
@@ -205,14 +263,16 @@ print-mode cell's included, holds no absolute path and no id- or time-shaped
 value that no pattern matches; a kernel call is read word by word. The round's
 capture folders must hold fixtures for the check to read.
 
-The eight record checks read the record alone. The fixture checks read the
+The twelve record checks read the record alone. The fixture checks read the
 fixtures, their record and the two lists of the capture rule. The outcome
 checks read the records and their fixtures; the test of the outcome across
 `/clear` also runs the capture rule's check by value over its two fixtures and
 its record, the test of the handoff and walk outcomes over the walk record,
 the test of the Stop-input outcomes over both records and every fixture of
-their two folders, and the tests of the agent-id and the moved-folder outcomes
-over their own record and fixtures. The shape check reads both Stop-input records, the
+their two folders, and the tests of the agent-id, the moved-folder, the
+resumed-session, the message-target, the teammate and the worktree outcomes over
+their own record and fixtures, the message-target one over the teammate fixtures
+too. The shape check reads both Stop-input records, the
 transcript shapes and the Stop inputs; the check by value reads every fixture
 and every record of the round.
 
@@ -226,7 +286,9 @@ holds no absolute path, no address, and no id- or time-shaped value that no
 pattern of the invented list matches. A process name in a chain is one of the
 invented list's process names, or `claude`, on the Claude Code list. In a
 hook-input fixture every key is one of the fixture's own three or a key name on
-the Claude Code list; a path is on the invented list; an id (`session_id`,
+the Claude Code list, and a teammate fixture has one more of its own, which says
+whether the teams variable was in the hook's environment; a path is on the
+invented list; an id (`session_id`,
 `prompt_id`, `tool_use_id`, `CLAUDE_PID`, `CLAUDE_CODE_SESSION_ID`) matches a
 pattern of the invented list; a version, a mode, a hook event, a tool name and
 an effort level are on the Claude Code list; the tool call's command is read as
@@ -353,6 +415,8 @@ _CLEAR_RECORD_KEYS = {
 }
 _CLEAR_SIDE_KEYS = {"claude_pid", "session_id", "claude_code_session_id", "claude_start_time"}
 _HOOK_FIXTURE_KEYS = {"claude_code_version", "hook_environment", "hook_input"}
+# A teammate fixture says besides whether the variable that turns agent teams on was in the hook's environment.
+_TEAMMATE_FIXTURE_KEYS = {*_HOOK_FIXTURE_KEYS, "teams_variable_in_environment"}
 _HOOK_PATH_KEYS = {"cwd", "transcript_path", "scratchpad_dir"}
 _HOOK_ID_KEYS = {"session_id", "prompt_id", "tool_use_id", "CLAUDE_PID", "CLAUDE_CODE_SESSION_ID"}
 _HOOK_LISTED_VALUE_KEYS = {"permission_mode", "hook_event_name", "tool_name", "level"}
@@ -3328,7 +3392,8 @@ def _round_value_problems(docs: dict) -> list[str]:
     extra = _listed_values()
     problems = []
     for path, fixture in docs["hook_inputs"].items():
-        problems.extend(_listed_only_problems(path, fixture, lists, extra, _HOOK_FIXTURE_KEYS))
+        frame = _TEAMMATE_FIXTURE_KEYS if path.startswith("hook-inputs/teammate-hook-inputs/") else _HOOK_FIXTURE_KEYS
+        problems.extend(_listed_only_problems(path, fixture, lists, extra, frame))
     if not any(path.endswith("/index.json") for path in docs["shapes"]):
         problems.append("the round's transcript shapes hold no fixture to read")
     for folder in ("stop-input-interactive", "stop-input-floor-version"):
@@ -3409,6 +3474,10 @@ _VALUE_CONTROLS = {
 }
 
 _VALUE_SEEDS = {
+    "seeded-teams-variable-outside-the-teammate-fixtures": (
+        lambda docs: docs["hook_inputs"][_FIRST_CLEAR].update(teams_variable_in_environment=True),
+        f"{_FIRST_CLEAR}: the key 'teams_variable_in_environment' is in no list",
+    ),
     "seeded-fixture-copy-holds-a-real-looking-path": (
         _in_main(lambda transcript: _first_with("cwd")(transcript).update(cwd="/home/sample-user/probe-repository")),
         "the path '/home/sample-user/probe-repository' is in neither list",
@@ -4066,4 +4135,910 @@ def test_moved_folder_rearm_outcome_stated(case):
     change, expect = _MOVED_OUTCOME_SEEDS[case]
     change(docs)
     problems = _moved_outcome_problems(docs["record"], docs["fixture"]) + _moved_by_value_problems(docs["record"], docs["fixture"])
+    assert any(expect in problem for problem in problems), (case, problems)
+
+
+# ---------------------------------------------------------------------------
+# The record of a resumed session's mods folder is complete
+# ---------------------------------------------------------------------------
+
+_RESUMED_RECORD = _PROBES / "session-mods-resumed-run.json"
+_RESUMED_READINGS = _PROBES / "session-mods-resumed-run-readings.json"
+_KEYED = "keyed-by-session-id"
+_RESUMED_OUTCOMES = {"session_id": ("kept", "changed"), "mods_folder": (_KEYED, "other")}
+_READINGS = ("before-resume", "after-resume")
+_READINGS_KEYS = {"claude_code_version", "readings"}
+_READING_KEYS = {"reading", "bash_call_mode", "session_id", "mods_folder", "mod_loaded"}
+
+
+def _resumed_record_problems(record: dict) -> list[str]:
+    return _session_problems(record, [value for values in _RESUMED_OUTCOMES.values() for value in values])
+
+
+_RESUMED_SEEDS = {
+    **_SESSION_SEEDS,
+    "seeded-steps-missing": (_without("steps"), "the record has no steps"),
+    "seeded-observations-missing": (_without("observations"), "the record has no observations"),
+    "seeded-outcome-value-unexplained": (
+        lambda record: record["outcome_values"].pop("changed"),
+        "does not say what each outcome value means",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", [None, *_RESUMED_SEEDS], ids=lambda case: case or "real-record")
+def test_session_mods_resumed_run_record_complete(case):
+    if case is None:
+        assert _resumed_record_problems(_load(_RESUMED_RECORD)) == []
+        return
+    change, expect = _RESUMED_SEEDS[case]
+    problems = _resumed_record_problems(_seeded_record(_RESUMED_RECORD, change))
+    assert any(expect in problem for problem in problems), (case, problems)
+
+
+# ---------------------------------------------------------------------------
+# The two readings are one fixture, and the outcome is what they show
+# ---------------------------------------------------------------------------
+
+
+def _resumed_outcome_problems(record: dict, fixture: dict) -> list[str]:
+    """The fixture holds a reading before the resume and one after it, the Bash call of each made in the mode the record
+    names, and the record's outcome is what the two show."""
+    problems = []
+    if fixture.get("claude_code_version") != record.get("claude_code_version"):
+        problems.append("the readings are not from the version the record names")
+    readings = fixture.get("readings") if isinstance(fixture.get("readings"), list) else []
+    if [reading.get("reading") for reading in readings] != list(_READINGS):
+        return [*problems, f"the readings are not {_READINGS}, in that order"]
+    for reading in readings:
+        where = f"the reading {reading['reading']}"
+        for key in ("session_id", "mods_folder"):
+            if not _text(reading.get(key)):
+                problems.append(f"{where} gives no {key}")
+        if not isinstance(reading.get("mod_loaded"), bool):
+            problems.append(f"{where} does not say whether the mod loaded")
+        if reading.get("bash_call_mode") != record.get("mode"):
+            problems.append(f"{where}: its Bash call was not made in the mode the record names")
+    before, after = readings
+    keyed = all(_text(item.get("session_id")) and str(item.get("mods_folder")).endswith(f"/{item['session_id']}") for item in readings)
+    shown = {
+        "session_id": "kept" if before.get("session_id") == after.get("session_id") else "changed",
+        "mods_folder": _KEYED if keyed else "other",
+    }
+    outcome = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
+    if sorted(outcome) != sorted(_RESUMED_OUTCOMES):
+        problems.append(f"the outcome does not state each of {tuple(_RESUMED_OUTCOMES)}")
+    for key, stated in outcome.items():
+        if stated not in _RESUMED_OUTCOMES.get(key, ()):
+            problems.append(f"the outcome {key} is not one of its values: {stated!r}")
+        elif stated != shown[key]:
+            problems.append(f"the outcome {key} disagrees with the readings, which show {shown[key]}")
+    return problems
+
+
+def _session_value_problems(record: dict, keys: set, lists) -> list[str]:
+    """The check by value over the record of an interactive round: its keys, its free text, its version and its mode."""
+    _, values = _claude_code_list()
+    problems = _record_value_problems("record", record, keys, lists)
+    for key in ("claude_code_version", "mode"):
+        if record.get(key) not in values:
+            problems.append(f"record: the {key} {record.get(key)!r} is not on the Claude Code list")
+    return problems
+
+
+def _resumed_by_value_problems(record: dict, fixture: dict) -> list[str]:
+    lists = _DISCIPLINE._Lists(_REPO_ROOT)
+    problems = _session_value_problems(record, _SESSION_RECORD_KEYS, lists)
+    problems.extend(f"readings: the key {key!r} is in no list" for key in fixture if key not in _READINGS_KEYS)
+    for reading in fixture.get("readings") or []:
+        where = f"readings {reading.get('reading')}"
+        problems.extend(f"{where}: the key {key!r} is in no list" for key in reading if key not in _READING_KEYS)
+        if reading.get("mods_folder") not in lists.listed["path"]:
+            problems.append(f"{where}: the mods_folder {reading.get('mods_folder')!r} is in neither list")
+    for key, value in _DISCIPLINE._pairs(fixture):
+        problems.extend(f"readings: {problem}" for problem in _DISCIPLINE._value_problems(key, value, lists, capture=False))
+    return problems
+
+
+_ANOTHER_SESSION = "00000000-0000-4000-8000-000000000008"
+
+
+def _in_reading(index: int, change):
+    def seeded(docs: dict) -> None:
+        change(docs["fixture"]["readings"][index])
+
+    return seeded
+
+
+def _new_id_and_folder(reading: dict) -> None:
+    """The reading after the resume gives another session id, and the folder named by it."""
+    reading["mods_folder"] = reading["mods_folder"].replace(reading["session_id"], _ANOTHER_SESSION)
+    reading["session_id"] = _ANOTHER_SESSION
+
+
+_RESUMED_OUTCOME_SEEDS = {
+    "seeded-outcome-disagrees-with-the-readings": (
+        _in_record(lambda record: record["outcome"].update(session_id="changed")),
+        "the outcome session_id disagrees with the readings, which show kept",
+    ),
+    "seeded-readings-show-another-session-id": (
+        _in_reading(1, _new_id_and_folder),
+        "the outcome session_id disagrees with the readings, which show changed",
+    ),
+    "seeded-readings-show-another-folder": (
+        _in_reading(1, lambda reading: reading.update(mods_folder=reading["mods_folder"].replace(reading["session_id"], _ANOTHER_SESSION))),
+        "the outcome mods_folder disagrees with the readings, which show other",
+    ),
+    "seeded-outcome-not-a-value": (
+        _in_record(lambda record: record["outcome"].update(mods_folder="same")),
+        "the outcome mods_folder is not one of its values: 'same'",
+    ),
+    "seeded-outcome-lacks-the-mods-folder": (
+        _in_record(lambda record: record["outcome"].pop("mods_folder")),
+        "the outcome does not state each of",
+    ),
+    "seeded-reading-after-the-resume-missing": (lambda docs: docs["fixture"]["readings"].pop(), "the readings are not"),
+    "seeded-mod-loaded-not-stated": (_in_reading(1, _drop("mod_loaded")), "after-resume does not say whether the mod loaded"),
+    "seeded-bash-call-in-another-mode": (
+        _in_reading(0, _set(bash_call_mode="auto")),
+        "before-resume: its Bash call was not made in the mode the record names",
+    ),
+    "seeded-readings-from-another-version": (
+        lambda docs: docs["fixture"].update(claude_code_version=_FLOOR),
+        "the readings are not from the version the record names",
+    ),
+    "seeded-fixture-copy-holds-a-real-looking-path": (
+        _in_reading(0, lambda reading: reading.update(mods_folder=f"/home/sample-user/.claude/dev-mods/{reading['session_id']}")),
+        "readings before-resume: the mods_folder '/home/sample-user/.claude/dev-mods/",
+    ),
+    "seeded-session-id-matches-no-pattern": (
+        _in_reading(0, _set(session_id="1f0c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5")),
+        "readings: the id- or time-shaped value '1f0c2d3e-4b5a-4c6d-8e7f-90a1b2c3d4e5' matches no pattern",
+    ),
+    "seeded-record-free-text-holds-a-path": (
+        _in_record(lambda record: record["steps"].append("The mod lay in /opt/sample-home/.claude/dev-mods.")),
+        "record steps: holds the absolute path",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", [None, *_RESUMED_OUTCOME_SEEDS], ids=lambda case: case or "real-readings")
+def test_session_mods_resumed_run_outcome_stated(case):
+    docs = {"record": _load(_RESUMED_RECORD), "fixture": _load(_RESUMED_READINGS)}
+    if case is None:
+        assert _resumed_outcome_problems(docs["record"], docs["fixture"]) == []
+        assert _resumed_by_value_problems(docs["record"], docs["fixture"]) == []
+        return
+    change, expect = _RESUMED_OUTCOME_SEEDS[case]
+    change(docs)
+    problems = _resumed_outcome_problems(docs["record"], docs["fixture"]) + _resumed_by_value_problems(docs["record"], docs["fixture"])
+    assert any(expect in problem for problem in problems), (case, problems)
+
+
+# ---------------------------------------------------------------------------
+# The record of the message targets is complete
+# ---------------------------------------------------------------------------
+
+_TARGETS_RECORD = _PROBES / "sendmessage-target-forms.json"
+_TARGETS_INPUTS = _HOOK_INPUTS / "sendmessage-target-forms"
+_OTHER_SESSION = "other-session"
+_SUBSCRIPTION = "other-session-subscription"
+# Each target form, with what its fixture's `to` looks like.
+_TARGET_FORMS = {
+    _OTHER_SESSION: re.compile(r"sample-session-\w+"),
+    "other-session-with-ref": re.compile(r"sample-session-\w+ \[[0-9a-f]{6}\]"),
+    _SUBSCRIPTION: re.compile(r"sample-session-\w+"),
+    "message-sender": re.compile(r"uds:/\S+\.sock"),
+    "agent-id": re.compile(r"a\d{16}"),
+    "main": re.compile(r"main"),
+    "teammate": re.compile(r"sample-teammate"),
+    "team-lead": re.compile(r"team-lead"),
+}
+_TARGET_FORM_KEYS = {"target", "recipient_kind"}
+_TARGET_OUTCOMES = ("to", None)
+_TARGETS_RECORD_KEYS = {*_SESSION_RECORD_KEYS, "target_forms", "hook_input_fields", "not_tried"}
+
+
+def _fields_listed_problems(record: dict, calls) -> list[str]:
+    """The record lists the hook-input fields of each of its calls."""
+    fields = record.get("hook_input_fields") if isinstance(record.get("hook_input_fields"), dict) else {}
+    return [f"the record does not list the hook-input fields of {call}" for call in calls if not isinstance(fields.get(call), list) or not fields[call]]
+
+
+def _fields_differ_problems(record: dict, fixtures: dict) -> list[str]:
+    """The hook-input fields the record lists are those of its fixtures, each named after its call."""
+    fields = record.get("hook_input_fields") if isinstance(record.get("hook_input_fields"), dict) else {}
+    shown = {name.removesuffix(".json"): list(_call_parts(fixture)[0]) for name, fixture in fixtures.items()}
+    return [f"the hook-input fields of {call} differ from its fixture's" for call in sorted({*fields, *shown}) if fields.get(call) != shown.get(call)]
+
+
+def _fields_value_problems(record: dict) -> list[str]:
+    """Each hook-input field the record lists is a key name on the Claude Code list."""
+    keys, _ = _claude_code_list()
+    named = sorted({field for fields in (record.get("hook_input_fields") or {}).values() for field in fields})
+    return [f"record: the hook-input field {field!r} is not on the Claude Code list" for field in named if field not in keys]
+
+
+def _targets_record_problems(record: dict) -> list[str]:
+    """What the record lacks: per target form, what the target is, the recipient_kind and the fields its input held, and
+    what was not tried."""
+    problems = [*_session_problems(record, ("to", "null")), *_fields_listed_problems(record, _TARGET_FORMS)]
+    forms = record.get("target_forms") if isinstance(record.get("target_forms"), dict) else {}
+    if _OTHER_SESSION not in forms:
+        problems.append("the record holds no target form for another session")
+    for form, stated in forms.items():
+        stated = stated if isinstance(stated, dict) else {}
+        problems.extend(f"the record gives no {key} for the target form {form}" for key in sorted(_TARGET_FORM_KEYS) if not _text(stated.get(key)))
+    not_tried = record.get("not_tried")
+    if not isinstance(not_tried, list) or not not_tried or not all(_text(item) for item in not_tried):
+        problems.append("the record does not say which targets the round did not try")
+    return problems
+
+
+_TARGETS_SEEDS = {
+    **_SESSION_SEEDS,
+    "seeded-outcome-value-unexplained": (
+        lambda record: record["outcome_values"].pop("null"),
+        "does not say what each outcome value means",
+    ),
+    "seeded-other-session-missing": (
+        lambda record: record["target_forms"].pop(_OTHER_SESSION),
+        "the record holds no target form for another session",
+    ),
+    "seeded-recipient-kind-missing": (
+        lambda record: record["target_forms"]["teammate"].pop("recipient_kind"),
+        "the record gives no recipient_kind for the target form teammate",
+    ),
+    "seeded-fields-of-a-form-missing": (
+        lambda record: record["hook_input_fields"].pop("main"),
+        "does not list the hook-input fields of main",
+    ),
+    "seeded-not-tried-missing": (_without("not_tried"), "does not say which targets the round did not try"),
+}
+
+
+@pytest.mark.parametrize("case", [None, *_TARGETS_SEEDS], ids=lambda case: case or "real-record")
+def test_sendmessage_targets_record_complete(case):
+    if case is None:
+        assert _targets_record_problems(_load(_TARGETS_RECORD)) == []
+        return
+    change, expect = _TARGETS_SEEDS[case]
+    problems = _targets_record_problems(_seeded_record(_TARGETS_RECORD, change))
+    assert any(expect in problem for problem in problems), (case, problems)
+
+
+# ---------------------------------------------------------------------------
+# Each target form is a fixture, and the outcome is the field that names its target
+# ---------------------------------------------------------------------------
+
+
+def _call_parts(fixture: dict) -> tuple[dict, dict, dict]:
+    """The hook input of one call, its tool input and what the fixture keeps of the hook's environment."""
+    hook = fixture.get("hook_input") if isinstance(fixture.get("hook_input"), dict) else {}
+    tool = hook.get("tool_input") if isinstance(hook.get("tool_input"), dict) else {}
+    environment = fixture.get("hook_environment") if isinstance(fixture.get("hook_environment"), dict) else {}
+    return hook, tool, environment
+
+
+def _call_problems(name: str, fixture: dict, record: dict, tool: str) -> list[str]:
+    """The fixture is the PreToolUse input of a call of that tool, from the version and the mode the record names, and
+    its environment names the session its input does."""
+    hook, tool_input, environment = _call_parts(fixture)
+    problems = []
+    if fixture.get("claude_code_version") != record.get("claude_code_version"):
+        problems.append(f"the fixture {name} is not from the version the record names")
+    if hook.get("permission_mode") != record.get("mode"):
+        problems.append(f"the fixture {name} is not from the mode the record names")
+    if (hook.get("hook_event_name"), hook.get("tool_name")) != ("PreToolUse", tool):
+        problems.append(f"the fixture {name} is not the PreToolUse input of a call of {tool}")
+    if not environment.get("CLAUDE_PID"):
+        problems.append(f"the fixture {name} holds no CLAUDE_PID from the hook's environment")
+    if not hook.get("session_id") or environment.get("CLAUDE_CODE_SESSION_ID") != hook["session_id"]:
+        problems.append(f"the fixture {name}: its CLAUDE_CODE_SESSION_ID is not its hook input's session_id")
+    if tool == "Bash" and not _text(tool_input.get("command")):
+        problems.append(f"the fixture {name} holds no command")
+    return problems
+
+
+def _target_field(tool: dict):
+    """The field of a SendMessage input that names its target: the one whose value the input repeats in `recipient`. The
+    recipient_kind says what the target is, and for main its value is the target's name too."""
+    recipient = tool.get("recipient")
+    fields = (key for key in tool if key not in ("recipient", "recipient_kind"))
+    return next((key for key in fields if _text(tool[key]) and tool[key] == recipient), None)
+
+
+def _targets_outcome_problems(record: dict, fixtures: dict) -> list[str]:
+    """Each form is one fixture, the input of its SendMessage call; its fields, its recipient_kind and the field that names
+    its target are those the record gives."""
+    names = {f"{form}.json": form for form in _TARGET_FORMS}
+    problems = [f"the fixture {name} is no target form's hook input" for name in sorted(set(fixtures) - set(names))]
+    outcome = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
+    stated_forms = record.get("target_forms") if isinstance(record.get("target_forms"), dict) else {}
+    for what, forms in (("outcome", outcome), ("record's target_forms", stated_forms)):
+        if sorted(forms) != sorted(_TARGET_FORMS):
+            problems.append(f"the {what} does not state each of {tuple(_TARGET_FORMS)}")
+    for form, field in outcome.items():
+        if field not in _TARGET_OUTCOMES:
+            problems.append(f"the outcome of the target form {form} is not one of its values: {field!r}")
+    problems.extend(_fields_differ_problems(record, fixtures))
+    for name, form in names.items():
+        if name not in fixtures:
+            problems.append(f"the hook input of the target form {form} is not a fixture")
+            continue
+        problems.extend(_call_problems(name, fixtures[name], record, "SendMessage"))
+        _, tool, _ = _call_parts(fixtures[name])
+        if not _TARGET_FORMS[form].fullmatch(str(tool.get("recipient"))):
+            problems.append(f"the fixture {name} does not name the target of the form {form}")
+        if (tool.get("notify_when_idle") is True and tool.get("message") == "") != (form == _SUBSCRIPTION):
+            problems.append(f"the fixture {name}: a subscription, and it alone, has notify_when_idle and an empty message")
+        if form in outcome and outcome[form] != _target_field(tool):
+            problems.append(f"the outcome of the target form {form} disagrees with its fixture, whose target stands in {_target_field(tool)!r}")
+        stated = stated_forms.get(form) if isinstance(stated_forms.get(form), dict) else {}
+        if stated.get("recipient_kind") != tool.get("recipient_kind"):
+            problems.append(f"the recipient_kind of the target form {form} is not its fixture's")
+    return problems
+
+
+def _inputs_by_value_problems(fixtures: dict, lists, frame: set = _HOOK_FIXTURE_KEYS) -> list[str]:
+    """The capture rule's check by value over the hook-input fixtures of one probe, whose own keys are the frame's."""
+    extra = _listed_values()
+    return [problem for name, fixture in sorted(fixtures.items()) for problem in _listed_only_problems(name, fixture, lists, extra, frame)]
+
+
+def _targets_by_value_problems(docs: dict) -> list[str]:
+    """The check by value over the record, its fixtures and the teammate fixtures, which are of the same round."""
+    record, lists = docs["record"], _DISCIPLINE._Lists(_REPO_ROOT)
+    problems = _inputs_by_value_problems(docs["fixtures"], lists)
+    problems.extend(_inputs_by_value_problems(docs["teammates"], lists, _TEAMMATE_FIXTURE_KEYS))
+    problems.extend(_session_value_problems(record, _TARGETS_RECORD_KEYS, lists) + _fields_value_problems(record))
+    for form, stated in (record.get("target_forms") or {}).items():
+        problems.extend(f"record target_forms {form}: the key {key!r} is in no list" for key in stated if key not in _TARGET_FORM_KEYS)
+        for value in stated.values():
+            problems.extend(_free_text_problems(f"record target_forms {form}", value, lists))
+    for value in record.get("not_tried") or []:
+        problems.extend(_free_text_problems("record not_tried", value, lists))
+    return problems
+
+
+def _in_tool_input(name: str, change):
+    return _in_hook_input(name, lambda hook: change(hook["tool_input"]))
+
+
+def _swapped(first: str, second: str):
+    def seeded(docs: dict) -> None:
+        fixtures = docs["fixtures"]
+        fixtures[first], fixtures[second] = fixtures[second], fixtures[first]
+
+    return seeded
+
+
+_TARGETS_OUTCOME_SEEDS = {
+    "seeded-outcome-disagrees-with-its-fixture": (
+        _in_record(lambda record: record["outcome"].update({_OTHER_SESSION: "recipient"})),
+        "the outcome of the target form other-session disagrees with its fixture, whose target stands in 'to'",
+    ),
+    "seeded-fixture-names-its-target-in-no-field": (
+        _in_tool_input("other-session.json", _drop("to")),
+        "the outcome of the target form other-session disagrees with its fixture, whose target stands in None",
+    ),
+    "seeded-main-fixture-names-its-target-in-no-field": (
+        _in_tool_input("main.json", _drop("to")),
+        "the outcome of the target form main disagrees with its fixture, whose target stands in None",
+    ),
+    "seeded-outcome-not-a-value": (
+        _in_record(lambda record: record["outcome"].update(main="recipient_kind")),
+        "the outcome of the target form main is not one of its values: 'recipient_kind'",
+    ),
+    "seeded-fixture-lacks-a-listed-field": (
+        _in_hook_input("main.json", _drop("agent_id", "agent_type")),
+        "the hook-input fields of main differ from its fixture's",
+    ),
+    "seeded-listed-field-is-no-key-name": (
+        _in_record(lambda record: record["hook_input_fields"]["main"].append("sample_field")),
+        "record: the hook-input field 'sample_field' is not on the Claude Code list",
+    ),
+    "seeded-teams-variable-outside-the-teammate-fixtures": (
+        _in_fixture("main.json", _set(teams_variable_in_environment=True)),
+        "main.json: the key 'teams_variable_in_environment' is in no list",
+    ),
+    "seeded-outcome-null-where-the-fixture-names-the-target": (
+        _in_record(lambda record: record["outcome"].update(teammate=None)),
+        "the outcome of the target form teammate disagrees with its fixture",
+    ),
+    "seeded-outcome-lacks-other-session": (
+        _in_record(lambda record: record["outcome"].pop(_OTHER_SESSION)),
+        "the outcome does not state each of",
+    ),
+    "seeded-fixture-missing": (
+        lambda docs: docs["fixtures"].pop("main.json"),
+        "the hook input of the target form main is not a fixture",
+    ),
+    "seeded-fixture-of-no-form": (
+        lambda docs: docs["fixtures"].update({"sample.json": docs["fixtures"]["main.json"]}),
+        "the fixture sample.json is no target form's hook input",
+    ),
+    "seeded-two-fixtures-swapped": (
+        _swapped("other-session.json", "teammate.json"),
+        "the fixture teammate.json does not name the target of the form teammate",
+    ),
+    "seeded-recipient-kind-not-its-fixtures": (
+        _in_record(lambda record: record["target_forms"]["teammate"].update(recipient_kind="agent")),
+        "the recipient_kind of the target form teammate is not its fixture's",
+    ),
+    "seeded-subscription-with-a-message": (
+        _in_tool_input(f"{_SUBSCRIPTION}.json", _set(message="Sample text 0270.")),
+        "a subscription, and it alone, has notify_when_idle and an empty message",
+    ),
+    "seeded-fixture-of-another-tool": (
+        _in_hook_input("agent-id.json", _set(tool_name="Agent")),
+        "the fixture agent-id.json is not the PreToolUse input of a call of SendMessage",
+    ),
+    "seeded-fixture-from-another-version": (
+        _in_fixture("main.json", _set(claude_code_version=_FLOOR)),
+        "the fixture main.json is not from the version the record names",
+    ),
+    "seeded-fixture-environment-names-another-session": (
+        _in_fixture("main.json", lambda fixture: fixture["hook_environment"].update(CLAUDE_CODE_SESSION_ID=_ANOTHER_SESSION)),
+        "the fixture main.json: its CLAUDE_CODE_SESSION_ID is not its hook input's session_id",
+    ),
+    "seeded-fixture-copy-holds-a-real-looking-path": (
+        _in_hook_input("other-session.json", _real_looking_cwd),
+        "other-session.json: the cwd '/home/sample-user/probe-repository' is in neither list",
+    ),
+    "seeded-fixture-holds-a-real-looking-socket": (
+        _in_tool_input("message-sender.json", _set(to="uds:/srv/sample-unlisted/31337.sock")),
+        "message-sender.json: the to 'uds:/srv/sample-unlisted/31337.sock' is in neither list",
+    ),
+    "seeded-fixture-names-an-unlisted-session": (
+        _in_tool_input("other-session.json", _set(to="sample-session-unlisted")),
+        "other-session.json: the to 'sample-session-unlisted' is in neither list",
+    ),
+    "seeded-teammate-fixture-copy-holds-a-real-looking-path": (
+        lambda docs: _real_looking_cwd(docs["teammates"]["in-process-start.json"]["hook_input"]),
+        "in-process-start.json: the cwd '/home/sample-user/probe-repository' is in neither list",
+    ),
+    "seeded-record-free-text-holds-a-path": (
+        _in_record(lambda record: record["observations"].append("The socket lay under /opt/sample-run.")),
+        "record observations: holds the absolute path",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", [None, *_TARGETS_OUTCOME_SEEDS], ids=lambda case: case or "real-fixtures")
+def test_sendmessage_targets_fixture_targets(case):
+    docs = {"record": _load(_TARGETS_RECORD), "fixtures": _hook_fixtures(_TARGETS_INPUTS), "teammates": _hook_fixtures(_TEAMMATE_INPUTS)}
+    if case is None:
+        assert docs["teammates"], "the check by value read no teammate fixture"
+        assert _targets_outcome_problems(docs["record"], docs["fixtures"]) == []
+        assert _targets_by_value_problems(docs) == []
+        return
+    change, expect = _TARGETS_OUTCOME_SEEDS[case]
+    change(docs)
+    problems = _targets_outcome_problems(docs["record"], docs["fixtures"]) + _targets_by_value_problems(docs)
+    assert any(expect in problem for problem in problems), (case, problems)
+
+
+# ---------------------------------------------------------------------------
+# The record of hooks in an entered worktree is complete
+# ---------------------------------------------------------------------------
+
+_WORKTREE_RECORD = _PROBES / "enterworktree-hooks-fire.json"
+_WORKTREE_INPUTS = _HOOK_INPUTS / "enterworktree-hooks-fire"
+_INSIDE = "inside"
+# Each call the round kept, with its tool.
+_WORKTREE_CALLS = {"before": "Bash", "enter-worktree": "EnterWorktree", _INSIDE: "Bash", "after-leaving": "Bash"}
+_FIRE = "hooks-fire"
+_SILENT = "hooks-silent"
+_FOLDER_VARIABLES = {"cwd", "CLAUDE_PROJECT_DIR"}
+_REPOSITORY = "repository"
+_WORKTREE = "worktree"
+_WORKTREE_RECORD_KEYS = {*_SESSION_RECORD_KEYS, "folders", "hook_input_fields"}
+
+
+def _worktree_record_problems(record: dict) -> list[str]:
+    """What the record lacks: the fields of the hook input of each call the hook ran on, and which folder cwd and
+    CLAUDE_PROJECT_DIR named on it."""
+    calls = [call for call in _WORKTREE_CALLS if call != _INSIDE or record.get("outcome") != _SILENT]
+    problems = [*_session_problems(record, (_FIRE, _SILENT)), *_fields_listed_problems(record, calls)]
+    folders = record.get("folders") if isinstance(record.get("folders"), dict) else {}
+    for call in calls:
+        stated = folders.get(call) if isinstance(folders.get(call), dict) else {}
+        for variable in sorted(_FOLDER_VARIABLES):
+            if stated.get(variable) not in (_REPOSITORY, _WORKTREE):
+                problems.append(f"the record does not say which folder {variable} named on the call {call}")
+    return problems
+
+
+_WORKTREE_SEEDS = {
+    **_SESSION_SEEDS,
+    "seeded-outcome-value-unexplained": (
+        lambda record: record["outcome_values"].pop(_SILENT),
+        "does not say what each outcome value means",
+    ),
+    "seeded-call-inside-missing": (
+        lambda record: record["folders"].pop(_INSIDE),
+        "does not say which folder cwd named on the call inside",
+    ),
+    "seeded-fields-of-a-call-missing": (
+        lambda record: record["hook_input_fields"].pop("enter-worktree"),
+        "does not list the hook-input fields of enter-worktree",
+    ),
+    "seeded-project-folder-after-leaving-missing": (
+        lambda record: record["folders"]["after-leaving"].pop("CLAUDE_PROJECT_DIR"),
+        "does not say which folder CLAUDE_PROJECT_DIR named on the call after-leaving",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", [None, *_WORKTREE_SEEDS], ids=lambda case: case or "real-record")
+def test_enterworktree_hooks_record_complete(case):
+    if case is None:
+        assert _worktree_record_problems(_load(_WORKTREE_RECORD)) == []
+        return
+    change, expect = _WORKTREE_SEEDS[case]
+    problems = _worktree_record_problems(_seeded_record(_WORKTREE_RECORD, change))
+    assert any(expect in problem for problem in problems), (case, problems)
+
+
+# ---------------------------------------------------------------------------
+# The calls around the worktree are fixtures, and the outcome is whether the one inside is among them
+# ---------------------------------------------------------------------------
+
+
+def _worktree_outcome_problems(record: dict, fixtures: dict) -> list[str]:
+    """The fixtures are one session's calls, in the repository's folder but for the one inside; the fields and the folders
+    the record gives are theirs, and its outcome says whether the hook ran on the call inside."""
+    names = {f"{call}.json": call for call in _WORKTREE_CALLS}
+    problems = [f"the fixture {name} is no call of the round" for name in sorted(set(fixtures) - set(names))]
+    problems.extend(_fields_differ_problems(record, fixtures))
+    _, entered, first = _call_parts(fixtures.get("enter-worktree.json") or {})
+    repository, worktree = first.get("CLAUDE_PROJECT_DIR"), entered.get("path")
+    if not _text(repository) or not _text(worktree) or repository == worktree:
+        problems.append("the EnterWorktree call names no worktree outside the project's folder")
+    word = {repository: _REPOSITORY, worktree: _WORKTREE}
+    sessions, shown = set(), {}
+    for name, call in names.items():
+        if name not in fixtures:
+            if call != _INSIDE:
+                problems.append(f"the hook input of the call {call} is not a fixture")
+            continue
+        problems.extend(_call_problems(name, fixtures[name], record, _WORKTREE_CALLS[call]))
+        hook, _, environment = _call_parts(fixtures[name])
+        sessions.add((hook.get("session_id"), environment.get("CLAUDE_PID")))
+        shown[call] = {"cwd": word.get(hook.get("cwd")), "CLAUDE_PROJECT_DIR": word.get(environment.get("CLAUDE_PROJECT_DIR"))}
+        if shown[call]["cwd"] != (_WORKTREE if call == _INSIDE else _REPOSITORY):
+            problems.append(f"the fixture {name} is not from a call made {'inside' if call == _INSIDE else 'outside'} the worktree")
+    if len(sessions) > 1:
+        problems.append("the fixtures are not from one session and one process")
+    if record.get("folders") != shown:
+        problems.append("the folders the record gives are not those its fixtures show")
+    outcome, fired = record.get("outcome"), _FIRE if _INSIDE in shown else _SILENT
+    if outcome not in (_FIRE, _SILENT):
+        problems.append(f"the outcome is not one of {(_FIRE, _SILENT)}: {outcome!r}")
+    elif outcome != fired:
+        problems.append(f"the outcome disagrees with the fixtures, which show {fired}")
+    return problems
+
+
+def _worktree_by_value_problems(record: dict, fixtures: dict) -> list[str]:
+    lists = _DISCIPLINE._Lists(_REPO_ROOT)
+    problems = _inputs_by_value_problems(fixtures, lists)
+    problems.extend(_session_value_problems(record, _WORKTREE_RECORD_KEYS, lists) + _fields_value_problems(record))
+    for call, stated in (record.get("folders") or {}).items():
+        if call not in _WORKTREE_CALLS or set(stated) - _FOLDER_VARIABLES:
+            problems.append(f"record folders: {call!r} is no call of the round, or holds a key in no list")
+    return problems
+
+
+def _hook_silent_inside(docs: dict) -> None:
+    """A round whose hook did not run inside the worktree: no fixture of that call, no fields, no folders, and the outcome
+    says so."""
+    del docs["fixtures"]["inside.json"]
+    del docs["record"]["hook_input_fields"][_INSIDE]
+    del docs["record"]["folders"][_INSIDE]
+    docs["record"]["outcome"] = _SILENT
+
+
+_WORKTREE_CONTROLS = {"no-fixture-inside-reads-hooks-silent": _hook_silent_inside}
+
+_WORKTREE_OUTCOME_SEEDS = {
+    "seeded-outcome-disagrees-with-the-fixtures": (
+        _in_record(_set(outcome=_SILENT)),
+        "the outcome disagrees with the fixtures, which show hooks-fire",
+    ),
+    "seeded-fixture-inside-missing": (
+        lambda docs: docs["fixtures"].pop("inside.json"),
+        "the outcome disagrees with the fixtures, which show hooks-silent",
+    ),
+    "seeded-outcome-not-a-value": (_in_record(_set(outcome="fired")), "the outcome is not one of"),
+    "seeded-fixture-before-missing": (lambda docs: docs["fixtures"].pop("before.json"), "the hook input of the call before is not a fixture"),
+    "seeded-fixture-lacks-a-listed-field": (
+        _in_hook_input("inside.json", _drop("prompt_id")),
+        "the hook-input fields of inside differ from its fixture's",
+    ),
+    "seeded-call-inside-holds-no-command": (_in_hook_input("inside.json", _set(tool_input={})), "the fixture inside.json holds no command"),
+    "seeded-call-inside-made-outside": (
+        lambda docs: docs["fixtures"]["inside.json"]["hook_input"].update(cwd=docs["fixtures"]["before.json"]["hook_input"]["cwd"]),
+        "the fixture inside.json is not from a call made inside the worktree",
+    ),
+    "seeded-project-folder-off-the-record": (
+        _in_fixture(
+            "inside.json",
+            lambda fixture: fixture["hook_environment"].update(CLAUDE_PROJECT_DIR=fixture["hook_input"]["cwd"]),
+        ),
+        "the folders the record gives are not those its fixtures show",
+    ),
+    "seeded-worktree-is-the-project-folder": (
+        lambda docs: docs["fixtures"]["enter-worktree.json"]["hook_input"]["tool_input"].update(
+            path=docs["fixtures"]["before.json"]["hook_input"]["cwd"]
+        ),
+        "the EnterWorktree call names no worktree outside the project's folder",
+    ),
+    "seeded-fixture-from-another-process": (
+        _in_fixture("after-leaving.json", lambda fixture: fixture["hook_environment"].update(CLAUDE_PID="424299")),
+        "the fixtures are not from one session and one process",
+    ),
+    "seeded-fixture-of-another-tool": (
+        _in_hook_input("enter-worktree.json", _set(tool_name="ExitWorktree")),
+        "the fixture enter-worktree.json is not the PreToolUse input of a call of EnterWorktree",
+    ),
+    "seeded-fixture-copy-holds-a-real-looking-path": (
+        _in_hook_input("after-leaving.json", _real_looking_cwd),
+        "after-leaving.json: the cwd '/home/sample-user/probe-repository' is in neither list",
+    ),
+    "seeded-command-holds-a-real-looking-path": (
+        lambda docs: docs["fixtures"]["inside.json"]["hook_input"]["tool_input"].update(command="touch /srv/sample-unlisted/ran-inside"),
+        "inside.json: the path '/srv/sample-unlisted/ran-inside' is in neither list",
+    ),
+    "seeded-record-free-text-holds-a-path": (
+        _in_record(lambda record: record["steps"].append("The worktree stood at /opt/sample-probe/session-targets/outside.")),
+        "record steps: holds the absolute path",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", [None, *_WORKTREE_CONTROLS, *_WORKTREE_OUTCOME_SEEDS], ids=lambda case: case or "real-fixtures")
+def test_enterworktree_hooks_outcome_stated(case):
+    docs = {"record": _load(_WORKTREE_RECORD), "fixtures": _hook_fixtures(_WORKTREE_INPUTS)}
+    if case is None or case in _WORKTREE_CONTROLS:
+        if case is not None:
+            _WORKTREE_CONTROLS[case](docs)
+        assert _worktree_record_problems(docs["record"]) == []
+        assert _worktree_outcome_problems(docs["record"], docs["fixtures"]) == []
+        assert _worktree_by_value_problems(docs["record"], docs["fixtures"]) == []
+        return
+    change, expect = _WORKTREE_OUTCOME_SEEDS[case]
+    change(docs)
+    problems = _worktree_outcome_problems(docs["record"], docs["fixtures"]) + _worktree_by_value_problems(docs["record"], docs["fixtures"])
+    assert any(expect in problem for problem in problems), (case, problems)
+
+
+# ---------------------------------------------------------------------------
+# The record of the teammates' hook inputs is complete
+# ---------------------------------------------------------------------------
+
+_TEAMMATE_RECORD = _PROBES / "teammate-hook-inputs.json"
+_TEAMMATE_INPUTS = _HOOK_INPUTS / "teammate-hook-inputs"
+_IN_PROCESS = "in-process"
+_SPLIT_PANE = "split-pane"
+_TEAMMATES = (_IN_PROCESS, _SPLIT_PANE)
+_CONTROL_START = "named-subagent-start.json"
+_TEAMS_VARIABLE = "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS"
+_IDENTIFIABLE = "identifiable"
+_TEAMMATE_OUTCOMES = (_IDENTIFIABLE, "not-identifiable")
+_TEAMMATE_RECORD_KEYS = {*_SESSION_RECORD_KEYS, "teams_variable", "claude_pid", "hook_input_fields"}
+# Each hook input the round kept, with the tool of its call.
+_TEAMMATE_CALLS = {_CONTROL_START: "Agent", **{f"{kind}-start.json": "Agent" for kind in _TEAMMATES}, **{f"{kind}-own-call.json": "Bash" for kind in _TEAMMATES}}
+
+
+def _teammate_record_problems(record: dict) -> list[str]:
+    """What the record lacks: the variable that turns agent teams on, the fields of each hook input, and the CLAUDE_PID of
+    each teammate's own call."""
+    problems = _session_problems(record, _TEAMMATE_OUTCOMES)
+    problems.extend(_fields_listed_problems(record, [name.removesuffix(".json") for name in _TEAMMATE_CALLS]))
+    if record.get("teams_variable") != _TEAMS_VARIABLE:
+        problems.append("the record does not name the variable that turns agent teams on")
+    pids = record.get("claude_pid") if isinstance(record.get("claude_pid"), dict) else {}
+    for kind in _TEAMMATES:
+        if not isinstance(pids.get(kind), str) or not _PID.match(pids[kind]):
+            problems.append(f"the record does not give the CLAUDE_PID of the {kind} teammate")
+    return problems
+
+
+_TEAMMATE_SEEDS = {
+    **_SESSION_SEEDS,
+    "seeded-outcome-value-unexplained": (
+        lambda record: record["outcome_values"].pop("not-identifiable"),
+        "does not say what each outcome value means",
+    ),
+    "seeded-teams-variable-missing": (_without("teams_variable"), "does not name the variable that turns agent teams on"),
+    "seeded-fields-of-a-call-missing": (
+        lambda record: record["hook_input_fields"].pop("split-pane-own-call"),
+        "does not list the hook-input fields of split-pane-own-call",
+    ),
+    "seeded-split-pane-claude-pid-missing": (
+        lambda record: record["claude_pid"].pop(_SPLIT_PANE),
+        "does not give the CLAUDE_PID of the split-pane teammate",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", [None, *_TEAMMATE_SEEDS], ids=lambda case: case or "real-record")
+def test_teammates_record_complete(case):
+    if case is None:
+        assert _teammate_record_problems(_load(_TEAMMATE_RECORD)) == []
+        return
+    change, expect = _TEAMMATE_SEEDS[case]
+    problems = _teammate_record_problems(_seeded_record(_TEAMMATE_RECORD, change))
+    assert any(expect in problem for problem in problems), (case, problems)
+
+
+# ---------------------------------------------------------------------------
+# The start calls and the teammates' own calls are fixtures, and the outcome is what tells a start from the control's
+# ---------------------------------------------------------------------------
+
+
+def _own_call_problems(kind: str, start: dict, own: dict) -> list[str]:
+    """A teammate's own call beside the call that started it: an in-process one is an agent of the lead's session and
+    process, a split-pane one a session and a process of its own."""
+    lead, started, lead_environment = _call_parts(start)
+    hook, _, environment = _call_parts(own)
+    same_session = hook.get("session_id") == lead.get("session_id")
+    same_process = environment.get("CLAUDE_PID") == lead_environment.get("CLAUDE_PID")
+    if kind == _IN_PROCESS:
+        checks = (
+            (_text(hook.get("agent_id")), "carries no agent_id"),
+            (hook.get("agent_type") == started.get("name"), "carries another agent_type than the teammate's name"),
+            (same_session, "does not carry the lead's session_id"),
+            (same_process, "does not carry the lead's CLAUDE_PID"),
+        )
+    else:
+        checks = (
+            ("agent_id" not in hook, "carries an agent_id"),
+            (_text(hook.get("agent_type")) and hook["agent_type"] == started.get("subagent_type"), "carries another agent_type than its subagent_type"),
+            (not same_session, "carries the lead's session_id"),
+            (not same_process, "carries the lead's CLAUDE_PID"),
+        )
+    return [f"the {kind} teammate's own call {problem}" for held, problem in checks if not held]
+
+
+def _teammate_outcome_problems(record: dict, fixtures: dict) -> list[str]:
+    """The start calls hold the control's fields, and of what the fixtures keep the teams variable alone tells them from it;
+    the fields and the teammates' own calls are what the record says, and its outcome is what the fixtures show."""
+    problems = [f"the fixture {name} is no call of the round" for name in sorted(set(fixtures) - set(_TEAMMATE_CALLS))]
+    problems.extend(_fields_differ_problems(record, fixtures))
+    for name, tool in _TEAMMATE_CALLS.items():
+        if name not in fixtures:
+            problems.append(f"the hook input {name} is not a fixture")
+            continue
+        problems.extend(_call_problems(name, fixtures[name], record, tool))
+        if fixtures[name].get("teams_variable_in_environment") is not (name != _CONTROL_START):
+            problems.append(f"the fixture {name} is from a session with agent teams {'on' if name == _CONTROL_START else 'off'}")
+        if tool == "Agent" and not _text(_call_parts(fixtures[name])[1].get("name")):
+            problems.append(f"the fixture {name} starts an agent with no name")
+    outcome = record.get("outcome") if isinstance(record.get("outcome"), dict) else {}
+    if sorted(outcome) != sorted(_TEAMMATES) or any(value not in _TEAMMATE_OUTCOMES for value in outcome.values()):
+        problems.append(f"the outcome does not give one of {_TEAMMATE_OUTCOMES} for each of {_TEAMMATES}")
+    control = fixtures.get(_CONTROL_START) or {}
+    control_hook, control_tool, _ = _call_parts(control)
+    pids = record.get("claude_pid") if isinstance(record.get("claude_pid"), dict) else {}
+    for kind in _TEAMMATES:
+        start, own = fixtures.get(f"{kind}-start.json") or {}, fixtures.get(f"{kind}-own-call.json") or {}
+        hook, tool, _ = _call_parts(start)
+        same_fields = set(hook) == set(control_hook) and set(tool) == set(control_tool)
+        by_variable = start.get("teams_variable_in_environment") is True and control.get("teams_variable_in_environment") is False
+        if not same_fields:
+            problems.append(f"the call that started the {kind} teammate does not hold the fields of the control's, as the record says")
+        shown = _IDENTIFIABLE if by_variable or not same_fields else "not-identifiable"
+        if kind in outcome and outcome[kind] != shown:
+            problems.append(f"the outcome of the {kind} teammate disagrees with the fixtures, which show {shown}")
+        problems.extend(_own_call_problems(kind, start, own))
+        if pids.get(kind) != _hook_pid(own):
+            problems.append(f"the CLAUDE_PID the record gives for the {kind} teammate is not its own call's")
+    return problems
+
+
+def _teammate_by_value_problems(record: dict, fixtures: dict) -> list[str]:
+    lists = _DISCIPLINE._Lists(_REPO_ROOT)
+    _, values = _claude_code_list()
+    problems = _inputs_by_value_problems(fixtures, lists, _TEAMMATE_FIXTURE_KEYS)
+    problems.extend(_session_value_problems(record, _TEAMMATE_RECORD_KEYS, lists) + _fields_value_problems(record))
+    if record.get("teams_variable") not in values:
+        problems.append(f"record: the teams_variable {record.get('teams_variable')!r} is not on the Claude Code list")
+    for kind, pid in (record.get("claude_pid") or {}).items():
+        if kind not in _TEAMMATES or not lists.matches(str(pid)):
+            problems.append(f"record claude_pid: {kind!r} is no teammate, or {pid!r} matches no pattern of the invented list")
+    return problems
+
+
+def _teams_off(docs: dict) -> None:
+    """The split-pane start call shows no teams variable: nothing in it tells it from the control's."""
+    docs["fixtures"]["split-pane-start.json"]["teams_variable_in_environment"] = False
+
+
+def _split_pane_in_the_lead_session(docs: dict) -> None:
+    own, start = (docs["fixtures"][f"split-pane-{part}.json"] for part in ("own-call", "start"))
+    own["hook_input"]["session_id"] = own["hook_environment"]["CLAUDE_CODE_SESSION_ID"] = start["hook_input"]["session_id"]
+
+
+_TEAMMATE_OUTCOME_SEEDS = {
+    "seeded-outcome-disagrees-with-the-fixtures": (
+        _in_record(lambda record: record["outcome"].update({_IN_PROCESS: "not-identifiable"})),
+        "the outcome of the in-process teammate disagrees with the fixtures, which show identifiable",
+    ),
+    "seeded-start-call-shows-no-teams-variable": (
+        _teams_off,
+        "the outcome of the split-pane teammate disagrees with the fixtures, which show not-identifiable",
+    ),
+    "seeded-control-from-a-session-with-teams-on": (
+        _in_fixture(_CONTROL_START, _set(teams_variable_in_environment=True)),
+        "the fixture named-subagent-start.json is from a session with agent teams on",
+    ),
+    "seeded-outcome-not-a-value": (
+        _in_record(lambda record: record["outcome"].update({_SPLIT_PANE: "yes"})),
+        "the outcome does not give one of",
+    ),
+    "seeded-outcome-lacks-a-teammate": (_in_record(lambda record: record["outcome"].pop(_SPLIT_PANE)), "the outcome does not give one of"),
+    "seeded-control-missing": (
+        lambda docs: docs["fixtures"].pop(_CONTROL_START),
+        "the hook input named-subagent-start.json is not a fixture",
+    ),
+    "seeded-start-call-holds-another-field": (
+        lambda docs: docs["fixtures"]["in-process-start.json"]["hook_input"]["tool_input"].update(run_in_background=True),
+        "the call that started the in-process teammate does not hold the fields of the control's",
+    ),
+    "seeded-fixture-lacks-a-listed-field": (
+        _in_hook_input("split-pane-own-call.json", _drop("transcript_path")),
+        "the hook-input fields of split-pane-own-call differ from its fixture's",
+    ),
+    "seeded-split-pane-call-carries-a-prompt-id": (
+        _in_hook_input("split-pane-own-call.json", _set(prompt_id="00000000-0000-4000-8001-000000000113")),
+        "the hook-input fields of split-pane-own-call differ from its fixture's",
+    ),
+    "seeded-in-process-call-carries-no-agent-id": (
+        _in_hook_input("in-process-own-call.json", _drop("agent_id")),
+        "the in-process teammate's own call carries no agent_id",
+    ),
+    "seeded-split-pane-call-carries-an-agent-id": (
+        _in_hook_input("split-pane-own-call.json", _set(agent_id="a0000000000000020")),
+        "the split-pane teammate's own call carries an agent_id",
+    ),
+    "seeded-split-pane-call-in-the-lead-session": (
+        _split_pane_in_the_lead_session,
+        "the split-pane teammate's own call carries the lead's session_id",
+    ),
+    "seeded-claude-pid-off-its-fixture": (
+        _in_record(lambda record: record["claude_pid"].update({_SPLIT_PANE: "424299"})),
+        "the CLAUDE_PID the record gives for the split-pane teammate is not its own call's",
+    ),
+    "seeded-fixture-from-another-version": (
+        _in_fixture("split-pane-start.json", _set(claude_code_version=_FLOOR)),
+        "the fixture split-pane-start.json is not from the version the record names",
+    ),
+    "seeded-fixture-copy-holds-a-real-looking-path": (
+        _in_hook_input("split-pane-own-call.json", _real_looking_cwd),
+        "split-pane-own-call.json: the cwd '/home/sample-user/probe-repository' is in neither list",
+    ),
+    "seeded-teammate-agent-id-matches-no-pattern": (
+        _in_hook_input("in-process-own-call.json", _set(agent_id="asample-teammate-a1b2c3d4e5f60718")),
+        "the id- or time-shaped value 'asample-teammate-a1b2c3d4e5f60718' matches no pattern",
+    ),
+    "seeded-record-free-text-holds-a-path": (
+        _in_record(lambda record: record["steps"].append("The teammate ran in /opt/sample-probe/session-targets/one/repo.")),
+        "record steps: holds the absolute path",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", [None, *_TEAMMATE_OUTCOME_SEEDS], ids=lambda case: case or "real-fixtures")
+def test_teammates_fixture_start_call(case):
+    docs = {"record": _load(_TEAMMATE_RECORD), "fixtures": _hook_fixtures(_TEAMMATE_INPUTS)}
+    if case is None:
+        assert _teammate_outcome_problems(docs["record"], docs["fixtures"]) == []
+        assert _teammate_by_value_problems(docs["record"], docs["fixtures"]) == []
+        return
+    change, expect = _TEAMMATE_OUTCOME_SEEDS[case]
+    change(docs)
+    problems = _teammate_outcome_problems(docs["record"], docs["fixtures"]) + _teammate_by_value_problems(docs["record"], docs["fixtures"])
     assert any(expect in problem for problem in problems), (case, problems)

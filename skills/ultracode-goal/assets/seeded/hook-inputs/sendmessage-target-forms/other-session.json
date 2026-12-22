@@ -1,0 +1,34 @@
+{
+  "claude_code_version": "2.1.353",
+  "hook_environment": {
+    "CLAUDE_PID": "424362",
+    "CLAUDE_CODE_SESSION_ID": "00000000-0000-4000-8000-000000000022"
+  },
+  "hook_input": {
+    "session_id": "00000000-0000-4000-8000-000000000022",
+    "transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-session-targets-one-repo/00000000-0000-4000-8000-000000000022.jsonl",
+    "cwd": "/opt/sample-probe/session-targets/one/repo",
+    "scratchpad_dir": "/opt/sample-tmp/claude-sample/s/000000000015/scratchpad",
+    "prompt_id": "00000000-0000-4000-8001-000000000104",
+    "permission_mode": "default",
+    "effort": {
+      "level": "xhigh"
+    },
+    "model": "claude-sonnet-5-5",
+    "context_window": {
+      "context_window_size": 200000
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "SendMessage",
+    "tool_input": {
+      "to": "sample-session-two",
+      "summary": "Sample text 0270.",
+      "message": "Sample text 0270.",
+      "type": "message",
+      "recipient": "sample-session-two",
+      "recipient_kind": "name",
+      "content": "Sample text 0270."
+    },
+    "tool_use_id": "toolu_01Sample0000000000001090"
+  }
+}

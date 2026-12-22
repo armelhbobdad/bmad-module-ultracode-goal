@@ -1,0 +1,118 @@
+{
+  "observed": "The call that started a teammate, in-process or in a split pane, held the same fields as the call that started a named subagent with agent teams off. The variable that turns agent teams on, there in the hook's environment, told the two apart: no field of the input did, and no other name in that environment that starts with CLAUDE.",
+  "claude_code_version": "2.1.353",
+  "platform": "linux",
+  "mode": "default",
+  "interactive": true,
+  "through_terminal_multiplexer": true,
+  "setup": "One throwaway git repository whose local settings file held one PreToolUse hook with the matcher *, armed before the sessions started. Three interactive sessions of the version the round ran on, in default mode, inside a terminal multiplexer: one with agent teams off, the control; one with agent teams on and the in-process teammate mode; and one with agent teams on and the auto teammate mode, inside a multiplexer where the teammate got a pane of its own. The variable that turns agent teams on was set in the round's own shell alone, never in a settings file. The hook recorded its input, the names of the environment variables that start with CLAUDE, the values of a few of them and its own parent chain, and answered with an empty object, which gives no decision. A fixture says whether the teams variable was in the hook's environment, not its value, which the hook did not record. Ids, names, paths and texts are invented, equal where the real ones were equal. The model and the context window size are stand-ins too, the same in all, as the real ones were: they say nothing of the model the sessions ran on.",
+  "steps": [
+    "With agent teams off, the session started a subagent with the Agent tool, with a name and the subagent_type general-purpose.",
+    "With agent teams on and the in-process teammate mode, the session started one teammate with the Agent tool, with a name and the same subagent_type. The teammate made one Bash call, an echo of one word.",
+    "With agent teams on and the auto teammate mode, the session started one teammate the same way, in a pane of its own. The teammate made one Bash call, an echo of another word.",
+    "Each lead asked its teammate to shut down, and the sessions were ended.",
+    "What the round left under the Claude folder and its entry in the account's Claude Code config file were listed and removed, and the list was taken again."
+  ],
+  "observations": [
+    "The three calls that started an agent held the same hook-input fields and the same tool-input fields: description, prompt, subagent_type and name.",
+    "Of the input's fields and of the environment's names that start with CLAUDE, the only names the hook recorded, the teams variable alone tells the start apart: it was the only name the environment of the two teammates' starts held and the control's did not.",
+    "The hook's parent chain on the in-process start held the same process names as the control's. On the split-pane start it held others above the session's shell, as that session ran in another multiplexer than the control's.",
+    "The in-process teammate's own call carried an agent_id, the letter a, the teammate's name and an id, an agent_type that is the teammate's name, and the lead's session_id. CLAUDE_PID was the lead's.",
+    "The split-pane teammate's own call carried no agent_id and no prompt_id, a session_id of its own and an agent_type that is the subagent_type of the call that started it. CLAUDE_PID was that of a process of its own, which the process table names 2.1.353, the version, and not claude.",
+    "The teams variable was in the hook's environment on each teammate's own call too.",
+    "A session with agent teams on removed its folder under teams when it ended, and left one under tasks."
+  ],
+  "teams_variable": "CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS",
+  "claude_pid": {
+    "in-process": "424363",
+    "split-pane": "424365"
+  },
+  "outcome_values": {
+    "identifiable": "the hook input of the call that starts the teammate, or the teams variable in the hook's environment, tells it from the call that started the named subagent with agent teams off",
+    "not-identifiable": "neither does"
+  },
+  "hook_input_fields": {
+    "named-subagent-start": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "in-process-start": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "in-process-own-call": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "agent_id",
+      "agent_type",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "split-pane-start": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "split-pane-own-call": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "permission_mode",
+      "agent_type",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ]
+  },
+  "outcome": {
+    "in-process": "identifiable",
+    "split-pane": "identifiable"
+  },
+  "left_under_claude_folder": []
+}
