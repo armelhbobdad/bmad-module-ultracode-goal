@@ -86,7 +86,8 @@ scripts hold the stop.
   an installed project, whose launch arms the hooks from that copy, or
   `uv run --no-config {ucg-root}/scripts/rearm.py` in a source checkout. Typed from
   another copy, `rearm.py` refuses and names the command of the copy it chose: type that
-  one.
+  one. In a moved folder whose hook commands name a skill folder that is gone, it re-arms from
+  the copy it is typed from instead.
 
 ## First step: end the run in its own window
 
@@ -202,12 +203,16 @@ boundary: <story boundary>
 ```
 
 Then make the call above with the kind `pin-break-ruling`. It writes the step-log entry and
-no other record: the next UCG run's preflight writes the new pin under the same segment, or
-in a new segment where the launch of this one never completed.
+no other record: the next UCG run's preflight writes the new pin under the same segment. It
+opens a new segment instead where the launch of this one never completed, or where a boundary
+declaration or a broken-state ruling waits beside the pin break: that segment's pin covers
+every change, so the pin history gets no entry of the pin break, and the ruling stays in the
+step log, whose entries since the last pin that launch prints.
 
 Exit 2 names the form and the two classes: ask the operator for what is missing, write the
 answer in that form and call again. Where the line on stderr says that the segment has had
-its one pin break, or that its pin breaks cannot be counted, do not make the same call
+its one pin break, that its pin breaks cannot be counted, or that the step log holds a
+pin-break ruling no launch has consumed, do not make the same call
 again: show the operator that line, which names the way out.
 
 ### The end of the segment: `boundary-declaration`
@@ -239,11 +244,12 @@ the same call again: show the operator that line, which names the way out.
 This step is for an operator a refusal sent here for it, where the pin library reads the pin
 as broken: two pin copies or two pin-history copies differ, one is absent or does not read, or
 pin copy 1 names the folder's old place, after a move or a copy of the repository folder.
-First write `stands:` alone to the answer file and make the call above with the kind `broken-state-ruling`. It records nothing,
-exits 2, and prints what each of the four files of the pin holds, the copy names it takes and,
-after a move or a copy, the old state root with the kinds of records left there. Show the
-operator that text as printed and ask which pin-history copy's opt-in set stands; choose none
-yourself. The answer file then holds their choice, and their own words where they give some:
+First write `stands:` alone to the answer file and make the call above with the kind
+`broken-state-ruling`. It records nothing, exits 2, and prints what each of the four files of
+the pin holds, the copy names it takes and, after a move or a copy, the old state root with
+the kinds of records left there and the runs still open there. Show the operator that text as
+printed and ask which pin-history copy's opt-in set stands; choose none yourself. The answer
+file then holds their choice, and their own words where they give some:
 
 ```
 stands: <copy>
@@ -254,7 +260,10 @@ Then make the call again. It writes the step-log entry and changes no file of th
 next UCG run's preflight opens a new segment, writes a new pin, keeps each old pin-history
 copy it would write over under a dated name and starts both afresh from that set; what the
 old state root holds
-stays there, and the new segment reads none of it. Where the line on stderr says that the pin
+stays there, and the new segment reads none of it. No second ruling is appended by hand after
+a launch of the first one stopped part-way: the next launch takes the last ruling, and records
+the old pin-history copies as they stand by then, not as the first ruling found them. Where
+the line on stderr says that the pin
 reads as sound, that a stopped launch left the pair so, or that a ruling waits already, do not
 make the same call again: show the operator that line, which names the way out.
 
@@ -331,7 +340,8 @@ make the same call again: show the operator that line, and make the listing of s
 
 ### The closes that restart a story's count: `ac-amendment-close`, `planning-change-close`
 
-This step is the first act of the `close` of an escalation (section 3): `ac-amendment-close`
+This step is part of the `close` of an escalation, in the order section 3 gives:
+`ac-amendment-close`
 for one of the kind `ac-amendment-needed`, `planning-change-close` for one of the kind
 `planning-change-needed`. Its entry restarts the story's count of failed rounds, so the story
 has the whole limit again. Word none of the operator's answer. The answer file holds it below
@@ -342,11 +352,10 @@ story: <story key>
 <the operator's answer>
 ```
 
-Make the call above with that kind while the sidecar is still open: the script refuses the
-entry unless the story's sidecar is there, reads, is open and holds the kind that close
-answers. The call writes the step-log entry, which names the story under `story`, and no other
-record, and leaves the sidecar where it is. Where the call wrote no entry, record no `close`
-and delete no sidecar.
+Make the call above with that kind: the script refuses the entry unless the story's sidecar is
+there, reads, is open and holds the kind that close answers. The call writes the step-log
+entry, which names the story under `story`, and no other record, and leaves the sidecar where
+it is.
 
 Exit 2 names the form: ask the operator for what is missing, write the answer in that form and
 call again. Where the line on stderr says that there is no such sidecar, that it holds another
@@ -354,13 +363,16 @@ kind or that it is closed already, do not make the same call again: show the ope
 
 On a repository no segment launch has pinned, UCG's guard writes no handoff slot for this
 call, so the script refuses it: an escalation an earlier release left there can be closed only
-once a preflight's segment launch has pinned the repository.
+once a segment launch has pinned the repository. That pin comes from resuming the run: the
+resume's preflight check launches and pins, then the resume stops at `decision-pending`, and
+this close can be made.
 
 ## 1. Enumerate the pending decisions
 
 This surface applies answers and clears artifacts, so it is for a run that has **stopped**.
 An operator who only wants to know what is pending gets that from the read-only
-`/ucg-status`; begin this pass only when they are here to decide.
+`/ucg-status`, but for a limit stop with no sidecar, which only the listing below shows; begin
+this pass only when they are here to decide.
 
 Three sources, all on disk, and the listing of the pending limit stops below them. Read these
 and nothing else. The run's transcript is gone, and anything not written down is not a pending
@@ -536,8 +548,8 @@ Every answer lands in `{workflow.implementation_artifacts}/.decisions.json` but 
 RED's `close`, which the RED-close step above records in the step log, and the answer to a
 limit stop with no sidecar: its grant stands in the step log, and any other answer in the
 decision log alone. The grant of a stop with a sidecar, and the `close` of an
-`ac-amendment-needed` or a `planning-change-needed` escalation, stand in both, the step log
-first. The file's shape:
+`ac-amendment-needed` or a `planning-change-needed` escalation, stand in both. The file's
+shape:
 
 ```json
 {"decisions": [{"id": "<the pending item's stable id>",
@@ -592,11 +604,14 @@ The two dispositions are genuinely different things, not two names for one:
 
 - **`close`**: the decision is made. Apply it immediately, record the entry, and clear
   the artifact that carried it. For a preflight RED, record the close through the RED-close
-  step above (`red-close`), never as a `.decisions.json` entry, and then re-apply the
-  override through the id layer with `<start path> -I -S -B {ucg-root}/scripts/red_ids.py --from-sidecar
+  step above (`red-close`), never as a `.decisions.json` entry: it takes effect only through
+  the step log. Then re-apply the override through the id layer with `<start path> -I -S -B {ucg-root}/scripts/red_ids.py --from-sidecar
   --impl-artifacts {workflow.implementation_artifacts}`, which removes it and records the
-  closed id in the sidecar's `resolved` audit list. For the other two sources, delete the answered typed
-  escalation sidecar, or mark the ledger row resolved. Clearing the RED sidecar is
+  closed id in the sidecar's `resolved` audit list. Where the RED already has an entry in
+  `.decisions.json`, a `defer` say, replace that entry in place with one whose `action` is
+  `close` and whose `history` carries the earlier answers: no reader honours it for a RED, and
+  no later pass lists it. For the other two sources, delete the
+  answered typed escalation sidecar, or mark the ledger row resolved. Clearing the RED sidecar is
   **entry-level removal, never deleting the file**: it holds the REDs nobody has answered
   yet, and deleting it would discard every one of them. Let the script do that removal
   rather than editing the file by hand: it is the component that owns these ids, and a
@@ -743,7 +758,11 @@ included.
 ## 4. Hand control back to the existing resume
 
 `/ucg-resolve` defines no resume of its own. Close the pass by stating what closed, what is
-still pending, and that anything still pending re-blocks at the next preflight. Name every
+still pending, and that anything still pending blocks the run again: at the next preflight,
+or, for a limit stop, at the story's next start. A pin-break ruling, a boundary declaration or
+a broken-state ruling this pass recorded counts as a closed item, whatever the enumeration
+held: hand back, since the resume's preflight check consumes it, and never say of such a pass
+that the run stopped for a non-decision reason. Name every
 entry this pass replaced, by `id`, with the earlier answer it carried into `history`, so
 the operator sees what the record held before this pass. List the orphaned entries apart
 from both, by `id`, and say that a later preflight can raise any of them again and block

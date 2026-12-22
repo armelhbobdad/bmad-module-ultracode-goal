@@ -30,6 +30,7 @@ Stdlib + pytest only.
 """
 
 import ast
+import inspect
 import json
 import os
 import re
@@ -389,37 +390,83 @@ _DECISION = "Decide the sample session length"
 _DECISIONS_CLOSES = ("a-close-in-decisions-alone", "a-close-in-decisions-alone-at-the-command-line")
 
 
-@pytest.mark.parametrize(
-    "case",
-    [
-        "a-close-the-step-log-holds",
-        "a-close-at-the-command-line",
-        "a-close-in-decisions-alone",
-        "a-close-in-decisions-alone-at-the-command-line",
-        "a-close-in-decisions-and-the-step-log",
-        "no-step-log",
-        "a-close-of-another-red",
-        "an-entry-of-another-kind",
-        "an-entry-with-no-kind",
-        "an-entry-with-no-session",
-        "an-entry-whose-session-is-no-text",
-        "an-entry-with-no-time",
-        "an-entry-whose-time-is-no-text",
-        "an-entry-with-no-id",
-        "an-id-that-is-no-text",
-        "an-id-with-white-space-around-it",
-        "an-id-of-no-red-form",
-        "two-closes-among-other-entries",
-        "a-step-log-that-does-not-read",
-        "a-step-log-a-newer-release-wrote",
-        "a-scan-with-no-red-and-a-step-log-that-does-not-read",
-        "a-step-log-that-is-a-folder",
-        "no-repository",
-        "a-state-root-base-that-is-not-absolute",
-        "the-common-dir-given",
-    ],
-)
+_CLOSE_CASES = [
+    "a-close-the-step-log-holds",
+    "a-close-at-the-command-line",
+    "a-close-in-decisions-alone",
+    "a-close-in-decisions-alone-at-the-command-line",
+    "a-close-in-decisions-and-the-step-log",
+    "no-step-log",
+    "a-close-of-another-red",
+    "an-entry-of-another-kind",
+    "an-entry-with-no-kind",
+    "an-entry-with-no-session",
+    "an-entry-whose-session-is-no-text",
+    "an-entry-whose-session-is-empty",
+    "an-entry-with-no-time",
+    "an-entry-whose-time-is-no-text",
+    "an-entry-whose-time-is-empty",
+    "an-entry-with-no-id",
+    "an-id-that-is-no-text",
+    "an-id-with-white-space-around-it",
+    "an-id-of-no-red-form",
+    "two-closes-among-other-entries",
+    "a-step-log-that-does-not-read",
+    "a-step-log-a-newer-release-wrote",
+    "a-scan-with-no-red-and-a-step-log-that-does-not-read",
+    "a-step-log-that-is-a-folder",
+    "no-repository",
+    "a-state-root-base-that-is-not-absolute",
+    "the-common-dir-given",
+]
+# A fault put into the reader of the closes (launch_steps.red_closes) or into the override (red_ids.apply): the text of the
+# shipped function and what stands in its place.
+_EACH_KEY = 'isinstance(entry.get(key), str) and entry[key].strip() for key in ("session_id", "written_at")'
+_NAMED = "        red = entry.get(RED_ID_KEY)\n"
+_DROPPED = "step_log_closes(common_dir) if reconciled else set()"
+# For each case that a script reading no step log at all would pass, a fault that fails it.
+_CLOSE_FAULTS = {
+    "a-close-in-decisions-and-the-step-log": ("apply", _DROPPED, 'step_log_closes(common_dir) - closed_ids(impl / ".decisions.json")'),
+    "no-step-log": ("red_closes", "    closes: dict[str, dict] = {}\n", '    record_path("step-log", common_dir).stat()\n    closes = {}\n'),
+    "a-close-of-another-red": ("apply", 'if r["id"] not in closed', "if not closed"),
+    "an-entry-of-another-kind": ("red_closes", 'entry.get("entry") == RED_CLOSE', '"entry" in entry'),
+    "an-entry-with-no-kind": ("red_closes", 'entry.get("entry") == RED_CLOSE', 'entry.get("entry") in (RED_CLOSE, None)'),
+    "an-entry-with-no-session": ("red_closes", _EACH_KEY, _EACH_KEY.replace('"session_id", "written_at"', '"written_at",')),
+    "an-entry-whose-session-is-no-text": ("red_closes", _EACH_KEY, 'entry.get(key) for key in ("session_id", "written_at")'),
+    "an-entry-with-no-time": ("red_closes", _EACH_KEY, _EACH_KEY.replace('"session_id", "written_at"', '"session_id",')),
+    "an-entry-whose-time-is-no-text": ("red_closes", _EACH_KEY, 'entry.get(key) for key in ("session_id", "written_at")'),
+    "an-entry-with-no-id": ("red_closes", _NAMED, '        red = entry.get(RED_ID_KEY) or entry["answer"].split("\\n")[0][5:]\n'),
+    "an-id-that-is-no-text": ("red_closes", _NAMED, _NAMED + "        red = red[0] if isinstance(red, list) else red\n"),
+    "an-id-with-white-space-around-it": ("red_closes", _NAMED, _NAMED + "        red = red.strip()\n"),
+    "an-id-of-no-red-form": ("red_closes", "RED_ID.fullmatch(red)", "red"),
+    "a-scan-with-no-red-and-a-step-log-that-does-not-read": ("apply", _DROPPED, "step_log_closes(common_dir)"),
+}
+
+
+def _put_a_fault(monkeypatch, module, name, old, new):
+    """The function `name` of `module` in the place of the shipped one, its one `old` made `new`."""
+    source = inspect.getsource(getattr(module, name))
+    assert source.count(old) == 1, f"the fault's anchor is gone from {name}"
+    space = dict(vars(module))
+    exec(compile(source.replace(old, new), f"a copy of {name}", "exec"), space)  # noqa: S102
+    monkeypatch.setattr(module, name, space[name])
+
+
+@pytest.mark.parametrize("case", [*_CLOSE_CASES, *(f"seeded-{case}" for case in _CLOSE_FAULTS)])
 def test_close_only_from_step_log(case, tmp_path, monkeypatch, capsys):
+    if not case.startswith("seeded-"):
+        _closes_only_from_step_log(case, tmp_path, monkeypatch, capsys)
+        return
+    from lib import launch_steps
+
+    name, old, new = _CLOSE_FAULTS[case.removeprefix("seeded-")]
+    _put_a_fault(monkeypatch, red_ids if name == "apply" else launch_steps, name, old, new)
+    with pytest.raises(AssertionError):
+        _closes_only_from_step_log(case.removeprefix("seeded-"), tmp_path, monkeypatch, capsys)
+
+
+def _closes_only_from_step_log(case, tmp_path, monkeypatch, capsys):
+    """Check that `case` closes what the step log's RED closes name and nothing else, and what it says on stderr."""
     impl = tmp_path / "impl"
     impl.mkdir()
     common_dir = _repository(tmp_path, monkeypatch)
@@ -449,8 +496,10 @@ def test_close_only_from_step_log(case, tmp_path, monkeypatch, capsys):
             "an-entry-with-no-kind": ("entry", None),
             "an-entry-with-no-session": ("session_id", None),
             "an-entry-whose-session-is-no-text": ("session_id", 7),
+            "an-entry-whose-session-is-empty": ("session_id", ""),
             "an-entry-with-no-time": ("written_at", None),
             "an-entry-whose-time-is-no-text": ("written_at", 20260102),
+            "an-entry-whose-time-is-empty": ("written_at", " "),
             "an-entry-with-no-id": ("red_id", None),
             "an-id-that-is-no-text": ("red_id", [the_id]),
             "an-id-with-white-space-around-it": ("red_id", f" {the_id} "),
@@ -577,6 +626,27 @@ _BUILT_IN_THE_SCRIPT = {
     "seeded-an-f-string": 'def _sample_id(kind, path, digest):\n    return f"{kind}:{path}:{digest}"\n',
     "seeded-a-join": 'def _sample_id(kind, path, digest):\n    return ":".join((kind, path, digest))\n',
 }
+
+
+# The call that prints the one id of `--mint-one`, and the same id built by hand, in a form `_ids_built_in` does not read.
+_MINT_ONE = "print(mint_id(args.mint_one[0], args.mint_one[1], args.mint_one[2]))"
+_MINT_ONE_BY_HAND = 'print(str.join(":", (args.mint_one[0], bare_path(args.mint_one[1]), digest_of(args.mint_one[2]))))'
+
+
+@pytest.mark.parametrize("case", ["the-command-line", "seeded-an-id-printed-by-another-path"])
+def test_each_id_printed_is_the_minted_one(case, tmp_path, monkeypatch, capsys):
+    """Whatever path prints an id, the id is the one the minting call gave, however another would be built."""
+    from lib import ids
+
+    if case.startswith("seeded"):
+        _put_a_fault(monkeypatch, red_ids, "main", _MINT_ONE, _MINT_ONE_BY_HAND)
+    monkeypatch.setattr(ids, "red_id", lambda kind, path, digest: f"sample-built-of-{kind}")
+    _write(tmp_path / "scan.json", {"reds": [_red("contradiction", "adr.md:3", _DECISION)]})
+    printed = []
+    for words in (["--mint-one", "contradiction", "adr.md:3", _DECISION], ["--scan", str(tmp_path / "scan.json"), "--impl-artifacts", str(tmp_path)]):
+        assert red_ids.main(words) == 0
+        printed.append("sample-built-of-contradiction" in capsys.readouterr().out)
+    assert printed == ([False, True] if case.startswith("seeded") else [True, True])
 
 
 @pytest.mark.parametrize(

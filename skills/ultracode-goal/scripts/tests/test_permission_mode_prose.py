@@ -99,8 +99,11 @@ _SCOPE = (
 )
 _EFFORT_KEPT = "Put the mode alone to them: an effort that is off fails the clause, as before, and is not put to them."
 # A sentence that puts the effort half to the operator, in either order of its words.
+_PUTS = r"\b(?:put(?:s|ting)?|ask(?:s|ing)?|offer(?:s|ing)?|rais(?:e|es|ing))\b"
+_OPERATOR = r"\b(?:the operator|them)\b"
 _PUTS_EFFORT = re.compile(
-    r"\bput(?:s|ting)?\b[^.:;]*\beffort\b[^.:;]*\bto (?:the operator|them)\b|\beffort\b[^.:;]*\b(?:is|are) put to\b"
+    rf"{_PUTS}[^.:;]*\beffort\b[^.:;]*{_OPERATOR}|{_PUTS} {_OPERATOR}[^.:;]*\beffort\b|\beffort\b[^.:;]*\b(?:is|are) (?:put|offered) to\b",
+    re.IGNORECASE,
 )
 _LOGGED = "Log the operator's answer in `.decision-log.md`, beside the mode it answers."
 _ATTENDED_ITEMS = {
@@ -127,6 +130,12 @@ _ATTENDED_SEEDS = {
     "seeded-a-stop-with-no-question": ("paragraph", "", set(_ATTENDED_ITEMS)),
     "seeded-no-answer-logged": (_LOGGED + " ", "", {"the-answer-logged"}),
     "seeded-the-effort-put-to-the-operator-too": (_EFFORT_KEPT, "Put the effort to them the same way.", set(_ATTENDED_ITEMS)),
+    "seeded-the-effort-put-to-them-beside-the-sentence": (
+        _EFFORT_KEPT, f"{_EFFORT_KEPT} Put an effort that is off to them too.", set(_ATTENDED_ITEMS)
+    ),
+    "seeded-the-operator-asked-about-the-effort": (
+        _EFFORT_KEPT, f"{_EFFORT_KEPT} Ask them whether the effort may stay off.", set(_ATTENDED_ITEMS)
+    ),
 }
 
 
@@ -159,7 +168,9 @@ _ADAPTER_LIST = re.compile(
     r"Hand the adapter the ordered blocker list: the reds `red_ids\.py` returned first \([^)]*\), then, in a session "
     r"whose permission mode is not Auto Mode, the blocker that names that mode, then the mechanical blockers"
 )
-_HEADLESS_ASKS = re.compile(r"(?:nobody watches|headless)[^.]*\bput(?:s|ting)?\b[^.]*\bmode to the operator")
+_HEADLESS_ASKS = re.compile(
+    rf"(?:nobody watches|headless)[^.]*{_PUTS}[^.]*(?:\bmode\b[^.]*{_OPERATOR}|{_OPERATOR}[^.]*\bmode\b)", re.IGNORECASE
+)
 _SKILL_SWAP = "and step 4's session clause holds.**"
 _SKILL_OLD = "and ultracode + Auto Mode are on.**"
 _LAUNCH_SENTENCE = (
@@ -206,6 +217,12 @@ _UNWATCHED_SEEDS = {
         "preflight",
         "A launch nobody watches, a headless first invocation of an Epic, asks nothing:",
         "A launch nobody watches, a headless first invocation of an Epic, puts the mode to the operator as well:",
+        {"a-headless-launch-asks-nothing"},
+    ),
+    "seeded-a-headless-launch-that-asks-about-the-mode": (
+        "preflight",
+        "so that a stop on the mode alone has a `reason` that names it.",
+        "so that a stop on the mode alone has a `reason` that names it. A Headless launch first asks the operator to accept the mode.",
         {"a-headless-launch-asks-nothing"},
     ),
     "seeded-a-blocker-list-that-names-no-mode": (
@@ -260,7 +277,7 @@ _RECHECK = (
     "records, and neither asking for Auto Mode nor putting that mode to the operator again."
 )
 _NOT_AGAIN = "neither asking for Auto Mode nor putting that mode to the operator again"
-_PUTS_AGAIN = re.compile(r"\bput(?:s|ting)? (?:that|the accepted|the) mode to the operator again")
+_PUTS_AGAIN = re.compile(rf"{_PUTS}[^.;]*\bmode\b[^.;]*\b(?:again|once more|a second time)\b", re.IGNORECASE)
 _OFF_ASKED = "When it fails, tell the operator which of the two is off, ask them to turn it on and say continue"
 _TS_RESUME = (
     "resume the conversation with ultracode effort and the permission mode the run was launched in, Auto Mode or the "
@@ -312,6 +329,16 @@ _KEPT_SEEDS = {
         "and " + _NOT_AGAIN,
         "putting that mode to the operator again, as step 4 does",
         {"the-recheck-takes-the-mode-as-met"},
+    ),
+    "seeded-a-recheck-that-asks-about-the-mode-once-more": (
+        _OFF_ASKED,
+        f"Ask them about the accepted mode once more. {_OFF_ASKED}",
+        {"the-recheck-takes-the-mode-as-met"},
+    ),
+    "seeded-an-effort-that-is-off-and-not-asked": (
+        _OFF_ASKED,
+        "When it fails, go on with the effort and the mode the session has",
+        {"an-effort-that-is-off-is-still-asked"},
     ),
 }
 

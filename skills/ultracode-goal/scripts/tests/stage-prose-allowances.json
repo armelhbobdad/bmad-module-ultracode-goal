@@ -32,6 +32,12 @@
     { "phase": "builder", "bytes": 12, "fragment": "reloop-fixes-unattended.yaml" },
     { "phase": "gate", "bytes": 1529, "fragment": "reloop-fixes-unattended.yaml" },
     { "phase": "gate", "bytes": 846, "fragment": "ci-judged-part-parked.yaml" },
-    { "phase": "builder", "bytes": 916, "fragment": "resume-reruns-test-design.yaml" }
+    { "phase": "builder", "bytes": 916, "fragment": "resume-reruns-test-design.yaml" },
+    { "phase": "builder", "bytes": 402, "fragment": "ucg-resolve-step-log.yaml" },
+    { "phase": "builder", "bytes": 610, "fragment": "max-failed-rounds.yaml" },
+    { "phase": "builder", "bytes": 275, "fragment": "reloop-fixes-unattended.yaml" },
+    { "phase": "gate", "bytes": 344, "fragment": "reloop-fixes-unattended.yaml" },
+    { "phase": "builder", "bytes": 455, "fragment": "max-failed-rounds.yaml" },
+    { "phase": "gate", "bytes": 20, "fragment": "ci-judged-part-parked.yaml" }
   ]
 }

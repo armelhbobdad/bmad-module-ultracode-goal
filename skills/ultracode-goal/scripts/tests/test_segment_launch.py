@@ -700,9 +700,12 @@ def test_a_step_log_line_the_operator_left(written, repository, tmp_path):
 
         assert launch_steps.pending_entries(common) == []
         return
+    # A last line that ends in no line feed looks like one a write cut off, which the next write of a decision names.
+    again = ", or make the decision it was to hold again in `/ucg-resolve`, whose write names the piece"
     assert done.returncode == 1 and done.stderr.splitlines() == [
         f"UCG could not launch the segment: {log}: line {refused} is not a whole entry, and no cut-line entry right "
-        "after it names it; mend or remove that line, outside the session, then run preflight again."
+        f"after it names it; mend or remove that line, outside the session{again if written.endswith('with-no-line-feed') else ''}, "
+        "then run preflight again."
     ], done.stderr
     if written != "a-line-that-does-not-read-before-it":
         return

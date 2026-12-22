@@ -8698,11 +8698,12 @@ def _deny_unconsumed(script: str, held: dict) -> NoReturn:
 # limits, none of them refused:
 #   - a headless session that is no UCG run: no field of its hook input marks it;
 #   - a headless session whose first launch said it was attended;
-#   - a script the session writes and then runs, whose call of resolve_write.py the guard does not see, and so writes no
-#     handoff slot for;
-#   - the model of an attended run's session, once that session ended the run.
-# The next segment launch and the close of the Epic list each write since the last pin, theirs too
-# (launch_steps.step_log_since).
+#   - a session that launched a second run without `run_launch.py --end`: its first run may be in mid-story still, but only
+#     the latest run is the session's (run_of), and `--end` ends no other;
+#   - the model of an attended run's session, once that session ended the run;
+#   - a script the session writes and then runs, whose call of resolve_write.py the guard does not see.
+# That last call records nothing, since it gets no handoff slot. What the others record, the next segment launch and the
+# close of the Epic list, as they do each write since the last pin (launch_steps.step_log_since).
 _DECISION_WRITER = "resolve_write.py"
 _AGENT_RULE = "G-attended-step-01"
 _HEADLESS_RULE = "G-attended-step-02"
@@ -8816,9 +8817,9 @@ def _attended_step_refusal(
 
 
 def _headless_run(common_dir: str, hook_input: dict, process: Process | None, recorded: bool) -> dict | None:
-    """A run record or a launch entry of the current segment whose mode is headless and that names the session, as
-    run_launch.py's _named_headless looks for one: a record that does not read and a chain that does not read say
-    nothing, and the other of the two still counts. Where no segment record holds a start path (`recorded` false), one of
+    """A run record or a launch entry of the current segment whose mode is headless and that names the session. A record
+    that does not read and a chain that does not read say nothing, and the other of the two still counts; a launch looks
+    for such a run too (run_launch.py's _named_headless), and refuses where the chain does not read. Where no segment record holds a start path (`recorded` false), one of
     any segment, since none is known to be the current one; and there it raises _RunsUnread where none is found and a
     record or the chain does not read, since that one may name the session."""
     segment = _current_record(common_dir).parent.name if recorded else None
@@ -8844,8 +8845,8 @@ def _headless_run(common_dir: str, hook_input: dict, process: Process | None, re
 
 def _open_run(common_dir: str, hook_input: dict, process: Process | None) -> dict | None:
     """The run the session belongs to (run_of) while it has not ended for that session, as lib/ucg_records.py's run_ended
-    tells it: the end a launch wrote because the run's process was gone is none for the session the record names by its
-    id, which goes on in another process. None, too, where the run-history chain does not read, since whether the run
+    tells it: the end a launch wrote because the run's process was gone, or could not be told, is none for the session the
+    record names by its id, which goes on. None, too, where the run-history chain does not read, since whether the run
     ended is not known then."""
     run, chain = run_of(common_dir, hook_input, process), _run_log("run-history", common_dir)
     if run is None or chain is None:

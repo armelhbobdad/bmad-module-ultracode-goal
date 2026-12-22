@@ -31,8 +31,9 @@
   that is looked for, the answer forms, the records that do not read, the
   listing's options and its handoff slot, and the kinds taken from the vocabulary.
 - Beside those: a line the operator added by hand with no line feed stays an
-  entry of its own, a piece an append cut off is named by the next write, the
-  operator's own bad line is refused, the order of a write's acts and the locks
+  entry of its own, a piece an append cut off is named by the next write, before
+  its step reads the log, and read past by the listing, a pipe in the log's place
+  refuses each step, the operator's own bad line is refused, the order of a write's acts and the locks
   it holds over them, each refusal of the script, and what it says where the
   entry stands although the call failed.
 
@@ -51,6 +52,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import textwrap
@@ -78,7 +80,8 @@ _WRITER = "resolve_write.py"
 _SEEDED = _SCRIPTS.parent / "assets" / "seeded" / "records" / "step-log.jsonl"
 # The line that opens the table of the shipped script, and what a copy holds there, ahead of the shipped steps: an invented
 # step that writes two records and takes any answer but one, one that writes none, one that refuses while the launch lock
-# is held, one that tells each file opened after it, and two that return what no line of a log can hold.
+# is held, one that tells each file opened after it, three that return what no line of a log can hold, and two that leave
+# the call with a standard output that takes nothing.
 _TABLE = "STEPS: dict[str, Callable[[Call], Step]] = {"
 _SAMPLE_TABLE = '''\
 def _sample_step(call: Call) -> Step:
@@ -147,8 +150,22 @@ def _sample_unwritable(call: Call, *, record: bool) -> Step:
     return Step(fields, records)
 
 
+def _sample_unprinted(call: Call, *, device: bool) -> Step:
+    """The sample step, after which standard output takes nothing: a full device, or a pipe nobody reads."""
+    if device:
+        end = os.open("/dev/full", os.O_WRONLY)
+    else:
+        other, end = os.pipe()
+        os.close(other)
+    os.dup2(end, 1)
+    return _sample_step(call)
+
+
 STEPS: dict[str, Callable[[Call], Step]] = {
     "sample-step": _sample_step,
+    "sample-full-output": lambda call: _sample_unprinted(call, device=True),
+    "sample-broken-output": lambda call: _sample_unprinted(call, device=False),
+    "sample-nan-entry": lambda call: Step({"rounds": float("nan")}, []),
     "sample-bare-step": lambda call: Step({}, []),
     "sample-held-step": _sample_held_step,
     "sample-told-step": _sample_told_step,
@@ -436,7 +453,7 @@ def launch_base(pinned: _Pinned) -> str:
     return pinned.fixture.env["ULTRACODE_STATE_ROOT"]
 
 
-_NAMES_THEM = "launch_steps.RECORDS_KEY: named,\n"
+_NAMES_THEM = "entry[launch_steps.RECORDS_KEY] = named\n"
 
 
 def _stands(done: subprocess.CompletedProcess, pinned: _Pinned, *words: str, records: tuple = ("tip/rulings.jsonl", "queue/items.jsonl")):
@@ -453,7 +470,7 @@ def _stands(done: subprocess.CompletedProcess, pinned: _Pinned, *words: str, rec
 
 def test_a_write_its_entry_does_not_name_is_refused(launch_repository, tmp_path):
     # The writer reads its own records back by the rule their readers keep.
-    pinned = _Pinned(launch_repository, tmp_path, _with_steps(tmp_path, _NAMES_THEM, _NAMES_THEM.replace("named,", "named[1:],")))
+    pinned = _Pinned(launch_repository, tmp_path, _with_steps(tmp_path, _NAMES_THEM, _NAMES_THEM.replace("= named", "= named[1:]")))
     done = pinned.session(_write(pinned)).done
     _stands(done, pinned, f"names no record written to {pinned.state_root / 'tip' / 'rulings.jsonl'}, which counts for nothing without that")
     assert f"names no record written to {pinned.state_root / 'queue' / 'items.jsonl'}" not in done.stderr
@@ -505,14 +522,29 @@ def test_an_entry_cut_off_stands_where_it_is_whole(case, launch_repository, tmp_
     pinned = _Pinned(launch_repository, tmp_path, scripts)
     done = pinned.session(_write(pinned, kind="sample-bare-step")).done
     if not whole:
-        # A piece is no entry: the same call made again records the decision.
+        # A piece is no entry: the same call made again records the decision, here by the shipped script's own append.
         assert (done.returncode, done.stdout) == (1, "") and "recorded no decision: sample words. " in done.stderr
+        piece = _log(pinned).read_bytes()
+        writer = scripts / _WRITER
+        held = _FULL_DISK.format(kept=-2)
+        source = writer.read_text(encoding="utf-8")
+        assert source.count(textwrap.indent(held, " " * 8)) == 1
+        writer.write_text(source.replace(textwrap.indent(held, " " * 8), " " * 8 + _APPENDS_THE_ENTRY), encoding="utf-8")
+        pinned.launched(_write(pinned, kind="sample-bare-step"))
+        first, _named_piece, entry = _log(pinned).read_bytes().splitlines(keepends=True)
+        assert first == piece + b"#\n" and json.loads(entry)["answer"] == "sample-keep\n"
         return
     _stands(done, pinned, "sample words", records=())
     monkeypatch.setenv("ULTRACODE_STATE_ROOT", launch_base(pinned))
     launch_steps, _ = _library()
     common_dir = Path(os.path.realpath(pinned.repo / ".git"))
     assert [entry["answer"] for entry in launch_steps.step_log_entries(common_dir)] == ["sample-keep\n"]
+
+
+@pytest.mark.parametrize("kind", ["sample-full-output", "sample-broken-output"])
+def test_a_decision_that_cannot_be_printed_stands(kind, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path, _with_steps(tmp_path))
+    _stands(pinned.session(_write(pinned, kind=kind)).done, pinned, "could not print it: ", records=())
 
 
 # ---------------------------------------------------------------------------
@@ -695,6 +727,35 @@ def test_the_operators_bad_line_is_never_named_a_cut(case, tmp_path):
         assert str(log) in str(refused.value) and log.read_bytes() == data
 
 
+_SECOND_LINE = _FIRST_LINE.replace(b"sample-step", b"sample-other-step")
+_TAKEN_OUT = "an earlier line of this log was taken out, added or changed since"
+# A log whose write named a piece, and what becomes of it by hand: its bytes, and whether the refusal names that case.
+_MOVED = {
+    "an-earlier-line-taken-out": (lambda first, second, rest: second + rest, True),
+    "an-earlier-line-added": (lambda first, second, rest: first + first + second + rest, True),
+    "a-byte-of-the-piece-changed": (lambda first, second, rest: first + second + b"[" + rest[1:], False),
+    "the-piece-taken-out": (lambda first, second, rest: first + second + rest.partition(b"#\n")[2], False),
+}
+
+
+@pytest.mark.parametrize("case", list(_MOVED))
+def test_a_named_piece_an_earlier_line_moved(case, tmp_path):
+    """A cut-line entry names its piece by where it starts, so a line taken out above it refuses the log, which reads
+    again once that line is back."""
+    _, record_io = _library()
+    log, (by_hand, named) = tmp_path / "step-log.jsonl", _MOVED[case]
+    log.write_bytes(_FIRST_LINE + _SECOND_LINE + _PIECE)
+    record_io.append(log, _NEW, operator=True)
+    written = log.read_bytes()
+    rest = written[len(_FIRST_LINE + _SECOND_LINE) :]
+    log.write_bytes(by_hand(_FIRST_LINE, _SECOND_LINE, rest))
+    with pytest.raises(record_io.RecordError, match=r"the cut-line entry on line \d names other bytes than the run right before it") as refused:
+        record_io.read_lines(log, schema=1, operator=True)
+    assert (_TAKEN_OUT in str(refused.value)) is named
+    log.write_bytes(written)
+    assert len(record_io.read_lines(log, schema=1, operator=True)) == 3
+
+
 @pytest.mark.parametrize("case", ["a-whole-line", "a-hand-added-line-below-blank-lines", "a-piece-below-blank-lines"])
 def test_an_append_cut_off_at_any_byte_is_named_by_the_next(case, tmp_path, capsys):
     _, record_io = _library()
@@ -735,12 +796,19 @@ def test_step_log_lines_never_rewritten(case, launch_repository, tmp_path, monke
     with open(_log(pinned), "ab") as log:
         log.write(left)
     if case.startswith("a-piece"):
-        with pytest.raises(record_io.RecordError, match="line 2 is not a whole entry.*; mend or remove that line, outside the session$"):
+        # The refusal names both ways out: the line can be one the operator typed, or one a write of the step's left.
+        again = "or make the decision it was to hold again in `/ucg-resolve`, whose write names the piece$"
+        with pytest.raises(record_io.RecordError, match=f"line 2 is not a whole entry.*; mend or remove that line, outside the session, {again}"):
             launch_steps.step_log_entries(common_dir)
     expected = ["sample-first\n", *[None] * added]
     for answer in ("sample-second\n", "sample-third\n"):
         before = _log(pinned).read_bytes()
-        pinned.launched(_write(pinned, answer, kind="sample-bare-step"))
+        done = pinned.launched(_write(pinned, answer, kind="sample-bare-step")).done
+        # The write that names a piece says so once: the operator may have typed that line.
+        told = [line for line in done.stderr.splitlines() if "If you added that line by hand" in line]
+        assert len(told) == (case.startswith("a-piece") and answer == "sample-second\n"), done.stderr
+        for line in told:
+            assert f"{_log(pinned)}: " in line and f"the {len(left)} bytes " in line and "make its decision in `/ucg-resolve`" in line
         after = _log(pinned).read_bytes()
         assert after.startswith(before) and len(after) > len(before)
         expected.append(answer)
@@ -748,6 +816,148 @@ def test_step_log_lines_never_rewritten(case, launch_repository, tmp_path, monke
     # A declaration the operator added by hand waits for a launch, as it did before the writes.
     pending = [entry for entry, _ in launch_steps.pending_entries(common_dir)]
     assert pending == [json.loads(_BY_HAND)] * added
+
+
+# A piece of the entry an earlier call of the step wrote, by the step's kind, cut off after its first bytes.
+_PIECES = {kind: f'{{"answer":"sample","entry":"{kind}'.encode() for kind in ("red-close", "failed-round-grant", "broken-state-ruling")}
+
+
+def _a_red_to_close(fixture, tmp_path: Path) -> tuple[_Pinned, str]:
+    return _Pinned(fixture, tmp_path), "red: undecided-product:docs/sample-prd.md:0123456789ab\nSample words.\n"
+
+
+def _a_stop_to_grant(fixture, tmp_path: Path) -> tuple[_Pinned, str]:
+    pinned = _Limited(fixture, tmp_path)
+    return pinned, _grant_of(pinned.at_the_limit())
+
+
+def _a_pin_to_clear(fixture, tmp_path: Path) -> tuple[_Pinned, str]:
+    pinned = _Pinned(fixture, tmp_path)
+    (pinned.state_root / "pin" / "pin.json").unlink()
+    return pinned, "stands: pin-history-copy\nSample words.\n"
+
+
+_READS_THE_LOG = {"red-close": _a_red_to_close, "failed-round-grant": _a_stop_to_grant, "broken-state-ruling": _a_pin_to_clear}
+
+
+@pytest.mark.parametrize("before", ["nothing-before-it", "a-whole-entry-before-it"])
+@pytest.mark.parametrize("kind", list(_READS_THE_LOG))
+def test_a_step_that_reads_the_log_reads_past_a_piece(kind, before, launch_repository, tmp_path):
+    """The step log ends in the piece an earlier call of the step left: the same call made again names it and records the
+    decision."""
+    pinned, answer = _READS_THE_LOG[kind](launch_repository, tmp_path)
+    held = (_FIRST_LINE if before.startswith("a-whole") else b"") + _PIECES[kind]
+    _log(pinned).parent.mkdir(exist_ok=True)
+    _log(pinned).write_bytes(held)
+    done = pinned.session(_write(pinned, answer, kind=kind)).done
+    assert done.returncode == 0, done.stderr
+    after = _log(pinned).read_bytes()
+    assert after.startswith(held + b"#\n")
+    named, entry = map(json.loads, after[len(held) + 2 :].splitlines())
+    assert set(named) == {"schema", "cut_line"} and (entry["entry"], entry["answer"]) == (kind, answer)
+    assert json.loads(done.stdout)["entry"] == entry
+
+
+def _another_step(answer: str):
+    return lambda fixture, tmp_path: (_Pinned(fixture, tmp_path), answer)
+
+
+def _an_escalation_to_close(kind: str):
+    def made(fixture, tmp_path: Path) -> tuple[_Pinned, str]:
+        pinned = _Limited(fixture, tmp_path)
+        pinned.sidecar(_CLOSED_BY[kind])
+        return pinned, _close_of()
+
+    return made
+
+
+# Each step the script holds, with the state it takes its answer in.
+_EACH_STEP = {
+    **_READS_THE_LOG,
+    "boundary-declaration": _another_step("Sample words.\n"),
+    "pin-break-ruling": _another_step("class: stops-every-story\nboundary: sample\nSample words.\n"),
+    **{kind: _an_escalation_to_close(kind) for kind in ("ac-amendment-close", "planning-change-close")},
+}
+
+
+@pytest.mark.parametrize("kind", list(_EACH_STEP))
+def test_a_pipe_in_the_place_of_the_step_log_refuses_each_step(kind, launch_repository, tmp_path, monkeypatch):
+    """The write is asked for in this process, within a time no wait on a pipe keeps, and changes no file."""
+    _records()
+    # The scripts the steps call are loaded before the repository is pinned to this process: their start form is not its own.
+    import gate_eval  # noqa: F401
+    import preflight_check  # noqa: F401
+    import red_ids  # noqa: F401
+    import resolve_write
+    import run_launch  # noqa: F401
+    import summary_records
+
+    pinned, answer = _EACH_STEP[kind](launch_repository, tmp_path)
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", launch_base(pinned))
+    assert set(_EACH_STEP) == set(resolve_write.STEPS)
+    call = resolve_write.Call(Path(os.path.realpath(pinned.repo / ".git")), "sample-session", answer)
+    monkeypatch.chdir(pinned.repo)
+    _log(pinned).parent.mkdir(exist_ok=True)
+    os.mkfifo(_log(pinned))
+    before = pinned.files()
+    with pytest.raises(ValueError, match="it is no regular file; move it aside") as refused, summary_records.within(20):
+        resolve_write._write(kind, call)
+    assert str(_log(pinned)) in str(refused.value) and _changed_files(before, pinned.files(), pinned) == []
+    # The twin: with nothing in the place of the pipe, the same call records the decision.
+    _log(pinned).unlink()
+    assert resolve_write._write(kind, call)["entry"]["answer"] == answer
+
+
+# Each log a step reads, by the kind of the step and the log a pipe takes the place of.
+_READ_BY = [("red-close", "step-log"), ("broken-state-ruling", "step-log"), ("broken-state-ruling", "segment-record")]
+
+
+@pytest.mark.parametrize(("kind", "which"), _READ_BY, ids=map("-reads-the-".join, _READ_BY))
+def test_a_step_waits_on_no_pipe(kind, which, launch_repository, tmp_path, monkeypatch):
+    """The step's own function, asked in this process, looks at each log it reads before it opens it."""
+    _records()
+    import preflight_check  # noqa: F401
+    import resolve_write
+    import summary_records
+
+    pinned, answer = _READS_THE_LOG[kind](launch_repository, tmp_path)
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", launch_base(pinned))
+    monkeypatch.chdir(pinned.repo)
+    call = resolve_write.Call(Path(os.path.realpath(pinned.repo / ".git")), "sample-session", answer)
+    path = _log(pinned) if which == "step-log" else pinned.state_root / "segments" / pinned.segment / "segment.jsonl"
+    held = path.read_bytes() if path.exists() else None
+    path.parent.mkdir(exist_ok=True)
+    path.unlink(missing_ok=True)
+    os.mkfifo(path)
+    with pytest.raises(ValueError, match="it is no regular file; move it aside") as refused, summary_records.within(20):
+        resolve_write.STEPS[kind](call)
+    assert str(path) in str(refused.value)
+    path.unlink()
+    if held is not None:
+        path.write_bytes(held)
+    assert resolve_write.STEPS[kind](call).records == []
+
+
+@pytest.mark.parametrize("before", ["nothing-before-it", "a-grant-before-it"])
+def test_the_listing_reads_past_a_piece_and_writes_nothing(before, launch_repository, tmp_path):
+    pinned = _Limited(launch_repository, tmp_path)
+    stop = pinned.at_the_limit()
+    expected = [_item(stop)]
+    _log(pinned).parent.mkdir(exist_ok=True)
+    if before.startswith("a-grant"):
+        # The grant before the piece is read: its stop is pending no more, and another story's is.
+        _granted(pinned, stop)
+        expected = [_item(pinned.at_the_limit(story=_OTHER_STORY))]
+    at = _log(pinned).stat().st_size if _log(pinned).exists() else 0
+    with open(_log(pinned), "ab") as log:
+        log.write(_PIECES["red-close"])
+    call, files = pinned.listing(), pinned.files()
+    done = pinned.session(call).done
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"pending_limit_stops": expected}
+    [line] = done.stderr.splitlines()
+    assert f"{_log(pinned)}: left out the {len(_PIECES['red-close'])} bytes after its last whole entry, from offset {at}" in line, line
+    assert "names" in line and _changed_files(files, pinned.files(), pinned) == []
 
 
 # ---------------------------------------------------------------------------
@@ -795,8 +1005,11 @@ _REFUSALS = {
     "bytes-that-are-no-utf-8": (_KIND, b"sample \xff", None, None, 1, "is no UTF-8 text"),
     "an-empty-answer": (_BARE, "", None, None, 1, "holds no answer"),
     "only-white-space": (_BARE, " \n\u3000\n", None, None, 1, "holds no answer"),
+    "only-a-byte-order-mark": (_BARE, "\ufeff", None, None, 1, "holds no answer"),
+    "only-characters-nobody-sees": (_BARE, " \u200b\n\u2060\u00ad\0\n", None, None, 1, "holds no answer"),
     "a-step-whose-entry-is-no-line-of-a-log": ("sample-unwritable-entry", "sample-keep", None, None, 1, "holds no top-level cut_line key"),
     "a-step-whose-last-record-is-no-line-of-a-log": ("sample-unwritable-record", "sample-keep", None, None, 1, "holds no top-level cut_line key"),
+    "a-step-whose-entry-holds-a-nan": ("sample-nan-entry", "sample-keep", None, None, 1, "holds a value no line of a log carries"),
     "a-step-log-with-a-bad-line": (_KIND, "sample-keep", None, _BAD, 1, "line 1 is not a whole entry"),
     "a-step-log-a-newer-release-wrote": (_KIND, "sample-keep", None, b'{"schema":2}\n', 1, "a newer UCG release wrote this record"),
     "a-kind-it-does-not-hold-and-no-file": ("sample-other-step", "sample-keep", _is_absent, None, 2, "'sample-other-step'"),
@@ -825,10 +1038,11 @@ def test_a_refused_write_changes_nothing(case, launch_repository, tmp_path):
     lock, after = str(_log(pinned).with_name("step-log.jsonl.lock")), pinned.files()
     came_to_it = case in ("a-step-log-with-a-bad-line", "a-step-log-a-newer-release-wrote")
     assert _changed_files(before, after, pinned) == [lock] * came_to_it and after.get(lock, b"") == b""
-    if change is not None or isinstance(answer, bytes) or not answer.strip():
+    if change is not None or isinstance(answer, bytes) or "holds no answer" in words:
         assert (str(file) in line) is (code == 1)
     if held == _BAD and code == 1 and change is None:
-        assert "mend or remove that line, outside the session" in line
+        # A line that ends in a line break is no piece, and no write names it.
+        assert "mend or remove that line, outside the session" in line and "whose write names" not in line
     elif held is not None and code == 1:
         assert "mend or remove" not in line
 
@@ -881,11 +1095,10 @@ _WRITER_PLACE = (f"ultracode-goal/scripts/{_WRITER}", "_write")
 # Where the shipped code names the step log, the tip rulings or the queue: the record library and its copies in the two
 # hooks, which place the logs; the words of a refusal that names the step log; its reader; the count of a story's failed
 # rounds, which looks at it before it reads it; the boundary summary, whose line of the step log has that name and reads
-# it, and whose line of the boundary pass looks at its file; and the one writer, whose step of a boundary declaration
-# looks at it first, whose step of a broken-state ruling names it in a refusal, and whose step of a pin break looks at
-# it, and closes its end, before it reads it for a ruling that waits (_unconsumed_breaks), and names it in the refusal of
-# one, and whose step of a grant reads the grants it holds (_grants). The health check's parser names a subcommand
-# `queue`, which writes a file of its own.
+# it, and whose line of the boundary pass looks at its file; and the one writer, whose steps of a boundary declaration
+# and of a RED close look at it first, whose steps of a broken-state ruling and of a pin break look at it before they read
+# it for a ruling that waits (_refuse_special_logs) and name it in the refusal of one, and whose step of a grant reads the
+# grants it holds (_grants). The health check's parser names a subcommand `queue`, which writes a file of its own.
 _PLACES = {
     (_RECORDS, "the module"),
     (_RECORDS, "failed_rounds"),
@@ -902,7 +1115,8 @@ _PLACES = {
     ("ultracode-goal/scripts/health_check_fp.py", "main"),
     (f"ultracode-goal/scripts/{_WRITER}", "_boundary"),
     (f"ultracode-goal/scripts/{_WRITER}", "_broken_state"),
-    (f"ultracode-goal/scripts/{_WRITER}", "_unconsumed_breaks"),
+    (f"ultracode-goal/scripts/{_WRITER}", "_refuse_special_logs"),
+    (f"ultracode-goal/scripts/{_WRITER}", "_red_close"),
     (f"ultracode-goal/scripts/{_WRITER}", "_pin_break"),
     (f"ultracode-goal/scripts/{_WRITER}", "_grants"),
     _WRITER_PLACE,
@@ -1010,6 +1224,10 @@ _CLOSES_REFUSED = {
     "an-id-of-no-red-form": (f"red: undecided-product:docs/sample-prd.md\n{_SAMPLE_RULING}", None, 2, _CLOSE_FORM),
     "no-words-after-the-id": ("red: {id}\n \n", None, 2, _CLOSE_FORM),
     "no-line-after-the-id": ("red: {id}", None, 2, _CLOSE_FORM),
+    "a-character-nobody-sees-after-the-id": ("red: {id}\n\u200b\n", None, 2, _CLOSE_FORM),
+    "a-kind-no-close-can-name": (
+        f"red: undecided_product:docs/sample-prd.md:0123456789ab\n{_SAMPLE_RULING}", None, 2, "no close can name a RED of the kind `undecided_product`"
+    ),
     "another-first-line": ("stands: {id}\n" + _SAMPLE_RULING, None, 2, _CLOSE_FORM),
     "a-step-log-that-does-not-read": ("red: {id}\n" + _SAMPLE_RULING, b"no entry\n", 1, "mend or remove that line"),
     "an-integrity-red-and-a-step-log-that-does-not-read": (
@@ -1114,6 +1332,81 @@ def test_red_close_written_and_honoured(case, launch_repository, tmp_path, monke
         assert [tombstone["id"] for tombstone in sidecar["resolved"]] == sorted(closed)
 
 
+# What keeps the guard from writing a slot on a repository no launch pinned.
+_NO_SLOT_UNPINNED = "    return common_dir if has_pin(common_dir) else None\n"
+
+
+@pytest.mark.parametrize("case", ["the-shipped-guard", "the-close-of-an-amendment", "seeded-a-guard-that-writes-a-slot-there"])
+def test_no_close_on_a_repository_no_launch_pinned(case, launch_repository, tmp_path, monkeypatch):
+    """The real guard writes no handoff slot for the call there, so the script refuses it and records nothing, as the
+    skill's step says, and names the resume whose launch pins the repository."""
+    scripts = _SCRIPTS
+    if case.startswith("seeded"):
+        scripts = _copy_of_scripts(tmp_path / "sample-skill-root")
+        guard = scripts / "hooks" / "guard_pretooluse.py"
+        source = guard.read_text(encoding="utf-8")
+        assert source.count(_NO_SLOT_UNPINNED) == 1
+        guard.write_text(source.replace(_NO_SLOT_UNPINNED, "    return common_dir\n"), encoding="utf-8")
+    pinned = _Pinned(launch_repository, tmp_path, scripts)
+    call = _write(pinned, f"red: undecided-product:docs/sample-prd.md:0123456789ab\n{_SAMPLE_RULING}", kind="red-close")
+    if case == "the-close-of-an-amendment":
+        call = _write(pinned, f"story: 61-1-sample-story\n{_SAMPLE_RULING}", kind="ac-amendment-close")
+    slots = pinned.slots
+    monkeypatch.setattr(_stand_in(), "slots_folder", lambda repo: slots)  # no pin copy names the folder of slots now
+    shutil.rmtree(pinned.copies)
+    shutil.rmtree(pinned.state_root)
+    before = pinned.files()
+    done = pinned.session(call).done
+    if case.startswith("seeded"):
+        assert done.returncode == 0 and [entry["entry"] for entry in _entries(_log(pinned))] == ["red-close"], done.stderr
+        return
+    assert (done.returncode, done.stdout) == (1, "") and "handoff" in done.stderr, done.stderr
+    [line] = done.stderr.splitlines()
+    assert line.startswith("UltraCode-Goal: resolve_write.py recorded no decision: no segment launch has pinned this repository")
+    assert "The way out: resume the run." in line and "preflight_check.py" not in line
+    assert _changed_files(before, pinned.files(), pinned) == [] and not _log(pinned).exists()
+
+
+# What a text says of a step, in the file that says it, and a wrong copy of it.
+_SAID_OF_A_STEP = {
+    "a-close-in-decisions": (
+        "ultracode-goal/references/preflight.md",
+        '"action": "close|defer"}]}`) drops no RED:',
+        '"action": "close|defer"}]}`) drops its RED too:',
+    ),
+    "a-close-in-decisions-at-the-readiness-gate": (
+        "ucg-formalize/SKILL.md",
+        "drops every red whose id a RED close in the step log names, the entry `/ucg-resolve` records for the operator, so a "
+        "decision answered there does not re-block this surface at every invocation. A `close` in `.decisions.json` drops none.",
+        "drops every red whose id an operator already closed in `{workflow.implementation_artifacts}/.decisions.json`.",
+    ),
+    "a-close-of-an-integrity-red": ("ucg-resolve/SKILL.md", "The call refuses a close of one, exit 2,", "The call refuses a close of one, exit 1,"),
+    "a-pin-break-a-new-segment-covers": (
+        "ucg-resolve/SKILL.md",
+        "It opens a new segment instead where the launch of this one never completed, or where a boundary declaration or a "
+        "broken-state ruling waits beside the pin break: that segment's pin covers every change, so the pin history gets no "
+        "entry of the pin break, and the ruling stays in the step log, whose entries since the last pin that launch prints.",
+        "It opens a new segment instead where the launch of this one never completed.",
+    ),
+    "the-sessions-the-guard-refuses": (
+        "ultracode-goal/scripts/resolve_write.py",
+        "UCG's guard refuses either call, whatever the step, from an agent (``G-attended-step-01``), from a headless run's "
+        "session (``G-attended-step-02``) and from a session whose own run is in the middle of a story (``G-attended-step-03``).",
+        "",
+    ),
+}
+
+
+@pytest.mark.parametrize("copy", ["shipped", "seeded"])
+@pytest.mark.parametrize("case", list(_SAID_OF_A_STEP))
+def test_what_the_texts_say_of_a_step(case, copy):
+    file, said, wrong = _SAID_OF_A_STEP[case]
+    text = " ".join((_SCRIPTS.parents[1] / file).read_text(encoding="utf-8").split())
+    if copy == "seeded":
+        text = text.replace(said, wrong)
+    assert (text.count(said) == 1) is (copy == "shipped")
+
+
 # ---------------------------------------------------------------------------
 # The grant of more rounds, the closes that restart the count, and the listing of the pending limit stops
 # ---------------------------------------------------------------------------
@@ -1141,7 +1434,7 @@ class _Limited(_Pinned):
     as `folder` where one is given, and the starts, the sidecars and the listing of its stories."""
 
     def __init__(self, fixture, tmp_path: Path, scripts: Path = _SCRIPTS, *, limit: int = 1, folder: str | None = None):
-        self.impl = fixture.repo / "_bmad-output" / "implementation-artifacts"
+        self.impl, self.limit = fixture.repo / "_bmad-output" / "implementation-artifacts", limit
         super().__init__(fixture, tmp_path, scripts, values={"implementation_artifacts": folder or str(self.impl), "max_failed_rounds": limit})
 
     def tip(self, segment: str | None = None) -> Path:
@@ -1165,8 +1458,12 @@ class _Limited(_Pinned):
         return start
 
     def with_no_gate_cycle(self, story: str = _STORY) -> _Start:
-        """A start of `story` that stops for another reason than the limit: it names the gate loop, once the Epic branch
-        moved past the story's latest start, and no gate cycle of the story is on record."""
+        """A start of `story` that stops for another reason than the limit: it names the gate loop, once a fix round of the
+        story counted, the review step's where none did, and the Epic branch moved past it, and no gate cycle of the story
+        is on record. That review round reaches a limit of 1 itself."""
+        held = [json.loads(line) for line in self.tip().read_text(encoding="utf-8").splitlines()] if self.tip().exists() else []
+        if not any(entry.get("story") == story and entry["failed_rounds"]["counted"] for entry in held if entry["entry"] == "story-start"):
+            self.started("--fix-round", "review", story=story, code=int(self.limit == 1))
         _git_helper().git(self.repo, "commit", "-q", "--allow-empty", "-m", "Sample work")
         start = self.started("--fix-round", "gate", story=story, code=1)
         assert start.entry["failed_round_stop"]["reason"] == "no-gate-cycle"
@@ -1269,7 +1566,7 @@ _GRANTED = [
 
 @pytest.mark.parametrize("case", _GRANTED)
 def test_grant_entry_and_pending_stops(case, launch_repository, tmp_path):
-    pinned = _Limited(launch_repository, tmp_path, limit=2 if case.endswith("counts-from-0") else 1)
+    pinned = _Limited(launch_repository, tmp_path, limit=2 if case.endswith(("counts-from-0", "never-listed")) else 1)
     if case == "a-stop-of-another-reason-never-listed":
         # The other reason before the story's limit stop, after it, and on a story that has no other.
         pinned.with_no_gate_cycle(_OTHER_STORY)
@@ -1599,6 +1896,7 @@ _WRONG_FORMS = {
     "a-grant-with-a-longer-sha256": (_GRANT, f"story: {_STORY}\nstop: {{sha}}0\nSample.\n"),
     "a-grant-with-a-sha256-in-capitals": (_GRANT, f"story: {_STORY}\nstop: {'AB' * 32}\nSample.\n"),
     "a-grant-with-no-words": (_GRANT, f"story: {_STORY}\nstop: {{sha}}\n \t\n"),
+    "a-grant-with-words-nobody-sees": (_GRANT, f"story: {_STORY}\nstop: {{sha}}\n\u200b\n"),
     "a-grant-of-two-lines": (_GRANT, f"story: {_STORY}\nstop: {{sha}}"),
     "a-grant-of-one-line": (_GRANT, f"story: {_STORY}"),
     "a-grant-with-a-path-as-its-story": (_GRANT, f"story: ../{_STORY}\nstop: {{sha}}\nSample.\n"),
@@ -1609,6 +1907,7 @@ _WRONG_FORMS = {
             "with-another-first-line": f"stop: {_STORY}\nSample.\n",
             "with-no-story": "story:  \nSample.\n",
             "with-no-words": f"story: {_STORY}\n \n",
+            "with-words-nobody-sees": f"story: {_STORY}\n\ufeff\n",
             "of-one-line": f"story: {_STORY}",
             "with-a-slash-in-its-story": f"story: sample/{_STORY}\nSample.\n",
             "with-a-backslash-in-its-story": f"story: sample\\{_STORY}\nSample.\n",

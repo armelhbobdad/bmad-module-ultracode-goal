@@ -843,7 +843,8 @@ def test_a_declaration_refused_and_its_way_out(state, launch_repository, tmp_pat
     assert (_SPENT in line) is ("The way out: run the segment launch, preflight_check.py" in line) is (state in _WAITS)
     if state not in (*_WAITS, "another-run-in-a-story"):
         # Where the lines are lost, the line the operator adds ends the segment in place of the call.
-        assert "put its lines back as UCG wrote them, outside the session, or, where they are lost, in place of this call the operator" in line
+        assert "put its lines back as UCG wrote them, outside the session, or, where they are lost, this step cannot write the entry" in line
+        assert "so in place of this call the operator appends" in line
         assert '"entry": "boundary-declaration"' in line and str(_log(pinned)) in line
     if state == "another-run-in-a-story":
         [run] = pinned.records().values()

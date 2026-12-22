@@ -19,8 +19,13 @@ elsewhere.
   ``YYYYMMDDTHHMMSSZ``: no colon, since the ids name folders and files.
 - A RED id is ``<kind>:<bare artifact path>:<digest>``, the digest being the
   first 12 hex of the sha256 of the decision the RED asks for. ``red_ids.py``
-  mints each through ``red_id``, its digest as long as ``RED_DIGEST_LENGTH``,
-  and ``RED_ID`` is the pattern a whole one matches.
+  mints each through ``red_id``, its digest as long as ``RED_DIGEST_LENGTH``.
+  ``RED_ID`` is the pattern of one a close can name: its kind is lowercase words
+  joined by hyphens, as preflight's scan gives one. ``red_ids.py`` mints an id
+  for a kind of another form too, and no close drops that RED.
+- A judgment candidate's id has the same form, its kind one ``formalize_check.py``
+  gives (words joined by underscores), its digest that of the flagged line and of
+  the reason. ``formalize_check.py`` mints each through ``red_id`` too.
 
 Stdlib only.
 """
@@ -96,5 +101,6 @@ def mint_id(kind: str, source: str, decision_needed: str) -> str:
 
 
 def red_id(kind: str, bare_path: str, digest: str) -> str:
-    """The id of a RED of `kind` on the artifact at `bare_path`, its decision digested to `digest`."""
+    """The id of a RED, or of a judgment candidate, of `kind` on the artifact at `bare_path`, what it asks digested to
+    `digest`."""
     return f"{kind}:{bare_path}:{digest}"

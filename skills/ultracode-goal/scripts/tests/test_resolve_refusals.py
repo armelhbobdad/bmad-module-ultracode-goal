@@ -41,6 +41,9 @@ is open and the story that run started last has no outcome on record.
   claimed attended, and a script that holds the call, are let through.
 - `test_records_that_cannot_be_read`: a tip record, the run-history chain and
   the run records, each unreadable.
+- The cases of the last five whose ids start with `seeded`, but for those of the
+  other scripts: a copy of the guard changed at one place refuses the call the
+  case beside it lets through, or refuses it under another rule.
 - `test_readings_agree_with_the_library`: on states written by hand, what the
   guard answers and what the library's functions read of the same files, for
   the run's session and for others beside it, or that those functions raise.
@@ -159,16 +162,21 @@ def _recorded(pinned: _Closable, answer: _Answer, changed: dict) -> bool:
     return True
 
 
-def _repository(fixture, tmp_path: Path, change: tuple[str, str, str] | None = None) -> _Closable:
-    """A repository pinned from a copy of the scripts that holds the invented steps, with the text `change` names of one
-    of its files, its path from the scripts folder, put in the place of another."""
+def _scripts(tmp_path: Path, change: tuple[str, str, str] | None = None) -> Path:
+    """A copy of the scripts that holds the invented steps, with the text `change` names of one of its files, its path
+    from the scripts folder, put in the place of another."""
     scripts = _with_steps(tmp_path)
     if change is not None:
         name, old, new = change
         source = (scripts / name).read_text(encoding="utf-8")
         assert source.count(old) == 1, f"{name} holds {old!r} {source.count(old)} times, not once"
         (scripts / name).write_text(source.replace(old, new), encoding="utf-8")
-    return _Closable(fixture, tmp_path, scripts)
+    return scripts
+
+
+def _repository(fixture, tmp_path: Path, change: tuple[str, str, str] | None = None) -> _Closable:
+    """A repository pinned from that copy."""
+    return _Closable(fixture, tmp_path, _scripts(tmp_path, change))
 
 
 # ---------------------------------------------------------------------------
@@ -513,44 +521,77 @@ def test_calls_of_other_scripts_are_let_through(call, launch_repository, tmp_pat
     assert (done.returncode, done.stdout, done.stderr) == (0, "", "")
 
 
-def test_writer_started_in_another_form_keeps_its_own_refusal(launch_repository, tmp_path):
-    pinned = _repository(launch_repository, tmp_path)
+_FORM_TEST = "    _kernel_start_gate(command)\n    _bash_records_gate(event)\n"
+
+
+def _asked_wherever(words: str) -> tuple[str, str, str]:
+    """The change of a guard that asks the three rules of each command that holds `words`, whatever its form, first."""
+    return f"hooks/{_GUARD}", _FORM_TEST, f"    if {words!r} in command:\n        _attended_step_gate(event, [_DECISION_WRITER])\n{_FORM_TEST}"
+
+
+@pytest.mark.parametrize("copy", ["shipped", "seeded-a-guard-that-asks-its-rules-of-the-call-in-any-form"])
+def test_writer_started_in_another_form_keeps_its_own_refusal(copy, launch_repository, tmp_path):
+    pinned = _repository(launch_repository, tmp_path, None if copy == "shipped" else _asked_wherever(_WRITER))
     pinned.launched(*_HEADLESS_MID_STORY(pinned)[0])
     command = shlex.join(["uv", "run", str(pinned.script.with_name(_WRITER)), "--kind", "sample-step"])
     answer = _answer(pinned.session(pinned.guard([], tool_input={"command": command}, **_HEADLESS_SESSION, **_AS_AN_AGENT)).done)
-    assert answer.code == 2 and set(_RULE_ID.findall(answer.denied)) == {"G-kernel-form-02"}
+    assert answer.code == 2 and set(_RULE_ID.findall(answer.denied)) == {"G-kernel-form-02" if copy == "shipped" else _RULES["agent"]}
 
 
-@pytest.mark.parametrize("form", ["armed-in-the-8-0-0-form", "on-a-repository-no-launch-pinned"])
-def test_guard_in_another_form_refuses_none(form, launch_repository, tmp_path):
-    if form == "armed-in-the-8-0-0-form":
-        pinned = _repository(launch_repository, tmp_path)
+_OTHER_FORMS = ["armed-in-the-8-0-0-form", "on-a-repository-no-launch-pinned"]
+
+
+@pytest.mark.parametrize("case", [*_OTHER_FORMS, *(f"seeded-a-guard-that-refuses-{form}" for form in _OTHER_FORMS)])
+def test_guard_in_another_form_refuses_none(case, launch_repository, tmp_path):
+    change = _asked_wherever(_WRITER) if case.startswith("seeded") else None
+    if case.endswith("armed-in-the-8-0-0-form"):
+        pinned = _repository(launch_repository, tmp_path, change)
         pinned.launched(*_HEADLESS_MID_STORY(pinned)[0])
         repo, env, command = pinned.repo, pinned.env, pinned.command([str(pinned.script.with_name(_WRITER)), "--kind", "sample-step"])
         hook = shlex.split(pinned.hook)[:-1]
     else:
-        fixture = launch_repository
+        fixture, scripts = launch_repository, _scripts(tmp_path, change)
         repo, env, start = fixture.repo, fixture.env, str(fixture.python / fixture.minor)
-        command = shlex.join([start, "-I", "-S", "-B", str(_SCRIPTS / _WRITER), "--kind", "sample-step"])
-        hook = [start, "-I", "-S", "-B", str(_SCRIPTS / "hooks" / _GUARD), os.path.realpath(repo / ".git")]
+        command = shlex.join([start, "-I", "-S", "-B", str(scripts / _WRITER), "--kind", "sample-step"])
+        hook = [start, "-I", "-S", "-B", str(scripts / "hooks" / _GUARD), os.path.realpath(repo / ".git")]
     event = _stand_in().hook_input(command, repo, **_HEADLESS_SESSION)
     assert event["agent_id"]
     done = subprocess.run(hook, cwd=repo, env=env, input=json.dumps(event), capture_output=True, text=True, timeout=120)
+    if change is not None:
+        assert done.returncode == 2 and _RULES["agent"] in _answer(done).denied, done.stderr
+        return
     assert (done.returncode, done.stdout) == (0, ""), done.stderr
 
 
-@pytest.mark.parametrize("case", ["a-headless-session-whose-launch-claimed-attended", "a-script-that-holds-the-call"])
+# Each call no rule sees, and the change of a guard that refuses it.
+_UNSEEN = {
+    "a-headless-session-whose-launch-claimed-attended": (
+        f"hooks/{_GUARD}",
+        'if run is None or run.get("mode") != _HEADLESS_MODE or (recorded',
+        "if run is None or (recorded",
+    ),
+    "a-script-that-holds-the-call": _asked_wherever("sample-script.sh"),
+}
+
+
+@pytest.mark.parametrize("case", [*_UNSEEN, *(f"seeded-a-guard-that-refuses-{case}" for case in _UNSEEN)])
 def test_calls_the_rules_do_not_see(case, launch_repository, tmp_path):
-    pinned = _repository(launch_repository, tmp_path)
+    seeded = case.startswith("seeded")
+    case = case.removeprefix("seeded-a-guard-that-refuses-")
+    pinned = _repository(launch_repository, tmp_path, _UNSEEN[case] if seeded else None)
     if case == "a-headless-session-whose-launch-claimed-attended":
         session = _headless_input()
-        assert _recorded(pinned, _asked(pinned, [pinned.call(**session)], session), session)
+        answer = _asked(pinned, [pinned.call(**session)], session)
+        assert _refusal_problems(pinned, "headless", answer) == [] if seeded else _recorded(pinned, answer, session)
         return
     call = _write(pinned).rpartition(" && ")[2].removesuffix(")")
     script = pinned.repo / "sample-script.sh"
     script.write_text(f"{call}\n", encoding="utf-8")
     command = f"/bin/bash {shlex.quote(str(script))}"
     done = pinned.session(pinned.guard([], tool_input={"command": command}, **_AS_AN_AGENT), f"echo let through >&2; {command}").done
+    if seeded:
+        assert _RULES["agent"] in done.stderr and "let through\n" not in done.stderr
+        return
     # The guard writes such a call no handoff slot, and the writer records nothing without one.
     assert (done.returncode, done.stdout) == (1, "") and done.stderr.startswith("let through\n")
     assert "resolve_write.py found no fresh handoff slot" in done.stderr and not _log(pinned).exists()
@@ -573,13 +614,29 @@ _UNREAD = [
     "the-chain-of-a-headless-run",
     "the-run-records-of-a-headless-run",
 ]
+# For each of them whose write is recorded, the change of a guard that refuses it, and the rule it refuses it by.
+_UNREAD_REFUSED = {
+    "the-tip-record-of-a-run-that-ended": (
+        "    return None if any(not resumed or reason != _SESSION_GONE for reason in ends) else run\n",
+        "    return run\n",
+        "mid-story",
+    ),
+    "the-chain": (
+        'run, chain = run_of(common_dir, hook_input, process), _run_log("run-history", common_dir)\n',
+        'run, chain = run_of(common_dir, hook_input, process), _run_log("run-history", common_dir) or []\n',
+        "mid-story",
+    ),
+    "the-run-records": ("    if unread and not recorded:\n", "    if unread:\n", "headless"),
+}
 
 
-@pytest.mark.parametrize("case", _UNREAD)
+@pytest.mark.parametrize("case", [*_UNREAD, *(f"seeded-a-guard-that-refuses-on-{case}" for case in _UNREAD_REFUSED)])
 def test_records_that_cannot_be_read(case, launch_repository, tmp_path):
     if "run-records" in case and os.geteuid() == 0:
         pytest.skip("root lists a folder that refuses it")
-    pinned = _repository(launch_repository, tmp_path)
+    seeded = case.startswith("seeded")
+    case = case.removeprefix("seeded-a-guard-that-refuses-on-")
+    pinned = _repository(launch_repository, tmp_path, (f"hooks/{_GUARD}", *_UNREAD_REFUSED[case][:2]) if seeded else None)
     headless = case.endswith("headless-run")
     state = _HEADLESS_CASES["its-run-open"] if headless else _MID_STORY_CASES["its-first-story-started"][0]
     before, changed = state(pinned)
@@ -591,7 +648,9 @@ def test_records_that_cannot_be_read(case, launch_repository, tmp_path):
         _spoilt(tip if "tip-record" in case else pinned.chain_file)
     try:
         answer = _asked(pinned, [], changed)
-        if case == "the-tip-record":
+        if seeded:
+            assert _refusal_problems(pinned, _UNREAD_REFUSED[case][2], answer) == []
+        elif case == "the-tip-record":
             # The run is known and open, and nothing shows that it closed its story.
             assert _refusal_problems(pinned, "mid-story", answer) == []
             reason = answer.denied

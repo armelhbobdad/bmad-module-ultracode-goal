@@ -529,10 +529,25 @@ def test_ruling_prints_old_root(folder, pin):
     left, old = _leave_records(pinned.state_root), pinned.state_root
     pinned = _elsewhere(pinned, folder)
     said = _refused(pinned, "stands:\n")
-    assert f"the old state root: {old}" in said, said
+    assert f"the old state root: {old}" in said and "still open there" not in said, said
     assert [kind for kind, count in left.items() if f"{count} {kind}" not in said] == []
     entry = _ruled(pinned, _COPY)
     assert (entry["old_state_root"], entry["left_there"]) == (str(old), left)
+
+
+@pytest.mark.parametrize("folder", ["moved", "copied"])
+def test_ruling_names_the_runs_left_open(folder, pin):
+    """The refusal that shows the state names each run the chain holds open whose record lies below the old state root:
+    no launch ends it, and nothing under the new root names it."""
+    pinned = pin()
+    open_run, ended, lost = (f"epic-61-2026010{day}T000000Z" for day in (1, 2, 3))
+    runs = [_run_of(pinned, "another-sample-session", run_id=run) for run in (open_run, ended, lost)]
+    _chained(pinned, *({"entry": "run-launch", **run} for run in runs), {"entry": "run-end", "run_id": ended, "reason": "ended"})
+    (pinned.runs / f"{lost}.json").unlink()
+    pinned = _elsewhere(pinned, folder)
+    said = _refused(pinned, "stands:\n")
+    assert said.rstrip().endswith(f"; the runs still open there, which no record under the new one names: {open_run}."), said
+    assert _ruled(pinned, _COPY)["left_there"]["run-record"] == 2
 
 
 @pytest.mark.parametrize("folder", ["in-its-place", "moved", "copied"])
@@ -1136,6 +1151,14 @@ def test_another_entry_that_waits_refuses_no_ruling(other, pin):
     ruling = _ruled(pinned, _HISTORY)
     assert _launched(pinned)["consumed"] == [_digest(waiting), _digest(ruling)]
     assert _state(pinned) == ("entries", _SETS[_HISTORY])
+
+
+@pytest.mark.parametrize("time", [{}, {"written_at": None}, {"written_at": " "}, {"written_at": 7}], ids=["none", "null", "blank", "no-text"])
+def test_a_ruling_that_waits_and_gives_no_time(time, pin):
+    pinned = pin()
+    _damaged(pinned, "histories-that-differ")
+    _by_hand(pinned, json.dumps({"schema": 1, "entry": _KIND, "entries": [], **time}) + "\n")
+    assert "no launch has consumed, written at a time its entry does not give. " in _refused(pinned, f"stands: {_COPY}\n", code=1)
 
 
 # A copy of preflight whose launch stops once pin copy 1 is written.

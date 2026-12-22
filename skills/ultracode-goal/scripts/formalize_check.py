@@ -97,6 +97,8 @@ import unicodedata
 from pathlib import Path
 from typing import NamedTuple
 
+from lib import ids
+
 # The story-status vocabulary BMad's sprint-planning writes into
 # sprint-status.yaml; "done" stories are out of scope (in-scope = not-yet-done,
 # ingest-and-scope.md Stage 1 rule 3).
@@ -1173,9 +1175,6 @@ def _mechanical_hook() -> None:
 
 # --- judgment candidate identity and the step-3 answers ----------------------
 
-# The digest length red_ids.py uses for a RED's id.
-_CANDIDATE_DIGEST_LEN = 12
-
 
 def _normalize_text(text: str) -> str:
     """NFC, whitespace collapsed: re-spacing one line keeps its text (a reflow
@@ -1184,10 +1183,11 @@ def _normalize_text(text: str) -> str:
 
 
 def _candidate_id(candidate: dict, texts_by_rel: dict[str, str]) -> str:
-    """A judgment candidate's line-free id: `<kind>:<bare path>:<digest>`.
+    """A judgment candidate's line-free id: `<kind>:<bare path>:<digest>`,
+    built by `lib/ids.py`'s `red_id`.
 
-    The digest is the first 12 hex characters of the SHA-256 of the flagged
-    line's normalized text and the candidate's normalized
+    The digest is the first `RED_DIGEST_LENGTH` (12) hex characters of the
+    SHA-256 of the flagged line's normalized text and the candidate's normalized
     `why_machine_cannot_decide`, the recipe red_ids.py uses for a RED (which
     digests the decision instead). The line text is what makes the id confirm
     that the line at the candidate's source still reads as it did when the
@@ -1209,7 +1209,7 @@ def _candidate_id(candidate: dict, texts_by_rel: dict[str, str]) -> str:
         path = source
     reason = _normalize_text(str(candidate.get("why_machine_cannot_decide") or ""))
     digest = hashlib.sha256(("%s\n%s" % (_normalize_text(text), reason)).encode("utf-8")).hexdigest()
-    return "%s:%s:%s" % (kind, path, digest[:_CANDIDATE_DIGEST_LEN])
+    return ids.red_id(kind, path, digest[: ids.RED_DIGEST_LENGTH])
 
 
 def _read_scan(scan: str | None) -> tuple[dict | None, dict | None]:

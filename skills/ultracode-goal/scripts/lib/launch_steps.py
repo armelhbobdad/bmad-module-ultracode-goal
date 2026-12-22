@@ -162,7 +162,8 @@ by its place in the file and the way out of mending or removing it outside the
 session (``STEP_LOG_WAY_OUT``), where a log UCG alone writes names its lines
 put back as UCG wrote them (``LOG_WAY_OUT``). A piece an append of
 ``resolve_write.py`` cut off refuses the log in the same words, until the next
-write of that script names it.
+write of that script names it, since the piece can be a line the operator typed;
+the refusal names that write too, as the second way out (``PIECE_WAY_OUT``).
 ``attested(common_dir, path, entries)`` is the one rule for a record only an
 attended step writes: it counts where a step-log entry names its log and its
 sha256 under ``records``, whatever that entry's kind, and for nothing where none
@@ -171,7 +172,7 @@ An entry of the kind ``red-close`` (``RED_CLOSE``) is the close of a preflight
 RED, which no launch consumes. ``red_closes(common_dir)`` gives those that
 close a RED, by the id each names under ``red_id`` (``RED_ID_KEY``): only an
 entry that holds that id whole and the ``session_id`` and ``written_at``
-strings ``resolve_write.py`` writes, and never one of a RED whose kind
+strings ``resolve_write.py`` writes, neither of them blank, and never one of a RED whose kind
 ``lib/vocab.py`` marks not overridable (``red_overridable(red_id)``).
 ``red_ids.py`` drops the REDs those entries close, and the RED-close step of
 ``resolve_write.py`` refuses a close of a RED one closes already.
@@ -1038,6 +1039,13 @@ RED_ID_KEY = "red_id"
 # back; for the step log, which the operator writes by hand as well, the line it names mended or removed.
 LOG_WAY_OUT = "put its lines back as UCG wrote them, outside the session"
 STEP_LOG_WAY_OUT = "mend or remove that line, outside the session"
+PIECE_WAY_OUT = f"{STEP_LOG_WAY_OUT}, or make the decision it was to hold again in `/ucg-resolve`, whose write names the piece"
+
+
+def time_of(entry: dict) -> str:
+    """The time `entry` gives, or words that say it gives none, as an entry the operator added by hand may."""
+    written = entry.get("written_at")
+    return written if isinstance(written, str) and written.strip() else "a time its entry does not give"
 
 
 def refuse_special_file(path) -> None:
@@ -1062,7 +1070,8 @@ def read_log(path, schema: int, *, operator: bool = False) -> list[dict]:
     log is one the operator writes by hand as well, the step log (record_io.read_lines): a line that holds only white
     space is no entry, a last line with no line feed is read as a whole line, a line after the last whole entry and an
     entry UCG cannot write back refuse it, each refusal naming the line by its place in the file, and the way out is
-    the line mended or removed (STEP_LOG_WAY_OUT), not put back as UCG wrote it (LOG_WAY_OUT)."""
+    the line mended or removed (STEP_LOG_WAY_OUT), not put back as UCG wrote it (LOG_WAY_OUT); where the log ends in a
+    piece the next append names (record_io.cut_piece), that write is named beside it (PIECE_WAY_OUT)."""
     try:
         return record_io.read_lines(path, schema=schema, operator=operator)
     except FileNotFoundError:
@@ -1074,7 +1083,12 @@ def read_log(path, schema: int, *, operator: bool = False) -> list[dict]:
     except record_io.NewerSchemaError:
         raise
     except record_io.RecordError as error:
-        raise record_io.RecordError(f"{error}; {STEP_LOG_WAY_OUT if operator else LOG_WAY_OUT}") from None
+        way_out = LOG_WAY_OUT
+        if operator:
+            way_out = STEP_LOG_WAY_OUT
+            with contextlib.suppress(record_io.RecordError, OSError):
+                way_out = PIECE_WAY_OUT if record_io.cut_piece(path, schema=schema) else way_out
+        raise record_io.RecordError(f"{error}; {way_out}") from None
 
 
 def _segment_names(common_dir) -> list[str]:
@@ -1115,9 +1129,9 @@ def red_overridable(red_id: str) -> bool:
 def red_closes(common_dir) -> dict[str, dict]:
     """The RED closes the step log holds, by the id of the RED each closes, the first entry that closes it standing for
     it: its entries of the kind RED_CLOSE that hold what resolve_write.py writes for one, a RED_ID_KEY string that is a
-    whole RED id (lib/ids.py's RED_ID) and `session_id` and `written_at` strings, each of a RED a close can drop
-    (red_overridable). An entry of another kind, one that lacks one of those fields and one of an integrity RED close
-    nothing. Raises as step_log_entries does where the step log does not read, so that a caller can say so: no close
+    whole RED id (lib/ids.py's RED_ID) and `session_id` and `written_at` strings that are not blank, each of a RED a close
+    can drop (red_overridable). An entry of another kind, one that lacks one of those fields and one of an integrity RED
+    close nothing. Raises as step_log_entries does where the step log does not read, so that a caller can say so: no close
     it could not read stands."""
     closes: dict[str, dict] = {}
     for entry in step_log_entries(common_dir):
@@ -1126,7 +1140,7 @@ def red_closes(common_dir) -> dict[str, dict]:
             entry.get("entry") == RED_CLOSE
             and isinstance(red, str)
             and RED_ID.fullmatch(red)
-            and all(isinstance(entry.get(key), str) for key in ("session_id", "written_at"))
+            and all(isinstance(entry.get(key), str) and entry[key].strip() for key in ("session_id", "written_at"))
             and red_overridable(red)
         ):
             closes.setdefault(red, entry)
@@ -1164,7 +1178,7 @@ def completed_listings(common_dir, segment: str) -> set[str]:
     """The digests of the step-log listings of the segment `segment` whose pin completed, as its record holds them:
     the one its `launch` entry records; each one a `pin-break` entry records once the `pin-break-consumed` entry that
     closes it follows; and each one another entry records (a rearm.py entry, which it writes before its pin) once both
-    pin-history copies hold every line that entry carries. A listing a launch, a pin break or a re-arm stopped after
+    pin-history copies hold every line that entry carries, each named by its hash, a string. A listing a launch, a pin break or a re-arm stopped after
     left is none of them."""
     done: set[str] = set()
     opened = None
@@ -1184,7 +1198,7 @@ def completed_listings(common_dir, segment: str) -> set[str]:
         else:
             carried = entry.get(pin_common.CARRIED_KEY)
             pinned = pin_common.history_hashes(common_dir) if pinned is None else pinned
-            if isinstance(carried, list) and carried and set(carried) <= pinned:
+            if isinstance(carried, list) and carried and all(isinstance(one, str) for one in carried) and set(carried) <= pinned:
                 done.add(digest)
     return done
 

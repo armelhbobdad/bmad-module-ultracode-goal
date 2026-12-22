@@ -443,11 +443,14 @@ _SEEDS = {
 }
 
 
-# The words each helper skill names the way back by: the copy `rearm.py` chooses, and its refusal from another.
+# The words each helper skill names the way back by: the copy `rearm.py` chooses, its refusal from another, and the copy
+# it re-arms from in a moved folder.
 _WAY_BACK = (
     "puts them back from the copy it chooses: the copy UCG's hook commands name, where any left names one, else the "
     "copy the last arming recorded",
     "Typed from another copy, `rearm.py` refuses and names the command of the copy it chose",
+    "In a moved folder whose hook commands name a skill folder that is gone, it re-arms from the copy it is typed from "
+    "instead.",
 )
 # The seeded Conventions: an installed project sent to the `_bmad/ucg/` copy before the clause on the armed guard.
 _BMAD_FIRST = (
