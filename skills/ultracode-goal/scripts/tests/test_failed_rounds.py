@@ -832,6 +832,17 @@ def _story_boundary_keeps(p: _Pinned) -> list[dict]:
     return [_found("review", 1, counted=True), _found("review", 2, counted=True), _found(None, 2)]
 
 
+def _a_gate_start_cut_off(p: _Pinned) -> list[dict]:
+    # The entry of the second gate cycle is cut off part-way; the call that takes its worktree away at the gate's end
+    # appends it again, so the round after that gate counts.
+    p.made(p.gate_cycle(), p.start(_STORY, "--fix-round", "gate"), p.gate_cycle())
+    path = p.path("gate-worktrees")
+    path.write_bytes(path.read_bytes()[:-30])
+    where = ("--project-root", str(p.repo), "--story", _STORY, "--impl-artifacts", str(p.artifacts))
+    p.made(p.call("gate_worktree.py", "remove", *where), p.start(_STORY, "--fix-round", "gate"))
+    return [_found("gate", 1, counted=True, gate_starts=1), _found("gate", 2, counted=True, gate_starts=2)]
+
+
 def _a_re_loop_older_than_the_record(p: _Pinned) -> list[dict]:
     # An 8.x release left the re-loop pending: no gate cycle of the story is recorded, and none can be.
     p.made(p.start(_STORY), p.start(_STORY, "--fix-round", "gate"))
@@ -852,6 +863,7 @@ _COUNTED_BY_CALLS = {
     "a-gate-round-after-a-red-backfill-sweep-on-gate-owed-counts-one": _after_a_red_backfill_sweep,
     "a-story-boundary-start-keeps-the-count": _story_boundary_keeps,
     "a-gate-round-of-a-re-loop-older-than-the-gate-start-record-counts-one": _a_re_loop_older_than_the_record,
+    "a-gate-round-after-a-gate-start-entry-cut-off-counts-one": _a_gate_start_cut_off,
 }
 # Each rule of the count over records a case writes in order: the steps, and what each start of the story records.
 _COUNTED_OVER_RECORDS = {

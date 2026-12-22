@@ -40,6 +40,13 @@ taken away.
 - `test_two_adds_at_once`: a second add of the story waits until the first, whose
   git still checks the files out, has recorded its gate start, and then takes
   that worktree away and makes its own: both exit 0.
+- `test_a_gate_start_entry_cut_off_is_appended_again`: an add killed, or a machine
+  gone down, part-way through its entry leaves a piece of it at the end of the
+  record: the next call of any story appends the entry again, whole, before its own.
+  `test_a_cut_off_end_that_is_no_gate_start_of_a_worktree_there`: a piece of a
+  removal entry, one of an entry no worktree there would have and one beside a
+  worktree git left locked start no gate; without the check that tells the last two
+  apart, a seeded copy records one.
 - `test_one_whose_git_file_is_gone`: git takes none of it away, the refusal names
   the folder to delete by hand, and the same call goes through once it is gone.
 - `test_acts_on_the_repository_it_is_given`: started inside another repository,
@@ -80,6 +87,14 @@ _STORY = "61-1-sample-story"
 _OTHER = "61-2-other-story"
 
 
+def _record_io():
+    if str(_SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS))
+    from lib import record_io
+
+    return record_io
+
+
 def _git_helper():
     if str(_TESTS) not in sys.path:
         sys.path.insert(0, str(_TESTS))
@@ -99,8 +114,9 @@ class _Gate:
     """A repository with two commits, the main tree on the second, another story's gate worktree standing on the first
     with its gate-start entry, and the calls a gate makes there."""
 
-    def __init__(self, tmp_path: Path):
+    def __init__(self, tmp_path: Path, script: Path = _SCRIPT):
         git = _git_helper()
+        self.script = script
         self.repo = git.init(tmp_path / "sample-repository")
         (self.repo / ".gitignore").write_text("_bmad-output/\n", encoding="utf-8")
         (self.repo / "sample.txt").write_text("first\n", encoding="utf-8")
@@ -119,12 +135,12 @@ class _Gate:
     def call(self, *words: str, cwd: Path | None = None, **changed) -> subprocess.CompletedProcess:
         """`gate_worktree.py` with `words`, started in `cwd`, the repository where it is None."""
         env = {**self.env, **changed}
-        argv = [sys.executable, "-I", "-S", "-B", str(_SCRIPT), *words]
+        argv = [sys.executable, "-I", "-S", "-B", str(self.script), *words]
         return subprocess.run(argv, cwd=cwd or self.repo, env=env, capture_output=True, text=True, timeout=120)
 
     def start_add(self, commit: str) -> subprocess.Popen:
         """An add of the story's worktree, started and not waited for."""
-        argv = [sys.executable, "-I", "-S", "-B", str(_SCRIPT), "add", *self._where(_STORY), "--commit", commit]
+        argv = [sys.executable, "-I", "-S", "-B", str(self.script), "add", *self._where(_STORY), "--commit", commit]
         return subprocess.Popen(argv, cwd=self.repo, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
 
     def _where(self, story: str) -> list[str]:
@@ -136,11 +152,26 @@ class _Gate:
     def remove(self, *, story: str = _STORY) -> subprocess.CompletedProcess:
         return self.call("remove", *self._where(story))
 
+    def record(self) -> Path:
+        """The gate-worktree record, which the other story's add made."""
+        [found] = self.state_base.glob("repos/*/tip/gate-worktrees.jsonl")
+        return found
+
     def records(self) -> list[dict]:
         """Every entry of the gate-worktree record, in order."""
         found = sorted(self.state_base.glob("repos/*/tip/gate-worktrees.jsonl"))
         assert len(found) <= 1
         return [json.loads(line) for path in found for line in path.read_text(encoding="utf-8").splitlines()]
+
+    def cut_off(self, left: int) -> None:
+        """The last entry of the record cut off part-way, after `left` of its bytes, or that many before its end."""
+        lines = self.record().read_bytes().splitlines(keepends=True)
+        self.record().write_bytes(b"".join(lines[:-1]) + lines[-1][:left])
+
+    def whole_entries(self) -> list[tuple[str, str, str | None]]:
+        """The name, the story and the commit of each whole entry of the record, as every reader of it reads them."""
+        entries = _record_io().read_lines(self.record(), schema=1)
+        return [(entry["entry"], entry["story"], entry.get("commit")) for entry in entries]
 
     def entries(self) -> list[dict]:
         """The entries after the other story's gate-start entry, which must stand first and as it was."""
@@ -489,6 +520,87 @@ def test_two_adds_at_once(tmp_path):
     ]
     assert gate.head(gate.path) == (gate.second, "HEAD") and not gate.locked()
     assert gate.other_stands()
+
+
+# Each call that comes after an add whose entry was cut off, and what it records itself.
+_CALLS_AFTER = {
+    "a-remove-of-the-story": (lambda gate: gate.remove(), lambda gate: [("gate-worktree-removed", _STORY, None)]),
+    "an-add-of-the-story": (
+        lambda gate: gate.add(gate.first),
+        lambda gate: [("gate-worktree-removed", _STORY, None), ("gate-start", _STORY, gate.first)],
+    ),
+    "a-remove-of-another-story": (lambda gate: gate.remove(story=_OTHER), lambda gate: [("gate-worktree-removed", _OTHER, None)]),
+    "a-remove-where-none-stands": (lambda gate: gate.remove(story="61-3-third-story"), lambda gate: []),
+}
+
+
+@pytest.mark.parametrize("left", [1, 20, 100, -1], ids=["its-first-byte", "part-of-its-commit", "part-of-its-story", "all-but-its-line-break"])
+@pytest.mark.parametrize("call", list(_CALLS_AFTER))
+def test_a_gate_start_entry_cut_off_is_appended_again(call, left, tmp_path):
+    gate = _Gate(tmp_path)
+    assert gate.add(gate.second).returncode == 0
+    gate.cut_off(left)
+    stood = [("gate-start", _OTHER, gate.first)]
+    assert gate.whole_entries() == stood
+    made, recorded = _CALLS_AFTER[call]
+    done = made(gate)
+    assert done.returncode == 0, done.stderr
+    assert gate.whole_entries() == [*stood, ("gate-start", _STORY, gate.second), *recorded(gate)]
+
+
+def _killed_add(gate: _Gate) -> None:
+    """The story's add, whose git was killed at its checkout: the worktree stands, locked, with no entry."""
+    gate.filter(_KILLS_GIT)
+    assert gate.add(gate.second).returncode == 1 and gate.locked()
+    gate.filter(_PASSES)
+
+
+def _another_commits(gate: _Gate) -> None:
+    """The story's worktree with no entry, and a piece at the end that names another commit than the one it is on."""
+    assert gate.add(gate.second).returncode == 0
+    gate.cut_off(0)
+    _piece(gate, b'{"commit":"' + gate.first[:8].encode())
+
+
+def _piece(gate: _Gate, data: bytes) -> None:
+    gate.record().write_bytes(gate.record().read_bytes() + data)
+
+
+def _a_removals(gate: _Gate) -> None:
+    assert gate.add(gate.second).returncode == 0 and gate.remove().returncode == 0
+    gate.cut_off(-20)
+
+
+def _beside_a_locked_one(gate: _Gate) -> None:
+    _killed_add(gate)
+    _piece(gate, b'{"commit":"')
+
+
+# Each end that is no gate-start entry of a worktree there: what leaves it, the entries of the story before it, and the
+# check that tells it apart, with what a seeded copy holds in its place; None where git's own list does.
+_NO_GATE_START = {
+    "a-removals": (_a_removals, ["gate-start"], None),
+    "another-commits": (_another_commits, [], ("if not (piece.startswith(known) or known.startswith(piece)):", "if False:")),
+    "one-beside-a-worktree-git-left-locked": (_beside_a_locked_one, [], (' or "locked" in held:', ":")),
+}
+
+
+@pytest.mark.parametrize("case", [*_NO_GATE_START, *(f"seeded-{case}" for case, (_, _, check) in _NO_GATE_START.items() if check)])
+def test_a_cut_off_end_that_is_no_gate_start_of_a_worktree_there(case, tmp_path):
+    left, before, check = _NO_GATE_START[case.removeprefix("seeded-")]
+    script = _SCRIPT
+    if case.startswith("seeded-"):
+        script = tmp_path / "sample-skill-root" / "scripts" / _SCRIPT.name
+        shutil.copytree(_SCRIPTS, script.parent, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+        source = script.read_text(encoding="utf-8")
+        assert source.count(check[0]) == 1
+        script.write_text(source.replace(*check), encoding="utf-8")
+    gate = _Gate(tmp_path, script)
+    left(gate)
+    done = gate.remove(story=_OTHER)
+    assert done.returncode == 0, done.stderr
+    ours = [name for name, story, _ in gate.whole_entries() if story == _STORY]
+    assert ours == (before if script == _SCRIPT else [*before, "gate-start"])
 
 
 @pytest.mark.parametrize("call", ["add", "remove"])
