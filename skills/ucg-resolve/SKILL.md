@@ -393,8 +393,9 @@ and checkout as a call that records an answer:
 ```
 
 It records nothing, and prints one JSON object whose `pending_limit_stops` holds each story's
-latest stop at the limit on failed rounds that no grant names and no counted fix round
-followed, read from the records of the story starts: its `story`, its `stop_sha256`, the
+latest stop at the limit on failed rounds that no grant names, that no counted fix round
+followed and after which the story's count did not restart, read from the records of the
+story starts: its `story`, its `stop_sha256`, the
 `count` of failed rounds, the `limit`, the `loop` that sent the story back (null where its
 start named none), the `segment` and the time. Each stop it prints is a pending item, with a
 sidecar or without one: offer the operator the grant for it, the step above
@@ -405,8 +406,9 @@ sidecar of the kind `failed-round-limit` whose `decision_needed` holds the `stop
 stop it prints is an item like any other sidecar, and no grant is offered for it.
 
 A stop is pending while this call prints it, whatever `.decisions.json` holds. One of the two
-closes above restarts its story's count and leaves the stop listed until a fix round of the
-story counts: where the decision log shows one made after the stop, say so. Where the call
+closes above restarts its story's count, so the call prints that story's stop no more. Where
+it exits 0 with a line on stderr that names a segment it passed over, show the operator that
+line too: which stops of that segment are pending is not known. Where the call
 is refused or exits non-zero, show the operator the line it printed and say that the pending
 limit stops are not known: that is never an empty list. On a repository no segment launch has
 pinned, the script refuses this call too, and no stop is pending there, since a story start

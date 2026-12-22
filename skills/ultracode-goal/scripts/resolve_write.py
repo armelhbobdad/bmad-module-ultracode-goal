@@ -109,14 +109,16 @@ failed rounds. The answer's first line is ``story: <story key>``, its second
 the stop, and the lines after those two are the operator's own words, kept as
 given, which must not be blank. White space around the key and around the sha256
 is no part of either. The entry holds ``story`` and ``stop_sha256``. The stop must
-be pending: the latest stop of its story whose reason is the limit, over the tip
-records of every segment, that no grant of the story in the step log names and
-that no counted start of the story followed; a plain start after it, one an open
-escalation sidecar held included, leaves it pending unless the limit stopped that
-start too, whose stop then takes its place. The step refuses, exit 1, a stop of
-another reason, one of another story, one granted already, one a counted start
-followed and one that is not its story's latest at the limit. The story's next
-start finds the grant and counts from 0 (``ucg_records.failed_rounds``).
+be pending: the latest stop of its story whose reason is the limit, that no grant
+of the story in the step log names, that no start of the story which counted and
+went on followed, and after which the story's count did not restart (a close of the
+two kinds below, a passed gate, a grant that names another stop or none); a plain
+start after it, one an open escalation sidecar held included, leaves it pending
+unless the limit stopped that start too, whose stop then takes its place. The step
+refuses, exit 1, a stop of another reason, one of another story, one granted
+already, one the story went on after, one that is not its story's latest at the
+limit and one whose count has restarted already. The story's next start finds the
+grant and counts from 0 (``ucg_records.failed_rounds``).
 
 ``ac-amendment-close`` and ``planning-change-close`` restart a story's count the
 same way, once the operator closes the story's escalation for an amendment of an
@@ -141,7 +143,12 @@ start recorded (null for a plain start), the ``limit`` it stopped at, the
 list too. It and the grant refuse, exit 1, where no segment record reads, and where
 the step log or a segment's tip record is no regular file, does not read, holds a
 line a newer release wrote or a story start in a shape this release does not read,
-naming the file; a segment with no tip record holds no stop.
+naming the file; a segment with no tip record holds no stop. The grant reads back
+from the latest segment to the one that holds the stop it names, no further. The
+listing reads every segment's, and passes over one before the current segment whose
+tip record it cannot read, or whose folder is missing while a record names it, with
+a line on stderr that names it: which stops of that segment are pending is not
+known.
 
 In a moved or a copied folder the guard armed there still passes the common
 dir pin copy 1 records, so the slot of this call lies below the state root that
@@ -565,8 +572,8 @@ class _Stop(NamedTuple):
     """A story-start entry that records a stop, of whatever reason: its story, the sha256 of its line, the reason and the
     limit of the stop, the count and the loop the start recorded, the segment whose tip record holds it and its time;
     then what answered or followed it: the first grant of the story in the step log that names that sha256, the time of
-    the first later start of the story that counted, and that of the first one the limit stopped, each None where there
-    is none."""
+    the first later start of the story that counted and went on, that of the first one the limit stopped, each None where
+    there is none, and whether the story's count restarted after it (_restarted)."""
 
     story: str
     sha256: str
@@ -579,6 +586,7 @@ class _Stop(NamedTuple):
     grant: dict | None
     went_on: object
     stopped_again: object
+    restarted: bool
 
 
 def _segment_in_use(common_dir: Path) -> str:
@@ -593,25 +601,90 @@ def _segment_in_use(common_dir: Path) -> str:
     return segment
 
 
-def _story_starts(common_dir: Path) -> list[tuple[str, dict, dict | None]]:
-    """Every story-start entry of the tip records, in the order of the segments and then of each record's entries: its
-    segment, the entry, and what it holds of the count of failed rounds, None for a start that a record which did not
-    read stopped before it could count. Raises ucg_records.UnreadRecord, naming the record, where one does not read, or
-    holds a start in a shape this release does not read."""
-    _segment_in_use(common_dir)
+class _Started(NamedTuple):
+    """A story-start entry: the segment whose tip record holds it, the entry, the sha256 of its line, and what it holds of
+    the count of failed rounds, None for a start that a record which did not read stopped before it could count."""
+
+    segment: str
+    entry: dict
+    sha256: str
+    rounds: dict | None
+
+
+def _starts_in(common_dir: Path, segment: str) -> list[_Started]:
+    """Every story-start entry of the tip record of the segment `segment`, in order; none where it has none. Raises
+    ucg_records.UnreadRecord, naming the record, where it does not read, or holds a start in a shape this release does not
+    read or that no line of a log can hold, whose sha256 nothing can name."""
+    path = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
     starts = []
-    for segment in reversed(pin_common.segments_latest_first(common_dir)):
-        path = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
-        for entry in ucg_records.tip_entries(common_dir, segment, checked=True):
-            if entry.get("entry") != ucg_records.STORY_START_ENTRY:
-                continue
-            story, stop = entry.get("story"), entry.get(ucg_records.FAILED_ROUND_STOP)
-            if not isinstance(story, str) or not isinstance(stop, (dict, type(None))):
-                said = f"{path}: a story-start entry holds its story or its stop in a shape this release does not read"
-                raise ucg_records.UnreadRecord(path, record_io.RecordError(f"{said}; {launch_steps.LOG_WAY_OUT}"))
-            rounds = None if ucg_records._stopped_unread(entry) else ucg_records._rounds_of(path, entry, story)
-            starts.append((segment, entry, rounds))
+    for entry in ucg_records.tip_entries(common_dir, segment, checked=True):
+        if entry.get("entry") != ucg_records.STORY_START_ENTRY:
+            continue
+        story, stop, said = entry.get("story"), entry.get(ucg_records.FAILED_ROUND_STOP), None
+        if not isinstance(story, str) or not isinstance(stop, (dict, type(None))):
+            said = "a story-start entry holds its story or its stop in a shape this release does not read"
+        else:
+            try:
+                sha256 = pin_common.entry_hash(entry)
+            except ValueError:  # a lone surrogate, which the escape of a line can name and no text of one can hold
+                said = "a story-start entry holds text no log line can hold"
+        if said is not None:
+            raise ucg_records.UnreadRecord(path, record_io.RecordError(f"{path}: {said}; {launch_steps.LOG_WAY_OUT}"))
+        rounds = None if ucg_records._stopped_unread(entry) else ucg_records._rounds_of(path, entry, story)
+        starts.append(_Started(segment, entry, sha256, rounds))
     return starts
+
+
+def _story_starts(common_dir: Path, named: str | None = None) -> list[_Started]:
+    """The story-start entries of the tip records, in the order of the segments and then of each record's entries.
+
+    With `named`, the sha256 of the stop a grant names, they are read back from the latest segment to the one that holds
+    that entry, no further, as a story start reads back to the story's latest: what an earlier record holds, damaged or
+    not, changes nothing, and one on the way there that does not read raises, as it may hold what answered that stop.
+
+    With none, for the listing, every segment's are read, and one of a segment before the current one that does not read
+    is passed over, with a line on stderr naming that segment, as is a segment on record whose folder is missing: the
+    stops there are not known, and the others are. The current segment's raises. A segment with no tip record holds no
+    start. Raises as _starts_in and _segment_in_use do."""
+    current = _segment_in_use(common_dir)
+    starts: list[_Started] = []
+    for segment in pin_common.segments_latest_first(common_dir):
+        try:
+            held = _starts_in(common_dir, segment)
+        except ucg_records.UnreadRecord as unread:
+            if named is not None or segment >= current:
+                raise
+            _pass_over(segment, str(unread))
+            continue
+        starts = held + starts
+        if named is not None and any(start.sha256 == named for start in held):
+            break
+    if named is None:
+        for segment in _folders_missing(common_dir):
+            _pass_over(segment, "its folder is missing from the state root's `segments` folder")
+    return starts
+
+
+def _pass_over(segment: str, why: str) -> None:
+    """Say on stderr that the listing leaves out the stops of `segment`, a segment before the current one, and why."""
+    print(
+        f"UltraCode-Goal: resolve_write.py --pending-limit-stops passes over the segment {segment}, so which stops of it are "
+        f"pending is not known: {why}.",
+        file=sys.stderr,
+    )
+
+
+def _folders_missing(common_dir: Path) -> list[str]:
+    """The segments on record that have no folder, in order: those a tip record is named for, and those either pin-history
+    copy names. A copy that does not read names none, which its own check at a launch says."""
+    named = {path.stem for path in ucg_records.record_path("tip-record", common_dir, segment_id="any").parent.glob("*.jsonl")}
+    for kind in ("pin-history-copy", "pin-history"):
+        try:
+            entries = [json.loads(line) for line in record_io.log_lines(pin_common.file_bytes(ucg_records.record_path(kind, common_dir)))]
+        except (OSError, record_io.RecordError):
+            continue
+        named |= {entry["segment"] for entry in entries if isinstance(entry.get("segment"), str)}
+    return sorted(name for name in named - set(pin_common.segments_latest_first(common_dir)) if ids.SEGMENT_ID.fullmatch(name))
 
 
 def _grants(common_dir: Path) -> list[dict]:
@@ -621,20 +694,33 @@ def _grants(common_dir: Path) -> list[dict]:
     return [entry for entry in ucg_records._counted_log(log, launch_steps.STEP_LOG_SCHEMA, operator=True) if entry.get("entry") == _GRANT]
 
 
-def _stops(common_dir: Path) -> list[_Stop]:
-    """Every stop the story starts record, in the order they were recorded, each with what answered or followed it. Raises
-    as _story_starts and _grants do."""
-    starts, grants = _story_starts(common_dir), _grants(common_dir)
+def _restarted(common_dir: Path, story: str, rounds: dict) -> bool:
+    """Whether the count of failed rounds of `story` restarted after a start of it that holds `rounds`: a start of it made
+    now would find more resets than that one did, by the reading each start makes (ucg_records.failed_rounds). A record
+    that reading refuses tells of no reset: the story's next start stops for that record."""
+    latest = pin_common.segments_latest_first(common_dir)[0]
+    try:
+        found = ucg_records.failed_rounds(common_dir, latest, story, fix_round=None, route="", epic_tip=None)
+    except ucg_records.UnreadRecord:
+        return False
+    return found.resets > rounds["resets"]
+
+
+def _stops(common_dir: Path, named: str | None = None) -> list[_Stop]:
+    """Every stop the story starts `_story_starts` reads record, in the order they were recorded, each with what answered
+    or followed it; `named` is the stop a grant names, as there. Raises as _story_starts and _grants do."""
+    starts, grants = _story_starts(common_dir, named), _grants(common_dir)
     stops = []
-    for index, (segment, entry, rounds) in enumerate(starts):
+    for index, (segment, entry, sha256, rounds) in enumerate(starts):
         stop, story = entry.get(ucg_records.FAILED_ROUND_STOP), entry["story"]
         if stop is None:
             continue
-        sha256 = pin_common.entry_hash(entry)
-        named = [grant for grant in grants if grant.get("story") == story and grant.get(ucg_records.GRANT_STOP_KEY) == sha256]
-        later = [(start, held) for _segment, start, held in starts[index + 1 :] if start["story"] == story]
-        counted = [_written_at(start) for start, held in later if held is not None and held["counted"]]
-        again = [_written_at(start) for start, _held in later if (start.get(ucg_records.FAILED_ROUND_STOP) or {}).get("reason") == ucg_records.LIMIT_STOP]
+        granted = [grant for grant in grants if grant.get("story") == story and grant.get(ucg_records.GRANT_STOP_KEY) == sha256]
+        later = [start for start in starts[index + 1 :] if start.entry["story"] == story]
+        went_on = [start for start in later if start.rounds is not None and start.rounds["counted"] and start.entry.get(ucg_records.FAILED_ROUND_STOP) is None]
+        again = [start for start in later if (start.entry.get(ucg_records.FAILED_ROUND_STOP) or {}).get("reason") == ucg_records.LIMIT_STOP]
+        # Only a stop nothing else answers or follows turns on it.
+        asked = rounds is not None and not (granted or went_on or again)
         stops.append(
             _Stop(
                 story=story,
@@ -645,9 +731,10 @@ def _stops(common_dir: Path) -> list[_Stop]:
                 loop=None if rounds is None else rounds["fix_round"],
                 segment=segment,
                 written_at=entry.get("written_at"),
-                grant=next(iter(named), None),
-                went_on=next(iter(counted), None),
-                stopped_again=next(iter(again), None),
+                grant=next(iter(granted), None),
+                went_on=_written_at(went_on[0].entry) if went_on else None,
+                stopped_again=_written_at(again[0].entry) if again else None,
+                restarted=asked and _restarted(common_dir, story, rounds),
             )
         )
     return stops
@@ -661,8 +748,8 @@ def _written_at(entry: dict) -> str:
 
 def _why_not_pending(stop: _Stop) -> str | None:
     """What keeps `stop` from being a pending limit stop; None where it is one: the latest stop of its story whose reason
-    is the limit, with no grant that names it and no counted start of the story after it. A plain start after it, one a
-    decision was pending at included, leaves it pending."""
+    is the limit, with no grant that names it, no counted start of the story that went on after it, and no restart of the
+    story's count since. A plain start after it, one a decision was pending at included, leaves it pending."""
     named = f"the stop of the story {stop.story} whose entry has the sha256 {stop.sha256}"
     if stop.reason != ucg_records.LIMIT_STOP:
         return f"{named} is no stop at the limit: its reason is `{stop.reason}`, and its ways out are in the line its own start printed"
@@ -672,6 +759,8 @@ def _why_not_pending(stop: _Stop) -> str | None:
         return f"{named} is behind the story, which opened a fix round after it, at {stop.went_on}"
     if stop.stopped_again is not None:
         return f"{named} is not the story's latest: another start stopped at the limit after it, at {stop.stopped_again}"
+    if stop.restarted:
+        return f"{named} needs no grant: the count of failed rounds of the story has restarted already, by what was recorded after that stop"
     return None
 
 
@@ -729,7 +818,7 @@ def _grant(call: Call) -> Step:
     """The grant of more rounds to a story, for the one stop it names, which must be pending (_why_not_pending). The step
     writes no record beside its entry."""
     story, sha256 = _grant_answer(call.answer)
-    stops = [stop for stop in _stops(call.common_dir) if stop.story == story]
+    stops = [stop for stop in _stops(call.common_dir, sha256) if stop.story == story]
     named = next((stop for stop in stops if stop.sha256 == sha256), None)
     if named is None:
         found = _no_such_stop(story, sha256)
