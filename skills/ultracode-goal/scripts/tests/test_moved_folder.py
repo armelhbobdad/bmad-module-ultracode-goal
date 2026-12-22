@@ -19,7 +19,8 @@ arms the hooks first.
   kept probe record names, then the ruling and the launch.
 - `test_rearmed_with_current_common_dir`: what the launch arms, and what a later
   guard call in the copy leaves of the original.
-- `test_new_root_starts_with_opt_in_set_only`: every file of the new state root.
+- `test_new_root_starts_with_opt_in_set_only`: every file of the new state root
+  but the handoff slots, the ones below its `runs/` folder too.
 - Beside those: each state `rearm.py` arms such a folder in and each it refuses,
   and a launch typed while it waits for the word; a launch stopped after each of
   its writes; a folder moved back; and a path under the state root that something
@@ -39,6 +40,7 @@ import copy
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -50,7 +52,7 @@ from pathlib import Path
 
 import pytest
 
-from launched_run import _KERNEL_FLAGS, _Pinned, _TESTS, _copy_of_scripts, _printed, _stand_in
+from launched_run import _KERNEL_FLAGS, _Pinned, _TESTS, _copy_of_scripts, _printed, _records, _stand_in
 from test_broken_state import (
     _COPY,
     _HISTORY,
@@ -350,9 +352,42 @@ def test_rearmed_with_current_common_dir(how, pin):  # noqa: F811
         assert _hook_of(pinned.repo) == pinned.hook and _state(pinned) == ("entries", [_SHARED])
 
 
-@pytest.mark.parametrize("how", ["moved", "copied"])
+# A launch that carries the run records below the old state root into the new one.
+_CARRIES_RUN_RECORDS = """
+
+_refuse_what_cannot_be_kept_alone = _refuse_what_cannot_be_kept
+
+
+def _refuse_what_cannot_be_kept(common_dir):
+    \"\"\"An invented fault.\"\"\"
+    _refuse_what_cannot_be_kept_alone(common_dir)
+    runs = ucg_records.state_root(common_dir) / "runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    for path in (ucg_records.old_root(common_dir) / "runs").glob("epic-*.json"):
+        (runs / path.name).write_bytes(path.read_bytes())
+
+"""
+
+
+def _is_a_slot(root: Path, path: str) -> bool:
+    """Whether `path` is that of a handoff slot below the state root `root`, by the template the record library gives."""
+    _records()
+    from lib import ucg_records
+
+    pieces = re.split(r"\{\w+\}", ucg_records.RECORD_KINDS["handoff-slot"][1])
+    return re.fullmatch("[^/]+".join(map(re.escape, pieces)), os.path.relpath(path, root)) is not None
+
+
+@pytest.mark.parametrize("how", ["moved", "copied", "seeded-a-run-record-carried-over"])
 def test_new_root_starts_with_opt_in_set_only(how, pin):  # noqa: F811
     pinned = pin(inside=True)
+    seeded = how.startswith("seeded-")
+    how = "moved" if seeded else how
+    if seeded:
+        script = pinned.script.with_name(_PREFLIGHT)
+        shipped = script.read_text(encoding="utf-8")
+        assert shipped.count(_MAIN_GUARD) == 1
+        script.write_text(shipped.replace(_MAIN_GUARD, _CARRIES_RUN_RECORDS + _MAIN_GUARD), encoding="utf-8")
     _same_set(pinned)
     left = _leave_records(pinned.state_root)
     assert set(left) == set(_LAUNCHED) | {kind for kind in left if kind not in _LAUNCHED} and len(left) > 10
@@ -365,9 +400,14 @@ def test_new_root_starts_with_opt_in_set_only(how, pin):  # noqa: F811
         *(f"segments/{segment}/{name}.jsonl" for name in ("plan-rows-launch", "segment", "step-log-listing")),
         f"tip/{segment}.jsonl",
     ]
-    slots = [path for path in _tree(root) if path.startswith(str(root / "runs"))]
-    held = {path: data for path, data in _tree(root).items() if data is not None and path not in slots}
-    assert sorted(held) == sorted(str(root / name) for name in ["launch.lock", "pin/pin.json", *logs, *(f"{log}.lock" for log in logs)])
+    held = {path: data for path, data in _tree(root).items() if data is not None and not _is_a_slot(root, path)}
+    expected = sorted(str(root / name) for name in ["launch.lock", "pin/pin.json", *logs, *(f"{log}.lock" for log in logs)])
+    if seeded:
+        # Both run records of the old root, and nothing else, are what the list finds there beside its own.
+        carried = {str(root / "runs" / f"epic-61-2026010{day}T000000Z.json") for day in (1, 2)}
+        assert set(held) - set(expected) == carried and set(expected) <= set(held)
+        return
+    assert sorted(held) == expected
     # The locks are empty, and each log holds what the ruling and that launch wrote.
     assert [path for path, data in held.items() if path.endswith(".lock") and data] == []
     assert _entries(root / "resolve" / "step-log.jsonl") == [ruling]
@@ -559,6 +599,23 @@ def test_an_old_root_that_is_gone_leaves_the_operators_line(pin):  # noqa: F811
     assert json.loads(launched.stdout)["launch"]["consumed"] == [_digest(entry)] and _state(moved) == ("entries", [])
 
 
+def test_rearm_refuses_where_the_old_records_are_looked_for_elsewhere(pin, tmp_path):  # noqa: F811
+    """The state root UCG finds for the old common dir is not the one pin copy 1 records, as where ULTRACODE_STATE_ROOT was
+    set otherwise since: a guard armed for that common dir would find no pin there, so nothing is armed."""
+    pinned = pin(inside=True)
+    moved = _elsewhere(pinned, "moved")
+    base = tmp_path / "sample-other-base"
+    before = _tree(moved.repo, pinned.fixture.state_base)
+    done = _rearmed(moved, env=dict(_without_run_values(pinned.fixture.env), ULTRACODE_STATE_ROOT=str(base)))
+    said = " ".join(done.stderr.split())
+    assert done.returncode == 1 and done.stdout == "", done.stderr
+    assert f"the state root {moved.old_root}, but UCG looks for its records under {base}{os.sep}" in said, said
+    assert "(ULTRACODE_STATE_ROOT may have been set otherwise)" in said and "It re-arms nothing and writes nothing" in said, said
+    assert _tree(moved.repo, pinned.fixture.state_base) == before and not base.exists()
+    # With the variable as it was, the same call arms the folder.
+    _armed_again(moved)
+
+
 def test_an_entry_that_waits_names_the_launch_alone(pin):  # noqa: F811
     pinned = pin(inside=True)
     moved = _elsewhere(pinned, "moved")
@@ -710,14 +767,26 @@ def _in_the_way(pinned: _Pinned, what: str) -> Path:
 
 
 _OBSTACLES = ("a-folder-at-the-lock", "a-link-to-nothing-at-the-lock", "a-file-at-the-state-root", "a-lock-this-account-cannot-read")
+# What each script says of a lock this account cannot read, and what a copy of the two says in its place.
+_USABLE_AGAIN, _MOVES_IT = "make it readable and writable for this account again", "move it away"
+
+
+def _says_to_move_a_lock(root: Path) -> Path:
+    scripts = _copy_of_scripts(root)
+    for name in (_PREFLIGHT, "rearm.py"):
+        shipped = (scripts / name).read_text(encoding="utf-8")
+        assert shipped.count(_USABLE_AGAIN) == 1, name
+        (scripts / name).write_text(shipped.replace(_USABLE_AGAIN, _MOVES_IT), encoding="utf-8")
+    return scripts
 
 
 @pytest.mark.parametrize("script", ["preflight", "rearm"])
-@pytest.mark.parametrize("what", _OBSTACLES)
-def test_what_stands_in_the_way_is_named(what, script, pin):  # noqa: F811
+@pytest.mark.parametrize("what", [*_OBSTACLES, "seeded-a-lock-this-account-cannot-read"])
+def test_what_stands_in_the_way_is_named(what, script, pin, tmp_path):  # noqa: F811
+    seeded, what = what.startswith("seeded-"), what.removeprefix("seeded-")
     if what == "a-lock-this-account-cannot-read" and os.geteuid() == 0:
         pytest.skip("an account that bypasses permissions reads every file")
-    pinned = pin()
+    pinned = pin(_says_to_move_a_lock(tmp_path / "sample-seeded") if seeded else None)
     _by_hand(pinned, json.dumps({"schema": 1, "entry": "boundary-declaration", "written_at": "2026-01-02T03:04:05Z"}) + "\n")
     settings = pinned.repo / ".claude" / "settings.local.json"
     held = json.loads(settings.read_text(encoding="utf-8"))
@@ -738,7 +807,7 @@ def test_what_stands_in_the_way_is_named(what, script, pin):  # noqa: F811
     again = "run preflight again" if script == "preflight" else "type rearm.py again"
     assert str(path) in said and again in said, done.stderr
     if what == "a-lock-this-account-cannot-read":
-        assert "make it readable and writable for this account again" in said and "move it away" not in said, said
+        assert (_USABLE_AGAIN in said and _MOVES_IT not in said) is not seeded, said
         return
     stands = {
         "a-folder-at-the-lock": f"a folder stands at {path}",

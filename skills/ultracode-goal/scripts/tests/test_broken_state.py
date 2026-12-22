@@ -1338,11 +1338,38 @@ def test_a_history_copy_that_is_no_file_is_named_and_left(what, pin):
     assert _state(pinned) == ("entries", _SETS[_COPY])
 
 
-@pytest.mark.parametrize("damage", ["histories-that-differ", "pin-copies-that-differ"])
-def test_a_waiting_pin_break_clears_only_a_pair_whose_histories_agree(damage, pin):
+# A copy of the scripts whose launch leaves a second pin copy that is there as it stands.
+_WRITES_ONE_PIN_COPY = """
+
+_write_both_pin_copies = write_pin
+
+
+def write_pin(common_dir, manifest, **named):
+    \"\"\"An invented fault.\"\"\"
+    second = record_path("pin-copy-2", common_dir)
+    held = second.read_bytes() if second.exists() else None
+    pin = _write_both_pin_copies(common_dir, manifest, **named)
+    if held is not None:
+        second.write_bytes(held)
+    return pin
+"""
+
+
+@pytest.mark.parametrize("damage", ["histories-that-differ", "pin-copies-that-differ", "seeded-pin-copies-that-differ"])
+def test_a_waiting_pin_break_clears_only_a_pair_whose_histories_agree(damage, pin, tmp_path):
     """A launch that consumes a pin-break ruling alone writes both pin copies and appends to the histories as they stand:
     a pair whose copies differ is sound after it, one whose histories differ is not, and a broken-state ruling then
     clears it."""
+    if damage.startswith("seeded-"):
+        scripts = _copy_of_scripts(tmp_path / "sample-seeded")
+        with open(scripts / "lib" / "pin_common.py", "a", encoding="utf-8") as module:
+            module.write(_WRITES_ONE_PIN_COPY)
+        pinned = pin(scripts)
+        _damaged(pinned, damage.removeprefix("seeded-"))
+        _by_hand(pinned, json.dumps({"schema": 1, "entry": "pin-break-ruling", "written_at": "2026-01-02T03:04:05Z"}) + "\n")
+        _launched(pinned)
+        assert _state(pinned) == ("broken", [])
+        return
     pinned = pin()
     _damaged(pinned, damage)
     _by_hand(pinned, json.dumps({"schema": 1, "entry": "pin-break-ruling", "written_at": "2026-01-02T03:04:05Z"}) + "\n")

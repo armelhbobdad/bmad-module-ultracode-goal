@@ -486,6 +486,28 @@ def test_one_slot_is_taken_once(monkeypatch, tmp_path):
         library.take_handoff(common_again)
 
 
+def test_the_slot_below_the_old_state_root_is_taken_first(monkeypatch, tmp_path):
+    """Where pin copy 1 names another place, a guard armed there writes the slot below the state root of that place: it is
+    taken before one of the same key below the current one, which a later call finds."""
+    library = _library()
+    common, path = _handed_here(library, monkeypatch, tmp_path)
+    current = library.state_root(common)
+    # Beside the current one, under the one base: where pin copy 1 reads, the base is the one its state root lies under.
+    old = current.with_name("sample-old-root")
+    below = old / path.relative_to(current)
+    below.parent.mkdir(parents=True)
+    below.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "session_id": "sample-session-there"}), encoding="utf-8")
+    pin = {"schema": 1, "common_dir": str(tmp_path / "sample-old-common-dir"), "state_root": str(old), "manifest": {}}
+    copy = library.record_path("pin-copy-1", common)
+    copy.parent.mkdir(parents=True)
+    copy.write_text(json.dumps(pin), encoding="utf-8")
+    assert (library.old_root(common), library.state_root(common)) == (old, current)
+    assert library.take_handoff(common, old=True).session_id == "sample-session-there"
+    assert not below.exists() and path.exists()
+    assert library.take_handoff(common, old=True).session_id == "sample-session"
+    assert not path.exists()
+
+
 def test_no_claude_process_above(monkeypatch, tmp_path):
     library = _library()
     common, path = _handed_here(library, monkeypatch, tmp_path)
