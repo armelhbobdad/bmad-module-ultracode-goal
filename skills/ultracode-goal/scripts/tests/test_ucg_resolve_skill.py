@@ -1261,6 +1261,13 @@ _RESUME = {
         "Attended, the `decision-pending` route waits, and its fresh `--assert-armed` call comes only after the check has run "
         "again and routed the resume by this rule.",
     ),
+    "a-check-call-refused-or-one-that-exits-otherwise": (
+        _RULE,
+        "Where the permission layer refuses the check call, whose launch writes `.claude/settings.local.json`, or the check "
+        "exits with a code other than 0 or 1 (2 is a call it could not read: put its words right and make it once more), stop "
+        "the run as where it exits 1, the refusal or the check's message in the place of a blocker, with no escalation written; "
+        "the way back from a refusal is an attended resume.",
+    ),
     "a-launch-script-that-exits-1": (
         _RULE,
         "Where `run_launch.py`, or the `--end` call before it, exits 1, and exits 1 again when made once more as the branch "

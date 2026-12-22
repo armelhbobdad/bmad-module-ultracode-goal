@@ -2712,7 +2712,9 @@ _HOOK_REJECTION_SENTENCES = {
         ("Evaluate it only after the story's Stage-5 verdict has landed, and after", "502e14ca0ed3"),
         # Reviewed again: it now names the kernel start form a launch armed
         # beside 8.0.0's hook commands; nothing of the evidence commit's bound.
-        ("Exit 0 asserts the branch, both hooks with the all-tools matcher and the", "a052ba0c8789"),
+        # Reviewed again: the list of a start's routes gained the one of the
+        # limit on failed rounds, which stops the start; still nothing of it.
+        ("Exit 0 asserts the branch, both hooks with the all-tools matcher and the", "cbcba4570348"),
         # Reviewed (#196): the story's evidence folder stays untracked on a
         # tracked artifact tree, so the evidence commit's list of paths is
         # unchanged; it answers no hook and widens nothing.
@@ -2787,10 +2789,6 @@ _HOOK_REJECTION_SENTENCES = {
         # hook reads and the limit on failed rounds among them; it names no
         # commit and no hook's rejection of one.
         ("Pass `--workflow-values` on this call and on every re-run of it in step ", "3726d80f74b7"),
-        # Reviewed (#186): a settings write the permission layer refuses on a
-        # resume, routed through an escalation /ucg-resolve closes; it says
-        # nothing of a hook's rejection of the evidence commit.
-        ("A resume never reaches this stage: when its hooks need re-arming and the", "c5d3cb28c9ca"),
         # Reviewed (#211): step 5's liveness probe, a `git commit --dry-run`
         # the guard must refuse while no story is set. Its refusal is the
         # proof, acted on in nothing; a second call it does not refuse means

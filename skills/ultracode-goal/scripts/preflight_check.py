@@ -238,8 +238,9 @@ run makes in place of the tool-action-per-fact environment sweep the resume
 rule otherwise costs (references/execute.md, resume). It asserts the epic
 branch, both hooks with the all-tools PreToolUse matcher, `"onFailure":
 "block"` on every guard item (an arming made by UCG 3.x or earlier has none,
-and its resume re-merges the hooks, unless a reason that is the operator's to
-fix stands beside that one (the story skills, or the Claude Code version):
+and its resume re-arms the hooks through the launch it owes, before this call,
+unless a reason that is the operator's to fix holds that launch and stands
+beside that one here (the story skills, or the Claude Code version):
 the resume escalates it first, and those reasons come first in `reasons`;
 references/execute.md), each UCG hook command splitting, the way the shell
 splits it, into `<env> uv run <script>` (an unquoted path with a space, or an
@@ -2199,7 +2200,8 @@ _ESCALATE_FIRST = (
 _RE_MERGE_WAITS = (
     "unless a reason that is the operator's to fix (story skills not installed, "
     "or a Claude Code below the minimum) stands beside this one: that one is "
-    "escalated first, and the resume after the operator's fix re-merges"
+    "escalated first, and the resume after the operator's fix re-arms the hooks "
+    "through the launch it owes"
 )
 
 

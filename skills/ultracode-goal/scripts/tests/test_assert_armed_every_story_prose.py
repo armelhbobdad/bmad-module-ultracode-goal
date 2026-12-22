@@ -13,7 +13,7 @@ with no check and left no entry.
 - `test_every_story_start`: the story loop of `references/execute.md` runs the
   resume sweep's call before step 0 of every story, a re-entered one included,
   names the story, gives a non-zero exit the routes a resume gives it, keeps
-  the route it reports for a resume alone save the one that stops any start,
+  the route it reports for a resume alone save the two that stop any start,
   and makes no launch call. Each seeded case is the live text with one of those
   taken out or turned round, which the same reading must report.
 - `test_a_resume_that_starts_nothing`: the resume rule reads an advanced
@@ -45,7 +45,7 @@ _RUNS = (
 )
 _ONCE = "A resume's sweep that named the story it re-enters has made that story's call: do not make it twice."
 _ROUTES = "A non-zero exit takes the routes a resume gives it, and one that prints no manifest names its way out on stderr."
-_ROUTE = "The `route` it reports steers a resume alone, except `decision-pending`, which stops any start."
+_ROUTE = "The `route` it reports steers a resume alone, except `decision-pending` and `failed-round-limit`, each of which stops any start."
 _SWEEP = "**The re-assertion sweep is one script call, not a tool action per fact.**"
 
 

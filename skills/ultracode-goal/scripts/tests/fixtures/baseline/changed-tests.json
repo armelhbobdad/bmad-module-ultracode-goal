@@ -1037,6 +1037,14 @@
       "words": "the gate creates its worktree with the `gate_worktree.py add` call, so the pinned sentence holds that call"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_nfr_inputs_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "c3fa8b145e3a12069fc5c71c363ac991039d41996821b85bacf24517244790e1",
+      "words": "the pinned sentence on the main tree's criteria and sources names a closed planning change beside the move and the closed amendment, and the documents its escalation named; no test function changed"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_gate_nfr_measured_files_prose.py",
       "done": [
         "changed"
@@ -1045,6 +1053,19 @@
         "test_the_rebuild_and_the_removal_discard_what_was_copied_in": "50f5cdf7788dffd264389b7176b2e94e9614f78e1d22997394616e944eada9dd"
       },
       "words": "the rebuild and the removal once the verdict is recorded run through `gate_worktree.py`, which takes the worktree away with whatever it holds, so the pinned sentences follow it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_nfr_measured_files_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_criteria_predicate_rejects_a_one_clause_mutant": "e820e46d73ab259dc7728ad05afec434dd0c5eded7ee799d3fdf32a4862a730a",
+        "test_sources_predicate_rejects_a_one_clause_mutant": "1ed5b5d7487747c7e0efd59c5f6a910c61e0741007cff33b0f973f3082982138"
+      },
+      "outside": "c8aeb6b60f6db399e44da9991e9866f06461adfa8f5c822eae5ac68549ecca48",
+      "words": "the pinned sentence and the two readers of it name a closed planning change beside the move and the closed amendment, and the documents its escalation named; their one-clause mutants follow the new words, and one is added for the planning change and one for its documents"
     },
     {
       "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
@@ -1090,6 +1111,18 @@
       },
       "outside": "96962629d1a312a9b6f6d79d4cd14364d95a1be8e27119b92f7514ed2d19596c",
       "words": "preflight makes its commit before a run's first story with `remediation_commit.py`, UCG's hooks armed: the pins on taking the hooks out for it and on the commit handed to the operator go, and the new ones hold that the hooks stay armed whoever armed them and that a refused settings write hands the operator no commit; the getting-started sentence on arming by hand follows"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_auto_mode_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_troubleshooting_gives_a_headless_resume_its_way_back": "650fb3a9a09df28eba9cc31b120b2eb5bb0c21ba1a067f24cf22447a96a2a9b6"
+      },
+      "outside": "c3b63d385b19220f5bfa98e4785c0e944891824e2f68b5765228caa3e0c3b5b3",
+      "words": "the two passages on a resume's refused settings write also hold the refusal of preflight's check call, which stops the run and escalates no story"
     },
     {
       "file": "skills/ultracode-goal/scripts/tests/test_preflight_conditional_wording.py",
@@ -1602,6 +1635,16 @@
       "words": "a resume re-arms the guard through the launch it owes, not by a merge of its own, so the pinned sentences of the hooks bullet, the hooks-reason paragraph and the getting-started page take those words: the bullet's test changed, and the table that test_a_resume_re_arms_only_once_no_operators_reason_stands_beside_it reads, whose own source is the same"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_hook_onfailure_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_the_preflight_bullet_hands_a_resume_to_that_route": "e1262bedf4eb960b518f54100038ce89b7b1d5894c0a231792e4fb8a8921d164"
+      },
+      "words": "the preflight bullet says that a resume runs the stage's first check alone, where it said that a resume never reaches the stage"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
       "done": [
         "helpers changed"
@@ -1725,6 +1768,15 @@
       "words": "the resume rule's check of the words the two scripts print gets a copy of the scripts that print other words beside it, which that check must report"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "0bafcf8b8c9339babaf9c5c714572812b44371a5ff79a1519b99056283b5da2c",
+      "words": "the table of the resume rule's sentences holds the new one, on a check call that is refused or exits with a code other than 0 or 1"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
       "done": [
         "reviewed list extended"
@@ -1769,6 +1821,18 @@
       "words": "the route of the limit on failed rounds writes a sidecar too, so the pinned list of the routes that do gains it, and the two mutants that shorten the list follow its words"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_assert_armed.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_module_docstring_says_an_operator_s_reason_goes_first": "f28dec2ad24d08576b94999b36a549cfa016b0318faeadfe5780755fb96f390d"
+      },
+      "outside": "951c9c4742b358c29261cdd66bc53037e31ac8ccd58e6bda11b46a6c5dccb9a9",
+      "words": "the two texts on the resume after an operator's fix say that the launch it owes re-arms the hooks, where they said that the resume re-merges them"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_gate_ac_prescribed_downgrade_prose.py",
       "done": [
         "changed"
@@ -1791,6 +1855,14 @@
       },
       "outside": "29a6da8e8efb1c2429dc4521cde6a8ac307375ad00f36a3db1d6d82a6d67c617",
       "words": "the steps a stopped re-loop resumes name the fix handed to the dev skill in place of correct-course, and the reviewed list gains the preflight sentence on the resolved values, whose new key names failed rounds and no hook"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "6a95c926241864220dc5ca1d79597f1f401803f88c35c6850f213cbf754e8281",
+      "words": "the sentence on what the re-assertion sweep's exit 0 asserts was read again with the route of the limit on failed rounds in its list, and the preflight stage's sentence on a resume's refused settings write no longer speaks of a hook, so its entry goes"
     },
     {
       "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",

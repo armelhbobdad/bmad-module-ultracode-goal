@@ -155,6 +155,10 @@ _STOP_CHECKS = {
     "that no change to code or tests can clear": lambda s: "so that no change to code or tests can clear it" in s,
     "writes no fix and hands nothing on": lambda s: "write no fix and hand nothing to the dev step" in s,
     "takes the vocabulary's kind": lambda s: f"take `escalate` with `kind` `{_KIND}`" in s,
+    "stops for some of the items too, and fixes none of the others first": lambda s: (
+        "Where only some of the items have such a cause, the story stops for those all the same, and none of the others is "
+        "fixed first." in s
+    ),
     "names the document, the change and the commit": lambda s: _in_order(
         s,
         "Its `decision_needed` names the document",
@@ -191,7 +195,11 @@ def _later_cycles(gate: str, execute: str) -> None:
         "the story file (a decomposed child's parent's)",
         "and each document the escalation named",
         "as a cycle after an amendment does",
+        "the resume after that close drives the story again and gates it as the full instrument, as after an amendment too",
     )
+    # What the pointer leads to: the amendment paragraph sends the story back to the full instrument.
+    amendment = _between(gate, "**A downgrade the story's own AC prescribes is not a re-loop.**", "**A red backfill sweep and")
+    assert "full instrument" in amendment
 
 
 def _escalate_bullet(gate: str, execute: str) -> None:
