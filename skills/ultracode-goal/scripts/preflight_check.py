@@ -2890,9 +2890,13 @@ def _remote(project_root: Path) -> dict:
 
 
 def _plan_rows(project_root: Path, impl_artifacts: Path, epic: str) -> list[dict]:
-    """The story rows of the Epic `epic`, as `sprint-status.yaml` holds them, in its order."""
+    """The story rows of the Epic `epic`, as `sprint-status.yaml` holds them, in its order; none where it is absent or does
+    not read, one that is not UTF-8 among them."""
     path = _locate_sprint_status(project_root, impl_artifacts)
-    rows = _parse_development_status(_safe_read_text(path)) if path is not None else {}
+    try:
+        rows = _parse_development_status(_safe_read_text(path)) if path is not None else {}
+    except UnicodeDecodeError:
+        rows = {}
     return [{"story": key, "status": value} for key, value in rows.items() if _epic_id_of(key) == epic]
 
 
