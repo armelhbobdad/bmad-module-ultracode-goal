@@ -83,8 +83,9 @@ The limit on failed rounds, `max_failed_rounds`:
   such a stop again; two stops at once, the fail-closed one taken before the
   limit; an open sidecar over each fail-closed stop, and above a lowered limit; a
   current tip record that is no regular file; an unreadable record under an open
-  sidecar; the outcome such a stop does not record; a grant after a limit stop;
-  and the route, taken from the vocabulary.
+  sidecar; the outcome such a stop does not record, and the story before it, which
+  is still the run's last one at its end and at the next start; a grant after a
+  limit stop; and the route, taken from the vocabulary.
 
 A process named `claude` that the test starts stands in for Claude Code
 (`stand_in_claude.py`), and each call goes through the guard the segment launch
@@ -118,7 +119,7 @@ _SCRIPTS = Path(__file__).resolve().parents[1]
 _TESTS = _SCRIPTS / "tests"
 _KERNEL_FLAGS = ("-I", "-S", "-B")
 _EPIC_BRANCH = "ultracode/epic-61"
-_STORY, _OTHER = "61-1-sample-story", "61-2-sample-story"
+_STORY, _OTHER, _THIRD = "61-1-sample-story", "61-2-sample-story", "61-3-sample-story"
 _OTHER_SESSION = "another-sample-session"
 _MANIFEST_KEYS = {"armed", "checks", "reasons", "handoff"}
 # The keys of a plain start's entry, the new one among them.
@@ -2253,6 +2254,56 @@ def test_a_start_an_unreadable_record_stops_records_no_outcome(launch_repository
     pinned.made(pinned.start(_STORY))
     told = pinned.starts()[-1]["story_outcome"]
     assert (told["story"], told["outcome"]) == (_OTHER, "advance")
+
+
+# Each way a run goes on after a record that did not read stopped a start: the record, whether it is put back as it was,
+# and the call that follows.
+_AFTER_AN_UNREAD_STOP = {
+    "the-run-ends-with-the-step-log-put-back": ("step-log", True, "end"),
+    "the-run-ends-with-the-step-log-as-it-is": ("step-log", False, "end"),
+    "the-run-ends-with-the-gate-start-record-as-it-is": ("gate-worktrees", False, "end"),
+    "another-story-starts-with-the-step-log-put-back": ("step-log", True, "start"),
+}
+
+
+@pytest.mark.parametrize("case", list(_AFTER_AN_UNREAD_STOP))
+def test_the_story_before_such_a_stop_keeps_its_outcome(case, launch_repository, tmp_path):
+    """The start of the second story is stopped, and that story does not start again: the run's last story is still the
+    one before it, whose outcome the run's end, or the start of a third story, records."""
+    kind, put_back, then = _AFTER_AN_UNREAD_STOP[case]
+    pinned = _Pinned(launch_repository, tmp_path)
+    pinned.made(pinned.launch(), pinned.start(_OTHER), pinned.gate_cycle(_OTHER))
+    pinned.gate(_OTHER, "PASS")
+    pinned.swept(_OTHER)
+    pinned.step(_PLANNING_CLOSE, story=_OTHER)
+    path = pinned.path(kind)
+    kept = path.read_bytes()
+    path.write_bytes(b"sample\n" + kept)
+    done, _ = pinned.stopped(_STORY)
+    assert (done.returncode, pinned.starts()[-1][_STOP]["reason"]) == (1, "unreadable-record"), done.stderr
+    if put_back:
+        path.write_bytes(kept)
+    held = pinned.tip_file().read_bytes()
+    pinned.made(pinned.call("run_launch.py", "--end") if then == "end" else pinned.start(_THIRD))
+    entry = json.loads(pinned.tip_file().read_bytes()[len(held) :])
+    assert entry["entry"] == ("closing" if then == "end" else "story-start"), entry
+    assert (entry["story_outcome"]["story"], entry["story_outcome"]["outcome"]) == (_OTHER, "advance"), entry
+    assert _records().gated_stories(pinned.common_dir, pinned.segment) == {_OTHER: "advance"}
+
+
+def test_a_run_whose_one_start_such_a_stop_ended_closes_no_story(launch_repository, tmp_path):
+    """No story of the run ran, so its end names none, as the end of a run that started none."""
+    pinned = _Pinned(launch_repository, tmp_path)
+    pinned.made(pinned.launch())
+    pinned.step(_PLANNING_CLOSE, story=_OTHER)
+    _write("step-log", b"sample\n")(pinned)
+    done, held = pinned.stopped(_STORY)
+    entry = pinned.starts()[-1]
+    assert (done.returncode, entry[_STOP]["reason"]) == (1, "unreadable-record") and entry["run_id"], done.stderr
+    held = pinned.tip_file().read_bytes()
+    [printed] = pinned.made(pinned.call("run_launch.py", "--end"))
+    assert (printed["ended"], printed["story_outcome"]) == (entry["run_id"], None)
+    assert pinned.tip_file().read_bytes() == held
 
 
 def test_a_grant_of_a_limit_stop_lets_the_next_start_go_on(launch_repository, tmp_path):

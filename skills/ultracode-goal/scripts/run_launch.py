@@ -116,7 +116,8 @@ writes, in this order:
    ``preflight_check.py``), read from the story's gate files under the gate
    profile the run record holds, in the folders that segment's record holds, and
    ``unreadable``, with its reasons, where they give none. Folders named from the project root lie in the checkout the run was launched
-   in. A run that started no story leaves no closing entry.
+   in. A start that a record that did not read stopped is passed over: the story
+   before it is the run's last. A run that started no story leaves no closing entry.
 2. The run-end entry, with no reason. It comes last, so an end cut off between
    the two leaves the run open, and the same call made again ends it.
 
@@ -529,8 +530,9 @@ def _recomputed(common_dir: Path, segment: str, record: dict | None, story: str)
 
 def _closing(common_dir: Path, launch: dict, record: dict | None) -> _Closing | None:
     """The closing of the run the launch entry `launch` opened, whose record is `record` (None where it is lost), in the
-    segment the run's last story was started in, whose gated stories it is one of; None where the run started none."""
-    started = [entry for entry in ucg_records.run_entries(common_dir, launch) if entry.get("entry") == ucg_records.STORY_START_ENTRY]
+    segment the run's last story was started in, whose gated stories it is one of; None where the run started none. A
+    start a record that did not read stopped is none of its stories' (ucg_records.stories_started)."""
+    started = ucg_records.stories_started(ucg_records.run_entries(common_dir, launch))
     if not started:
         return None
     segment = started[-1]["segment"]

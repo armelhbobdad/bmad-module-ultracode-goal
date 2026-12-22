@@ -8708,13 +8708,17 @@ _HEADLESS_RULE = "G-attended-step-02"
 _MID_STORY_RULE = "G-attended-step-03"
 # What the functions below read that the ucg_records copy does not hold, each as the kernel writes it: the mode of a
 # headless run (run_launch.py), and of lib/ucg_records.py the reason of the end a launch writes of a run whose process is
-# gone, the highest schema read of a tip record's entries, and two kinds of them with the key of a story's outcome.
+# gone, the highest schema read of a tip record's entries, two kinds of them with the key of a story's outcome, and the
+# keys of the count of failed rounds and of the stop of a start, with the reason of a stop at a record that does not read.
 _HEADLESS_MODE = "headless"
 _SESSION_GONE = "session-gone"
 _TIP_SCHEMA = 1
 _STORY_START_ENTRY = "story-start"
 _CLOSING_ENTRY = "closing"
 _STORY_OUTCOME = "story_outcome"
+_FAILED_ROUNDS = "failed_rounds"
+_FAILED_ROUND_STOP = "failed_round_stop"
+_UNREADABLE_STOP = "unreadable-record"
 
 
 class _TipUnread(Exception):
@@ -8852,8 +8856,9 @@ def _open_run(common_dir: str, hook_input: dict, process: Process | None) -> dic
 
 def _run_entries(common_dir: str, run: dict) -> list[dict]:
     """Every entry of the run `run` in the tip records of its segment and of each later one, the latest last, as
-    lib/ucg_records.py's run_entries reads them. Raises _TipUnread where one of those does not read, where they cannot
-    be listed, and where the run record names no segment."""
+    lib/ucg_records.py's run_entries reads them, but for the story starts its previous_story passes over (_stopped_unread).
+    Raises _TipUnread where one of those does not read, where they cannot be listed, and where the run record names no
+    segment."""
     folder, entries = record_path("tip-record", common_dir, segment_id="any").parent, []
     if not isinstance(run.get("segment"), str):
         raise _TipUnread(f"the run record of {run['run_id']} names no segment")
@@ -8875,8 +8880,15 @@ def _run_entries(common_dir: str, run: dict) -> list[dict]:
             raise _TipUnread(f"the tip record {tip} does not read ({error})") from None
         if any(entry["schema"] > _TIP_SCHEMA for entry in held):
             raise _TipUnread(f"the tip record {tip} does not read (a newer UCG release wrote an entry of it)")
-        entries += [entry for entry in held if entry.get("run_id") == run["run_id"]]
+        entries += [entry for entry in held if entry.get("run_id") == run["run_id"] and not _stopped_unread(entry)]
     return entries
+
+
+def _stopped_unread(entry: dict) -> bool:
+    """Whether `entry` is that of a story start a record that did not read stopped, as lib/ucg_records.py's _stopped_unread
+    tells it: such a start opened no story."""
+    stop = entry.get(_FAILED_ROUND_STOP)
+    return entry.get(_FAILED_ROUNDS, entry) is None and isinstance(stop, dict) and stop.get("reason") == _UNREADABLE_STOP
 
 
 def _unclosed_story(entries: list[dict]) -> str | None:

@@ -174,7 +174,9 @@ and the way out:
 - ``run_entries`` is every entry of one run, from the record of the segment it was
   launched in to the latest one, since a re-pin opens a segment inside a run;
 - ``current_story`` is the story a session is on, the one the latest start of its
-  run names; ``previous_story`` the one whose outcome a start has to record;
+  run names; ``stories_started`` the starts of a run a story ran after, without
+  those a record that did not read stopped; ``previous_story`` the one whose
+  outcome a start has to record;
 - ``gated_stories`` is the outcome of each story a segment gated, the latest one
   recorded, across every run and every Epic of the segment;
 - ``starts_with_entries`` sets the starts a run made beside their entries;
@@ -1211,14 +1213,30 @@ def current_story(common_dir: str | os.PathLike, hook_input: dict, process: Proc
     return starts[-1].get("story") if starts else None
 
 
+def _stopped_unread(entry: dict) -> bool:
+    """Whether the story-start entry `entry` is that of a start a record that did not read stopped before it could
+    count: it holds null under FAILED_ROUNDS, and under FAILED_ROUND_STOP a stop whose reason is UNREADABLE_STOP. That
+    start opened nothing and worked out no outcome of the story before it, so a later reader passes over its entry, as
+    if the start had not been made."""
+    stop = entry.get(FAILED_ROUND_STOP)
+    return entry.get(FAILED_ROUNDS, _NO_VALUE) is None and isinstance(stop, dict) and stop.get("reason") == UNREADABLE_STOP
+
+
+def stories_started(entries: list[dict]) -> list[dict]:
+    """The story-start entry of each story started among `entries`, a run's own (run_entries), the latest last, but for
+    those of the starts a record that did not read stopped (_stopped_unread): the story before such a start is still the
+    last one the run ran, and its outcome is recorded nowhere yet."""
+    return [entry for entry in _starts(entries) if not _stopped_unread(entry)]
+
+
 def previous_story(entries: list[dict], story: str) -> str | None:
     """The story whose outcome a start of `story` made now has to record, from the entries of its run (run_entries):
-    the latest story with a start among them other than `story` itself. None where there is none, and where a closing
-    entry after that story's latest start carries its outcome already. One that holds a reason carries it not: a launch
-    wrote it, which found the run's process gone or not to be told, or its record lost, and this run goes on."""
+    the latest story started among them (stories_started) other than `story` itself. None where there is none, and where
+    a closing entry after that story's latest start carries its outcome already. One that holds a reason carries it not:
+    a launch wrote it, which found the run's process gone or not to be told, or its record lost, and this run goes on."""
     for index in range(len(entries) - 1, -1, -1):
         entry = entries[index]
-        if entry.get("entry") != STORY_START_ENTRY or entry.get("story") == story:
+        if entry.get("entry") != STORY_START_ENTRY or entry.get("story") == story or _stopped_unread(entry):
             continue
         own = [later for later in entries[index:] if later.get("entry") == CLOSING_ENTRY and later.get("reason") is None]
         closings = [later.get(STORY_OUTCOME) for later in own]
@@ -1275,13 +1293,6 @@ def _counted_log(path: Path, schema: int, *, operator: bool = False) -> list[dic
         return _whole_log(path, schema, operator=operator)
     except record_io.RecordError as refusal:
         raise UnreadRecord(path, refusal) from None
-
-
-def _stopped_unread(entry: dict) -> bool:
-    """Whether the story-start entry `entry` is that of a start a record that did not read stopped before it could
-    count: it holds null under FAILED_ROUNDS, and under FAILED_ROUND_STOP a stop whose reason is UNREADABLE_STOP."""
-    stop = entry.get(FAILED_ROUND_STOP)
-    return entry.get(FAILED_ROUNDS, _NO_VALUE) is None and isinstance(stop, dict) and stop.get("reason") == UNREADABLE_STOP
 
 
 def _rounds_of(path: Path, entry: dict, story: str) -> dict:
