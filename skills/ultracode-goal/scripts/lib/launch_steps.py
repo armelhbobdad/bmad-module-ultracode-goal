@@ -177,7 +177,8 @@ strings ``resolve_write.py`` writes, neither of them blank, and never one of a R
 ``red_ids.py`` drops the REDs those entries close, and the RED-close step of
 ``resolve_write.py`` refuses a close of a RED one closes already.
 ``pending_entries(common_dir)`` gives the
-entries no carrier holds the hash of, ``unfinished(common_dir, current)``
+entries no carrier holds the hash of, and refuses a carrier that holds no list of
+hashes, ``unfinished(common_dir, current)``
 whether the latest segment holds no completed launch, and
 ``launch_due(common_dir)`` whether preflight's segment launch is due, as
 preflight and ``rearm.py`` both tell it.
@@ -1224,13 +1225,20 @@ def step_log_since(common_dir, since: str | None) -> tuple[int, list[dict]]:
 
 
 def pending_entries(common_dir) -> list[tuple[dict, str]]:
-    """The step-log entries a launch consumes that no carrier holds the hash of, each with its hash."""
+    """The step-log entries a launch consumes that no carrier holds the hash of, each with its hash. Raises as read_log
+    does, and record_io.RecordError, naming the record and the way out, where a carrier holds anything but a list of
+    hashes, each a string: passed over, what it consumed would be pending again."""
     consumed: set[str] = set()
     for name in _segment_names(common_dir):
-        for carrier in read_log(record_path("segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD), pin_common.SEGMENT_SCHEMA):
-            hashes = carrier.get(CONSUMED_KEY)
-            if isinstance(hashes, list):
-                consumed.update(hashes)
+        record = record_path("segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD)
+        for carrier in read_log(record, pin_common.SEGMENT_SCHEMA):
+            hashes = carrier.get(CONSUMED_KEY, [])
+            if not isinstance(hashes, list) or not all(isinstance(one, str) for one in hashes):
+                raise record_io.RecordError(
+                    f"{record}: its {carrier.get('entry')} entry holds no list of hashes under {CONSUMED_KEY}, so what it "
+                    f"consumed is not known; {LOG_WAY_OUT}"
+                )
+            consumed.update(hashes)
     pending = []
     for entry in step_log_entries(common_dir):
         if entry.get("entry") in TRIGGER_KINDS:
