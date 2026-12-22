@@ -1,5 +1,5 @@
 {"entry":"red-close","red":"pin-mismatch:_bmad-output/implementation-artifacts/61-1-sample-story.md:0123456789ab","run":"epic-61-20260101T000000Z","schema":1}
-{"entry":"rounds-granted","rounds":2,"run":"epic-61-20260101T000000Z","schema":1,"story":"61-1-sample-story"}
+{"entry":"failed-round-grant","schema":1,"session_id":"00000000-0000-4000-8000-000000000102","stop_sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","story":"61-1-sample-story","written_at":"2026-01-01T00:00:04Z"}
 {"entry":"boundary-declaration","schema":1,"segment":"seg-20260101T000000Z","written_at":"2026-01-01T00:00:05Z"}
 {"answer":"class: stops-every-story\nboundary: 61-1-sample-story\nSample words of the ruling.\n","boundary":"61-1-sample-story","entry":"pin-break-ruling","records":[],"ruling":"Sample words of the ruling.\n","ruling_class":"stops-every-story","schema":1,"segment":"seg-20260101T000000Z","session_id":"00000000-0000-4000-8000-000000000101","written_at":"2026-01-01T00:00:06Z"}
 {"entries":[],"entry":"broken-state-ruling","schema":1,"standing":"pin-history-copy","written_at":"2026-01-01T00:00:07Z"}

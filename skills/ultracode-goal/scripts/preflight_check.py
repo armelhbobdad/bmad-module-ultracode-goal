@@ -298,17 +298,35 @@ root. The entry holds:
     output folder, the folder its sweep left its marker in
     (implementation_artifacts) and, in production, TEA's test-artifacts
     folder, each as the segment record holds it; `unreadable`, with its
-    reasons, where that verdict cannot be had.
+    reasons, where that verdict cannot be had;
+  - under `failed_rounds`, what the start found of the story's count of failed
+    rounds (lib/ucg_records.py, failed_rounds, which gives the rules), from the
+    tip records, the gate-start record and the step log alone: `fix_round`, the
+    loop `--fix-round` names, `gate` or `review`, null for a plain start; `count`,
+    the count after the start; `counted` and `repeat`, whether the start counted
+    one and whether it was that round's own call made again; and `gate_starts`
+    and `resets`, the numbers of the story's gate-start entries and of its resets
+    it found.
+`--fix-round` is the option of a start that opens a fix round, the loop that sent
+the story back named. It goes with a story start alone: beside `--no-start`, or
+without `--assert-armed` or `--story`, it is refused with exit 2 and nothing is
+recorded. It starts no segment action, and on a repository with no pin witness
+it records nothing, as no start is recorded there.
 A session in no run, a key of the git configuration and an unreadable outcome
 turn nothing RED, and the printed manifest shows none of the entry. Where the
-entry cannot be written (no segment record that reads, a tip record that does
-not, a pin a newer release wrote), the script names the cause and the way out
-on stderr and exits 1, with nothing on stdout and no entry. A call with no
+entry cannot be written (no segment record that reads, a tip record, a
+gate-start record or a step log that does not, a story-start entry of the story
+whose `failed_rounds` this release does not read, a pin a newer release wrote),
+the script names the cause and the way out on stderr and exits 1, with nothing
+on stdout and no entry. A start that finds a new reset of its story's count in a
+grant entry of the step log prints, on stderr, one line for each such entry: its
+time, its session, and the loop the story-start entry it names recorded, or that
+no story-start entry of the story has the sha256 it names. A call with no
 `--story` starts no story and appends nothing.
 
   uv run preflight_check.py --assert-armed --project-root <path> \
-      --impl-artifacts <path> [--story <id> [--no-start]] [--run-id <rid>] \
-      [--trace-output <dir>] [--protected-branch <name>]...
+      --impl-artifacts <path> [--story <id> [--no-start] [--fix-round gate|review]] \
+      [--run-id <rid>] [--trace-output <dir>] [--protected-branch <name>]...
 """
 
 from __future__ import annotations
@@ -2995,9 +3013,10 @@ def story_outcome(project_root: Path, common_dir: Path, segment: str, run: dict,
     return told(found["verdict"] if gated else ucg_records.UNREADABLE, found["reasons"])
 
 
-def _record_story_start(project_root: Path, call: _Call, story: str, checks: dict) -> None:
-    """Append the story-start entry of `story` to the current segment's tip record, from this call and the manifest's
-    `checks` (the module docstring says what it holds). Raises, with nothing appended, where a record it reads, or the
+def _record_story_start(project_root: Path, call: _Call, story: str, checks: dict, fix_round: str | None) -> ucg_records.FailedRounds:
+    """Append the story-start entry of `story` to the current segment's tip record, from this call, the manifest's
+    `checks` and `fix_round`, the loop --fix-round names (the module docstring says what it holds), and return what the
+    start found of the story's count of failed rounds. Raises, with nothing appended, where a record it reads, or the
     entry itself, cannot be read or written."""
     common_dir = call.common_dir
     segment, pin = pin_common.current_segment(common_dir), pin_common.read_pin(common_dir)
@@ -3010,6 +3029,17 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
     opened = next((entry for entry in held if entry.get("entry") == ucg_records.SEGMENT_OPEN_ENTRY), {})
     run = ucg_records.run_of(common_dir, {"session_id": call.handoff.session_id}, call.claude)
     before = None if run is None else ucg_records.previous_story(ucg_records.run_entries(common_dir, run), story)
+    tips = _branch_tips(project_root, opened, checks["branch"]["current"])
+    epic_branch = opened.get("epic_branch", {}).get("name")
+    rounds = ucg_records.failed_rounds(
+        common_dir,
+        segment,
+        story,
+        fix_round=fix_round,
+        route=checks["story"]["route"],
+        epic_branch=epic_branch,
+        epic_tip=tips.get(epic_branch),
+    )
     entry = {
         "schema": ucg_records.TIP_SCHEMA,
         "entry": ucg_records.STORY_START_ENTRY,
@@ -3018,15 +3048,33 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
         "story": story,
         "written_at": record_io.utc_time(),
         pin_common.PIN_DIGEST_KEY: None if pin is None else pin.get(pin_common.PIN_DIGEST_KEY),
-        "tips": _branch_tips(project_root, opened, checks["branch"]["current"]),
+        "tips": tips,
         "reds": _reds(checks),
         "program_valued_git_keys": _program_valued_git_keys(project_root),
         "interpreter": {"real_path": os.path.realpath(sys.executable), "version": platform.python_version()},
         ucg_records.STORY_OUTCOME: None if before is None else story_outcome(project_root, common_dir, segment, run, before),
+        ucg_records.FAILED_ROUNDS: rounds.recorded(),
     }
     path = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
     path.parent.mkdir(parents=True, exist_ok=True)
     record_io.append(path, entry)
+    return rounds
+
+
+def _grant_line(story: str, grant: ucg_records.Grant) -> str:
+    """The line a start prints on stderr for `grant`, a grant entry of the step log it found as a new reset of the count
+    of failed rounds of `story`."""
+    entry = grant.entry
+    said = (
+        f"UltraCode-Goal: the story {story} counts its failed rounds from 0 again after the {entry.get('entry')} entry of "
+        f"the step log written at {entry.get('written_at')} in the session {entry.get('session_id')}; "
+    )
+    if not grant.named:
+        sha = entry.get(ucg_records.GRANT_STOP_KEY)
+        return said + f"no story-start entry of the story has the sha256 it names ({sha}), so the fix-round loop that entry recorded is not known."
+    if grant.loop is None:
+        return said + "the story-start entry it names recorded no fix-round loop."
+    return said + f"the story-start entry it names recorded the fix-round loop {grant.loop}."
 
 
 def new_segment_id(previous: str | None) -> str:
@@ -3650,6 +3698,15 @@ def main(argv: list[str] | None = None) -> int:
         "does not start. The manifest is the same, and no start is recorded.",
     )
     parser.add_argument(
+        "--fix-round",
+        choices=ucg_records.FIX_ROUND_LOOPS,
+        help="assert-armed with --story only, and never with --no-start: the "
+        "start opens a fix round of the story, and names the loop that sent it "
+        "back, the gate or the code review. The story-start entry records it, "
+        "with the story's count of failed rounds after the start; it starts "
+        "no segment action, and the manifest is the same.",
+    )
+    parser.add_argument(
         "--run-id",
         help="assert-armed only: this run's id, for reporting whether the "
         "on-disk latch is owned by this run (reported, never certified).",
@@ -3675,6 +3732,9 @@ def main(argv: list[str] | None = None) -> int:
         "$ULTRACODE_EPIC_BRANCH_PREFIX, then the shipped default.",
     )
     args = parser.parse_args(argv)
+
+    if args.fix_round is not None and not (args.assert_armed and args.story and not args.no_start):
+        parser.error("--fix-round goes with a story start alone: --assert-armed with --story, and no --no-start")
 
     # Preserve the normal-mode contract: --epic and --tea-config are required
     # unless --rollup is in effect. parser.error() reproduces argparse's usage
@@ -3745,11 +3805,13 @@ def main(argv: list[str] | None = None) -> int:
             manifest["handoff"] = call.handoff._asdict()
         if call is not None and args.story and not args.no_start:
             try:
-                _record_story_start(project_root, call, args.story, manifest["checks"])
+                rounds = _record_story_start(project_root, call, args.story, manifest["checks"], args.fix_round)
             except (OSError, ValueError) as error:  # a RecordError, and a text no UTF-8 record can hold, are ValueErrors
                 said = _unusable(error, project_root) if isinstance(error, OSError) else error
                 print(f"UltraCode-Goal: preflight_check.py could not record the story start: {said}. Then make the same call again.", file=sys.stderr)
                 return 1
+            for grant in rounds.grants:
+                print(_grant_line(args.story, grant), file=sys.stderr)
         print(json.dumps(manifest, indent=2))
         return 0 if manifest["armed"] else 1
 

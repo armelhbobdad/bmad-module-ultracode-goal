@@ -665,8 +665,17 @@ ESCALATION_KINDS = (
     "coupled-stories",
     "defined-not-driven",
     "evidence-commit-rejected",
+    "failed-round-limit",
     "operator-evidence-owed",
+    "planning-change-needed",
     "story-decomposed",
+)
+
+# The step-log entry kinds that restart a story's count of failed rounds, the grant's kind first.
+COUNT_RESTART_STEP_KINDS = (
+    "failed-round-grant",
+    "ac-amendment-close",
+    "planning-change-close",
 )
 
 PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {

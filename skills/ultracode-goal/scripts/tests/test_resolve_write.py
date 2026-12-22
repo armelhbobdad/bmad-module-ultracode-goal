@@ -867,14 +867,15 @@ _RECORDS = "ultracode-goal/scripts/lib/ucg_records.py"
 _HOOKS = "ultracode-goal/scripts/hooks"
 _WRITER_PLACE = (f"ultracode-goal/scripts/{_WRITER}", "_write")
 # Where the shipped code names the step log, the tip rulings or the queue: the record library and its copies in the two
-# hooks, which place the logs; the words of a refusal that names the step log; its reader; the boundary summary, whose
-# line of the step log has that name and reads it, and whose line of the boundary pass looks at its file; and the one
-# writer, whose step of a boundary declaration looks at it first, whose step of a broken-state ruling names it in a
-# refusal, and whose step of a pin break looks at it, and closes its end, before it reads it for a ruling that waits
-# (_unconsumed_breaks), and names it in the refusal of one. The health check's parser names a subcommand `queue`, which
-# writes a file of its own.
+# hooks, which place the logs; the words of a refusal that names the step log; its reader; the count of a story's failed
+# rounds, which looks at it before it reads it; the boundary summary, whose line of the step log has that name and reads
+# it, and whose line of the boundary pass looks at its file; and the one writer, whose step of a boundary declaration
+# looks at it first, whose step of a broken-state ruling names it in a refusal, and whose step of a pin break looks at
+# it, and closes its end, before it reads it for a ruling that waits (_unconsumed_breaks), and names it in the refusal of
+# one. The health check's parser names a subcommand `queue`, which writes a file of its own.
 _PLACES = {
     (_RECORDS, "the module"),
+    (_RECORDS, "failed_rounds"),
     (f"{_HOOKS}/guard_pretooluse.py", "the module"),
     (f"{_HOOKS}/guard_pretooluse.py", "operator_appends"),
     (f"{_HOOKS}/budget_stop.py", "the module"),

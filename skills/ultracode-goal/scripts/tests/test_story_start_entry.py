@@ -369,6 +369,7 @@ def test_entry_fields(case, launch_repository, tmp_path):
         "program_valued_git_keys": ["alias.sample"],
         "interpreter": {"real_path": os.path.realpath(pinned.start_path), "version": platform.python_version()},
         "story_outcome": None,
+        "failed_rounds": {"fix_round": None, "count": 0, "counted": False, "repeat": False, "gate_starts": 0, "resets": 0},
     }
 
 

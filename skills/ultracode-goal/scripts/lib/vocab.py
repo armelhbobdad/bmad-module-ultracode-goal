@@ -22,6 +22,10 @@ equal to this module, value for value. A change here is made there too.
   host.
 - ``ESCALATION_KINDS``: the kinds of an escalation or a hand-off the kernel and
   the stage text write.
+- ``COUNT_RESTART_STEP_KINDS``: the step-log entry kinds that restart a story's
+  count of failed rounds, the grant's kind first: ``failed-round-grant``,
+  ``ac-amendment-close`` and ``planning-change-close``. The step log's other
+  kinds are ``lib/launch_steps.py``'s.
 - ``PIN_HISTORY_CLASSES``: the classes of a pin-history entry, each with the
   reasons an entry of that class gives.
 - ``RUN_END_REASONS``: the reasons of a run-end entry of the run-history chain a
@@ -95,8 +99,17 @@ ESCALATION_KINDS = (
     "coupled-stories",
     "defined-not-driven",
     "evidence-commit-rejected",
+    "failed-round-limit",
     "operator-evidence-owed",
+    "planning-change-needed",
     "story-decomposed",
+)
+
+# The step-log entry kinds that restart a story's count of failed rounds, the grant's kind first.
+COUNT_RESTART_STEP_KINDS = (
+    "failed-round-grant",
+    "ac-amendment-close",
+    "planning-change-close",
 )
 
 PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
