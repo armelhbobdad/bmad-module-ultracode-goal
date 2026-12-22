@@ -1119,9 +1119,10 @@ _WRITES_THROUGH = {
         "Where the line says the entry was written, the entry stands in the step log: never make that call again, which would "
         "record the decision twice."
     ),
-    "the-three-steps-that-have-a-kind": (
-        "Each step this script records names its kind, and three have a kind so far, the pin break, the boundary declaration "
-        "and the broken-state ruling below: the answers of the pending decisions go where section 3 says."
+    "the-four-steps-that-have-a-kind": (
+        "Each step this script records names its kind, and four have a kind so far, the pin break, the boundary declaration, "
+        "the broken-state ruling and a preflight RED's close below: the answers of the pending decisions go where section 3 "
+        "says."
     ),
     "from-inside-the-checkout": "Make it from inside the project's checkout.",
     "what-the-guard-refuses": (
@@ -1398,3 +1399,91 @@ def test_resume_is_relaunch(branch):
         step = _section(preflight, "1. Run the mechanical check")
         assert "preflight_check.py --project-root" in _commands(step)[0] and "--workflow-values" in _commands(step)[0]
         assert "preflight_check.py" not in " ".join(rule) and "**End the run before the STOP**" in preflight
+
+
+# --- a preflight RED's close goes through its step, and one closed in `.decisions.json` alone is asked again --------
+_RED_CLOSE_HEADING = "### A preflight RED's close: `red-close`"
+_RED_CLOSE_FORM = "```\nred: <the RED's id>\n<the operator's answer>\n```"
+_RED_CLOSE_STEP = (
+    "make the call above with the kind `red-close`",
+    "`red_ids.py --from-sidecar`",
+    "`pin-mismatch`, `hook-silencer` or `unexplained-tip-move`",
+    "restoring the input, a re-pin, a tip ruling or a readable code host",
+    "On a repository no segment launch has pinned, UCG's guard writes no handoff slot for this call",
+)
+_ASKED_AGAIN = (
+    "A preflight RED is pending while `.preflight-reds.json` carries it, whatever `.decisions.json` holds for its `id`, "
+    "a `close` an earlier release recorded there included"
+)
+_RAISED_AGAIN = "a RED closed in `.decisions.json` alone is raised again, and this pass asks it again"
+_THROUGH_THE_STEP = "For a preflight RED, record the close through the RED-close step above (`red-close`)"
+# What the skill said while preflight read a RED's close in `.decisions.json`.
+_RED_CLOSES_IN_DECISIONS = (
+    "drops only the ids whose `action` is `close`",
+    "the `close` entries preflight reads to keep resolved REDs suppressed",
+    "the rule preflight already applies to the same file",
+    "the REDs those `close` entries were suppressing",
+    "For a preflight RED, record the entry and then re-apply",
+)
+
+
+def _red_close_step(text: str) -> str:
+    """The skill's subsection of the RED-close step, up to the next heading; empty where it has none."""
+    m = re.search(r"^" + re.escape(_RED_CLOSE_HEADING) + r"\n(.*?)(?=^#)", text, re.MULTILINE | re.DOTALL)
+    return m.group(1) if m else ""
+
+
+def _red_close_problems(text: str) -> list[str]:
+    """What the skill fails to say of a preflight RED's close, by the name of each check."""
+    step = _red_close_step(text)
+    checks = {
+        "the step": bool(step) and _RED_CLOSE_FORM in step and all(words in _norm(step) for words in _RED_CLOSE_STEP),
+        "a RED closed in decisions alone is asked again": _ASKED_AGAIN in _norm(_section(text, "2."))
+        and _RAISED_AGAIN in _norm(_section(text, "2.")),
+        "a RED's close goes through the step": _THROUGH_THE_STEP in _norm(_disposition_in(text, "close")),
+        "no RED close read from decisions": not any(words in _norm(text) for words in _RED_CLOSES_IN_DECISIONS),
+    }
+    return [name for name, holds in checks.items() if not holds]
+
+
+def _disposition_in(text: str, action: str) -> str:
+    m = re.search(r"- \*\*`" + action + r"`\*\*.*?(?=\n- \*\*`|\n\n)", _section(text, "3."), re.DOTALL)
+    return m.group(0) if m else ""
+
+
+_RED_CLOSE_SEEDS = {
+    "seeded-a-pass-that-skips-a-red-closed-in-decisions": (_ASKED_AGAIN, "", "a RED closed in decisions alone is asked again"),
+    "seeded-a-red-close-recorded-in-decisions": (
+        _THROUGH_THE_STEP, "For a preflight RED, record the entry and then re-apply", "a RED's close goes through the step"
+    ),
+    "seeded-a-step-with-no-re-apply": ("`red_ids.py --from-sidecar`", "the id layer", "the step"),
+}
+
+
+@pytest.mark.parametrize("case", ["the-skill", "a-red-closed-in-decisions-alone-fires-again", *_RED_CLOSE_SEEDS])
+def test_a_red_closed_in_decisions_alone_is_offered_again(case, tmp_path, monkeypatch):
+    text = _text()
+    if case == "the-skill":
+        assert _red_close_problems(text) == []
+        return
+    if case == "a-red-closed-in-decisions-alone-fires-again":
+        # A close an earlier release recorded in `.decisions.json` drops the RED from no scan, so preflight raises it again.
+        import ucg_git
+
+        monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(tmp_path / "state"))
+        monkeypatch.chdir(ucg_git.init(tmp_path / "repository"))
+        red_ids = _load_script("red_ids")
+        impl = tmp_path / "impl"
+        impl.mkdir()
+        red = {"source": "docs/prd.md:14", "kind": "undecided-product", "decision_needed": "Which retention period applies?",
+               "evidence": "The PRD names none."}
+        red_id = red_ids.mint_id(red["kind"], red["source"], red["decision_needed"])
+        (impl / ".decisions.json").write_text(
+            json.dumps({"decisions": [_shape(id=red_id, answer="Ninety days.", action="close")]}), encoding="utf-8"
+        )
+        out = red_ids.apply([red], impl)
+        assert [held["id"] for held in out["reds"]] == [red_id] and out["resolved"] == []
+        return
+    old, new, failed = _RED_CLOSE_SEEDS[case]
+    seeded = _mutate(text, old, new)
+    assert failed in _red_close_problems(seeded)

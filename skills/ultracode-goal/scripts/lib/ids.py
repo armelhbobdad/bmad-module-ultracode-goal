@@ -19,7 +19,8 @@ elsewhere.
   ``YYYYMMDDTHHMMSSZ``: no colon, since the ids name folders and files.
 - A RED id is ``<kind>:<bare artifact path>:<digest>``, the digest being the
   first 12 hex of the sha256 of the decision the RED asks for. ``red_ids.py``
-  builds these itself, by this format.
+  mints each through ``red_id``, its digest as long as ``RED_DIGEST_LENGTH``,
+  and ``RED_ID`` is the pattern a whole one matches.
 
 Stdlib only.
 """

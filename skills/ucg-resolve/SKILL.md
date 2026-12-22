@@ -143,8 +143,9 @@ real answer.
 `{ucg-root}/scripts/resolve_write.py` is the one writer of the step log and of the records
 an attended step writes. It writes a step's records, then the step-log entry that names
 them, and a record no entry names counts for nothing. Each step this script records names
-its kind, and three have a kind so far, the pin break, the boundary declaration and the
-broken-state ruling below: the answers of the pending decisions go where section 3 says. For a step that has a kind:
+its kind, and four have a kind so far, the pin break, the boundary declaration, the
+broken-state ruling and a preflight RED's close below: the answers of the pending decisions
+go where section 3 says. For a step that has a kind:
 
 1. Write the operator's answer word for word, with the Write tool, to
    `.resolve-answer.txt` in the run's own folder, or in
@@ -262,6 +263,38 @@ a new Claude Code session opened there. In a copied folder UCG's hook commands n
 original's skill folder, before the launch and after it, since a launch arms from the copy it
 runs from: there `{ucg-root}` is the original's, as Conventions says.
 
+### A preflight RED's close: `red-close`
+
+This step records the `close` of a preflight RED (section 3): preflight drops a RED only
+where a RED close in the step log names its `id`, never on a `close` in `.decisions.json`.
+Read the `id` off the RED's entry in `.preflight-reds.json`, as section 1 says, and ask the
+operator for their answer to it; word none of it yourself. The answer file holds the two in
+this form:
+
+```
+red: <the RED's id>
+<the operator's answer>
+```
+
+Then make the call above with the kind `red-close`. It writes the step-log entry, which
+names the RED under `red_id`, and no other record, and changes no file under
+`{workflow.implementation_artifacts}`. Then re-apply the override, as section 3 says, with
+`red_ids.py --from-sidecar`: it drops the RED from `.preflight-reds.json`, and the next
+preflight's scan does not raise it again.
+
+No close drops an integrity RED, one of the kind `pin-mismatch`, `hook-silencer` or
+`unexplained-tip-move`. The call refuses a close of one, exit 2, and preflight ignores such
+a close all the same. Tell the operator its exits instead: restoring the input, a re-pin, a tip
+ruling or a readable code host. Exit 2 also names the form, where the first line names no
+RED id or no answer follows it: ask the operator for what is missing, write the answer in
+that form and call again. Where the line on stderr says that the step log closes that RED
+already, do not make the same call again: re-apply the override, which drops it.
+
+On a repository no segment launch has pinned, UCG's guard writes no handoff slot for this
+call, so the script refuses it: a RED raised there, by a preflight whose segment launch a
+mechanical blocker held, can be closed only once a later preflight's segment launch has
+pinned the repository.
+
 ## 1. Enumerate the pending decisions
 
 This surface applies answers and clears artifacts, so it is for a run that has **stopped**.
@@ -348,15 +381,19 @@ run's own record rather than a summary of it.
 
 Do not re-open an item whose `.decisions.json` entry carries an `action` of `close`.
 Re-asking a question the operator already **resolved** is the exact failure this surface
-exists to remove.
+exists to remove. That rule is for an escalation sidecar and a ledger `decision:` row. A
+preflight RED is pending while `.preflight-reds.json` carries it, whatever `.decisions.json`
+holds for its `id`, a `close` an earlier release recorded there included: preflight drops a
+RED only on a RED close in the step log, so a RED closed in `.decisions.json` alone is raised
+again, and this pass asks it again.
 
 An entry recorded with `action` `defer` is the opposite case: it is a parked question, not
 an answered one. Present it again while an item this pass enumerated carries its `id`, and
 replace its entry in place when the operator decides it, carrying its answer forward
 (section 3). Suppressing a deferred item would deadlock the run outright: `defer` clears
 nothing, so the next preflight still blocks on that RED
-(`{ucg-root}/references/preflight.md`, step 3, drops only the ids whose `action` is
-`close`), while this surface, the only one that can answer it, would never ask again. The
+(`{ucg-root}/references/preflight.md`, step 3, drops only the REDs a RED close in the step
+log names), while this surface, the only one that can answer it, would never ask again. The
 scan blocks forever on a question the operator is no longer offered.
 
 An entry with no `action`, or with an `action` that is neither `close` nor `defer`, is
@@ -403,7 +440,8 @@ cannot be ruled out.
 
 ## 3. Record the answer, then apply its disposition
 
-Every answer lands in `{workflow.implementation_artifacts}/.decisions.json`:
+Every answer lands in `{workflow.implementation_artifacts}/.decisions.json` but a preflight
+RED's `close`, which the RED-close step above records in the step log:
 
 ```json
 {"decisions": [{"id": "<the pending item's stable id>",
@@ -419,7 +457,7 @@ present replaces that entry and carries its answer forward, as the next paragrap
 every other entry is preserved untouched), and write the whole
 array back. The fence above is the shape of the *document*, not a licence to emit only this
 pass's answers: a plain overwrite would discard every answer recorded by an earlier pass,
-including the `close` entries preflight reads to keep resolved REDs suppressed. Those
+including the `close` entries the resume reads to keep answered escalations closed. Those
 decisions would silently return as pending and re-block a run the operator already
 unblocked.
 
@@ -441,23 +479,24 @@ replaces an earlier one.
 
 **If an existing `.decisions.json` is unreadable, unparseable, or parsed but missing a
 list-valued `decisions`, stop: do not overwrite it.** Say which file failed and why. This
-is the fail-closed twin of the rule preflight already applies to the same file (an
-unparseable suppression file suppresses nothing): here the file is the operator's
+is the fail-closed twin of the rule the resume already applies to the same file (an
+unparseable record closes nothing): here the file is the operator's
 accumulated answers, so writing over one we could not read would destroy the record rather
 than merely ignore it.
 
 Name the way out in the same breath, because this stop otherwise blocks the only surface
 that can unblock the run: the **operator** repairs the file, or moves it aside (to
 `.decisions.json.corrupt-<timestamp>`, say), and a fresh pass then starts a new record.
-Say plainly that moving it aside discards every answer it held, so the REDs those `close`
-entries were suppressing come back as pending and block again. This surface never repairs,
+Say plainly that moving it aside discards every answer it held, so an escalation sidecar
+left on disk that one of its `close` entries closed reads as pending again, and blocks again. This surface never repairs,
 moves, or deletes the file itself: recovering a corrupt record is a judgment call about
 which answers are still trustworthy, and that belongs to the person who gave them.
 
 The two dispositions are genuinely different things, not two names for one:
 
 - **`close`**: the decision is made. Apply it immediately, record the entry, and clear
-  the artifact that carried it. For a preflight RED, record the entry and then re-apply the
+  the artifact that carried it. For a preflight RED, record the close through the RED-close
+  step above (`red-close`), never as a `.decisions.json` entry, and then re-apply the
   override through the id layer with `<start path> -I -S -B {ucg-root}/scripts/red_ids.py --from-sidecar
   --impl-artifacts {workflow.implementation_artifacts}`, which removes it and records the
   closed id in the sidecar's `resolved` audit list. For the other two sources, delete the answered typed

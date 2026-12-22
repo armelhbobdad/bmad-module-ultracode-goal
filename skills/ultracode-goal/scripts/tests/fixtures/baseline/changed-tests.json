@@ -1644,6 +1644,46 @@
       ],
       "outside": "d51b0bd085e30a8943fb31df396d6223d5e5f2fa4392986461d2a15f04016151",
       "words": "the table one of the three added functions reads holds the skill's new sentence, that three steps have a kind so far, the broken-state ruling among them, in the place of the one that said two have; each earlier function stays as it was"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_red_ids.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_close_then_rescan_stays_suppressed": "950bc1c911c18d924f1227674cc852aa0d23f67129675343fc0de7eed8a8b67f",
+        "test_a_close_survives_repeated_rescans": "7b29903dcc74777bb72c5a6987b52fdbee1d428af555d24cc4cec138ffe3bd4e",
+        "test_a_tombstone_never_adopts_a_different_decision": "883808bc18055e10f1b69d409fa8e0a0d7cb61f237764b04fdf19102b2026e90",
+        "test_two_findings_at_one_key_keep_distinct_ids_across_scans": "6dff39c6b3bf23acc778c0b9ddcbe48885a57d7cda704f74957cd10416825b84",
+        "test_a_stale_answer_cannot_pre_authorize_a_finding_not_yet_made": "4ed1e4676858bf5a8f888d40708aee8f90ff7cf381eb58b27a000c9a3311d0d8",
+        "test_cli_from_sidecar_applies_a_close_without_a_new_scan": "e654d90ed34f376ff53973cb0c71c13affe12c7421489781af955a4d3b599a57"
+      },
+      "outside": "b0fe333890f5a26c068866c07bd500fa972dd88757bc90a4e748dbcee3820cfa",
+      "words": "the override now honours a RED close only from the step log: the six cases that close a RED write that close as a step-log entry of a throwaway repository, through a new helper, in place of a decisions-file entry, and a fixture runs every case outside any repository with a state root of its own; four test functions are added for the reader, the integrity kinds, the id library and the escalation closes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_hook_liveness_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_each_probe_clause_rejects_its_one_clause_mutant": "b6ae4f307f208f9dfe443922245e4406babc78250d700988a28981a5c20f64d7",
+        "test_the_troubleshooting_predicate_rejects_a_dropped_part": "e8a0b12e30ee668ea3929f50eca4df78eb0541f1da7c54086b8c5dab93a77d2c"
+      },
+      "outside": "d551711a34fe8c36c961179d7eeb43dad280984e930d9950337463d5c473378c",
+      "words": "the pins of the resume after hooks that did not load take the permission mode the launch runs in, in the stage text and on the troubleshooting page, with the two live anchors of the probe-clause mutants and the dropped part that names the resume; the earlier forms its mutants use stay as they were"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "helpers changed",
+        "extended"
+      ],
+      "outside": "9e260f4ae3f78d92c85ce7b37110ddcaee3eedecd3918dcc1756267b2b473b12",
+      "words": "the table the writer check reads holds the skill's new sentence, that four steps have a kind so far, a preflight RED's close among them, in the place of the one that said three have; one test function is added for a RED closed in the decisions file alone, which the pass offers again; each earlier function stays as it was"
     }
   ]
 }

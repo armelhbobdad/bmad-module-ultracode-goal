@@ -14,6 +14,11 @@
   does is reported.
 - `test_step_log_lines_never_rewritten`: the earlier bytes of the step log stand
   after every later write.
+- `test_red_close_written_and_honoured`: the RED close of `/ucg-resolve` is an
+  entry that names the RED's id, written through the guard, and neither the
+  override `/ucg-resolve` re-applies nor the next preflight's scan raises that
+  RED again; a close of an integrity RED, one of another form and a second
+  close of one RED are refused, and write nothing.
 - Beside those: a line the operator added by hand with no line feed stays an
   entry of its own, a piece an append cut off is named by the next write, the
   operator's own bad line is refused, the order of a write's acts and the locks
@@ -963,3 +968,128 @@ def test_single_writer_of_decision_records(case, tmp_path):
         assert callers == {place}
     else:
         assert place in writers - _PLACES and place in places
+
+
+# ---------------------------------------------------------------------------
+# The RED close
+# ---------------------------------------------------------------------------
+
+_REDS_FOUND = [
+    {"source": "docs/sample-prd.md:7", "kind": "undecided-product", "decision_needed": "Pick the sample session length",
+     "evidence": "one invented line"},
+    {"source": "docs/sample-prd.md:30", "kind": "contradiction", "decision_needed": "Pick one sample store",
+     "evidence": "another invented line"},
+]
+_SAMPLE_RULING = "Sample ruling on the invented finding.\n"
+_INTEGRITY_ID = "pin-mismatch:docs/sample-pin.md:0123456789ab"
+_INTEGRITY_EXITS = "restoring the input, a re-pin, a tip ruling or a readable code host"
+_CLOSE_FORM = "`red: <RED id>`"
+# Each close refused: the answer ({id} the first RED's id), what the step log holds first, the exit code and what the
+# refusal says. The last ones hold two reasons at once, the one the script meets first told.
+_CLOSES_REFUSED = {
+    "an-integrity-red": (f"red: {_INTEGRITY_ID}\n{_SAMPLE_RULING}", None, 2, _INTEGRITY_EXITS),
+    "an-id-of-no-red-form": (f"red: undecided-product:docs/sample-prd.md\n{_SAMPLE_RULING}", None, 2, _CLOSE_FORM),
+    "no-words-after-the-id": ("red: {id}\n \n", None, 2, _CLOSE_FORM),
+    "no-line-after-the-id": ("red: {id}", None, 2, _CLOSE_FORM),
+    "another-first-line": ("stands: {id}\n" + _SAMPLE_RULING, None, 2, _CLOSE_FORM),
+    "a-step-log-that-does-not-read": ("red: {id}\n" + _SAMPLE_RULING, b"no entry\n", 1, "mend or remove that line"),
+    "an-integrity-red-and-a-step-log-that-does-not-read": (
+        f"red: {_INTEGRITY_ID}\n{_SAMPLE_RULING}", b"no entry\n", 2, _INTEGRITY_EXITS
+    ),
+    "an-id-of-no-red-form-and-a-step-log-that-does-not-read": (
+        f"red: undecided-product:docs/sample-prd.md\n{_SAMPLE_RULING}", b"no entry\n", 2, _CLOSE_FORM
+    ),
+}
+
+
+def _red_ids_call(pinned: _Pinned, impl: Path, *words: str) -> dict:
+    """What `red_ids.py` prints, called with `words` through the guard in a session of its own: the RED sidecar."""
+    done = pinned.launched(pinned.call([str(pinned.script.with_name("red_ids.py")), *words, "--impl-artifacts", str(impl)])).done
+    printed = json.loads(done.stdout)
+    assert printed == json.loads((impl / ".preflight-reds.json").read_text(encoding="utf-8"))
+    return printed
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "a-close-honoured-at-the-next-preflight",
+        "an-id-with-white-space-around-it",
+        "a-close-of-another-red-after-a-close",
+        "a-second-close",
+        *_CLOSES_REFUSED,
+    ],
+)
+def test_red_close_written_and_honoured(case, launch_repository, tmp_path, monkeypatch):
+    pinned = _Pinned(launch_repository, tmp_path)
+    impl = pinned.repo / "_bmad-output" / "implementation-artifacts"
+    scan = tmp_path / "sample-scan.json"
+    scan.write_text(json.dumps({"reds": _REDS_FOUND}), encoding="utf-8")
+    found = _red_ids_call(pinned, impl, "--scan", str(scan))
+    first, other = (red["id"] for red in found["reds"])
+    if case in _CLOSES_REFUSED:
+        answer, held, code, words = _CLOSES_REFUSED[case]
+        if held is not None:
+            _log(pinned).parent.mkdir()
+            _log(pinned).write_bytes(held)
+        call = _write(pinned, answer.replace("{id}", first), kind="red-close")
+        before = pinned.files()
+        done = pinned.session(call).done
+        assert (done.returncode, done.stdout) == (code, ""), done.stderr
+        [line] = done.stderr.splitlines()
+        assert line.startswith("UltraCode-Goal: resolve_write.py recorded no decision: ") and words in line, line
+        if words == _INTEGRITY_EXITS:
+            assert _INTEGRITY_ID in line
+        lock, after = str(_log(pinned).with_name("step-log.jsonl.lock")), pinned.files()
+        assert set(_changed_files(before, after, pinned)) <= {lock} and after.get(lock, b"") == b""
+        assert _red_ids_call(pinned, impl, "--from-sidecar")["reds"] == found["reds"]
+        return
+    spaced = case == "an-id-with-white-space-around-it"
+    answer = (f"red: \t{first}  \n" if spaced else f"red: {first}\n") + _SAMPLE_RULING
+    call = _write(pinned, answer, kind="red-close")
+    before, files = datetime.now(timezone.utc), pinned.files()
+    done = pinned.launched(call).done
+    [entry] = _entries(_log(pinned))
+    assert json.loads(done.stdout) == {"entry": entry, "step_log": str(_log(pinned))} and done.stderr == ""
+    assert entry == {
+        "schema": 1,
+        "entry": "red-close",
+        "written_at": _time_in(entry, before),
+        "session_id": _stand_in().SESSION_ID,
+        "records": [],
+        "answer": answer,
+        "red_id": first,
+    }
+    log = _log(pinned)
+    assert _changed_files(files, pinned.files(), pinned) == sorted([str(log), f"{log}.lock", str(log.parent)])
+    # No launch waits on a RED close: it is none of the entries a launch consumes.
+    launch_steps, _ = _library()
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", launch_base(pinned))
+    assert launch_steps.pending_entries(Path(os.path.realpath(pinned.repo / ".git"))) == []
+    closed = [first]
+    if case == "a-close-of-another-red-after-a-close":
+        pinned.launched(_write(pinned, f"red: {other}\n{_SAMPLE_RULING}", kind="red-close"))
+        assert [held["red_id"] for held in _entries(log)] == [first, other]
+        closed.append(other)
+    if case == "a-second-close":
+        # A later close of the same RED, written by hand: the refusal names the first entry that closes it.
+        later = dict(entry, written_at="2026-01-02T03:04:05Z", session_id="a-hand-written-session")
+        with log.open("a", encoding="utf-8") as out:
+            out.write(json.dumps(later) + "\n")
+        held = log.read_bytes()
+        again = pinned.session(_write(pinned, answer, kind="red-close")).done
+        assert (again.returncode, again.stdout) == (1, ""), again.stderr
+        [line] = again.stderr.splitlines()
+        assert line.startswith("UltraCode-Goal: resolve_write.py recorded no decision: ")
+        assert f"closes the RED {first} already" in line and entry["written_at"] in line
+        assert later["written_at"] not in line and "re-apply the override" in line
+        assert "Do not make the same call again" in line and "make the same call again." not in line.replace(
+            "Do not make the same call again", ""
+        )
+        assert log.read_bytes() == held
+    # The close takes effect where /ucg-resolve re-applies the override, and the next preflight's scan does not raise
+    # that RED again.
+    for words in (["--from-sidecar"], ["--scan", str(scan)]):
+        sidecar = _red_ids_call(pinned, impl, *words)
+        assert [red["id"] for red in sidecar["reds"]] == [red_id for red_id in (first, other) if red_id not in closed]
+        assert [tombstone["id"] for tombstone in sidecar["resolved"]] == sorted(closed)

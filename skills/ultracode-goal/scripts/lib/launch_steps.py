@@ -167,6 +167,14 @@ write of that script names it.
 attended step writes: it counts where a step-log entry names its log and its
 sha256 under ``records``, whatever that entry's kind, and for nothing where none
 does.
+An entry of the kind ``red-close`` (``RED_CLOSE``) is the close of a preflight
+RED, which no launch consumes. ``red_closes(common_dir)`` gives those that
+close a RED, by the id each names under ``red_id`` (``RED_ID_KEY``): only an
+entry that holds that id whole and the ``session_id`` and ``written_at``
+strings ``resolve_write.py`` writes, and never one of a RED whose kind
+``lib/vocab.py`` marks not overridable (``red_overridable(red_id)``).
+``red_ids.py`` drops the REDs those entries close, and the RED-close step of
+``resolve_write.py`` refuses a close of a RED one closes already.
 ``pending_entries(common_dir)`` gives the
 entries no carrier holds the hash of, ``unfinished(common_dir, current)``
 whether the latest segment holds no completed launch, and
@@ -206,8 +214,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from lib import pin_common, record_io, ucg_records
-from lib.ids import SEGMENT_ID
+from lib import pin_common, record_io, ucg_records, vocab
+from lib.ids import RED_ID, SEGMENT_ID
 from lib.git_call import can_start, git_call
 from lib.start_check import FIRST_UNTESTED, INSTALL, KERNEL_FLAGS, LOWEST, RANGE, quoted, recorded_start_path
 from lib.ucg_records import STATE_ROOT_VARIABLE, old_root, path_below, record_path, state_root
@@ -984,6 +992,9 @@ STEP_LOG_SCHEMA = 1
 LISTING_SCHEMA = 1
 # The key a step-log entry names the records its step wrote under.
 RECORDS_KEY = "records"
+# The step-log entry kind of a preflight RED's close, which no launch consumes, and the key it names the RED's id under.
+RED_CLOSE = "red-close"
+RED_ID_KEY = "red_id"
 
 
 # What a refusal on a log that does not read as one names as the way out: for a log UCG alone writes, its lines put
@@ -1050,6 +1061,34 @@ def step_log_entries(common_dir) -> list[dict]:
     a line that holds only white space is no entry, and a line that does not read is named with the way out of mending
     or removing it."""
     return read_log(record_path("step-log", common_dir), STEP_LOG_SCHEMA, operator=True)
+
+
+def red_overridable(red_id: str) -> bool:
+    """Whether a close can drop the RED whose id is `red_id`: not where lib/vocab.py's RED_KINDS marks its kind, the part
+    of the id before its first colon, not overridable. Such an integrity RED's exits are restoring the input, a re-pin,
+    a tip ruling or a readable code host."""
+    return vocab.RED_KINDS.get(red_id.partition(":")[0], {"overridable": True})["overridable"]
+
+
+def red_closes(common_dir) -> dict[str, dict]:
+    """The RED closes the step log holds, by the id of the RED each closes, the first entry that closes it standing for
+    it: its entries of the kind RED_CLOSE that hold what resolve_write.py writes for one, a RED_ID_KEY string that is a
+    whole RED id (lib/ids.py's RED_ID) and `session_id` and `written_at` strings, each of a RED a close can drop
+    (red_overridable). An entry of another kind, one that lacks one of those fields and one of an integrity RED close
+    nothing. Raises as step_log_entries does where the step log does not read, so that a caller can say so: no close
+    it could not read stands."""
+    closes: dict[str, dict] = {}
+    for entry in step_log_entries(common_dir):
+        red = entry.get(RED_ID_KEY)
+        if (
+            entry.get("entry") == RED_CLOSE
+            and isinstance(red, str)
+            and RED_ID.fullmatch(red)
+            and all(isinstance(entry.get(key), str) for key in ("session_id", "written_at"))
+            and red_overridable(red)
+        ):
+            closes.setdefault(red, entry)
+    return closes
 
 
 def named_record(common_dir, path, entry: dict) -> dict:

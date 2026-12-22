@@ -171,16 +171,19 @@ def _retries_once_spaced(bullet: str) -> bool:
 
 
 _RESUME_IN_THE_LAUNCH_SETTINGS = (
-    "resume this conversation with **ultracode** effort and Auto Mode on, as at launch, since a resumed session takes "
-    "the effort and the mode its launch sets"
+    "resume this conversation with **ultracode** effort and the permission mode this launch runs in, Auto Mode or the "
+    "mode they accepted at step 4, as at launch, since a resumed session takes the effort and the mode its launch sets"
 )
 _RESUME_COMMANDS = (
-    "`claude --continue --effort ultracode --permission-mode auto` in the project resumes the most recent "
+    "`claude --continue --effort ultracode --permission-mode <mode>` in the project, `<mode>` being `auto` for Auto "
+    "Mode and otherwise the value of the mode they accepted (`bypassPermissions`, say), resumes the most recent "
     "conversation; when another one in the project is more recent, `claude --resume` with the same two flags lets "
     "them pick this one"
 )
 _RECHECK_HEAD = (
-    "Then re-check step 4's session clause (**ultracode** effort and **Auto Mode** on). When it fails, tell the "
+    "Then re-check step 4's session clause, **ultracode** effort on and the session in the permission mode this launch "
+    "runs in, taking the mode the operator accepted at step 4 as met, as this launch's answer in `.decision-log.md` "
+    "records, and neither asking for Auto Mode nor putting that mode to the operator again. When it fails, tell the "
     "operator which of the two is off, ask them to turn it on and say continue, and re-check it then: this is not "
     "step 4's stop, since `/ucg-resolve` has no RED to work for a session setting. Once it holds, re-run"
 )
@@ -265,14 +268,15 @@ def test_the_probe_predicate_rejects_the_pre_edit_step5():
          "or a refusal from the permission classifier. PreToolUse hooks run before any permission check, so none "
          "of these comes from the guard."),
         (_retries_once_spaced, "the Stop hook, written to the same file, counts no turn either", "the Stop hook runs"),
-        (_routes_both_modes, "resume this conversation with **ultracode** effort and Auto Mode on",
-         "start a new session"),
-        (_routes_both_modes, "resume this conversation with **ultracode** effort and Auto Mode on, as at launch, "
-         "since a resumed session takes the effort and the mode its launch sets, and say continue. `claude "
-         "--continue --effort ultracode --permission-mode auto` in the project resumes the most recent conversation; "
-         "when another one in the project is more recent, `claude --resume` with the same two flags lets them pick "
-         "this one, or they reopen the session in the desktop app. The resumed session reads the file as it "
-         "starts, and resuming",
+        (_routes_both_modes, "resume this conversation with **ultracode** effort and the permission mode this launch "
+         "runs in", "start a new session"),
+        (_routes_both_modes, "resume this conversation with **ultracode** effort and the permission mode this launch "
+         "runs in, Auto Mode or the mode they accepted at step 4, as at launch, since a resumed session takes the "
+         "effort and the mode its launch sets, and say continue. `claude --continue --effort ultracode "
+         "--permission-mode <mode>` in the project, `<mode>` being `auto` for Auto Mode and otherwise the value of "
+         "the mode they accepted (`bypassPermissions`, say), resumes the most recent conversation; when another one "
+         "in the project is more recent, `claude --resume` with the same two flags lets them pick this one, or they "
+         "reopen the session in the desktop app. The resumed session reads the file as it starts, and resuming",
          "resume this conversation (`claude --continue` in the project, or reopen the session in the desktop "
          "app), which reads the file as it starts, and say continue. Resuming"),
         (_routes_both_modes, _RECHECK_HEAD, "Then re-run"),
@@ -536,15 +540,19 @@ def test_the_docs_predicate_rejects_the_pre_edit_claim(name: str):
 
 
 _TS_RESUME = (
-    "resume the conversation with ultracode effort and Auto Mode on, as you launched it, since a resumed session "
-    "takes the effort and the mode its launch sets"
+    "resume the conversation with ultracode effort and the permission mode the run was launched in, Auto Mode or the "
+    "mode you accepted at launch, since a resumed session takes the effort and the mode its launch sets"
 )
 _TS_COMMANDS = (
-    "`claude --continue --effort ultracode --permission-mode auto` in the project resumes the most recent "
-    "conversation, `claude --resume` with the same two flags lets you pick this one when another in the project is "
-    "more recent, or reopen it in the desktop app."
+    "`claude --continue --effort ultracode --permission-mode <mode>` in the project, with `auto` for Auto Mode or the "
+    "value of the mode you accepted (`bypassPermissions`, say), resumes the most recent conversation, `claude "
+    "--resume` with the same two flags lets you pick this one when another in the project is more recent, or reopen "
+    "it in the desktop app."
 )
-_TS_SETTING_OFF = "When either setting is off there, preflight names it and asks you to turn it on and say continue."
+_TS_SETTING_OFF = (
+    "When either setting is off there, preflight names it and asks you to turn it on and say continue; it does not ask "
+    "about the mode you accepted at launch again."
+)
 # Each cause of another reason paired with its own fix, as the bullet on a
 # story set in Claude Code's environment gives the first (#211 review 2).
 _TS_EACH_CAUSE_ITS_FIX = (
@@ -653,8 +661,8 @@ def test_troubleshooting_says_what_the_probe_finds_and_what_to_do():
     "drop",
     [
         "**Hooks written while the session ran, and not loaded.**",
-        "with ultracode effort and Auto Mode on, as you launched it, since a resumed session takes the effort and the "
-        "mode its launch sets, ",
+        "with ultracode effort and the permission mode the run was launched in, Auto Mode or the mode you accepted at "
+        "launch, since a resumed session takes the effort and the mode its launch sets, ",
         "`claude --resume` with the same two flags lets you pick this one when another in the project is more recent, ",
         " " + _TS_SETTING_OFF,
         "`allowManagedHooksOnly`",

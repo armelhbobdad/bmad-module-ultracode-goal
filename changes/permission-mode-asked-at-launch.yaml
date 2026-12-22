@@ -1,0 +1,5 @@
+type: changed
+scope: ultracode-goal
+summary: |
+  At an attended launch in a permission mode other than Auto Mode, preflight's hard gate now puts that mode to the operator by its name, with what it means (under `bypassPermissions` no safety classifier reviews the run's calls; under `acceptEdits` a command outside the allow rules is refused), logs the answer in `.decision-log.md`, and launches when the operator accepts it, where it used to stop. A yes covers that launch only, the resume after hooks that did not load included: that resume asks for the accepted mode, its two commands pass that mode's `--permission-mode` value, and its re-check does not put the mode to the operator again. No record keeps the answer, so the next launch asks again. An effort that is off still stops the launch without a question. A launch nobody watches, a headless first invocation of an Epic, still stops in another mode, and its blocker list now names the mode after the reds, so a stop on the mode alone has a `reason` that names it.
+issues: [322]

@@ -71,6 +71,19 @@ launch writes the new pin, keeps the old pin-history copies under dated names
 and starts both afresh from that set (preflight_check.py); it opens a new segment,
 and what the old state root holds stays there, read by nothing that launch writes.
 
+``red-close`` closes a preflight RED. The answer's first line is
+``red: <RED id>``, the id of the RED as ``.preflight-reds.json`` holds it,
+white space around it no part of it, and the lines after it are the operator's
+answer to that RED, kept as given, which must not be blank. The id must be a
+whole RED id (``lib/ids.py``'s ``RED_ID``). The entry holds ``red_id``, that
+id, and the step writes no record beside it: it reads and changes no file under
+the implementation artifacts, and ``/ucg-resolve`` re-applies the override with
+``red_ids.py --from-sidecar`` after it. ``red_ids.py`` drops a RED only where
+a close in the step log names it (``launch_steps.red_closes``). The step refuses,
+exit 2, a RED whose kind ``lib/vocab.py`` marks not overridable, an integrity
+RED, naming its exits, whatever the step log holds, and, exit 1, a RED the step
+log closes already, naming the time of that close.
+
 In a moved or a copied folder the guard armed there still passes the common
 dir pin copy 1 records, so the slot of this call lies below the state root that
 names (``take_handoff`` with ``old``), and so do the recorded start path and the
@@ -109,12 +122,13 @@ It prints one JSON object: ``entry``, the entry as written, ``step_log``,
 the file it stands in, and each record the step shows the operator, under its own
 kind: the ``boundary`` entry of a declaration. Exit 0 then. Exit 1 on a refusal,
 whose reason is on stderr: no slot, an answer file that is absent, no regular
-file, no UTF-8 text or blank, a second pin break of a segment, a pin break asked
+file, no UTF-8 text or blank, a second pin break of a segment, a second close of
+a RED, a pin break asked
 for where either pin-history copy is absent or does not read (its way out is the
 broken-state ruling, named as the step of `/ucg-resolve` that writes it), a
 boundary declaration ``lib/boundary.py`` refuses, a broken-state ruling the
 state refuses, a step log that does not read, a write that failed. Exit 2 on a kind the table does not hold, an answer the step does
-not take and arguments it does not take. None of those records a decision. One
+not take (a RED close of an integrity RED among them) and arguments it does not take. None of those records a decision. One
 over a step log that does not read may leave that log's lock file,
 ``resolve/step-log.jsonl.lock``, empty, and a declaration refused over one that
 ended in a piece leaves the entry that names the piece.
@@ -155,7 +169,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from lib import boundary, git_call, launch_steps, pin_common, record_io, ucg_records
+from lib import boundary, git_call, ids, launch_steps, pin_common, record_io, ucg_records
 
 _NOTHING = "resolve_write.py recorded no decision"
 
@@ -384,11 +398,48 @@ def _broken_state(call: Call) -> Step:
     return Step(fields, [])
 
 
+def _red_close_answer(answer: str) -> str:
+    """The id of the RED a close names on the first line of `answer`, `red: <RED id>`, white space around the id no part
+    of it; the lines after that one are the operator's answer to that RED, which is not blank."""
+    first, _line_feed, words = answer.partition("\n")
+    key, _colon, named = first.partition(":")
+    red = named.strip()
+    if key == "red" and ids.RED_ID.fullmatch(red) and words.strip():
+        return red
+    raise AnswerRefused(
+        "the RED close takes an answer whose first line is `red: <RED id>`, the id of the preflight RED it closes as "
+        "`.preflight-reds.json` holds it, and whose lines after that one are the operator's answer to that RED, which is "
+        "not blank"
+    )
+
+
+def _red_close(call: Call) -> Step:
+    """The close of a preflight RED, named by its id. The answer is read first; then an integrity RED is refused, whatever
+    the step log holds, and so is a RED a close in the step log closes already, by the reader red_ids.py honours
+    (launch_steps.red_closes). The step writes no record, and reads and changes no file under the implementation
+    artifacts."""
+    red = _red_close_answer(call.answer)
+    if not launch_steps.red_overridable(red):
+        raise AnswerRefused(
+            f"the RED {red} is an integrity RED, of a kind no close drops: its exits are restoring the input, a re-pin, a "
+            "tip ruling or a readable code host, so record no close for it"
+        )
+    closed = launch_steps.red_closes(call.common_dir).get(red)
+    if closed is not None:
+        raise CallSpent(
+            f"the step log closes the RED {red} already, by the entry written at {closed['written_at']}: nothing is left "
+            "to close. The way out: re-apply the override from `.preflight-reds.json`, which drops that RED. Do not make "
+            "the same call again"
+        )
+    return Step({launch_steps.RED_ID_KEY: red}, [])
+
+
 # Each kind of step-log entry this script writes, and the function of its step.
 STEPS: dict[str, Callable[[Call], Step]] = {
     launch_steps.BOUNDARY_DECLARATION: _boundary,
     launch_steps.PIN_BREAK_RULING: _pin_break,
     launch_steps.BROKEN_STATE_RULING: _broken_state,
+    launch_steps.RED_CLOSE: _red_close,
 }
 
 
