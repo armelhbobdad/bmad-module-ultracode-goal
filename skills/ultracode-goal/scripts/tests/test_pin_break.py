@@ -359,28 +359,65 @@ def _consumed_once_problems(pinned: _Pinned) -> list[str]:
     _change_a_pinned_input(pinned, 62)
     copies = (pinned.copies / "pin.json", pinned.state_root / "pin" / "pin.json")
     pins, record = [path.read_bytes() for path in copies], _segment_file(pinned).read_bytes()
+    logs = {"a pin-history copy": _histories(pinned), "a step-log listing": sorted(_segment_file(pinned).parent.glob("step-log-listing*"))}
+    assert all(logs.values())
+    held = {path: path.read_bytes() for paths in logs.values() for path in paths}
     done = pinned.fixture.run(script=preflight, kernel_form=True)
     if done.returncode != 0 or "launch" in json.loads(done.stdout) or _segment_file(pinned).read_bytes() != record:
         problems.append("the next preflight ran a launch step")
     if [path.read_bytes() for path in copies] != pins:
         problems.append("a pin copy changed")
+    problems += [f"{name} changed" for name, paths in logs.items() if any(path.read_bytes() != held[path] for path in paths)]
     return problems
 
 
-@pytest.mark.parametrize("case", ["the-shipped-launch", "seeded-a-launch-that-leaves-the-entrys-sha256-out"])
-def test_break_consumed_once(case, launch_repository, tmp_path):
-    scripts = _SCRIPTS
-    if case.startswith("seeded"):
-        scripts = _seeded_copy(tmp_path, "preflight_check.py", _LEAVES_THE_HASH_OUT, wraps=(), before=_MAIN_GUARD).parent
-    problems = _consumed_once_problems(_Pinned(launch_repository, tmp_path, scripts))
-    if case.startswith("seeded"):
-        assert problems == [
+# A copy of preflight that writes `does` at each preflight that runs no segment launch.
+_WRITES_WITH_NO_LAUNCH = """
+
+_sample_shipped_launch = _segment_launch
+
+
+def _segment_launch(project_root, report, options):
+    launch = _sample_shipped_launch(project_root, report, options)
+    if launch is None:
+        common_dir = ucg_records.find_common_dir(project_root)
+        segment = pin_common.current_segment(common_dir)
+        {does}
+    return launch
+"""
+_A_RULING = '{"schema": 1, "class": "ruling", "reason": "pin-break", "segment": segment}'
+_NOT_ONCE = {
+    "seeded-a-launch-that-leaves-the-entrys-sha256-out": (
+        _LEAVES_THE_HASH_OUT,
+        (),
+        [
             "no entry the launch appended to the segment record holds the ruling's sha256",
             "the next preflight ran a launch step",
             "a pin copy changed",
-        ]
-        return
-    assert problems == []
+            "a pin-history copy changed",
+            "a step-log listing changed",
+        ],
+    ),
+    "seeded-a-preflight-with-no-launch-that-lists-the-step-log": (
+        _WRITES_WITH_NO_LAUNCH.format(does="launch_steps.list_step_log(common_dir, segment, since=segment)"),
+        ("_segment_launch",),
+        ["a step-log listing changed"],
+    ),
+    "seeded-a-preflight-with-no-launch-that-writes-a-pin-history-line": (
+        _WRITES_WITH_NO_LAUNCH.format(does=f"pin_common.append_history(common_dir, {_A_RULING})"),
+        ("_segment_launch",),
+        ["a pin-history copy changed"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ["the-shipped-launch", *_NOT_ONCE])
+def test_break_consumed_once(case, launch_repository, tmp_path):
+    scripts, expected = _SCRIPTS, []
+    if case in _NOT_ONCE:
+        added, wraps, expected = _NOT_ONCE[case]
+        scripts = _seeded_copy(tmp_path, "preflight_check.py", added, wraps=wraps, before=_MAIN_GUARD).parent
+    assert _consumed_once_problems(_Pinned(launch_repository, tmp_path, scripts)) == expected
 
 
 # ---------------------------------------------------------------------------
@@ -720,6 +757,8 @@ def test_second_break_names_exits(case, launch_repository, tmp_path):
 # What the refusal of a pin break says of a ruling that waits, and the words it names a time with that its entry does not give.
 _WAITS = "holds a pin-break ruling no launch has consumed"
 _NO_TIME = "a time its entry does not give"
+# What it says the first of its two ways out leaves.
+_STILL_SPENT = "Restoring the inputs alone leaves the ruling waiting, and the next launch still spends the segment's one pin break on it."
 
 
 def _waiting(pinned: _Pinned) -> None:
@@ -772,6 +811,8 @@ _WAITING = {
     "a-ruling-added-by-hand-naming-a-later-segment": lambda pinned: _added_by_hand(pinned, segment=_LATER),
     "a-ruling-the-step-wrote-after-one-a-launch-consumed": _after_one_a_launch_consumed,
     "a-ruling-the-step-wrote-before-a-declaration-added-by-hand": _before_a_declaration_added_by_hand,
+    "a-ruling-the-step-wrote-before-a-broken-state-ruling-added-by-hand": lambda pinned: _waiting(pinned)
+    or _by_hand(pinned, json.dumps(_BROKEN_STATE_RULING) + "\n"),
 }
 
 
@@ -851,12 +892,26 @@ def test_unconsumed_break_names_exits(case, launch_repository, tmp_path):
     made = _NAMED_TIMES[case](pinned)
     said = _refused(pinned, _ASKED_AGAIN)
     waits = f"the step log {_log(pinned)} {_WAITS}, written at {made}: it waits for the next segment launch, which consumes it"
-    assert said == f"{_OPENING}{waits}. {_WAYS_OUT}"
+    ways, again = _WAYS_OUT.split(" Do not make the same call again", 1)
+    assert said == f"{_OPENING}{waits}. {ways} {_STILL_SPENT} Do not make the same call again{again}"
     if case == "the-ruling-the-step-wrote":
         # The second way out is one: the launch after the declaration consumes both, and opens a segment that has had no
         # pin break.
         _in_a_new_segment(pinned, _declaration(5))
         assert _recorded(pinned, _ASKED_AGAIN)["segment"] == pinned.segment
+
+
+def test_the_inputs_restored_leave_the_ruling_waiting(launch_repository, tmp_path):
+    """What the refusal says of its first way out: the ruling is no less consumed, and the segment's one break is spent."""
+    pinned = _Pinned(launch_repository, tmp_path)
+    layer = pinned.repo / "_bmad" / "custom" / "ultracode-goal.toml"
+    assert not layer.exists()
+    [old, _] = _pins(pinned)
+    _waiting(pinned)
+    layer.unlink()
+    launch = _launches(pinned)
+    assert (launch["reason"], launch["segment"], launch["pin_digest"]) == ("pin-break", pinned.segment, old["pin_digest"])
+    assert "has had its one pin break" in _refused(pinned, _ASKED_AGAIN)
 
 
 def test_the_answer_is_read_before_a_waiting_ruling_is_looked_for(launch_repository, tmp_path):
@@ -970,10 +1025,10 @@ _CANNOT_BE_TOLD = {
 }
 # A copy of the step that moves a step log aside where it does not read, and so writes the entry to a new one.
 _MOVES_A_STEP_LOG_THAT_DOES_NOT_READ_ASIDE = (
-    "_sample_shipped_breaks = _unconsumed_breaks\n\n\n"
-    "def _unconsumed_breaks(common_dir):\n"
+    "_sample_shipped_reading = _unconsumed\n\n\n"
+    "def _unconsumed(common_dir, kind):\n"
     "    try:\n"
-    "        return _sample_shipped_breaks(common_dir)\n"
+    "        return _sample_shipped_reading(common_dir, kind)\n"
     "    except record_io.RecordError:\n"
     "        log = ucg_records.record_path('step-log', common_dir)\n"
     "        log.rename(log.with_name('sample-aside.jsonl'))\n"
@@ -985,7 +1040,7 @@ _MOVES_A_STEP_LOG_THAT_DOES_NOT_READ_ASIDE = (
 def test_waiting_rulings_that_cannot_be_told(case, launch_repository, tmp_path):
     scripts = _SCRIPTS
     if case.startswith("seeded"):
-        scripts = _seeded_copy(tmp_path, _WRITER, _MOVES_A_STEP_LOG_THAT_DOES_NOT_READ_ASIDE, wraps=("_unconsumed_breaks",), before="\ndef main(").parent
+        scripts = _seeded_copy(tmp_path, _WRITER, _MOVES_A_STEP_LOG_THAT_DOES_NOT_READ_ASIDE, wraps=("_unconsumed",), before="\ndef main(").parent
     pinned = _Pinned(launch_repository, tmp_path, scripts)
     brings, spoil, cause = _CANNOT_BE_TOLD.get(case, _CANNOT_BE_TOLD["a-step-log-with-a-bad-line"])
     path = brings(pinned)
@@ -1053,8 +1108,9 @@ def test_a_refused_break_names_the_piece_the_step_log_ended_in(cause, launch_rep
     _by_hand(pinned, '{"schema": 1, "entry": "pin-br')
     held = _log(pinned).read_bytes()
     done = pinned.session(_write(pinned, _ASKED_AGAIN, kind=_KIND)).done
-    *noted, line = done.stderr.splitlines()
+    told, *noted, line = done.stderr.splitlines()
     assert (done.returncode, done.stdout) == (1, "") and line.startswith(_OPENING) and said in line
+    assert told.startswith(f"note: {_log(pinned)}: ") and "If you added that line by hand" in told
     assert [note.rpartition(": ")[2] for note in noted] == notes
     after = _log(pinned).read_bytes()
     assert after.startswith(held) and len(after.splitlines()) == len(held.splitlines()) + 1

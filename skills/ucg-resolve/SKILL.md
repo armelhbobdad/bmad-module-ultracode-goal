@@ -239,11 +239,12 @@ the same call again: show the operator that line, which names the way out.
 This step is for an operator a refusal sent here for it, where the pin library reads the pin
 as broken: two pin copies or two pin-history copies differ, one is absent or does not read, or
 pin copy 1 names the folder's old place, after a move or a copy of the repository folder.
-First write `stands:` alone to the answer file and make the call above with the kind `broken-state-ruling`. It records nothing,
-exits 2, and prints what each of the four files of the pin holds, the copy names it takes and,
-after a move or a copy, the old state root with the kinds of records left there. Show the
-operator that text as printed and ask which pin-history copy's opt-in set stands; choose none
-yourself. The answer file then holds their choice, and their own words where they give some:
+First write `stands:` alone to the answer file and make the call above with the kind
+`broken-state-ruling`. It records nothing, exits 2, and prints what each of the four files of
+the pin holds, the copy names it takes and, after a move or a copy, the old state root with
+the kinds of records left there and the runs still open there. Show the operator that text as
+printed and ask which pin-history copy's opt-in set stands; choose none yourself. The answer
+file then holds their choice, and their own words where they give some:
 
 ```
 stands: <copy>

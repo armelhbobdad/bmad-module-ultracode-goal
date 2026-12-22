@@ -194,9 +194,8 @@ def _refuse_a_launch_that_is_due(common_dir, segment: str | None) -> None:
         raise DeclarationSpent(f"{named}, so there is none to end, and a launch is due already. The way out: run {launch}. {spent}")
     declared = [entry for entry, _digest in launch_steps.pending_entries(common_dir) if entry.get("entry") == DECLARATION]
     if declared:
-        made = declared[-1].get("written_at", "a time its entry does not give")
         raise DeclarationSpent(
-            f"a boundary declaration made at {made} stands in the step log, and no launch has consumed it. The way out: run "
+            f"a boundary declaration made at {launch_steps.time_of(declared[-1])} stands in the step log, and no launch has consumed it. The way out: run "
             f"{launch}, which consumes it and opens the next segment. {spent}"
         )
 

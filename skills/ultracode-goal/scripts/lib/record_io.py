@@ -549,12 +549,25 @@ def _nested_past(value: object, levels: int) -> bool:
     return False
 
 
+def _moved(data: bytes, starts: list[int], entries: list[dict | None], refusal: str) -> bool:
+    """Whether the line `refusal` names, of a log holding `data`, is a cut-line entry that names the bytes right before
+    it in all but their offset."""
+    line = _LINE_NUMBER.search(refusal)
+    index = int(line.group(1)) - 1 if line else 0
+    named = (entries[index] or {}).get(CUT_LINE_KEY)
+    length = named.get("length") if isinstance(named, dict) else None
+    if isinstance(length, bool) or not isinstance(length, int) or not 0 < length <= starts[index]:
+        return False
+    return hashlib.sha256(data[starts[index] - length : starts[index]]).hexdigest() == named.get("sha256")
+
+
 def _operator_entries(data: bytes, check, note) -> list[dict]:
     """Every entry of a log holding `data` that the operator writes by hand, the step log, in order, by the rule the
     fenced log_entries keeps, read in the bytes _operator_lines gives: a line that holds only white space is no entry,
     and a last line no line feed ends is read as that line ended by one. A line after the last whole entry refuses the
     log, since it can be the operator's own: what an append of UCG's cut off there refuses it too, until the next append
-    names it. So does an entry UCG cannot write back as a line (encode_line: a NaN or infinite number, or a lone
+    names it. So does a cut-line entry that names other bytes than the run right before it, and where an earlier line
+    taken out moved those bytes the refusal says so. So does an entry UCG cannot write back as a line (encode_line: a NaN or infinite number, or a lone
     surrogate) or one nested more than _OPERATOR_LEVELS deep, and a line nested deeper than Python's JSON reader goes
     reads as one that is not a whole entry. Each refusal and note names a line by its number in the file."""
     kept, numbers = _operator_lines(data)
@@ -571,7 +584,13 @@ def _operator_entries(data: bytes, check, note) -> list[dict]:
     except NewerSchemaError:
         raise
     except RecordError as error:
-        raise RecordError(in_file(str(error))) from None
+        said = in_file(str(error))
+        if _moved(kept, starts, entries, str(error)):
+            said += (
+                "; it names the bytes right before it by another offset, so an earlier line of this log was taken out, added "
+                "or changed since, and the log reads again once its earlier lines are back as they were"
+            )
+        raise RecordError(said) from None
     for index in indexes:
         if _nested_past(entries[index], _OPERATOR_LEVELS):
             raise RecordError(
