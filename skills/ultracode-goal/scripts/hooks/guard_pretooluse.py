@@ -8709,7 +8709,7 @@ _HEADLESS_RULE = "G-attended-step-02"
 _MID_STORY_RULE = "G-attended-step-03"
 # What the functions below read that the ucg_records copy does not hold, each as the kernel writes it: the mode of a
 # headless run (run_launch.py), and of lib/ucg_records.py the reason of the end a launch writes of a run whose process is
-# gone, the highest schema read of a tip record's entries, and two kinds of them with the key of a story's outcome.
+# gone or cannot be told live from gone, the highest schema read of a tip record's entries, and two kinds of them with the key of a story's outcome.
 _HEADLESS_MODE = "headless"
 _SESSION_GONE = "session-gone"
 _TIP_SCHEMA = 1
@@ -8840,8 +8840,8 @@ def _headless_run(common_dir: str, hook_input: dict, process: Process | None, re
 
 def _open_run(common_dir: str, hook_input: dict, process: Process | None) -> dict | None:
     """The run the session belongs to (run_of) while it has not ended for that session, as lib/ucg_records.py's run_ended
-    tells it: the end a launch wrote because the run's process was gone is none for the session the record names by its
-    id, which goes on in another process. None, too, where the run-history chain does not read, since whether the run
+    tells it: the end a launch wrote because the run's process was gone, or could not be told, is none for the session the
+    record names by its id, which goes on. None, too, where the run-history chain does not read, since whether the run
     ended is not known then."""
     run, chain = run_of(common_dir, hook_input, process), _run_log("run-history", common_dir)
     if run is None or chain is None:

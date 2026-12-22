@@ -270,8 +270,8 @@ Exit 0 iff branch+hooks+env+skills are armed and the Claude Code version is
 not below a minimum, and no story start below sets `armed` false (one the limit
 on failed rounds stops, or one at that limit with its escalation sidecar open);
 the latch, the tracked fact and
-the story block never move the exit code, because they inform model-owned actions rather than certify
-them. `armed` certifies what `.claude/settings.local.json` holds, not that
+the rest of the story block never move the exit code, because they inform model-owned actions rather
+than certify them. `armed` certifies what `.claude/settings.local.json` holds, not that
 the running Claude Code session loaded those hooks, which no script can see:
 preflight step 5's last bullet proves that with a `git commit --dry-run` the
 guard must refuse (references/preflight.md).

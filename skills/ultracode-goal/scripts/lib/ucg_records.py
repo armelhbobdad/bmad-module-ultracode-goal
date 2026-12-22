@@ -859,8 +859,8 @@ _RUN_SCHEMA = 1
 # The entries of the run-history chain that open a run and that end it.
 RUN_LAUNCH_ENTRY = "run-launch"
 RUN_END_ENTRY = "run-end"
-# The reason of the run-end entry a launch writes of a run whose process is gone, as lib/vocab.py names it; the end a run
-# writes itself has none.
+# The reason of the run-end entry a launch writes of a run whose process is gone, or cannot be told live from gone, as
+# lib/vocab.py names it; the end a run writes itself has none.
 SESSION_GONE = "session-gone"
 # The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost.
 LAUNCH_FIELDS = ("run_id", "segment", "session_id", "pid", "start_time", "mode", "written_at")
@@ -1010,8 +1010,9 @@ def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | N
 
 def run_ended(chain: list[dict], run: dict, hook_input: dict) -> bool:
     """Whether the run-history chain `chain` says that `run`, the record run_of gives for the session of `hook_input`, has
-    ended for that session. A launch ends a run whose process is gone, and the session the record names by its id may be
-    going on in another process, resumed: that end (SESSION_GONE) is none for it."""
+    ended for that session. A launch ends a run whose process is gone, or cannot be told live from gone, and the session
+    the record names by its id may be going on, resumed in another process where its own is gone: that end (SESSION_GONE)
+    is none for it."""
     ends = [entry.get("reason") for entry in chain if entry.get("entry") == RUN_END_ENTRY and entry.get("run_id") == run["run_id"]]
     resumed = run["session_id"] == hook_input.get("session_id")
     return any(not resumed or reason != SESSION_GONE for reason in ends)

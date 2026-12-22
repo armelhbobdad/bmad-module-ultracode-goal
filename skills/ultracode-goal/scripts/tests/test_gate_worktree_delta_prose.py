@@ -1650,7 +1650,7 @@ _GAP_ROUTE_SENTENCES = {
         # a non-critical defect in an earlier story's code the dev step reports;
         # it names no gap and routes none.
         ("One heading per Epic, then a row per parked item; `status` is `open` at ", "1bce226809e3"),
-        ("Only non-gate-blocking work (CONCERNS, non-critical findings, parked dec", "cf302cd47862"),
+        ("Only non-gate-blocking work (CONCERNS, non-critical findings, parked dec", "e26999310a8d"),
         # Reviewed (#221): the red sweep's re-loop leaves an owned line out of its
         # findings; the red alone ends the cycle.
         ("Then take the `reloop` route under \"Route on the verdict\" with the red a", "29688baf0ae3"),
@@ -1665,10 +1665,10 @@ _GAP_ROUTE_SENTENCES = {
     ),
     "gate-model.md": (
         ("A `gate-gap:` row is neither, whatever its criterion's priority: it reac", "ebba9c527611"),
-        ("This is reinforced by the routing invariant in Stage 5: **a P0/critical ", "08bbb9c0834a"),
+        ("This is reinforced by the routing invariant in Stage 5: **a P0/critical ", "bf98064fd1d4"),
     ),
     "how-it-works.md": (
-        ("The **deferred-work ledger** (at `deferred_work_path`, outside the run f", "5ec2c7433cc7"),
+        ("The **deferred-work ledger** (at `deferred_work_path`, outside the run f", "7ff8474df39c"),
     ),
     "backfill fragment": (
         ("A `gate-gap:` line never changes the route a verdict takes: on a `reloop", "40555bb9276c"),
@@ -2738,7 +2738,7 @@ _HOOK_REJECTION_SENTENCES = {
         # Reviewed: it now names the verdict the story advanced on, `advance` or
         # `defer`; it answers no hook and commits nothing.
         ("A run that stopped on an `evidence-commit-rejected` escalation keeps the", "b3906fe95f18"),
-        ("A story whose escalation is still open (`escalation-<story_id>.json` on ", "bf4f22ebfb70"),
+        ("A story whose escalation is still open (`escalation-<story_id>.json` on ", "742c8c61fb57"),
         # Reviewed: the routes whose run-end call closes no Epic, a run whose
         # last evidence commit a hook rejected among them; it answers no hook
         # and commits nothing.
@@ -3901,8 +3901,8 @@ _BACKFILLED_NOT_PARKED = (
     "(\"An owned `gate-gap:` line is not this story's to close\", under the same section)."
 )
 _GATE_MODEL_LEDGER = (
-    "Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, and the coverage gaps automate "
-    "logged as `gate-gap:` lines that are still open) reaches the deferred-work ledger; a FAIL or a P0/critical "
+    "Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, the part of a criterion only CI can "
+    "judge, and the coverage gaps automate logged as `gate-gap:` lines that are still open) reaches the deferred-work ledger; a FAIL or a P0/critical "
     "finding re-loops within budget or escalates. A `gate-gap:` row is neither, whatever its criterion's priority: it "
     "reaches the ledger at `med` severity and never re-loops or escalates the story."
 )
@@ -3918,8 +3918,8 @@ def _gap_rows_stay_on_the_ledger(gate: str, gate_model: str) -> bool:
     return bool(
         _LEDGER_ROW in flat
         and _NEITHER in flat
-        and "Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, and the rows open "
-        "`gate-gap:` lines become) is allowed onto the ledger." in invariant
+        and "Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, the part of a criterion only "
+        "CI can judge, and the rows open `gate-gap:` lines become) is allowed onto the ledger." in invariant
         and "If you find yourself about to write a FAIL or a critical finding to the ledger, you are violating the "
         "gate: re-loop or escalate instead. " + _INVARIANT_ROW in invariant
         and severity == _SEVERITY_BAR
@@ -5754,8 +5754,8 @@ _GATE_MODEL_UNKILLED = (
     "gap that no later pass writes another test for while that code stands."
 )
 _HOW_IT_WORKS_LEDGER = (
-    "only non-gate-blocking work lands here (CONCERNS, non-critical findings, parked decisions, and the coverage gaps "
-    "the gate's automate pass logged that are still open, at `med` severity whatever their priority); a P0/critical "
+    "only non-gate-blocking work lands here (CONCERNS, non-critical findings, parked decisions, the part of a criterion "
+    "only CI can judge, and the coverage gaps the gate's automate pass logged that are still open, at `med` severity whatever their priority); a P0/critical "
     "FAIL is never deferred."
 )
 _TROUBLESHOOTING_ORDER = (

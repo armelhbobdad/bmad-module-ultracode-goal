@@ -1283,6 +1283,14 @@
       "words": "the gate's invariant says re-loop or escalate, with no budget, so the pinned sentence follows it"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_owned_gap_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "6a1a6dd85dc7801c41212f2200c008c185e60c0ae36ddbfb9ea2ad85c6e732a2",
+      "words": "the pins of what the ledger takes name the part of a criterion only CI can judge"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_gate_pass_over_turn_ceiling.py",
       "done": [
         "changed",
@@ -1878,12 +1886,29 @@
       "words": "the sentence on what the re-assertion sweep's exit 0 asserts was read again with the route of the limit on failed rounds in its list, and the preflight stage's sentence on a resume's refused settings write no longer speaks of a hook, so its entry goes"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed",
+        "reviewed list extended"
+      ],
+      "outside": "72a7eaa4e10151c9130a7a418ca929d37aa951fa78afc450d3e54455ecf81c84",
+      "words": "the pins of what the ledger takes name the part of a criterion only CI can judge, in the stage text and on two docs pages; the list of reviewed sentences holds the new text of four of them, one on the kinds of re-loop the gate trail shows as escalated"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
       "done": [
         "helpers changed"
       ],
       "outside": "97d58181ba4aa55ee1b56a12cedc5c36e9f2c2d4c1fa9571457034b5958516c9",
       "words": "the preflight sentence on the resolved values gains the limit on failed rounds, so its digest in the reviewed list follows; it still names the turn ceiling as a value for the record"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_execute_flaky_red_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "686ac503c74351245466b4d36797963145f994d057f42a852441e82e849c464e",
+      "words": "the pins of what the ledger takes name the part of a criterion only CI can judge"
     }
   ]
 }

@@ -1,0 +1,201 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pytest"]
+# ///
+"""What the docs pages, the stage files and the scripts' own texts say of the limit on failed rounds, of the runs a
+launch ends and of a boundary, held against the code.
+
+- The list of escalation kinds in references/execute.md names each kind of lib/vocab.py that a story stops with, but for
+  the two hand-offs the same file sets out elsewhere.
+- docs/_internal/STABILITY.md names the turn and round guards of customize.toml.
+- Each sentence of `_SAID` stands once in its file. Its seeded twin, the same file with the words the sentence replaced,
+  must be reported.
+
+Stdlib + pytest only.
+"""
+
+from __future__ import annotations
+
+import sys
+import tomllib
+from pathlib import Path
+
+import pytest
+
+_SCRIPTS = Path(__file__).resolve().parents[1]
+_ROOT = _SCRIPTS.parents[2]
+_SKILL = "skills/ultracode-goal/"
+sys.path.insert(0, str(_SCRIPTS))
+
+from lib import vocab  # noqa: E402
+
+# The hand-offs, which references/execute.md sets out where it says how a run splits a story.
+_HAND_OFFS = {"story-decomposed", "defined-not-driven"}
+
+# Where a text says it, what it says, and what it said before.
+_SAID = {
+    "the-toolbox-the-skill-orchestrates": (
+        _SKILL + "SKILL.md",
+        "(`bmad-sprint-planning`, `bmad-code-review`, `bmad-retrospective`)",
+        "(`bmad-sprint-planning`, `bmad-code-review`, `bmad-correct-course`, `bmad-retrospective`)",
+    ),
+    "the-toolbox-the-architecture-page-names": (
+        "docs/architecture.md",
+        "`bmad-sprint-planning`, `bmad-code-review`, `bmad-retrospective`, and UCG's own story skills",
+        "`bmad-sprint-planning`, `bmad-code-review`, `bmad-correct-course`, `bmad-retrospective`, and UCG's own story skills",
+    ),
+    "the-escalated-reloops-of-the-gate-trail": (
+        _SKILL + "references/finalize.md",
+        "an amendment of its own AC or a change of the planning documents, or of one the gate loop's limit on failed rounds stopped;",
+        "or an amendment of its own AC;",
+    ),
+    "what-the-close-of-an-epic-prints": (
+        _SKILL + "references/finalize.md",
+        "and each pin break and re-arm of the Epic's segments (`breaks_and_rearms`).",
+        "and every step-log entry since the last pin.",
+    ),
+    "what-the-ledger-takes": (
+        _SKILL + "references/gate.md",
+        "parked decisions, the part of a criterion only CI can judge, and the rows open `gate-gap:` lines become)",
+        "parked decisions, and the rows open `gate-gap:` lines become)",
+    ),
+    "what-the-ledger-takes-on-the-gate-model-page": (
+        "docs/gate-model.md",
+        "parked decisions, the part of a criterion only CI can judge, and the coverage gaps automate logged",
+        "parked decisions, and the coverage gaps automate logged",
+    ),
+    "what-the-ledger-takes-on-the-stages-page": (
+        "docs/how-it-works.md",
+        "parked decisions, the part of a criterion only CI can judge, and the coverage gaps the gate's automate pass logged",
+        "parked decisions, and the coverage gaps the gate's automate pass logged",
+    ),
+    "the-limit-in-the-preflight-report": (
+        _SKILL + "references/preflight.md",
+        "max_failed_rounds: int, max_failed_rounds_fallback: str,",
+        "",
+    ),
+    "the-way-back-after-a-stop-on-the-mode": (
+        _SKILL + "references/preflight.md",
+        "After a stop on the permission mode alone, the way back in is a session in Auto Mode, or an attended launch whose operator "
+        "accepts the mode; after any other, name `/ucg-resolve` as the way back in:",
+        "Name `/ucg-resolve` as the way back in:",
+    ),
+    "the-runs-a-launch-leaves-open": (
+        _SKILL + "references/preflight.md",
+        "one whose process cannot be told live from gone stays open here, until a segment launch consumes a boundary declaration.",
+        "",
+    ),
+    "who-closes-a-run-left-open": (
+        _SKILL + "references/preflight.md",
+        "or, where that cannot be told, a segment launch that consumes a boundary declaration does.",
+        "",
+    ),
+    "the-line-of-a-run-end-that-failed": (
+        _SKILL + "scripts/run_launch.py",
+        'Where that cannot be " "told, the segment launch that consumes a boundary declaration closes it."',
+        "",
+    ),
+    "the-reasons-of-a-run-end": (
+        _SKILL + "scripts/lib/vocab.py",
+        "is gone, or, where that launch consumes a boundary declaration, cannot be told live from gone:",
+        "is gone:",
+    ),
+    "the-exit-code-of-the-sweep": (
+        _SKILL + "scripts/preflight_check.py",
+        "the latch, the tracked fact and the rest of the story block never move the exit code",
+        "the latch, the tracked fact and the story block never move the exit code",
+    ),
+    "the-limit-beside-the-turn-budget": (
+        "docs/architecture.md",
+        "Beside these layers stands the **limit on failed rounds**, which reads no turn count: at `max_failed_rounds` failed checks in "
+        "a row (3 by default), from the gate or from the review step, `preflight_check.py` stops the story before its next fix round "
+        "is planned, and the run asks the operator.",
+        "",
+    ),
+    "the-limit-among-the-knobs": (
+        "docs/architecture.md",
+        "the limit on failed checks in a row (`max_failed_rounds`),",
+        "",
+    ),
+    "the-limit-in-troubleshooting": (
+        "docs/troubleshooting.md",
+        "The limit on failed rounds is a bound apart: at `max_failed_rounds` failed checks in a row (3 by default) the story stops "
+        "before its next fix round and asks, whatever its turn count, and `/ucg-resolve` grants it more.",
+        "",
+    ),
+    "the-limit-in-the-comparison": (
+        "docs/comparison.md",
+        "UCG by `max_failed_rounds` (default 3), where a story that failed that many checks in a row, at the gate or in code review, "
+        "stops and asks before its next fix round, and by `max_turns_per_story`,",
+        "UCG by `max_turns_per_story`,",
+    ),
+    "the-bounds-of-the-stable-keys": (
+        "docs/_internal/STABILITY.md",
+        "The runaway bounds are turns, via `max_turns_per_story`, and failed checks in a row, via `max_failed_rounds`, never tokens.",
+        "The runaway bound is turns only, via `max_turns_per_story`.",
+    ),
+    "what-a-gate-fail-does": (
+        "docs/gate-model.md",
+        "| `FAIL` | `reloop` | hand the findings to `ucg-dev-story` as a fix round, re-run the story within the turn budget and the "
+        "limit on failed rounds |",
+        "| `FAIL` | `reloop` | run `bmad-correct-course`, re-run the story within budget |",
+    ),
+    "the-reloop-in-the-stage-chart": (
+        "docs/how-it-works.md",
+        'Correct["Fix round via ucg-dev-story"]',
+        'Correct["bmad-correct-course"]',
+    ),
+    "the-reloop-in-the-gate-stage": (
+        "docs/how-it-works.md",
+        "then hand the items to `ucg-dev-story` to fix and re-run the story within the remaining budget and the limit on failed rounds)",
+        "then run `bmad-correct-course` and re-run the story within the remaining budget)",
+    ),
+}
+
+
+def _text(path: str) -> str:
+    return " ".join((_ROOT / path).read_text(encoding="utf-8").split())
+
+
+@pytest.mark.parametrize("copy", ["shipped", "seeded"])
+@pytest.mark.parametrize("case", list(_SAID))
+def test_a_text_says_what_the_code_does(case, copy):
+    path, said, before = _SAID[case]
+    text = _text(path)
+    if copy == "seeded":
+        assert text.count(said) == 1, said
+        text = text.replace(said, before)
+    assert (text.count(said) == 1) is (copy == "shipped")
+
+
+def _kinds_left_out(stage_text: str) -> list[str]:
+    """The kinds of lib/vocab.py the list of kinds under "Escalation sidecar" names nowhere."""
+    listed = stage_text.split("### Escalation sidecar", 1)[1].split("**An escalated story keeps no gate build.**", 1)[0]
+    return [kind for kind in vocab.ESCALATION_KINDS if kind not in _HAND_OFFS and f"`{kind}`" not in listed]
+
+
+@pytest.mark.parametrize("copy", ["shipped", "seeded"])
+def test_the_stage_text_lists_every_kind_a_story_stops_with(copy):
+    stage_text = _text(_SKILL + "references/execute.md")
+    if copy == "seeded":
+        head, listed = stage_text.split("### Escalation sidecar", 1)
+        stage_text = head + "### Escalation sidecar" + listed.replace("`failed-round-limit`", "a stop")
+    assert _kinds_left_out(stage_text) == ([] if copy == "shipped" else ["failed-round-limit"])
+
+
+@pytest.mark.parametrize("copy", ["shipped", "seeded"])
+def test_the_stable_keys_name_the_guards_of_a_run(copy):
+    """The bounds customize.toml ships for a run, each named among the keys STABILITY.md covers."""
+    shipped = tomllib.loads((_ROOT / _SKILL / "customize.toml").read_text(encoding="utf-8"))["workflow"]
+    guards = [key for key in shipped if key.startswith("max_")]
+    assert {"max_turns_per_story", "max_failed_rounds"} <= set(guards)
+    page = (_ROOT / "docs/_internal/STABILITY.md").read_text(encoding="utf-8")
+    [keys] = [line for line in page.splitlines() if line.startswith("The keys in the shipped `[workflow]` block")]
+    if copy == "seeded":
+        keys = keys.replace(" `max_failed_rounds`,", "")
+    assert [key for key in guards if f"`{key}`" not in keys] == ([] if copy == "shipped" else ["max_failed_rounds"])
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))

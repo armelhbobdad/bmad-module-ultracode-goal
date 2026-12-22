@@ -895,7 +895,10 @@ def _end(epic_close: bool = False) -> dict:
 
 def _run_end(epic_close: bool) -> int:
     """`--end`, with `--epic-close` where `epic_close` is true, and its refusals; the exit code."""
-    left = "A run left open stays so until its `claude` process is gone: a later launch closes it then."
+    left = (
+        "A run left open stays so until its `claude` process is gone: a later launch closes it then. Where that cannot be "
+        "told, the segment launch that consumes a boundary declaration closes it."
+    )
     try:
         ended = _end(epic_close)
     except ucg_records.HandoffMissing as missing:
