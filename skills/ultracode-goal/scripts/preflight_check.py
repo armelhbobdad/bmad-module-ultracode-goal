@@ -3184,11 +3184,11 @@ def _recorded_limit_shown(project_root: Path) -> dict:
     return _limit_shown(ucg_records.recorded_limit(common_dir, segment), f"the record of {segment}")
 
 
-def _segment_fields(project_root: Path, found: dict, workflow_values: dict | None) -> list[dict]:
+def _segment_fields(project_root: Path, found: dict, workflow_values: dict | None, skill_root: str) -> list[dict]:
     """The segment-record entries of step 3's result, the first naming the checkout step 4 armed and the skill root
     its hook commands name, and of the `--workflow-values` option."""
     entries = [
-        {"entry": "interpreter", **found["interpreter"], **launch_steps.armed_fields(project_root)},
+        {"entry": "interpreter", **found["interpreter"], **launch_steps.armed_fields(project_root, skill_root)},
         {"entry": "tool-paths", **found["tool_paths"]},
     ]
     if workflow_values is not None:
@@ -3335,9 +3335,10 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     holds, which tells that pin pair apart from one broken any other way (pin_common.half_written_by).
 
     A launch that consumes a broken-state ruling refuses first where it could not keep the old pin-history copies
-    (_refuse_what_cannot_be_kept). Its `opt-in` entry holds the set of the last ruling it consumes, the sha256 of each old
-    copy where it lies (_old_histories), and that ruling's step-log entry; its `pin-write` entry holds the same hashes and
-    the ruling's hash, which a launch of the same ruling that stopped after it reads back (_old_history_hashes)."""
+    (_refuse_what_cannot_be_kept), and arms from the folder's own skill copy (launch_steps.own_skill_root). Its `opt-in`
+    entry holds the set of the last ruling it consumes, the sha256 of each old copy where it lies (_old_histories), and
+    that ruling's step-log entry; its `pin-write` entry holds the same hashes and the ruling's hash, which a launch of
+    the same ruling that stopped after it reads back (_old_history_hashes)."""
     settings = launch_steps.read_settings(project_root)
     pin_common.read_inputs(project_root)
     previous = pin_common.current_segment(common_dir)
@@ -3366,7 +3367,8 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     recorded = launch_steps.kept_fields(common_dir, previous)
     last = {} if launched is None else launch_steps.recorded_fields(common_dir, launched, nulls=True)
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
-    launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
+    skill_root = launch_steps.own_skill_root(project_root, common_dir) if rulings else launch_steps.SKILL_ROOT
+    launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings, skill_root)
     pin_common.level_histories(common_dir)
     breaks_and_rearms = _end_segment(common_dir, launched, undecidable)
     # Past every segment folder, not only the current segment: a folder a stopped launch left, whose record does not
@@ -3374,7 +3376,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     # no second follows (seg-99991231T235959Z), no launch made, and it is passed over.
     folders = [name for name in pin_common.segments_latest_first(common_dir) if _followed(name)]
     segment = new_segment_id(folders[0] if folders else None)
-    launch_steps.write_segment_record(common_dir, segment, _segment_fields(project_root, found, options.workflow_values))
+    launch_steps.write_segment_record(common_dir, segment, _segment_fields(project_root, found, options.workflow_values, skill_root))
     _write_plan_rows(common_dir, segment, pin_common.LAUNCH_PLAN_ROWS, "launch", options.epic, rows)
     manifest = pin_common.manifest(project_root, segment)
     listing, listing_digest = launch_steps.list_step_log(common_dir, segment, since=launched)
@@ -3972,7 +3974,8 @@ def _spelling_line(project_root: Path, start: str | None) -> str | None:
     """The line a launch prints where its project root, the skill root it arms from or the start path holds an ASCII
     digit right after a character past ASCII: each such path, and the spelling a kernel call must give it and every
     path under it (`start_check.quoted`); None where none does."""
-    paths = (("the project root", str(project_root)), ("the skill root", launch_steps.SKILL_ROOT), ("the start path", start))
+    [skill_root, *_] = [*launch_steps.hook_roots(launch_steps.read_settings(project_root)), launch_steps.SKILL_ROOT]
+    paths = (("the project root", str(project_root)), ("the skill root", skill_root), ("the start path", start))
     named = [
         f"{label} {path} as {start_check.quoted(path)}"
         for label, path in paths

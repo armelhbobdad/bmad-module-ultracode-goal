@@ -21,6 +21,8 @@ arms the hooks first.
   guard call in the copy leaves of the original.
 - `test_new_root_starts_with_opt_in_set_only`: every file of the new state root
   but the handoff slots, the ones below its `runs/` folder too.
+- `test_a_copy_is_armed_from_its_own_skill_copy`: a copied folder whose original
+  still stands, armed by that launch from the skill copy that lies in it.
 - Beside those: each state `rearm.py` arms such a folder in and each it refuses,
   and a launch typed while it waits for the word; a launch stopped after each of
   its writes; a folder moved back; and a path under the state root that something
@@ -421,6 +423,54 @@ def test_new_root_starts_with_opt_in_set_only(how, pin):  # noqa: F811
         _COPY: hashlib.sha256(kept.read_bytes()).hexdigest(),
         _HISTORY: hashlib.sha256((pinned.state_root / "pin" / "history.jsonl").read_bytes()).hexdigest(),
     }
+
+
+@pytest.mark.parametrize("own", ["whole", "seeded-with-no-hook-scripts"])
+def test_a_copy_is_armed_from_its_own_skill_copy(own, pin):  # noqa: F811
+    """The original still stands, and its guard is the one the copied folder's hook commands name until the launch that
+    consumes the ruling. That launch names the skill copy that lies in the folder, in the hook commands and in the segment
+    record, so the original may go. A folder that holds no such copy keeps the original's."""
+    pinned = pin(inside=True)
+    _same_set(pinned)
+    copied = _elsewhere(pinned, "copied")
+    skill = pinned.script.parents[1]
+    there = copied.repo / skill.relative_to(pinned.repo)
+    assert str(skill) in copied.hook and pinned.script == copied.script
+    if own != "whole":
+        (there / "scripts" / "hooks" / _GUARD).unlink()
+    armed = there if own == "whole" else skill
+    original = (pinned.repo / ".claude" / "settings.local.json").read_bytes()
+    _ruled(copied, _COPY)
+    launch = _launched(copied)
+    settings = json.loads((copied.repo / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+    for event, hook in (("PreToolUse", _GUARD), ("Stop", _STOP_HOOK)):
+        assert _ucg_commands(settings, event, hook) == [_kernel_form(copied.start, hook, str(_common(copied)), armed / "scripts")]
+    [recorded, *_] = _entries(copied.state_root / "segments" / launch["segment"] / "segment.jsonl")
+    assert recorded["skill_root"] == str(armed)
+    assert (pinned.repo / ".claude" / "settings.local.json").read_bytes() == original and _state(pinned) == ("entries", [_SHARED])
+    if own == "whole":
+        pinned.repo.rename(pinned.repo.with_name("sample-aside"))
+    assert copied.script == armed / "scripts" / "run_launch.py"
+    assert "launch" not in _printed(copied.launched(copied.call(_preflight_words(copied))).done.stdout)[-1]
+
+
+def test_a_launch_in_a_copy_spells_the_skill_root_it_armed(pin):  # noqa: F811
+    """The line on how a kernel call must spell a path names the skill copy the launch armed, not the one it ran from."""
+    pinned = pin(inside=True)
+    _same_set(pinned)
+    copied = _elsewhere(pinned, "copied")
+    _ruled(copied, _COPY)
+    # The folder's own name then holds a digit right after a character past ASCII; the original's path holds none.
+    found = copied.repo.rename(copied.repo.with_name("\u9879\u76ee2"))
+    waiting = copied.state_root / "resolve"
+    copied.repo = found
+    shutil.copytree(waiting, _key_root(copied) / "resolve")
+    argv = [copied.start, *_KERNEL_FLAGS, *_preflight_words(copied)]
+    done = subprocess.run(argv, cwd=found, env=pinned.fixture.env, capture_output=True, text=True, timeout=180)
+    assert done.returncode == 0 and "segment" in json.loads(done.stdout)["launch"], done.stderr
+    own = str(found / pinned.script.parents[1].relative_to(pinned.repo))
+    [line] = [line for line in done.stderr.splitlines() if line.startswith("UCG: in every kernel call, write ")]
+    assert f"the skill root {own} as " in line and str(pinned.repo) not in line, line
 
 
 # ---------------------------------------------------------------------------

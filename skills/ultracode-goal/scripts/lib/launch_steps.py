@@ -807,6 +807,25 @@ ARMED_CHECKOUT_KEY = "armed_checkout"
 SKILL_ROOT_KEY = "skill_root"
 
 
+def own_skill_root(project_root, common_dir) -> str:
+    """The skill copy a launch arms from in the checkout at `project_root` where it consumes a broken-state ruling. In a
+    copied repository folder this copy may be the original's, which the hook commands the folder was copied with name:
+    where this copy lies in a checkout of the repository pin copy 1 still names (ucg_records.old_place), and the same
+    place in this checkout holds one with both hook scripts, it is that one. This copy in any other state."""
+    place = ucg_records.old_place(common_dir)
+    # As its path is spelled: a skill folder linked into a checkout lies in that checkout.
+    there = next((folder for folder in Path(SKILL_ROOT).parents if os.path.lexists(folder / ".git")), None)
+    if place is None or there is None:
+        return SKILL_ROOT
+    try:
+        if not ucg_records.same_common_dir(ucg_records.find_common_dir(there), place.common_dir):
+            return SKILL_ROOT
+    except (ucg_records.GitLayoutError, OSError):
+        return SKILL_ROOT
+    own = os.path.join(top_level(project_root), Path(SKILL_ROOT).relative_to(there))
+    return own if all(_readable_file(os.path.join(own, "scripts", "hooks", hook)) for hook in (GUARD_HOOK, STOP_HOOK)) else SKILL_ROOT
+
+
 def armed_fields(project_root, skill_root: str = SKILL_ROOT) -> dict:
     """What a segment-record entry records of an arming of the checkout at `project_root` from the skill copy at
     `skill_root`: the checkout whose local settings file it armed, and the skill root its hook commands name."""

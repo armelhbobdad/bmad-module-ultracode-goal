@@ -261,8 +261,8 @@ make the same call again: show the operator that line, which names the way out.
 In a moved folder whose hook commands name a skill folder that moved with it, the operator
 types `rearm.py` in that folder first, in a terminal outside the session, then you answer from
 a new Claude Code session opened there. In a copied folder UCG's hook commands name the
-original's skill folder, before the launch and after it, since a launch arms from the copy it
-runs from: there `{ucg-root}` is the original's, as Conventions says.
+original's skill folder until that launch, which arms the skill copy that lies in the folder,
+where it holds one: `{ucg-root}` is the original's until then, as Conventions says.
 
 ### A preflight RED's close: `red-close`
 

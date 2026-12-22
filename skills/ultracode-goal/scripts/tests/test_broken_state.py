@@ -362,11 +362,12 @@ def _preflight_words(pinned: _Pinned, *more: str) -> list[str]:
 
 def _launched(pinned: _Pinned) -> dict:
     """What the next segment launch prints, made through the armed guard; `pinned` then names the new segment, its start
-    path, its state root and its guard."""
+    path, its state root, its guard and the scripts beside that guard, the ones it lets through."""
     done = pinned.launched(pinned.call(_preflight_words(pinned))).done
     launch = _printed(done.stdout)[-1]["launch"]
     pin = json.loads((pinned.copies / "pin.json").read_bytes())
     pinned.segment, pinned.start, pinned.hook = launch["segment"], launch["interpreter"]["start_path"], _hook_of(pinned.repo)
+    pinned.script = Path(shlex.split(pinned.hook)[4]).parents[1] / pinned.script.name
     pinned.state_root = Path(pin["state_root"])
     pinned.runs, pinned.slots = pinned.state_root / "runs", pinned.state_root / "runs" / "handoff"
     pinned.__dict__.pop("old_root", None)
