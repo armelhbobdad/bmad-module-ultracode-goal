@@ -8709,7 +8709,7 @@ _HEADLESS_RULE = "G-attended-step-02"
 _MID_STORY_RULE = "G-attended-step-03"
 # What the functions below read that the ucg_records copy does not hold, each as the kernel writes it: the mode of a
 # headless run (run_launch.py), and of lib/ucg_records.py the reason of the end a launch writes of a run whose process is
-# gone or cannot be told live from gone, the highest schema read of a tip record's entries, and two kinds of them with the key of a story's outcome.
+# gone, the highest schema read of a tip record's entries, and two kinds of them with the key of a story's outcome.
 _HEADLESS_MODE = "headless"
 _SESSION_GONE = "session-gone"
 _TIP_SCHEMA = 1
