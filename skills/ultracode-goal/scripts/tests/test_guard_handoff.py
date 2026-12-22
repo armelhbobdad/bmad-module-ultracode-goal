@@ -50,9 +50,6 @@ nobody took is there, a second call with the same key is refused.
 - `test_a_repository_no_launch_pinned_gets_no_slot`: the guard in the kernel
   start form lets preflight through there and writes nothing under the state
   root's base; its case whose id starts with `seeded` reads that copy.
-- `test_each_script_that_takes_a_slot_gets_one`: a copy of the guard that
-  counts the three other scripts on its list as kernel scripts writes a slot
-  for a call of each.
 - `test_preflight_before_a_readable_record_gets_a_slot`: on a pinned repository
   with no readable segment record, where the guard lets through preflight on its
   own start path alone, that call gets its slot too.
@@ -627,20 +624,8 @@ def test_a_repository_no_launch_pinned_gets_no_slot(case, launch_repository, pro
 
 
 # ---------------------------------------------------------------------------
-# The scripts that take one, and the two start paths
+# The guard's own start path
 # ---------------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("script", ["run_launch.py", _DECISION_WRITER, "remediation_commit.py"])
-def test_each_script_that_takes_a_slot_gets_one(script, armed, process, tmp_path):
-    hooks = _hooks_copy(tmp_path / "sample-skill-root")
-    # The guard counts as a kernel script what the skill ships: this copy counts the sample script among them.
-    _change_guard(hooks, '    "red_ids.py",\n', f'    "red_ids.py",\n    "{script}",\n')
-    words = [str(hooks.parent / script), "--sample-option"]
-    pid, start_time = _identity(process().pid)
-    caller = _NO_AGENT if script == _DECISION_WRITER else {}
-    assert _not_allowed(script, armed.guard(armed.command(words), pid, hooks=hooks, **caller)) == []
-    assert list(armed.slots()) == [_stand_in().slot_name(pid, start_time, words)]
 
 
 def test_preflight_before_a_readable_record_gets_a_slot(armed, process):

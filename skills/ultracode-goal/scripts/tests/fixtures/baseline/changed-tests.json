@@ -1704,6 +1704,15 @@
       "words": "the tables the writer check reads hold the skill's new sentence, that seven steps have a kind so far, the grant of more rounds and the two closes that restart a story's count among them, in the place of the one that said four have, and the second call of the writer the skill makes, which lists the pending limit stops; one test function is added for those stops, their grant and the two closes; each earlier function stays as it was"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "outside": "d0f67b8847e68b3222638495399082ca17afc4622ef505e6411935ea05358eca",
+      "words": "the resume rule's check of the words the two scripts print gets a copy of the scripts that print other words beside it, which that check must report"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
       "done": [
         "reviewed list extended"

@@ -1320,7 +1320,13 @@ _RESUME = {
         "launch is held or preflight's check exits 1, and before any story start where `run_launch.py` exits 1.",
     ),
 }
-_ORDERS = ["the-order-in-the-rule", "the-order-in-the-parent-skill", "nothing-else-places-a-launch", "the-words-the-scripts-print"]
+_ORDERS = [
+    "the-order-in-the-rule",
+    "the-order-in-the-parent-skill",
+    "nothing-else-places-a-launch",
+    "the-words-the-scripts-print",
+    "seeded-scripts-that-print-other-words",
+]
 # What each page says of a resume or a run that writes no hook entry on a pinned repository: only one that owes no launch
 # writes none, since a launch arms the hooks.
 _OWES_NONE = "that owes no launch writes no hook entry"
@@ -1396,8 +1402,11 @@ def test_resume_is_relaunch(branch):
         assert [sentence for sentence in _sentences(left) if _LAUNCH_ACTS.search(sentence)] == []
     else:
         check, launch = ((_SKILL_ROOT / "scripts" / name).read_text(encoding="utf-8") for name in ("preflight_check.py", "run_launch.py"))
+        lost = ["waits_on", "way_out"] if branch.startswith("seeded") else []
+        for word in lost:
+            check, launch = (source.replace(f'"{word}"', '"sample_word"') for source in (check, launch))
         named = {check: ("waits_on", "segment", "story_skills", "cc_version", "--no-start"), launch: ("--end", "way_out")}
-        assert [word for source, words in named.items() for word in words if f'"{word}"' not in source] == []
+        assert [word for source, words in named.items() for word in words if f'"{word}"' not in source] == lost
         # The command the rule names stands in preflight's step 1, and the rule spells none of its own.
         preflight = (_SKILL_ROOT / "references" / "preflight.md").read_text(encoding="utf-8")
         step = _section(preflight, "1. Run the mechanical check")
