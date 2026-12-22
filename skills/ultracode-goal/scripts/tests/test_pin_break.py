@@ -970,12 +970,14 @@ _CANNOT_BE_TOLD = {
 }
 # A copy of the step that moves a step log aside where it does not read, and so writes the entry to a new one.
 _MOVES_A_STEP_LOG_THAT_DOES_NOT_READ_ASIDE = (
-    "_sample_shipped_close = _close_end\n\n\n"
-    "def _close_end(log):\n"
+    "_sample_shipped_breaks = _unconsumed_breaks\n\n\n"
+    "def _unconsumed_breaks(common_dir):\n"
     "    try:\n"
-    "        _sample_shipped_close(log)\n"
-    "    except WriteRefused:\n"
-    "        log.rename(log.with_name('sample-aside.jsonl'))\n\n\n"
+    "        return _sample_shipped_breaks(common_dir)\n"
+    "    except record_io.RecordError:\n"
+    "        log = ucg_records.record_path('step-log', common_dir)\n"
+    "        log.rename(log.with_name('sample-aside.jsonl'))\n"
+    "        return []\n\n\n"
 )
 
 
@@ -983,7 +985,7 @@ _MOVES_A_STEP_LOG_THAT_DOES_NOT_READ_ASIDE = (
 def test_waiting_rulings_that_cannot_be_told(case, launch_repository, tmp_path):
     scripts = _SCRIPTS
     if case.startswith("seeded"):
-        scripts = _seeded_copy(tmp_path, _WRITER, _MOVES_A_STEP_LOG_THAT_DOES_NOT_READ_ASIDE, wraps=("_close_end",), before="\ndef main(").parent
+        scripts = _seeded_copy(tmp_path, _WRITER, _MOVES_A_STEP_LOG_THAT_DOES_NOT_READ_ASIDE, wraps=("_unconsumed_breaks",), before="\ndef main(").parent
     pinned = _Pinned(launch_repository, tmp_path, scripts)
     brings, spoil, cause = _CANNOT_BE_TOLD.get(case, _CANNOT_BE_TOLD["a-step-log-with-a-bad-line"])
     path = brings(pinned)
@@ -1038,16 +1040,16 @@ def _an_earlier_record_that_does_not_read(pinned: _Pinned) -> tuple[str, list[st
     return _BAD_LINE, []
 
 
-# Each refusal a pin break meets once the step log's end is closed, by what brings it about.
-_AFTER_THE_CLOSE = {"a-ruling-that-waits": _a_ruling_that_waits, "an-earlier-segments-record-that-does-not-read": _an_earlier_record_that_does_not_read}
+# Each refusal a pin break meets once the piece the step log ends in is named, by what brings it about.
+_AFTER_THE_NAMING = {"a-ruling-that-waits": _a_ruling_that_waits, "an-earlier-segments-record-that-does-not-read": _an_earlier_record_that_does_not_read}
 
 
-@pytest.mark.parametrize("cause", list(_AFTER_THE_CLOSE))
+@pytest.mark.parametrize("cause", list(_AFTER_THE_NAMING))
 def test_a_refused_break_names_the_piece_the_step_log_ended_in(cause, launch_repository, tmp_path):
-    """The step log's end is closed before the rulings that wait are looked for, as a write closes it, so that a piece an
-    append cut off is named, not refused: a refusal after that leaves the cut-line entry that names it, and nothing else."""
+    """A piece an append cut off at the step log's end is named before the step looks for the rulings that wait, as before
+    every step, not refused: a refusal after that leaves the cut-line entry that names it, and nothing else."""
     pinned = _Pinned(launch_repository, tmp_path)
-    said, notes = _AFTER_THE_CLOSE[cause](pinned)
+    said, notes = _AFTER_THE_NAMING[cause](pinned)
     _by_hand(pinned, '{"schema": 1, "entry": "pin-br')
     held = _log(pinned).read_bytes()
     done = pinned.session(_write(pinned, _ASKED_AGAIN, kind=_KIND)).done

@@ -55,7 +55,9 @@ every object carries ``schema``, an integer from 1.
   entry of its own, names a piece an append cut off, and refuses the log, with
   nothing written to it, where a line of the operator's does not read.
   ``end_operator_log`` makes that closing write alone, for a caller that writes
-  other records before its entry.
+  other records before its entry. ``cut_piece`` gives the piece it would name,
+  and ``read_lines`` with ``past_piece`` reads the entries before one, for a
+  caller that writes nothing.
 - A hash is lowercase sha256 hex: ``file_hash`` over a file's raw bytes,
   ``canonical_hash`` over canonical JSON (sorted keys, ``,`` and ``:``
   separators, no ASCII escaping, every string in Unicode normal form C).
@@ -383,20 +385,19 @@ def held_lock(path: str | os.PathLike) -> Iterator[int]:
         os.close(lock)
 
 
-def _operator_closing_write(log: Path, check) -> bytes:
-    """What an append to `log`, which the operator writes by hand as well, puts before its own line, by the operator's
-    reading (_operator_entries). Nothing where the log ends in a line break after its last whole entry, or after a blank
+def _operator_closing_write(data: bytes, check) -> tuple[bytes, bytes]:
+    """What an append to a log holding `data`, which the operator writes by hand as well, puts before its own line, by the
+    operator's reading (_operator_entries), and the piece that names, empty where it names none. Nothing where the log ends in a line break after its last whole entry, or after a blank
     line. A line break alone where the last line is whole, or blank, and has none. Where an append cut off there left a
     piece, what _closing_write puts after one, its offset counted in the bytes that reading reads. An append's piece is
     the log's last line with no line break, or a line `#` ends, which a closing write cut off in turn left: any other
     line after the last whole entry is the operator's, and is never named. Raises RecordError where the log, ended so,
     still does not read: `check` is called on each entry."""
-    data = log.read_bytes()
     tail = data[data.rfind(b"\n") + 1 :]
     kept, _numbers = _operator_lines(data)
     starts, entries = _lines(kept)
     last = max((index for index, entry in enumerate(entries) if entry is not None), default=-1)
-    closing = b"\n" if tail else b""
+    closing, piece = b"\n" if tail else b"", b""
     if last + 1 < len(starts):
         start = starts[last + 1]
         run = kept[start:]
@@ -404,8 +405,9 @@ def _operator_closing_write(log: Path, check) -> bytes:
             closing, run = _CUT_END, run[:-1] + _CUT_END
         if all(line.endswith(b"#") for line in run.split(b"\n")[:-1]):
             closing += _encode_line(_cut_line_entry(run, start))
+            piece = data[len(whole_part(data)) :]
     _operator_entries(data + closing, check, lambda text: None)
-    return closing
+    return closing, piece
 
 
 @contextlib.contextmanager
@@ -438,7 +440,7 @@ def append(path: str | os.PathLike, record: dict, *, operator: bool = False) -> 
     data = encode_line(record)
     with _open_log(log) as out:
         with _naming(log):
-            closing = _operator_closing_write(log, lambda entry: None) if operator else _closing_write(out)
+            closing = _operator_closing_write(log.read_bytes(), lambda entry: None)[0] if operator else _closing_write(out)
         _write_all(out, closing)
         _write_all(out, data)
 
@@ -453,7 +455,19 @@ def end_operator_log(path: str | os.PathLike, *, schema: int) -> None:
     if not log.exists():
         return
     with _open_log(log) as out, _naming(log):
-        _write_all(out, _operator_closing_write(log, lambda entry: _checked(log, entry, schema)))
+        _write_all(out, _operator_closing_write(log.read_bytes(), lambda entry: _checked(log, entry, schema))[0])
+
+
+def cut_piece(path: str | os.PathLike, *, schema: int) -> bytes:
+    """The piece an append cut off at the end of the log at `path`, one the operator writes by hand as well: the bytes after
+    its last whole entry, where the next append names them (_operator_closing_write). Empty where nothing follows that
+    entry, or a last line the operator left with no line feed, or white space, and where the log is absent. It writes
+    nothing, and makes no lock file. Raises as end_operator_log does."""
+    log = Path(path)
+    if not log.exists():
+        return b""
+    with _naming(log):
+        return _operator_closing_write(log.read_bytes(), lambda entry: _checked(log, entry, schema))[1]
 
 
 # ---------------------------------------------------------------------------
@@ -579,20 +593,28 @@ def _operator_entries(data: bytes, check, note) -> list[dict]:
     return [entries[index] for index in indexes]
 
 
-def read_lines(path: str | os.PathLike, *, schema: int, operator: bool = False) -> list[dict]:
+def read_lines(path: str | os.PathLike, *, schema: int, operator: bool = False, past_piece: bool = False) -> list[dict]:
     """Every entry of the log at `path`, in order: cut-off bytes left out or skipped, no cut-line entry handed on, by
     the rule the fenced log_entries keeps for every reader, each entry's schema checked against `schema`. With
     `operator`, the log is one the operator writes as well, by hand or in an editor, the step log, read as
     _operator_entries reads it: a line that holds only white space is no entry, a last line with no line feed is read
     as a whole line, a line after the last whole entry and an entry UCG cannot write back refuse the log, and a refusal
     names a line by its place in the file. No UCG writer leaves a blank line in a log, and a blank line holds no entry
-    to lose."""
+    to lose. With `past_piece` beside `operator`, a piece an append cut off at the log's end (cut_piece) is left out, with
+    a note that says so, and refuses nothing."""
     log = Path(path)
     try:
         data = log.read_bytes()
         check = lambda entry: _checked(log, entry, schema)  # noqa: E731
         note = lambda text: _note(f"{log}: {text}")  # noqa: E731
         if operator:
+            piece = _operator_closing_write(data, check)[1] if past_piece else b""
+            if piece:
+                data = data[: -len(piece)]
+                note(
+                    f"left out the {len(piece)} bytes after its last whole entry, from offset {len(data)}: "
+                    "an append cut off there, which the next decision recorded in `/ucg-resolve` names"
+                )
             return _operator_entries(data, check, note)
         return log_entries(data, check, note)
     except NewerSchemaError:

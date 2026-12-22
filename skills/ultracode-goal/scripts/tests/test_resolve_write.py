@@ -31,8 +31,9 @@
   that is looked for, the answer forms, the records that do not read, the
   listing's options and its handoff slot, and the kinds taken from the vocabulary.
 - Beside those: a line the operator added by hand with no line feed stays an
-  entry of its own, a piece an append cut off is named by the next write, the
-  operator's own bad line is refused, the order of a write's acts and the locks
+  entry of its own, a piece an append cut off is named by the next write, before
+  its step reads the log, and read past by the listing, a pipe in the log's place
+  refuses each step, the operator's own bad line is refused, the order of a write's acts and the locks
   it holds over them, each refusal of the script, and what it says where the
   entry stands although the call failed.
 
@@ -505,8 +506,17 @@ def test_an_entry_cut_off_stands_where_it_is_whole(case, launch_repository, tmp_
     pinned = _Pinned(launch_repository, tmp_path, scripts)
     done = pinned.session(_write(pinned, kind="sample-bare-step")).done
     if not whole:
-        # A piece is no entry: the same call made again records the decision.
+        # A piece is no entry: the same call made again records the decision, here by the shipped script's own append.
         assert (done.returncode, done.stdout) == (1, "") and "recorded no decision: sample words. " in done.stderr
+        piece = _log(pinned).read_bytes()
+        writer = scripts / _WRITER
+        held = _FULL_DISK.format(kept=-2)
+        source = writer.read_text(encoding="utf-8")
+        assert source.count(textwrap.indent(held, " " * 8)) == 1
+        writer.write_text(source.replace(textwrap.indent(held, " " * 8), " " * 8 + _APPENDS_THE_ENTRY), encoding="utf-8")
+        pinned.launched(_write(pinned, kind="sample-bare-step"))
+        first, _named_piece, entry = _log(pinned).read_bytes().splitlines(keepends=True)
+        assert first == piece + b"#\n" and json.loads(entry)["answer"] == "sample-keep\n"
         return
     _stands(done, pinned, "sample words", records=())
     monkeypatch.setenv("ULTRACODE_STATE_ROOT", launch_base(pinned))
@@ -750,6 +760,118 @@ def test_step_log_lines_never_rewritten(case, launch_repository, tmp_path, monke
     assert pending == [json.loads(_BY_HAND)] * added
 
 
+# A piece of the entry an earlier call of the step wrote, by the step's kind, cut off after its first bytes.
+_PIECES = {kind: f'{{"answer":"sample","entry":"{kind}'.encode() for kind in ("red-close", "failed-round-grant", "broken-state-ruling")}
+
+
+def _a_red_to_close(fixture, tmp_path: Path) -> tuple[_Pinned, str]:
+    return _Pinned(fixture, tmp_path), "red: undecided-product:docs/sample-prd.md:0123456789ab\nSample words.\n"
+
+
+def _a_stop_to_grant(fixture, tmp_path: Path) -> tuple[_Pinned, str]:
+    pinned = _Limited(fixture, tmp_path)
+    return pinned, _grant_of(pinned.at_the_limit())
+
+
+def _a_pin_to_clear(fixture, tmp_path: Path) -> tuple[_Pinned, str]:
+    pinned = _Pinned(fixture, tmp_path)
+    (pinned.state_root / "pin" / "pin.json").unlink()
+    return pinned, "stands: pin-history-copy\nSample words.\n"
+
+
+_READS_THE_LOG = {"red-close": _a_red_to_close, "failed-round-grant": _a_stop_to_grant, "broken-state-ruling": _a_pin_to_clear}
+
+
+@pytest.mark.parametrize("before", ["nothing-before-it", "a-whole-entry-before-it"])
+@pytest.mark.parametrize("kind", list(_READS_THE_LOG))
+def test_a_step_that_reads_the_log_reads_past_a_piece(kind, before, launch_repository, tmp_path):
+    """The step log ends in the piece an earlier call of the step left: the same call made again names it and records the
+    decision."""
+    pinned, answer = _READS_THE_LOG[kind](launch_repository, tmp_path)
+    held = (_FIRST_LINE if before.startswith("a-whole") else b"") + _PIECES[kind]
+    _log(pinned).parent.mkdir(exist_ok=True)
+    _log(pinned).write_bytes(held)
+    done = pinned.session(_write(pinned, answer, kind=kind)).done
+    assert done.returncode == 0, done.stderr
+    after = _log(pinned).read_bytes()
+    assert after.startswith(held + b"#\n")
+    named, entry = map(json.loads, after[len(held) + 2 :].splitlines())
+    assert set(named) == {"schema", "cut_line"} and (entry["entry"], entry["answer"]) == (kind, answer)
+    assert json.loads(done.stdout)["entry"] == entry
+
+
+def _another_step(answer: str):
+    return lambda fixture, tmp_path: (_Pinned(fixture, tmp_path), answer)
+
+
+def _an_escalation_to_close(kind: str):
+    def made(fixture, tmp_path: Path) -> tuple[_Pinned, str]:
+        pinned = _Limited(fixture, tmp_path)
+        pinned.sidecar(_CLOSED_BY[kind])
+        return pinned, _close_of()
+
+    return made
+
+
+# Each step the script holds, with the state it takes its answer in.
+_EACH_STEP = {
+    **_READS_THE_LOG,
+    "boundary-declaration": _another_step("Sample words.\n"),
+    "pin-break-ruling": _another_step("class: stops-every-story\nboundary: sample\nSample words.\n"),
+    **{kind: _an_escalation_to_close(kind) for kind in ("ac-amendment-close", "planning-change-close")},
+}
+
+
+@pytest.mark.parametrize("kind", list(_EACH_STEP))
+def test_a_pipe_in_the_place_of_the_step_log_refuses_each_step(kind, launch_repository, tmp_path, monkeypatch):
+    """The write is asked for in this process, within a time no wait on a pipe keeps, and changes no file."""
+    _records()
+    # The scripts the steps call are loaded before the repository is pinned to this process: their start form is not its own.
+    import gate_eval  # noqa: F401
+    import preflight_check  # noqa: F401
+    import red_ids  # noqa: F401
+    import resolve_write
+    import run_launch  # noqa: F401
+    import summary_records
+
+    pinned, answer = _EACH_STEP[kind](launch_repository, tmp_path)
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", launch_base(pinned))
+    assert set(_EACH_STEP) == set(resolve_write.STEPS)
+    call = resolve_write.Call(Path(os.path.realpath(pinned.repo / ".git")), "sample-session", answer)
+    monkeypatch.chdir(pinned.repo)
+    _log(pinned).parent.mkdir(exist_ok=True)
+    os.mkfifo(_log(pinned))
+    before = pinned.files()
+    with pytest.raises(ValueError, match="it is no regular file; move it aside") as refused, summary_records.within(20):
+        resolve_write._write(kind, call)
+    assert str(_log(pinned)) in str(refused.value) and _changed_files(before, pinned.files(), pinned) == []
+    # The twin: with nothing in the place of the pipe, the same call records the decision.
+    _log(pinned).unlink()
+    assert resolve_write._write(kind, call)["entry"]["answer"] == answer
+
+
+@pytest.mark.parametrize("before", ["nothing-before-it", "a-grant-before-it"])
+def test_the_listing_reads_past_a_piece_and_writes_nothing(before, launch_repository, tmp_path):
+    pinned = _Limited(launch_repository, tmp_path)
+    stop = pinned.at_the_limit()
+    expected = [_item(stop)]
+    _log(pinned).parent.mkdir(exist_ok=True)
+    if before.startswith("a-grant"):
+        # The grant before the piece is read: its stop is pending no more, and another story's is.
+        _granted(pinned, stop)
+        expected = [_item(pinned.at_the_limit(story=_OTHER_STORY))]
+    at = _log(pinned).stat().st_size if _log(pinned).exists() else 0
+    with open(_log(pinned), "ab") as log:
+        log.write(_PIECES["red-close"])
+    call, files = pinned.listing(), pinned.files()
+    done = pinned.session(call).done
+    assert done.returncode == 0, done.stderr
+    assert json.loads(done.stdout) == {"pending_limit_stops": expected}
+    [line] = done.stderr.splitlines()
+    assert f"{_log(pinned)}: left out the {len(_PIECES['red-close'])} bytes after its last whole entry, from offset {at}" in line, line
+    assert "names" in line and _changed_files(files, pinned.files(), pinned) == []
+
+
 # ---------------------------------------------------------------------------
 # The refusals
 # ---------------------------------------------------------------------------
@@ -883,8 +1005,7 @@ _WRITER_PLACE = (f"ultracode-goal/scripts/{_WRITER}", "_write")
 # rounds, which looks at it before it reads it; the boundary summary, whose line of the step log has that name and reads
 # it, and whose line of the boundary pass looks at its file; and the one writer, whose step of a boundary declaration
 # looks at it first, whose step of a broken-state ruling names it in a refusal, and whose step of a pin break looks at
-# it, and closes its end, before it reads it for a ruling that waits (_unconsumed_breaks), and names it in the refusal of
-# one, and whose step of a grant reads the grants it holds (_grants). The health check's parser names a subcommand
+# it before it reads it for a ruling that waits (_unconsumed_breaks), and names it in the refusal of one, and whose step of a grant reads the grants it holds (_grants). The health check's parser names a subcommand
 # `queue`, which writes a file of its own.
 _PLACES = {
     (_RECORDS, "the module"),

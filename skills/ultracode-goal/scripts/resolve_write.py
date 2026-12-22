@@ -53,8 +53,7 @@ which consumes it, and names the same two ways out as the first: restore the
 pinned inputs, or declare the boundary in ``/ucg-resolve``, which ends the
 segment. To tell what waits, the step reads the step log and every segment
 record, once it has found that none of them that is there is other than a regular
-file; where the step log does not read as it stands, its end is closed first, as
-below, so that a piece an append cut off is named, and then read past.
+file.
 
 ``boundary-declaration`` ends the current segment. Its answer is the operator's
 own words, kept as given: any text that is not blank declares the boundary. The
@@ -141,7 +140,10 @@ start recorded (null for a plain start), the ``limit`` it stopped at, the
 list too. It and the grant refuse, exit 1, where no segment record reads, and where
 the step log or a segment's tip record is no regular file, does not read, holds a
 line a newer release wrote or a story start in a shape this release does not read,
-naming the file; a segment with no tip record holds no stop.
+naming the file; a segment with no tip record holds no stop. A piece an append cut
+off at the step log's end refuses neither: the grant's call names it first, as
+below, and the listing, which writes nothing, reads the entries before it and says
+so on stderr.
 
 In a moved or a copied folder the guard armed there still passes the common
 dir pin copy 1 records, so the slot of this call lies below the state root that
@@ -156,7 +158,10 @@ command names.
 
 The script takes the handoff slot the guard wrote for this very call first
 (``take_handoff`` in ``lib/ucg_records.py``), which names the session. Then,
-holding the launch lock, it closes the step log's end
+holding the launch lock, it refuses a step log that is no regular file and, where a
+piece an earlier append cut off ends that log, names the piece, so that the step,
+which runs next, reads the log past it, whatever its kind. Once the step has taken
+the answer, the script closes the step log's end
 (``record_io.end_operator_log``): a last line the operator added by hand with no
 line feed gets one, a piece an earlier append cut off is named, and a step log
 that does not read is refused before any record is written. It appends each record
@@ -196,9 +201,8 @@ an answer the step does not take (a RED close of an integrity RED among them) an
 arguments it does not take, ``--pending-limit-stops`` beside another option among
 them. None of those records a decision. One
 over a step log that does not read may leave that log's lock file,
-``resolve/step-log.jsonl.lock``, empty, and a declaration refused over one that
-ended in a piece leaves the entry that names the piece, as does a pin break refused
-for a ruling that waits or for a segment record that does not read.
+``resolve/step-log.jsonl.lock``, empty, and one over a step log that ended in a
+piece an earlier append cut off leaves the entry that names the piece.
 
 Exit 1 too where the entry stands in the step log and the call failed all the
 same: the write of the entry failed once the whole of it was there, the records
@@ -229,6 +233,7 @@ start_check.version(1, __file__)
 start_check.self_check(1, __file__)
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -352,11 +357,9 @@ def _unconsumed_breaks(common_dir: Path) -> list[dict]:
     """The pin-break rulings the step log holds that no launch has consumed, in order, read by the reader a launch tells
     what it consumes by (launch_steps.pending_entries): of any segment, since the next launch consumes every entry that
     waits, whatever segment it names. The step log and each segment record are looked at before anything reads them, so
-    a pipe in the place of one refuses the call. Where the step log does not read as it stands, its end is closed first,
-    as a write closes it: a piece an append cut off is named, and the log then reads; a line that does not read, or one
-    a newer release wrote, refuses the call there. Raises record_io.RecordError, a record a newer release wrote among
-    them, where the step log or a segment record does not read, and WriteRefused where the step log does not read once
-    its end is closed: whether a launch consumed an entry cannot be told then."""
+    a pipe in the place of one refuses the call; a piece an append cut off at the step log's end is named by then (_write).
+    Raises record_io.RecordError, a record a newer release wrote among them, where the step log or a segment record does
+    not read: whether a launch consumed an entry cannot be told then."""
     log = ucg_records.record_path("step-log", common_dir)
     records = [
         ucg_records.record_path("segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD)
@@ -364,10 +367,6 @@ def _unconsumed_breaks(common_dir: Path) -> list[dict]:
     ]
     for path in (log, *records):
         launch_steps.refuse_special_file(path)
-    try:
-        launch_steps.step_log_entries(common_dir)
-    except record_io.RecordError:
-        _close_end(log)
     return [entry for entry, _digest in launch_steps.pending_entries(common_dir) if entry["entry"] == launch_steps.PIN_BREAK_RULING]
 
 
@@ -406,15 +405,10 @@ def _pin_break(call: Call) -> Step:
 
 def _boundary(call: Call) -> Step:
     """The end of the current segment, with the records of lib/boundary.py. The summary among them quotes the step log, so
-    a last line that a stopped call left cut is closed first: a call after that one then finds the summary it stored."""
-    log = ucg_records.record_path("step-log", call.common_dir)
-    launch_steps.refuse_special_file(log)
-    try:
-        launch_steps.step_log_entries(call.common_dir)
-    except record_io.NewerSchemaError:
-        raise
-    except record_io.RecordError:
-        _close_end(log)
+    one that does not read is refused first. A last line a stopped call left cut is named by then (_write): a call after
+    that one finds the summary it stored."""
+    launch_steps.refuse_special_file(ucg_records.record_path("step-log", call.common_dir))
+    launch_steps.step_log_entries(call.common_dir)
     try:
         segment, written = boundary.declaration(call.common_dir, call.session_id)
     except boundary.DeclarationRefused as refused:
@@ -615,10 +609,15 @@ def _story_starts(common_dir: Path) -> list[tuple[str, dict, dict | None]]:
 
 
 def _grants(common_dir: Path) -> list[dict]:
-    """Every grant the step log holds, in order, whatever its line leaves out. Raises ucg_records.UnreadRecord, naming the
-    step log, where it does not read."""
+    """Every grant the step log holds, in order, whatever its line leaves out. A piece an append cut off at the log's end
+    is left out, with a note on stderr: the listing writes nothing, so it does not name it, and the grant it serves
+    does. Raises ucg_records.UnreadRecord, naming the step log, where it does not read for another reason."""
     log = ucg_records.record_path("step-log", common_dir)
-    return [entry for entry in ucg_records._counted_log(log, launch_steps.STEP_LOG_SCHEMA, operator=True) if entry.get("entry") == _GRANT]
+    if _cut_piece(log):
+        entries = record_io.read_lines(log, schema=launch_steps.STEP_LOG_SCHEMA, operator=True, past_piece=True)
+    else:
+        entries = ucg_records._counted_log(log, launch_steps.STEP_LOG_SCHEMA, operator=True)
+    return [entry for entry in entries if entry.get("entry") == _GRANT]
 
 
 def _stops(common_dir: Path) -> list[_Stop]:
@@ -825,6 +824,15 @@ def _answer(file: Path) -> str:
     return text
 
 
+def _cut_piece(log: Path) -> bytes:
+    """The piece an earlier append cut off at the end of the step log `log` (record_io.cut_piece); empty where there is
+    none, and where the log cannot be read or does not read for another reason, which its next reader says."""
+    with contextlib.suppress(record_io.RecordError, OSError):
+        launch_steps.refuse_special_file(log)
+        return record_io.cut_piece(log, schema=launch_steps.STEP_LOG_SCHEMA)
+    return b""
+
+
 def _close_end(log: Path) -> None:
     """Close the end of the step log `log` before anything is written, refusing one that does not read."""
     try:
@@ -865,10 +873,15 @@ def _read_back(common_dir: Path, records: list[Record], written: str) -> None:
 
 def _write(kind: str, call: Call) -> dict:
     """Record the answer of `call` to the step `kind`, under the launch lock: its records, then the entry that names
-    them. Returned is what the call prints."""
+    them. Returned is what the call prints. A piece an earlier append cut off at the step log's end is named before the
+    step runs, so that every step reads the log past it; the refusal of a log that does not read for another reason comes
+    after the step's own."""
     common_dir = call.common_dir
     log = ucg_records.record_path("step-log", common_dir)
     with launch_steps.launch_lock(common_dir):
+        launch_steps.refuse_special_file(log)  # before anything opens it: a pipe would hold the call for ever
+        if _cut_piece(log):
+            _close_end(log)
         fields, records = STEPS[kind](call)
         named = [launch_steps.named_record(common_dir, record.log, record.entry) for record in records]
         entry = {
