@@ -23,6 +23,9 @@ state root:
 4. the ``boundary`` entry in the segment record: ``declared_at``, the count of the
    segment's gated stories, the minimum its release asks for, and ``short`` where
    the count is below it, a key that is left out where it is not.
+   It says what held at the declaration, and the launch that consumes the
+   declaration does not count again: a story gated between the two is in the tip
+   record, and neither in this count nor in the mark.
 
 The second and the third hold ``written_by``, the kind of the step, which tells
 them from a launch's or a run's own. Each counts where a step-log entry names it
