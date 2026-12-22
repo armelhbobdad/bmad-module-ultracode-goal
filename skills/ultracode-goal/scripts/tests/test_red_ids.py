@@ -684,9 +684,10 @@ def test_escalation_closes_stay_in_decisions(case, tmp_path):
         scripts = tmp_path / "scripts"
         shutil.copytree(_SCRIPTS, scripts, ignore=shutil.ignore_patterns("tests", "__pycache__"))
         old, new = _ESCALATION_MUTANTS[case]
-        text = (scripts / "red_ids.py").read_text(encoding="utf-8")
-        assert text.count(old) == 1, "the mutant's anchor is gone from red_ids.py"
-        (scripts / "red_ids.py").write_text(text.replace(old, new), encoding="utf-8")
+        reader = scripts / "lib" / "escalations.py"
+        text = reader.read_text(encoding="utf-8")
+        assert text.count(old) == 1, "the mutant's anchor is gone from lib/escalations.py"
+        reader.write_text(text.replace(old, new), encoding="utf-8")
     problems = _escalation_close_problems(scripts, tmp_path / "project")
     if case in _ESCALATION_MUTANTS:
         assert problems and all("closed in .decisions.json" in problem for problem in problems), problems

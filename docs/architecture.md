@@ -84,6 +84,7 @@ skills/ultracode-goal/
 │   ├── merge_help_csv.py          #   install-time help-CSV merge
 │   ├── lib/__init__.py            #   empty: makes lib/ a regular package, so the scripts' own lib/ wins over a lib of the project's
 │   ├── lib/boundary.py            #   the boundary declaration, which resolve_write.py calls: what it refuses, the four records it writes, the count of a segment's gated stories, and the mark of a short segment that no declaration counted
+│   ├── lib/escalations.py         #   a story's escalation sidecar as a resume reads it: open, closed or a handoff, and the ids a close of it stands under
 │   ├── lib/git_call.py            #   the one entry point of every kernel git call: absolute git, no GIT_* variable; a read runs no hook, file-system monitor, external diff, textconv or gpg program and reads no replace ref
 │   ├── lib/ids.py                 #   the one home of the id formats: run, segment and RED ids
 │   ├── lib/launch_steps.py        #   the segment launch steps, some of which rearm.py runs too: the interpreter chooser, the git and gh paths, the arming of UCG's hooks and allow rule in the kernel start form, the segment record's writer and the step-log listing

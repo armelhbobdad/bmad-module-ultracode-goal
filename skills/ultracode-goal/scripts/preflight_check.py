@@ -416,6 +416,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib.git_call import git_call, read_the_old_root  # noqa: E402  (the scripts folder, set above)
 from lib import boundary, ids, launch_steps, metrics_sources, pin_common, record_io, segment_summary, ucg_records  # noqa: E402  (the scripts folder, set above)
+from lib.escalations import HANDOFF_KINDS as _HANDOFF_KINDS, escalation_of as _escalation_of, sidecar_ids as _sidecar_ids  # noqa: E402, F401  (the scripts folder, set above)
+from lib.launch_steps import resolved_path as _resolve  # noqa: E402  (the scripts folder, set above)
 from lib.vocab import ESCALATION_KINDS, GIT_PROGRAM_KEYS  # noqa: E402  (the scripts folder, set above)
 
 # Minimum Claude Code versions the unattended run depends on.
@@ -2472,133 +2474,6 @@ def _story_gate_artifacts_present(trace_output: Path, story: str) -> bool | None
     return False
 
 
-# Typed escalation sidecar kinds that hand work to the next invocation rather
-# than ask a human for a decision (references/execute.md, "durable work and
-# advanced no row"). A subset of drive_epic.HANDOFF_KINDS, pinned by a test:
-# `operator-evidence-owed` is a handoff to the driver but not to a resume,
-# which stops on it until /ucg-resolve closes it, since re-driving the story
-# cannot record the evidence an operator owes.
-_HANDOFF_KINDS = frozenset({"story-decomposed", "defined-not-driven"})
-# A legitimate sidecar is four short strings (drive_epic reads it the same way).
-_SIDECAR_MAX_BYTES = 64 * 1024
-
-
-def _red_ids():
-    """scripts/red_ids.py, imported the way _mem_common imports lib/mem_common:
-    sibling module, path set here, never at module load."""
-    scripts_dir = str(Path(__file__).resolve().parent)
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    import red_ids  # noqa: PLC0415  (sibling script, path set above)
-
-    return red_ids
-
-
-def _sidecar_ids(data: dict, path: Path, project_root: Path) -> list[str]:
-    """The ids a /ucg-resolve close of this sidecar may be recorded under.
-
-    First the documented one, minted from the sidecar's own `source` field.
-    Then the same kind and decision minted from the sidecar file's own path,
-    project-root-relative and absolute, since real closes were keyed that way.
-    The digest still binds the decision's wording, so none of these can close
-    another decision. Raises UnicodeError when a field cannot be encoded.
-    """
-    for field in ("source", "kind", "decision_needed"):
-        data[field].encode("utf-8")
-    try:
-        resolved = path.parent.resolve() / path.name
-    except (OSError, RuntimeError):  # RuntimeError: a symlink loop
-        resolved = path
-    spellings = [str(path), path.as_posix(), str(resolved), resolved.as_posix()]
-    for candidate in (path, resolved):
-        try:
-            relative = candidate.relative_to(project_root)
-        except ValueError:
-            continue
-        spellings += [relative.as_posix(), str(relative)]
-    mint = _red_ids().mint_id
-    ids = [mint(data["kind"], data["source"], data["decision_needed"])]
-    for spelling in spellings:
-        minted = mint(data["kind"], spelling, data["decision_needed"])
-        if minted not in ids:
-            ids.append(minted)
-    return ids
-
-
-def _escalation_of(impl_artifacts: Path, story: str, project_root: Path) -> dict | None:
-    """The re-entry story's typed escalation sidecar, read as /ucg-resolve reads it.
-
-    None when `escalation-<story>.json` is absent. Otherwise `state` is:
-      - `open`: a decision nobody has closed. /ucg-resolve deletes the sidecar
-        when it closes one and leaves it on disk on a `defer`, so presence is
-        pending, unless the id /ucg-resolve keys the answer by (red_ids.py's,
-        from the sidecar's own kind, source and decision_needed, or the same
-        minted from the sidecar's own path; see _sidecar_ids) is closed in
-        `.decisions.json`: /ucg-resolve never re-asks a closed id, so routing on
-        that residue would stop the resume on a question no surface offers.
-        A sidecar that cannot be read is `open` too (fail closed): something
-        escalated, and nothing here can say it was answered. So is one whose
-        fields no id can be minted from (a lone surrogate, which parses from a
-        JSON `\\ud800` escape but encodes to no UTF-8).
-      - `closed`: present, but one of its ids is closed in `.decisions.json`.
-      - `handoff`: a `story-decomposed` or `defined-not-driven` sidecar, work
-        handed to this invocation rather than a decision.
-    An `open` sidecar also carries `blocker`, the one {source, decision_needed}
-    pair a headless stop hands the adapter so its `reason` names the sidecar.
-    """
-    path = impl_artifacts / f"escalation-{story}.json"
-    try:
-        # A FIFO under the sidecar's name is never opened (that blocks with no
-        # writer): read_regular_file returns None for anything but a file.
-        raw = _mem_common().read_regular_file(path, limit=_SIDECAR_MAX_BYTES + 1)
-    except FileNotFoundError:
-        if not path.is_symlink():
-            return None
-        raw = None  # a dangling link under the sidecar's name
-    except OSError:
-        raw = None
-    out: dict = {"path": str(path), "state": "open", "readable": False, "kind": None}
-    data = None
-    if raw is not None and len(raw) <= _SIDECAR_MAX_BYTES:
-        try:
-            data = json.loads(raw.decode("utf-8"))
-        except (ValueError, RecursionError):  # RecursionError: nested too deep
-            data = None
-    fields = ("source", "kind", "decision_needed")
-    minted: list[str] | None = None
-    if isinstance(data, dict) and all(isinstance(data.get(f), str) for f in fields):
-        try:
-            minted = _sidecar_ids(data, path, project_root)
-        except UnicodeError:
-            minted = None
-    if minted is not None:
-        out["readable"] = True
-        out["kind"] = data["kind"]
-        if data["kind"] in _HANDOFF_KINDS:
-            out["state"] = "handoff"
-        else:
-            out["id"] = minted[0]
-            decisions = impl_artifacts / ".decisions.json"
-            try:
-                closed = _red_ids().closed_ids(decisions) if decisions.is_file() else set()
-            except Exception:  # noqa: BLE001 - an unreadable record closes nothing
-                closed = set()
-            if any(rid in closed for rid in minted):
-                out["state"] = "closed"
-    if out["state"] == "open":
-        what = (
-            "still carries an open escalation (kind %s)" % out["kind"]
-            if out["readable"]
-            else "carries an escalation sidecar that cannot be read"
-        )
-        out["blocker"] = {
-            "source": str(path),
-            "decision_needed": "decision-pending: the re-entry story %s %s; "
-            "answer it with /ucg-resolve, then resume" % (story, what),
-        }
-    return out
-
-
 # A legitimate re-gate marker is two short lines.
 _REGATE_MAX_BYTES = 4 * 1024
 # A commit id as git prints one, never a ref name: `sha=HEAD` must not match.
@@ -2797,13 +2672,6 @@ def build_assert_armed(
             % ", ".join(hook_env["missing"])
         )
     return {"armed": not _reds(checks), "checks": checks, "reasons": reasons}
-
-
-def _resolve(path_arg: str, project_root: Path) -> Path:
-    """Expand a possible {project-root} token and resolve relative to project_root."""
-    resolved = path_arg.replace("{project-root}", str(project_root))
-    path = Path(resolved)
-    return path if path.is_absolute() else (project_root / path)
 
 
 # The blockers a segment launch runs beside: the Epic branch to create and the tree to commit, which the run clears

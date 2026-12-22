@@ -27,7 +27,9 @@ Stdlib only.
 
 from __future__ import annotations
 
+import hashlib
 import re
+import unicodedata
 from datetime import datetime, timezone
 
 RUN_PREFIX = "epic-"
@@ -63,6 +65,34 @@ def run_id(epic: str, moment: datetime | None = None) -> str:
 def segment_id(moment: datetime | None = None) -> str:
     """The id of a segment that starts at `moment` (now when None)."""
     return SEGMENT_PREFIX + utc_stamp(moment)
+
+
+def normalize(text: str) -> str:
+    """Collapse a decision statement to its comparable form.
+
+    NFC so visually identical text digests identically, and whitespace collapsed
+    so a re-wrap of the same sentence is the same sentence.
+    """
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", text or "")).strip()
+
+
+def digest_of(decision_needed: str) -> str:
+    """The digest of a RED id, of the decision the RED asks for in its comparable form (normalize)."""
+    return hashlib.sha256(normalize(decision_needed).encode("utf-8")).hexdigest()[:RED_DIGEST_LENGTH]
+
+
+def bare_path(source: str) -> str:
+    """`<path>:<line>` -> `<path>`.
+
+    Only a trailing all-digit segment is stripped: a path may legitimately contain
+    a colon, and a line number is the only suffix the scan contract appends.
+    """
+    return re.sub(r":\d+$", "", (source or "").strip())
+
+
+def mint_id(kind: str, source: str, decision_needed: str) -> str:
+    """The RED id of a decision, from the three fields of the RED, or of the escalation sidecar, that asks for it."""
+    return red_id((kind or "").strip(), bare_path(source), digest_of(decision_needed))
 
 
 def red_id(kind: str, bare_path: str, digest: str) -> str:

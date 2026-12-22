@@ -83,14 +83,13 @@ start_check.version(1, __file__)
 start_check.self_check(1, __file__)
 
 import argparse
-import hashlib
 import json
-import re
-import unicodedata
 from pathlib import Path
 from typing import Any
 
-from lib import ids, launch_steps, ucg_records
+from lib import launch_steps, ucg_records
+from lib.escalations import closed_ids  # noqa: F401  (a name of this module still)
+from lib.ids import bare_path, digest_of, mint_id, normalize  # noqa: F401  (so is digest_of)
 
 SIDECAR_NAME = ".preflight-reds.json"
 RED_FIELDS = ("source", "kind", "decision_needed", "evidence")
@@ -101,32 +100,6 @@ class RedIdError(RuntimeError):
 
 
 # --- identity ----------------------------------------------------------------
-def normalize(text: str) -> str:
-    """Collapse a decision statement to its comparable form.
-
-    NFC so visually identical text digests identically, and whitespace collapsed
-    so a re-wrap of the same sentence is the same sentence.
-    """
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", text or "")).strip()
-
-
-def digest_of(decision_needed: str) -> str:
-    return hashlib.sha256(normalize(decision_needed).encode("utf-8")).hexdigest()[: ids.RED_DIGEST_LENGTH]
-
-
-def bare_path(source: str) -> str:
-    """`<path>:<line>` -> `<path>`.
-
-    Only a trailing all-digit segment is stripped: a path may legitimately contain
-    a colon, and a line number is the only suffix the scan contract appends.
-    """
-    return re.sub(r":\d+$", "", (source or "").strip())
-
-
-def mint_id(kind: str, source: str, decision_needed: str) -> str:
-    return ids.red_id((kind or "").strip(), bare_path(source), digest_of(decision_needed))
-
-
 def key_of(entry: dict[str, Any]) -> tuple[str, str]:
     return ((entry.get("kind") or "").strip(), bare_path(entry.get("source") or entry.get("path") or ""))
 
@@ -161,21 +134,6 @@ def reconcile(fresh: list[dict]) -> list[dict]:
 
 
 # --- override -----------------------------------------------------------------
-def closed_ids(decisions_path: Path) -> set[str]:
-    """Ids an operator closed. Unreadable or malformed suppresses nothing."""
-    try:
-        data = json.loads(decisions_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return set()
-    if not isinstance(data, dict) or not isinstance(data.get("decisions"), list):
-        return set()
-    return {
-        d["id"]
-        for d in data["decisions"]
-        if isinstance(d, dict) and d.get("action") == "close" and isinstance(d.get("id"), str)
-    }
-
-
 def load_sidecar(path: Path) -> tuple[list[dict], list[dict]]:
     """Existing pending reds and tombstones. A corrupt registry is fail-closed.
 

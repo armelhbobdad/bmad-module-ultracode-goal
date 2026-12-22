@@ -549,6 +549,24 @@ def recorded_workflow_values(common_dir, segment_id: str | None) -> dict:
     return values
 
 
+def resolved_path(path_arg: str, project_root: Path) -> Path:
+    """The folder or file a run value names: its {project-root} token expanded, a relative path taken from `project_root`."""
+    resolved = path_arg.replace("{project-root}", str(project_root))
+    path = Path(resolved)
+    return path if path.is_absolute() else (project_root / path)
+
+
+def project_root_of(common_dir, segment: str, checkout: str) -> Path:
+    """The project root of a run launched in `checkout`: the folder that lies there where the project UCG armed for
+    the segment `segment` lies in its own checkout, the top in most projects."""
+    entries = pin_common.segment_entries(common_dir, segment) or ()
+    armed = [entry[ARMED_CHECKOUT_KEY] for entry in entries if isinstance(entry.get(ARMED_CHECKOUT_KEY), str)]
+    try:
+        return Path(checkout, os.path.relpath(armed[-1], top_level(armed[-1])))
+    except (IndexError, StopIteration):  # no arming on record, or of a checkout that is gone
+        return Path(checkout)
+
+
 def kept_fields(common_dir, previous: str | None) -> dict:
     """The fields of step 3 a launch that opens a new segment keeps (recorded_fields): those the record of the current
     segment `previous` holds. In a moved or a copied folder, those the current segment of the state root pin copy 1 still

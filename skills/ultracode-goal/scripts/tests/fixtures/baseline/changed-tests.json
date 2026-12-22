@@ -127,6 +127,16 @@
       "words": "no script but the kernel's vocabulary module and the guard's fenced copy of it names the kind"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_ac_prescribed_downgrade_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_no_script_names_the_kind_and_a_resume_stops_on_it": "434b5045047ce5e6ad94923fb4c6866383a45ee75b9cd58b8a0e71adc198621a"
+      },
+      "words": "the reader of an escalation sidecar moved into the kernel's library, so the twin with a wider set of handoff kinds widens it there; what it asserts is as before"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_claim_check.py",
       "done": [
         "changed",

@@ -263,7 +263,7 @@ def _hooks_not_armed(common_dir: Path) -> str:
     if not pin_common.has_pin(common_dir):
         return ""
     checkout = launch_steps.top_level(os.getcwd())
-    root = _project_root(common_dir, str(pin_common.current_segment(common_dir)), checkout)
+    root = launch_steps.project_root_of(common_dir, str(pin_common.current_segment(common_dir)), checkout)
     hooks = preflight_check._assert_hooks(root)
     if hooks["kernel_form"] and hooks["commands_start_scripts"]:
         return ""
@@ -498,17 +498,6 @@ def _open_runs(chain: list[dict]) -> list[dict]:
     return [entry for entry in chain if entry.get("entry") == ucg_records.RUN_LAUNCH_ENTRY and entry.get("run_id") not in ended]
 
 
-def _project_root(common_dir: Path, segment: str, checkout: str) -> Path:
-    """The project root of a run launched in `checkout`: the folder that lies there where the project UCG armed for
-    the segment `segment` lies in its own checkout, the top in most projects."""
-    entries = pin_common.segment_entries(common_dir, segment) or ()
-    armed = [entry[launch_steps.ARMED_CHECKOUT_KEY] for entry in entries if isinstance(entry.get(launch_steps.ARMED_CHECKOUT_KEY), str)]
-    try:
-        return Path(checkout, os.path.relpath(armed[-1], launch_steps.top_level(armed[-1])))
-    except (IndexError, StopIteration):  # no arming on record, or of a checkout that is gone
-        return Path(checkout)
-
-
 def _recomputed(common_dir: Path, segment: str, record: dict | None, story: str) -> dict:
     """The outcome of `story`, the last one the run of `record` started (None for a run whose record is lost), as a
     story start records the one before it: from the folders the record of the segment `segment` holds, under the
@@ -521,7 +510,7 @@ def _recomputed(common_dir: Path, segment: str, record: dict | None, story: str)
         import preflight_check  # noqa: PLC0415  (sibling script, path set above)
 
         try:
-            root = _project_root(common_dir, segment, record["checkout"])
+            root = launch_steps.project_root_of(common_dir, segment, record["checkout"])
             return preflight_check.story_outcome(root, common_dir, segment, record, story)
         except (record_io.RecordError, OSError) as error:
             reason = str(error)
@@ -789,7 +778,7 @@ def _rollup(common_dir: Path, segment: str | None, run: dict) -> tuple[dict | No
         )
     if not isinstance(run.get("checkout"), str):
         return None, "the Epic's roll-up has nothing to read: the run record names no checkout"
-    root = _project_root(common_dir, segment, run["checkout"])
+    root = launch_steps.project_root_of(common_dir, segment, run["checkout"])
     trace, artifacts = (root / folder.replace("{project-root}", str(root)) for folder in folders)
     argv = [sys.executable, "-I", "-S", "-B", str(Path(__file__).resolve().parent / "gate_eval.py")]
     argv += ["--trace-output", str(trace), "--story", run["epic"], "--profile", str(run.get("gate_profile"))]

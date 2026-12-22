@@ -126,7 +126,7 @@ acceptance criterion or for a change of the planning documents. The answer's fir
 line is ``story: <story key>``, and the lines after it are the operator's own
 words, which must not be blank. The entry holds ``story``. The step refuses, exit
 1, unless the story's escalation sidecar is there, reads, holds the kind that
-close answers and is open (``preflight_check._escalation_of``), in the
+close answers and is open (``lib/escalations.py``), in the
 implementation-artifacts folder the current segment's record holds, resolved in
 the checkout the call is made from; it checks nothing of the amendment or of the
 change, and does not touch the sidecar, which ``/ucg-resolve`` deletes after it.
@@ -244,7 +244,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from lib import boundary, git_call, ids, launch_steps, pin_common, record_io, ucg_records, vocab
+from lib import boundary, escalations, git_call, ids, launch_steps, pin_common, record_io, ucg_records, vocab
 
 _NOTHING = "resolve_write.py recorded no decision"
 
@@ -834,9 +834,6 @@ def _grant(call: Call) -> Step:
 def _artifacts_folder(common_dir: Path) -> tuple[Path, Path]:
     """The implementation-artifacts folder the current segment's record holds, its project-root token and a relative path
     resolved against the project in the checkout the call is made from, and that project's root."""
-    import preflight_check  # noqa: PLC0415  (sibling script, path set above)
-    import run_launch  # noqa: PLC0415  (sibling script, path set above)
-
     segment = _segment_in_use(common_dir)
     folder = launch_steps.recorded_workflow_values(common_dir, segment).get("implementation_artifacts")
     if not isinstance(folder, str) or not folder:
@@ -845,16 +842,14 @@ def _artifacts_folder(common_dir: Path) -> tuple[Path, Path]:
             "escalation sidecar lies is not known. The way out: declare the boundary in `/ucg-resolve`, then run preflight "
             "with that folder in its --workflow-values, whose segment launch records it"
         )
-    root = run_launch._project_root(common_dir, segment, launch_steps.top_level(os.getcwd()))
-    return preflight_check._resolve(folder, root), root
+    root = launch_steps.project_root_of(common_dir, segment, launch_steps.top_level(os.getcwd()))
+    return launch_steps.resolved_path(folder, root), root
 
 
 def _close(call: Call, step: str) -> Step:
     """The close `step` of a story's escalation, which restarts the story's count of failed rounds: the story's sidecar must
-    be open, as a story start reads one (preflight_check._escalation_of), with the kind that close answers. The step
+    be open, as a story start reads one (escalations.escalation_of), with the kind that close answers. The step
     writes no record beside its entry, and leaves the sidecar where it is."""
-    import preflight_check  # noqa: PLC0415  (sibling script, path set above)
-
     name, kind = _CLOSES[step]
     first, _line_feed, words = call.answer.partition("\n")
     story = _named_story(first)
@@ -865,7 +860,7 @@ def _close(call: Call, step: str) -> Step:
         )
     folder, root = _artifacts_folder(call.common_dir)
     path = folder / f"escalation-{story}.json"
-    sidecar = preflight_check._escalation_of(folder, story, root)
+    sidecar = escalations.escalation_of(folder, story, root)
     found, way_out = None, None
     if sidecar is None:
         found = f"there is no escalation sidecar at {path}"
