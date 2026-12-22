@@ -61,7 +61,11 @@ The states of a line:
   the line could stand does not read, with the reason. A section goes on to its
   other sources, but for three: the changed paths and the boundary pass stop at the
   segment whose launch cannot be told, and the step log's one line names the first
-  place that does not read.
+  place that does not read. A segment record that is there holds less where a
+  pin-history copy holds an entry of its segment that no entry of it carries, a
+  pin copy names a pin of that segment it does not hold, or the launch's plan-row
+  record stands beside it and it holds nothing: a launch, a pin break and a re-arm
+  each write there first.
 - ``none``: there is nothing to list, and each record it names read. A folder it
   names was searched: the segments folder, for a launch; the folder of
   ``of_folder``, for a git repository; and the two folders of the repository
@@ -72,6 +76,10 @@ The states of a line:
 - ``read``: what the source holds. ``fields`` are the values as the record holds
   them; ``unreadable`` names those whose own source does not read, and ``notes``
   says what the values alone do not.
+
+Where the record of a later segment does not read, the sections after ``segment``
+speak of the one before it: each line of theirs that is ``read`` or ``none`` names
+that segment.
 
 Whatever else goes wrong in one section, an entry no record can hold among
 them, makes that section one ``unreadable`` line that names the error, and the
@@ -128,6 +136,7 @@ _NOT_PLACED = "pin copy 1 is no regular file, and it names the state root, so no
 # Each pin-history copy, and the kind of the copy a launch that reads a broken-state ruling keeps it as.
 _KEPT = (("pin-history-copy", "old-pin-history-copy"), ("pin-history", "old-pin-history"))
 _OLD_COPY_HASHES = "old_copy_hashes"
+_LOST = "it no longer holds an entry another record shows that it held"
 
 
 def _line(name: str, state: str, sources, **held) -> dict:
@@ -234,8 +243,10 @@ def _is_segment(value) -> bool:
     return isinstance(value, str) and bool(SEGMENT_ID.fullmatch(value))
 
 
-def _segment_lines(common_dir, segment: str | None) -> list[dict]:
-    lines = []
+def _later_unread(common_dir, segment: str | None) -> list[tuple[str, dict]]:
+    """Each segment later than `segment` whose record does not read, the latest first, with the line that names it: one
+    whose folder is there, or that pin copy 1 or a pin-history copy names."""
+    found = []
     # A record that reads would make its segment the current one, so none of these does.
     named = {*pin_common.segments_latest_first(common_dir), _pinned_segment(common_dir), *_named_segments(_history_copies(common_dir)[0])}
     named.discard(None)
@@ -244,14 +255,47 @@ def _segment_lines(common_dir, segment: str | None) -> list[dict]:
         try:
             _log(path, pin_common.SEGMENT_SCHEMA)
         except (OSError, record_io.RecordError) as error:
-            lines.append(_unreadable("segment", path, error))
+            found.append((later, _unreadable("segment", path, error)))
+    return found
+
+
+def _lost_entries(common_dir, segment: str, entries: list[dict]) -> list[Path]:
+    """The records that show that the record of `segment`, which holds `entries`, held another entry: each pin-history
+    copy that reads and holds an entry of the segment whose hash none of them carries; each pin copy that names the
+    segment and a pin digest none of them holds; and, where there is no entry at all, the launch's plan-row record. A
+    launch, a pin break and a re-arm each write to the segment record before they write to any of these."""
+    carried = {digest for entry in entries for digest in _carried(entry)}
+    pinned = [entry.get(pin_common.PIN_DIGEST_KEY) for entry in entries]
+    shown = []
+    for path, _entries in _history_copies(common_dir)[0]:
+        held = _history_lines(path)[1]
+        if any(json.loads(line).get("segment") == segment and pin_common.line_hash(line) not in carried for line in held):
+            shown.append(path)
+    for kind in ("pin-copy-1", "pin-copy-2"):
+        try:
+            pin = _pin_copy(common_dir, kind)[1]
+        except (OSError, record_io.RecordError):
+            continue
+        if pin.get("segment") == segment and pin.get(pin_common.PIN_DIGEST_KEY) not in pinned:
+            shown.append(record_path(kind, common_dir))
+    plan = record_path("segment-record", common_dir, segment_id=segment, name=pin_common.LAUNCH_PLAN_ROWS)
+    return [*shown, plan] if not entries and os.path.lexists(plan) else shown
+
+
+def _segment_lines(common_dir, segment: str | None) -> list[dict]:
+    lines = [line for _later, line in _later_unread(common_dir, segment)]
     if segment is None:
         return [*lines, _no_segment("segment", common_dir)]
     path = _segment_record(common_dir, segment)
     try:
-        launches = [entry for entry in _log(path, pin_common.SEGMENT_SCHEMA) if entry.get("entry") == pin_common.LAUNCH_ENTRY]
+        entries = _log(path, pin_common.SEGMENT_SCHEMA)
     except (OSError, record_io.RecordError) as error:
         return [*lines, _unreadable("segment", path, error)]
+    launches = [entry for entry in entries if entry.get("entry") == pin_common.LAUNCH_ENTRY]
+    lost = [] if launches else _lost_entries(common_dir, segment, entries)
+    if lost:
+        text = f"{_LOST}, so whether the launch of {segment} completed is not known"
+        return [*lines, _line("segment", UNREADABLE, [path, *lost], text=text)]
     if not launches:
         text = f"the launch of {segment} did not complete: its record holds no {pin_common.LAUNCH_ENTRY} entry"
         return [*lines, _line("segment", READ, [path], text=text)]
@@ -374,7 +418,8 @@ def _pin_history_lines(common_dir, segment: str | None) -> list[dict]:
     # A launch and a pin break write the entry that carries these hashes last, once both copies hold the lines.
     record = _segment_record(common_dir, segment)
     written = (pin_common.LAUNCH_ENTRY, launch_steps.PIN_BREAK_CLOSING)
-    completed = [entry for entry in pin_common.segment_entries(common_dir, segment) or () if entry.get("entry") in written]
+    entries = pin_common.segment_entries(common_dir, segment) or []
+    completed = [entry for entry in entries if entry.get("entry") in written]
     held = {pin_common.line_hash(line) for _path, _data, held_lines in copies for line in held_lines}
     lost = list(dict.fromkeys(digest for entry in completed for digest in _carried(entry) if digest not in held))
     which = "neither copy" if len(copies) == 2 else "no copy that reads"
@@ -383,7 +428,13 @@ def _pin_history_lines(common_dir, segment: str | None) -> list[dict]:
         lines.append(_line("pin-history", UNREADABLE, [*paths, record], text=text))
     if len(copies) == 2 and not pin_common.histories_agree(copies[0][1], copies[1][1], pin_common.carried_hashes(common_dir)):
         lines.append(_line("pin-history", READ, paths, text="the two pin-history copies do not agree"))
-    if not found and not lost:
+    if found or lost:
+        return lines
+    shown = _lost_entries(common_dir, segment, entries)
+    if shown:
+        text = f"{_LOST}, so whether the pin history held an entry of {segment} is not known"
+        lines.append(_line("pin-history", UNREADABLE, [record, *shown], text=text))
+    else:
         lines.append(_line("pin-history", NONE, paths, text=f"none: no entry of {segment}"))
     return lines
 
@@ -416,10 +467,10 @@ def _empty_step_log(common_dir, log: Path) -> dict:
 
     Where none does, `none` is told only where every place such a record would stand in reads: pin copy 1 holds a pin
     that serves this common dir, so the state root is the one it names; the state root and its segments folder list;
-    the record of each segment whose folder is there, or that pin copy 1 or a pin-history copy names, reads, and so
-    does its listing where the listing is there or the record holds a `pin-write` entry, which a launch and a pin break
-    write after it; and every pin-history copy reads. Else whether it held an entry is not known, and the line names
-    the first place that does not read: a segment's folder where the folder is gone."""
+    the record of each segment whose folder is there, or that pin copy 1 or a pin-history copy names, reads and lost no
+    entry another record shows (_lost_entries), and its listing reads where it is there or the record holds a `pin-write`
+    entry, which a launch and a pin break write after it; and every pin-history copy reads. Else whether it held an entry
+    is not known, and the line names the first place that does not read: a segment's folder where the folder is gone."""
     shown, unread = [], []
 
     def not_read(where: Path, error: Exception, path: Path) -> list[dict]:
@@ -463,6 +514,8 @@ def _empty_step_log(common_dir, log: Path) -> dict:
             unread += not_read(record if os.path.lexists(record.parent) else record.parent, failed, record)
         elif any(entry.get(launch_steps.CONSUMED_KEY) for entry in entries):
             shown += [record]
+        elif _lost_entries(common_dir, segment, entries):
+            unread += not_read(record, record_io.RecordError(_LOST), record)
     shown += [path for path, entries in read if any(map(_from_the_step_log, entries))]
     for path, error in lost:
         unread += not_read(path, error, path)
@@ -497,6 +550,11 @@ def _step_log_lines(common_dir, segment: str | None) -> list[dict]:
         where = _segment_record(common_dir, segment)
         if launch_steps.completed_listings(common_dir, segment):
             since = segment
+        # A record that lost entries, of the segment or of one passed on the way to `since`, may have held a later pin's.
+        for passed in pin_common.segments_latest_first(common_dir):
+            where = _segment_record(common_dir, passed)
+            if (since or "") <= passed <= segment and _lost_entries(common_dir, passed, pin_common.segment_entries(common_dir, passed) or []):
+                raise record_io.RecordError(_LOST)
         if since is not None:
             where = _listing(common_dir, since)
             sources = [log, where]
@@ -533,7 +591,8 @@ def break_and_rearm_lines(common_dir, segment: str) -> list[dict]:
     are the ones the record held before that entry, the new ones the entry's own. A pin break no `pin-break-consumed`
     entry follows stopped part way, and the one that ran again is another line. A `ruling` entry of the segment no such
     entry carries is a line too, after them. Where none of these lines stands, the `none` line is told only where the
-    record read, since a re-arm that wrote no pin and a pin break stopped before its ruling entry stand in it alone."""
+    record read, since a re-arm that wrote no pin and a pin break stopped before its ruling entry stand in it alone. A
+    record that lost entries (_lost_entries) may have held one of those, so a line says so and no `none` line stands."""
     name, record = "breaks-and-re-arms", _segment_record(common_dir, segment)
     lines, copies = _histories(common_dir, name)
     if segment != pin_common.current_segment(common_dir):
@@ -547,6 +606,11 @@ def break_and_rearm_lines(common_dir, segment: str) -> list[dict]:
         entries, read = [], []
     else:
         read.insert(0, record)
+        lost = _lost_entries(common_dir, segment, entries)
+        if lost:
+            text = f"{_LOST}, so whether {segment} had a pin break or a re-arm that is not listed is not known"
+            lines.append(_line(name, UNREADABLE, [record, *lost], text=text))
+            read = []
     rulings = {digest: (entry, paths) for digest, entry, paths in _entries_of(copies, segment) if entry.get("class") == "ruling"}
     items, joined, held = [], set(), {}
     for index, entry in enumerate(entries):
@@ -647,7 +711,8 @@ def _launch_before(name: str, common_dir, segment: str, passed: str) -> _Before:
     """The last completed launch before the one of `segment`, for the section `name`: the latest earlier segment, of those
     whose folder is there or that a pin-history copy names, whose record reads and holds a `launch` entry. One whose
     record reads and holds none is passed. One whose record is missing or does not read, where a copy that reads names it
-    or where a copy does not read, leaves that launch not known. One no copy names while every copy reads never pinned:
+    or where a copy does not read, leaves that launch not known, and so does one that reads, holds none and lost an entry
+    another record shows (_lost_entries). One no copy names while every copy reads never pinned:
     its record is named `unreadable`, a `none` line says why the walk goes on, in the words `passed`, and it goes on.
     Where no earlier segment holds that launch, a copy that does not read leaves it not known too."""
     read, lost = _history_copies(common_dir)
@@ -679,6 +744,9 @@ def _launch_before(name: str, common_dir, segment: str, passed: str) -> _Before:
         launch = next((index for index, entry in enumerate(entries) if entry.get("entry") == pin_common.LAUNCH_ENTRY), None)
         if launch is not None:
             return _Before(lines, True, earlier, entries, launch, copies)
+        shown = _lost_entries(common_dir, earlier, entries)
+        if shown:
+            return unknown(_line(name, UNREADABLE, [path, *shown], text=f"{_LOST}, {untold}"))
     if lost:
         text = f"a pin-history copy does not read, and no segment record that reads holds a completed launch before the one of {segment}, {untold}"
         unread = [copy for copy, _error in lost]
@@ -694,7 +762,10 @@ def _recorded_path_lines(common_dir, segment: str | None) -> list[dict]:
     if segment is None:
         return [_no_segment(name, common_dir)]
     record = _segment_record(common_dir, segment)
-    now = _recorded(_log(record, pin_common.SEGMENT_SCHEMA))
+    entries = _log(record, pin_common.SEGMENT_SCHEMA)
+    lost, now = _lost_entries(common_dir, segment, entries), _recorded(entries)
+    if lost:
+        return [_line(name, UNREADABLE, [record, *lost], text=f"{_LOST}, so what {segment} recorded last is not known")]
     before = _launch_before(name, common_dir, segment, "it is no launch to compare with")
     if not before.told:
         return before.lines
@@ -759,7 +830,11 @@ def _boundary_pass_lines(common_dir, segment: str | None) -> list[dict]:
     if segment is None:
         return [_no_segment(name, common_dir)]
     record, log = _segment_record(common_dir, segment), record_path("step-log", common_dir)
-    launch = next((entry for entry in _log(record, pin_common.SEGMENT_SCHEMA) if entry.get("entry") == pin_common.LAUNCH_ENTRY), None)
+    entries = _log(record, pin_common.SEGMENT_SCHEMA)
+    launch = next((entry for entry in entries if entry.get("entry") == pin_common.LAUNCH_ENTRY), None)
+    lost = _lost_entries(common_dir, segment, entries) if launch is None else []
+    if lost:
+        return [_line(name, UNREADABLE, [record, *lost], text=f"{_LOST}, so when the launch of {segment} completed is not known")]
     if launch is None:
         return [_line(name, READ, [record], text=f"the launch of {segment} did not complete, so no boundary pass ends with it")]
     before = _launch_before(name, common_dir, segment, "no boundary pass starts from it")
@@ -877,6 +952,15 @@ def _has_pin(common_dir) -> bool:
     return any(map(_not_regular, looked_at)) or pin_common.has_pin(common_dir)
 
 
+def _naming(line: dict, segment: str, later: str) -> dict:
+    """`line`, of a section that speaks of `segment` where the record of the segment `later` after it does not read: with
+    words that name `segment` where the line says something of it, `read` or `none`, and no value or word of it does."""
+    if line["state"] == UNREADABLE or segment in (line["text"] if "text" in line else line["fields"].values()):
+        return line
+    words = f"this speaks of {segment}, the segment before {later}, whose record does not read"
+    return {**line, "text": f"{line['text']}; {words}"} if "text" in line else {**line, "notes": [*line["notes"], words]}
+
+
 def of_repository(common_dir) -> dict:
     """The summary of the repository whose git common dir is `common_dir`. The repository line `none` is told where no
     witness of a pin stands in the two folders it names (_has_pin): each path pin_common.has_pin looks at is absent, or
@@ -894,7 +978,7 @@ def of_repository(common_dir) -> dict:
         version, segment = _pinned_version(common_dir), pin_common.current_segment(common_dir)
     except Exception as error:  # noqa: BLE001 (a state root that cannot be placed, say: the one line names it)
         return {"pinned": False, "lines": [_line(REPOSITORY, UNREADABLE, [copies], text=_why(error))]}
-    lines = []
+    lines, later = [], None
     for name, _heading, kind, lines_of in _SECTIONS:
         if not metrics_sources.shipped(name, version):
             release = metrics_sources.FIRST_SHIPPED[name]
@@ -903,6 +987,9 @@ def of_repository(common_dir) -> dict:
             continue
         try:
             told = lines_of(common_dir, segment)
+            if segment is not None and name not in ("pin", "segment"):
+                later = [found for found, _line_of_it in _later_unread(common_dir, segment)] if later is None else later
+                told = [_naming(line, segment, later[-1]) for line in told] if later else told
             # A record must be able to hold the summary, and its text must be one that prints.
             record_io.encode_line({record_io.SCHEMA_KEY: 1, "lines": told})
             rendered_lines(told)

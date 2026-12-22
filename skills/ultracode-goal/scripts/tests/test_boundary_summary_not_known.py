@@ -338,8 +338,11 @@ def _kept_no_copy(records) -> None:
     opt_in = {"class": "opt-in", "reason": "broken-state-ruling", "entries": [], "segment": SECOND, "written_at": at(3)}
     kept = {"old_copy_hashes": {"pin-history-copy": None, "pin-history": None}}
     named = {key: value for key, value in opt_in.items() if key != "segment"}
+    held = [{**opt_in, **kept}, {**opt_in, "old_copy_hashes": ["sample"]}, {**named, "old_copy_hashes": {"pin-history": "sample"}}]
     for path in records.histories:
-        records.append(path, {**opt_in, **kept}, {**opt_in, "old_copy_hashes": ["sample"]}, {**named, "old_copy_hashes": {"pin-history": "sample"}})
+        records.append(path, *held)
+    entry_hash = summary_records.library().pin_common.entry_hash
+    records.append(records.record(), {"entry": "sample-carrier", "pin_history_hashes": [entry_hash({"schema": 1, **entry}) for entry in held]})
 
 
 # Each case: the records, then what is taken away.

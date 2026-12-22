@@ -968,13 +968,16 @@ def test_a_ruling_entry_no_entry_of_the_segment_carries_is_listed(records):
     for path in records.histories:
         records.append(path, {**ruling, "old_pin_digest": digest(1), "new_pin_digest": digest(50)}, {**ruling, "segment": SECOND})
     gone = "; ".join(f"{name}: unreadable" for name in ("old_start_path", "old_real_path", "new_start_path", "new_real_path"))
+    lost = f"it no longer holds an entry another record shows that it held, so whether {FIRST} had a pin break or a re-arm that is not listed is not known"
     assert _section(records, "breaks-and-re-arms") == [
+        _line(f"unreadable: {lost}", records.record(), *records.histories),
         _line(
             f"entry: unreadable; reason: hooks-rearmed; written_at: {at(2)}; old_pin_digest: {digest(1)}; new_pin_digest: {digest(50)}; "
-            f"{gone}; no pin-break or rearm entry of the segment's record carries it",
+            f"{gone}; no pin-break or rearm entry of the segment's record carries it; "
+            f"this speaks of {FIRST}, the segment before {SECOND}, whose record does not read",
             *records.histories,
             records.record(),
-        )
+        ),
     ]
 
 
@@ -1031,8 +1034,9 @@ def test_the_paths_are_compared_with_the_last_completed_launch_before_the_segmen
     # A later folder whose record does not read is no segment's: the current one, and what it is compared with, stay.
     records.launch("seg-20260104T000000Z", 5, git="/opt/four/git")
     _damage(records.record(), "damaged")
+    before = f"{SECOND}; this speaks of {THIRD}, the segment before seg-20260104T000000Z, whose record does not read"
     assert _section(records, "recorded-paths") == [
-        _changed("git", '"/opt/two/git"', '"/opt/three/git"', SECOND, records.record(SECOND), records.record(THIRD))
+        _changed("git", '"/opt/two/git"', '"/opt/three/git"', before, records.record(SECOND), records.record(THIRD))
     ]
 
 
