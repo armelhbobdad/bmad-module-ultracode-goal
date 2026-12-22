@@ -204,6 +204,10 @@ and the way out:
   ``NO_GATE_CYCLE_STOP`` and ``SHRUNK_STOP`` the reasons a stop holds
   (``preflight_check.py`` says when each stops a start).
 
+``read_regular`` reads the bytes of a record for these and the other readers of the
+library: of a regular file alone, looked at once it is open, so a pipe put in the
+place of a record holds no script and no hook.
+
 Stdlib only, and, inside the functions that need them, ``lib/vocab.py`` for that
 bound and the step-log kinds that restart a story's count of failed rounds,
 ``lib/record_io.py`` for the writing of a run record and the one rule a log is
@@ -216,6 +220,7 @@ sha256 of an entry's line; POSIX only (``pwd``).
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -403,6 +408,20 @@ def state_root_base() -> Path:
     return account_home() / _BASE_NAME
 
 
+def _open_at_once(path: str, flags: int) -> int:
+    return os.open(path, flags | os.O_NONBLOCK)
+
+
+def read_regular(path: str | os.PathLike) -> bytes:
+    """The bytes of the regular file at `path`, its type checked on the file once open: opened with O_NONBLOCK, a pipe
+    there never holds the caller, and neither it nor a device is read. Raises the OSError of the open or of the read, a
+    folder's among them, and one of its own where anything else stands there."""
+    with open(path, "rb", opener=_open_at_once) as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError(errno.EINVAL, "it is no regular file", str(path))
+        return handle.read()
+
+
 def same_common_dir(first: str | os.PathLike, second: str | os.PathLike) -> bool:
     """Whether two paths name one git common dir, read as the key reads them."""
     return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
@@ -412,12 +431,8 @@ def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
     """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read."""
     path = common_dir_home(common_dir) / RECORD_KINDS["pin-copy-1"][1]
     try:
-        # A read of a pipe or of a device there may never end.
-        if not stat.S_ISREG(os.stat(path).st_mode):
-            return None
-        with open(path, "rb") as handle:
-            record = json.loads(handle.read())
-    except (OSError, ValueError):
+        record = json.loads(read_regular(path))
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(record, dict):
         return None
@@ -716,10 +731,9 @@ def fresh_handoff(path: Path, bound: int) -> dict | None:
     """The handoff slot at `path` while its time lies no more than `bound` seconds from now; None past that, and
     where no slot can be read there."""
     try:
-        with open(path, "rb") as handle:
-            slot = json.loads(handle.read())
+        slot = json.loads(read_regular(path))
         age = datetime.now(timezone.utc) - datetime.fromisoformat(slot["written_at"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     return slot if abs(age.total_seconds()) <= bound else None
 
@@ -905,8 +919,7 @@ def read_run_record(common_dir: str | os.PathLike, run_id: str) -> dict | None:
     """The record of the run `run_id`; None where it is missing, cannot be read or is malformed: no JSON object of a
     schema this release reads, another run's record, or one that lacks what says whose run it is."""
     try:
-        with open(record_path("run-record", common_dir, run_id=run_id), "rb") as handle:
-            record = json.loads(handle.read().decode("utf-8"))
+        record = json.loads(read_regular(record_path("run-record", common_dir, run_id=run_id)).decode("utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(record, dict) or record.get("run_id") != run_id or _written_at(record) is None:
@@ -941,8 +954,7 @@ def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:
     """Every entry of the log of `kind`, the run-history chain or the Epic-close log; none where it is missing, and
     None where it cannot be read or a newer release wrote one of its entries."""
     try:
-        with open(record_path(kind, common_dir), "rb") as handle:
-            entries = log_entries(handle.read(), lambda entry: None, lambda text: None)
+        entries = log_entries(read_regular(record_path(kind, common_dir)), lambda entry: None, lambda text: None)
     except FileNotFoundError:
         return []
     except (OSError, ValueError):
@@ -1218,22 +1230,29 @@ def recorded_limit(common_dir: str | os.PathLike, segment: str) -> Limit:
 
 
 def tip_entries(common_dir: str | os.PathLike, segment: str, *, checked: bool = False) -> list[dict]:
-    """Every entry of the tip record of the segment `segment`, in order; none where it has none. With `checked`, the
-    record is read as failed_rounds reads the records it counts from: where a link to nothing or anything but a regular
-    file stands there (a pipe would hold the read for ever), or it does not read, UnreadRecord is raised."""
-    from lib import launch_steps  # noqa: PLC0415
-
+    """Every entry of the tip record of the segment `segment`, in order; none where it has none. A link to nothing or
+    anything but a regular file there is refused (_whole_log). With `checked`, the record is read as failed_rounds reads
+    the records it counts from: that refusal, and one of a record that does not read, is raised as UnreadRecord."""
     path = record_path("tip-record", common_dir, segment_id=segment)
-    return _counted_log(path, TIP_SCHEMA) if checked else launch_steps.read_log(path, TIP_SCHEMA)
+    return _counted_log(path, TIP_SCHEMA) if checked else _whole_log(path, TIP_SCHEMA)
 
 
 def run_entries(common_dir: str | os.PathLike, run: dict) -> list[dict]:
-    """Every entry of the run `run`, a run record, the latest last. The tip records of the segments before the one the
-    run was launched in are not read: they hold none of it."""
+    """Every entry of the run `run`, a run record or its launch entry, the latest last. The tip records of the segments
+    before the one the run was launched in are not read: they hold none of it. Raises record_io.RecordError where `run`
+    names no segment or one of those records does not read (tip_entries), and OSError where their folder cannot be listed,
+    which `glob` hides on some of the Pythons UCG runs on; a folder that is not there holds none."""
+    from lib import launch_steps, record_io  # noqa: PLC0415
     from lib.ids import SEGMENT_ID  # noqa: PLC0415
 
-    folder = record_path("tip-record", common_dir, segment_id="any").parent
-    segments = sorted(path.stem for path in folder.glob("*.jsonl") if SEGMENT_ID.fullmatch(path.stem) and path.stem >= run["segment"])
+    if not isinstance(run.get("segment"), str):
+        raise record_io.RecordError(f"the record of the run {run['run_id']} names no segment; {launch_steps.LOG_WAY_OUT}")
+    try:
+        names = os.listdir(record_path("tip-record", common_dir, segment_id="any").parent)
+    except FileNotFoundError:
+        return []
+    stems = sorted(name.removesuffix(".jsonl") for name in names if name.endswith(".jsonl"))
+    segments = [stem for stem in stems if SEGMENT_ID.fullmatch(stem) and stem >= run["segment"]]
     entries = [entry for segment in segments for entry in tip_entries(common_dir, segment)]
     return [entry for entry in entries if entry.get("run_id") == run["run_id"]]
 

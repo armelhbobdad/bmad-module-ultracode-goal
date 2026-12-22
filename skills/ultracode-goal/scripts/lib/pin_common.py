@@ -160,7 +160,6 @@ Stdlib only; POSIX only (through ``lib/record_io.py``).
 
 from __future__ import annotations
 
-import errno
 import hashlib
 import json
 import os
@@ -172,7 +171,7 @@ from typing import NamedTuple
 from lib import record_io
 from lib.ids import SEGMENT_ID
 from lib.record_io import RecordError, log_lines
-from lib.ucg_records import find_common_dir, old_root, path_below, record_path, same_common_dir, state_root
+from lib.ucg_records import find_common_dir, old_root, path_below, read_regular, record_path, same_common_dir, state_root
 
 # --- has_pin copy begin: the standard library and the resolver's bare names only, so the guard can hold this block line for line ---
 # The segment record's name in its segment's folder.
@@ -189,8 +188,7 @@ _HAS_PIN_ANY_SEGMENT = "any"
 def _has_pin_digest_entry(path) -> bool:
     """Whether the log at `path` holds an entry carrying a pin digest; one that cannot be read counts as one."""
     try:
-        with open(path, "rb") as handle:
-            data = handle.read()
+        data = read_regular(path)
     except FileNotFoundError:
         return False
     except OSError:
@@ -198,7 +196,7 @@ def _has_pin_digest_entry(path) -> bool:
     for line in data.split(b"\n"):
         try:
             entry = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(entry, dict) and entry.get(PIN_DIGEST_KEY):
             return True
@@ -299,13 +297,8 @@ def resolve_step(kind: str, common_dir, armed: bool, where: str = "") -> str:
 
 
 def file_bytes(path) -> bytes:
-    """The bytes of the file at `path`, which is looked at before it is opened: a read of a pipe or of a device there may
-    never end. Raises the OSError of the look or of the read, a folder's among them, and one of its own where such a thing
-    stands there."""
-    mode = os.stat(path).st_mode
-    if not stat.S_ISREG(mode) and not stat.S_ISDIR(mode):
-        raise OSError(errno.EINVAL, "it is no regular file", str(path))
-    return Path(path).read_bytes()
+    """The bytes of the file at `path`, a regular one, as read_regular reads it and raising what it raises."""
+    return read_regular(path)
 
 
 def line_hash(line: bytes) -> str:
@@ -331,7 +324,7 @@ def pin_held(data: bytes, common_dir) -> dict | None:
     PIN_SCHEMA, serving the common dir `common_dir`, with an absolute state root; None otherwise."""
     try:
         record = json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(record, dict):
         return None
@@ -479,11 +472,7 @@ def segment_entries(common_dir, segment: str, root: Path | None = None) -> list[
     not a whole entry before its last whole entry)."""
     path = path_below(root, "segment-record", common_dir, segment_id=segment, name=SEGMENT_RECORD)
     try:
-        if not stat.S_ISREG(os.stat(path).st_mode):
-            return None
-        with open(path, "rb") as handle:
-            data = handle.read()
-        return record_io.log_entries(data, lambda entry: None, lambda text: None)
+        return record_io.log_entries(read_regular(path), lambda entry: None, lambda text: None)
     except (OSError, ValueError):
         return None
 
@@ -565,7 +554,7 @@ def _pin_record(path: Path, data: bytes) -> dict:
         record_io.check(record, schema=PIN_SCHEMA)
     except record_io.NewerSchemaError as error:
         raise record_io.NewerSchemaError(f"{path}: {error}") from None
-    except ValueError:
+    except (ValueError, RecursionError):
         raise _Broken from None
     root, served = record.get("state_root"), record.get("common_dir")
     if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
@@ -600,13 +589,11 @@ def refuse_newer_records(common_dir) -> None:
             record_io.check(json.loads(file_bytes(path)), schema=PIN_SCHEMA)
         except record_io.NewerSchemaError as error:
             raise record_io.NewerSchemaError(f"{path}: {error}") from None
-        except (OSError, ValueError, RecordError):
+        except (OSError, ValueError, RecursionError):
             continue
     for kind in ("pin-history-copy", "pin-history"):
         path = record_path(kind, common_dir)
         try:
-            if not stat.S_ISREG(os.stat(path).st_mode):
-                continue
             record_io.read_lines(path, schema=HISTORY_SCHEMA)
         except record_io.NewerSchemaError:
             raise

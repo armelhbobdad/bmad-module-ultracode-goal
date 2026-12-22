@@ -1019,7 +1019,8 @@ def refuse_special_file(path) -> None:
 def read_log(path, schema: int, *, operator: bool = False) -> list[dict]:
     """Every entry of the log at `path`; none when it is absent. Raises record_io.NewerSchemaError, naming the file and
     that release, where an entry carries a schema a newer UCG release wrote; record_io.RecordError, naming the file,
-    the line and the way out, where it does not read as a log; and the OSError of a read that fails otherwise, which
+    the line and the way out, where it does not read as a log, and naming the file and the way out where a pipe or a device
+    stands there, neither of which is read; and the OSError of a read that fails otherwise, a folder's among them, which
     names the file. A log a launch reads as holding no entry sets what it consumed pending again. With `operator`, the
     log is one the operator writes by hand as well, the step log (record_io.read_lines): a line that holds only white
     space is no entry, a last line with no line feed is read as a whole line, a line after the last whole entry and an
@@ -1029,6 +1030,10 @@ def read_log(path, schema: int, *, operator: bool = False) -> list[dict]:
         return record_io.read_lines(path, schema=schema, operator=operator)
     except FileNotFoundError:
         return []
+    except OSError:
+        if not os.path.isdir(path):
+            refuse_special_file(path)
+        raise
     except record_io.NewerSchemaError:
         raise
     except record_io.RecordError as error:

@@ -72,7 +72,8 @@ every object carries ``schema``, an integer from 1.
 
 No folder is created here: a writer's caller makes the record's folder.
 
-Stdlib only; POSIX only (``fcntl``).
+Stdlib only, and, inside the two functions that read a whole record,
+``lib/ucg_records.py`` for the reading of a regular file; POSIX only (``fcntl``).
 """
 
 from __future__ import annotations
@@ -475,7 +476,7 @@ def check(record: object, *, schema: int) -> dict:
 def _parse(data: bytes) -> object:
     try:
         return json.loads(data.decode("utf-8"))
-    except (UnicodeDecodeError, ValueError) as error:
+    except (UnicodeDecodeError, ValueError, RecursionError) as error:
         raise RecordError(f"not JSON: {error}") from None
 
 
@@ -488,8 +489,10 @@ def _checked(path: str | os.PathLike, record: object, schema: int) -> dict:
 
 
 def read(path: str | os.PathLike, *, schema: int) -> dict:
-    """The single-object record at `path`."""
-    return _checked(path, _parse(Path(path).read_bytes()), schema)
+    """The single-object record at `path`, a regular file (ucg_records.read_regular)."""
+    from lib.ucg_records import read_regular  # noqa: PLC0415
+
+    return _checked(path, _parse(read_regular(path)), schema)
 
 
 def _blank(line: bytes) -> bool:
@@ -586,10 +589,12 @@ def read_lines(path: str | os.PathLike, *, schema: int, operator: bool = False) 
     _operator_entries reads it: a line that holds only white space is no entry, a last line with no line feed is read
     as a whole line, a line after the last whole entry and an entry UCG cannot write back refuse the log, and a refusal
     names a line by its place in the file. No UCG writer leaves a blank line in a log, and a blank line holds no entry
-    to lose."""
+    to lose. Nothing but a regular file is read (ucg_records.read_regular)."""
+    from lib.ucg_records import read_regular  # noqa: PLC0415
+
     log = Path(path)
     try:
-        data = log.read_bytes()
+        data = read_regular(log)
         check = lambda entry: _checked(log, entry, schema)  # noqa: E731
         note = lambda text: _note(f"{log}: {text}")  # noqa: E731
         if operator:

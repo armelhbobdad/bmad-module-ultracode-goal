@@ -978,6 +978,20 @@ def state_root_base() -> Path:
     return account_home() / _BASE_NAME
 
 
+def _open_at_once(path: str, flags: int) -> int:
+    return os.open(path, flags | os.O_NONBLOCK)
+
+
+def read_regular(path: str | os.PathLike) -> bytes:
+    """The bytes of the regular file at `path`, its type checked on the file once open: opened with O_NONBLOCK, a pipe
+    there never holds the caller, and neither it nor a device is read. Raises the OSError of the open or of the read, a
+    folder's among them, and one of its own where anything else stands there."""
+    with open(path, "rb", opener=_open_at_once) as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError(errno.EINVAL, "it is no regular file", str(path))
+        return handle.read()
+
+
 def same_common_dir(first: str | os.PathLike, second: str | os.PathLike) -> bool:
     """Whether two paths name one git common dir, read as the key reads them."""
     return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
@@ -987,12 +1001,8 @@ def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
     """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read."""
     path = common_dir_home(common_dir) / RECORD_KINDS["pin-copy-1"][1]
     try:
-        # A read of a pipe or of a device there may never end.
-        if not stat.S_ISREG(os.stat(path).st_mode):
-            return None
-        with open(path, "rb") as handle:
-            record = json.loads(handle.read())
-    except (OSError, ValueError):
+        record = json.loads(read_regular(path))
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(record, dict):
         return None
@@ -1168,10 +1178,9 @@ def fresh_handoff(path: Path, bound: int) -> dict | None:
     """The handoff slot at `path` while its time lies no more than `bound` seconds from now; None past that, and
     where no slot can be read there."""
     try:
-        with open(path, "rb") as handle:
-            slot = json.loads(handle.read())
+        slot = json.loads(read_regular(path))
         age = datetime.now(timezone.utc) - datetime.fromisoformat(slot["written_at"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     return slot if abs(age.total_seconds()) <= bound else None
 
@@ -1205,8 +1214,7 @@ def read_run_record(common_dir: str | os.PathLike, run_id: str) -> dict | None:
     """The record of the run `run_id`; None where it is missing, cannot be read or is malformed: no JSON object of a
     schema this release reads, another run's record, or one that lacks what says whose run it is."""
     try:
-        with open(record_path("run-record", common_dir, run_id=run_id), "rb") as handle:
-            record = json.loads(handle.read().decode("utf-8"))
+        record = json.loads(read_regular(record_path("run-record", common_dir, run_id=run_id)).decode("utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(record, dict) or record.get("run_id") != run_id or _written_at(record) is None:
@@ -1234,8 +1242,7 @@ def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:
     """Every entry of the log of `kind`, the run-history chain or the Epic-close log; none where it is missing, and
     None where it cannot be read or a newer release wrote one of its entries."""
     try:
-        with open(record_path(kind, common_dir), "rb") as handle:
-            entries = log_entries(handle.read(), lambda entry: None, lambda text: None)
+        entries = log_entries(read_regular(record_path(kind, common_dir)), lambda entry: None, lambda text: None)
     except FileNotFoundError:
         return []
     except (OSError, ValueError):
@@ -1355,8 +1362,7 @@ _HAS_PIN_ANY_SEGMENT = "any"
 def _has_pin_digest_entry(path) -> bool:
     """Whether the log at `path` holds an entry carrying a pin digest; one that cannot be read counts as one."""
     try:
-        with open(path, "rb") as handle:
-            data = handle.read()
+        data = read_regular(path)
     except FileNotFoundError:
         return False
     except OSError:
@@ -1364,7 +1370,7 @@ def _has_pin_digest_entry(path) -> bool:
     for line in data.split(b"\n"):
         try:
             entry = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(entry, dict) and entry.get(PIN_DIGEST_KEY):
             return True
@@ -1465,13 +1471,8 @@ def resolve_step(kind: str, common_dir, armed: bool, where: str = "") -> str:
 
 
 def file_bytes(path) -> bytes:
-    """The bytes of the file at `path`, which is looked at before it is opened: a read of a pipe or of a device there may
-    never end. Raises the OSError of the look or of the read, a folder's among them, and one of its own where such a thing
-    stands there."""
-    mode = os.stat(path).st_mode
-    if not stat.S_ISREG(mode) and not stat.S_ISDIR(mode):
-        raise OSError(errno.EINVAL, "it is no regular file", str(path))
-    return Path(path).read_bytes()
+    """The bytes of the file at `path`, a regular one, as read_regular reads it and raising what it raises."""
+    return read_regular(path)
 
 
 def line_hash(line: bytes) -> str:
@@ -1497,7 +1498,7 @@ def pin_held(data: bytes, common_dir) -> dict | None:
     PIN_SCHEMA, serving the common dir `common_dir`, with an absolute state root; None otherwise."""
     try:
         record = json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(record, dict):
         return None
@@ -8874,8 +8875,7 @@ def _run_entries(common_dir: str, run: dict) -> list[dict]:
             continue
         tip = folder / name
         try:
-            with open(tip, "rb") as handle:
-                held = log_entries(handle.read(), lambda entry: None, lambda text: None)
+            held = log_entries(read_regular(tip), lambda entry: None, lambda text: None)
         except (OSError, ValueError) as error:
             raise _TipUnread(f"the tip record {tip} does not read ({error})") from None
         if any(entry["schema"] > _TIP_SCHEMA for entry in held):

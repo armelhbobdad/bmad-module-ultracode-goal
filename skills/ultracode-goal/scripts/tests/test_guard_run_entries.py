@@ -13,6 +13,8 @@ boundary declaration, a story start and the end of a run read them through
 - `test_the_last_story_of_a_run`: one parameter per state of the records, asked
   of both. A start that a record that did not read stopped is none of the run's
   stories, for either.
+- `test_records_neither_reads`: a state in which the run's story cannot be told,
+  for either: both refuse, and neither waits on a pipe.
 
 The records are written as the kernel writes them (`run_history.py`). Every name,
 key and value is invented.
@@ -22,6 +24,7 @@ Stdlib + pytest only.
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -116,3 +119,66 @@ def test_the_last_story_of_a_run(state, tmp_path, monkeypatch):
     build, story = _STATES[state]
     build(records)
     assert (records.of_the_library(), records.of_the_guard()) == (story, story)
+
+
+def _without_a_folder(records: _Records) -> Path:
+    """The place of the run's tip record, its folder there and nothing in it."""
+    records.tip().parent.mkdir(parents=True, exist_ok=True)
+    return records.tip()
+
+
+def _beside_a_later_pipe(records: _Records) -> None:
+    records.start(_FIRST, rounds=_COUNTED)
+    os.mkfifo(records.tip("seg-20270101T000000Z"))
+
+
+def _a_file_for_the_folder(records: _Records) -> None:
+    folder = records.tip().parent
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    folder.write_text("sample\n", encoding="utf-8")
+
+
+def _no_listing(records: _Records) -> None:
+    records.start(_FIRST, rounds=_COUNTED)
+    records.tip().parent.chmod(0o300)
+
+
+def _no_segment(records: _Records) -> None:
+    records.start(_FIRST, rounds=_COUNTED)
+    del records.run["segment"]
+
+
+# Each state no reader can tell the run's last story in, and what the guard says of it.
+_NOT_TOLD = {
+    "a-pipe-in-the-place-of-a-tip-record": (lambda records: os.mkfifo(_without_a_folder(records)), "it is no regular file"),
+    "a-pipe-in-the-place-of-a-later-tip-record": (_beside_a_later_pipe, "it is no regular file"),
+    "a-device-in-the-place-of-a-tip-record": (lambda records: _without_a_folder(records).symlink_to("/dev/null"), "it is no regular file"),
+    "a-link-to-nothing-in-the-place-of-a-tip-record": (
+        lambda records: _without_a_folder(records).symlink_to("sample-file-that-is-not-there"),
+        "No such file or directory",
+    ),
+    "a-folder-in-the-place-of-a-tip-record": (lambda records: _without_a_folder(records).mkdir(), "Is a directory"),
+    "a-file-in-the-place-of-the-tip-folder": (_a_file_for_the_folder, "cannot be listed"),
+    "a-tip-folder-that-cannot-be-listed": (_no_listing, "cannot be listed"),
+    "a-run-record-that-names-no-segment": (_no_segment, "names no segment"),
+}
+
+
+@pytest.mark.parametrize("state", list(_NOT_TOLD))
+def test_records_neither_reads(state, tmp_path, monkeypatch):
+    if state == "a-tip-folder-that-cannot-be-listed" and os.geteuid() == 0:
+        pytest.skip("root lists whatever a mode refuses")
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(tmp_path / "state"))
+    records = _Records(tmp_path)
+    folder = records.tip().parent
+    build, said = _NOT_TOLD[state]
+    build(records)
+    within = _helper("summary_records").within
+    try:
+        with within(5), pytest.raises(records.guard._TipUnread, match=said):
+            records.of_the_guard()
+        with within(5), pytest.raises((OSError, _helper("summary_records").library().record_io.RecordError)):
+            records.of_the_library()
+    finally:
+        if folder.is_dir():
+            folder.chmod(0o700)
