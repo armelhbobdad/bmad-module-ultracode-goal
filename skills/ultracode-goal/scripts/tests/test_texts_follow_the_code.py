@@ -135,6 +135,11 @@ _SAID = {
         "The runaway bounds are turns, via `max_turns_per_story`, and failed checks in a row, via `max_failed_rounds`, never tokens.",
         "The runaway bound is turns only, via `max_turns_per_story`.",
     ),
+    "the-bound-in-the-comment-of-a-retired-key": (
+        _SKILL + "customize.toml",
+        "the runaway # bound is failed checks in a row, via max_failed_rounds, and turns are only # recorded, beside max_turns_per_story.",
+        "the runaway # bound is turns only, via max_turns_per_story.",
+    ),
     "what-a-gate-fail-does": (
         "docs/gate-model.md",
         "| `FAIL` | `reloop` | hand the findings to `ucg-dev-story` as a fix round, re-run the story within the turn budget and the "
