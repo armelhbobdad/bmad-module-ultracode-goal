@@ -148,8 +148,8 @@ _SAID = {
     ),
     "the-rules-beside-the-seven-invariants": (
         "SECURITY.md",
-        "It enforces seven invariants, and on a repository a 9.0.0 launch pinned the rules set out after them too:",
-        "It enforces seven invariants:",
+        "On a repository a 9.0.0 launch pinned, six rules judge calls of UCG's own scripts.",
+        "",
     ),
     "the-rules-on-calls-of-ucg-s-own-scripts": (
         "SECURITY.md",
