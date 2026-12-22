@@ -395,9 +395,9 @@ def _shape(**fields) -> dict:
 
 def test_the_readers_read_the_documented_shape_with_history(tmp_path):
     """Every reader of `.decisions.json` keys on `id` and `action` alone: a
-    `close` carrying `history` (and a key no reader knows) still suppresses its
-    RED and closes its escalation, and an entry with no `action` closes
-    nothing, so its question is still pending."""
+    `close` carrying `history` (and a key no reader knows) is still read as a
+    close of its id, which closes an escalation and drops no RED, and an entry
+    with no `action` closes nothing, so its question is still pending."""
     red_ids, preflight_check = _load_script("red_ids"), _load_script("preflight_check")
     impl = tmp_path / "impl"
     impl.mkdir()
@@ -1580,6 +1580,77 @@ def _unsaid(text: str, part: str) -> list[str]:
     where, sentences = _LIMIT_PARTS[part]
     told = where(text)
     return [sentence for sentence in sentences if sentence not in told]
+
+
+# What the pass says of a decision that is not one of the enumerated items, or waits elsewhere, one parameter each: where
+# the skill says it, the sentence, and the words of a wrong copy of it.
+_PASS_PARTS = {
+    "a-limit-stop-with-no-sidecar-shown-by-the-listing-alone": (
+        lambda text: _norm(_section(text, "1.")),
+        "gets that from the read-only `/ucg-status`, but for a limit stop with no sidecar, which only the listing below shows;",
+        "gets that from the read-only `/ucg-status`;",
+    ),
+    "a-limit-stop-left-pending-blocks-at-the-story-s-next-start": (
+        lambda text: _norm(_section(text, "4.")),
+        "that anything still pending blocks the run again: at the next preflight, or, for a limit stop, at the story's next start.",
+        "that anything still pending re-blocks at the next preflight.",
+    ),
+    "a-ruling-of-the-pass-counts-as-a-closed-item": (
+        lambda text: _norm(_section(text, "4.")),
+        "A pin-break ruling, a boundary declaration or a broken-state ruling this pass recorded counts as a closed item, "
+        "whatever the enumeration held: hand back, since the resume's preflight check consumes it, and never say of such a pass "
+        "that the run stopped for a non-decision reason.",
+        "",
+    ),
+    "the-pin-an-earlier-release-s-amendment-close-waits-for": (
+        lambda text: _step_of(text, "ac-amendment-close"),
+        "can be closed only once a segment launch has pinned the repository. That pin comes from resuming the run: the resume's "
+        "preflight check launches and pins, then the resume stops at `decision-pending`, and this close can be made.",
+        "can be closed only once a segment launch has pinned the repository.",
+    ),
+    "the-earlier-entry-of-a-closed-red": (
+        lambda text: _norm(_disposition_in(text, "close")),
+        "Where the RED already has an entry in `.decisions.json`, a `defer` say, replace that entry in place with one whose "
+        "`action` is `close` and whose `history` carries the earlier answers: no reader honours it for a RED, and no later pass "
+        "lists it.",
+        "",
+    ),
+    "a-red-s-close-takes-effect-in-the-step-log-alone": (
+        lambda text: _norm(_disposition_in(text, "close")),
+        "never as a `.decisions.json` entry: it takes effect only through the step log.",
+        "never as a `.decisions.json` entry.",
+    ),
+    "a-pin-break-asked-for-while-one-waits": (
+        lambda text: _step_of(text, "pin-break-ruling"),
+        "or that the step log holds a pin-break ruling no launch has consumed, do not make the same call again:",
+        "do not make the same call again:",
+    ),
+    "a-second-broken-state-ruling-by-hand": (
+        lambda text: _step_of(text, "broken-state-ruling"),
+        "No second ruling is appended by hand after a launch of the first one stopped part-way: the next launch takes the last "
+        "ruling, and records the old pin-history copies as they stand by then, not as the first ruling found them.",
+        "",
+    ),
+}
+# The order of a close that writes a step-log entry stands in the grant's step and in the two rules above, and nowhere
+# else in the words an earlier text said it again in.
+_ORDER_AGAIN = re.compile(r"the step log first|first act of the `close`|while the sidecar is still open|record no `close` and delete no sidecar")
+_ORDER_BACK = ("escalation, stand in both.", "escalation, stand in both, the step log first.")
+
+
+@pytest.mark.parametrize("copy", ["shipped", "seeded"])
+@pytest.mark.parametrize("case", [*_PASS_PARTS, "the-order-of-a-close-said-once"])
+def test_what_the_pass_says_beside_its_items(case, copy):
+    text = _text()
+    if case not in _PASS_PARTS:
+        if copy == "seeded":
+            text = _mutate(text, *_ORDER_BACK)
+        assert (_ORDER_AGAIN.findall(_norm(text)) == []) is (copy == "shipped")
+        return
+    where, said, wrong = _PASS_PARTS[case]
+    if copy == "seeded":
+        text = _mutate(text, said, wrong)
+    assert (where(text).count(said) == 1) is (copy == "shipped")
 
 
 # One clause of a part changed at a time: the part, the clause, and what is put in its place.

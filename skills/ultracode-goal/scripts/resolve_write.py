@@ -256,6 +256,13 @@ from typing import NamedTuple
 from lib import boundary, git_call, ids, launch_steps, pin_common, record_io, ucg_records, vocab
 
 _NOTHING = "resolve_write.py recorded no decision"
+# What the refusal of a call with no handoff slot says where no segment launch has pinned the repository: the launch that
+# pins it is the resume's own, never one this call's session makes.
+_UNPINNED = (
+    "no segment launch has pinned this repository, and UCG's guard writes no handoff slot for this call before one has. The "
+    "way out: resume the run. The resume's preflight check launches and pins once no blocker holds that launch, and the "
+    "resume then stops at what is still open: make this call then"
+)
 
 
 class AnswerRefused(Exception):
@@ -1006,7 +1013,8 @@ def main(argv: list[str] | None = None) -> int:
             printed = _write(args.kind, Call(common_dir, handoff.session_id, _answer(args.answer_file)))
         _print(printed)
     except ucg_records.HandoffMissing as missing:
-        print(f"UltraCode-Goal: {missing}", file=sys.stderr)
+        said = missing if pin_common.has_pin(common_dir) else f"{_NOTHING}: {_UNPINNED}."
+        print(f"UltraCode-Goal: {said}", file=sys.stderr)
         return 1
     except AnswerRefused as refused:
         print(f"UltraCode-Goal: {_NOTHING}: {refused}.", file=sys.stderr)

@@ -1336,10 +1336,10 @@ def test_red_close_written_and_honoured(case, launch_repository, tmp_path, monke
 _NO_SLOT_UNPINNED = "    return common_dir if has_pin(common_dir) else None\n"
 
 
-@pytest.mark.parametrize("case", ["the-shipped-guard", "seeded-a-guard-that-writes-a-slot-there"])
+@pytest.mark.parametrize("case", ["the-shipped-guard", "the-close-of-an-amendment", "seeded-a-guard-that-writes-a-slot-there"])
 def test_no_close_on_a_repository_no_launch_pinned(case, launch_repository, tmp_path, monkeypatch):
     """The real guard writes no handoff slot for the call there, so the script refuses it and records nothing, as the
-    skill's step says."""
+    skill's step says, and names the resume whose launch pins the repository."""
     scripts = _SCRIPTS
     if case.startswith("seeded"):
         scripts = _copy_of_scripts(tmp_path / "sample-skill-root")
@@ -1349,6 +1349,8 @@ def test_no_close_on_a_repository_no_launch_pinned(case, launch_repository, tmp_
         guard.write_text(source.replace(_NO_SLOT_UNPINNED, "    return common_dir\n"), encoding="utf-8")
     pinned = _Pinned(launch_repository, tmp_path, scripts)
     call = _write(pinned, f"red: undecided-product:docs/sample-prd.md:0123456789ab\n{_SAMPLE_RULING}", kind="red-close")
+    if case == "the-close-of-an-amendment":
+        call = _write(pinned, f"story: 61-1-sample-story\n{_SAMPLE_RULING}", kind="ac-amendment-close")
     slots = pinned.slots
     monkeypatch.setattr(_stand_in(), "slots_folder", lambda repo: slots)  # no pin copy names the folder of slots now
     shutil.rmtree(pinned.copies)
@@ -1359,6 +1361,9 @@ def test_no_close_on_a_repository_no_launch_pinned(case, launch_repository, tmp_
         assert done.returncode == 0 and [entry["entry"] for entry in _entries(_log(pinned))] == ["red-close"], done.stderr
         return
     assert (done.returncode, done.stdout) == (1, "") and "handoff" in done.stderr, done.stderr
+    [line] = done.stderr.splitlines()
+    assert line.startswith("UltraCode-Goal: resolve_write.py recorded no decision: no segment launch has pinned this repository")
+    assert "The way out: resume the run." in line and "preflight_check.py" not in line
     assert _changed_files(before, pinned.files(), pinned) == [] and not _log(pinned).exists()
 
 
@@ -1368,6 +1373,12 @@ _SAID_OF_A_STEP = {
         "ultracode-goal/references/preflight.md",
         '"action": "close|defer"}]}`) drops no RED:',
         '"action": "close|defer"}]}`) drops its RED too:',
+    ),
+    "a-close-in-decisions-at-the-readiness-gate": (
+        "ucg-formalize/SKILL.md",
+        "drops every red whose id a RED close in the step log names, the entry `/ucg-resolve` records for the operator, so a "
+        "decision answered there does not re-block this surface at every invocation. A `close` in `.decisions.json` drops none.",
+        "drops every red whose id an operator already closed in `{workflow.implementation_artifacts}/.decisions.json`.",
     ),
     "a-close-of-an-integrity-red": ("ucg-resolve/SKILL.md", "The call refuses a close of one, exit 2,", "The call refuses a close of one, exit 1,"),
     "a-pin-break-a-new-segment-covers": (
@@ -1423,7 +1434,7 @@ class _Limited(_Pinned):
     as `folder` where one is given, and the starts, the sidecars and the listing of its stories."""
 
     def __init__(self, fixture, tmp_path: Path, scripts: Path = _SCRIPTS, *, limit: int = 1, folder: str | None = None):
-        self.impl = fixture.repo / "_bmad-output" / "implementation-artifacts"
+        self.impl, self.limit = fixture.repo / "_bmad-output" / "implementation-artifacts", limit
         super().__init__(fixture, tmp_path, scripts, values={"implementation_artifacts": folder or str(self.impl), "max_failed_rounds": limit})
 
     def tip(self, segment: str | None = None) -> Path:
@@ -1447,8 +1458,12 @@ class _Limited(_Pinned):
         return start
 
     def with_no_gate_cycle(self, story: str = _STORY) -> _Start:
-        """A start of `story` that stops for another reason than the limit: it names the gate loop, once the Epic branch
-        moved past the story's latest start, and no gate cycle of the story is on record."""
+        """A start of `story` that stops for another reason than the limit: it names the gate loop, once a fix round of the
+        story counted, the review step's where none did, and the Epic branch moved past it, and no gate cycle of the story
+        is on record. That review round reaches a limit of 1 itself."""
+        held = [json.loads(line) for line in self.tip().read_text(encoding="utf-8").splitlines()] if self.tip().exists() else []
+        if not any(entry.get("story") == story and entry["failed_rounds"]["counted"] for entry in held if entry["entry"] == "story-start"):
+            self.started("--fix-round", "review", story=story, code=int(self.limit == 1))
         _git_helper().git(self.repo, "commit", "-q", "--allow-empty", "-m", "Sample work")
         start = self.started("--fix-round", "gate", story=story, code=1)
         assert start.entry["failed_round_stop"]["reason"] == "no-gate-cycle"
@@ -1551,7 +1566,7 @@ _GRANTED = [
 
 @pytest.mark.parametrize("case", _GRANTED)
 def test_grant_entry_and_pending_stops(case, launch_repository, tmp_path):
-    pinned = _Limited(launch_repository, tmp_path, limit=2 if case.endswith("counts-from-0") else 1)
+    pinned = _Limited(launch_repository, tmp_path, limit=2 if case.endswith(("counts-from-0", "never-listed")) else 1)
     if case == "a-stop-of-another-reason-never-listed":
         # The other reason before the story's limit stop, after it, and on a story that has no other.
         pinned.with_no_gate_cycle(_OTHER_STORY)

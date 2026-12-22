@@ -1777,6 +1777,19 @@
       "words": "the table of the resume rule's sentences holds the new one, on a check call that is refused or exits with a code other than 0 or 1"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_readers_read_the_documented_shape_with_history": "0792bd2d30eb3b39ed9649b401a3a2237b60e1fa072126e7eba0cc51ce53d3bc"
+      },
+      "outside": "6f106600b8f209d47c43b5f70ce1c5d959bf6c4d9f869876268e09f9f0d9a3e5",
+      "words": "one test function is added for what the pass says beside its enumerated items: a limit stop only its listing shows, a ruling that counts as a closed item, a RED's earlier entry, the pin an earlier release's close waits for, and the order of a close said once; the reader test's docstring says that a close there drops no RED"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
       "done": [
         "reviewed list extended"

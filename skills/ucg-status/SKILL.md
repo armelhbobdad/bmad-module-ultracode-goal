@@ -86,7 +86,8 @@ scripts hold the stop.
   an installed project, whose launch arms the hooks from that copy, or
   `uv run --no-config {ucg-root}/scripts/rearm.py` in a source checkout. Typed from
   another copy, `rearm.py` refuses and names the command of the copy it chose: type that
-  one.
+  one. In a moved folder whose hook commands name a skill folder that is gone, it re-arms from
+  the copy it is typed from instead.
 
 ## On Activation
 

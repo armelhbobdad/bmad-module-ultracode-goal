@@ -142,9 +142,11 @@ def _record(log: Path, entry: dict, *, shown: bool = False) -> Written:
 
 def _lost(common_dir, said: str) -> DeclarationRefused:
     """The refusal of a declaration that needs a record which is not there as `said` tells, with the way out where its
-    lines are to be had, and the one where they are not."""
+    lines are to be had, and the one where they are not: the line the operator appends, since the step of /ucg-resolve
+    that writes the entry is the one this refuses (launch_steps.way_to_entry would name it again)."""
     by_hand = pin_common.operator_appends(DECLARATION, common_dir)
-    return DeclarationRefused(f"{said}; {launch_steps.LOG_WAY_OUT}, or, where they are lost, in place of this call {by_hand}")
+    lost = f"where they are lost, this step cannot write the entry, so in place of this call {by_hand}"
+    return DeclarationRefused(f"{said}; {launch_steps.LOG_WAY_OUT}, or, {lost}")
 
 
 def _lines(common_dir, log: Path, schema: int) -> list[dict]:
