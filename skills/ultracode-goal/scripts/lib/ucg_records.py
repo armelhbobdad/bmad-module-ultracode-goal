@@ -183,19 +183,27 @@ and the way out:
   ``failed_rounds``. It reads the tip record of each segment up to the start's,
   the gate-start record (``tip/gate-worktrees.jsonl``) and the step log, and no
   other file and no clock. A record of those three that does not read, a link to
-  nothing or a pipe among them, raises rather than reading as holding no entry;
-  the bytes after the last whole entry of a tip record or of the gate-start
-  record, an append cut off part-way, are left out with a note on stderr, as
-  ``launch_steps.read_log`` reads those records. Its own docstring gives the rules
-  of the count.
+  nothing or a pipe among them, raises ``UnreadRecord``, which names it, rather
+  than reading as holding no entry; the bytes after the last whole entry of a tip
+  record or of the gate-start record, an append cut off part-way, are left out
+  with a note on stderr, as ``launch_steps.read_log`` reads those records. It
+  passes over the entry of a start such a record stopped, which holds null under
+  ``failed_rounds``, so the next start after the record is restored counts as if
+  that start had not been made. Its own docstring gives the rules of the count;
+- ``read_limit`` reads the limit on failed rounds, ``max_failed_rounds``, from an
+  object of run values, and ``recorded_limit`` the one a segment's launch
+  recorded; ``FAILED_ROUND_STOP`` names the key under which a story-start entry
+  records its stop, and ``LIMIT_STOP``, ``UNREADABLE_STOP``,
+  ``NO_GATE_CYCLE_STOP`` and ``SHRUNK_STOP`` the reasons a stop holds
+  (``preflight_check.py`` says when each stops a start).
 
 Stdlib only, and, inside the functions that need them, ``lib/vocab.py`` for that
 bound and the step-log kinds that restart a story's count of failed rounds,
 ``lib/record_io.py`` for the writing of a run record and the one rule a log is
 read by, ``lib/ids.py`` and ``lib/launch_steps.py`` for a segment id's form and the
 reading of a tip record, the gate-start record and the step log, and
-``lib/pin_common.py`` for the segments in their order and the sha256 of an entry's
-line; POSIX only (``pwd``).
+``lib/pin_common.py`` for the segments in their order, a segment's record and the
+sha256 of an entry's line; POSIX only (``pwd``).
 """
 
 from __future__ import annotations
@@ -1074,6 +1082,20 @@ GATE_START_ENTRY = "gate-start"
 GATE_WORKTREES_SCHEMA = 1
 # The key under which a step-log entry of the grant's kind names a story-start entry, by the sha256 of its line.
 GRANT_STOP_KEY = "stop_sha256"
+# The key under which a story-start entry records the stop of its start, null for a start that stops nothing, and the
+# reasons a stop holds there: the limit on failed rounds reached, and the three that stop a start fail-closed, a record
+# the count reads that does not read, a gate round with no gate cycle behind it, and a gate-start record that holds
+# fewer gate-start entries of the story than an earlier start of it found there, or is gone.
+FAILED_ROUND_STOP = "failed_round_stop"
+LIMIT_STOP = "limit"
+UNREADABLE_STOP = "unreadable-record"
+NO_GATE_CYCLE_STOP = "no-gate-cycle"
+SHRUNK_STOP = "shrunk-record"
+# The [workflow] key of the limit on failed rounds, and the limit where no value of it can be taken.
+LIMIT_KEY = "max_failed_rounds"
+DEFAULT_LIMIT = 3
+# What stands for a key a value does not hold.
+_NO_VALUE = object()
 
 
 class StartsWithEntries(NamedTuple):
@@ -1095,8 +1117,9 @@ class Grant(NamedTuple):
 
 class FailedRounds(NamedTuple):
     """What a start finds of its story's count of failed rounds (failed_rounds): the six values its entry records, by
-    the names ROUND_FIELDS gives, and two it does not: whether it names the gate loop with no gate cycle behind it, and
-    the grants it found that the previous start did not."""
+    the names ROUND_FIELDS gives, and four it does not: whether it names the gate loop with no gate cycle behind it,
+    the grants it found that the previous start did not, the most gate-start entries of the story an earlier start of
+    it found, and whether the gate-start record now holds fewer than that."""
 
     fix_round: str | None
     count: int
@@ -1106,17 +1129,63 @@ class FailedRounds(NamedTuple):
     resets: int
     no_gate_cycle: bool
     grants: tuple[Grant, ...]
+    most_gate_starts: int
+    shrank: bool
 
     def recorded(self) -> dict:
         """What the start's story-start entry holds under FAILED_ROUNDS."""
         return {name: getattr(self, name) for name in ROUND_FIELDS}
 
 
-def tip_entries(common_dir: str | os.PathLike, segment: str) -> list[dict]:
-    """Every entry of the tip record of the segment `segment`, in order; none where it has none."""
+class Limit(NamedTuple):
+    """The limit on failed rounds read from a value (read_limit): the limit, and what stood under LIMIT_KEY where no
+    value could be taken there, `no max_failed_rounds` or `max_failed_rounds = ` and the value as JSON; None where one
+    was taken."""
+
+    value: int
+    found: str | None
+
+
+class UnreadRecord(ValueError):
+    """A record a story start reads that does not read (failed_rounds, tip_entries with `checked`): `path`, the record,
+    and the words of the record_io.RecordError that refused it, which name the file and a way out."""
+
+    def __init__(self, path: Path, refusal: Exception):
+        super().__init__(str(refusal))
+        self.path = path
+
+
+def read_limit(values) -> Limit:
+    """The limit on failed rounds the object `values` gives under LIMIT_KEY: a whole number from 1 up, an int and never
+    a bool, as given; DEFAULT_LIMIT for any other value (0, a negative number, true or false, a float such as 5.0, a
+    string, null, a list or an object), and where `values` holds no such key or is no object."""
+    held = values.get(LIMIT_KEY, _NO_VALUE) if isinstance(values, dict) else _NO_VALUE
+    if type(held) is int and held >= 1:
+        return Limit(held, None)
+    if held is _NO_VALUE:
+        return Limit(DEFAULT_LIMIT, f"no {LIMIT_KEY}")
+    return Limit(DEFAULT_LIMIT, f"{LIMIT_KEY} = {json.dumps(held)}")
+
+
+def recorded_limit(common_dir: str | os.PathLike, segment: str) -> Limit:
+    """The limit on failed rounds of the segment `segment`: what the latest `launch` entry of its record holds under
+    LIMIT_KEY, read by read_limit; DEFAULT_LIMIT, with what was found, where that entry holds none, as one an earlier
+    release wrote, and where the record holds no `launch` entry or does not read. A pin break writes none: the segment
+    keeps its launch's."""
+    from lib import pin_common  # noqa: PLC0415
+
+    launches = [entry for entry in pin_common.segment_entries(common_dir, segment) or [] if entry.get("entry") == pin_common.LAUNCH_ENTRY]
+    return read_limit(launches[-1] if launches else {})
+
+
+def tip_entries(common_dir: str | os.PathLike, segment: str, *, checked: bool = False) -> list[dict]:
+    """Every entry of the tip record of the segment `segment`, in order; none where it has none. With `checked`, the
+    record is read as failed_rounds reads the records it counts from: where a link to nothing or anything but a regular
+    file stands there (a pipe would hold the read for ever), or it does not read, UnreadRecord is raised."""
     from lib import launch_steps  # noqa: PLC0415
 
-    return launch_steps.read_log(record_path("tip-record", common_dir, segment_id=segment), TIP_SCHEMA)
+    path = record_path("tip-record", common_dir, segment_id=segment)
+    return _counted_log(path, TIP_SCHEMA) if checked else launch_steps.read_log(path, TIP_SCHEMA)
 
 
 def run_entries(common_dir: str | os.PathLike, run: dict) -> list[dict]:
@@ -1197,11 +1266,29 @@ def _whole_log(path: Path, schema: int, *, operator: bool = False) -> list[dict]
     return launch_steps.read_log(path, schema, operator=operator)
 
 
+def _counted_log(path: Path, schema: int, *, operator: bool = False) -> list[dict]:
+    """Every entry of the log at `path`, read as _whole_log reads it; where _whole_log refuses it, UnreadRecord is
+    raised, naming `path`, and the log never reads as holding no entry."""
+    from lib import record_io  # noqa: PLC0415
+
+    try:
+        return _whole_log(path, schema, operator=operator)
+    except record_io.RecordError as refusal:
+        raise UnreadRecord(path, refusal) from None
+
+
+def _stopped_unread(entry: dict) -> bool:
+    """Whether the story-start entry `entry` is that of a start a record that did not read stopped before it could
+    count: it holds null under FAILED_ROUNDS, and under FAILED_ROUND_STOP a stop whose reason is UNREADABLE_STOP."""
+    stop = entry.get(FAILED_ROUND_STOP)
+    return entry.get(FAILED_ROUNDS, _NO_VALUE) is None and isinstance(stop, dict) and stop.get("reason") == UNREADABLE_STOP
+
+
 def _rounds_of(path: Path, entry: dict, story: str) -> dict:
     """What the story-start entry `entry` of `story`, in the tip record at `path`, holds under FAILED_ROUNDS, by the
     names ROUND_FIELDS gives; that of a start that counted nothing and found 0 of each where it holds no such key, as an
-    entry an earlier release wrote. Raises record_io.RecordError, naming the file, where it holds one in another shape:
-    no object, a name missing, a loop of no name, a flag that is no boolean or a number that is no whole number from 0.
+    entry an earlier release wrote. Raises UnreadRecord, naming the file, where it holds one in another shape: no
+    object, a name missing, a loop of no name, a flag that is no boolean or a number that is no whole number from 0.
     A name a later release adds is not read."""
     from lib import launch_steps, record_io  # noqa: PLC0415
 
@@ -1215,10 +1302,8 @@ def _rounds_of(path: Path, entry: dict, story: str) -> dict:
         or any(type(held[name]) is not bool for name in ("counted", "repeat"))
         or any(type(held[name]) is not int or held[name] < 0 for name in ("count", "gate_starts", "resets"))
     ):
-        raise record_io.RecordError(
-            f"{path}: a story-start entry of the story {story} holds {FAILED_ROUNDS} in a shape this release does not "
-            f"read; {launch_steps.LOG_WAY_OUT}"
-        )
+        said = f"{path}: a story-start entry of the story {story} holds {FAILED_ROUNDS} in a shape this release does not read"
+        raise UnreadRecord(path, record_io.RecordError(f"{said}; {launch_steps.LOG_WAY_OUT}"))
     return {name: held[name] for name in ROUND_FIELDS}
 
 
@@ -1266,14 +1351,19 @@ def failed_rounds(
     launches, each record's entries in their order; the gate-start record; and the step log. A record not yet written
     holds no entry. The story's previous start is the latest of its story-start entries so read, and its latest counted
     start the latest of them that counted. An entry that holds no FAILED_ROUNDS key, as one an earlier release wrote,
-    reads as a start that counted nothing and found 0 of each.
+    reads as a start that counted nothing and found 0 of each. An entry that holds null there beside a stop whose reason
+    is UNREADABLE_STOP, that of a start a record that did not read stopped before it could count, is passed over: once
+    the record is restored, the next start counts as if that start had not been made. Any other null there is a shape
+    this release does not read.
 
     - `gate_starts` is the number of the story's gate-start entries. One is new when there are more of them than the
-      latest counted start found, or than 0 where there is none.
+      latest counted start found, or than 0 where there is none. `most_gate_starts` is the most any of the story's
+      story-start entries found, 0 where there is none, and the record `shrank` where it now holds fewer than that,
+      or is gone.
     - The start is a repeat where it names the gate loop, no gate-start entry is new, and the Epic branch points at the
       commit the latest counted start recorded for it: that round's own call made again.
-    - The start counts one where it names a loop, its route is not DECISION_PENDING and it is no repeat, and it names
-      the review loop or a gate-start entry is new. A plain start counts nothing.
+    - The start counts one where it names a loop, its route is not DECISION_PENDING, the record did not shrink and it
+      is no repeat, and it names the review loop or a gate-start entry is new. A plain start counts nothing.
     - `resets` is the number of the story's resets: each step-log entry of the story whose kind is one of
       lib/vocab.py's COUNT_RESTART_STEP_KINDS, and each tip-record entry that records the story's outcome as one of
       PASSED_OUTCOMES with a gate-start entry of the story behind it that no counted start before it found. The
@@ -1290,10 +1380,10 @@ def failed_rounds(
     COUNT_RESTART_STEP_KINDS, that the previous start did not find, each a new reset, beside the story-start entry of
     the story whose line has the sha256 the grant names under GRANT_STOP_KEY.
 
-    Raises record_io.RecordError, naming the file and the way out, where a record it reads does not read as
-    launch_steps.read_log reads it, and reads no such record as holding no entry: a link to nothing, a pipe, a folder,
-    a line that read_log refuses as no whole entry, or an entry a newer release wrote (record_io.NewerSchemaError); and
-    where a story-start entry of the story holds FAILED_ROUNDS in a shape this release does not read. read_log refuses
+    Raises UnreadRecord, naming the record, and in its words the file and the way out, where a record it reads does not
+    read as launch_steps.read_log reads it, and reads no such record as holding no entry: a link to nothing, a pipe, a
+    folder, a line that read_log refuses as no whole entry, or an entry a newer release wrote (record_io.NewerSchemaError);
+    and where a story-start entry of the story holds FAILED_ROUNDS in a shape this release does not read. read_log refuses
     not every line that is no whole entry: in a tip record and in the gate-start record, the bytes after the last whole
     entry, an append under way or cut off part-way, are left out with a note on stderr, and a run of lines that a
     cut-line entry right after it names is skipped with one, so a gate-start entry cut off part-way is none; in the step
@@ -1303,10 +1393,10 @@ def failed_rounds(
 
     segments = [name for name in reversed(pin_common.segments_latest_first(common_dir)) if name <= segment]
     paths = [record_path("tip-record", common_dir, segment_id=name) for name in segments]
-    entries = [(path, entry) for path in paths for entry in _whole_log(path, TIP_SCHEMA)]
-    gate_entries = _whole_log(record_path("gate-worktrees", common_dir), GATE_WORKTREES_SCHEMA)
+    entries = [(path, entry) for path in paths for entry in _counted_log(path, TIP_SCHEMA)]
+    gate_entries = _counted_log(record_path("gate-worktrees", common_dir), GATE_WORKTREES_SCHEMA)
     gate_starts = sum(entry.get("entry") == GATE_START_ENTRY and entry.get("story") == story for entry in gate_entries)
-    step_entries = _whole_log(record_path("step-log", common_dir), launch_steps.STEP_LOG_SCHEMA, operator=True)
+    step_entries = _counted_log(record_path("step-log", common_dir), launch_steps.STEP_LOG_SCHEMA, operator=True)
     kinds = vocab.COUNT_RESTART_STEP_KINDS
     steps = [entry for entry in step_entries if entry.get("entry") in kinds and entry.get("story") == story]
 
@@ -1314,7 +1404,7 @@ def failed_rounds(
     starts = [
         (index, entry, _rounds_of(path, entry, story))
         for index, (path, entry) in enumerate(entries)
-        if entry.get("entry") == STORY_START_ENTRY and entry.get("story") == story
+        if entry.get("entry") == STORY_START_ENTRY and entry.get("story") == story and not _stopped_unread(entry)
     ]
     counted = [start for start in starts if start[2]["counted"]]
     outcomes = _outcome_resets(entries, starts, story, gate_starts)
@@ -1323,6 +1413,8 @@ def failed_rounds(
     resets = len(steps) + len(outcomes)
     latest = counted[-1] if counted else None
     new_gate = gate_starts > (latest[2]["gate_starts"] if latest else 0)
+    most = max((rounds["gate_starts"] for _, _, rounds in starts), default=0)
+    shrank = gate_starts < most
     tips = latest[1].get("tips") if latest else None
     repeat = (
         fix_round == GATE_LOOP
@@ -1331,7 +1423,7 @@ def failed_rounds(
         and isinstance(tips, dict)
         and tips.get(epic_branch) == epic_tip
     )
-    counts = fix_round in FIX_ROUND_LOOPS and route != DECISION_PENDING and not repeat and (fix_round == REVIEW_LOOP or new_gate)
+    counts = fix_round in FIX_ROUND_LOOPS and route != DECISION_PENDING and not shrank and not repeat and (fix_round == REVIEW_LOOP or new_gate)
     restarted = resets > before["resets"]
 
     # The step-log entries the previous start found: the resets it found, but for the outcomes before it.
@@ -1346,4 +1438,6 @@ def failed_rounds(
         resets=resets,
         no_gate_cycle=fix_round == GATE_LOOP and not new_gate and not repeat,
         grants=tuple(grants),
+        most_gate_starts=most,
+        shrank=shrank,
     )
