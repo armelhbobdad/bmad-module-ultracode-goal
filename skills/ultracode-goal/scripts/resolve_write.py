@@ -143,12 +143,13 @@ start recorded (null for a plain start), the ``limit`` it stopped at, the
 list too. It and the grant refuse, exit 1, where no segment record reads, and where
 the step log or a segment's tip record is no regular file, does not read, holds a
 line a newer release wrote or a story start in a shape this release does not read,
-naming the file; a segment with no tip record holds no stop. The grant reads back
-from the latest segment to the one that holds the stop it names, no further. The
-listing reads every segment's, and passes over one before the current segment whose
-tip record it cannot read, or whose folder is missing while a record names it, with
-a line on stderr that names it: which stops of that segment are pending is not
-known.
+naming the file; a segment with no tip record holds no stop.
+
+The grant reads back from the latest segment to the one that holds the stop it
+names, no further. The listing reads every segment's, and passes over one before the
+current segment whose tip record it cannot read, or whose folder is missing while a
+record names it, with a line on stderr that names it: which stops of that segment
+are pending is not known.
 
 In a moved or a copied folder the guard armed there still passes the common
 dir pin copy 1 records, so the slot of this call lies below the state root that

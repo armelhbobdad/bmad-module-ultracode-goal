@@ -589,10 +589,10 @@ def read_lines(path: str | os.PathLike, *, schema: int, operator: bool = False) 
     _operator_entries reads it: a line that holds only white space is no entry, a last line with no line feed is read
     as a whole line, a line after the last whole entry and an entry UCG cannot write back refuse the log, and a refusal
     names a line by its place in the file. No UCG writer leaves a blank line in a log, and a blank line holds no entry
-    to lose. Nothing but a regular file is read (ucg_records.read_regular)."""
-    from lib.ucg_records import read_regular  # noqa: PLC0415
-
+    to lose."""
     log = Path(path)
+    from lib.ucg_records import read_regular  # noqa: PLC0415  (nothing but a regular file is read)
+
     try:
         data = read_regular(log)
         check = lambda entry: _checked(log, entry, schema)  # noqa: E731
