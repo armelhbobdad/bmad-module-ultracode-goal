@@ -1,6 +1,6 @@
 ---
 name: ucg-resolve
-description: Decide-surface for a blocked or escalated ultracode-goal run. Reconstructs every pending decision from on-disk artifacts alone - the typed escalation sidecars, the single preflight RED sidecar, and the deferred-work ledger's decision rows - walks them in one guided pass, records each answer, applies what a close resolves, and hands control back to the existing resume. Use when an operator returns to a run that stopped, asks what is pending or what still needs deciding, wants to answer a preflight RED so it does not re-fire at the next preflight, or runs `/ucg-resolve`.
+description: Decide-surface for a blocked or escalated ultracode-goal run. Reconstructs every pending decision from on-disk artifacts alone - the typed escalation sidecars, the single preflight RED sidecar, the deferred-work ledger's decision rows, and the pending stops at the limit on failed rounds - walks them in one guided pass, records each answer, applies what a close resolves, and hands control back to the existing resume. Use when an operator returns to a run that stopped, asks what is pending or what still needs deciding, wants to answer a preflight RED so it does not re-fire at the next preflight, or runs `/ucg-resolve`.
 ---
 
 # UCG Resolve
@@ -86,7 +86,35 @@ scripts hold the stop.
   an installed project, whose launch arms the hooks from that copy, or
   `uv run --no-config {ucg-root}/scripts/rearm.py` in a source checkout. Typed from
   another copy, `rearm.py` refuses and names the command of the copy it chose: type that
-  one.
+  one. In a moved folder whose hook commands name a skill folder that is gone, it re-arms from
+  the copy it is typed from instead.
+
+## First step: end the run in its own window
+
+In a run's own window, the session that launched a run, the first step is the run-end
+call, made before any pending decision is read and before any answer is asked for, taken
+or recorded:
+
+```
+<start path> -I -S -B {ucg-root}/scripts/run_launch.py --end
+```
+
+Where this session has no open run the call changes nothing and exits 0, so make it
+wherever you cannot tell whether this window is a run's own. Make it from inside the
+project's checkout. It prints one JSON object: show the operator its `way_out` line as
+printed, and do not follow it at the hand-back, whose resume is a new launch (section 4).
+When it is refused or exits non-zero, make it once more, a refusal under
+`G-kernel-form-04` waited out first; when that fails too, take no answer in a run's own
+window: show the operator what the call printed, and ask for the pass in a new Claude
+Code session. In a session that launched no run, say what it printed and go on.
+
+One state is the exception. Where no segment folder holds a readable segment record with a
+start path, UCG's guard refuses every kernel call but preflight and `resolve_write.py`, the
+run-end call among them, and its refusal says so. There, make no run-end call, or no second
+one, and go at once to the step the refusal that sent the operator here names: the
+broken-state ruling on a pin pair that reads as broken, the pin-break ruling where a pinned
+file changed on a sound one. Where the guard refuses that step's call because a story of this
+window's own run is open, answer from a new Claude Code session.
 
 ## On Activation
 
@@ -111,14 +139,247 @@ which scalar failed and stop. A decision surface rooted at a path nobody resolve
 enumerate some other run's pending work, or none at all, while looking exactly like a
 real answer.
 
+## A step whose answer `resolve_write.py` records
+
+`{ucg-root}/scripts/resolve_write.py` is the one writer of the step log and of the records
+an attended step writes. It writes a step's records, then the step-log entry that names
+them, and a record no entry names counts for nothing. Each step this script records names
+its kind, and seven have a kind so far, the pin break, the boundary declaration, the
+broken-state ruling, a preflight RED's close, the grant of more rounds, the amendment close
+and the planning-change close below: the answers of the pending decisions go where section 3
+says. For a step that has a kind:
+
+1. Write the operator's answer word for word, with the Write tool, to
+   `.resolve-answer.txt` in the run's own folder, or in
+   `{workflow.implementation_artifacts}` where there is no run folder. Where a refused call
+   left that file there, read it first, then write the new answer over it: the Write tool
+   refuses a file this session has not read.
+2. Make this call, alone:
+
+```
+<start path> -I -S -B {ucg-root}/scripts/resolve_write.py --kind <the step's kind> --answer-file <that file>
+```
+
+Make the call only in the kernel start form, never in the first-launch form Conventions
+gives, and only from an interactive session, the one the operator answers in: never
+through a subagent, never through a headless call (`claude -p`), and never by keys sent to
+a terminal pane. The answer reaches the script in that file alone, never on its standard
+input and never as an argument: the guard lets through no kernel call that holds a
+redirection, a pipe, a heredoc or a line break.
+
+Make it from inside the project's checkout. On a repository a launch pinned, UCG's guard
+refuses this call from an agent and from a headless run's session: an attended session
+answers then, and makes the call itself. It refuses it too while this session's own run is
+in the middle of a story: make the call of the first step above, which ends the run and puts
+the story's outcome on record, then this one again, or answer from a new Claude Code
+session.
+
+Exit 0 prints the step-log entry: log it to the decision log and delete the answer file.
+Where it exits 0 with a line on stderr that says that the bytes after the step log's last
+whole entry decide nothing, show the operator that line too: a decision they added there by
+hand is not on record.
+Any other exit recorded no decision, unless the line on stderr says that the entry was
+written: show the operator that line, keep the answer file, and make the same call again
+once what it names is cleared. Where the line says the entry was written, the entry
+stands in the step log: never make that call again, which would record the decision twice.
+
+### The segment's one pin break: `pin-break-ruling`
+
+This step is for an operator who asks for it: a pinned input changed inside a segment, and
+they want the change now, under the same segment. A segment takes one pin break, at a story
+boundary (the guard refuses the call in mid-story), and for two classes only:
+
+- `integrity-defect`: a defect that lets an unchecked tree reach the Epic branch, lets a
+  judge input be forged or skipped, moves the Epic branch or a protected branch outside a
+  guarded commit or a landing, or lets a P0 criterion defer.
+- `stops-every-story`: a defect that stops every story of the segment.
+
+Ask the operator for three things, and choose or word none of them yourself: the class, the
+story boundary (the key of the story the break stands after, or their own words where no
+story of the segment has closed), and their ruling, on as many lines as they give it. The
+answer file holds the three in this form:
+
+```
+class: <class>
+boundary: <story boundary>
+<the operator's ruling>
+```
+
+Then make the call above with the kind `pin-break-ruling`. It writes the step-log entry and
+no other record: the next UCG run's preflight writes the new pin under the same segment. It
+opens a new segment instead where the launch of this one never completed, or where a boundary
+declaration or a broken-state ruling waits beside the pin break: that segment's pin covers
+every change, so the pin history gets no entry of the pin break, and the ruling stays in the
+step log, whose entries since the last pin that launch prints.
+
+Exit 2 names the form and the two classes: ask the operator for what is missing, write the
+answer in that form and call again. Where the line on stderr says that the segment has had
+its one pin break, that its pin breaks cannot be counted, or that the step log holds a
+pin-break ruling no launch has consumed, do not make the same call
+again: show the operator that line, which names the way out.
+
+### The end of the segment: `boundary-declaration`
+
+This step is for an operator who asks for it: they want the current segment to end here, at
+a story boundary, and the next run to go on in a new one. Before you ask for their words,
+tell them what it does:
+
+- It records the boundary summary as it reads now, the sprint status's rows, a closing entry
+  and how many stories of the segment are gated, and then the step-log entry.
+- The next UCG run's preflight launches the new segment, which pins the files as they stand
+  then. A pin-break ruling that no launch has consumed yet is consumed with the declaration,
+  and the pin history gets no entry of it.
+- A segment with fewer gated stories than its UCG release asks for is marked `short`. It
+  ends all the same.
+
+Ask the operator to declare the boundary, and word nothing yourself: the answer file holds
+their words as given, in no set form. Then make the call above with the kind
+`boundary-declaration`. Exit 0 prints the `boundary` entry beside the step-log entry: tell
+the operator the two counts it holds, and whether it is marked `short`.
+
+The script refuses the declaration while the run of another open session is in the middle of
+a story, the session you left for a new one included, and its line on stderr names that run.
+Where the line says that a declaration stands already, or that a launch is due, do not make
+the same call again: show the operator that line, which names the way out.
+
+### A broken pin: `broken-state-ruling`
+
+This step is for an operator a refusal sent here for it, where the pin library reads the pin
+as broken: two pin copies or two pin-history copies differ, one is absent or does not read, or
+pin copy 1 names the folder's old place, after a move or a copy of the repository folder.
+First write `stands:` alone to the answer file and make the call above with the kind
+`broken-state-ruling`. It records nothing, exits 2, and prints what each of the four files of
+the pin holds, the copy names it takes and, after a move or a copy, the old state root with
+the kinds of records left there and the runs still open there. Show the operator that text as
+printed and ask which pin-history copy's opt-in set stands; choose none yourself. The answer
+file then holds their choice, and their own words where they give some:
+
+```
+stands: <copy>
+<the operator's words>
+```
+
+Then make the call again. It writes the step-log entry and changes no file of the pin. The
+next UCG run's preflight opens a new segment, writes a new pin, keeps each old pin-history
+copy it would write over under a dated name and starts both afresh from that set; what the
+old state root holds
+stays there, and the new segment reads none of it. No second ruling is appended by hand after
+a launch of the first one stopped part-way: the next launch takes the last ruling, and records
+the old pin-history copies as they stand by then, not as the first ruling found them. Where
+the line on stderr says that the pin
+reads as sound, that a stopped launch left the pair so, or that a ruling waits already, do not
+make the same call again: show the operator that line, which names the way out.
+
+In a moved folder whose hook commands name a skill folder that moved with it, the operator
+types `rearm.py` in that folder first, in a terminal outside the session, then you answer from
+a new Claude Code session opened there. In a copied folder UCG's hook commands name the
+original's skill folder until that launch, which arms the skill copy that lies in the folder,
+where it holds one: `{ucg-root}` is the original's until then, as Conventions says.
+
+### A preflight RED's close: `red-close`
+
+This step records the `close` of a preflight RED (section 3): preflight drops a RED only
+where a RED close in the step log names its `id`, never on a `close` in `.decisions.json`.
+Read the `id` off the RED's entry in `.preflight-reds.json`, as section 1 says, and ask the
+operator for their answer to it; word none of it yourself. The answer file holds the two in
+this form:
+
+```
+red: <the RED's id>
+<the operator's answer>
+```
+
+Then make the call above with the kind `red-close`. It writes the step-log entry, which
+names the RED under `red_id`, and no other record, and changes no file under
+`{workflow.implementation_artifacts}`. Then re-apply the override, as section 3 says, with
+`red_ids.py --from-sidecar`: it drops the RED from `.preflight-reds.json`, and the next
+preflight's scan does not raise it again.
+
+No close drops an integrity RED, one of the kind `pin-mismatch`, `hook-silencer` or
+`unexplained-tip-move`. The call refuses a close of one, exit 2, and preflight ignores such
+a close all the same. Tell the operator its exits instead: restoring the input, a re-pin, a tip
+ruling or a readable code host. Exit 2 also names the form, where the first line names no
+RED id or no answer follows it: ask the operator for what is missing, write the answer in
+that form and call again. Where the line on stderr says that the step log closes that RED
+already, do not make the same call again: re-apply the override, which drops it.
+
+On a repository no segment launch has pinned, UCG's guard writes no handoff slot for this
+call, so the script refuses it: a RED raised there, by a preflight whose segment launch a
+mechanical blocker held, can be closed only once a later preflight's segment launch has
+pinned the repository.
+
+### More rounds for a story at the limit: `failed-round-grant`
+
+This step answers a pending limit stop, which section 1 lists: a story that stopped at
+`max_failed_rounds` failed checks in a row. One grant answers one stop, and a stop of another
+reason takes none: the line its start printed names its ways out. Tell the operator what a
+grant does: the story's next start counts its failed rounds from 0, so a grant allows as many
+more failed checks in a row as the limit, three with the limit at 3, the last of which stops
+the story again. The choice is theirs, between the grant and the choices an escalation has:
+pick none for them and word none of their answer. A stop they do not grant stays pending,
+whatever becomes of its sidecar, and with the sidecar gone the story's next start stops at the
+limit again, unless something else restarted its count.
+
+Take the story's key and the stop's `stop_sha256` from the listing. The answer file holds the
+three in this form:
+
+```
+story: <story key>
+stop: <the stop's sha256>
+<the operator's answer>
+```
+
+Then make the call above with the kind `failed-round-grant`. It writes the step-log entry,
+which names the story under `story` and the stop under `stop_sha256`, and no other record.
+Once the call has written the grant's entry, and only then, close the sidecar the stop was
+shown with, where it has one: record its `close` in `.decisions.json` under the sidecar's own
+`id`, which the id layer prints from the sidecar's own fields (section 1), then delete that
+sidecar. Where the call wrote no entry, do neither. A grant closes its item, whether or
+not the stop has a sidecar.
+
+Exit 2 names the form: ask the operator for what is missing, write the answer in that form and
+call again. Where the line on stderr says that the stop is not one that is pending, do not
+make the same call again: show the operator that line, and make the listing of section 1 again.
+
+### The closes that restart a story's count: `ac-amendment-close`, `planning-change-close`
+
+This step is part of the `close` of an escalation, in the order section 3 gives:
+`ac-amendment-close`
+for one of the kind `ac-amendment-needed`, `planning-change-close` for one of the kind
+`planning-change-needed`. Its entry restarts the story's count of failed rounds, so the story
+has the whole limit again. Word none of the operator's answer. The answer file holds it below
+the story's key, the `<story_id>` of the sidecar's file name:
+
+```
+story: <story key>
+<the operator's answer>
+```
+
+Make the call above with that kind: the script refuses the entry unless the story's sidecar is
+there, reads, is open and holds the kind that close answers. The call writes the step-log
+entry, which names the story under `story`, and no other record, and leaves the sidecar where
+it is.
+
+Exit 2 names the form: ask the operator for what is missing, write the answer in that form and
+call again. Where the line on stderr says that there is no such sidecar, that it holds another
+kind or that it is closed already, do not make the same call again: show the operator that line.
+
+On a repository no segment launch has pinned, UCG's guard writes no handoff slot for this
+call, so the script refuses it: an escalation an earlier release left there can be closed only
+once a segment launch has pinned the repository. That pin comes from resuming the run: the
+resume's preflight check launches and pins, then the resume stops at `decision-pending`, and
+this close can be made.
+
 ## 1. Enumerate the pending decisions
 
 This surface applies answers and clears artifacts, so it is for a run that has **stopped**.
 An operator who only wants to know what is pending gets that from the read-only
-`/ucg-status`; begin this pass only when they are here to decide.
+`/ucg-status`, but for a limit stop with no sidecar, which only the listing below shows; begin
+this pass only when they are here to decide.
 
-Three sources, all on disk. Read these and nothing else. The run's transcript is gone,
-and anything not written down is not a pending decision this surface can honor.
+Three sources, all on disk, and the listing of the pending limit stops below them. Read these
+and nothing else. The run's transcript is gone, and anything not written down is not a pending
+decision this surface can honor.
 
 1. **The typed escalation sidecars**: `{workflow.implementation_artifacts}/escalation-<story_id>.json`,
    one per escalating story, each a single object with the four string fields `source`,
@@ -139,7 +400,37 @@ and anything not written down is not a pending decision this surface can honor.
    or bullet-list ledger yield no rows here rather than a crash: the same three properties
    the in-repo reader has (`{ucg-root}/scripts/status_render.py`, `ledger_rows()`).
 
-**Every pending item is keyed by a stable `id`.**
+**The pending limit stops** are listed by one more call, made alone and from the same session
+and checkout as a call that records an answer:
+
+```
+<start path> -I -S -B {ucg-root}/scripts/resolve_write.py --pending-limit-stops
+```
+
+It records nothing, and prints one JSON object whose `pending_limit_stops` holds each story's
+latest stop at the limit on failed rounds that no grant names, that no counted fix round
+followed and after which the story's count did not restart, read from the records of the
+story starts: its `story`, its `stop_sha256`, the
+`count` of failed rounds, the `limit`, the `loop` that sent the story back (null where its
+start named none), the `segment` and the time. Each stop it prints is a pending item, with a
+sidecar or without one: offer the operator the grant for it, the step above
+(`failed-round-grant`). A stop and the story's sidecar whose `decision_needed` holds that
+stop's `stop_sha256` are one item: show it once, as that stop, beside what the sidecar holds.
+A stop with no such sidecar is an item of its own, and its grant has no sidecar to close. A
+sidecar of the kind `failed-round-limit` whose `decision_needed` holds the `stop_sha256` of no
+stop it prints is an item like any other sidecar, and no grant is offered for it.
+
+A stop is pending while this call prints it, whatever `.decisions.json` holds. One of the two
+closes above restarts its story's count, so the call prints that story's stop no more. Where
+it exits 0 with a line on stderr that names a segment it passed over, show the operator that
+line too: which stops of that segment are pending is not known. Where the call
+is refused or exits non-zero, show the operator the line it printed and say that the pending
+limit stops are not known: that is never an empty list. On a repository no segment launch has
+pinned, the script refuses this call too, and no stop is pending there, since a story start
+records none before that launch.
+
+**Every pending item is keyed by a stable `id`**, but a limit stop with no sidecar, which its
+`stop_sha256` names.
 
 **For a preflight RED, read the `id` off the sidecar entry, never re-derive it.** Each
 entry in `.preflight-reds.json` carries its own minted `id`, written there by the preflight
@@ -197,15 +488,19 @@ run's own record rather than a summary of it.
 
 Do not re-open an item whose `.decisions.json` entry carries an `action` of `close`.
 Re-asking a question the operator already **resolved** is the exact failure this surface
-exists to remove.
+exists to remove. That rule is for an escalation sidecar and a ledger `decision:` row. A
+preflight RED is pending while `.preflight-reds.json` carries it, whatever `.decisions.json`
+holds for its `id`, a `close` an earlier release recorded there included: preflight drops a
+RED only on a RED close in the step log, so a RED closed in `.decisions.json` alone is raised
+again, and this pass asks it again.
 
 An entry recorded with `action` `defer` is the opposite case: it is a parked question, not
 an answered one. Present it again while an item this pass enumerated carries its `id`, and
 replace its entry in place when the operator decides it, carrying its answer forward
 (section 3). Suppressing a deferred item would deadlock the run outright: `defer` clears
 nothing, so the next preflight still blocks on that RED
-(`{ucg-root}/references/preflight.md`, step 3, drops only the ids whose `action` is
-`close`), while this surface, the only one that can answer it, would never ask again. The
+(`{ucg-root}/references/preflight.md`, step 3, drops only the REDs a RED close in the step
+log names), while this surface, the only one that can answer it, would never ask again. The
 scan blocks forever on a question the operator is no longer offered.
 
 An entry with no `action`, or with an `action` that is neither `close` nor `defer`, is
@@ -252,7 +547,12 @@ cannot be ruled out.
 
 ## 3. Record the answer, then apply its disposition
 
-Every answer lands in `{workflow.implementation_artifacts}/.decisions.json`:
+Every answer lands in `{workflow.implementation_artifacts}/.decisions.json` but a preflight
+RED's `close`, which the RED-close step above records in the step log, and the answer to a
+limit stop with no sidecar: its grant stands in the step log, and any other answer in the
+decision log alone. The grant of a stop with a sidecar, and the `close` of an
+`ac-amendment-needed` or a `planning-change-needed` escalation, stand in both. The file's
+shape:
 
 ```json
 {"decisions": [{"id": "<the pending item's stable id>",
@@ -268,7 +568,7 @@ present replaces that entry and carries its answer forward, as the next paragrap
 every other entry is preserved untouched), and write the whole
 array back. The fence above is the shape of the *document*, not a licence to emit only this
 pass's answers: a plain overwrite would discard every answer recorded by an earlier pass,
-including the `close` entries preflight reads to keep resolved REDs suppressed. Those
+including the `close` entries the resume reads to keep answered escalations closed. Those
 decisions would silently return as pending and re-block a run the operator already
 unblocked.
 
@@ -290,27 +590,31 @@ replaces an earlier one.
 
 **If an existing `.decisions.json` is unreadable, unparseable, or parsed but missing a
 list-valued `decisions`, stop: do not overwrite it.** Say which file failed and why. This
-is the fail-closed twin of the rule preflight already applies to the same file (an
-unparseable suppression file suppresses nothing): here the file is the operator's
+is the fail-closed twin of the rule the resume already applies to the same file (an
+unparseable record closes nothing): here the file is the operator's
 accumulated answers, so writing over one we could not read would destroy the record rather
 than merely ignore it.
 
 Name the way out in the same breath, because this stop otherwise blocks the only surface
 that can unblock the run: the **operator** repairs the file, or moves it aside (to
 `.decisions.json.corrupt-<timestamp>`, say), and a fresh pass then starts a new record.
-Say plainly that moving it aside discards every answer it held, so the REDs those `close`
-entries were suppressing come back as pending and block again. This surface never repairs,
+Say plainly that moving it aside discards every answer it held, so an escalation sidecar
+left on disk that one of its `close` entries closed reads as pending again, and blocks again. This surface never repairs,
 moves, or deletes the file itself: recovering a corrupt record is a judgment call about
 which answers are still trustworthy, and that belongs to the person who gave them.
 
 The two dispositions are genuinely different things, not two names for one:
 
 - **`close`**: the decision is made. Apply it immediately, record the entry, and clear
-  the artifact that carried it. For a preflight RED, record the entry and then re-apply the
-  override through the id layer with `<start path> -I -S -B {ucg-root}/scripts/red_ids.py --from-sidecar
+  the artifact that carried it. For a preflight RED, record the close through the RED-close
+  step above (`red-close`), never as a `.decisions.json` entry: it takes effect only through
+  the step log. Then re-apply the override through the id layer with `<start path> -I -S -B {ucg-root}/scripts/red_ids.py --from-sidecar
   --impl-artifacts {workflow.implementation_artifacts}`, which removes it and records the
-  closed id in the sidecar's `resolved` audit list. For the other two sources, delete the answered typed
-  escalation sidecar, or mark the ledger row resolved. Clearing the RED sidecar is
+  closed id in the sidecar's `resolved` audit list. Where the RED already has an entry in
+  `.decisions.json`, a `defer` say, replace that entry in place with one whose `action` is
+  `close` and whose `history` carries the earlier answers: no reader honours it for a RED, and
+  no later pass lists it. For the other two sources, delete the
+  answered typed escalation sidecar, or mark the ledger row resolved. Clearing the RED sidecar is
   **entry-level removal, never deleting the file**: it holds the REDs nobody has answered
   yet, and deleting it would discard every one of them. Let the script do that removal
   rather than editing the file by hand: it is the component that owns these ids, and a
@@ -410,6 +714,12 @@ The two dispositions are genuinely different things, not two names for one:
   this surface to record or for the resumed run to apply, so whatever the operator rules
   for it is their own edit of those files: record `defer` until they have made it, then
   `close`.
+  **Closing a `planning-change-needed` escalation needs the planning change made.** The
+  change its `decision_needed` proposes is the operator's own to make, through
+  `bmad-correct-course` run attended or by hand, before the close: until it is made, record
+  `defer`. This surface makes none of it. That close writes its step-log entry first, by the
+  step above (`planning-change-close`): once the entry is written, and only then, record the
+  close in `.decisions.json` and delete the sidecar.
   **Closing an `ac-amendment-needed` escalation needs the amended AC in the story file.**
   The gate wrote it because a production signal failed on findings the story's own AC
   prescribes, and the gate has no waiver for a failed production signal
@@ -424,7 +734,9 @@ The two dispositions are genuinely different things, not two names for one:
   where every later gate cycle of the story reads it. A decomposed child's AC lives in its
   parent's story file, which the run never edits and which every sibling reads, so for a
   child the close waits on the parent's story file stating the amended text, the operator's
-  own edit of that file. An amendment keeps the AC's number and its claim, so, unlike a
+  own edit of that file. That close writes its step-log entry first, by the step above
+  (`ac-amendment-close`): once the entry is written, and only then, record the close in
+  `.decisions.json` and delete the sidecar. An amendment keeps the AC's number and its claim, so, unlike a
   move, it retires nothing a sibling reads. This surface never edits an AC itself.
 - **`defer`**: the decision is not made yet. Record the entry **without clearing
   anything**. The artifact stays exactly where it is, the item stays pending, and the next
@@ -449,7 +761,11 @@ included.
 ## 4. Hand control back to the existing resume
 
 `/ucg-resolve` defines no resume of its own. Close the pass by stating what closed, what is
-still pending, and that anything still pending re-blocks at the next preflight. Name every
+still pending, and that anything still pending blocks the run again: at the next preflight,
+or, for a limit stop, at the story's next start. A pin-break ruling, a boundary declaration or
+a broken-state ruling this pass recorded counts as a closed item, whatever the enumeration
+held: hand back, since the resume's preflight check consumes it, and never say of such a pass
+that the run stopped for a non-decision reason. Name every
 entry this pass replaced, by `id`, with the earlier answer it carried into `history`, so
 the operator sees what the record held before this pass. List the orphaned entries apart
 from both, by `id`, and say that a later preflight can raise any of them again and block
@@ -480,6 +796,11 @@ may skip, because the two arrive from different places:
   advanced, which is precisely what the shipped resume rule exists to prevent. When every
   story advanced and a story's `.evidence-owed-<story_id>` is on disk, the resume drives no
   story: it makes that story's owed evidence commit and goes to Finalize.
+
+After a pass that ended the run in its own window, that resume is a new launch, and no step
+of this skill continues a story under the ended run: where the hand-back goes into Execute,
+`{ucg-root}/references/execute.md`'s resume rule runs preflight's normal-mode check, then
+`run_launch.py`, then the re-assertion sweep.
 
 Either branch **re-asserts**, never rebuilds, the Epic branch, both hooks, the
 allowlist, the `.mem-state.json` recall latch, and the in-flight story's baseline marker.

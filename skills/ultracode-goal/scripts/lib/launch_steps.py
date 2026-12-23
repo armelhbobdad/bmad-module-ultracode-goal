@@ -124,10 +124,13 @@ common_dir, skill_root)`` is what ``arm`` writes, computed and not written, so
 ``rearm.py`` can hash the file as a re-arm on the recorded start path would
 leave it, naming this copy's hook scripts or another copy's.
 
-Step 7, ``write_segment_record(common_dir, segment_id, entries)``, is the one
-function that writes the segment record, ``segments/<segment id>/segment.jsonl``
-under the state root: it appends each entry in order, each carrying the schema
-and the segment. A launch writes the result of step 3 there as the entries
+Step 7, ``write_segment_record(common_dir, segment_id, entries)``, is the function
+a launch, a pin break and a re-arm write the segment record through,
+``segments/<segment id>/segment.jsonl`` under the state root: it appends each
+entry in order, each carrying the schema and the segment. One entry of that record
+is appended by other means: the ``boundary`` entry of a declaration
+(``BOUNDARY_ENTRY``), which ``resolve_write.py`` appends as it does every record
+of its steps. A launch writes the result of step 3 there as the entries
 ``interpreter`` and ``tool-paths``, and a pin break one entry of its own; every
 reader of a field takes it from the latest entry that holds it, a field whose
 value is null held by none.
@@ -146,18 +149,36 @@ of the kinds ``boundary-declaration``, ``pin-break-ruling`` and
 ``broken-state-ruling`` (``TRIGGER_KINDS``, by the key ``entry``) are the ones
 a launch consumes, by writing the sha256 of each entry's line, as the record
 writer writes it, under ``consumed_step_log_entries`` (``CONSUMED_KEY``) in its
-carrier. No kernel script writes the step log: the operator appends each entry
-in a terminal outside the session, as the line a refusal names
-(``pin_common.operator_appends``). So a line there that holds only white
+carrier. Two hands write the step log: ``resolve_write.py``, the one kernel
+script that does, through a step of `/ucg-resolve`, and the operator, who
+appends an entry of those kinds in a terminal outside the session, as the line a
+refusal names where no armed guard of UCG's can write the handoff slot of that
+step (``way_to_entry``, ``slot_writer``, ``pin_common.resolve_step``). So a line there that holds only white
 space (a file made with ``echo >``, a blank line an editor leaves) is no
 entry, a last line an editor saved with no line feed is read as a whole line,
 and a line that does not read, after the last whole entry too, or that UCG
 cannot write back as a line (a NaN, a lone surrogate), refuses naming the line
 by its place in the file and the way out of mending or removing it outside the
-session (``STEP_LOG_WAY_OUT``), where a
-log UCG writes names its lines put back as UCG wrote them (``LOG_WAY_OUT``).
+session (``STEP_LOG_WAY_OUT``), where a log UCG alone writes names its lines
+put back as UCG wrote them (``LOG_WAY_OUT``). A piece an append of
+``resolve_write.py`` cut off refuses the log in the same words, until the next
+write of that script names it, since the piece can be a line the operator typed;
+the refusal names that write too, as the second way out (``PIECE_WAY_OUT``).
+``attested(common_dir, path, entries)`` is the one rule for a record only an
+attended step writes: it counts where a step-log entry names its log and its
+sha256 under ``records``, whatever that entry's kind, and for nothing where none
+does.
+An entry of the kind ``red-close`` (``RED_CLOSE``) is the close of a preflight
+RED, which no launch consumes. ``red_closes(common_dir)`` gives those that
+close a RED, by the id each names under ``red_id`` (``RED_ID_KEY``): only an
+entry that holds that id whole and the ``session_id`` and ``written_at``
+strings ``resolve_write.py`` writes, neither of them blank, and never one of a RED whose kind
+``lib/vocab.py`` marks not overridable (``red_overridable(red_id)``).
+``red_ids.py`` drops the REDs those entries close, and the RED-close step of
+``resolve_write.py`` refuses a close of a RED one closes already.
 ``pending_entries(common_dir)`` gives the
-entries no carrier holds the hash of, ``unfinished(common_dir, current)``
+entries no carrier holds the hash of, and refuses a carrier that holds no list of
+hashes, ``unfinished(common_dir, current)``
 whether the latest segment holds no completed launch, and
 ``launch_due(common_dir)`` whether preflight's segment launch is due, as
 preflight and ``rearm.py`` both tell it.
@@ -195,11 +216,11 @@ import sys
 import tempfile
 from pathlib import Path
 
-from lib import pin_common, record_io
-from lib.ids import SEGMENT_ID
+from lib import pin_common, record_io, ucg_records, vocab
+from lib.ids import RED_ID, SEGMENT_ID
 from lib.git_call import can_start, git_call
-from lib.start_check import FIRST_UNTESTED, INSTALL, KERNEL_FLAGS, LOWEST, RANGE, quoted
-from lib.ucg_records import STATE_ROOT_VARIABLE, record_path, state_root
+from lib.start_check import FIRST_UNTESTED, INSTALL, KERNEL_FLAGS, LOWEST, RANGE, quoted, recorded_start_path
+from lib.ucg_records import STATE_ROOT_VARIABLE, old_root, path_below, record_path, state_root
 
 # The search, its preferences in the order they run, and what a candidate reports when it runs.
 _SEARCH = ("python", "find", "--system", "--no-project", "--no-config")
@@ -494,12 +515,13 @@ def interpreter_and_tool_paths(project_root, common_dir, recorded: dict | None =
 RECORDED_FIELDS = ("start_path", "real_path", "version", "git", "git_real_path", "gh", "gh_real_path")
 
 
-def recorded_fields(common_dir, segment_id: str | None, *, nulls: bool = False) -> dict:
+def recorded_fields(common_dir, segment_id: str | None, *, nulls: bool = False, root: Path | None = None) -> dict:
     """The fields of step 3 the segment record of `segment_id` holds, each from the latest entry that holds it, a
     field whose value is null held by none; none where that segment has no record. With `nulls`, each from the latest
-    entry that names it, a null value included: what the last launch recorded, which its changes are told against."""
+    entry that names it, a null value included: what the last launch recorded, which its changes are told against. With
+    `root`, that record is the one below that state root (ucg_records.old_root)."""
     # With no segment there is no record to read: its path names none, and it is absent.
-    path = record_path("segment-record", common_dir, segment_id=str(segment_id), name=pin_common.SEGMENT_RECORD)
+    path = path_below(root, "segment-record", common_dir, segment_id=str(segment_id), name=pin_common.SEGMENT_RECORD)
     found = {}
     for entry in read_log(path, pin_common.SEGMENT_SCHEMA):
         for name in RECORDED_FIELDS:
@@ -527,6 +549,33 @@ def recorded_workflow_values(common_dir, segment_id: str | None) -> dict:
         if isinstance(held, dict):
             values.update(held)
     return values
+
+
+def resolved_path(path_arg: str, project_root: Path) -> Path:
+    """The folder or file a run value names: its {project-root} token expanded, a relative path taken from `project_root`."""
+    resolved = path_arg.replace("{project-root}", str(project_root))
+    path = Path(resolved)
+    return path if path.is_absolute() else (project_root / path)
+
+
+def project_root_of(common_dir, segment: str, checkout: str) -> Path:
+    """The project root of a run launched in `checkout`: the folder that lies there where the project UCG armed for
+    the segment `segment` lies in its own checkout, the top in most projects."""
+    entries = pin_common.segment_entries(common_dir, segment) or ()
+    armed = [entry[ARMED_CHECKOUT_KEY] for entry in entries if isinstance(entry.get(ARMED_CHECKOUT_KEY), str)]
+    try:
+        return Path(checkout, os.path.relpath(armed[-1], top_level(armed[-1])))
+    except (IndexError, StopIteration):  # no arming on record, or of a checkout that is gone
+        return Path(checkout)
+
+
+def kept_fields(common_dir, previous: str | None) -> dict:
+    """The fields of step 3 a launch that opens a new segment keeps (recorded_fields): those the record of the current
+    segment `previous` holds. In a moved or a copied folder, those the current segment of the state root pin copy 1 still
+    names holds, where that record holds any: the ones its hooks were armed on."""
+    root = old_root(common_dir)
+    left = {} if root is None else recorded_fields(common_dir, pin_common.current_segment(common_dir, root), root=root)
+    return left or recorded_fields(common_dir, previous)
 
 
 def changed_fields(recorded: dict, found: dict) -> list[dict]:
@@ -608,18 +657,19 @@ def hook_roots(settings: dict) -> list[str]:
     return roots
 
 
-def rearmed_hashes(settings: dict, common_dir) -> frozenset[str]:
+def rearmed_hashes(settings: dict, common_dir, scalar=None) -> frozenset[str]:
     """The hashes the manifest gives the local settings file that holds `settings`, as `read_settings` read it, armed
     again (armed_settings) on each start path and from each skill copy an arming of the repository whose git common
     dir is `common_dir` may have pinned it with: every start path a segment record holds or a kernel-form allow rule
     in `settings` names, since an arming keeps the rule of a start path no record holds, so a record lost since
     leaves it there; and this skill copy, every one a segment record names and every one UCG's hook commands in
     `settings` name. A file that differs from one an arming wrote only in UCG's hook commands, which every arming
-    rewrites, hashes as that one did under one of them."""
+    rewrites, hashes as that one did under one of them. `scalar` is the common dir those commands pass, `common_dir`
+    where it is None."""
     starts = sorted(recorded_start_paths(common_dir) | set(allowed_start_paths(settings)))
-    roots = sorted({SKILL_ROOT, *_recorded(common_dir, SKILL_ROOT_KEY), *hook_roots(settings)})
+    roots = sorted({SKILL_ROOT, *_recorded(common_dir, SKILL_ROOT_KEY), *_left_recorded(common_dir, SKILL_ROOT_KEY), *hook_roots(settings)})
     return frozenset(
-        pin_common.local_settings_hash(json.dumps(armed_settings(settings, start, common_dir, root)).encode())
+        pin_common.local_settings_hash(json.dumps(armed_settings(settings, start, common_dir, root, scalar)).encode())
         for start in starts
         for root in roots
     )
@@ -627,15 +677,21 @@ def rearmed_hashes(settings: dict, common_dir) -> frozenset[str]:
 
 def recorded_start_paths(common_dir) -> frozenset[str]:
     """Every start path an entry of a segment record of the repository whose git common dir is `common_dir` holds,
-    in any segment: those an arming of this repository wrote an allow rule for. A record that cannot be read adds
-    none."""
-    return _recorded(common_dir, "start_path")
+    in any segment: those an arming of this repository wrote an allow rule for. In a moved or a copied folder, those the
+    records below the state root pin copy 1 still names hold too. A record that cannot be read adds none."""
+    return _recorded(common_dir, "start_path") | _left_recorded(common_dir, "start_path")
 
 
-def _recorded(common_dir, key: str) -> frozenset[str]:
+def _left_recorded(common_dir, key: str) -> frozenset[str]:
+    """_recorded of the state root a moved or a copied folder left behind (ucg_records.old_root); none anywhere else."""
+    root = old_root(common_dir)
+    return frozenset() if root is None else _recorded(common_dir, key, root)
+
+
+def _recorded(common_dir, key: str, root: Path | None = None) -> frozenset[str]:
     """Every text an entry of a segment record of the repository whose git common dir is `common_dir` holds under
-    `key`, in any segment. A record that cannot be read adds none."""
-    segments = record_path("segment-record", common_dir, segment_id="any", name=pin_common.SEGMENT_RECORD).parent.parent
+    `key`, in any segment. A record that cannot be read adds none. With `root`, the records below that state root."""
+    segments = path_below(root, "segment-record", common_dir, segment_id="any", name=pin_common.SEGMENT_RECORD).parent.parent
     try:
         names = os.listdir(segments)
     except OSError:
@@ -644,7 +700,7 @@ def _recorded(common_dir, key: str) -> frozenset[str]:
     for name in names:
         if not pin_common.SEGMENT_ID.fullmatch(name):
             continue
-        path = record_path("segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD)
+        path = path_below(root, "segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD)
         try:
             entries = record_io.read_lines(path, schema=pin_common.SEGMENT_SCHEMA)
         except (OSError, record_io.RecordError):
@@ -720,9 +776,10 @@ def _write(settings_file: Path, settings: dict) -> None:
         raise
 
 
-def armed_settings(settings: dict, start_path: str, common_dir, skill_root: str = SKILL_ROOT) -> dict:
+def armed_settings(settings: dict, start_path: str, common_dir, skill_root: str = SKILL_ROOT, scalar=None) -> dict:
     """What step 4 writes in the local settings file that holds `settings`, as `read_settings` read it: UCG's hooks
-    armed in the kernel start form on `start_path`, naming the hook scripts of `skill_root`, and its allow rule."""
+    armed in the kernel start form on `start_path`, naming the hook scripts of `skill_root`, and its allow rule. The
+    common dir those commands pass is `scalar`, `common_dir` where it is None."""
     hooks = {}
     for event, groups in settings.get("hooks", {}).items():
         kept = []
@@ -734,7 +791,7 @@ def armed_settings(settings: dict, start_path: str, common_dir, skill_root: str 
             elif left:
                 kept.append({**group, "hooks": left})
         hooks[event] = kept
-    guard, stop = (hook_command(start_path, hook, common_dir, skill_root) for hook in (GUARD_HOOK, STOP_HOOK))
+    guard, stop = (hook_command(start_path, hook, scalar or common_dir, skill_root) for hook in (GUARD_HOOK, STOP_HOOK))
     hooks.setdefault("PreToolUse", []).append({"matcher": "*", "hooks": [{"type": "command", "command": guard, "onFailure": "block"}]})
     hooks.setdefault("Stop", []).append({"hooks": [{"type": "command", "command": stop}]})
     permissions = dict(settings.get("permissions", {}))
@@ -752,25 +809,184 @@ ARMED_CHECKOUT_KEY = "armed_checkout"
 SKILL_ROOT_KEY = "skill_root"
 
 
+def own_skill_root(project_root, common_dir) -> str:
+    """The skill copy a launch arms from in the checkout at `project_root` where it consumes a broken-state ruling. In a
+    copied repository folder this copy may be the original's, which the hook commands the folder was copied with name:
+    where this copy lies in a checkout of the repository pin copy 1 still names (ucg_records.old_place), and the same
+    place in this checkout holds one with both hook scripts, it is that one. This copy in any other state."""
+    place = ucg_records.old_place(common_dir)
+    # As its path is spelled: a skill folder linked into a checkout lies in that checkout.
+    there = next((folder for folder in Path(SKILL_ROOT).parents if os.path.lexists(folder / ".git")), None)
+    if place is None or there is None:
+        return SKILL_ROOT
+    try:
+        if not ucg_records.same_common_dir(ucg_records.find_common_dir(there), place.common_dir):
+            return SKILL_ROOT
+    except (ucg_records.GitLayoutError, OSError):
+        return SKILL_ROOT
+    own = os.path.join(top_level(project_root), Path(SKILL_ROOT).relative_to(there))
+    return own if all(_readable_file(os.path.join(own, "scripts", "hooks", hook)) for hook in (GUARD_HOOK, STOP_HOOK)) else SKILL_ROOT
+
+
 def armed_fields(project_root, skill_root: str = SKILL_ROOT) -> dict:
     """What a segment-record entry records of an arming of the checkout at `project_root` from the skill copy at
     `skill_root`: the checkout whose local settings file it armed, and the skill root its hook commands name."""
     return {ARMED_CHECKOUT_KEY: os.path.realpath(project_root), SKILL_ROOT_KEY: skill_root}
 
 
-def arm(project_root, common_dir, start_path: str, settings: dict | None = None, skill_root: str = SKILL_ROOT) -> dict:
+def arm(project_root, common_dir, start_path: str, settings: dict | None = None, skill_root: str = SKILL_ROOT, scalar=None) -> dict:
     """Launch step 4: arm UCG's hooks in the kernel start form and the allow rule of `start_path` in the local settings
     file of the checkout at `project_root`, starting from `settings` as `read_settings` read it (read now when None),
-    the hook commands naming the hook scripts of the skill copy at `skill_root` (this copy unless given); the hook
-    commands and the rule written. Raises ArmingError."""
+    the hook commands naming the hook scripts of the skill copy at `skill_root` (this copy unless given) and passing
+    `scalar`, `common_dir` where it is None; the hook commands and the rule written. Raises ArmingError."""
     settings_file = _settings_path(project_root)
     settings = read_settings(project_root) if settings is None else settings
-    guard, stop = (hook_command(start_path, hook, common_dir, skill_root) for hook in (GUARD_HOOK, STOP_HOOK))
+    guard, stop = (hook_command(start_path, hook, scalar or common_dir, skill_root) for hook in (GUARD_HOOK, STOP_HOOK))
     try:
-        _write(settings_file, armed_settings(settings, start_path, common_dir, skill_root))
+        _write(settings_file, armed_settings(settings, start_path, common_dir, skill_root, scalar))
     except OSError as error:
         raise _refused(settings_file, f"writing it failed ({type(error).__name__}: {error})") from None
     return {"settings": str(settings_file), "guard": guard, "stop": stop, "allow_rule": allow_rule(start_path)}
+
+
+# ---------------------------------------------------------------------------
+# The armed guard that can write the handoff slot of a step of /ucg-resolve
+# ---------------------------------------------------------------------------
+
+# The script a step of /ucg-resolve records its answer through.
+_STEP_SCRIPT = "resolve_write.py"
+
+
+def _json_object(path: Path) -> dict:
+    """The JSON object the file at `path` holds; an empty one where it holds none, or cannot be read."""
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    return held if isinstance(held, dict) else {}
+
+
+def _hooks_disabled(folder: Path) -> bool:
+    """Whether the settings files of the checkout at `folder` switch every hook off: `disableAllHooks` in the local one,
+    which comes before the project's, else in the project's."""
+    for name in (pin_common.LOCAL_SETTINGS, pin_common.PROJECT_SETTINGS):
+        held = _json_object(folder / name)
+        if "disableAllHooks" in held:
+            return held["disableAllHooks"] is True
+    return False
+
+
+def _readable_file(path: str) -> bool:
+    return os.path.isfile(path) and os.access(path, os.R_OK)
+
+
+def _writes_slots(command: str, common_dir) -> bool:
+    """Whether the guard the hook command `command` starts can write the handoff slot of a step on the repository whose
+    git common dir is `common_dir`: the command is the kernel start form; its start path can start, and is the
+    interpreter the record that guard reads names, where it names one; its guard and the script of the step beside it are
+    files this account can read; and the common dir it passes leads, over a pin witness, to a state root that script
+    looks for its slot under (ucg_records.take_handoff)."""
+    try:
+        words = shlex.split(command)
+    except ValueError:
+        return False
+    if len(words) != 6 or tuple(words[1:4]) != KERNEL_FLAGS or not can_start(words[0]):
+        return False
+    start, guard, scalar = words[0], words[4], words[5]
+    hooks, name = os.path.split(guard)
+    if name != GUARD_HOOK or not os.path.isabs(guard) or not os.path.isabs(scalar):
+        return False
+    if not _readable_file(guard) or not _readable_file(os.path.join(os.path.dirname(hooks), _STEP_SCRIPT)):
+        return False
+    try:
+        if state_root(scalar) not in (state_root(common_dir), old_root(common_dir)) or not pin_common.has_pin(scalar):
+            return False
+        recorded = recorded_start_path(scalar)
+    except (ucg_records.StateRootError, OSError):
+        return False
+    return recorded is None or os.path.realpath(recorded) == os.path.realpath(start)
+
+
+def _armed_guard_writes_slots(folder: Path, common_dir) -> bool:
+    """Whether a session opened at `folder` runs a guard that can write the handoff slot of a step (_writes_slots): its
+    local settings file holds UCG's guard command, each one there such a guard's and on every tool, and no settings file
+    of the checkout switches the hooks off."""
+    try:
+        settings = read_settings(folder)
+    except ArmingError:
+        return False
+    armed = [
+        (group.get("matcher", "*"), item.get("command"))
+        for group in settings.get("hooks", {}).get("PreToolUse", [])
+        for item in group.get("hooks", [])
+        if isinstance(item.get("command"), str) and GUARD_HOOK in item["command"]
+    ]
+    if not armed or _hooks_disabled(folder):
+        return False
+    return all(matcher in ("", "*") and _writes_slots(command, common_dir) for matcher, command in armed)
+
+
+def _checkouts(common_dir) -> list[str]:
+    """The main checkout of the repository whose git common dir is `common_dir`, where that folder is its `.git`, and each
+    linked worktree the common dir names; a folder that is gone among them."""
+    common = Path(common_dir)
+    found = [str(common.parent)] if common.name == ".git" else []
+    for pointer in sorted(common.glob("worktrees/*/gitdir")):
+        with contextlib.suppress(OSError, ValueError):
+            named = pointer.read_text(encoding="utf-8").strip()
+            if os.path.isabs(named):
+                found.append(os.path.dirname(named))
+    return found
+
+
+def slot_writer(common_dir, folders) -> str | None:
+    """The folder of a checkout a session can answer a step of /ucg-resolve in, on the repository whose git common dir is
+    `common_dir`: the first of `folders`, those a refusal is given in, then of the checkouts a segment record names as
+    armed, then of the repository's other checkouts, that is there and whose armed guard can write the handoff slot the
+    step takes (_armed_guard_writes_slots). None where none can. It reads files alone, and starts nothing."""
+    for folder in [*map(str, folders), *sorted(_recorded(common_dir, ARMED_CHECKOUT_KEY)), *_checkouts(common_dir)]:
+        if os.path.isdir(folder) and _armed_guard_writes_slots(Path(folder), common_dir):
+            return os.path.realpath(folder)
+    return None
+
+
+def way_to_entry(kind: str, common_dir, folders) -> str:
+    """How an entry of `kind` comes into the step log, as a refusal given in one of `folders` says it
+    (pin_common.resolve_step): the step of /ucg-resolve that writes it, in the checkout whose guard can write its slot
+    (slot_writer), named where that is another one; with the line the operator appends only where there is none."""
+    folder = slot_writer(common_dir, folders)
+    elsewhere = folder is not None and folder not in {os.path.realpath(each) for each in folders}
+    return pin_common.resolve_step(kind, common_dir, folder is not None, f", in a Claude Code session opened in {folder}" if elsewhere else "")
+
+
+# ---------------------------------------------------------------------------
+# What stands in the way of the launch lock
+# ---------------------------------------------------------------------------
+
+
+def in_the_way(error: OSError, where) -> str | None:
+    """What stands where the launch lock or the state root of the repository of the folder `where` belongs, and that it has
+    to be moved away, where `error`, met on a file there, came of that: a folder, or a link that leads nowhere, at the
+    lock's place, or anything but a folder at the state root's. None where nothing of the kind stands there, so the file
+    `error` names is one this account cannot use."""
+    try:
+        root = state_root(ucg_records.find_common_dir(where))
+    except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError):
+        return None
+    named = Path(str(error.filename))
+    if root not in (named, *named.parents):
+        return None
+    if os.path.lexists(root) and not os.path.isdir(root):
+        place, belongs = root, "UCG's state root, a folder,"
+    elif named == root / LAUNCH_LOCK and (os.path.isdir(named) or not os.path.exists(named) and os.path.islink(named)):
+        place, belongs = named, "the lock of a segment launch, a file,"
+    else:
+        return None
+    if os.path.isdir(place):
+        what = "a folder"
+    else:
+        what = "a file" if os.path.exists(place) else "a link that leads nowhere"
+    return f"{what} stands at {place}, where {belongs} belongs; move it away, outside the session"
 
 
 # ---------------------------------------------------------------------------
@@ -789,7 +1005,8 @@ def unwritable_tip_record(record, whose: str) -> str:
 
 def write_segment_record(common_dir, segment_id: str, entries: list[dict]) -> None:
     """Launch step 7: append `entries`, in order, to the segment record of `segment_id`, each carrying the schema and
-    the segment; the one function that writes the segment record."""
+    the segment. Every entry of that record is written here but the `boundary` entry of a declaration, which
+    resolve_write.py appends with the declaration's other records (lib/boundary.py)."""
     path = record_path("segment-record", common_dir, segment_id=segment_id, name=pin_common.SEGMENT_RECORD)
     path.parent.mkdir(parents=True, exist_ok=True)
     for entry in entries:
@@ -812,31 +1029,67 @@ STEP_LOG_LISTING = "step-log-listing"
 LISTING_DIGEST_KEY = "step_log_listing_digest"
 STEP_LOG_SCHEMA = 1
 LISTING_SCHEMA = 1
+# The key a step-log entry names the records its step wrote under.
+RECORDS_KEY = "records"
+# The step-log entry kind of a preflight RED's close, which no launch consumes, and the key it names the RED's id under.
+RED_CLOSE = "red-close"
+RED_ID_KEY = "red_id"
 
 
-# What a refusal on a log that does not read as one names as the way out: for a log UCG writes, its lines put back;
-# for the step log, which only the operator writes, the line it names mended or removed.
+# What a refusal on a log that does not read as one names as the way out: for a log UCG alone writes, its lines put
+# back; for the step log, which the operator writes by hand as well, the line it names mended or removed.
 LOG_WAY_OUT = "put its lines back as UCG wrote them, outside the session"
 STEP_LOG_WAY_OUT = "mend or remove that line, outside the session"
+PIECE_WAY_OUT = f"{STEP_LOG_WAY_OUT}, or make the decision it was to hold again in `/ucg-resolve`, whose write names the piece"
+
+
+def time_of(entry: dict) -> str:
+    """The time `entry` gives, or words that say it gives none, as an entry the operator added by hand may."""
+    written = entry.get("written_at")
+    return written if isinstance(written, str) and written.strip() else "a time its entry does not give"
+
+
+def refuse_special_file(path) -> None:
+    """Raise record_io.RecordError, with the way out, where what stands at `path` is no regular file: a pipe or a device
+    would hold the caller that reads it next for ever. Nothing at `path`, or a link to nothing, raises nothing."""
+    try:
+        regular = stat.S_ISREG(os.stat(path).st_mode)
+    except FileNotFoundError:
+        return
+    if not regular:
+        raise record_io.RecordError(
+            f"{path}: it is no regular file; move it aside and put the file UCG wrote back in its place, outside the session"
+        )
 
 
 def read_log(path, schema: int, *, operator: bool = False) -> list[dict]:
     """Every entry of the log at `path`; none when it is absent. Raises record_io.NewerSchemaError, naming the file and
     that release, where an entry carries a schema a newer UCG release wrote; record_io.RecordError, naming the file,
-    the line and the way out, where it does not read as a log; and the OSError of a read that fails otherwise, which
+    the line and the way out, where it does not read as a log, and naming the file and the way out where a pipe or a device
+    stands there, neither of which is read; and the OSError of a read that fails otherwise, a folder's among them, which
     names the file. A log a launch reads as holding no entry sets what it consumed pending again. With `operator`, the
-    log is one only the operator writes, the step log (record_io.read_lines): a line that holds only white space is no
-    entry, a last line with no line feed is read as a whole line, a line after the last whole entry and an entry UCG
-    cannot write back refuse it, each refusal naming the line by its place in the file, and the way out is the line
-    mended or removed (STEP_LOG_WAY_OUT), not put back as UCG wrote it (LOG_WAY_OUT)."""
+    log is one the operator writes by hand as well, the step log (record_io.read_lines): a line that holds only white
+    space is no entry, a last line with no line feed is read as a whole line, a line after the last whole entry and an
+    entry UCG cannot write back refuse it, each refusal naming the line by its place in the file, and the way out is
+    the line mended or removed (STEP_LOG_WAY_OUT), not put back as UCG wrote it (LOG_WAY_OUT); where the log ends in a
+    piece the next append names (record_io.cut_piece), that write is named beside it (PIECE_WAY_OUT)."""
     try:
         return record_io.read_lines(path, schema=schema, operator=operator)
     except FileNotFoundError:
         return []
+    except OSError:
+        if not os.path.isdir(path):
+            refuse_special_file(path)
+        raise
     except record_io.NewerSchemaError:
         raise
     except record_io.RecordError as error:
-        raise record_io.RecordError(f"{error}; {STEP_LOG_WAY_OUT if operator else LOG_WAY_OUT}") from None
+        way_out = LOG_WAY_OUT
+        if operator:
+            way_out = STEP_LOG_WAY_OUT
+            with contextlib.suppress(record_io.RecordError, OSError):
+                way_out = PIECE_WAY_OUT if record_io.cut_piece(path, schema=schema) else way_out
+        raise record_io.RecordError(f"{error}; {way_out}") from None
 
 
 def _segment_names(common_dir) -> list[str]:
@@ -861,23 +1114,72 @@ def refuse_unreadable_logs(common_dir, since: str | None) -> None:
 
 
 def step_log_entries(common_dir) -> list[dict]:
-    """Every entry of the step log, in order, read as a log only the operator writes (read_log's `operator`): a line
-    that holds only white space is no entry, and a line that does not read is named with the way out of mending or
-    removing it."""
+    """Every entry of the step log, in order, read as a log the operator writes by hand as well (read_log's `operator`):
+    a line that holds only white space is no entry, and a line that does not read is named with the way out of mending
+    or removing it."""
     return read_log(record_path("step-log", common_dir), STEP_LOG_SCHEMA, operator=True)
+
+
+def red_overridable(red_id: str) -> bool:
+    """Whether a close can drop the RED whose id is `red_id`: not where lib/vocab.py's RED_KINDS marks its kind, the part
+    of the id before its first colon, not overridable. Such an integrity RED's exits are restoring the input, a re-pin,
+    a tip ruling or a readable code host."""
+    return vocab.RED_KINDS.get(red_id.partition(":")[0], {"overridable": True})["overridable"]
+
+
+def red_closes(common_dir) -> dict[str, dict]:
+    """The RED closes the step log holds, by the id of the RED each closes, the first entry that closes it standing for
+    it: its entries of the kind RED_CLOSE that hold what resolve_write.py writes for one, a RED_ID_KEY string that is a
+    whole RED id (lib/ids.py's RED_ID) and `session_id` and `written_at` strings that are not blank, each of a RED a close
+    can drop (red_overridable). An entry of another kind, one that lacks one of those fields and one of an integrity RED
+    close nothing. Raises as step_log_entries does where the step log does not read, so that a caller can say so: no close
+    it could not read stands."""
+    closes: dict[str, dict] = {}
+    for entry in step_log_entries(common_dir):
+        red = entry.get(RED_ID_KEY)
+        if (
+            entry.get("entry") == RED_CLOSE
+            and isinstance(red, str)
+            and RED_ID.fullmatch(red)
+            and all(isinstance(entry.get(key), str) and entry[key].strip() for key in ("session_id", "written_at"))
+            and red_overridable(red)
+        ):
+            closes.setdefault(red, entry)
+    return closes
+
+
+def named_record(common_dir, path, entry: dict) -> dict:
+    """What a step-log entry holds under RECORDS_KEY of `entry`, a record in the log at `path`: the log, from the state
+    root, and the sha256 of the record's line."""
+    return {"record": Path(path).relative_to(state_root(common_dir)).as_posix(), "sha256": pin_common.entry_hash(entry)}
+
+
+def attested(common_dir, path, entries: list[dict]) -> list[dict]:
+    """Those of `entries`, records the log at `path` holds that only an attended step writes, that count: each one a
+    step-log entry names by its log and its sha256 (named_record). The entry's kind is not read: an entry of any kind that
+    names the record counts. One that no entry names counts for nothing: it was written by other means than a step, or by
+    a step stopped before its entry. Every reader of such a record asks here, and raises as read_log does where the step
+    log does not read."""
+    held = [entry.get(RECORDS_KEY) for entry in step_log_entries(common_dir)]
+    records = [record for named in held if isinstance(named, list) for record in named if isinstance(record, dict)]
+    # A key a named record carries beyond these two is one a later release added: it is not read.
+    pairs = [(record.get("record"), record.get("sha256")) for record in records]
+    return [entry for entry in entries if tuple(named_record(common_dir, path, entry).values()) in pairs]
 
 
 # The segment-record entries of a pin break: the first, which records its listing's digest, and the closing one, which
 # it writes last once its pin is written.
 PIN_BREAK_ENTRY = "pin-break"
 PIN_BREAK_CLOSING = "pin-break-consumed"
+# The segment-record entry of a boundary declaration: it counts where a step-log entry names it (attested).
+BOUNDARY_ENTRY = "boundary"
 
 
 def completed_listings(common_dir, segment: str) -> set[str]:
     """The digests of the step-log listings of the segment `segment` whose pin completed, as its record holds them:
     the one its `launch` entry records; each one a `pin-break` entry records once the `pin-break-consumed` entry that
     closes it follows; and each one another entry records (a rearm.py entry, which it writes before its pin) once both
-    pin-history copies hold every line that entry carries. A listing a launch, a pin break or a re-arm stopped after
+    pin-history copies hold every line that entry carries, each named by its hash, a string. A listing a launch, a pin break or a re-arm stopped after
     left is none of them."""
     done: set[str] = set()
     opened = None
@@ -897,7 +1199,7 @@ def completed_listings(common_dir, segment: str) -> set[str]:
         else:
             carried = entry.get(pin_common.CARRIED_KEY)
             pinned = pin_common.history_hashes(common_dir) if pinned is None else pinned
-            if isinstance(carried, list) and carried and set(carried) <= pinned:
+            if isinstance(carried, list) and carried and all(isinstance(one, str) for one in carried) and set(carried) <= pinned:
                 done.add(digest)
     return done
 
@@ -923,13 +1225,20 @@ def step_log_since(common_dir, since: str | None) -> tuple[int, list[dict]]:
 
 
 def pending_entries(common_dir) -> list[tuple[dict, str]]:
-    """The step-log entries a launch consumes that no carrier holds the hash of, each with its hash."""
+    """The step-log entries a launch consumes that no carrier holds the hash of, each with its hash. Raises as read_log
+    does, and record_io.RecordError, naming the record and the way out, where a carrier holds anything but a list of
+    hashes, each a string: passed over, what it consumed would be pending again."""
     consumed: set[str] = set()
     for name in _segment_names(common_dir):
-        for carrier in read_log(record_path("segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD), pin_common.SEGMENT_SCHEMA):
-            hashes = carrier.get(CONSUMED_KEY)
-            if isinstance(hashes, list):
-                consumed.update(hashes)
+        record = record_path("segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD)
+        for carrier in read_log(record, pin_common.SEGMENT_SCHEMA):
+            hashes = carrier.get(CONSUMED_KEY, [])
+            if not isinstance(hashes, list) or not all(isinstance(one, str) for one in hashes):
+                raise record_io.RecordError(
+                    f"{record}: its {carrier.get('entry')} entry holds no list of hashes under {CONSUMED_KEY}, so what it "
+                    f"consumed is not known; {LOG_WAY_OUT}"
+                )
+            consumed.update(hashes)
     pending = []
     for entry in step_log_entries(common_dir):
         if entry.get("entry") in TRIGGER_KINDS:
@@ -941,7 +1250,7 @@ def pending_entries(common_dir) -> list[tuple[dict, str]]:
 
 def unfinished(common_dir, current: str | None) -> bool:
     """Whether the latest segment holds no completed launch: no segment folder holds a record that reads, the current
-    segment's record holds no start path (the guard then refuses every kernel call but preflight), or it holds no
+    segment's record holds no start path (the guard then refuses every kernel call but preflight and resolve_write.py), or it holds no
     `launch` entry (a launch stopped or refused past its first write)."""
     if current is None:
         return True
@@ -958,6 +1267,18 @@ def launch_due(common_dir) -> bool:
     if not pin_common.has_pin(common_dir):
         return True
     return bool(pending_entries(common_dir)) or unfinished(common_dir, pin_common.current_segment(common_dir))
+
+
+def clearing_entry(common_dir) -> dict | None:
+    """The step-log entry no launch has consumed that lets the launch that is due write a sound pin over a pin pair the
+    pin library reads as broken: the last broken-state ruling, since the launch that consumes one starts both pin-history
+    copies afresh; else the last pin-break ruling or declaration, only where the two copies can go on as they stand
+    (pin_common.histories_go_on), which those launches add their lines to. None where no entry does."""
+    pending = [entry for entry, _digest in pending_entries(common_dir)]
+    rulings = [entry for entry in pending if entry["entry"] == BROKEN_STATE_RULING]
+    if rulings:
+        return rulings[-1]
+    return pending[-1] if pending and pin_common.histories_go_on(common_dir) else None
 
 
 def list_step_log(common_dir, segment_id: str, *, since: str | None) -> tuple[dict, str]:

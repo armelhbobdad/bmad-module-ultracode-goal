@@ -1621,7 +1621,8 @@ _ESCALATE_FIRST = (
 )
 _RE_MERGE_WAITS = (
     "unless a reason that is the operator's to fix (story skills not installed, or a Claude Code below the minimum) "
-    "stands beside this one: that one is escalated first, and the resume after the operator's fix re-merges"
+    "stands beside this one: that one is escalated first, and the resume after the operator's fix re-arms the hooks through "
+    "the launch it owes"
 )
 
 
@@ -1644,10 +1645,13 @@ def test_an_operator_s_reason_is_listed_first_and_says_it_goes_first(tmp_path: P
 
 def test_the_module_docstring_says_an_operator_s_reason_goes_first() -> None:
     doc = " ".join((_preflight_module().__doc__ or "").split())
-    assert "an arming made by UCG 3.x or earlier has none, and its resume re-merges the hooks" in doc
     assert (
-        "unless a reason that is the operator's to fix stands beside that one (the story skills, or the Claude Code "
-        "version): the resume escalates it first, and those reasons come first in `reasons`" in doc
+        "an arming made by UCG 3.x or earlier has none, and its resume re-arms the hooks through the launch it owes, before "
+        "this call" in doc
+    )
+    assert (
+        "unless a reason that is the operator's to fix holds that launch and stands beside that one here (the story skills, "
+        "or the Claude Code version): the resume escalates it first, and those reasons come first in `reasons`" in doc
     )
 
 
@@ -1686,7 +1690,7 @@ def _operator_reason_goes_first(execute: str) -> bool:
         "then stop." in flat
         and "When one stands beside other reasons, a hooks reason included, take this route first and fix none of "
         "the others" in flat
-        and "the skills, Claude Code version and refused-write routes in this file each write" in flat
+        and "the skills, Claude Code version, refused-write and `failed-round-limit` routes in this file each write" in flat
     )
 
 
@@ -1704,10 +1708,10 @@ def test_the_operator_first_predicate_rejects_the_pre_review_sweep() -> None:
         + "For either, take the sub-skill halt catch-all's route (below) for the story about to be driven: write "
         "`escalation-<story_id>.json` with `decision_needed` quoting that reason, then stop."
         + flat[end + len("The resume after the operator's fix meets the others again and fixes them then.") :]
-    ).replace("the skills, Claude Code version and refused-write", "the skills and refused-write")
+    ).replace("the skills, Claude Code version, refused-write", "the skills, refused-write")
     assert not _operator_reason_goes_first(pre_review)
     # One clause back at a time: each is load-bearing.
-    assert not _operator_reason_goes_first(flat.replace("the skills, Claude Code version and refused-write", "the skills and refused-write"))
+    assert not _operator_reason_goes_first(flat.replace("the skills, Claude Code version, refused-write", "the skills, refused-write"))
     assert not _operator_reason_goes_first(flat.replace("take this route first and fix none of the others", "x"))
 
 

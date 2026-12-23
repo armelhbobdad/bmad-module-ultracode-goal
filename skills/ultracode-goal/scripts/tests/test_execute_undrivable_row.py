@@ -27,6 +27,7 @@ _GATE = _SKILL_ROOT / "references" / "gate.md"
 _DEFINE_DONE = _SKILL_ROOT / "references" / "define-done.md"
 _DRIVER = _SKILL_ROOT / "scripts" / "drive_epic.py"
 _PREFLIGHT_CHECK = _SKILL_ROOT / "scripts" / "preflight_check.py"
+_ESCALATIONS = _SKILL_ROOT / "scripts" / "lib" / "escalations.py"
 
 
 def _sizing_section() -> str:
@@ -323,13 +324,13 @@ def test_the_terminal_is_representable_and_named():
     assert re.search(r"indistinguishable in the envelope from a run that drove", text, re.I)
 
 
-def _driver_handoff_kinds() -> set[str]:
-    """The driver's `HANDOFF_KINDS`, read from its source rather than from a list here.
+def _handoff_kinds(script: Path) -> set[str]:
+    """The `HANDOFF_KINDS` of `script`, read from its source rather than from a list here.
 
     A list written in this file passed while the driver gained a kind the doc
     never named: the regex only looked for the kinds it already knew.
     """
-    tree = ast.parse(_DRIVER.read_text(encoding="utf-8"))
+    tree = ast.parse(script.read_text(encoding="utf-8"))
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(
             isinstance(t, ast.Name) and t.id == "HANDOFF_KINDS" for t in node.targets
@@ -337,7 +338,11 @@ def _driver_handoff_kinds() -> set[str]:
             call = node.value
             assert isinstance(call, ast.Call) and call.func.id == "frozenset"
             return set(ast.literal_eval(call.args[0]))
-    raise AssertionError("drive_epic.py defines no HANDOFF_KINDS")
+    raise AssertionError(f"{script.name} defines no HANDOFF_KINDS")
+
+
+def _driver_handoff_kinds() -> set[str]:
+    return _handoff_kinds(_DRIVER)
 
 
 def test_the_handoff_kinds_agree_with_the_driver():
@@ -357,9 +362,14 @@ def test_a_resume_stops_on_every_open_sidecar_but_the_two_handoffs():
     and every other open sidecar as `decision-pending`. `operator-evidence-owed`
     is a handoff to the driver, but not to a resume: re-driving the story cannot
     record the evidence an operator owes, so the resume stops until
-    `/ucg-resolve` closes it."""
+    `/ucg-resolve` closes it.
+
+    The manifest takes its sidecar reader, and so the kinds, from
+    `lib/escalations.py`, and names none of them itself."""
     manifest = _PREFLIGHT_CHECK.read_text(encoding="utf-8")
-    exempt = set(re.findall(r'"(story-decomposed|defined-not-driven|operator-evidence-owed)"', manifest))
+    assert re.search(r"^from lib\.escalations import .*\bescalation_of as _escalation_of\b", manifest, re.M)
+    assert re.findall(r'"(story-decomposed|defined-not-driven|operator-evidence-owed)"', manifest) == []
+    exempt = _handoff_kinds(_ESCALATIONS)
     assert exempt == {"story-decomposed", "defined-not-driven"}
     assert exempt < _driver_handoff_kinds()
 

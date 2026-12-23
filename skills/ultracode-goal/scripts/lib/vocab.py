@@ -20,13 +20,19 @@ equal to this module, value for value. A change here is made there too.
   pin mismatch, a hook silencer, an unexplained tip move) cannot be overridden:
   their exits are restoring the input, a re-pin, a tip ruling or a readable code
   host.
-- ``ESCALATION_KINDS``: the kinds of an escalation or a hand-off the kernel and
-  the stage text write.
+- ``ESCALATION_KINDS``: the kinds of an escalation or a hand-off the stage text
+  has a run write, and ``budget-overrun``, which only a sidecar an 8.x release left
+  open still holds.
+- ``COUNT_RESTART_STEP_KINDS``: the step-log entry kinds that restart a story's
+  count of failed rounds, the grant's kind first: ``failed-round-grant``,
+  ``ac-amendment-close`` and ``planning-change-close``. The step log's other
+  kinds are ``lib/launch_steps.py``'s.
 - ``PIN_HISTORY_CLASSES``: the classes of a pin-history entry, each with the
   reasons an entry of that class gives.
 - ``RUN_END_REASONS``: the reasons of a run-end entry of the run-history chain a
-  later launch writes for a run whose ``claude`` process is gone: its record
-  stood as it was written, or was missing, unreadable or changed.
+  later launch writes for a run whose ``claude`` process is gone, or, where that
+  launch consumes a boundary declaration, cannot be told live from gone: its
+  record stood as it was written, or was missing, unreadable or changed.
 - ``HANDOFF_FRESH_SECONDS``: how long a handoff slot counts after the guard wrote
   it: past that it stops no call, and no kernel script takes it.
 - ``GIT_PROGRAM_KEYS``: the keys of a git configuration whose value is a program, as
@@ -63,6 +69,9 @@ RULE_IDS: dict[str, str] = {
     "G-kernel-form-03": "kernel-form",
     "G-kernel-form-04": "kernel-form",
     "G-protected-record-01": "protected-record",
+    "G-attended-step-01": "attended-step",
+    "G-attended-step-02": "attended-step",
+    "G-attended-step-03": "attended-step",
 }
 
 DENY_KINDS: dict[str, str | None] = {
@@ -72,6 +81,9 @@ DENY_KINDS: dict[str, str | None] = {
     "kernel-form-expansion": "kernel-form",
     "unconsumed-handoff-slot": "kernel-form",
     "health-check-file-call": "attended-step",
+    "agent-decision-write": "attended-step",
+    "headless-decision-write": "attended-step",
+    "mid-story-decision-write": "attended-step",
     "ucg-record-write": "protected-record",
     "missing-handoff": None,
     "start-self-check": None,
@@ -89,8 +101,17 @@ ESCALATION_KINDS = (
     "coupled-stories",
     "defined-not-driven",
     "evidence-commit-rejected",
+    "failed-round-limit",
     "operator-evidence-owed",
+    "planning-change-needed",
     "story-decomposed",
+)
+
+# The step-log entry kinds that restart a story's count of failed rounds, the grant's kind first.
+COUNT_RESTART_STEP_KINDS = (
+    "failed-round-grant",
+    "ac-amendment-close",
+    "planning-change-close",
 )
 
 PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
@@ -176,6 +197,7 @@ GIT_PROGRAM_KEYS = (
 )
 
 KERNEL_SCRIPTS = (
+    "boundary_summary.py",
     "carry_build_cache.py",
     "claim_check.py",
     "drive_epic.py",
@@ -196,6 +218,7 @@ KERNEL_SCRIPTS = (
     "rearm.py",
     "red_ids.py",
     "remediation_commit.py",
+    "resolve_write.py",
     "run_launch.py",
     "status_render.py",
     "story_sizing.py",

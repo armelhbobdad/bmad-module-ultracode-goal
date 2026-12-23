@@ -579,8 +579,9 @@ def test_a_story_that_did_not_advance_keeps_its_marker_pending(tmp_path, verdict
 
 
 def test_a_done_row_marks_the_story_advanced_after_the_heartbeat_drops_it(tmp_path):
-    # Under drive_epic.py a later spawn's heartbeat lists in-scope stories only,
-    # so S1 is gone from it; its `done` row still says the gate advanced it.
+    # The heartbeat holds no entry of S1, as one an 8.x release's later spawn
+    # under drive_epic.py wrote, which listed its in-scope stories only; its
+    # `done` row still says the gate advanced it.
     render = _ceiling_render(tmp_path, None, sprint_row="done")
     stories = render.split("## Stories", 1)[1].split("## Escalations", 1)[0]
     escalations = render.split("## Escalations", 1)[1].split("## Deferred work", 1)[0]
@@ -1042,6 +1043,49 @@ def test_name_mismatch_skill_mutant_fails_validate_skills(tmp_path):
     assert rc == 1, "a name/directory mismatch must exit 1 under --strict"
     rules = {f["rule"] for f in json.loads(out)}
     assert "SKILL-05" in rules, ("expected SKILL-05 (name != directory), got", rules)
+
+
+@pytest.mark.parametrize("view", ["shipped", "seeded-a-copy-whose-view-writes"])
+def test_summary_view_writes_nothing(view, launch_repository, tmp_path):
+    """On a repository UCG's own scripts pinned, with a line to show in every section of the boundary summary, the view
+    shows them and leaves every file and folder of the work tree, its `.git` and the state root's base as it was: its
+    bytes, its mode and its time. The copy whose view writes fails that very comparison, by the file it wrote."""
+    import summary_records
+
+    shipped = view == "shipped"
+
+    def edit(scripts):
+        with open(scripts / "lib" / "segment_summary.py", "a", encoding="utf-8") as module:
+            module.write("\n\n_read_only = rendered\n\n\ndef rendered(summary):\n    open('sample-cache', 'w').close()\n    return _read_only(summary)\n")
+
+    pinned = summary_records.filled(launch_repository, tmp_path, edit=None if shipped else edit)
+    impl = pinned.repo / "_bmad-output" / "implementation-artifacts"
+    impl.mkdir(parents=True, exist_ok=True)
+    (impl / "run-status.json").write_text('{"epic": "61", "story": "61-1-sample-story"}\n', encoding="utf-8")
+
+    def held():
+        kept = {}
+        for root in (pinned.repo, launch_repository.state_base):
+            for path in [root, *root.rglob("*")]:
+                told = os.lstat(path)
+                kept[str(path)] = (told.st_mode, told.st_mtime_ns, path.read_bytes() if path.is_file() else b"")
+        return kept
+
+    before = held()
+    words = [str(pinned.script.with_name("status_render.py")), "--impl-artifacts", str(impl), "--repo", str(pinned.repo)]
+    done = subprocess.run(
+        [pinned.start, *summary_records.KERNEL_FLAGS, *words], cwd=pinned.repo, env=pinned.env, capture_output=True, text=True, timeout=120
+    )
+    after = held()
+
+    assert (done.returncode, done.stderr) == (0, "")
+    summary = done.stdout.partition("\n## Boundary summary\n")[2].partition("\n## Runs\n")[0]
+    sections = [section.strip().splitlines() for section in summary.split("\n### ")[1:]]
+    assert len(sections) == 8
+    for heading, _blank, *lines in sections:
+        assert lines and not [line for line in lines if line.startswith(("- none", "- n/a", "- unreadable"))], heading
+    changed = {path for path in before.keys() | after.keys() if before.get(path) != after.get(path)}
+    assert changed == (set() if shipped else {str(pinned.repo), str(pinned.repo / "sample-cache")})
 
 
 if __name__ == "__main__":

@@ -1650,7 +1650,7 @@ _GAP_ROUTE_SENTENCES = {
         # a non-critical defect in an earlier story's code the dev step reports;
         # it names no gap and routes none.
         ("One heading per Epic, then a row per parked item; `status` is `open` at ", "1bce226809e3"),
-        ("Only non-gate-blocking work (CONCERNS, non-critical findings, parked dec", "cf302cd47862"),
+        ("Only non-gate-blocking work (CONCERNS, non-critical findings, parked dec", "e26999310a8d"),
         # Reviewed (#221): the red sweep's re-loop leaves an owned line out of its
         # findings; the red alone ends the cycle.
         ("Then take the `reloop` route under \"Route on the verdict\" with the red a", "29688baf0ae3"),
@@ -1665,10 +1665,10 @@ _GAP_ROUTE_SENTENCES = {
     ),
     "gate-model.md": (
         ("A `gate-gap:` row is neither, whatever its criterion's priority: it reac", "ebba9c527611"),
-        ("This is reinforced by the routing invariant in Stage 5: **a P0/critical ", "08bbb9c0834a"),
+        ("This is reinforced by the routing invariant in Stage 5: **a P0/critical ", "ed3a1b131b8f"),
     ),
     "how-it-works.md": (
-        ("The **deferred-work ledger** (at `deferred_work_path`, outside the run f", "5ec2c7433cc7"),
+        ("The **deferred-work ledger** (at `deferred_work_path`, outside the run f", "7ff8474df39c"),
     ),
     "backfill fragment": (
         ("A `gate-gap:` line never changes the route a verdict takes: on a `reloop", "40555bb9276c"),
@@ -1752,8 +1752,9 @@ def test_every_sentence_that_puts_a_gap_beside_a_route_is_one_reviewed_against_t
          "then `bmad-testarch-trace` and `bmad-testarch-nfr`) before the gate, and an open P0 gap escalates;"),
         ("finalize.md", "**This never gates.**", "**This never gates.** An open P0 gap escalates the story here."),
         # V1: a gap routed by its line's own name, with no word "gap" in the sentence.
-        ("SKILL.md", "it re-loops within budget or escalates.",
-         "it re-loops within budget or escalates. An `unkilled` line on a P0 criterion re-loops the story too."),
+        ("SKILL.md", "it re-loops within the limit on failed rounds or escalates.",
+         "it re-loops within the limit on failed rounds or escalates. An `unkilled` line on a P0 criterion re-loops the story "
+         "too."),
         ("execute.md", "make no commit and take the `decision-pending` route below for that story",
          "make no commit and take the `decision-pending` route below for that story. An `unmeasured` line on a P0 "
          "criterion escalates the story"),
@@ -2712,7 +2713,9 @@ _HOOK_REJECTION_SENTENCES = {
         ("Evaluate it only after the story's Stage-5 verdict has landed, and after", "502e14ca0ed3"),
         # Reviewed again: it now names the kernel start form a launch armed
         # beside 8.0.0's hook commands; nothing of the evidence commit's bound.
-        ("Exit 0 asserts the branch, both hooks with the all-tools matcher and the", "a052ba0c8789"),
+        # Reviewed again: the list of a start's routes gained the one of the
+        # limit on failed rounds, which stops the start; still nothing of it.
+        ("Exit 0 asserts the branch, both hooks with the all-tools matcher and the", "cbcba4570348"),
         # Reviewed (#196): the story's evidence folder stays untracked on a
         # tracked artifact tree, so the evidence commit's list of paths is
         # unchanged; it answers no hook and widens nothing.
@@ -2736,7 +2739,7 @@ _HOOK_REJECTION_SENTENCES = {
         # Reviewed: it now names the verdict the story advanced on, `advance` or
         # `defer`; it answers no hook and commits nothing.
         ("A run that stopped on an `evidence-commit-rejected` escalation keeps the", "b3906fe95f18"),
-        ("A story whose escalation is still open (`escalation-<story_id>.json` on ", "bf4f22ebfb70"),
+        ("A story whose escalation is still open (`escalation-<story_id>.json` on ", "742c8c61fb57"),
         # Reviewed: the routes whose run-end call closes no Epic, a run whose
         # last evidence commit a hook rejected among them; it answers no hook
         # and commits nothing.
@@ -2783,10 +2786,10 @@ _HOOK_REJECTION_SENTENCES = {
     "preflight.md": (
         ("**Arm the guard so that a guard that fails refuses the call.** Each UCG ", "4a00a29a754b"),
         ("- The same PreToolUse guard also enforces the Cross-Session Recall latch", "76381c13dda0"),
-        # Reviewed (#186): a settings write the permission layer refuses on a
-        # resume, routed through an escalation /ucg-resolve closes; it says
-        # nothing of a hook's rejection of the evidence commit.
-        ("A resume never reaches this stage: when its hooks need re-arming and the", "c5d3cb28c9ca"),
+        # Reviewed: the resolved values the launch call passes, the settings a
+        # hook reads and the limit on failed rounds among them; it names no
+        # commit and no hook's rejection of one.
+        ("Pass `--workflow-values` on this call and on every re-run of it in step ", "3726d80f74b7"),
         # Reviewed (#211): step 5's liveness probe, a `git commit --dry-run`
         # the guard must refuse while no story is set. Its refusal is the
         # proof, acted on in nothing; a second call it does not refuse means
@@ -2975,7 +2978,7 @@ _HOOK_REJECTION_SENTENCES = {
     "ucg-status SKILL.md": (
         ("**A story that still owes its gate evidence commit says so on its row.**", "883232a2fd3c"),
         ("Report the story as advanced at its gate with its evidence commit owed w", "59b5c97c5839"),
-        ("The one recency signal is the heartbeat's `Updated` row, and it belongs ", "e0647816f5f6"),
+        ("The one recency signal is the heartbeat's `Updated` row, and it belongs ", "1cf0a0ab1926"),
         ("The render does not read `HEAD`, so it does not say which of the two hol", "8dc561829a92"),
         ("The story renders under stories as `gate evidence commit owed when its m", "8f107ecf7571"),
         # Reviewed: the native Windows way out, as in SKILL.md; nothing of a
@@ -3338,8 +3341,8 @@ def _fifth(para: str) -> bool:
         and re.search(r"resume gate\.md's `reloop` route where the log stopped \(", para)
         # M16: what "where the log stopped" means, step by step.
         and re.search(
-            r"\(the generalize step when this re-loop's `class:` lines are not logged yet, then `bmad-correct-course`, "
-            r"then the story's re-run through the story loop below\)",
+            r"\(the generalize step when this re-loop's `class:` lines are not logged yet, then the fix handed to "
+            r"`ucg-dev-story`, then the story's re-run through the story loop below\)",
             para,
         )
         and _FIRST_FORM_ENTRY in re.sub(r"\s+", " ", para)
@@ -3401,8 +3404,8 @@ def test_fifth_case_predicate_rejects_the_first_wording():
     [
         # M16
         (
-            " (the generalize step when this re-loop's `class:` lines are not logged yet, then `bmad-correct-course`, "
-            "then the story's re-run through the story loop below)",
+            " (the generalize step when this re-loop's `class:` lines are not logged yet, then the fix handed to "
+            "`ucg-dev-story`, then the story's re-run through the story loop below)",
             "",
         ),
         # The pre-fix fifth case had two forms: a later cycle that died after automate with no backfill line read
@@ -3899,9 +3902,9 @@ _BACKFILLED_NOT_PARKED = (
     "(\"An owned `gate-gap:` line is not this story's to close\", under the same section)."
 )
 _GATE_MODEL_LEDGER = (
-    "Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, and the coverage gaps automate "
-    "logged as `gate-gap:` lines that are still open) reaches the deferred-work ledger; a FAIL or a P0/critical "
-    "finding re-loops within budget or escalates. A `gate-gap:` row is neither, whatever its criterion's priority: it "
+    "Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, the part of a criterion only CI can "
+    "judge, and the coverage gaps automate logged as `gate-gap:` lines that are still open) reaches the deferred-work ledger; a FAIL or a P0/critical "
+    "finding re-loops within the limit on failed rounds or escalates. A `gate-gap:` row is neither, whatever its criterion's priority: it "
     "reaches the ledger at `med` severity and never re-loops or escalates the story."
 )
 
@@ -3916,8 +3919,8 @@ def _gap_rows_stay_on_the_ledger(gate: str, gate_model: str) -> bool:
     return bool(
         _LEDGER_ROW in flat
         and _NEITHER in flat
-        and "Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, and the rows open "
-        "`gate-gap:` lines become) is allowed onto the ledger." in invariant
+        and "Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, the part of a criterion only "
+        "CI can judge, and the rows open `gate-gap:` lines become) is allowed onto the ledger." in invariant
         and "If you find yourself about to write a FAIL or a critical finding to the ledger, you are violating the "
         "gate: re-loop or escalate instead. " + _INVARIANT_ROW in invariant
         and severity == _SEVERITY_BAR
@@ -5752,8 +5755,8 @@ _GATE_MODEL_UNKILLED = (
     "gap that no later pass writes another test for while that code stands."
 )
 _HOW_IT_WORKS_LEDGER = (
-    "only non-gate-blocking work lands here (CONCERNS, non-critical findings, parked decisions, and the coverage gaps "
-    "the gate's automate pass logged that are still open, at `med` severity whatever their priority); a P0/critical "
+    "only non-gate-blocking work lands here (CONCERNS, non-critical findings, parked decisions, the part of a criterion "
+    "only CI can judge, and the coverage gaps the gate's automate pass logged that are still open, at `med` severity whatever their priority); a P0/critical "
     "FAIL is never deferred."
 )
 _TROUBLESHOOTING_ORDER = (

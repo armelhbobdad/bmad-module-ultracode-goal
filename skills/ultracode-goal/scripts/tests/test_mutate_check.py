@@ -489,6 +489,12 @@ def _pytest_row(flags: str, replacement: str, expect_red: str = "test_clamp_at_t
     }
 
 
+def _kept(command: str, runs: Path) -> str:
+    """`command`, which prints and exits as it does, with what each run of it printed added to the file `runs`."""
+    out, err = f'"{runs}.out"', f'"{runs}.err"'
+    return f'{{ {command} ; }} > {out} 2> {err}; code=$?; cat {out}; cat {err} >&2; cat {out} {err} >> "{runs}"; exit $code'
+
+
 _AT_THE_BOUND = "from calc import clamp\n\n\ndef test_clamp_at_the_bound():\n    assert clamp(9, 5) == 5\n"
 _OTHER = "def test_other():\n    assert True\n"
 
@@ -507,15 +513,18 @@ def test_a_mutant_that_breaks_collection_is_no_kill(tmp_path, flags, ci):
     `error` total, so the row read `MISATTRIBUTED` as a missing name, which
     the gate reads as another test's kill: the gap closed with no test run.
     It now reads 0 failed, a collection error. Under xdist pytest does not
-    stop, and a module that collects still runs beside the error."""
+    stop, and a module that collects still runs beside the error. Where this
+    fails, it prints what the row's own runs of pytest printed too."""
     if "-n" in flags:
         pytest.importorskip("xdist")
     project = _pytest_project(tmp_path, {"test_clamp.py": _AT_THE_BOUND, "test_other.py": _OTHER})
-    proc = _run_table(project, [_pytest_row(flags, "if x > hi")], _ci_env(ci))
+    runs, row = tmp_path / "sample-runs.txt", _pytest_row(flags, "if x > hi")
+    proc = _run_table(project, [{**row, "command": _kept(row["command"], runs)}], _ci_env(ci))
+    said = f"{proc.stdout}{proc.stderr}\nwhat the runs of the row's command printed:\n{runs.read_text(encoding='utf-8', errors='replace')}"
     assert _ledger_rows(proc.stdout) == {
         0: ("MISATTRIBUTED", "red, but the output's own count says 0 failed - a collection or harness error, not the observer"),
-    }, proc.stdout + proc.stderr
-    assert proc.returncode == 1
+    }, said
+    assert proc.returncode == 1, said
 
 
 def test_a_setup_error_still_counts_as_a_failure(tmp_path):

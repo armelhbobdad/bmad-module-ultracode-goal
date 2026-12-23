@@ -14,8 +14,9 @@ derivation and the override, so the id is computed one way, by code.
 
 The identity rules, all of them mechanical:
 
-  - An id is `<kind>:<bare artifact path>:<digest>`, where `<digest>` is the first
-    12 hex characters of the SHA-256 of the whitespace-normalized
+  - An id is `<kind>:<bare artifact path>:<digest>`, built by `lib/ids.py`'s
+    `red_id`, where `<digest>` is the first `RED_DIGEST_LENGTH` (12) hex
+    characters of the SHA-256 of the whitespace-normalized
     `decision_needed`. Line numbers are excluded: `source` arrives as
     `<path>:<line>`, and a line-bearing id would evaporate the moment anyone
     edited above the finding, taking the operator's answer with it.
@@ -40,11 +41,21 @@ The identity rules, all of them mechanical:
     record is what lets a reader see which decisions were settled, rather than
     inferring it from an absence.
 
-The override then drops every red whose id an operator closed. It is deliberately
-asymmetric about failure: an unreadable `.decisions.json` suppresses nothing (a
-suppression file that cannot be read is not a suppression), while an unreadable
-`.preflight-reds.json` is a hard error that writes nothing, because overwriting
-the identity registry would strand every answer already recorded against it.
+The override then drops every red whose id a RED close in the step log names:
+an entry `resolve_write.py` writes for the RED-close step of `/ucg-resolve`,
+read by `launch_steps.red_closes` from the step log of the repository whose
+common dir `apply` is given, or that the working folder lies in. That is the
+only close it honours. A `close` in `.decisions.json` drops no red: that file
+keeps the escalation closes the resume reads through `closed_ids`. No close
+drops an integrity RED, whose kind `lib/vocab.py` marks not overridable.
+
+It is deliberately asymmetric about failure: where the scan holds a red, a
+repository, a state root or a step log that cannot be found or read suppresses
+nothing (a suppression that cannot be read is not a suppression), and one line
+on stderr says so, while an
+unreadable `.preflight-reds.json` is a hard error that writes nothing, because
+overwriting the identity registry would strand every answer already recorded
+against it.
 
 Stdlib only. This module forms no verdict and reads no artifact corpus: it decides
 identity and suppression, and leaves every judgment to the prompt.
@@ -72,14 +83,14 @@ start_check.version(1, __file__)
 start_check.self_check(1, __file__)
 
 import argparse
-import hashlib
 import json
-import re
-import unicodedata
 from pathlib import Path
 from typing import Any
 
-DIGEST_LEN = 12
+from lib import launch_steps, ucg_records
+from lib.escalations import closed_ids  # noqa: F401  (a name of this module still)
+from lib.ids import bare_path, digest_of, mint_id, normalize  # noqa: F401  (so is digest_of)
+
 SIDECAR_NAME = ".preflight-reds.json"
 RED_FIELDS = ("source", "kind", "decision_needed", "evidence")
 
@@ -89,32 +100,6 @@ class RedIdError(RuntimeError):
 
 
 # --- identity ----------------------------------------------------------------
-def normalize(text: str) -> str:
-    """Collapse a decision statement to its comparable form.
-
-    NFC so visually identical text digests identically, and whitespace collapsed
-    so a re-wrap of the same sentence is the same sentence.
-    """
-    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", text or "")).strip()
-
-
-def digest_of(decision_needed: str) -> str:
-    return hashlib.sha256(normalize(decision_needed).encode("utf-8")).hexdigest()[:DIGEST_LEN]
-
-
-def bare_path(source: str) -> str:
-    """`<path>:<line>` -> `<path>`.
-
-    Only a trailing all-digit segment is stripped: a path may legitimately contain
-    a colon, and a line number is the only suffix the scan contract appends.
-    """
-    return re.sub(r":\d+$", "", (source or "").strip())
-
-
-def mint_id(kind: str, source: str, decision_needed: str) -> str:
-    return f"{(kind or '').strip()}:{bare_path(source)}:{digest_of(decision_needed)}"
-
-
 def key_of(entry: dict[str, Any]) -> tuple[str, str]:
     return ((entry.get("kind") or "").strip(), bare_path(entry.get("source") or entry.get("path") or ""))
 
@@ -149,21 +134,6 @@ def reconcile(fresh: list[dict]) -> list[dict]:
 
 
 # --- override -----------------------------------------------------------------
-def closed_ids(decisions_path: Path) -> set[str]:
-    """Ids an operator closed. Unreadable or malformed suppresses nothing."""
-    try:
-        data = json.loads(decisions_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return set()
-    if not isinstance(data, dict) or not isinstance(data.get("decisions"), list):
-        return set()
-    return {
-        d["id"]
-        for d in data["decisions"]
-        if isinstance(d, dict) and d.get("action") == "close" and isinstance(d.get("id"), str)
-    }
-
-
 def load_sidecar(path: Path) -> tuple[list[dict], list[dict]]:
     """Existing pending reds and tombstones. A corrupt registry is fail-closed.
 
@@ -231,14 +201,30 @@ def validate_reds(reds: list[dict]) -> None:
             raise RedIdError("every red must be text UTF-8 can encode") from exc
 
 
-def apply(scan_reds: list[dict], impl: Path) -> dict[str, Any]:
-    """Validate, mint ids, drop closed reds, and return the sidecar to write."""
+def step_log_closes(common_dir: Path | None = None) -> set[str]:
+    """The ids of the REDs a RED close in the step log closes (`launch_steps.red_closes`), on the repository whose git
+    common dir is `common_dir`, found from the working folder when it is None. Where the repository, its state root or
+    the step log cannot be found or read, none, and one line on stderr says so: a close that cannot be read is no
+    close."""
+    try:
+        if common_dir is None:
+            common_dir = ucg_records.find_common_dir()
+        return set(launch_steps.red_closes(common_dir))
+    except (ucg_records.GitLayoutError, ucg_records.StateRootError, ValueError, OSError) as error:
+        reason = " ".join(str(error).split()).rstrip(".")
+        print(f"UltraCode-Goal: red_ids.py honours no RED close, so every pending RED stands: {reason}.", file=sys.stderr)
+        return set()
+
+
+def apply(scan_reds: list[dict], impl: Path, *, common_dir: Path | None = None) -> dict[str, Any]:
+    """Validate, mint ids, drop the reds a RED close in the step log closes (step_log_closes, on `common_dir`, read only
+    where the scan holds a red), and return the sidecar to write."""
     sidecar = impl / SIDECAR_NAME
     tombstones = load_sidecar(sidecar)[1]
     validate_reds(scan_reds)
     reconciled = reconcile(scan_reds)
 
-    closed = closed_ids(impl / ".decisions.json")
+    closed = step_log_closes(common_dir) if reconciled else set()
     surviving = [r for r in reconciled if r["id"] not in closed]
 
     # `resolved` is the audit trail of what has been decided, not part of matching:

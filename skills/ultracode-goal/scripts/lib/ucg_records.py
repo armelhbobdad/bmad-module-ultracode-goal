@@ -42,7 +42,9 @@ record, read from the account database and never from ``HOME``. A base that
 cannot be placed is refused with ``StateRootError``: an ``ULTRACODE_STATE_ROOT``
 that is not an absolute path (a relative one, or one starting with ``~``, would
 be read against each process's working folder), and a user id the account
-database holds no record for.
+database holds no record for. A folder inside the repository is taken, and is the
+operator's own choice: UCG's records then lie in the work tree, where git and any
+command on that tree reach them.
 
 Once the segment launch has written pin copy 1, which records the state-root
 path and the common dir it serves, the state root comes from it:
@@ -52,11 +54,19 @@ path and the common dir it serves, the state root comes from it:
 - while it names another common dir (a moved or a copied repository folder),
   the state root is ``<base>/repos/<key>/`` for the current common dir,
   ``<base>`` being the folder its state-root path lies under;
-- while it cannot be read (no JSON object, or no absolute state-root path or no
-  common dir in it), no base can come from it, and the state root is the one a
-  repository with no pin copy 1 gets.
+- while it cannot be read (no regular file, no JSON object, or no absolute
+  state-root path or no common dir in it), no base can come from it, and the
+  state root is the one a repository with no pin copy 1 gets.
 
 So a test whose first launch ran under a moved base keeps that base.
+
+In a moved or a copied folder the records written before lie under another state
+root, the one pin copy 1 still names. ``old_place(common_dir)`` gives it, with the
+common dir it serves, and ``old_root`` the root alone; ``path_below`` gives a
+record's path below it, and ``records_below`` counts what it holds, by kind. They
+serve the readers that clear such a folder, and nothing else: every record goes
+under ``state_root(common_dir)``, and ``record_path`` gives no path below the old
+root.
 
 The records kept as they were before the state root existed (the health-check
 seen cache, the split records beside the story files) are not served here.
@@ -74,7 +84,9 @@ its start time, and this module reads both from the process table:
   (Linux's states Z and X) runs no more, so it is none. A table or an entry
   that cannot be read or understood raises ``ProcessTableError``;
 - ``process_is_live(pid, start_time)`` is False only when one reading shows
-  that no live process has both. Whatever cannot be decided reads live.
+  that no live process has both. Whatever cannot be decided reads live;
+- ``process_liveness(pid, start_time)`` tells the two apart: True for a process
+  the table shows, False for one it does not, and None where it cannot be decided.
 
 On Linux the table is ``/proc``, each process one read of its ``stat`` entry.
 The name is the kernel's, the base name of the path the process was started
@@ -113,7 +125,8 @@ agent id of the hook input, under a key both sides build on their own:
   ``sys.orig_argv``.
 
 ``take_handoff(common_dir)`` takes the fresh slot of the calling script and
-removes it, once for each slot, and raises ``HandoffMissing`` where there is
+removes it, once for each slot, looking below the state root a moved or a copied
+folder left behind first where the script asks for that (``old``), and raises ``HandoffMissing`` where there is
 none: its message names the key and, in the one wording every script prints, the
 ways out, after the cause where it can tell one: a repository no launch pinned,
 a walk that ended at process 1, as it does for a call typed in a terminal and
@@ -154,27 +167,62 @@ A segment's tip record, ``tip/<segment id>.jsonl``, holds one story-start entry
 for each story start ``preflight_check.py --assert-armed`` made. Such an entry
 names the run, the story and, where no closing entry of the run carries it, the
 outcome of the story before it; a closing entry, which the end of a run leaves,
-names the run and the outcome of its last story. The functions below read both
-kinds, and never ``.current-story``, a file the session writes. A record of
-theirs that cannot be read raises, naming the file and the way out:
+names the run and the outcome of its last story. One a boundary declaration
+leaves (``lib/boundary.py``) names neither, so it ends no run and gates no story.
+The functions below read both kinds, and never ``.current-story``, a file the
+session writes. A record of theirs that cannot be read raises, naming the file
+and the way out:
 
 - ``run_entries`` is every entry of one run, from the record of the segment it was
   launched in to the latest one, since a re-pin opens a segment inside a run;
 - ``current_story`` is the story a session is on, the one the latest start of its
-  run names; ``previous_story`` the one whose outcome a start has to record;
+  run names; ``stories_started`` the starts of a run a story ran after, without
+  those a record that did not read stopped; ``previous_story`` the one whose
+  outcome a start has to record;
 - ``gated_stories`` is the outcome of each story a segment gated, the latest one
   recorded, across every run and every Epic of the segment;
-- ``starts_with_entries`` sets the starts a run made beside their entries.
+- ``starts_with_entries`` sets the starts a run made beside their entries;
+- ``failed_rounds`` is what a start finds of its story's count of failed rounds,
+  which ``preflight_check.py`` records in the story-start entry under
+  ``failed_rounds``, with what the next start compares besides under
+  ``failed_rounds_carried``. It reads the tip records from the start's segment
+  back to the latest that holds a story-start entry of the story, the gate-start
+  record (``tip/gate-worktrees.jsonl``) and the step log, and no other file and no
+  clock. A record of those that does not read, a link to nothing or a pipe among
+  them, raises ``UnreadRecord``, which names it, rather than reading as holding no
+  entry, and a tip record further back refuses nothing; the bytes after the last
+  whole entry of a tip record or of the gate-start record, an append cut off
+  part-way, are left out with a note on stderr, as ``launch_steps.read_log`` reads
+  those records. It passes over the entry of a start such a record stopped, which
+  holds null under ``failed_rounds``, and that of a start that found the gate-start
+  record shrunk, so the next start after the record is restored counts as if that
+  start had not been made. Its own docstring gives the rules of the count, and
+  ``passed_outcome`` adds to the outcome of a story that passed its gate the number
+  of gate-start entries it saw;
+- ``read_limit`` reads the limit on failed rounds, ``max_failed_rounds``, from an
+  object of run values, and ``recorded_limit`` the one a segment's launch
+  recorded; ``FAILED_ROUND_STOP`` names the key under which a story-start entry
+  records its stop, and ``LIMIT_STOP``, ``UNREADABLE_STOP``,
+  ``NO_GATE_CYCLE_STOP`` and ``SHRUNK_STOP`` the reasons a stop holds
+  (``preflight_check.py`` says when each stops a start).
+
+``read_regular`` reads the bytes of a record for these and the other readers of the
+library: of a regular file alone, looked at once it is open, so a pipe put in the
+place of a record holds no script and no hook.
 
 Stdlib only, and, inside the functions that need them, ``lib/vocab.py`` for that
-bound, ``lib/record_io.py`` for the writing of a run record and the one rule a
-log is read by, and ``lib/ids.py`` and ``lib/launch_steps.py`` for a segment id's
-form and the reading of a tip record; POSIX only (``pwd``).
+bound and the step-log kinds that restart a story's count of failed rounds,
+``lib/record_io.py`` for the writing of a run record and the one rule a log is
+read by, ``lib/ids.py`` and ``lib/launch_steps.py`` for a segment id's form and the
+reading of a tip record, the gate-start record and the step log, and
+``lib/pin_common.py`` for the segments in their order, a segment's record and the
+sha256 of an entry's line; POSIX only (``pwd``).
 """
 
 from __future__ import annotations
 
 import contextlib
+import errno
 import hashlib
 import json
 import os
@@ -362,6 +410,20 @@ def state_root_base() -> Path:
     return account_home() / _BASE_NAME
 
 
+def _open_at_once(path: str, flags: int) -> int:
+    return os.open(path, flags | os.O_NONBLOCK)
+
+
+def read_regular(path: str | os.PathLike) -> bytes:
+    """The bytes of the regular file at `path`, its type checked on the file once open: opened with O_NONBLOCK, a pipe
+    there never holds the caller, and neither it nor a device is read. Raises the OSError of the open or of the read, a
+    folder's among them, and one of its own where anything else stands there."""
+    with open(path, "rb", opener=_open_at_once) as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError(errno.EINVAL, "it is no regular file", str(path))
+        return handle.read()
+
+
 def same_common_dir(first: str | os.PathLike, second: str | os.PathLike) -> bool:
     """Whether two paths name one git common dir, read as the key reads them."""
     return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
@@ -371,9 +433,8 @@ def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
     """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read."""
     path = common_dir_home(common_dir) / RECORD_KINDS["pin-copy-1"][1]
     try:
-        with open(path, "rb") as handle:
-            record = json.loads(handle.read())
-    except (OSError, ValueError):
+        record = json.loads(read_regular(path))
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(record, dict):
         return None
@@ -420,6 +481,80 @@ def record_path(kind: str, common_dir: str | os.PathLike, **parts: object) -> Pa
         raise ValueError(f"{relative} is another record's path")
     base = state_root(common_dir) if home == STATE_ROOT else common_dir_home(common_dir)
     return base / relative
+
+
+# ---------------------------------------------------------------------------
+# The state root a moved or a copied folder left behind
+# ---------------------------------------------------------------------------
+
+
+class OldPlace(NamedTuple):
+    """Where pin copy 1 says a repository was pinned, while that is another place than the one it is in now: the state
+    root it records, and the git common dir it serves."""
+
+    state_root: Path
+    common_dir: str
+
+
+def old_place(common_dir: str | os.PathLike) -> OldPlace | None:
+    """The place pin copy 1 records while it names another common dir than `common_dir`, as in a moved or a copied
+    repository folder, whose earlier records lie under that state root. It is there to read from: every record is
+    written under state_root(common_dir), and no path record_path gives lies under the old one. None in any other state,
+    pin copy 1 absent or not readable among them, since nothing names an old place then."""
+    pinned = _pinned_location(common_dir)
+    if pinned is None or same_common_dir(pinned[1], common_dir):
+        return None
+    return OldPlace(*pinned)
+
+
+def old_root(common_dir: str | os.PathLike) -> Path | None:
+    """The state root of old_place, None where there is none."""
+    place = old_place(common_dir)
+    return None if place is None else place.state_root
+
+
+def path_below(root: Path | None, kind: str, common_dir: str | os.PathLike, **parts: object) -> Path:
+    """The path of a record of `kind`, one a state root holds, below the state root `root`, to read it there; the path
+    record_path gives where `root` is None."""
+    path = record_path(kind, common_dir, **parts)
+    return path if root is None else root / path.relative_to(state_root(common_dir))
+
+
+def _named_files(folder: Path, components: list[str]) -> list[str]:
+    """The files below `folder` whose path there reads as the parts `components` of a template, each by that path. A
+    folder that is not there holds none, and one that cannot be read raises the OSError."""
+    part = components[0]
+    pattern = re.compile("".join(re.escape(piece) if index % 2 == 0 else f"(?:{_PART_VALUE.pattern})" for index, piece in enumerate(_PART.split(part))))
+    try:
+        names = os.listdir(folder) if _PART.search(part) else [part]
+    except (FileNotFoundError, NotADirectoryError):
+        return []
+    found = []
+    for name in sorted(filter(pattern.fullmatch, names)):
+        if len(components) > 1:
+            found += [f"{name}/{below}" for below in _named_files(folder / name, components[1:])]
+            continue
+        try:
+            if stat.S_ISREG(os.stat(folder / name).st_mode):
+                found.append(name)
+        except (FileNotFoundError, NotADirectoryError):
+            continue
+    return found
+
+
+def records_below(root: Path) -> dict[str, int]:
+    """Each kind of RECORD_KINDS a state root holds that has a file below the state root `root`, with the number of its
+    files: those whose path there is one its template gives. A lock, a file of a name no record takes and one of no kind
+    are none. A folder there that cannot be read raises the OSError."""
+    held = {}
+    for kind, (home, template) in RECORD_KINDS.items():
+        if home != STATE_ROOT:
+            continue
+        files = _named_files(root, template.split("/"))
+        count = sum(1 for file in files if file == template or (home, file) not in _FIXED)
+        if count:
+            held[kind] = count
+    return held
 
 
 # ---------------------------------------------------------------------------
@@ -554,6 +689,19 @@ def process_is_live(pid: int, start_time: int) -> bool:
     return type(start_time) is not int or entry.start_time == start_time
 
 
+def process_liveness(pid: int, start_time: int) -> bool | None:
+    """Whether a process recorded by its pid and start time still runs, as process_is_live tells it, but for what cannot
+    be decided, which is None: a table or an entry that does not read, a `pid` that is no process id, and a live process
+    of that pid where `start_time` is no number to know it by."""
+    try:
+        entry = process_entry(pid)
+    except ProcessTableError:
+        return None
+    if entry is None:
+        return False
+    return None if type(start_time) is not int else entry.start_time == start_time
+
+
 def walk_to_claude() -> ProcessWalk:
     """The walk from the process that calls this up its parent chain, to the nearest `claude` process above it."""
     chain: list[Process] = []
@@ -585,10 +733,9 @@ def fresh_handoff(path: Path, bound: int) -> dict | None:
     """The handoff slot at `path` while its time lies no more than `bound` seconds from now; None past that, and
     where no slot can be read there."""
     try:
-        with open(path, "rb") as handle:
-            slot = json.loads(handle.read())
+        slot = json.loads(read_regular(path))
         age = datetime.now(timezone.utc) - datetime.fromisoformat(slot["written_at"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     return slot if abs(age.total_seconds()) <= bound else None
 
@@ -624,9 +771,9 @@ def shown_processes(chain: tuple[Process, ...]) -> str:
     return ", ".join(f"{entry.pid} {_NAME_HIDDEN.sub('?', entry.name)[:_NAME_SHOWN]}" for entry in chain) or "none"
 
 
-def _no_slot_cause(common_dir: str | os.PathLike, walk: ProcessWalk, slots: Path) -> str:
-    """Why the guard wrote no slot in the folder `slots`, or none the process that walked `walk` can find, with the way
-    out, where that can be told; empty where it cannot."""
+def _no_slot_cause(common_dir: str | os.PathLike, walk: ProcessWalk, looked: list[Path]) -> str:
+    """Why the guard wrote no slot in the folders `looked`, those the slot was looked for in, or none the process that
+    walked `walk` can find, with the way out, where that can be told; empty where it cannot."""
     from lib import pin_common  # noqa: PLC0415
 
     if not pin_common.has_pin(common_dir):
@@ -641,13 +788,14 @@ def _no_slot_cause(common_dir: str | os.PathLike, walk: ProcessWalk, slots: Path
                 "sandbox or another container. Make it as a `Bash` tool call of the session, outside the sandbox. "
             )
         return ""
-    folder = next(folder for folder in (slots, *slots.parents) if os.path.lexists(folder))
-    if os.access(folder, os.W_OK | os.X_OK):
-        return ""
-    return (
-        f"{folder} cannot be written by this account, so UCG's guard could not write the slot there: make it writable "
-        "for this account again. "
-    )
+    for slots in looked:
+        folder = next(folder for folder in (slots, *slots.parents) if os.path.lexists(folder))
+        if not os.access(folder, os.W_OK | os.X_OK):
+            return (
+                f"{folder} cannot be written by this account, so UCG's guard could not write the slot there: make it "
+                "writable for this account again. "
+            )
+    return ""
 
 
 class Handoff(NamedTuple):
@@ -667,10 +815,16 @@ def fresh_handoff_keys(common_dir: str | os.PathLike) -> list[str]:
     return sorted(path.stem for path in folder.glob("*.json") if fresh_handoff(path, HANDOFF_FRESH_SECONDS) is not None)
 
 
-def take_handoff(common_dir: str | os.PathLike, walk: ProcessWalk | None = None) -> Handoff:
+def take_handoff(common_dir: str | os.PathLike, walk: ProcessWalk | None = None, *, old: bool = False) -> Handoff:
     """Take the handoff slot UCG's guard wrote for the call that started this process, on the pinned repository whose
     git common dir is `common_dir`, and remove it. `walk` is what walk_to_claude gave this process, for a script that
     uses it too; made here when None.
+
+    With `old`, which the two scripts that clear a moved or a copied folder give (preflight_check.py and
+    resolve_write.py), the slot is looked for below the state root pin copy 1 records where that names another place
+    (old_place): the guard armed there still carries the old common dir, and writes its slots below that root. Where
+    none is there it is looked for under the current one too, since a launch stopped before it wrote pin copy 1 left
+    the hooks armed for the current common dir.
 
     The slot's key is the nearest `claude` process above this one and the hash of this process's own command line from
     the script path onward. Raises HandoffMissing, having written nothing, when no fresh slot of that key is there,
@@ -686,15 +840,19 @@ def take_handoff(common_dir: str | os.PathLike, walk: ProcessWalk | None = None)
     slot: dict = {}
     # With no `claude` process the key is none a guard writes, and the path gives the folder alone.
     identity = {"pid": 1, "start_time": 1} if claude is None else {"pid": claude.pid, "start_time": claude.start_time}
-    path = record_path("handoff-slot", common_dir, **identity, command_hash=hashed)
+    left = old_root(common_dir) if old else None
+    roots = [None] if left is None else [left, None]
+    paths = [path_below(root, "handoff-slot", common_dir, **identity, command_hash=hashed) for root in roots]
     if claude is not None:
-        sought = f"it looked for {path.stem} in {path.parent}"
-        found = fresh_handoff(path, HANDOFF_FRESH_SECONDS)
-        if found is not None:
-            # The removal takes the slot: of two scripts that read it, one removes it.
-            with contextlib.suppress(OSError):
-                os.unlink(path)
-                slot = found
+        sought = f"it looked for {paths[0].stem} in {' and in '.join(str(path.parent) for path in paths)}"
+        for path in paths:
+            found = fresh_handoff(path, HANDOFF_FRESH_SECONDS)
+            if found is not None:
+                # The removal takes the slot: of two scripts that read it, one removes it.
+                with contextlib.suppress(OSError):
+                    os.unlink(path)
+                    slot = found
+                break
     else:
         walked = f" (the processes walked: {shown_processes(walk.chain)})"
         sought = (
@@ -705,7 +863,8 @@ def take_handoff(common_dir: str | os.PathLike, walk: ProcessWalk | None = None)
     if not session_id:
         raise HandoffMissing(
             f"{os.path.basename(words[0])} found no fresh handoff slot for this call, so it cannot tell the session it "
-            f"runs in and stops before it writes anything: {sought}. {_no_slot_cause(common_dir, walk, path.parent)}UCG's "
+            f"runs in and stops before it writes anything: {sought}. "
+            f"{_no_slot_cause(common_dir, walk, [path.parent for path in paths])}UCG's "
             f"guard writes one slot for each kernel call it lets through, for one script to take within "
             f"{HANDOFF_FRESH_SECONDS} seconds. {_NO_HANDOFF_WAYS_OUT}",
             walked,
@@ -723,8 +882,8 @@ _RUN_SCHEMA = 1
 # The entries of the run-history chain that open a run and that end it.
 RUN_LAUNCH_ENTRY = "run-launch"
 RUN_END_ENTRY = "run-end"
-# The reason of the run-end entry a launch writes of a run whose process is gone, as lib/vocab.py names it; the end a run
-# writes itself has none.
+# The reason of the run-end entry a launch writes of a run whose process is gone, or cannot be told live from gone, as
+# lib/vocab.py names it; the end a run writes itself has none.
 SESSION_GONE = "session-gone"
 # The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost.
 LAUNCH_FIELDS = ("run_id", "segment", "session_id", "pid", "start_time", "mode", "written_at")
@@ -762,8 +921,7 @@ def read_run_record(common_dir: str | os.PathLike, run_id: str) -> dict | None:
     """The record of the run `run_id`; None where it is missing, cannot be read or is malformed: no JSON object of a
     schema this release reads, another run's record, or one that lacks what says whose run it is."""
     try:
-        with open(record_path("run-record", common_dir, run_id=run_id), "rb") as handle:
-            record = json.loads(handle.read().decode("utf-8"))
+        record = json.loads(read_regular(record_path("run-record", common_dir, run_id=run_id)).decode("utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(record, dict) or record.get("run_id") != run_id or _written_at(record) is None:
@@ -798,8 +956,7 @@ def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:
     """Every entry of the log of `kind`, the run-history chain or the Epic-close log; none where it is missing, and
     None where it cannot be read or a newer release wrote one of its entries."""
     try:
-        with open(record_path(kind, common_dir), "rb") as handle:
-            entries = log_entries(handle.read(), lambda entry: None, lambda text: None)
+        entries = log_entries(read_regular(record_path(kind, common_dir)), lambda entry: None, lambda text: None)
     except FileNotFoundError:
         return []
     except (OSError, ValueError):
@@ -874,8 +1031,9 @@ def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | N
 
 def run_ended(chain: list[dict], run: dict, hook_input: dict) -> bool:
     """Whether the run-history chain `chain` says that `run`, the record run_of gives for the session of `hook_input`, has
-    ended for that session. A launch ends a run whose process is gone, and the session the record names by its id may be
-    going on in another process, resumed: that end (SESSION_GONE) is none for it."""
+    ended for that session. A launch ends a run whose process is gone, or cannot be told live from gone, and the session
+    the record names by its id may be going on, resumed in another process where its own is gone: that end (SESSION_GONE)
+    is none for it."""
     ends = [entry.get("reason") for entry in chain if entry.get("entry") == RUN_END_ENTRY and entry.get("run_id") == run["run_id"]]
     resumed = run["session_id"] == hook_input.get("session_id")
     return any(not resumed or reason != SESSION_GONE for reason in ends)
@@ -927,6 +1085,51 @@ STORY_OUTCOME = "story_outcome"
 # The outcomes a gate's verdict gives a story, and the one of a story whose outcome cannot be recomputed.
 GATED_OUTCOMES = ("advance", "defer", "reloop")
 UNREADABLE = "unreadable"
+# The outcomes of a gate that let a story through, with or without noted concerns.
+PASSED_OUTCOMES = ("advance", "defer")
+# The key under which a story-start entry holds what the start found of its story's count of failed rounds, the names
+# it holds there, in order, and the loops that send a story back for a fix round, which `--fix-round` names.
+FAILED_ROUNDS = "failed_rounds"
+ROUND_FIELDS = ("fix_round", "count", "counted", "repeat", "gate_starts", "resets")
+# What a start that counted nothing and found 0 of each holds there: a story's start before its first, and one an earlier
+# release wrote, which holds no such key.
+_NOTHING_COUNTED = MappingProxyType(dict(zip(ROUND_FIELDS, (None, 0, False, False, 0, 0))))
+# The key of a story-start entry that holds, beside FAILED_ROUNDS, what a start carries on from the story's starts before
+# it, so that the latest entry alone holds every value the next start compares (failed_rounds): the number of gate-start
+# entries of the story its latest counted start found and the commit the Epic branch pointed at then, the start's own
+# where it counted, each null where none counted; the most gate-start entries of it a start found, the start's own
+# number among them; and the number of its step-log entries that restart the count. And what a start carries that counted
+# nothing and found none of them.
+FAILED_ROUNDS_CARRIED = "failed_rounds_carried"
+CARRIED_FIELDS = ("counted_gate_starts", "counted_tip", "most_gate_starts", "step_resets")
+_NOTHING_CARRIED = MappingProxyType(dict(zip(CARRIED_FIELDS, (None, None, 0, 0))))
+# The key under which the outcome of a story that passed its gate holds the number of the story's gate-start entries on
+# record when the outcome was: a gate cycle opened later stands after it.
+OUTCOME_GATE_STARTS = "gate_starts"
+GATE_LOOP, REVIEW_LOOP = "gate", "review"
+FIX_ROUND_LOOPS = (GATE_LOOP, REVIEW_LOOP)
+# The route preflight_check.py gives a start whose story's escalation sidecar is open.
+DECISION_PENDING = "decision-pending"
+# The entry gate_worktree.py appends to the gate-start record for each gate cycle it opens, and the highest schema this
+# release reads of that record.
+GATE_START_ENTRY = "gate-start"
+GATE_WORKTREES_SCHEMA = 1
+# The key under which a step-log entry of the grant's kind names a story-start entry, by the sha256 of its line.
+GRANT_STOP_KEY = "stop_sha256"
+# The key under which a story-start entry records the stop of its start, null for a start that stops nothing, and the
+# reasons a stop holds there: the limit on failed rounds reached, and the three that stop a start fail-closed, a record
+# the count reads that does not read, a gate round with no gate cycle behind it, and a gate-start record that holds
+# fewer gate-start entries of the story than an earlier start of it found there, or is gone.
+FAILED_ROUND_STOP = "failed_round_stop"
+LIMIT_STOP = "limit"
+UNREADABLE_STOP = "unreadable-record"
+NO_GATE_CYCLE_STOP = "no-gate-cycle"
+SHRUNK_STOP = "shrunk-record"
+# The [workflow] key of the limit on failed rounds, and the limit where no value of it can be taken.
+LIMIT_KEY = "max_failed_rounds"
+DEFAULT_LIMIT = 3
+# What stands for a key a value does not hold.
+_NO_VALUE = object()
 
 
 class StartsWithEntries(NamedTuple):
@@ -937,20 +1140,123 @@ class StartsWithEntries(NamedTuple):
     ratio: float | None
 
 
-def tip_entries(common_dir: str | os.PathLike, segment: str) -> list[dict]:
-    """Every entry of the tip record of the segment `segment`, in order; none where it has none."""
-    from lib import launch_steps  # noqa: PLC0415
+class Grant(NamedTuple):
+    """A step-log entry of the grant's kind a start found: the entry, whether a story-start entry of its story has the
+    sha256 it names, and the loop that entry recorded, None where it recorded none or none has."""
 
-    return launch_steps.read_log(record_path("tip-record", common_dir, segment_id=segment), TIP_SCHEMA)
+    entry: dict
+    named: bool
+    loop: str | None
+
+
+class FailedRounds(NamedTuple):
+    """What a start finds of its story's count of failed rounds (failed_rounds): the six values its entry records, by
+    the names ROUND_FIELDS gives; the four it carries on, by those of CARRIED_FIELDS, where `most_gate_starts` is the most
+    an earlier start of the story found; and three it does not record: whether it names the gate loop with no gate cycle
+    behind it, the grants it found that the previous start did not, and whether the gate-start record now holds fewer
+    gate-start entries of the story than that most."""
+
+    fix_round: str | None
+    count: int
+    counted: bool
+    repeat: bool
+    gate_starts: int
+    resets: int
+    counted_gate_starts: int | None
+    counted_tip: str | None
+    most_gate_starts: int
+    step_resets: int
+    no_gate_cycle: bool
+    grants: tuple[Grant, ...]
+    shrank: bool
+
+    def recorded(self) -> dict:
+        """What the start's story-start entry holds under FAILED_ROUNDS."""
+        return {name: getattr(self, name) for name in ROUND_FIELDS}
+
+    def carried(self) -> dict:
+        """What the start's story-start entry holds under FAILED_ROUNDS_CARRIED."""
+        return {**{name: getattr(self, name) for name in CARRIED_FIELDS}, "most_gate_starts": max(self.most_gate_starts, self.gate_starts)}
+
+
+class Limit(NamedTuple):
+    """The limit on failed rounds read from a value (read_limit): the limit, and what stood under LIMIT_KEY where no
+    value could be taken there, `no max_failed_rounds` or `max_failed_rounds = ` and the value as JSON; None where one
+    was taken."""
+
+    value: int
+    found: str | None
+
+
+# The way out of a record the system refuses to read to the account that runs UCG.
+READABLE_WAY_OUT = "make the file readable by this account"
+
+
+class UnreadRecord(ValueError):
+    """A record a story start reads that does not read (failed_rounds, tip_entries with `checked`): `path`, the record;
+    its words, those of `refusal`, what refused it, which name the file, the fault and a way out; and those words apart:
+    `fault`, and `way_out`, the way out of a fault in one line of the record, which is that line put right, or of a read
+    the system refused (READABLE_WAY_OUT). `way_out` is None, and `fault` holds every word, where neither is at fault."""
+
+    def __init__(self, path: Path, refusal: Exception | str):
+        from lib import launch_steps  # noqa: PLC0415
+
+        super().__init__(str(refusal))
+        self.path, self.fault, self.way_out = path, str(refusal), None
+        ways_out = (launch_steps.LOG_WAY_OUT, launch_steps.PIECE_WAY_OUT, launch_steps.STEP_LOG_WAY_OUT, READABLE_WAY_OUT)
+        for way_out in ways_out:
+            if self.fault.endswith(f"; {way_out}"):
+                self.fault, self.way_out = self.fault.removesuffix(f"; {way_out}"), way_out
+                break
+
+
+def read_limit(values) -> Limit:
+    """The limit on failed rounds the object `values` gives under LIMIT_KEY: a whole number from 1 up, an int and never
+    a bool, as given; DEFAULT_LIMIT for any other value (0, a negative number, true or false, a float such as 5.0, a
+    string, null, a list or an object), and where `values` holds no such key or is no object."""
+    held = values.get(LIMIT_KEY, _NO_VALUE) if isinstance(values, dict) else _NO_VALUE
+    if type(held) is int and held >= 1:
+        return Limit(held, None)
+    if held is _NO_VALUE:
+        return Limit(DEFAULT_LIMIT, f"no {LIMIT_KEY}")
+    return Limit(DEFAULT_LIMIT, f"{LIMIT_KEY} = {json.dumps(held)}")
+
+
+def recorded_limit(common_dir: str | os.PathLike, segment: str) -> Limit:
+    """The limit on failed rounds of the segment `segment`: what the latest `launch` entry of its record holds under
+    LIMIT_KEY, read by read_limit; DEFAULT_LIMIT, with what was found, where that entry holds none, as one an earlier
+    release wrote, and where the record holds no `launch` entry or does not read. A pin break writes none: the segment
+    keeps its launch's."""
+    from lib import pin_common  # noqa: PLC0415
+
+    launches = [entry for entry in pin_common.segment_entries(common_dir, segment) or [] if entry.get("entry") == pin_common.LAUNCH_ENTRY]
+    return read_limit(launches[-1] if launches else {})
+
+
+def tip_entries(common_dir: str | os.PathLike, segment: str, *, checked: bool = False) -> list[dict]:
+    """Every entry of the tip record of the segment `segment`, in order; none where it has none. A link to nothing or
+    anything but a regular file there is refused (_whole_log). With `checked`, the record is read as failed_rounds reads
+    the records it counts from: that refusal, and one of a record that does not read, is raised as UnreadRecord."""
+    path = record_path("tip-record", common_dir, segment_id=segment)
+    return _counted_log(path, TIP_SCHEMA) if checked else _whole_log(path, TIP_SCHEMA)
 
 
 def run_entries(common_dir: str | os.PathLike, run: dict) -> list[dict]:
-    """Every entry of the run `run`, a run record, the latest last. The tip records of the segments before the one the
-    run was launched in are not read: they hold none of it."""
+    """Every entry of the run `run`, a run record or its launch entry, the latest last. The tip records of the segments
+    before the one the run was launched in are not read: they hold none of it. Raises record_io.RecordError where `run`
+    names no segment or one of those records does not read (tip_entries), and OSError where their folder cannot be listed,
+    which `glob` hides on some of the Pythons UCG runs on; a folder that is not there holds none."""
+    from lib import launch_steps, record_io  # noqa: PLC0415
     from lib.ids import SEGMENT_ID  # noqa: PLC0415
 
-    folder = record_path("tip-record", common_dir, segment_id="any").parent
-    segments = sorted(path.stem for path in folder.glob("*.jsonl") if SEGMENT_ID.fullmatch(path.stem) and path.stem >= run["segment"])
+    if not isinstance(run.get("segment"), str):
+        raise record_io.RecordError(f"the record of the run {run['run_id']} names no segment; {launch_steps.LOG_WAY_OUT}")
+    try:
+        names = os.listdir(record_path("tip-record", common_dir, segment_id="any").parent)
+    except FileNotFoundError:
+        return []
+    stems = sorted(name.removesuffix(".jsonl") for name in names if name.endswith(".jsonl"))
+    segments = [stem for stem in stems if SEGMENT_ID.fullmatch(stem) and stem >= run["segment"]]
     entries = [entry for segment in segments for entry in tip_entries(common_dir, segment)]
     return [entry for entry in entries if entry.get("run_id") == run["run_id"]]
 
@@ -967,14 +1273,30 @@ def current_story(common_dir: str | os.PathLike, hook_input: dict, process: Proc
     return starts[-1].get("story") if starts else None
 
 
+def _stopped_unread(entry: dict) -> bool:
+    """Whether the story-start entry `entry` is that of a start a record that did not read stopped before it could
+    count: it holds null under FAILED_ROUNDS, and under FAILED_ROUND_STOP a stop whose reason is UNREADABLE_STOP. That
+    start opened nothing and worked out no outcome of the story before it, so a later reader passes over its entry, as
+    if the start had not been made."""
+    stop = entry.get(FAILED_ROUND_STOP)
+    return entry.get(FAILED_ROUNDS, _NO_VALUE) is None and isinstance(stop, dict) and stop.get("reason") == UNREADABLE_STOP
+
+
+def stories_started(entries: list[dict]) -> list[dict]:
+    """The story-start entry of each story started among `entries`, a run's own (run_entries), the latest last, but for
+    those of the starts a record that did not read stopped (_stopped_unread): the story before such a start is still the
+    last one the run ran, and its outcome is recorded nowhere yet."""
+    return [entry for entry in _starts(entries) if not _stopped_unread(entry)]
+
+
 def previous_story(entries: list[dict], story: str) -> str | None:
     """The story whose outcome a start of `story` made now has to record, from the entries of its run (run_entries):
-    the latest story with a start among them other than `story` itself. None where there is none, and where a closing
-    entry after that story's latest start carries its outcome already. One that holds a reason carries it not: a launch
-    wrote it, which found the run's process gone or its record lost, and this run goes on."""
+    the latest story started among them (stories_started) other than `story` itself. None where there is none, and where
+    a closing entry after that story's latest start carries its outcome already. One that holds a reason carries it not:
+    a launch wrote it, which found the run's process gone or not to be told, or its record lost, and this run goes on."""
     for index in range(len(entries) - 1, -1, -1):
         entry = entries[index]
-        if entry.get("entry") != STORY_START_ENTRY or entry.get("story") == story:
+        if entry.get("entry") != STORY_START_ENTRY or entry.get("story") == story or _stopped_unread(entry):
             continue
         own = [later for later in entries[index:] if later.get("entry") == CLOSING_ENTRY and later.get("reason") is None]
         closings = [later.get(STORY_OUTCOME) for later in own]
@@ -1006,3 +1328,247 @@ def starts_with_entries(common_dir: str | os.PathLike, run: dict, starts: list[s
             left.remove(entry)
         found.append(entry)
     return StartsWithEntries(found, sum(entry is not None for entry in found) / len(found) if found else None)
+
+
+def _whole_log(path: Path, schema: int, *, operator: bool = False) -> list[dict]:
+    """Every entry of the log at `path`, read as launch_steps.read_log reads it; none where nothing is there. Raises
+    record_io.RecordError, naming the file and the way out, where a link to nothing or anything but a regular file
+    stands there: a pipe or a device would hold the read for ever, and neither holds no entry."""
+    from lib import launch_steps, record_io  # noqa: PLC0415
+
+    if os.path.islink(path) and not os.path.exists(path):
+        raise record_io.RecordError(
+            f"{path}: it links to nothing; move it aside and put the file UCG wrote back in its place, outside the session"
+        )
+    launch_steps.refuse_special_file(path)
+    return launch_steps.read_log(path, schema, operator=operator)
+
+
+def _counted_log(path: Path, schema: int, *, operator: bool = False) -> list[dict]:
+    """Every entry of the log at `path`, read as _whole_log reads it; where _whole_log refuses it, or the system refuses
+    the read, UnreadRecord is raised, naming `path`, and the log never reads as holding no entry."""
+    from lib import record_io  # noqa: PLC0415
+
+    try:
+        return _whole_log(path, schema, operator=operator)
+    except record_io.RecordError as refusal:
+        raise UnreadRecord(path, refusal) from None
+    except OSError as error:
+        raise UnreadRecord(path, f"{path}: it cannot be read ({error.strerror or error}); {READABLE_WAY_OUT}") from None
+
+
+def _rounds_of(path: Path, entry: dict, story: str) -> dict:
+    """What the story-start entry `entry` of `story`, in the tip record at `path`, holds under FAILED_ROUNDS and under
+    FAILED_ROUNDS_CARRIED, by the names ROUND_FIELDS and CARRIED_FIELDS give; that of a start that counted nothing and
+    found none of what they name where it holds no FAILED_ROUNDS key, as an entry an earlier release wrote. Raises
+    UnreadRecord, naming the file, where it holds one of the two in another shape: no object, a name missing, a loop of no
+    name, a flag that is no boolean, a number that is no whole number from 0 or a commit that is no text. A name a later
+    release adds is not read."""
+    from lib import launch_steps, record_io  # noqa: PLC0415
+
+    if FAILED_ROUNDS not in entry:
+        return {**_NOTHING_COUNTED, **_NOTHING_CARRIED}
+
+    def number(value: object) -> bool:
+        return type(value) is int and value >= 0
+
+    held, carried = entry[FAILED_ROUNDS], entry.get(FAILED_ROUNDS_CARRIED)
+    misshapen = None
+    if (
+        not isinstance(held, dict)
+        or not set(ROUND_FIELDS) <= set(held)
+        or held["fix_round"] not in (None, *FIX_ROUND_LOOPS)
+        or any(type(held[name]) is not bool for name in ("counted", "repeat"))
+        or not all(number(held[name]) for name in ("count", "gate_starts", "resets"))
+    ):
+        misshapen = FAILED_ROUNDS
+    elif (
+        not isinstance(carried, dict)
+        or not set(CARRIED_FIELDS) <= set(carried)
+        or not all(number(carried[name]) for name in ("most_gate_starts", "step_resets"))
+        or not (carried["counted_gate_starts"] is None or number(carried["counted_gate_starts"]))
+        or not isinstance(carried["counted_tip"], (str, type(None)))
+    ):
+        misshapen = FAILED_ROUNDS_CARRIED
+    if misshapen is not None:
+        said = f"{path}: a story-start entry of the story {story} holds {misshapen} in a shape this release does not read"
+        raise UnreadRecord(path, record_io.RecordError(f"{said}; {launch_steps.LOG_WAY_OUT}"))
+    return {**{name: held[name] for name in ROUND_FIELDS}, **{name: carried[name] for name in CARRIED_FIELDS}}
+
+
+def _gate_start_count(common_dir: str | os.PathLike, story: str) -> int:
+    """The number of gate-start entries of `story` in the gate-start record. Raises as _counted_log does."""
+    entries = _counted_log(record_path("gate-worktrees", common_dir), GATE_WORKTREES_SCHEMA)
+    return sum(entry.get("entry") == GATE_START_ENTRY and entry.get("story") == story for entry in entries)
+
+
+def passed_outcome(common_dir: str | os.PathLike, story: str, outcome: dict) -> dict:
+    """The outcome `outcome` of `story`, one of PASSED_OUTCOMES, as an entry of a tip record holds it: with the number of
+    the story's gate-start entries on record now under OUTCOME_GATE_STARTS, or without it where the gate-start record does
+    not read, which the outcome does not turn on."""
+    try:
+        return {**outcome, OUTCOME_GATE_STARTS: _gate_start_count(common_dir, story)}
+    except UnreadRecord:
+        return outcome
+
+
+def _latest_start(common_dir: str | os.PathLike, segments: list[str], story: str) -> tuple[dict, list[dict]]:
+    """What the latest story-start entry of `story` holds of the count (_rounds_of), and every entry of the tip records of
+    the segments `segments`, the latest first, that comes after it, in order. The records are read back to the one that
+    holds that entry, no further: a record of an earlier segment refuses nothing. Two entries are passed over, as if their
+    starts had not been made: that of a start a record that did not read stopped (_stopped_unread), and that of one that
+    found fewer gate-start entries of the story than an earlier start had, on a gate-start record that lost some. What a
+    start that counted nothing and found nothing holds, and every entry, where the story has no other. Raises as
+    _counted_log and _rounds_of do."""
+    after: list[dict] = []
+    for name in segments:
+        path = record_path("tip-record", common_dir, segment_id=name)
+        entries = _counted_log(path, TIP_SCHEMA)
+        for index in range(len(entries) - 1, -1, -1):
+            entry = entries[index]
+            if entry.get("entry") != STORY_START_ENTRY or entry.get("story") != story or _stopped_unread(entry):
+                continue
+            rounds = _rounds_of(path, entry, story)
+            if rounds["gate_starts"] >= rounds["most_gate_starts"]:
+                return rounds, entries[index + 1 :] + after
+        after = entries + after
+    return {**_NOTHING_COUNTED, **_NOTHING_CARRIED}, after
+
+
+def _granted(common_dir: str | os.PathLike, segments: list[str], story: str, entry: dict) -> Grant:
+    """The step-log entry `entry` of the grant's kind, beside the story-start entry of `story` whose line has the sha256
+    it names under GRANT_STOP_KEY, looked for in the tip records of the segments `segments`, the latest first, until it is
+    found. It gives the words of a printed line and no part of the count, so a record that does not read is passed over."""
+    from lib import pin_common  # noqa: PLC0415
+
+    for name in segments:
+        try:
+            held = _counted_log(record_path("tip-record", common_dir, segment_id=name), TIP_SCHEMA)
+        except UnreadRecord:
+            continue
+        for start in _starts(held):
+            try:
+                named = start.get("story") == story and pin_common.entry_hash(start) == entry.get(GRANT_STOP_KEY)
+            except ValueError:  # an entry no line of a log can hold has no sha256 a step-log entry could name
+                continue
+            if named:
+                rounds = start.get(FAILED_ROUNDS)
+                loop = rounds.get("fix_round") if isinstance(rounds, dict) else None
+                return Grant(entry, True, loop if loop in FIX_ROUND_LOOPS else None)
+    return Grant(entry, False, None)
+
+
+def _outcome_resets(after: list[dict], story: str, rounds: dict, gate_starts: int) -> int:
+    """How many of the entries `after`, those that come after the story's latest start, record the outcome of `story` as
+    one of PASSED_OUTCOMES and are a reset of its count (failed_rounds says when): `rounds` is what that start holds of the
+    count, and `gate_starts` the number of the story's gate-start entries now."""
+    found = 0
+    for entry in after:
+        held = entry.get(STORY_OUTCOME)
+        if not isinstance(held, dict) or held.get("story") != story or held.get("outcome") not in PASSED_OUTCOMES:
+            continue
+        saw = held.get(OUTCOME_GATE_STARTS)
+        if type(saw) is not int or saw < rounds["most_gate_starts"]:
+            saw = gate_starts
+        found += saw > (rounds["counted_gate_starts"] or 0)
+    return found
+
+
+def failed_rounds(
+    common_dir: str | os.PathLike,
+    segment: str,
+    story: str,
+    *,
+    fix_round: str | None,
+    route: str,
+    epic_tip: str | None,
+    step_entries: list[dict] | None = None,
+) -> FailedRounds:
+    """What a start of `story` in the segment `segment` finds of the story's count of failed rounds, the checks in a row
+    that sent it back for a fix round. `fix_round` is the loop the start names (FIX_ROUND_LOOPS), None for a plain
+    start; `route` the route preflight_check.py gives the start; `epic_tip` the commit the Epic branch points at, None
+    where there is none; `step_entries` the entries of the step log where the caller has read them, as the listing of the
+    pending stops has past a piece cut off at its end, None, a start's, where they are read here.
+
+    It reads three kinds of record and no other file, and compares no clock, the `written_at` of an entry among them: the
+    tip records, from the one of `segment` back to the one of the latest segment that holds a story-start entry of the
+    story, no further, a segment's id giving the order of their launches; the gate-start record; and the step log. A
+    record not yet written holds no entry. The story's previous start is the latest of its story-start entries. That
+    entry holds every value this start compares, its own and those it carried on (CARRIED_FIELDS), so what an earlier
+    record holds, damaged or not, changes nothing. An entry that holds no FAILED_ROUNDS key, as one an earlier release
+    wrote, reads as a start that counted nothing and found 0 of each. Two entries are passed over, so that once the record
+    behind each is restored the next start counts as if that start had not been made: one that holds null under
+    FAILED_ROUNDS beside a stop whose reason is UNREADABLE_STOP, that of a start a record that did not read stopped before
+    it could count (any other null there is a shape this release does not read); and one of a start that found the
+    gate-start record shrunk, as below, whether it stopped for that or not.
+
+    - `gate_starts` is the number of the story's gate-start entries. One is new when there are more of them than the
+      latest counted start found, or than 0 where there is none. `most_gate_starts` is the most any of the story's
+      story-start entries found, 0 where there is none, and the record `shrank` where it now holds fewer than that,
+      or is gone.
+    - The start is a repeat where it names the gate loop, no gate-start entry is new, and the Epic branch points at the
+      commit it pointed at when the latest counted start was made: that round's own call made again.
+    - The start counts one where it names a loop, its route is not DECISION_PENDING, the record did not shrink and it
+      is no repeat, and it names the review loop, or a gate-start entry is new, or its gate cycle is older than the
+      gate-start record: no start of the story counted yet, and no gate-start entry of it is or was on record, as where
+      an earlier release left a re-loop pending. A plain start counts nothing.
+    - `resets` is the number of the story's resets: each step-log entry of the story whose kind is one of
+      lib/vocab.py's COUNT_RESTART_STEP_KINDS, and each tip-record entry that records the story's outcome as one of
+      PASSED_OUTCOMES with a gate-start entry of the story behind it that no counted start before it found. Such an
+      outcome holds the number of gate-start entries it saw (OUTCOME_GATE_STARTS), so a gate cycle opened after it is
+      not behind it. Where it holds none, or fewer than an earlier start found, the gate-start record did not read, or
+      had shrunk, when the outcome was recorded: its standing is settled at the story's first start after it whose
+      gate-start record is whole. The start adds the resets it finds after the previous start to the number that one
+      recorded, so a reset once found stays one.
+    - The count after the start is the previous start's, or 0 where the start finds more resets than the previous start
+      found, plus one where the start counts.
+
+    `no_gate_cycle` is True for a start that names the gate loop, finds no new gate-start entry, is no repeat, and whose
+    gate cycle is not older than the record as above: no gate cycle stands behind it. `grants` holds each step-log entry of
+    the story of the grant's kind, the first of COUNT_RESTART_STEP_KINDS, that the previous start did not find, each a new
+    reset, beside the story-start entry of the story whose line has the sha256 the grant names under GRANT_STOP_KEY.
+
+    Raises UnreadRecord, naming the record, and in its words the file and the way out, where a record it reads does not
+    read as launch_steps.read_log reads it, and reads no such record as holding no entry: a link to nothing, a pipe, a
+    folder, a line that read_log refuses as no whole entry, or an entry a newer release wrote (record_io.NewerSchemaError);
+    and where the story's latest story-start entry holds FAILED_ROUNDS or FAILED_ROUNDS_CARRIED in a shape this release
+    does not read. read_log refuses not every line that is no whole entry: in a tip record and in the gate-start record,
+    the bytes after the last whole entry, an append under way or cut off part-way, are left out with a note on stderr, and
+    a run of lines that a cut-line entry right after it names is skipped with one, so a gate-start entry cut off part-way
+    is none; in the step log, which the operator writes by hand as well, such a last line raises. A read the system
+    refuses, this account's right to the file missing say, raises it too, with READABLE_WAY_OUT."""
+    from lib import launch_steps, pin_common, vocab  # noqa: PLC0415
+
+    segments = [name for name in pin_common.segments_latest_first(common_dir) if name <= segment]
+    before, after = _latest_start(common_dir, segments, story)
+    gate_starts = _gate_start_count(common_dir, story)
+    if step_entries is None:
+        step_entries = _counted_log(record_path("step-log", common_dir), launch_steps.STEP_LOG_SCHEMA, operator=True)
+    kinds = vocab.COUNT_RESTART_STEP_KINDS
+    steps = [entry for entry in step_entries if entry.get("entry") in kinds and entry.get("story") == story]
+
+    most, counted_before = before["most_gate_starts"], before["counted_gate_starts"]
+    shrank = gate_starts < most
+    new_gate = gate_starts > (counted_before or 0)
+    older_cycle = counted_before is None and gate_starts == most == 0
+    repeat = fix_round == GATE_LOOP and not new_gate and epic_tip is not None and before["counted_tip"] == epic_tip
+    sent_back = fix_round == REVIEW_LOOP or (fix_round == GATE_LOOP and (new_gate or older_cycle))
+    counts = sent_back and route != DECISION_PENDING and not shrank and not repeat
+
+    new_steps = steps[before["step_resets"] :]
+    new_resets = len(new_steps) + _outcome_resets(after, story, before, gate_starts)
+    return FailedRounds(
+        fix_round=fix_round,
+        count=(0 if new_resets else before["count"]) + (1 if counts else 0),
+        counted=counts,
+        repeat=repeat,
+        gate_starts=gate_starts,
+        resets=before["resets"] + new_resets,
+        counted_gate_starts=gate_starts if counts else counted_before,
+        counted_tip=epic_tip if counts else before["counted_tip"],
+        most_gate_starts=most,
+        step_resets=len(steps),
+        no_gate_cycle=fix_round == GATE_LOOP and not new_gate and not repeat and not older_cycle,
+        grants=tuple(_granted(common_dir, segments, story, entry) for entry in new_steps if entry.get("entry") == kinds[0]),
+        shrank=shrank,
+    )

@@ -93,8 +93,12 @@ consumes no entry, and prints `{"waits_on": [<the other blockers' ids>]}`
 under the key. A project root in no git repository runs no launch step, and
 neither does `--rollup` or `--assert-armed`.
   - A first launch, or one consuming a boundary declaration or a
-    broken-state ruling, opens a new segment: it writes the previous
-    segment's end plan-row record when that segment has none (step 2); makes
+    broken-state ruling, opens a new segment: it writes the end plan-row
+    record of the latest segment before it (after a launch that stopped, the
+    one it left half-made) when none stands there (`_end_record_stands`,
+    step 2), its rows read from the checkout and the folder that segment's
+    record names (`end_plan_rows`), with the path and the reason beside them
+    where the sprint status is absent, does not read or holds no row; makes
     the state root, chooses the interpreter and takes the `git` and `gh`
     paths (step 3, `lib/launch_steps.py`), keeping what the previous
     segment's record holds: the chooser gets its interpreter, and each `git`
@@ -117,7 +121,10 @@ neither does `--rollup` or `--assert-armed`.
     then the launch entry with its time, the pin digest,
     the remote's address and `git ls-remote --get-url` value without their
     userinfo, the BMAD release, the `permissions.allow` list as step 4 left
-    it, the minimum length in gated stories, the step-log listing's digest and
+    it, the minimum length in gated stories that `lib/metrics_sources.py`
+    gives for this UCG release, the limit on failed rounds of each story
+    (`max_failed_rounds`, from the run values the record holds, read by
+    `lib/ucg_records.py`, read_limit), the step-log listing's digest and
     the hashes of the step-log entries it consumes and of the pin-history
     entries it is about to append; writes the tip record's segment-open entry with the tips
     of the Epic branch and of every branch the guard protects, read from the
@@ -128,14 +135,51 @@ neither does `--rollup` or `--assert-armed`.
     copies, then appends the pin-history entry of class `launch`, reason
     `first-launch` or `boundary-re-pin` (step 9), after, for a broken-state
     ruling, keeping each old pin-history copy under a dated name and
-    appending an `opt-in` entry with the ruling's entries and each old copy's
-    sha256; and prints the step-log entries since the last pin, which it
-    stores in the segment's folder (step 10).
+    appending an `opt-in` entry with the ruling's entries, each old copy's
+    sha256 and the ruling's step-log entry (`step_log_entry`: its hash, and
+    its time, session and named copy where it holds them); and prints the
+    step-log entries since the last pin, which it stores in the segment's
+    folder (step 10). In a moved or a copied folder the second old copy lies
+    below the state root pin copy 1 still names: it is hashed there and left
+    there under its own name, and nothing else of that root is copied or
+    changed. Before it writes anything such a launch refuses where something
+    that is no regular file stands at a pin-history copy's place, or a folder
+    at a pin copy's, naming it; its `pin-write` entry holds the old copies'
+    hashes and the ruling's hash, so a launch of the same ruling that stopped
+    after it, and runs again once they were moved, records the same hashes.
+  - Before the new segment's record, and once the hooks are armed, that launch
+    writes two things more, where a launch completed before it. Where it
+    consumes a boundary declaration, it writes the closing and the run-end
+    entries of each open run, of whatever segment, whose process cannot be told
+    live from gone, as `run_launch.py` writes them of a run whose process is
+    gone, with a line on stderr naming each; a run-history chain that does not
+    read refuses that launch, with nothing written. And where the segment that
+    ended, the one of the last completed launch and never a half-made one, is
+    short of its minimum and no declaration counted its stories, it writes a
+    `short-segment` entry with the count to that segment's record (`mark_short`
+    in `lib/boundary.py`). It prints every pin break and re-arm of the segment
+    that ended under `breaks_and_rearms`, an item that says so where there is
+    none, or where no launch completed before.
   - One consuming a pin-break ruling and nothing else keeps the segment: it
     runs steps 3, 4, 6, 9 and 10, its step 3 keeping what the current
     segment's record holds, appends one `pin-break` entry to the segment
     record in the place of step 7, and appends a pin-history entry of class
-    `ruling`, reason `pin-break`, with the old and the new pin digest.
+    `ruling`, reason `pin-break`, with the old and the new pin digest and, from
+    the latest pending ruling that holds a written ruling, as `resolve_write.py`
+    records one, that ruling, its class and the story boundary; where none
+    does, it leaves those three keys out.
+  - Each launch prints the limit on failed rounds of its segment under
+    `max_failed_rounds`: a segment launch the one its launch entry records,
+    the `max_failed_rounds` run value where it is a whole number from 1 up
+    (an int, never true or false), else 3; a pin break the one the
+    segment's latest launch entry holds, which it keeps. Where that limit
+    reads as 3 for want of a value (no `max_failed_rounds`, or one of
+    another type, or below 1), `max_failed_rounds_fallback` beside it holds
+    one line naming what stood where, and that it reads as 3; that line goes
+    in the printed JSON, never on stderr. A preflight that launches no
+    segment prints the same keys at the top of its report, from the current
+    segment's record, where the repository has one. A new value takes effect
+    at the next segment launch.
   - Each launch prints, under `changes`, every change of the interpreter's
     start path, real path or version, and of a `git` or `gh` path or real
     path, with the old and the new value, against what the last completed
@@ -194,8 +238,9 @@ run makes in place of the tool-action-per-fact environment sweep the resume
 rule otherwise costs (references/execute.md, resume). It asserts the epic
 branch, both hooks with the all-tools PreToolUse matcher, `"onFailure":
 "block"` on every guard item (an arming made by UCG 3.x or earlier has none,
-and its resume re-merges the hooks, unless a reason that is the operator's to
-fix stands beside that one (the story skills, or the Claude Code version):
+and its resume re-arms the hooks through the launch it owes, before this call,
+unless a reason that is the operator's to fix holds that launch and stands
+beside that one here (the story skills, or the Claude Code version):
 the resume escalates it first, and those reasons come first in `reasons`;
 references/execute.md), each UCG hook command splitting, the way the shell
 splits it, into `<env> uv run <script>` (an unquoted path with a space, or an
@@ -222,12 +267,23 @@ story-boundary (no baseline), gate-owed (committed, green, un-gated, which
 requires --trace-output evidence and never fires without it; or a re-gate owed,
 a .regate-<story> marker naming HEAD), or mid-story.
 Exit 0 iff branch+hooks+env+skills are armed and the Claude Code version is
-not below a minimum; the latch, the tracked fact and
-the story block never move the exit code, because they inform model-owned actions rather than certify
-them. `armed` certifies what `.claude/settings.local.json` holds, not that
+not below a minimum, and no story start below sets `armed` false (one the limit
+on failed rounds stops, or one at that limit with its escalation sidecar open);
+the latch, the tracked fact and
+the rest of the story block never move the exit code, because they inform model-owned actions rather
+than certify them. `armed` certifies what `.claude/settings.local.json` holds, not that
 the running Claude Code session loaded those hooks, which no script can see:
 preflight step 5's last bullet proves that with a `git commit --dry-run` the
 guard must refuse (references/preflight.md).
+In a moved or a copied folder, whose pin copy 1 records another common dir, it
+takes its handoff slot, the recorded start path and the `git` path from below
+the state root pin copy 1 names, as the guard armed there reads them, and writes
+every record under the current common dir's own state root. A refusal whose way
+out is a step-log entry names the step of `/ucg-resolve` that writes it, with the
+line the operator appends only where no armed guard of UCG's can write that
+step's slot (launch_steps.way_to_entry); where a folder, or a link that leads
+nowhere, stands at the launch lock's place, or a file at the state root's, the
+refusal names it and says to move it away (launch_steps.in_the_way).
 On a repository that holds a pin witness, it first takes the handoff slot UCG's
 guard wrote for this very call (lib/ucg_records.py, take_handoff) and reports
 under `handoff` the `session_id`, `tool_use_id` and `agent_id` the guard read
@@ -259,17 +315,69 @@ root. The entry holds:
     output folder, the folder its sweep left its marker in
     (implementation_artifacts) and, in production, TEA's test-artifacts
     folder, each as the segment record holds it; `unreadable`, with its
-    reasons, where that verdict cannot be had.
+    reasons, where that verdict cannot be had; and, for a verdict that lets the
+    story through, the number of the story's gate-start entries then on record,
+    `gate_starts`, unless that record does not read;
+  - under `failed_rounds`, what the start found of the story's count of failed
+    rounds (lib/ucg_records.py, failed_rounds, which gives the rules), from the
+    tip records, the gate-start record and the step log alone: `fix_round`, the
+    loop `--fix-round` names, `gate` or `review`, null for a plain start; `count`,
+    the count after the start; `counted` and `repeat`, whether the start counted
+    one and whether it was that round's own call made again; and `gate_starts`
+    and `resets`, the numbers of the story's gate-start entries and of its resets
+    it found; null where a record the count reads does not read;
+  - under `failed_rounds_carried`, what the next start compares besides, carried
+    on from the story's starts before this one, so that it reads no tip record
+    behind this entry's: `counted_gate_starts` and `counted_tip`, the number of
+    gate-start entries the story's latest counted start found and the commit the
+    Epic branch pointed at then, both null where none counted;
+    `most_gate_starts`, the most of them a start of the story found; and
+    `step_resets`, the number of the story's step-log entries that restart the
+    count; null where `failed_rounds` is;
+  - under `failed_round_stop`, the stop the start makes, null where it makes
+    none: its `reason`, the `limit` the segment's launch entry recorded
+    (`max_failed_rounds`, 3 where it holds none), and the `record` the stop
+    names, null where it names none. The first reason that holds is taken:
+    `unreadable-record`, a record the count reads does not read (one this account
+    cannot read, and a story-start entry of the story whose `failed_rounds` or
+    `failed_rounds_carried` this release does not read, included), that record
+    named, with null under both of those keys and under the outcome;
+    `shrunk-record`, the gate-start record holds fewer gate-start entries of the
+    story than an earlier start of it found there, or is gone, that record named;
+    `no-gate-cycle`, a start that names the gate loop finds no gate cycle of the
+    story after its latest counted fix round, is no repeat of that round's own and
+    names no gate cycle older than that record; and `limit`, the count after the
+    start stands at the limit or above it, a plain start's and a repeat's too.
+A start that stops prints the manifest with `armed` false and the story block's
+`route` set to `failed-round-limit`, and exits 1: one line, on stderr and as the
+last of the `reasons`, names the story, what stopped it, the sha256 of the
+story-start entry it appended and its ways out. Where the record that does not
+read is the current segment's tip record itself, that line says no entry is
+recorded, and none is. An open escalation sidecar outranks every stop: that
+start records none, and where its count stands at the limit or above it, it
+exits 1 with `armed` false and one line, on stderr and in `reasons`, naming the
+count, the limit and that open escalation as the decision to make; a record the
+count reads that does not read refuses that start, as below.
+`--fix-round` is the option of a start that opens a fix round, the loop that sent
+the story back named. It goes with a story start alone: beside `--no-start`, or
+without `--assert-armed` or `--story`, it is refused with exit 2 and nothing is
+recorded. It starts no segment action, and on a repository with no pin witness
+it records nothing, as no start is recorded there.
 A session in no run, a key of the git configuration and an unreadable outcome
 turn nothing RED, and the printed manifest shows none of the entry. Where the
-entry cannot be written (no segment record that reads, a tip record that does
-not, a pin a newer release wrote), the script names the cause and the way out
-on stderr and exits 1, with nothing on stdout and no entry. A call with no
-`--story` starts no story and appends nothing.
+entry cannot be written (no segment record that reads, a record the count does
+not read that this account cannot read, one it cannot write, a record the count
+reads that does not read while the story's escalation sidecar is open, a pin a
+newer release wrote), the script names the cause and the way out on stderr and
+exits 1, with nothing on stdout and no entry. A start that finds a new reset of its story's count in a
+grant entry of the step log prints, on stderr, one line for each such entry: its
+time, its session, and the loop the story-start entry it names recorded, or that
+that entry recorded none, or that no story-start entry of the story has the
+sha256 it names. A call with no `--story` starts no story and appends nothing.
 
   uv run preflight_check.py --assert-armed --project-root <path> \
-      --impl-artifacts <path> [--story <id> [--no-start]] [--run-id <rid>] \
-      [--trace-output <dir>] [--protected-branch <name>]...
+      --impl-artifacts <path> [--story <id> [--no-start] [--fix-round gate|review]] \
+      [--run-id <rid>] [--trace-output <dir>] [--protected-branch <name>]...
 """
 
 from __future__ import annotations
@@ -307,9 +415,11 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib.git_call import git_call  # noqa: E402  (the scripts folder, set above)
-from lib import ids, launch_steps, pin_common, record_io, ucg_records  # noqa: E402  (the scripts folder, set above)
-from lib.vocab import GIT_PROGRAM_KEYS  # noqa: E402  (the scripts folder, set above)
+from lib.git_call import git_call, read_the_old_root  # noqa: E402  (the scripts folder, set above)
+from lib import boundary, ids, launch_steps, metrics_sources, pin_common, record_io, segment_summary, ucg_records  # noqa: E402  (the scripts folder, set above)
+from lib.escalations import HANDOFF_KINDS as _HANDOFF_KINDS, escalation_of as _escalation_of, sidecar_ids as _sidecar_ids  # noqa: E402, F401  (the scripts folder, set above)
+from lib.launch_steps import resolved_path as _resolve  # noqa: E402  (the scripts folder, set above)
+from lib.vocab import ESCALATION_KINDS, GIT_PROGRAM_KEYS  # noqa: E402  (the scripts folder, set above)
 
 # Minimum Claude Code versions the unattended run depends on.
 MIN_GOAL = (2, 1, 139)
@@ -1950,7 +2060,7 @@ def _pinned_start(project_root: Path) -> tuple[str | None, Path] | None:
         common_dir = ucg_records.find_common_dir(project_root)
         if not pin_common.has_pin(common_dir):
             return None
-        return start_check.recorded_start_path(common_dir), common_dir
+        return start_check.start_in_use(common_dir, old=True), common_dir
     except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError, ValueError):
         return None
 
@@ -1971,7 +2081,7 @@ def _this_call(project_root: Path) -> _Call | None:
     if pinned is None:
         return None
     walk = ucg_records.walk_to_claude()
-    return _Call(pinned[1], ucg_records.take_handoff(pinned[1], walk), walk.ancestor)
+    return _Call(pinned[1], ucg_records.take_handoff(pinned[1], walk, old=True), walk.ancestor)
 
 
 def _in_eight_x_form(command: str) -> bool:
@@ -2103,7 +2213,8 @@ _ESCALATE_FIRST = (
 _RE_MERGE_WAITS = (
     "unless a reason that is the operator's to fix (story skills not installed, "
     "or a Claude Code below the minimum) stands beside this one: that one is "
-    "escalated first, and the resume after the operator's fix re-merges"
+    "escalated first, and the resume after the operator's fix re-arms the hooks "
+    "through the launch it owes"
 )
 
 
@@ -2365,133 +2476,6 @@ def _story_gate_artifacts_present(trace_output: Path, story: str) -> bool | None
     return False
 
 
-# Typed escalation sidecar kinds that hand work to the next invocation rather
-# than ask a human for a decision (references/execute.md, "durable work and
-# advanced no row"). A subset of drive_epic.HANDOFF_KINDS, pinned by a test:
-# `operator-evidence-owed` is a handoff to the driver but not to a resume,
-# which stops on it until /ucg-resolve closes it, since re-driving the story
-# cannot record the evidence an operator owes.
-_HANDOFF_KINDS = frozenset({"story-decomposed", "defined-not-driven"})
-# A legitimate sidecar is four short strings (drive_epic reads it the same way).
-_SIDECAR_MAX_BYTES = 64 * 1024
-
-
-def _red_ids():
-    """scripts/red_ids.py, imported the way _mem_common imports lib/mem_common:
-    sibling module, path set here, never at module load."""
-    scripts_dir = str(Path(__file__).resolve().parent)
-    if scripts_dir not in sys.path:
-        sys.path.insert(0, scripts_dir)
-    import red_ids  # noqa: PLC0415  (sibling script, path set above)
-
-    return red_ids
-
-
-def _sidecar_ids(data: dict, path: Path, project_root: Path) -> list[str]:
-    """The ids a /ucg-resolve close of this sidecar may be recorded under.
-
-    First the documented one, minted from the sidecar's own `source` field.
-    Then the same kind and decision minted from the sidecar file's own path,
-    project-root-relative and absolute, since real closes were keyed that way.
-    The digest still binds the decision's wording, so none of these can close
-    another decision. Raises UnicodeError when a field cannot be encoded.
-    """
-    for field in ("source", "kind", "decision_needed"):
-        data[field].encode("utf-8")
-    try:
-        resolved = path.parent.resolve() / path.name
-    except (OSError, RuntimeError):  # RuntimeError: a symlink loop
-        resolved = path
-    spellings = [str(path), path.as_posix(), str(resolved), resolved.as_posix()]
-    for candidate in (path, resolved):
-        try:
-            relative = candidate.relative_to(project_root)
-        except ValueError:
-            continue
-        spellings += [relative.as_posix(), str(relative)]
-    mint = _red_ids().mint_id
-    ids = [mint(data["kind"], data["source"], data["decision_needed"])]
-    for spelling in spellings:
-        minted = mint(data["kind"], spelling, data["decision_needed"])
-        if minted not in ids:
-            ids.append(minted)
-    return ids
-
-
-def _escalation_of(impl_artifacts: Path, story: str, project_root: Path) -> dict | None:
-    """The re-entry story's typed escalation sidecar, read as /ucg-resolve reads it.
-
-    None when `escalation-<story>.json` is absent. Otherwise `state` is:
-      - `open`: a decision nobody has closed. /ucg-resolve deletes the sidecar
-        when it closes one and leaves it on disk on a `defer`, so presence is
-        pending, unless the id /ucg-resolve keys the answer by (red_ids.py's,
-        from the sidecar's own kind, source and decision_needed, or the same
-        minted from the sidecar's own path; see _sidecar_ids) is closed in
-        `.decisions.json`: /ucg-resolve never re-asks a closed id, so routing on
-        that residue would stop the resume on a question no surface offers.
-        A sidecar that cannot be read is `open` too (fail closed): something
-        escalated, and nothing here can say it was answered. So is one whose
-        fields no id can be minted from (a lone surrogate, which parses from a
-        JSON `\\ud800` escape but encodes to no UTF-8).
-      - `closed`: present, but one of its ids is closed in `.decisions.json`.
-      - `handoff`: a `story-decomposed` or `defined-not-driven` sidecar, work
-        handed to this invocation rather than a decision.
-    An `open` sidecar also carries `blocker`, the one {source, decision_needed}
-    pair a headless stop hands the adapter so its `reason` names the sidecar.
-    """
-    path = impl_artifacts / f"escalation-{story}.json"
-    try:
-        # A FIFO under the sidecar's name is never opened (that blocks with no
-        # writer): read_regular_file returns None for anything but a file.
-        raw = _mem_common().read_regular_file(path, limit=_SIDECAR_MAX_BYTES + 1)
-    except FileNotFoundError:
-        if not path.is_symlink():
-            return None
-        raw = None  # a dangling link under the sidecar's name
-    except OSError:
-        raw = None
-    out: dict = {"path": str(path), "state": "open", "readable": False, "kind": None}
-    data = None
-    if raw is not None and len(raw) <= _SIDECAR_MAX_BYTES:
-        try:
-            data = json.loads(raw.decode("utf-8"))
-        except (ValueError, RecursionError):  # RecursionError: nested too deep
-            data = None
-    fields = ("source", "kind", "decision_needed")
-    minted: list[str] | None = None
-    if isinstance(data, dict) and all(isinstance(data.get(f), str) for f in fields):
-        try:
-            minted = _sidecar_ids(data, path, project_root)
-        except UnicodeError:
-            minted = None
-    if minted is not None:
-        out["readable"] = True
-        out["kind"] = data["kind"]
-        if data["kind"] in _HANDOFF_KINDS:
-            out["state"] = "handoff"
-        else:
-            out["id"] = minted[0]
-            decisions = impl_artifacts / ".decisions.json"
-            try:
-                closed = _red_ids().closed_ids(decisions) if decisions.is_file() else set()
-            except Exception:  # noqa: BLE001 - an unreadable record closes nothing
-                closed = set()
-            if any(rid in closed for rid in minted):
-                out["state"] = "closed"
-    if out["state"] == "open":
-        what = (
-            "still carries an open escalation (kind %s)" % out["kind"]
-            if out["readable"]
-            else "carries an escalation sidecar that cannot be read"
-        )
-        out["blocker"] = {
-            "source": str(path),
-            "decision_needed": "decision-pending: the re-entry story %s %s; "
-            "answer it with /ucg-resolve, then resume" % (story, what),
-        }
-    return out
-
-
 # A legitimate re-gate marker is two short lines.
 _REGATE_MAX_BYTES = 4 * 1024
 # A commit id as git prints one, never a ref name: `sha=HEAD` must not match.
@@ -2692,20 +2676,14 @@ def build_assert_armed(
     return {"armed": not _reds(checks), "checks": checks, "reasons": reasons}
 
 
-def _resolve(path_arg: str, project_root: Path) -> Path:
-    """Expand a possible {project-root} token and resolve relative to project_root."""
-    resolved = path_arg.replace("{project-root}", str(project_root))
-    path = Path(resolved)
-    return path if path.is_absolute() else (project_root / path)
-
-
 # The blockers a segment launch runs beside: the Epic branch to create and the tree to commit, which the run clears
 # after the launch without changing a pinned input.
 LAUNCH_BLOCKERS = ("git_branch", "git_clean")
 # The end plan-row record's name in its segment's folder.
 END_PLAN_ROWS = "plan-rows-end"
-# The minimum length in gated stories of a segment.
-MINIMUM_GATED_STORIES = 3
+# The folder the shipped run values name for `implementation_artifacts`: an end plan-row record is read from there where
+# neither the segment's record nor the launch names one.
+_IMPL_ARTIFACTS = "{project-root}/_bmad-output/implementation-artifacts"
 # The two launches a pin-history entry of class `launch` names by its reason, and the reason of a pin break's entry.
 FIRST_LAUNCH = "first-launch"
 BOUNDARY_RE_PIN = "boundary-re-pin"
@@ -2782,24 +2760,78 @@ def _remote(project_root: Path) -> dict:
 
 
 def _plan_rows(project_root: Path, impl_artifacts: Path, epic: str) -> list[dict]:
-    """The story rows of the Epic `epic`, as `sprint-status.yaml` holds them, in its order."""
+    """The story rows of the Epic `epic`, as `sprint-status.yaml` holds them, in its order; none where it is absent or does
+    not read, one that is not UTF-8 among them."""
     path = _locate_sprint_status(project_root, impl_artifacts)
-    rows = _parse_development_status(_safe_read_text(path)) if path is not None else {}
+    try:
+        rows = _parse_development_status(_safe_read_text(path)) if path is not None else {}
+    except UnicodeDecodeError:
+        rows = {}
     return [{"story": key, "status": value} for key, value in rows.items() if _epic_id_of(key) == epic]
 
 
+def _plan_row_record(segment: str, point: str, epic: str, rows: list[dict]) -> dict:
+    """A plan-row record, but for its time: the Epic's story rows at the segment's launch (`point` launch) or at its end."""
+    return {"schema": 1, "entry": "plan-rows", "point": point, "epic": epic, "segment": segment, "rows": rows}
+
+
 def _write_plan_rows(common_dir: Path, segment: str, name: str, point: str, epic: str, rows: list[dict]) -> None:
-    """A plan-row record: the Epic's story rows at the segment's launch (`point` launch) or at its end."""
+    """Append a plan-row record (_plan_row_record) to the log `name` in the segment's folder."""
     path = ucg_records.record_path("segment-record", common_dir, segment_id=segment, name=name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    record = {"schema": 1, "entry": "plan-rows", "point": point, "epic": epic, "segment": segment, "rows": rows}
-    record_io.append(path, dict(record, written_at=record_io.utc_time()))
+    record_io.append(path, dict(_plan_row_record(segment, point, epic, rows), written_at=record_io.utc_time()))
+
+
+def end_plan_rows(common_dir: Path, segment: str, epic: str, project_root: Path, impl_artifacts: Path | None = None) -> dict:
+    """The end plan-row record of `segment` but for its time, which launch step 2 and a boundary declaration
+    (lib/boundary.py) both write: the rows of the Epic `epic` in the sprint status of the checkout the segment's hooks were
+    last armed in, looked for first under the `implementation_artifacts` folder its record holds (_locate_sprint_status).
+    Where that checkout is not recorded, or is no folder any more, the sprint status is the one of `project_root`; where no
+    folder is recorded, the one in `impl_artifacts`, or in the shipped default folder where that is None. Where it is
+    absent, cannot be read or holds no row of any kind, `sprint_status_unread` names its path and says which, so that `rows`
+    left empty never reads as an Epic with no stories."""
+    armed = [entry.get(launch_steps.ARMED_CHECKOUT_KEY) for entry in pin_common.segment_entries(common_dir, segment) or ()]
+    checkout = [folder for folder in armed if isinstance(folder, str)][-1:]
+    root = Path(checkout[0]) if checkout and os.path.isdir(checkout[0]) else project_root
+    folder = launch_steps.recorded_workflow_values(common_dir, segment).get("implementation_artifacts")
+    if isinstance(folder, str) and folder.strip():
+        impl_artifacts = _resolve(folder, root)
+    elif impl_artifacts is None:
+        impl_artifacts = _resolve(_IMPL_ARTIFACTS, root)
+    path, unread = _locate_sprint_status(root, impl_artifacts), None
+    if path is None:
+        path = impl_artifacts / "sprint-status.yaml"
+        unread = "it is no regular file" if os.path.exists(path) else "it is absent"
+    else:
+        try:
+            if not _parse_development_status(path.read_text(encoding="utf-8")):
+                unread = "it holds no row under development_status"
+        except OSError as error:
+            unread = f"it cannot be read: {error.strerror}"
+        except UnicodeDecodeError:
+            unread = "it is no UTF-8 text"
+    record = _plan_row_record(segment, "end", epic, [] if unread else _plan_rows(root, impl_artifacts, epic))
+    return record if unread is None else {**record, "sprint_status_unread": {"path": str(path), "reason": unread}}
+
+
+def _end_record_stands(common_dir: Path, segment: str) -> bool:
+    """Whether `segment` has an end plan-row record launch step 2 leaves as it is: one with no mark of a declaration, which
+    a launch wrote; one of a declaration that a step-log entry names (launch_steps.attested), where one a declaration cut
+    off left counts for nothing; and one that does not read, or is no regular file."""
+    log = ucg_records.record_path("segment-record", common_dir, segment_id=segment, name=END_PLAN_ROWS)
+    try:
+        launch_steps.refuse_special_file(log)
+        held = launch_steps.read_log(log, 1)
+        return any(boundary.WRITTEN_BY not in entry for entry in held) or bool(launch_steps.attested(common_dir, log, held))
+    except (OSError, record_io.RecordError):
+        return True
 
 
 def _write_missing_end_record(project_root: Path, common_dir: Path, previous: str, impl_artifacts: Path, epic: str) -> None:
-    """Launch step 2: the end plan-row record of the previous segment, when it has none, with the rows of the Epic its
-    launch record names (the current Epic when that record cannot be read)."""
-    if os.path.lexists(ucg_records.record_path("segment-record", common_dir, segment_id=previous, name=END_PLAN_ROWS)):
+    """Launch step 2: the end plan-row record (end_plan_rows) of `previous`, the latest segment before the new one, half-made
+    or not, where none stands (_end_record_stands), with the rows of the Epic its launch record names (the current Epic
+    when that record cannot be read, or names none)."""
+    if _end_record_stands(common_dir, previous):
         return
     path = ucg_records.record_path("segment-record", common_dir, segment_id=previous, name=pin_common.LAUNCH_PLAN_ROWS)
     try:
@@ -2807,8 +2839,11 @@ def _write_missing_end_record(project_root: Path, common_dir: Path, previous: st
     except (OSError, record_io.RecordError) as error:
         print(f"UCG could not read {path} ({error}); the launch reads it as holding no entry", file=sys.stderr)
         launched = []
-    epic = launched[-1]["epic"] if launched else epic
-    _write_plan_rows(common_dir, previous, END_PLAN_ROWS, "end", epic, _plan_rows(project_root, impl_artifacts, epic))
+    named = launched[-1].get("epic") if launched else None
+    epic = named if isinstance(named, str) and named else epic
+    record = end_plan_rows(common_dir, previous, epic, project_root, impl_artifacts)
+    log = ucg_records.record_path("segment-record", common_dir, segment_id=previous, name=END_PLAN_ROWS)
+    record_io.append(log, dict(record, written_at=record_io.utc_time()))
 
 
 def _tip(project_root: Path, branch: str) -> str | None:
@@ -2868,7 +2903,8 @@ def story_outcome(project_root: Path, common_dir: Path, segment: str, run: dict,
     The outcome is `unreadable`, its reasons saying why, where there is no such verdict: a gate profile UCG does not
     know, a folder the segment record does not hold, an assessment that is not there, or a gate decision that is
     missing, that gate_eval.py cannot read or whose status it does not know. That the gate's own call was one of a
-    partial cycle is not read again: it leaves nothing on disk."""
+    partial cycle is not read again: it leaves nothing on disk. One that passed holds the number of the story's
+    gate-start entries on record too (ucg_records.passed_outcome)."""
 
     def told(outcome: str, reasons: list[str]) -> dict:
         return {"story": story, "outcome": outcome, "reasons": reasons}
@@ -2899,13 +2935,97 @@ def story_outcome(project_root: Path, common_dir: Path, segment: str, run: dict,
     except Exception as error:  # noqa: BLE001  (whatever a gate file holds, the story start goes on)
         return told(ucg_records.UNREADABLE, [f"gate_eval.py could not read the gate files: {type(error).__name__}: {error}"])
     gated = found["verdict"] in ucg_records.GATED_OUTCOMES
-    return told(found["verdict"] if gated else ucg_records.UNREADABLE, found["reasons"])
+    outcome = told(found["verdict"] if gated else ucg_records.UNREADABLE, found["reasons"])
+    return ucg_records.passed_outcome(common_dir, story, outcome) if outcome["outcome"] in ucg_records.PASSED_OUTCOMES else outcome
 
 
-def _record_story_start(project_root: Path, call: _Call, story: str, checks: dict) -> None:
-    """Append the story-start entry of `story` to the current segment's tip record, from this call and the manifest's
-    `checks` (the module docstring says what it holds). Raises, with nothing appended, where a record it reads, or the
-    entry itself, cannot be read or written."""
+class _Started(NamedTuple):
+    """What a story start found and prints: what it found of its story's count of failed rounds, None where a record
+    the count reads does not read; whether it stops; and the one line it prints on stderr and in the manifest's
+    `reasons` where it stops, or stands at the limit with its escalation sidecar open, None where it does neither."""
+
+    rounds: ucg_records.FailedRounds | None
+    stopped: bool
+    line: str | None
+
+
+# The route a start the limit on failed rounds stops takes, in the manifest it prints: the escalation kind of
+# lib/vocab.py's ESCALATION_KINDS whose last word is that stop's reason.
+[_LIMIT_ROUTE] = [kind for kind in ESCALATION_KINDS if kind.rsplit("-", 1)[-1] == ucg_records.LIMIT_STOP]
+
+
+def _stop_of(rounds: ucg_records.FailedRounds, limit: int, route: str) -> str | None:
+    """The reason a start that found `rounds` of its story's count of failed rounds stops for, under the limit `limit`
+    and on the route `route`; None where it stops for none. An open escalation sidecar (DECISION_PENDING) outranks every
+    stop. Then, fail-closed, a gate-start record that shrank and a gate round with no gate cycle behind it, neither of
+    which counts; then the limit, which the count after the start reaches or passes, a plain start's and a repeat's too."""
+    if route == ucg_records.DECISION_PENDING:
+        return None
+    if rounds.shrank:
+        return ucg_records.SHRUNK_STOP
+    if rounds.no_gate_cycle:
+        return ucg_records.NO_GATE_CYCLE_STOP
+    if rounds.count >= limit:
+        return ucg_records.LIMIT_STOP
+    return None
+
+
+# The restore of a record a stop names, which only the operator can make.
+_CALL_AGAIN = "then make the same call again"
+_RESTORE = f"put it back as it was, from where you keep a copy of it (UCG keeps none), {_CALL_AGAIN}"
+
+
+def _stop_line(
+    story: str, stop: dict, rounds: ucg_records.FailedRounds | None, sha: str | None, unread: ucg_records.UnreadRecord | None = None
+) -> str:
+    """The line a start of `story` that stops prints: `stop`, what its entry holds under FAILED_ROUND_STOP; `rounds`,
+    what it found of the count, None where a record did not read; `sha`, the sha256 of its story-start entry, None where
+    it appended none; and `unread`, the refusal of a record that did not read. The way out of a fault in one line of
+    that record comes first and its restore second; that of a read the system refused is the only one, as a restore
+    clears no such refusal; any other record a stop names has its restore."""
+    reason, limit, record = stop["reason"], stop["limit"], stop["record"]
+    head = f"UltraCode-Goal: the story {story} stops"
+    recorded = "no story-start entry is recorded, as that record is the one it would go to" if sha is None else f"its story-start entry has the sha256 {sha}"
+    if reason == ucg_records.LIMIT_STOP:
+        return (
+            f"{head} at failed round {rounds.count} of {ucg_records.LIMIT_KEY} = {limit}; {recorded}. Ways out: grant it "
+            "more rounds in /ucg-resolve, or take one of the choices an escalation already has."
+        )
+    if reason == ucg_records.NO_GATE_CYCLE_STOP:
+        return (
+            f"{head}: it names the gate loop, and no gate cycle of the story is recorded after its latest counted fix "
+            f"round (none at all where it has none), while the call is no repeat of that round's own; {recorded}. Ways "
+            "out: open a gate cycle through gate_worktree.py add, then make the same call again; make a plain start, "
+            "with no --fix-round, when no fix round is being opened; or close the stop in /ucg-resolve, then make a "
+            "plain start to resume."
+        )
+    if reason == ucg_records.SHRUNK_STOP and os.path.lexists(record):
+        said = (
+            f"the gate-start record {record} holds fewer gate-start entries of the story ({rounds.gate_starts}) than an "
+            f"earlier start of it found there ({rounds.most_gate_starts})"
+        )
+    elif reason == ucg_records.SHRUNK_STOP:
+        said = f"the gate-start record {record} is gone, though an earlier start of the story found gate-start entries of it there ({rounds.most_gate_starts})"
+    else:
+        said = f"a record its count of failed rounds reads does not read ({unread.fault})"
+    restore = f"restore {record}: {_RESTORE}"
+    if unread is None or unread.way_out is None:
+        ways = f"Way out: {restore}"
+    elif unread.way_out == ucg_records.READABLE_WAY_OUT:
+        ways = f"Way out: {unread.way_out}, {_CALL_AGAIN}"
+    else:
+        ways = f"Ways out: {unread.way_out}; or {restore}"
+    return f"{head}: {said}; {recorded}. {ways}."
+
+
+def _record_story_start(project_root: Path, call: _Call, story: str, checks: dict, fix_round: str | None) -> _Started:
+    """Append the story-start entry of `story` to the current segment's tip record, from this call, the manifest's
+    `checks` and `fix_round`, the loop --fix-round names (the module docstring says what it holds and when the start
+    stops), and return what the start found and prints. The current segment's tip record is read first, as the count
+    reads its records: where it does not read, or a story-start entry of the story there holds a count this release does
+    not read, the start stops and nothing is appended. Raises, with nothing appended, where a record it reads, or the
+    entry itself, cannot be read or written otherwise; and where a record the count reads does not read and the
+    story's escalation sidecar is open."""
     common_dir = call.common_dir
     segment, pin = pin_common.current_segment(common_dir), pin_common.read_pin(common_dir)
     if segment is None:
@@ -2913,10 +3033,38 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
             f"no segment record under {ucg_records.state_root(common_dir)} can be read: run preflight_check.py with the "
             "run's own options, whose segment launch writes one"
         )
-    held = ucg_records.tip_entries(common_dir, segment)
+    route, limit = checks["story"]["route"], ucg_records.recorded_limit(common_dir, segment).value
+    path = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
+
+    def unread_stop(unread: ucg_records.UnreadRecord) -> dict:
+        if route == ucg_records.DECISION_PENDING:
+            raise unread
+        return {"reason": ucg_records.UNREADABLE_STOP, "limit": limit, "record": str(unread.path)}
+
+    try:
+        held = ucg_records.tip_entries(common_dir, segment, checked=True)
+    except ucg_records.UnreadRecord as unread:
+        return _Started(None, True, _stop_line(story, unread_stop(unread), None, None, unread))
     opened = next((entry for entry in held if entry.get("entry") == ucg_records.SEGMENT_OPEN_ENTRY), {})
     run = ucg_records.run_of(common_dir, {"session_id": call.handoff.session_id}, call.claude)
-    before = None if run is None else ucg_records.previous_story(ucg_records.run_entries(common_dir, run), story)
+    tips = _branch_tips(project_root, opened, checks["branch"]["current"])
+    try:
+        rounds = ucg_records.failed_rounds(
+            common_dir, segment, story, fix_round=fix_round, route=route, epic_tip=tips.get(opened.get("epic_branch", {}).get("name"))
+        )
+    except ucg_records.UnreadRecord as error:
+        stop, unread = unread_stop(error), error
+        if unread.path == path:
+            return _Started(None, True, _stop_line(story, stop, None, None, unread))
+        # The start stopped before it could count: it reads no other tip record, and records no outcome, which a later
+        # start records.
+        rounds, outcome = None, None
+    else:
+        before = None if run is None else ucg_records.previous_story(ucg_records.run_entries(common_dir, run), story)
+        outcome = None if before is None else story_outcome(project_root, common_dir, segment, run, before)
+        reason = _stop_of(rounds, limit, route)
+        shrunk = str(ucg_records.record_path("gate-worktrees", common_dir)) if reason == ucg_records.SHRUNK_STOP else None
+        stop, unread = (None if reason is None else {"reason": reason, "limit": limit, "record": shrunk}), None
     entry = {
         "schema": ucg_records.TIP_SCHEMA,
         "entry": ucg_records.STORY_START_ENTRY,
@@ -2925,15 +3073,47 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
         "story": story,
         "written_at": record_io.utc_time(),
         pin_common.PIN_DIGEST_KEY: None if pin is None else pin.get(pin_common.PIN_DIGEST_KEY),
-        "tips": _branch_tips(project_root, opened, checks["branch"]["current"]),
+        "tips": tips,
         "reds": _reds(checks),
         "program_valued_git_keys": _program_valued_git_keys(project_root),
         "interpreter": {"real_path": os.path.realpath(sys.executable), "version": platform.python_version()},
-        ucg_records.STORY_OUTCOME: None if before is None else story_outcome(project_root, common_dir, segment, run, before),
+        ucg_records.STORY_OUTCOME: outcome,
+        ucg_records.FAILED_ROUNDS: None if rounds is None else rounds.recorded(),
+        ucg_records.FAILED_ROUNDS_CARRIED: None if rounds is None else rounds.carried(),
+        ucg_records.FAILED_ROUND_STOP: stop,
     }
-    path = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
     path.parent.mkdir(parents=True, exist_ok=True)
     record_io.append(path, entry)
+    if stop is not None:
+        return _Started(rounds, True, _stop_line(story, stop, rounds, pin_common.entry_hash(entry), unread))
+    if route == ucg_records.DECISION_PENDING and rounds.count >= limit:
+        return _Started(rounds, False, _pending_line(story, rounds, limit))
+    return _Started(rounds, False, None)
+
+
+def _pending_line(story: str, rounds: ucg_records.FailedRounds, limit: int) -> str:
+    """The line a start of `story` prints whose escalation sidecar is open while the count after it, in `rounds`, stands
+    at or above the limit `limit`: it records no stop, and exits 1."""
+    return (
+        f"UltraCode-Goal: the story {story} stands at failed round {rounds.count} of {ucg_records.LIMIT_KEY} = {limit}, and "
+        "its escalation sidecar is open: that open escalation is the decision to make."
+    )
+
+
+def _grant_line(story: str, grant: ucg_records.Grant) -> str:
+    """The line a start prints on stderr for `grant`, a grant entry of the step log it found as a new reset of the count
+    of failed rounds of `story`."""
+    entry = grant.entry
+    said = (
+        f"UltraCode-Goal: the story {story} counts its failed rounds from 0 again after the {entry.get('entry')} entry of "
+        f"the step log written at {entry.get('written_at')} in the session {entry.get('session_id')}; "
+    )
+    if not grant.named:
+        sha = entry.get(ucg_records.GRANT_STOP_KEY)
+        return said + f"no story-start entry of the story has the sha256 it names ({sha}), so the fix-round loop that entry recorded is not known."
+    if grant.loop is None:
+        return said + "the story-start entry it names recorded no fix-round loop."
+    return said + f"the story-start entry it names recorded the fix-round loop {grant.loop}."
 
 
 def new_segment_id(previous: str | None) -> str:
@@ -2975,11 +3155,42 @@ def _launch_options(epic: str, impl_artifacts: Path, prefix: str, workflow_value
     )
 
 
-def _segment_fields(project_root: Path, found: dict, workflow_values: dict | None) -> list[dict]:
+# The key of the line a report prints beside the limit on failed rounds where no value could be taken for it.
+LIMIT_FALLBACK = f"{ucg_records.LIMIT_KEY}_fallback"
+
+
+def _limit_shown(limit: ucg_records.Limit, source: str) -> dict:
+    """What a report prints of the limit on failed rounds `limit`, read from `source`: the limit under LIMIT_KEY and,
+    where no value could be taken there, the line that says what stood there, under LIMIT_FALLBACK: the line is printed
+    in the report's JSON, never on stderr."""
+    shown: dict = {ucg_records.LIMIT_KEY: limit.value}
+    if limit.found is not None:
+        shown[LIMIT_FALLBACK] = (
+            f"UltraCode-Goal: {limit.found} in {source}, so {ucg_records.LIMIT_KEY} reads as {ucg_records.DEFAULT_LIMIT}, its "
+            "default: it takes a whole number from 1 up."
+        )
+    return shown
+
+
+def _recorded_limit_shown(project_root: Path) -> dict:
+    """What a preflight that launches no segment prints of the limit on failed rounds: the one the current segment's
+    launch recorded (ucg_records.recorded_limit), whatever its --workflow-values holds, with the line where it reads as
+    the default; nothing where the repository has no segment, or its state root cannot be read."""
+    try:
+        common_dir = ucg_records.find_common_dir(project_root)
+        segment = pin_common.current_segment(common_dir)
+    except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError):
+        return {}
+    if segment is None:
+        return {}
+    return _limit_shown(ucg_records.recorded_limit(common_dir, segment), f"the record of {segment}")
+
+
+def _segment_fields(project_root: Path, found: dict, workflow_values: dict | None, skill_root: str) -> list[dict]:
     """The segment-record entries of step 3's result, the first naming the checkout step 4 armed and the skill root
     its hook commands name, and of the `--workflow-values` option."""
     entries = [
-        {"entry": "interpreter", **found["interpreter"], **launch_steps.armed_fields(project_root)},
+        {"entry": "interpreter", **found["interpreter"], **launch_steps.armed_fields(project_root, skill_root)},
         {"entry": "tool-paths", **found["tool_paths"]},
     ]
     if workflow_values is not None:
@@ -2991,18 +3202,55 @@ def _segment_fields(project_root: Path, found: dict, workflow_values: dict | Non
 _HISTORY_COPIES = (("pin-history-copy", "old-pin-history-copy"), ("pin-history", "old-pin-history"))
 
 
-def _old_history_hashes(common_dir: Path) -> dict:
-    """The sha256 of each pin-history copy by its kind, None for one that is absent."""
-    hashes = {}
-    for kind, _dated in _HISTORY_COPIES:
-        path = ucg_records.record_path(kind, common_dir)
-        hashes[kind] = record_io.file_hash(path) if os.path.lexists(path) else None
-    return hashes
+# The key a pin-history entry of class `opt-in`, and the `pin-write` entry of the launch that writes it, hold the hashes of
+# the old pin-history copies under, and the key they hold the ruling's step-log entry under.
+_OLD_COPY_HASHES = "old_copy_hashes"
+_RULING_ENTRY = "step_log_entry"
+# What such an entry takes from the ruling's step-log entry beside its hash.
+_RULING_FIELDS = ("written_at", "session_id", "standing")
+
+
+def _old_histories(common_dir: Path) -> dict[str, Path]:
+    """Where each of the two pin-history copies a broken-state ruling was made over lies, by its kind: in a moved or a
+    copied folder the second one below the state root pin copy 1 still names (ucg_records.old_root)."""
+    return {
+        "pin-history-copy": ucg_records.record_path("pin-history-copy", common_dir),
+        "pin-history": ucg_records.path_below(ucg_records.old_root(common_dir), "pin-history", common_dir),
+    }
+
+
+def _refuse_what_cannot_be_kept(common_dir: Path) -> None:
+    """Before a launch that consumes a broken-state ruling writes anything: raise record_io.RecordError where what stands at
+    the place of a pin-history copy is no regular file, which it can neither hash nor keep under a dated name, or a folder
+    stands at the place of a pin copy, which it cannot write over."""
+    kept = [*_old_histories(common_dir).values(), *(ucg_records.record_path(kind, common_dir) for kind, _dated in _HISTORY_COPIES)]
+    written = [ucg_records.record_path(kind, common_dir) for kind in ("pin-copy-1", "pin-copy-2")]
+    for path in [*(path for path in kept if os.path.lexists(path) and not path.is_file()), *(path for path in written if path.is_dir())]:
+        raise record_io.RecordError(
+            f"{path}: it is no regular file, so the launch can neither keep what stands there nor write a new file in its "
+            "place; move it away, outside the session"
+        )
+
+
+def _old_history_hashes(common_dir: Path, ruling: str) -> dict:
+    """The sha256 of each pin-history copy the broken-state ruling whose step-log entry has the hash `ruling` was made over
+    (_old_histories), by its kind, None for one that is absent. A launch of that ruling that stopped once pin copy 1 was
+    its own may have moved them, or left pin copy 1 naming no old state root: the hashes are then the ones its `pin-write`
+    entry holds."""
+    pinned = pin_common.read_pin(common_dir) or {}
+    for segment in pin_common.half_made_since_launch(common_dir):
+        if (pinned.get("segment"), pinned.get(pin_common.PIN_DIGEST_KEY)) != (segment, pin_common.pin_written(common_dir, segment)):
+            continue
+        for entry in pin_common.segment_entries(common_dir, segment) or ():
+            if entry.get("entry") == pin_common.PIN_WRITE_ENTRY and entry.get(_RULING_ENTRY) == ruling:
+                return entry[_OLD_COPY_HASHES]
+    return {kind: record_io.file_hash(path) if os.path.lexists(path) else None for kind, path in _old_histories(common_dir).items()}
 
 
 def _keep_old_histories(common_dir: Path, segment: str) -> None:
     """Keep each pin-history copy present under its dated name, the stamp of the segment `segment`, so the next
-    append starts it afresh."""
+    append starts it afresh. The one below the state root a moved or a copied folder left behind stays where it is, under
+    its own name."""
     date = segment[len(ids.SEGMENT_PREFIX) :]
     for kind, dated in _HISTORY_COPIES:
         old = ucg_records.record_path(kind, common_dir)
@@ -3017,72 +3265,141 @@ def _pin_write(reason: str, now: str, digest: str, carried: list[str]) -> dict:
     return {"entry": pin_common.PIN_WRITE_ENTRY, "reason": reason, "written_at": now, "pin_digest": digest, pin_common.CARRIED_KEY: carried}
 
 
+@contextlib.contextmanager
+def _loading_scripts():
+    """Load other kernel scripts as modules in this process: each runs the start-time self-check as it is loaded, which
+    this process passed when it started. Where no file stands at the recorded start path that check refuses every script
+    but this one (lib/start_check.py), and would end the launch that is about to record a new start path."""
+    checked, start_check.self_check = start_check.self_check, lambda status, script: None
+    try:
+        yield
+    finally:
+        start_check.self_check = checked
+
+
+def _undecidable_runs(common_dir: Path, pending: list) -> list:
+    """The open runs whose process cannot be told live from gone (undecidable_runs in run_launch.py), which a launch that
+    consumes a boundary declaration ends; none where `pending` holds no declaration."""
+    if all(entry["entry"] != launch_steps.BOUNDARY_DECLARATION for entry, _ in pending):
+        return []
+    with _loading_scripts():
+        import run_launch  # noqa: PLC0415  (sibling script, path set above; run_launch.py loads this one too)
+
+        return run_launch.undecidable_runs(common_dir)
+
+
+def _end_segment(common_dir: Path, ended: str | None, undecidable: list) -> list[dict]:
+    """What a launch that opens a new segment writes once the hooks are armed, and what it prints of `ended`, the segment of
+    the last completed launch. It writes the end of each run of `undecidable`, of whatever segment, and the `short-segment`
+    entry of `ended` where that one is short and no declaration counted it (boundary.mark_short); it prints the pin breaks
+    and re-arms of `ended`. Where `ended` is None, since no launch completed, it writes nothing."""
+    if ended is None:
+        return [{"segment": None, "none": "no launch completed before this one, so no segment ended"}]
+    with _loading_scripts():
+        if undecidable:
+            import run_launch  # noqa: PLC0415  (sibling script, path set above; run_launch.py loads this one too)
+
+            run_launch.end_undecidable_runs(common_dir, undecidable)
+        boundary.mark_short(common_dir, ended)
+    return segment_summary.break_and_rearm_listing(common_dir, [ended])
+
+
 def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: list, options: argparse.Namespace) -> dict:
     """A launch that opens a new segment: steps 2 to 10, the local settings file read for step 4 before step 2, and
     the segment record's entries of step 3's result written before anything else lands in the new segment's folder:
     every reader takes the latest segment folder that holds a record that reads as the current segment and its record
     as the source of the start path and the run values. Given no `--workflow-values`, it carries forward the run
     values the current segment's record holds (launch_steps.recorded_workflow_values) into the new one's, the tips it
-    records and the Epic branch's prefix read from them. Its step 3 keeps what the current segment's record holds,
-    the one the hooks were last armed from; its changes and its step-log listing are told against the last completed
+    records, the Epic branch's prefix and the limit on failed rounds read from them. Its `launch` entry records that
+    limit (ucg_records.read_limit), and it prints it, with the line that says where it read as the default and why
+    (_limit_shown). Its step 3 keeps what the current segment's record holds,
+    the one the hooks were last armed from, in a moved or a copied folder the one below the state root pin copy 1 still
+    names (launch_steps.kept_fields); its changes and its step-log listing are told against the last completed
     launch (pin_common.last_launch_segment), never against a segment a cut or refused launch left half-made, and a
     first launch tells no change. Every manifest input it does not write itself is read before it writes anything, so
-    one it cannot read refuses it with nothing written; a pin-history pair an earlier append left one line apart is
+    one it cannot read refuses it with nothing written, and so does a run-history chain that does not read where it
+    consumes a boundary declaration after a completed launch; a pin-history pair an earlier append left one line apart is
     brought level before the new segment's record, while the segment whose record carries that line is current.
 
-    Its writes, in order: the segment record's first entries, the launch plan-row record, the step-log listing, the
+    What it writes of earlier segments comes before the new segment's record. The end plan-row record is the current
+    segment's, where none stands (_write_missing_end_record): after a launch that stopped, that is the segment it left
+    half-made. The rest follows once the hooks are armed, where a launch completed before this one (_end_segment): the ends
+    of the open runs, and the `short-segment` entry of the segment that ended, the one of the last completed launch. A
+    launch stopped after any of them runs again whole, and finds the ones it wrote: it writes a closing entry again only
+    where the run-end entry after it was not reached.
+
+    Its other writes, in order: the segment record's first entries, the launch plan-row record, the step-log listing, the
     `pin-write` entry (the pin's digest and the hashes of the pin-history entries it appends), the tip record's
     segment-open entry, pin copy 1, pin copy 2, the pin-history entries, and last the `launch` entry, which carries the
     hashes of the step-log entries it consumes. A launch stopped after any write leaves a segment with no `launch`
     entry and every trigger it consumes still pending, so the next preflight launches again (_segment_launch); one
     stopped between its two pin copies leaves pin copy 1 naming its segment and the digest its `pin-write` entry
-    holds, which tells that pin pair apart from one broken any other way (pin_common.half_written_by)."""
+    holds, which tells that pin pair apart from one broken any other way (pin_common.half_written_by).
+
+    A launch that consumes a broken-state ruling refuses first where it could not keep the old pin-history copies
+    (_refuse_what_cannot_be_kept), and arms from the folder's own skill copy (launch_steps.own_skill_root). Its `opt-in`
+    entry holds the set of the last ruling it consumes, the sha256 of each old copy where it lies (_old_histories), and
+    that ruling's step-log entry; its `pin-write` entry holds the same hashes and the ruling's hash, which a launch of
+    the same ruling that stopped after it reads back (_old_history_hashes)."""
     settings = launch_steps.read_settings(project_root)
     pin_common.read_inputs(project_root)
     previous = pin_common.current_segment(common_dir)
+    source = "the --workflow-values object of this segment launch"
     if options.workflow_values is None:
         # Given no --workflow-values, as a launch run by hand from a refusal's next step is, it carries forward the run
         # values the current segment's record holds, so the new segment keeps the protection the run was given.
         carried = launch_steps.recorded_workflow_values(common_dir, previous)
+        source = "the run values of this segment launch, which was given no --workflow-values and found none to carry forward"
         if carried:
             options = _launch_options(options.epic, options.impl_artifacts, options.epic_branch_prefix, carried)
-    if previous is not None:
-        _write_missing_end_record(project_root, common_dir, previous, options.impl_artifacts, options.epic)
-    recorded = launch_steps.recorded_fields(common_dir, previous)
+            source = f"the run values this segment launch carries forward from the record of {previous}"
+    # The limit on failed rounds, read from the run values the launch records, carried ones included.
+    limit = ucg_records.read_limit(options.workflow_values)
+    rulings = [(entry, digest) for entry, digest in pending if entry["entry"] == launch_steps.BROKEN_STATE_RULING]
+    if rulings:
+        _refuse_what_cannot_be_kept(common_dir)
     # What the last completed launch recorded, a null included: the changes are told against it, and the step-log
     # entries since its listing are the ones since the last pin. None at a first launch, even one a refused first
     # launch left a record before.
     launched = None if reason == FIRST_LAUNCH else pin_common.last_launch_segment(common_dir)
+    rows = _plan_rows(project_root, options.impl_artifacts, options.epic)
+    undecidable = [] if launched is None else _undecidable_runs(common_dir, pending)
+    if previous is not None:
+        _write_missing_end_record(project_root, common_dir, previous, options.impl_artifacts, options.epic)
+    recorded = launch_steps.kept_fields(common_dir, previous)
     last = {} if launched is None else launch_steps.recorded_fields(common_dir, launched, nulls=True)
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
-    launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
+    skill_root = launch_steps.own_skill_root(project_root, common_dir) if rulings else launch_steps.SKILL_ROOT
+    launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings, skill_root)
     pin_common.level_histories(common_dir)
+    breaks_and_rearms = _end_segment(common_dir, launched, undecidable)
     # Past every segment folder, not only the current segment: a folder a stopped launch left, whose record does not
     # read, is no segment's, and a new segment never writes into it. A folder whose name reads as no time, or as one
     # no second follows (seg-99991231T235959Z), no launch made, and it is passed over.
     folders = [name for name in pin_common.segments_latest_first(common_dir) if _followed(name)]
     segment = new_segment_id(folders[0] if folders else None)
-    launch_steps.write_segment_record(common_dir, segment, _segment_fields(project_root, found, options.workflow_values))
-    rows = _plan_rows(project_root, options.impl_artifacts, options.epic)
+    launch_steps.write_segment_record(common_dir, segment, _segment_fields(project_root, found, options.workflow_values, skill_root))
     _write_plan_rows(common_dir, segment, pin_common.LAUNCH_PLAN_ROWS, "launch", options.epic, rows)
     manifest = pin_common.manifest(project_root, segment)
     listing, listing_digest = launch_steps.list_step_log(common_dir, segment, since=launched)
     version, now = _ucg_version(project_root), record_io.utc_time()
-    rulings = [entry for entry, _ in pending if entry["entry"] == launch_steps.BROKEN_STATE_RULING]
-    history = []
+    history, kept = [], {}
     if rulings:
-        names = rulings[-1].get(pin_common.ENTRIES_KEY)
+        ruling, digest = rulings[-1]
+        names, hashes = ruling.get(pin_common.ENTRIES_KEY), _old_history_hashes(common_dir, digest)
         history.append(
             {
                 "schema": pin_common.HISTORY_SCHEMA,
                 "class": pin_common.OPT_IN_CLASS,
                 "reason": launch_steps.BROKEN_STATE_RULING,
                 pin_common.ENTRIES_KEY: names if isinstance(names, list) else [],
-                "old_copy_hashes": _old_history_hashes(common_dir),
+                _OLD_COPY_HASHES: hashes,
+                _RULING_ENTRY: {"sha256": digest, **{key: ruling[key] for key in _RULING_FIELDS if ruling.get(key) is not None}},
                 "segment": segment,
                 "written_at": now,
             }
         )
+        kept = {_OLD_COPY_HASHES: hashes, _RULING_ENTRY: digest}
     history.append(
         {
             "schema": pin_common.HISTORY_SCHEMA,
@@ -3096,7 +3413,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     )
     consumed = [digest for _, digest in pending]
     carried = [pin_common.entry_hash(entry) for entry in history]
-    launch_steps.write_segment_record(common_dir, segment, [_pin_write(reason, now, manifest["digest"], carried)])
+    launch_steps.write_segment_record(common_dir, segment, [{**_pin_write(reason, now, manifest["digest"], carried), **kept}])
     _write_segment_open(project_root, common_dir, segment, options.epic_branch, options.protected)
     pin_common.write_pin(common_dir, manifest, segment_id=segment, ucg_version=version)
     if rulings:
@@ -3111,7 +3428,8 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         **_remote(project_root),
         "bmad_release": _bmad_release(project_root),
         "permissions_allow": _permissions_allow(project_root),
-        "minimum_gated_stories": MINIMUM_GATED_STORIES,
+        "minimum_gated_stories": metrics_sources.minimum_gated_stories(version),
+        ucg_records.LIMIT_KEY: limit.value,
         launch_steps.LISTING_DIGEST_KEY: listing_digest,
         launch_steps.CONSUMED_KEY: consumed,
         pin_common.CARRIED_KEY: carried,
@@ -3125,7 +3443,20 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         "pin_digest": manifest["digest"],
         "consumed": consumed,
         "step_log_listing": listing,
+        "breaks_and_rearms": breaks_and_rearms,
+        **_limit_shown(limit, source),
     }
+
+
+def _written_ruling(pending: list) -> dict:
+    """What the pin-history entry of a pin break takes from `pending`, the rulings it consumes: the written ruling, its
+    class and the story boundary of the latest one that holds a written ruling, text that is not blank, each value as it
+    stands. A ruling the operator added by hand may hold none of the three, or not all: a key that ruling leaves out, or
+    holds null under, is left out here, and nothing is taken from an earlier one in its place."""
+    for entry, _ in reversed(pending):
+        if isinstance(entry.get("ruling"), str) and entry["ruling"].strip():
+            return {key: entry[key] for key in ("ruling", "ruling_class", "boundary") if entry.get(key) is not None}
+    return {}
 
 
 def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list, options: argparse.Namespace) -> dict:
@@ -3133,9 +3464,10 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
     appended to its record in the place of step 7. Every manifest input, the launch plan-row record this segment's
     launch wrote included, is read before it writes anything, so one it cannot read refuses it with nothing written.
     Its writes, in order: the `pin-break` entry (what it armed, its listing's digest and the pin's), the `pin-write`
-    entry, pin copy 1, pin copy 2, the pin-history entry, and last the `pin-break-consumed` entry, which carries the
-    hashes of the step-log entries it consumes: a pin break stopped after any write leaves the ruling pending, and the
-    next preflight runs it again."""
+    entry, pin copy 1, pin copy 2, the pin-history entry, which holds what the operator's ruling says (_written_ruling),
+    and last the `pin-break-consumed` entry, which carries the hashes of the step-log entries it consumes: a pin break
+    stopped after any write leaves the ruling pending, and the next preflight runs it again. It prints the limit on
+    failed rounds the segment's launch recorded, which it keeps whatever its options hold."""
     settings = launch_steps.read_settings(project_root)
     pin_common.read_inputs(project_root, segment)
     recorded = launch_steps.recorded_fields(common_dir, segment)
@@ -3156,6 +3488,7 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
         "old_pin_digest": pinned[-1] if pinned else None,
         "new_pin_digest": manifest["digest"],
         "written_at": now,
+        **_written_ruling(pending),
     }
     consumed = [digest for _, digest in pending]
     carried = [pin_common.entry_hash(ruling)]
@@ -3184,6 +3517,8 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
         "pin_digest": manifest["digest"],
         "consumed": consumed,
         "step_log_listing": listing,
+        # The limit the segment's launch recorded, which a pin break keeps: it reads none from its option.
+        **_limit_shown(ucg_records.recorded_limit(common_dir, segment), f"the record of {segment}"),
     }
 
 
@@ -3238,7 +3573,7 @@ def _baseline_kept(project_root: Path, common_dir: Path) -> None:
             f"{ucg_records.record_path('pin-copy-1', common_dir)}, and pin copy 2, "
             f"{ucg_records.record_path('pin-copy-2', common_dir)}, with their pin histories) as broken, and a new pin "
             f"would hide that. The way out: {pin_common.BROKEN_PIN_WAY_OUT}: "
-            f"{pin_common.operator_appends(launch_steps.BROKEN_STATE_RULING, common_dir)}; then run preflight again."
+            f"{launch_steps.way_to_entry(launch_steps.BROKEN_STATE_RULING, common_dir, [project_root])}; then run preflight again."
         )
     held: list[tuple[str, str]] = []
     for kind in ("pin-copy-1", "pin-copy-2"):
@@ -3280,7 +3615,8 @@ def _baseline_kept(project_root: Path, common_dir: Path) -> None:
         "UCG could not launch the segment: this repository's latest segment holds no completed launch, so a launch is "
         f"due, but files the pin hashes{named} no longer hash to the digest the pin holds, and a launch takes changed "
         "files as its baseline only where a step-log entry accepts them. The way out: a pin-break ruling in the step "
-        f"log, which the next segment launch consumes: {pin_common.operator_appends(launch_steps.PIN_BREAK_RULING, common_dir)}; "
+        "log, which the next segment launch consumes: "
+        f"{launch_steps.way_to_entry(launch_steps.PIN_BREAK_RULING, common_dir, [project_root])}; "
         "or the files put back as the pin hashed them; then run preflight again."
     )
 
@@ -3354,9 +3690,13 @@ def _launch_lock(common_dir: Path):
         yield
 
 
-def _unusable(error: OSError) -> str:
+def _unusable(error: OSError, project_root: Path) -> str:
     """The words of a launch refusal for `error`, an OSError on a file the launch reads or writes past the state
-    root's making: the file, the system's reason and the way out, on one line."""
+    root's making: what stands in the way at the launch lock's or the state root's place (launch_steps.in_the_way), else
+    the file and the system's reason; and the way out, on one line."""
+    obstacle = launch_steps.in_the_way(error, project_root)
+    if obstacle is not None:
+        return obstacle.replace("\n", " ")
     path = error.filename if error.filename is not None else "a file under the state root"
     reason = error.strerror or type(error).__name__
     return f"{path} cannot be read or written ({reason}); make it readable and writable for this account again".replace("\n", " ")
@@ -3423,7 +3763,10 @@ def main(argv: list[str] | None = None) -> int:
         "slot UCG's guard wrote for this call, and exits 1, not armed, with "
         "the refusal as the first of the reasons, where there is none; with "
         "--story it then appends the story's start to the segment's tip "
-        "record, and exits 1 with nothing on stdout where it cannot. When "
+        "record, and exits 1 with nothing on stdout where it cannot; a start "
+        "the limit on failed rounds stops (max_failed_rounds) exits 1, not "
+        "armed, on the route failed-round-limit, with the stop as the last "
+        "of the reasons. When "
         "set, --epic, --tea-config, and the "
         "other mechanical preflight checks do not run.",
     )
@@ -3440,6 +3783,16 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="assert-armed only: --story names a story this call reads and "
         "does not start. The manifest is the same, and no start is recorded.",
+    )
+    parser.add_argument(
+        "--fix-round",
+        choices=ucg_records.FIX_ROUND_LOOPS,
+        help="assert-armed with --story only, and never with --no-start: the "
+        "start opens a fix round of the story, and names the loop that sent it "
+        "back, the gate or the code review. Where the start is recorded, its "
+        "story-start entry records it, with the story's count of failed rounds "
+        "after the start; it starts no segment action, and the manifest is the "
+        "same.",
     )
     parser.add_argument(
         "--run-id",
@@ -3468,6 +3821,9 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    if args.fix_round is not None and not (args.assert_armed and args.story and not args.no_start):
+        parser.error("--fix-round goes with a story start alone: --assert-armed with --story, and no --no-start")
+
     # Preserve the normal-mode contract: --epic and --tea-config are required
     # unless --rollup is in effect. parser.error() reproduces argparse's usage
     # line + "error:" message and exits 2, exactly as required=True did.
@@ -3486,7 +3842,8 @@ def main(argv: list[str] | None = None) -> int:
 
     # The self-check let preflight start on the interpreter it runs on, the recorded start path being gone: only a due
     # segment launch records a new one.
-    gone = start_check.gone_start_path()
+    read_the_old_root()
+    gone = start_check.gone_start_path(old=True)
     if gone is not None and (args.rollup or args.assert_armed or not _launch_due_here()):
         print(_gone_refusal(gone), file=sys.stderr)
         return 1
@@ -3536,11 +3893,18 @@ def main(argv: list[str] | None = None) -> int:
             manifest["handoff"] = call.handoff._asdict()
         if call is not None and args.story and not args.no_start:
             try:
-                _record_story_start(project_root, call, args.story, manifest["checks"])
+                started = _record_story_start(project_root, call, args.story, manifest["checks"], args.fix_round)
             except (OSError, ValueError) as error:  # a RecordError, and a text no UTF-8 record can hold, are ValueErrors
-                said = _unusable(error) if isinstance(error, OSError) else error
+                said = _unusable(error, project_root) if isinstance(error, OSError) else error
                 print(f"UltraCode-Goal: preflight_check.py could not record the story start: {said}. Then make the same call again.", file=sys.stderr)
                 return 1
+            for grant in () if started.rounds is None else started.rounds.grants:
+                print(_grant_line(args.story, grant), file=sys.stderr)
+            if started.line is not None:
+                print(started.line, file=sys.stderr)
+                manifest.update(armed=False, reasons=[*manifest["reasons"], started.line])
+            if started.stopped:
+                manifest["checks"]["story"]["route"] = _LIMIT_ROUTE
         print(json.dumps(manifest, indent=2))
         return 0 if manifest["armed"] else 1
 
@@ -3566,11 +3930,13 @@ def main(argv: list[str] | None = None) -> int:
         print(f"UCG could not launch the segment: {refusal}, then run preflight again.", file=sys.stderr)
         return 1
     except OSError as error:
-        print(f"UCG could not launch the segment: {_unusable(error)}, then run preflight again.", file=sys.stderr)
+        print(f"UCG could not launch the segment: {_unusable(error, project_root)}, then run preflight again.", file=sys.stderr)
         return 1
     if launch is not None:
         report["launch"] = launch
-    start = start_check.pinned_start_path(project_root)
+    if launch is None or "segment" not in launch:
+        report.update(_recorded_limit_shown(project_root))
+    start = start_check.pinned_start_path(project_root, old=True)
     report["start_path"] = start
     report["start_path_quoted"] = None if start is None else start_check.quoted(start)
     spelling = _spelling_line(project_root, start) if launch is not None and "segment" in launch else None
@@ -3610,7 +3976,8 @@ def _spelling_line(project_root: Path, start: str | None) -> str | None:
     """The line a launch prints where its project root, the skill root it arms from or the start path holds an ASCII
     digit right after a character past ASCII: each such path, and the spelling a kernel call must give it and every
     path under it (`start_check.quoted`); None where none does."""
-    paths = (("the project root", str(project_root)), ("the skill root", launch_steps.SKILL_ROOT), ("the start path", start))
+    [skill_root, *_] = [*launch_steps.hook_roots(launch_steps.read_settings(project_root)), launch_steps.SKILL_ROOT]
+    paths = (("the project root", str(project_root)), ("the skill root", skill_root), ("the start path", start))
     named = [
         f"{label} {path} as {start_check.quoted(path)}"
         for label, path in paths

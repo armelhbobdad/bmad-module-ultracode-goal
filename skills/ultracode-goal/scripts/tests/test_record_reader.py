@@ -11,7 +11,8 @@
 - `test_one_rule_for_a_damaged_record`: a later segment folder whose record holds a line that is not a whole entry
   before its last whole entry, naming another start path, does not read, for the pin library, the kernel's
   self-check, the guard and the Stop hook alike: each takes the earlier segment, whose start path the hooks then
-  run on. A cut-off piece after the record's last whole entry is left out, and the folder stays current for all.
+  run on. So does a folder with a pipe in the place of its record, which holds no reader. A cut-off piece after the
+  record's last whole entry is left out, and the folder stays current for all.
 - `test_folder_named_with_other_digits`: a folder whose name has digits past ASCII where a segment id has its
   digits, holding a record that names another start path, is no segment for any reader: the guard and the Stop hook
   read the launched segment's record, with no traceback.
@@ -151,7 +152,10 @@ def _line(entry: dict) -> bytes:
     return (json.dumps({"schema": 1, **entry}, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
 
 
-@pytest.mark.parametrize("record", ["a-damaged-line-before-the-last-whole-entry", "a-cut-off-piece-after-the-last-whole-entry"])
+@pytest.mark.parametrize(
+    "record",
+    ["a-damaged-line-before-the-last-whole-entry", "a-pipe-in-the-place-of-the-record", "a-cut-off-piece-after-the-last-whole-entry"],
+)
 def test_one_rule_for_a_damaged_record(record, launch_repository, monkeypatch, tmp_path):
     fixture = launch_repository
     monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(fixture.state_base))
@@ -163,6 +167,9 @@ def test_one_rule_for_a_damaged_record(record, launch_repository, monkeypatch, t
     if record.startswith("a-damaged-line"):
         # A line no reader can take as a whole entry, then a whole entry naming another start path.
         later.write_bytes(b'{"schema":1,"entry":"interpre\n' + _line({"entry": "interpreter", "start_path": other}))
+        expected = (launched["segment"], start)
+    elif record.startswith("a-pipe"):
+        os.mkfifo(later)
         expected = (launched["segment"], start)
     else:
         # The record's whole entries name the launched start path; a piece cut off after them is left out.

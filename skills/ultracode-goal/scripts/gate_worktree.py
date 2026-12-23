@@ -42,6 +42,12 @@ appended once git is done:
   unlocked, on the commit and with a clean status, the gate starts.
 - ``gate-worktree-removed``: the story and the path.
 
+An ``add`` killed part-way through its append leaves a piece of its
+``gate-start`` entry at the end of the record, which no reader takes for an
+entry, while the worktree it made stands. So each call, of any story, first
+appends that entry again, whole, where the piece is the start of the one a gate
+worktree there would have and has not: the append names the piece as cut off.
+
 git runs with the repository's own hooks and settings where it makes or removes
 the worktree (``lib/git_call.py``).
 
@@ -116,17 +122,18 @@ def _commit(project_root: str, named: str) -> str:
     return done.stdout.strip()
 
 
-def _listed(project_root: str, worktree: str) -> dict[str, str] | None:
-    """What git lists of the worktree at `worktree`, the rest of each line by its first word; None where it lists none
-    there."""
+def _worktrees(project_root: str) -> dict[str, dict[str, str]]:
+    """What git lists of each worktree of the repository, the rest of each line by its first word, by its path."""
     done = git_call(["git", "worktree", "list", "--porcelain"], cwd=project_root, write=False, encoding="utf-8", errors="surrogateescape")
     if done.returncode != 0:
         raise GateWorktreeRefused(f"git cannot list the repository's worktrees: {_said(done)}")
-    for entry in done.stdout.split("\n\n"):
-        lines = entry.split("\n")
-        if lines[0] == f"worktree {worktree}":
-            return {name: rest for name, _, rest in (line.partition(" ") for line in lines)}
-    return None
+    listed = [{name: rest for name, _, rest in (line.partition(" ") for line in entry.split("\n"))} for entry in done.stdout.split("\n\n")]
+    return {held["worktree"]: held for held in listed if "worktree" in held}
+
+
+def _listed(project_root: str, worktree: str) -> dict[str, str] | None:
+    """What git lists of the worktree at `worktree`; None where it lists none there."""
+    return _worktrees(project_root).get(worktree)
 
 
 def _standing(project_root: str, worktree: str) -> dict[str, str] | None:
@@ -156,9 +163,36 @@ def _made_whole(project_root: str, worktree: str, commit: str) -> bool:
     return status.returncode == 0 and not status.stdout
 
 
+def _entry(name: str, story: str, worktree: str, **more: str) -> dict:
+    return {"schema": _SCHEMA, "entry": name, "story": story, "worktree": worktree, **more, "written_at": record_io.utc_time()}
+
+
 def _append(record: Path, name: str, story: str, worktree: str, **more: str) -> None:
-    entry = {"schema": _SCHEMA, "entry": name, "story": story, "worktree": worktree, **more, "written_at": record_io.utc_time()}
-    record_io.append(record, entry)
+    record_io.append(record, _entry(name, story, worktree, **more))
+
+
+def _append_cut_off(project_root: str, record: Path, folder: str) -> None:
+    """Append again the gate-start entry an `add` killed part-way through its append left a piece of at the end of the
+    record: the one a worktree of a gate in `folder` would have, on the commit git lists it on, where the piece is the
+    start of that entry's line up to its time. One with its entry on record is not that worktree, nor one git holds as
+    locked, whose `add` was killed before its append. A piece of any other line stays, for the next append to name."""
+    launch_steps.refuse_special_file(record)
+    data = record.read_bytes() if record.exists() else b""
+    piece = data[len(record_io.whole_part(data)) :]
+    if not piece:
+        return
+    latest = {entry.get("worktree"): entry.get("entry") for entry in launch_steps.read_log(record, _SCHEMA)}
+    for worktree, held in _worktrees(project_root).items():
+        parent, name = os.path.split(worktree)
+        if parent != folder or not name.startswith(WORKTREE_PREFIX) or latest.get(worktree) == GATE_START_ENTRY or "locked" in held:
+            continue
+        entry = _entry(GATE_START_ENTRY, name.removeprefix(WORKTREE_PREFIX), worktree, commit=held.get("HEAD", ""))
+        # The line's keys are in order, the time last.
+        known = record_io.encode_line(entry).partition(b'"written_at"')[0]
+        if not (piece.startswith(known) or known.startswith(piece)):
+            continue
+        record_io.append(record, entry)
+        return
 
 
 def remove_worktree(project_root: str, record: Path, story: str, worktree: str) -> bool:
@@ -208,6 +242,7 @@ def _run(args: argparse.Namespace) -> dict:
     commit = _commit(args.project_root, args.commit) if args.action == "add" else None
     record.parent.mkdir(parents=True, exist_ok=True)
     with record_io.held_lock(record.parent / _LOCK):
+        _append_cut_off(args.project_root, record, os.path.dirname(worktree))
         removed = remove_worktree(args.project_root, record, args.story, worktree)
         if commit is None:
             return {"worktree": worktree, "removed": removed}

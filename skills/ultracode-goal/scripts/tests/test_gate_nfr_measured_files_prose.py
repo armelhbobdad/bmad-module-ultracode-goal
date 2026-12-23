@@ -20,13 +20,15 @@ the assessor, so two files of one name do not overwrite each other. On a cycle
 that rebuilds the worktree the copy is made after the rebuild, which would
 discard it, as the worktree's removal does once the verdict is recorded.
 
-After a move of an acceptance criterion, or once an AC amendment is closed, no
-commit carries the edit before the story advances, so the worktree's story file
-and each oracle source the operator edited still state the old AC, and the gate
-already names the main-tree story file to trace. The paragraph now has the
-conductor, on those gate cycles, copy the criteria out of that file (a
-decomposed child's parent's), not the file itself, and hand each other
-`oracle=` source of the `.moved-<story_id>` record from the main tree. An
+After a move of an acceptance criterion, or once an AC amendment or a planning
+change is closed, no commit carries the edit before the story advances, so the
+worktree's story file and each oracle source or planning document the operator
+edited still state the old AC or the old plan, and the gate already names the
+main-tree story file to trace. The paragraph now has the conductor, on those
+gate cycles, copy the criteria out of that file (a decomposed child's
+parent's), not the file itself, and hand each other `oracle=` source of the
+`.moved-<story_id>` record, and each other document the planning change's
+escalation named, from the main tree. An
 `oracle=` line can name the story file, which the operator edits when the
 moved-AC check refuses, so "other" keeps that file out of the assessor's hands
 even then, as the test reviewer's paragraph keeps it. The sentence names the amendment and
@@ -85,10 +87,11 @@ _COPY = (
     "rebuild when it has one, which would discard them, as the worktree's removal does once the verdict is recorded."
 )
 _MAIN_TREE = (
-    "On each gate cycle that names the main-tree story file to trace, after a move or once an AC amendment is "
-    "closed, copy the criteria out of that file (a decomposed child's parent's), not the file itself, and hand each "
-    "other `oracle=` source of the `.moved-<story_id>` record from the main tree, since the worktree's copies still "
-    "state the old AC."
+    "On each gate cycle that names the main-tree story file to trace, after a move or once an AC amendment or a "
+    "planning change is closed, copy the criteria out of that file (a decomposed child's parent's), not the file "
+    "itself, and hand each other `oracle=` source of the `.moved-<story_id>` record, and each other document the "
+    "planning change's escalation named, from the main tree, since the worktree's copies still state the old AC or the "
+    "old plan."
 )
 
 # The text they build on.
@@ -411,20 +414,20 @@ def test_a_cycle_without_an_automate_pass_has_no_rebuild():
     )
 
 
-# --- after a move or an amendment, the criteria come from the main tree -----------
+# --- after a move, an amendment or a planning change, the criteria come from the main tree
 
 _CRITERIA = re.compile(
-    r"On each gate cycle that names the main-tree story file to trace, after a move or once an AC amendment is "
-    r"closed, copy the criteria out of that file \(a decomposed child's parent's\), " + _IN_SENTENCE
-    + r", since the worktree's copies still state the old AC\."
+    r"On each gate cycle that names the main-tree story file to trace, after a move or once an AC amendment or a "
+    r"planning change is closed, copy the criteria out of that file \(a decomposed child's parent's\), " + _IN_SENTENCE
+    + r", since the worktree's copies still state the old AC or the old plan\."
 )
 
 
 def _criteria_come_from_the_main_tree(rule: str) -> bool:
-    """On a cycle after a move or a closed amendment, the criteria handed are
-    copied out of the main tree's story file the cycle names to trace, a
-    decomposed child's parent's, and the sentence says why: the worktree's copy
-    states the old AC."""
+    """On a cycle after a move, a closed amendment or a closed planning change,
+    the criteria handed are copied out of the main tree's story file the cycle
+    names to trace, a decomposed child's parent's, and the sentence says why:
+    the worktree's copy states the old AC, or the old plan."""
     return _CRITERIA.search(_flat(rule)) is not None
 
 
@@ -440,36 +443,39 @@ def test_criteria_predicate_rejects_the_text_without_the_sentence():
     ("old", "new"),
     [
         pytest.param("On each gate cycle that names", "On the first gate cycle that names", id="first-cycle-only"),
-        pytest.param("after a move or once an AC amendment is closed,", "after a move,", id="amendment-dropped"),
-        pytest.param("after a move or once an AC amendment is closed,", "once an AC amendment is closed,",
-                     id="move-dropped"),
-        pytest.param("once an AC amendment is closed,", "once an AC amendment is proposed,", id="before-the-close"),
+        pytest.param("or once an AC amendment or a planning change is closed,", "or once a planning change is closed,",
+                     id="amendment-dropped"),
+        pytest.param("or once an AC amendment or a planning change is closed,", "or once an AC amendment is closed,",
+                     id="planning-change-dropped"),
+        pytest.param("after a move or once an AC amendment", "once an AC amendment", id="move-dropped"),
+        pytest.param("or a planning change is closed,", "or a planning change is proposed,", id="before-the-close"),
         pytest.param("names the main-tree story file to trace", "names the worktree's story file to trace",
                      id="worktree-file-named"),
         pytest.param("names the main-tree story file to trace", "names a story file to trace", id="tree-unnamed"),
         pytest.param("copy the criteria out of that file", "copy the criteria out of the worktree's story file",
                      id="worktree-criteria"),
         pytest.param(" (a decomposed child's parent's)", "", id="child-without-its-parent"),
-        pytest.param(", since the worktree's copies still state the old AC.", ".", id="why-dropped"),
+        pytest.param(", since the worktree's copies still state the old AC or the old plan.", ".", id="why-dropped"),
     ],
 )
 def test_criteria_predicate_rejects_a_one_clause_mutant(old, new):
     assert not _criteria_come_from_the_main_tree(_mutant(_rule(), old, new))
 
 
-# --- and each other oracle source of the moved-AC record from the main tree -------
+# --- and each other oracle source and planning document from the main tree --------
 
 _SOURCES = re.compile(
-    r"after a move or once an AC amendment is closed, " + _IN_SENTENCE + r" and hand each (?:other )?`oracle=` "
-    r"source of the `\.moved-<story_id>` record from the main tree, since the worktree's copies still state the old "
-    r"AC\."
+    r"after a move or once an AC amendment or a planning change is closed, " + _IN_SENTENCE + r" and hand each "
+    r"(?:other )?`oracle=` source of the `\.moved-<story_id>` record, and each other document the planning change's "
+    r"escalation named, from the main tree, since the worktree's copies still state the old AC or the old plan\."
 )
 
 
 def _oracle_sources_come_from_the_main_tree(rule: str) -> bool:
-    """On the same cycles, each `oracle=` source the record lists is handed from
-    the main tree, where the operator's edit is. Which of them is handed, every
-    one but the story file, is the exemption's predicate below."""
+    """On the same cycles, each `oracle=` source the record lists, and each
+    document the planning change's escalation named, is handed from the main
+    tree, where the operator's edit is. Which of them is handed, every one but
+    the story file, is the exemption's predicate below."""
     return _SOURCES.search(_flat(rule)) is not None
 
 
@@ -484,12 +490,13 @@ def test_sources_predicate_rejects_the_text_without_the_sentence():
 @pytest.mark.parametrize(
     ("old", "new"),
     [
-        pytest.param(" and hand each other `oracle=` source of the `.moved-<story_id>` record from the main tree", "",
+        pytest.param(" and hand each other `oracle=` source of the `.moved-<story_id>` record,", "",
                      id="sources-dropped"),
+        pytest.param(", and each other document the planning change's escalation named,", "", id="documents-dropped"),
         pytest.param("hand each other `oracle=` source", "hand the first other `oracle=` source", id="one-source"),
-        pytest.param("record from the main tree,", "record from the gate worktree,", id="worktree-sources"),
+        pytest.param("named, from the main tree,", "named, from the gate worktree,", id="worktree-sources"),
         pytest.param("of the `.moved-<story_id>` record", "of the `.regate-<story_id>` marker", id="wrong-record"),
-        pytest.param(", since the worktree's copies still state the old AC.", ".", id="why-dropped"),
+        pytest.param(", since the worktree's copies still state the old AC or the old plan.", ".", id="why-dropped"),
     ],
 )
 def test_sources_predicate_rejects_a_one_clause_mutant(old, new):

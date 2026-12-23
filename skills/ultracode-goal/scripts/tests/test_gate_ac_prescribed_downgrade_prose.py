@@ -328,12 +328,14 @@ def test_the_paragraph_pin_rejects_a_mutant(old, new, lost):
 def test_the_route_as_it_stood_meets_none_of_it():
     gate = _read(_GATE)
     pre = _gate_pre_edit(gate)
-    assert _HEAD not in pre and _KIND not in pre and _CLAUSE not in pre
+    assert _HEAD not in pre and _CLAUSE not in pre
+    # The kind stands outside the paragraph once: in what the route says of the readings its call comes after.
+    assert pre.count(_KIND) == pre.count(f"only when neither takes `escalate` with `kind` `{_KIND}`") == 1
     assert len(gate) - len(pre) == 2 + len(_raw_paragraph(gate)) + len(_CLAUSE)
     old_reloop = _reloop_bullet(pre)
-    # The route on main: every downgrade went through correct-course and a re-run.
+    # The route with no such paragraph: every downgrade goes through the fix and a re-run.
     assert "or a production signal downgraded an advance" in old_reloop
-    assert "Otherwise, run `bmad-correct-course` to diagnose and adjust, then re-run the story" in old_reloop
+    assert re.search(r"Otherwise, run the fix, [^.]*`references/execute\.md` hands [^.]*, then re-run the story", old_reloop)
     # On main the red-backfill paragraph followed the bullet's first paragraph.
     assert _RERUN + " Re-run the gate after.\n\n  " + _RED_BACKFILL_HEAD in pre
     assert sorted(name for name, check in _CHECKS.items() if not check(_flat(old_reloop))) == sorted(_CHECKS)
@@ -754,7 +756,9 @@ def test_no_script_names_the_kind_and_a_resume_stops_on_it(tmp_path: Path, monke
         patch.setattr(drive_epic, "HANDOFF_KINDS", drive_epic.HANDOFF_KINDS | {_KIND})
         assert not _stops_on_it(preflight_check, drive_epic, impl, tmp_path, started)
     with monkeypatch.context() as patch:
-        patch.setattr(preflight_check, "_HANDOFF_KINDS", preflight_check._HANDOFF_KINDS | {_KIND})
+        from lib import escalations  # the reader preflight_check.py takes a resume's answer from
+
+        patch.setattr(escalations, "HANDOFF_KINDS", escalations.HANDOFF_KINDS | {_KIND})
         assert not _stops_on_it(preflight_check, drive_epic, impl, tmp_path, started)
     # /ucg-resolve's close, keyed by the id red_ids.py mints, is read as closed.
     rid = red_ids.mint_id(_SIDECAR["kind"], _SIDECAR["source"], _SIDECAR["decision_needed"])

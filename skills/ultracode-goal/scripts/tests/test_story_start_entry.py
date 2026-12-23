@@ -49,7 +49,9 @@ on, the stories a segment gated, and the entry of each start of a run.
   story it is on; `test_no_start_belongs_to_the_armed_check`: without
   `--assert-armed` the option is refused.
 - `test_refused_where_the_start_cannot_be_recorded`: one line on stderr that
-  names the cause and the way out, nothing on stdout, exit 1 and no entry.
+  names the cause and the way out, nothing on stdout, exit 1 and no entry; where
+  the cause is the tip record the entry would go to, which does not read, the
+  start stops instead, its line in the manifest too, and nothing is appended.
 - `test_a_damaged_record_the_run_has_no_part_in`: an older segment's record,
   and a file that is no segment's, stop no start.
 - `test_a_start_beside_a_lost_tip_record`: a start makes the record again.
@@ -369,6 +371,9 @@ def test_entry_fields(case, launch_repository, tmp_path):
         "program_valued_git_keys": ["alias.sample"],
         "interpreter": {"real_path": os.path.realpath(pinned.start_path), "version": platform.python_version()},
         "story_outcome": None,
+        "failed_rounds": {"fix_round": None, "count": 0, "counted": False, "repeat": False, "gate_starts": 0, "resets": 0},
+        "failed_rounds_carried": {"counted_gate_starts": None, "counted_tip": None, "most_gate_starts": 0, "step_resets": 0},
+        "failed_round_stop": None,
     }
 
 
@@ -770,7 +775,8 @@ def test_previous_outcome_recorded(case, launch_repository, tmp_path):
     held = entry["story_outcome"]
     assert _told(held) == expected, held
     if expected is not None:
-        assert set(held) == {"story", "outcome", "reasons"}
+        # A story that passed its gate holds the number of its gate-start entries too.
+        assert set(held) == {"story", "outcome", "reasons", *(("gate_starts",) if held["outcome"] in ("advance", "defer") else ())}
         assert held["reasons"] and all(isinstance(reason, str) for reason in held["reasons"])
         assert named in " ".join(held["reasons"]), held
     # Whatever the outcome reads, the start stands and turns no RED.
@@ -1028,10 +1034,13 @@ _STOPPED = {
     "no-current-segment": (_no_segment_record, "run preflight_check.py"),
     "a-tip-record-that-is-no-log": (_in_tip_record(b"sample\n"), "put its lines back as UCG wrote them, outside the session"),
     "a-tip-record-of-a-newer-release": (_in_tip_record(b'{"schema":2}\n'), "install that release or a later one"),
-    "a-tip-record-that-is-a-folder": (_folder_in_its_place, "make it readable and writable for this account again"),
+    "a-tip-record-that-is-a-folder": (_folder_in_its_place, "it is no regular file"),
     "a-pin-of-a-newer-release": (_newer_pin, "install that release or a later one"),
     "a-story-id-no-record-can-hold": (None, "'utf-8' codec can't encode"),
 }
+# The cases whose cause is the tip record the entry would go to, which does not read: the start stops for it, and its
+# line names the record and its restore.
+_STOPS_THE_START = ("a-tip-record-that-is-no-log", "a-tip-record-of-a-newer-release", "a-tip-record-that-is-a-folder")
 
 
 @pytest.mark.parametrize("case", list(_STOPPED))
@@ -1042,8 +1051,16 @@ def test_refused_where_the_start_cannot_be_recorded(case, launch_repository, tmp
     path = stop(pinned) if stop is not None else None
     held = pinned.tip_file().read_bytes() if pinned.tip_file().is_file() else None
     done = pinned.session(pinned.start(_FIRST if stop is not None else _FIRST + "-\udcff")).done
-    assert (done.returncode, done.stdout) == (1, ""), done.stderr
     said = [line for line in done.stderr.splitlines() if not line.startswith("note: ")]
+    if case in _STOPS_THE_START:
+        manifest = json.loads(done.stdout)
+        assert (done.returncode, manifest["armed"], manifest["checks"]["story"]["route"]) == (1, False, "failed-round-limit"), done.stderr
+        assert len(said) == 1 and said[0] == manifest["reasons"][-1], done.stderr
+        assert said[0].startswith(f"UltraCode-Goal: the story {_FIRST} stops: ") and said[0].endswith("then make the same call again."), said[0]
+        assert says in said[0] and str(path) in said[0], said[0]
+        assert (pinned.tip_file().read_bytes() if pinned.tip_file().is_file() else None) == held
+        return
+    assert (done.returncode, done.stdout) == (1, ""), done.stderr
     assert len(said) == 1 and said[0].startswith("UltraCode-Goal: preflight_check.py could not record the story start: "), done.stderr
     assert says in said[0] and said[0].endswith("Then make the same call again."), said[0]
     if case not in ("no-current-segment", "a-story-id-no-record-can-hold"):

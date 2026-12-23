@@ -75,12 +75,20 @@ for an authority script and 0 for a reporter::
   locale's codec, so a GB18030, GBK, Big5, Big5-HKSCS or EUC-JP locale
   gives one UCG cannot read its UTF-8 paths in; Python 3.15 runs in UTF-8
   mode by default, and is never refused.
+  In a moved or a copied repository folder the records lie below the state
+  root pin copy 1 still names. The two scripts that clear such a folder
+  (``OLD_ROOT_SCRIPTS``, preflight and ``resolve_write.py``) read the
+  recorded start path there, and run on it; one a launch stopped before pin
+  copy 1 recorded under the current state root is one they run on too
+  (``compared_starts``). Every other kernel script reads the current
+  state root alone, where such a folder has no record yet.
 - ``gone_start_path(where)``: the start path ``pinned_start_path`` gives,
   where no file stands there any more (a link that leads nowhere
   included); None otherwise.
 - ``pinned_start_path(where)``: the start path the self-check compares with,
   on the repository of ``where`` (the working folder when it is None), or None
-  where the self-check returns before comparing. Preflight prints it.
+  where the self-check returns before comparing. Preflight prints it. Given
+  ``old``, both read it as the self-check of ``OLD_ROOT_SCRIPTS`` does.
 - ``printed_command(script, name)``: the command a kernel script prints for
   the operator to start the kernel script ``name`` beside ``script``: the
   accepted command where the working folder's repository has a pinned start
@@ -152,6 +160,9 @@ KERNEL_FLAGS = ("-I", "-S", "-B")
 # The kernel script whose segment launch records a start path: the one the self-check lets start on the interpreter it
 # runs on where the recorded start path is gone.
 PREFLIGHT = "preflight_check.py"
+# The two kernel scripts that clear a moved or a copied repository folder, and so read the start path, the `git` path and
+# their handoff slot below the state root pin copy 1 still names there (ucg_records.old_root).
+OLD_ROOT_SCRIPTS = (PREFLIGHT, "resolve_write.py")
 # The recovery command, which the operator types under `uv run --no-config` and which records a new start path where
 # no segment launch is due.
 REARM = "rearm.py"
@@ -215,15 +226,16 @@ def encoding(status: int, script: str) -> None:
     sys.exit(status)
 
 
-def recorded_start_path(common_dir) -> str | None:
+def recorded_start_path(common_dir, root=None) -> str | None:
     """The start path the current segment's record holds in its latest entry that has one, on the repository whose
-    git common dir is `common_dir`; None where no segment, no record or no such entry can be read."""
+    git common dir is `common_dir`; None where no segment, no record or no such entry can be read. With `root`, the
+    records read are those below that state root (ucg_records.old_root)."""
     from lib import pin_common, record_io, ucg_records
 
-    segment = pin_common.current_segment(common_dir)
+    segment = pin_common.current_segment(common_dir, root)
     if segment is None:
         return None
-    path = ucg_records.record_path("segment-record", common_dir, segment_id=segment, name=pin_common.SEGMENT_RECORD)
+    path = ucg_records.path_below(root, "segment-record", common_dir, segment_id=segment, name=pin_common.SEGMENT_RECORD)
     try:
         entries = record_io.read_lines(path, schema=pin_common.SEGMENT_SCHEMA)
     except (OSError, ValueError):
@@ -264,27 +276,57 @@ def accepted_command(start: str, script: str) -> str:
     return " ".join([quoted(start), *KERNEL_FLAGS, quoted(os.path.abspath(script))])
 
 
-def pinned_start_path(where=None) -> str | None:
-    """The recorded start path of the repository of `where`, the working folder when it is None, found as every
-    kernel script finds its common dir; None where that folder lies in no repository, in one with no pin witness,
-    or where no record holds a start path."""
+def compared_starts(common_dir, old: bool = False) -> list[str]:
+    """The start paths a kernel script may run on, on the repository whose git common dir is `common_dir`: the recorded
+    one alone. With `old`, which the scripts of OLD_ROOT_SCRIPTS give, in a moved or a copied folder the one recorded
+    below the state root pin copy 1 names comes first, the one the guard armed there lets a call through on, and the one
+    under the current state root after it, where a launch stopped before it wrote pin copy 1 left one."""
+    from lib import ucg_records
+
+    root = ucg_records.old_root(common_dir) if old else None
+    roots = [None] if root is None else [root, None]
+    return [start for start in (recorded_start_path(common_dir, each) for each in roots) if start is not None]
+
+
+def _one_of(starts: list[str]) -> str | None:
+    """The first of `starts` a file still stands at, else the first; None where there is none."""
+    import os
+
+    return next(filter(os.path.exists, starts), starts[0] if starts else None)
+
+
+def start_in_use(common_dir, old: bool = False) -> str | None:
+    """The one start path of compared_starts a message or a check names (_one_of)."""
+    return _one_of(compared_starts(common_dir, old))
+
+
+def _starts(where=None, old: bool = False) -> list[str]:
+    """compared_starts on the repository of `where`, the working folder when it is None, found as every kernel
+    script finds its common dir; none where that folder lies in no repository or in one with no pin witness."""
     from lib import pin_common, ucg_records
 
     try:
         common_dir = ucg_records.find_common_dir() if where is None else ucg_records.find_common_dir(where)
         if not pin_common.has_pin(common_dir):
-            return None
-        return recorded_start_path(common_dir)
+            return []
+        return compared_starts(common_dir, old)
     except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError, ValueError):
-        return None
+        return []
 
 
-def gone_start_path(where=None) -> str | None:
+def pinned_start_path(where=None, old: bool = False) -> str | None:
+    """The recorded start path of the repository of `where`, the working folder when it is None; None where that folder
+    lies in no repository, in one with no pin witness, or where no record holds a start path. With `old`, the first of
+    compared_starts a file still stands at, else the first."""
+    return _one_of(_starts(where, old))
+
+
+def gone_start_path(where=None, old: bool = False) -> str | None:
     """The recorded start path of the repository of `where`, the working folder when it is None (pinned_start_path),
     where no file stands there any more, a link that leads nowhere included; None otherwise."""
     import os
 
-    start = pinned_start_path(where)
+    start = pinned_start_path(where, old)
     return start if start is not None and not os.path.exists(start) else None
 
 
@@ -357,12 +399,11 @@ def self_check(status: int, script: str) -> None:
     if problem is not None:
         print(f"UltraCode-Goal: {_name(script)} refuses to start: {problem}.", file=sys.stderr)
         sys.exit(status)
-    start = pinned_start_path()
-    if start is None:
+    starts = _starts(old=_name(script) in OLD_ROOT_SCRIPTS)
+    start = _one_of(starts)
+    if start is None or not all(map(comparisons, starts)):
         return
     failed = comparisons(start)
-    if not failed:
-        return
     if _name(script) != PREFLIGHT and not os.path.exists(start):
         # No command on a start path that is gone can start: the refusal names the step that records a new one.
         print(f"UltraCode-Goal: {_name(script)} refuses to start: {_gone(start, script)}", file=sys.stderr)

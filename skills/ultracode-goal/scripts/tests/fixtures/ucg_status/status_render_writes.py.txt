@@ -3,10 +3,11 @@
 # requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
-"""Render what a run is doing, out of the files that run already produced.
+"""Render what a run is doing, out of the files that run already produced, and
+the boundary summary of its repository, out of the records UCG's scripts wrote.
 
 This is the READ side over the spine's own artifacts. It answers "what is this
-run doing right now" from eight sources and nothing else:
+run doing right now" from nine sources and nothing else:
 
     | what              | source                                            |
     | heartbeat         | <impl-artifacts>/run-status.json                  |
@@ -16,7 +17,12 @@ run doing right now" from eight sources and nothing else:
     | advanced stories  | <impl-artifacts>/sprint-status.yaml `done` rows   |
     | evidence owed     | <impl-artifacts>/.evidence-owed-<story>           |
     | re-gate owed      | <impl-artifacts>/.regate-<story>                  |
+    | boundary summary  | the records of the repository's current segment   |
     | runs index        | the runs root's per-run folders                   |
+
+The boundary summary is the one part that describes the repository of --repo and
+not the run, so it is rendered where no run has started too. `lib/segment_summary.py`
+computes it, and `boundary_summary.py` prints the same lines.
 
 STRICTLY READ-ONLY. It starts no run, attaches to no session, and opens no file
 for output. The processes it starts are read-only and serve the optional
@@ -27,21 +33,26 @@ are never recorded anywhere. Everything else is a read. That property is what
 makes this safe to run against a LIVE run: a status read that touched the
 artifacts would be a status read that changed the thing it reports on.
 
-PROVENANCE LABELS. Two rendered fields are copied verbatim out of machine
-output - the gate's own reason strings, and the turn counter the Stop hook
-maintains. Both are suffixed `[machine-derived]`, and nothing else is. The
-label carries information only because it is exclusive: label every row and it
-says nothing, label none and a reader cannot tell a counted number from a
-narrated one.
+PROVENANCE LABELS. Among the rows the run's own files give, two fields are copied
+verbatim out of machine output - the gate's own reason strings, and the turn
+counter the Stop hook maintains. Both are suffixed `[machine-derived]`, and
+nothing else is. The label carries information only because it is exclusive: label
+every row and it says nothing, label none and a reader cannot tell a counted
+number from a narrated one. A line of the boundary summary needs no label: it
+names the record it was read from, which a script wrote or an operator typed.
 
 FAIL-SOFT ON SOURCES, FAIL-CLOSED ON INVOCATION. This borrows the split
 `gate_trail.py` already draws, for the same reason. Every source is optional: an
 absent, empty or unparseable file renders `n/a` and the render continues, because
 a status read has no authority and failing closed here would turn a reporting gap
-into a dead end. The invocation is not a source - a missing --impl-artifacts is
-refused up front (exit 2, nothing rendered), because a render rooted at a
-directory nobody named would describe some other run, or no run, while looking
-exactly like a real answer.
+into a dead end. The boundary summary goes on as well, and tells the two apart: a
+record the pinned release writes that is missing or does not read is `unreadable`
+there, the step log too unless every place a record that shows an entry of it
+could stand reads, and `n/a` is a line whose source a later release ships. The
+invocation is not a source - a missing
+--impl-artifacts is refused up front (exit 2, nothing rendered), because a render
+rooted at a directory nobody named would describe some other run, or no run, while
+looking exactly like a real answer.
 
     <start path> -I -S -B <skill-root>/scripts/status_render.py --impl-artifacts DIR \
         [--deferred-work FILE] [--run-dir DIR] [--runs-root DIR] [--repo DIR]
@@ -74,12 +85,14 @@ import re
 import subprocess
 from pathlib import Path
 
+from lib import segment_summary
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import gate_trail  # noqa: E402  (sibling script, path set above)
 import preflight_check  # noqa: E402  (sibling script, path set above)
 
-# Rendered wherever a source was absent, empty or unreadable.
+# Rendered wherever a file of the run was absent, empty or unreadable.
 NA = "n/a"
 
 # The exclusive provenance suffix. Only the gate's copied reason strings and the
@@ -316,9 +329,9 @@ def done_stories(impl: Path) -> set[str]:
     """Story keys whose `sprint-status.yaml` row reads `done`.
 
     The gate's advance route writes `done` for every story it advances, and the
-    row outlives the heartbeat: `run-status.json` lists in-scope stories only, so
-    a later invocation's snapshot no longer carries a story an earlier one
-    advanced. Read with preflight's own block-scoped parser, so both agree.
+    row outlives the heartbeat, which does not list a story the gate advanced in
+    an 8.x invocation before the last one, or before another Epic's run last wrote
+    the heartbeat. Read with preflight's own block-scoped parser, so both agree.
     """
     text = read_text(impl / "sprint-status.yaml")
     if not text:
@@ -437,6 +450,11 @@ def viewer_available() -> bool:
 # --------------------------------------------------------------------------
 
 
+def render_boundary_summary(repo: Path | None) -> list[str]:
+    """What UCG's records hold of the current segment of the repository `repo` lies in, or the working folder's."""
+    return segment_summary.rendered(segment_summary.of_folder(repo))
+
+
 def render_runs_index(runs_root: Path | None) -> list[str]:
     rows = known_runs(runs_root)
     out = ["## Runs", ""]
@@ -466,10 +484,12 @@ def render(
     if not status_path.exists():
         # The distinct case, and the only one that gets its own opening line: no
         # run has started here. Still a successful read - the answer "nothing is
-        # running" is an answer, not a failure - so the runs index below still
-        # renders and tells the reader which runs DO exist.
+        # running" is an answer, not a failure - so the boundary summary, which
+        # describes the repository and not a run, still renders, and so does the
+        # runs index, which tells the reader which runs DO exist.
         lines.append(f"no run: {status_path} not found")
         lines.append("")
+        lines.extend(render_boundary_summary(repo))
         lines.extend(render_runs_index(runs_root))
         return "\n".join(lines).rstrip() + "\n"
 
@@ -604,13 +624,14 @@ def render(
         lines.append(f"    {line}")
     lines.append("")
 
+    lines.extend(render_boundary_summary(repo))
     lines.extend(render_runs_index(runs_root))
     return "\n".join(lines).rstrip() + "\n"
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Render a run's current state from the artifacts it already produced."
+        description="Render a run's current state from the artifacts it already produced, and its repository's boundary summary."
     )
     parser.add_argument(
         "--impl-artifacts",
@@ -626,7 +647,11 @@ def main(argv: list[str] | None = None) -> int:
         "--deferred-work",
         help="The deferred-work ledger. Defaults to deferred-work.md in --impl-artifacts.",
     )
-    parser.add_argument("--repo", default=".", help="Repository root, used to default --runs-root.")
+    parser.add_argument(
+        "--repo",
+        default=".",
+        help="Repository root, whose boundary summary is rendered and which defaults --runs-root.",
+    )
     args = parser.parse_args(argv)
 
     impl = Path(args.impl_artifacts)

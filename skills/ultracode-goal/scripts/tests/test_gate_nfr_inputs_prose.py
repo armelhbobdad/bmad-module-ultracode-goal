@@ -125,8 +125,8 @@ _NO_WAIVER = (
     "status: a threshold is what its source states, and a result no tool recorded proves no pass."
 )
 # The measured files copied into the worktree, and the criteria and sources taken
-# from the main tree after a move or an amendment; test_gate_nfr_measured_files_prose.py
-# checks them.
+# from the main tree after a move, an amendment or a planning change;
+# test_gate_nfr_measured_files_prose.py checks them.
 _MEASURED_COPIED = (
     "TEA's NFR audit takes evidence only from files under the root it audits, and those measured files sit outside "
     "the worktree, so copy each into the worktree before the assessment, untracked and not as a link, at its path "
@@ -134,10 +134,11 @@ _MEASURED_COPIED = (
     "rebuild when it has one, which would discard them, as the worktree's removal does once the verdict is recorded."
 )
 _MAIN_TREE = (
-    "On each gate cycle that names the main-tree story file to trace, after a move or once an AC amendment is "
-    "closed, copy the criteria out of that file (a decomposed child's parent's), not the file itself, and hand each "
-    "other `oracle=` source of the `.moved-<story_id>` record from the main tree, since the worktree's copies still "
-    "state the old AC."
+    "On each gate cycle that names the main-tree story file to trace, after a move or once an AC amendment or a "
+    "planning change is closed, copy the criteria out of that file (a decomposed child's parent's), not the file "
+    "itself, and hand each other `oracle=` source of the `.moved-<story_id>` record, and each other document the "
+    "planning change's escalation named, from the main tree, since the worktree's copies still state the old AC or the "
+    "old plan."
 )
 _BRIEF = "The instructions this file gives every assessor still go in its brief, as above."
 _DELTA_READER = (

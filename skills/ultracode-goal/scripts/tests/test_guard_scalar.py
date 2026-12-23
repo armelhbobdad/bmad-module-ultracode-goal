@@ -796,9 +796,7 @@ _NO_READABLE = "no-segment-folder-with-a-readable-record"
 _SEEDED_LACKING = {
     "seeded-guard-copy-that-reads-the-latest-folder-whatever-it-holds": (
         _NO_RECORD,
-        "            if not stat.S_ISREG(os.stat(record).st_mode):\n                continue\n"
-        '            with open(record, "rb") as handle:\n                data = handle.read()\n'
-        "            return record, tuple(log_entries(data, lambda entry: None, lambda text: None))\n",
+        "            return record, tuple(log_entries(read_regular(record), lambda entry: None, lambda text: None))\n",
         "            return record, ()\n",
     ),
     "seeded-guard-copy-that-keeps-eight-x-values-with-no-start-path": (

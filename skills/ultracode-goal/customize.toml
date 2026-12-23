@@ -21,9 +21,15 @@ protected_branches = ["main", "master"]
 
 # --- Turn guardrails (runaway-proofing) ---
 max_turns_per_story = 25
+# Failed checks in a row (a gate or a code review that sends the story back for a
+# fix round) at which a story stops before its next fix round and asks: a whole
+# number from 1 up; any other value reads as 3. A new value takes effect at the
+# next segment launch.
+max_failed_rounds = 3
 # DEPRECATED: accepted but no-op. Nothing reads this key any more; the runaway
-# bound is turns only, via max_turns_per_story. Kept so existing overrides keep
-# resolving without error. Setting it changes nothing.
+# bound is failed checks in a row, via max_failed_rounds, and turns are only
+# recorded, beside max_turns_per_story. Kept so existing overrides keep resolving
+# without error. Setting it changes nothing.
 story_token_budget = 1500000
 
 # DEPRECATED: accepted but no-op. The experimental --parallel fan-out is retired;

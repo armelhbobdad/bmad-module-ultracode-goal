@@ -858,6 +858,15 @@ _STEP3_OPENING = (
     "non-critical finding appends to `{workflow.deferred_work_path}` and the story proceeds. A **P0 / critical FAIL "
     "never defers**: re-loop or escalate."
 )
+# The call a re-loop from this step makes before its fix, which
+# test_failed_round_prose.py checks clause by clause.
+_FIX_ROUND_CALL = (
+    "Before the fix of a re-loop on a P0 or critical review finding, run `--assert-armed --story <id> --fix-round "
+    'review`, the call of "The re-assertion sweep is one script call" (above) with that option added: on exit 1 with '
+    "the route `failed-round-limit`, take that route (above), any other failed assertion takes the route a story start "
+    "takes for it, and a story's first start after a grant whose stop this loop recorded, a plain start with no such "
+    "call, resumes at that fix."
+)
 # The step's last sentence, after the pointer, which
 # test_execute_code_review_rider_prose.py checks clause by clause.
 _CODE_REVIEW_RIDER = (
@@ -879,11 +888,12 @@ _TEST_REVIEW_REPAIR = (
 
 
 def _step3_points_at_the_rule(step: str) -> bool:
-    """Step 3 is its 8.1.0 text, the 8.1.0 pointer, the repair sentence, this
-    one and the code-review rider after it, and nothing else, so no sentence
-    before or after the pointer can take it back."""
-    return _flat(step).strip() == (
-        _STEP3_OPENING + " " + _POINTER_8_1_0 + " " + _TEST_REVIEW_REPAIR + " " + _POINTER + " " + _CODE_REVIEW_RIDER
+    """Step 3 is its 8.1.0 text, the call that opens a fix round, the 8.1.0
+    pointer, the repair sentence, this one and the code-review rider after it,
+    and nothing else, so no sentence before or after the pointer can take it
+    back."""
+    return _flat(step).strip() == " ".join(
+        (_STEP3_OPENING, _FIX_ROUND_CALL, _POINTER_8_1_0, _TEST_REVIEW_REPAIR, _POINTER, _CODE_REVIEW_RIDER)
     )
 
 
@@ -940,6 +950,7 @@ def test_step_3_predicate_rejects_the_step_without_the_pointer():
         pytest.param(", never a fork, as", ", a fork if fork mode is on, as", id="fork-when-on"),
         pytest.param(_POINTER_8_1_0 + " " + _TEST_REVIEW_REPAIR + " " + _POINTER,
                      _POINTER + " " + _POINTER_8_1_0 + " " + _TEST_REVIEW_REPAIR, id="before-the-8-1-0-pointer"),
+        pytest.param(" " + _FIX_ROUND_CALL, "", id="without-the-call-that-opens-a-fix-round"),
     ],
 )
 def test_step_3_predicate_rejects_a_one_clause_mutant(old, new):

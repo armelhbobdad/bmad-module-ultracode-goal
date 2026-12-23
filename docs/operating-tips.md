@@ -51,7 +51,7 @@ These seven are the ones you will actually meet in a working week, and getting t
 | `all-done` | Every story of the Epic is `done`. | Nothing. The Epic is finished. |
 | `evidence-owed` | Every story is `done`, but a commit hook rejected the last story's gate evidence commit, which is still staged (`.evidence-owed-<story>`). | Close its escalation with `/ucg-resolve` if it is still open, then resume the run once (`/ultracode-goal <epic> -H`) to make the commit. |
 | `limit-reached` | Normal. `--limit` was reached. | Nothing. Drive again. |
-| `blocked` | The story escalated, and a typed sidecar holds the pending decision. | Run `/ucg-resolve`, which reconstructs every pending decision from the sidecars and walks them. |
+| `blocked` | The story escalated, and a typed sidecar holds the pending decision. | Run `/ucg-resolve`, which reconstructs every pending decision, from the sidecars and from the stops at the limit on failed rounds, and walks them. |
 | `no-terminal` | The spawn exited without a readable result envelope. | **The work may be complete.** See below. |
 | `no-progress` | The spawn reported `complete` but the row is not `done`. | Usually a split. Check whether a *child* advanced (`/ucg-status`). |
 | `session-timeout` | The spawn outran `--session-timeout` (two hours by default). | Re-drive. The in-flight story is un-gated; see `no-terminal` below. |

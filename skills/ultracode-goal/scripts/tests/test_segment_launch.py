@@ -25,8 +25,9 @@ records it writes beside the pin.
   segments folder that no segment id takes is read as no segment. On any other report it writes
   nothing, consumes no entry and names the blockers it waits on under its
   key. A step log that does not read as a log ends it in one line naming
-  the file, its line and the way out, with nothing written, and a launch cut
-  off before its segment record leaves no witness. Its seeded case shows the check
+  the file, its line and the way out, with nothing written, and so does a
+  segment record whose launch names what it consumed by no list of hashes; a
+  launch cut off before its segment record leaves no witness. Its seeded case shows the check
   reporting a write.
 - Preflight's `--rollup` and `--assert-armed` modes return before the
   launch: on a repository no launch has pinned they print no `launch` key
@@ -77,13 +78,15 @@ records it writes beside the pin.
   fails closed and lets preflight through in the kernel start form on its own
   hook command's start path; that preflight launches where the pinned files
   hash as pinned, refuses in one line naming a pin-break ruling in the step
-  log, the line the operator appends outside the session and the file that
-  changed where one changed, and with such a ruling pending, or that line
-  appended as given, launches and consumes it. Where the pin pair is broken by
-  another cause, the guard's deny and preflight name the broken-pin way out,
-  the guard's saying that a pending pin-break ruling lets the launch run too,
-  and the broken-state ruling's line each names, appended as given, lets the
-  next preflight launch.
+  log, the step of `/ucg-resolve` that writes it and the file that changed
+  where one changed, and with such a ruling pending launches and consumes it.
+  Where the pin pair is broken by another cause, the guard's deny and
+  preflight name the broken-pin way out, the guard's saying that a pending
+  pin-break ruling lets the launch run too. Preflight names the step of
+  `/ucg-resolve` that writes the broken-state ruling, and no line to append,
+  since the armed guard can write that step's slot; a guard that cannot tell
+  its session's process, and so writes no slot, gives the line, which,
+  appended as given, lets the next preflight launch.
 - A launch due on a latest segment with no completed launch, its clock
   reading the same second as the launch that left it, names its segment a
   second past every segment folder and completes.
@@ -698,9 +701,12 @@ def test_a_step_log_line_the_operator_left(written, repository, tmp_path):
 
         assert launch_steps.pending_entries(common) == []
         return
+    # A last line that ends in no line feed looks like one a write cut off, which the next write of a decision names.
+    again = ", or make the decision it was to hold again in `/ucg-resolve`, whose write names the piece"
     assert done.returncode == 1 and done.stderr.splitlines() == [
         f"UCG could not launch the segment: {log}: line {refused} is not a whole entry, and no cut-line entry right "
-        "after it names it; mend or remove that line, outside the session, then run preflight again."
+        f"after it names it; mend or remove that line, outside the session{again if written.endswith('with-no-line-feed') else ''}, "
+        "then run preflight again."
     ], done.stderr
     if written != "a-line-that-does-not-read-before-it":
         return
@@ -804,6 +810,59 @@ def test_a_step_log_line_nested_too_deep(depth, why, repository, tmp_path, monke
         with pytest.raises(record_io.RecordError) as raised:
             reading()
         assert str(raised.value) == refusal
+    monkeypatch.chdir(fixture.repo)
+    assert start_check._launch_named() is True
+    assert _changed(before, _tree(_state_root(fixture))) == [], "a refused launch wrote something"
+
+
+# What a launch's record holds where the hashes of the step-log entries it consumed belong, beside the hash it wrote.
+_NO_HASHES = {
+    "control-the-hash-it-wrote": lambda consumed: consumed,
+    "an-object": lambda consumed: [{"sample": consumed[0]}],
+    "a-list": lambda consumed: [consumed],
+    "a-number": lambda consumed: [7],
+    "a-null": lambda consumed: [None],
+    "a-number-beside-the-hash": lambda consumed: [*consumed, 7],
+    "no-list": lambda consumed: consumed[0],
+    "a-null-for-the-list": lambda consumed: None,
+}
+
+
+@pytest.mark.parametrize("held", list(_NO_HASHES))
+def test_consumed_hashes_that_are_no_text_end_every_reading(held, repository, monkeypatch):
+    """A segment record whose launch names what it consumed by anything but a list of hashes does not say which entries
+    those are. Passed over, the declaration it consumed would be pending again: the launch refuses in one line naming the
+    record and the way out, with no traceback, and writes nothing. The control finds nothing pending and launches nothing."""
+    fixture = repository
+    _launched(fixture)
+    _declare(fixture, "boundary-declaration")
+    segment = _launched(fixture)["segment"]
+    record = _path(fixture, "segment-record", segment_id=segment, name="segment")
+    entries = _segment_record(fixture, segment)
+    [launch] = [entry for entry in entries if entry.get("entry") == "launch"]
+    assert len(launch["consumed_step_log_entries"]) == 1
+    launch["consumed_step_log_entries"] = _NO_HASHES[held](launch["consumed_step_log_entries"])
+    record.write_bytes(b"".join(map(_lib().record_io.encode_line, entries)))
+    from lib import launch_steps, record_io, start_check
+
+    common = _common_dir(fixture)
+    before = _tree(_state_root(fixture))
+    done = fixture.run(kernel_form=True)
+    if held.startswith("control"):
+        assert "launch" not in _report(done) and launch_steps.pending_entries(common) == []
+        return
+    refusal = (
+        f"{record}: its launch entry holds no list of hashes under consumed_step_log_entries, so what it consumed is not "
+        "known; put its lines back as UCG wrote them, outside the session"
+    )
+    assert done.returncode == 1 and done.stdout == "", (done.returncode, done.stdout, done.stderr)
+    assert done.stderr.splitlines() == [f"UCG could not launch the segment: {refusal}, then run preflight again."], done.stderr
+    # Each script that asks whether a launch is due, or which entry waits for one, reads it alike.
+    for reading in (launch_steps.pending_entries, launch_steps.launch_due, launch_steps.clearing_entry):
+        with pytest.raises(record_io.RecordError) as raised:
+            reading(common)
+        assert str(raised.value) == refusal
+    # A kernel script whose start path is gone names preflight's launch, which then names the record.
     monkeypatch.chdir(fixture.repo)
     assert start_check._launch_named() is True
     assert _changed(before, _tree(_state_root(fixture))) == [], "a refused launch wrote something"
@@ -2039,10 +2098,10 @@ def test_launch_due_on_an_unfinished_segment(state, inputs, repository):
         lines = [line for line in done.stderr.strip().splitlines() if not line.startswith("UCG could not read ")]
         assert len(lines) == 1 and "pin-break ruling in the step log" in lines[0], lines
         assert "_bmad/custom/ultracode-goal.toml" in lines[0], lines[0]
-        assert "the operator appends, in a terminal outside the session" in lines[0], lines[0]
-        # The line it names, appended as given: the next preflight launches and consumes it.
-        ruling = _append_the_named_line(lines[0])
-        assert ruling["entry"] == "pin-break-ruling", ruling
+        # The checkout's guard can write that step's slot, so it gives no line to append.
+        assert "the pin-break ruling in `/ucg-resolve` writes that entry" in lines[0] and "the operator appends" not in lines[0], lines[0]
+        # With such an entry the next preflight launches and consumes it.
+        ruling = _declare(fixture, "pin-break-ruling", segment=first["segment"], story=_STORY)
         done = subprocess.run(argv, cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180)
         assert done.returncode == 0, done.stderr
         printed = json.loads(done.stdout)["launch"]
@@ -2140,14 +2199,16 @@ def test_relaunch_in_the_same_second(state, repository, tmp_path):
     assert _completed(fixture, again, script.parent) == []
 
 
-@pytest.mark.parametrize("pending", ["the-guards-line-appended", "preflights-line-appended", "a-pin-break-ruling-pending"])
+@pytest.mark.parametrize("pending", ["the-guards-line-appended", "the-step-preflight-names", "a-pin-break-ruling-pending"])
 def test_broken_pin_names_its_way_out(pending, repository):
     """A pin pair broken by a cause no launch leaves, with no segment record that reads: the guard's fail-closed deny
     names the way out the pin library gives for a broken pin, not a launch, and that a pending pin-break ruling or
     boundary declaration lets the launch run too; preflight, with nothing to consume, refuses naming it too. Each
-    names the broken-state ruling's line, which the operator appends outside the session, and that line, appended as
-    given, lets the next preflight launch. A pending pin-break ruling lets preflight launch at once and consumes it,
-    as a pin break writes its pin whatever the pair reads."""
+    names the step of `/ucg-resolve` that writes the broken-state ruling. The guard, run here with no session process it
+    can tell and so able to write no slot for that step, gives the line the operator appends outside the session too;
+    preflight, on a checkout whose guard can write one, gives none. That line, appended as given, and such an entry each
+    let the next preflight launch. A pending pin-break ruling lets preflight launch at once and consumes it, as a pin
+    break writes its pin whatever the pair reads."""
     fixture = repository
     lib = _lib()
     first = _launched(fixture)
@@ -2168,8 +2229,14 @@ def test_broken_pin_names_its_way_out(pending, repository):
         assert _completed(fixture, json.loads(done.stdout)["launch"]) == []
         return
     assert done.returncode == 1 and lib.pin_common.BROKEN_PIN_WAY_OUT in done.stderr, done.stderr
-    # The line the guard or preflight names, appended as given, then preflight: a new segment and a sound pin.
-    ruling = _append_the_named_line(reason if pending == "the-guards-line-appended" else done.stderr)
+    # The line the guard names, appended as given, or the entry of the step preflight names, then preflight: a new
+    # segment and a sound pin.
+    assert all("the broken-state ruling in `/ucg-resolve` writes that entry" in named for named in (said, done.stderr)), done.stderr
+    assert "the operator appends" not in done.stderr, done.stderr
+    if pending == "the-guards-line-appended":
+        ruling = _append_the_named_line(reason)
+    else:
+        ruling = _declare(fixture, "broken-state-ruling", entries=["sample-entry"])
     assert ruling["entry"] == "broken-state-ruling", ruling
     done = subprocess.run(argv, cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=180)
     assert done.returncode == 0, done.stderr

@@ -257,6 +257,9 @@ _REVIEWED = {
         "this is not step 4's stop",
         "the run has stopped here (interactive)",
     ),
+    "the limit on failed rounds, a stop of the story and not of the run": (
+        "At the limit the story stops before its next fix round is planned, and asks",
+    ),
     "a refused write, whose attended and headless stops are the two bullets below it": (
         "until the assertion that write serves has passed, as a stop.",
     ),
@@ -299,6 +302,18 @@ _REVIEWED = {
     "a re-plan proposed, which parks the criterion and no run": ("propose the re-plan and stop there, re-gating nothing.",),
     "why an escalation writes no settings file": ("the run stops on the operator's reason either way",),
     "a loop of the driver's, not a run": ("an unattended loop would read a healthy advance as no progress and halt.",),
+    "a stop of the resume rule, whose rule for each of its stops makes the run-end call before the stop and the emit": (
+        "make no launch through `run_launch.py` and stop the run, with nothing of the launch written.",
+        "holds the launch and fails nothing in the sweep), the run stops all the same.",
+        "as the branch step's last bullet says, stop the run before any story start.",
+        "stop the run as where it exits 1, the refusal or the check's message in the place of a blocker, with no escalation written;",
+    ),
+    "that rule itself": (
+        "and then make the run-end call, `run_launch.py --end`, attended and headless, as \"End the run before the STOP\" in",
+    ),
+    "a held launch, which the hooks route leaves to the resume rule's stop": (
+        "(where the check holds that launch, the resume rule stops the run and this paragraph re-merges nothing)",
+    ),
 }
 
 
