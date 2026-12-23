@@ -172,8 +172,7 @@ _SAID = {
     ),
     "what-a-gate-fail-does": (
         "docs/gate-model.md",
-        "| `FAIL` | `reloop` | hand the findings to `ucg-dev-story` as a fix round, re-run the story within the turn budget and the "
-        "limit on failed rounds |",
+        "| `FAIL` | `reloop` | hand the findings to `ucg-dev-story` as a fix round, re-run the story within the limit on failed rounds |",
         "| `FAIL` | `reloop` | run `bmad-correct-course`, re-run the story within budget |",
     ),
     "the-reloop-in-the-stage-chart": (
@@ -291,6 +290,41 @@ _SAID = {
         "docs/how-it-works.md",
         "then hand the items to `ucg-dev-story` to fix and re-run the story within the limit on failed rounds)",
         "then hand the items to `ucg-dev-story` to fix and re-run the story within the remaining budget and the limit on failed rounds)",
+    ),
+    "what-a-gate-fail-does-in-the-skills-rules": (
+        _SKILL + "SKILL.md",
+        "a P0/critical FAIL never defers: it re-loops within the limit on failed rounds or escalates.",
+        "a P0/critical FAIL never defers: it re-loops within budget or escalates.",
+    ),
+    "what-a-gate-fail-does-beside-the-ledger": (
+        "docs/gate-model.md",
+        "a FAIL or a P0/critical finding re-loops within the limit on failed rounds or escalates.",
+        "a FAIL or a P0/critical finding re-loops within budget or escalates.",
+    ),
+    "what-the-launch-briefing-says-of-turns": (
+        "docs/getting-started.md",
+        "the turns the Stop hook records per story (no story stops at `max_turns_per_story`, and it caps neither time nor cost), the "
+        "limit on failed rounds, where a story stops and asks,",
+        "the per-story turn ceiling (it sizes stories; it does not cap time or cost),",
+    ),
+    "what-bounds-the-reloops-inside-one-response": (
+        _SKILL + "references/execute.md",
+        "In a single attended or `-H` session with no operator `/goal`, only the limit on failed rounds bounds re-loops spent inside "
+        "one response;",
+        "In a single attended or `-H` session with no operator `/goal`, nothing bounds re-loops spent inside one response;",
+    ),
+    "whose-stops-the-hook-counts": (
+        "docs/troubleshooting.md",
+        "On a repository a 9.0.0 launch pinned, whose hooks start in the kernel start form, the hook counts only the stops of the run's "
+        "own session, and books them to the story `.current-story` names. A hook an 8.x release armed books the stops of every session "
+        "that runs it, not only the conductor's, until a 9.0.0 launch arms the hooks again.",
+        "The hook books the stops of every session that runs it to the story `.current-story` names, not only the conductor's, so the "
+        "count holds more than the story's own work:",
+    ),
+    "when-to-keep-other-sessions-closed": (
+        "docs/troubleshooting.md",
+        "Where an 8.x release armed the hooks, keep other Claude Code sessions on the project closed while a story is current.",
+        "Keep other Claude Code sessions on the project closed while a story is current.",
     ),
 }
 

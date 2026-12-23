@@ -1665,7 +1665,7 @@ _GAP_ROUTE_SENTENCES = {
     ),
     "gate-model.md": (
         ("A `gate-gap:` row is neither, whatever its criterion's priority: it reac", "ebba9c527611"),
-        ("This is reinforced by the routing invariant in Stage 5: **a P0/critical ", "bf98064fd1d4"),
+        ("This is reinforced by the routing invariant in Stage 5: **a P0/critical ", "ed3a1b131b8f"),
     ),
     "how-it-works.md": (
         ("The **deferred-work ledger** (at `deferred_work_path`, outside the run f", "7ff8474df39c"),
@@ -1752,8 +1752,9 @@ def test_every_sentence_that_puts_a_gap_beside_a_route_is_one_reviewed_against_t
          "then `bmad-testarch-trace` and `bmad-testarch-nfr`) before the gate, and an open P0 gap escalates;"),
         ("finalize.md", "**This never gates.**", "**This never gates.** An open P0 gap escalates the story here."),
         # V1: a gap routed by its line's own name, with no word "gap" in the sentence.
-        ("SKILL.md", "it re-loops within budget or escalates.",
-         "it re-loops within budget or escalates. An `unkilled` line on a P0 criterion re-loops the story too."),
+        ("SKILL.md", "it re-loops within the limit on failed rounds or escalates.",
+         "it re-loops within the limit on failed rounds or escalates. An `unkilled` line on a P0 criterion re-loops the story "
+         "too."),
         ("execute.md", "make no commit and take the `decision-pending` route below for that story",
          "make no commit and take the `decision-pending` route below for that story. An `unmeasured` line on a P0 "
          "criterion escalates the story"),
@@ -3903,7 +3904,7 @@ _BACKFILLED_NOT_PARKED = (
 _GATE_MODEL_LEDGER = (
     "Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, the part of a criterion only CI can "
     "judge, and the coverage gaps automate logged as `gate-gap:` lines that are still open) reaches the deferred-work ledger; a FAIL or a P0/critical "
-    "finding re-loops within budget or escalates. A `gate-gap:` row is neither, whatever its criterion's priority: it "
+    "finding re-loops within the limit on failed rounds or escalates. A `gate-gap:` row is neither, whatever its criterion's priority: it "
     "reaches the ledger at `med` severity and never re-loops or escalates the story."
 )
 

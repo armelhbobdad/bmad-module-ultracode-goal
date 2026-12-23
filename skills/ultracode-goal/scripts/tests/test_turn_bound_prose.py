@@ -341,7 +341,7 @@ _RECORD_ONLY = {
         ("It counts responses, not work: a response that only acknowledges a backg", "3ca1febe9421"),
         ("The count is a record: the heartbeat and the run report show it beside `", "9822ae991e4a"),
         ("The hook itself only records and warns (a Stop hook **cannot force `/goa", "9072250e5099"),
-        ("In a single attended or `-H` session with no operator `/goal`, nothing b", "b31beb4a991e"),
+        ("In a single attended or `-H` session with no operator `/goal`, only the ", "9b353d09b0f5"),
         # The kind an 8.x sidecar may still carry, and the marker an earlier release's hook left.
         ("`budget-overrun` is a live `kind` and sits deliberately outside that voc", "9c9d69cdf85e"),
         ("**The turn marker is a record, and nothing promotes it.** An earlier rel", "6356ffba492c"),
@@ -749,25 +749,27 @@ def test_troubleshooting_predicate_rejects_the_section_without_it():
     assert not _TROUBLE_WAITS.search(section[:start] + section[end:])
 
 
-# Issue 269 read a run's high counts as workflow agents' stops. The hook books
-# the stops of every session that runs it to the current story, and what the
+# Issue 269 read a run's high counts as workflow agents' stops. A hook an 8.x
+# release armed books the stops of every session that runs it to the current
+# story, one a 9.0.0 launch armed those of the run's own session, and what the
 # troubleshooting guide did not say is what that takes in besides the story's
-# work: each response of the conductor, report-backs included, and the stops of
-# any other session that runs the project's hooks. The section now says so, and
+# work: each response of the conductor, report-backs included, and, for an 8.x
+# hook, the stops of any other session that runs it. The section now says so, and
 # what to do about each. It says nothing of whether an agent's own finish
 # reaches the hook.
 _TROUBLE_COUNT_PARTS = (
-    "**What the count includes.** The hook books the stops of every session that runs it to the story "
-    "`.current-story` names, not only the conductor's",
+    "**What the count includes.** On a repository a 9.0.0 launch pinned, whose hooks start in the kernel start form, the hook "
+    "counts only the stops of the run's own session, and books them to the story `.current-story` names.",
+    "A hook an 8.x release armed books the stops of every session that runs it, not only the conductor's",
     "**Every response of the conductor.** Each report-back of a workflow or a background task that lands while "
     "the session is idle starts a response, and that response ends in a stop the hook counts.",
-    "**The stops of any other Claude Code session on the project while a story is current.**",
+    "**Where an 8.x release armed the hook, the stops of any other Claude Code session on the project while a story is current.**",
     "A second window counts, and so does a session that an agent or a skill starts as its own process",
     "every session that loads that file runs it and books its stops to the current story",
     "**What you do.**",
     "For an Epic whose stages run as workflows, raise `max_turns_per_story`",
     "Set it before the Epic's preflight, which writes the ceiling into the hook's command.",
-    "Keep other Claude Code sessions on the project closed while a story is current.",
+    "Where an 8.x release armed the hooks, keep other Claude Code sessions on the project closed while a story is current.",
     "Close a `budget-overrun` escalation with `/ucg-resolve`. Closing it leaves that story's turn counter alone",
 )
 

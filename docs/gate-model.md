@@ -49,7 +49,7 @@ The gate status maps to a verdict (`GATE_VERDICT` in the script):
 | `PASS` | `advance` | story passes; move to the next story |
 | `WAIVED` | `advance` | story passes; move to the next story |
 | `CONCERNS` | `defer` | append non-blocking items to the ledger, then advance anyway |
-| `FAIL` | `reloop` | hand the findings to `ucg-dev-story` as a fix round, re-run the story within the turn budget and the limit on failed rounds |
+| `FAIL` | `reloop` | hand the findings to `ucg-dev-story` as a fix round, re-run the story within the limit on failed rounds |
 | `NOT_EVALUATED` | `escalate` | stop: the gate could not be read |
 
 Any unrecognized status escalates (the script's `GATE_VERDICT.get(gate_status, "escalate")` default), with a `reasons` entry noting it.
@@ -119,7 +119,7 @@ The P0/P1/overall percentage thresholds (**P0 = 100%, P1 >= 90%, overall >= 80%*
 
 The production AND is deliberately fail-closed (see the `apply_production_and` docstring in the script): a missing `nfr-assessment.md` or `test-review.md`, or a field the scanners cannot parse, is treated as a **failing** signal, not a neutral or absent one. So if TEA's prose format drifts and the Overall Status or Quality Score cannot be read, an otherwise-`advance` degrades to a conservative `reloop` rather than a silent false-advance. The direction is intentional: the module would rather re-loop a green story than advance a story whose evidence it could not actually read. Likewise, a missing or corrupt gate artifact yields `NOT_EVALUATED` → `escalate`: the gate is never assumed green.
 
-This is reinforced by the routing invariant in Stage 5: **a P0/critical FAIL never defers.** Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, the part of a criterion only CI can judge, and the coverage gaps automate logged as `gate-gap:` lines that are still open) reaches the deferred-work ledger; a FAIL or a P0/critical finding re-loops within budget or escalates. A `gate-gap:` row is neither, whatever its criterion's priority: it reaches the ledger at `med` severity and never re-loops or escalates the story.
+This is reinforced by the routing invariant in Stage 5: **a P0/critical FAIL never defers.** Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, the part of a criterion only CI can judge, and the coverage gaps automate logged as `gate-gap:` lines that are still open) reaches the deferred-work ledger; a FAIL or a P0/critical finding re-loops within the limit on failed rounds or escalates. A `gate-gap:` row is neither, whatever its criterion's priority: it reaches the ledger at `med` severity and never re-loops or escalates the story.
 
 ## Output shape
 

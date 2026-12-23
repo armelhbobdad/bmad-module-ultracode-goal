@@ -1965,6 +1965,26 @@
       ],
       "outside": "e15d265e6724734cdc609c72639b95f2da6152d5dd57f47030892e230e8f3016",
       "words": "the troubleshooting page says that closing a budget-overrun escalation leaves the story's turn counter alone, as the resolve skill does, so the pinned part of its last step follows; it said that the close resets the counter, which no close does any more"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_gap_route_scan_covers_every_surface_beyond_gate_md": "a51cfac5a5ea3ffcf7a3d4512b149f7da994714a790e12669499803daa1809f1"
+      },
+      "outside": "4e5381fcb318deca81a0e48a3d5d55d3ad61e3b699f663ded9d913cdd0876b3c",
+      "words": "SKILL.md's rule on a P0 or critical FAIL and the gate-model page's sentence on the deferred-work ledger say that a re-loop runs within the limit on failed rounds, where they said within budget, so the seeded sentence, the pinned one and its digest on the reviewed list follow; neither sends a `gate-gap:` line anywhere it did not go before"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "2789ce20b8e791f75e20fcd444c58ec23b67de8b5324a345f69fb16bcd6f7a22",
+      "words": "the troubleshooting page says that a hook armed by a 9.0.0 launch counts only the stops of the run's own session, and that one an 8.x release armed counts every session's, so three pinned parts of what the count includes and of what to do follow, and one is new; and execute.md's sentence on a session with no operator `/goal` says that the limit on failed rounds bounds the re-loops inside one response, where it said nothing does, so its digest on the reviewed list follows"
     }
   ]
 }
