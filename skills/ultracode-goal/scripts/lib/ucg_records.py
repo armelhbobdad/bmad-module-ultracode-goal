@@ -1203,7 +1203,8 @@ class UnreadRecord(ValueError):
 
         super().__init__(str(refusal))
         self.path, self.fault, self.way_out = path, str(refusal), None
-        for way_out in (launch_steps.LOG_WAY_OUT, launch_steps.STEP_LOG_WAY_OUT, READABLE_WAY_OUT):
+        ways_out = (launch_steps.LOG_WAY_OUT, launch_steps.PIECE_WAY_OUT, launch_steps.STEP_LOG_WAY_OUT, READABLE_WAY_OUT)
+        for way_out in ways_out:
             if self.fault.endswith(f"; {way_out}"):
                 self.fault, self.way_out = self.fault.removesuffix(f"; {way_out}"), way_out
                 break

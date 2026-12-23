@@ -2270,6 +2270,7 @@ _STOPS = {
     "a-folder-in-place-of-the-step-log": ({}, _unreadable(_a_folder("step-log"))),
     "the-gate-start-record-this-account-cannot-read": ({}, _unreadable(_not_readable("gate-worktrees"))),
     "the-step-log-unreadable": ({_LIMIT_KEY: 5}, _unreadable(_write("step-log", b"sample\n"))),
+    "the-step-log-ending-in-a-cut-off-piece": ({}, _unreadable(_cut_off_after("step-log", {"entry": _GRANT, "story": _STORY}))),
     "a-fix-round-with-no-gate-cycle-recorded": ({}, _no_gate_cycle),
     "the-gate-start-record-holding-fewer-entries-of-the-story": ({}, _shrunk(gone=False)),
     "the-gate-start-record-gone-after-it-held-some": ({}, _shrunk(gone=True)),
@@ -2353,6 +2354,17 @@ _WAYS_OUT = {
     "an-unreadable-record-stop": (
         "the-step-log-unreadable",
         lambda stopped: ["does not read", _or_restored(stopped, "mend or remove that line, outside the session")],
+    ),
+    "a-stop-for-a-piece-cut-off-the-step-log": (
+        "the-step-log-ending-in-a-cut-off-piece",
+        lambda stopped: [
+            "is not a whole entry",
+            _or_restored(
+                stopped,
+                "mend or remove that line, outside the session, or make the decision it was to hold again in "
+                "`/ucg-resolve`, whose write names the piece",
+            ),
+        ],
     ),
     "the-current-tip-records-stop": (
         "the-current-tip-record-unreadable",
