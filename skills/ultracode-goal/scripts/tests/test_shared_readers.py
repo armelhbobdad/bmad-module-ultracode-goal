@@ -125,6 +125,8 @@ _NO_ANSWER = {
         True,
     ),
     "a-segment-record": (("pin_common",), _segment_place, lambda held, common, path: held.segment_entries(common, _SEGMENT), None),
+    "the-current-segments-record-in-the-guard": (("guard",), _segment_place, lambda held, common, path: held._current_reading(common), None),
+    "the-current-segments-record-in-the-stop-hook": (("stop-hook",), _segment_place, lambda held, common, path: held._current_entries(common), None),
     "the-listings-a-segment-completed": (
         ("launch_steps",),
         _segment_place,

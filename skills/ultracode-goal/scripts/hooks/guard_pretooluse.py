@@ -1675,11 +1675,7 @@ def _current_reading(common_dir: str) -> tuple[Path, tuple[dict, ...]] | None:
     for name in names:
         try:
             record = record_path("segment-record", common_dir, segment_id=name, name="segment")
-            if not stat.S_ISREG(os.stat(record).st_mode):
-                continue
-            with open(record, "rb") as handle:
-                data = handle.read()
-            return record, tuple(log_entries(data, lambda entry: None, lambda text: None))
+            return record, tuple(log_entries(read_regular(record), lambda entry: None, lambda text: None))
         except (OSError, ValueError):
             continue
     return None
