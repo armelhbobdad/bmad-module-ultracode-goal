@@ -1985,6 +1985,14 @@
       ],
       "outside": "2789ce20b8e791f75e20fcd444c58ec23b67de8b5324a345f69fb16bcd6f7a22",
       "words": "the troubleshooting page says that a hook armed by a 9.0.0 launch counts only the stops of the run's own session, and that one an 8.x release armed counts every session's, so three pinned parts of what the count includes and of what to do follow, and one is new; and execute.md's sentence on a session with no operator `/goal` says that the limit on failed rounds bounds the re-loops inside one response, where it said nothing does, so its digest on the reviewed list follows"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "c929d4450f0ba46b36b89fdbc0ea61f1d3227cfc902d898b3a29c05f4707d21b",
+      "words": "the pinned sentences on a call of the writer hold one more: where the call exits 0 and says that the bytes after the step log's last whole entry decide nothing, the session shows the operator that line; the sentences pinned before are as they were"
     }
   ]
 }

@@ -1120,6 +1120,10 @@ _WRITES_THROUGH = {
     "the-file-after-the-call": (
         "Exit 0 prints the step-log entry: log it to the decision log and delete the answer file."
     ),
+    "a-piece-the-call-found-in-the-log": (
+        "Where it exits 0 with a line on stderr that says that the bytes after the step log's last whole entry decide "
+        "nothing, show the operator that line too: a decision they added there by hand is not on record."
+    ),
     "a-call-that-fails": (
         "Any other exit recorded no decision, unless the line on stderr says that the entry was written: show the operator "
         "that line, keep the answer file, and make the same call again once what it names is cleared."

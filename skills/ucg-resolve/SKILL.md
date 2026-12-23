@@ -175,6 +175,9 @@ the story's outcome on record, then this one again, or answer from a new Claude 
 session.
 
 Exit 0 prints the step-log entry: log it to the decision log and delete the answer file.
+Where it exits 0 with a line on stderr that says that the bytes after the step log's last
+whole entry decide nothing, show the operator that line too: a decision they added there by
+hand is not on record.
 Any other exit recorded no decision, unless the line on stderr says that the entry was
 written: show the operator that line, keep the answer file, and make the same call again
 once what it names is cleared. Where the line says the entry was written, the entry
