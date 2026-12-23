@@ -29,6 +29,8 @@ under the same segment, with one pin-history entry that holds the three.
 - `test_unconsumed_break_refused`, `test_unconsumed_break_twin` and
   `test_unconsumed_break_names_exits`: a pin break asked for while a ruling
   waits in the step log for the launch that consumes it;
+  `test_a_break_beside_an_entry_that_opens_a_segment`: what that refusal says
+  where a declaration or a broken-state ruling waits beside the ruling;
   `test_the_answer_is_read_before_a_waiting_ruling_is_looked_for` and
   `test_the_breaks_are_counted_before_a_waiting_ruling_is_looked_for`: the order
   of the refusals; `test_an_entry_that_is_no_waiting_ruling_lets_it_through`: a
@@ -943,6 +945,39 @@ def test_unconsumed_break_names_exits(case, launch_repository, tmp_path):
         assert _recorded(pinned, _ASKED_AGAIN)["segment"] == pinned.segment
 
 
+def _then_declared_through_the_step(pinned: _Pinned) -> None:
+    _waiting(pinned)
+    pinned.launched(_write(pinned, "Sample words that end the segment.\n", kind="boundary-declaration"))
+
+
+# Each entry that has the next launch open a new segment, waiting beside the ruling, and what the refusal calls it.
+_BESIDE = {
+    "a-declaration-made-through-the-step": (_then_declared_through_the_step, "a boundary declaration waits"),
+    "a-declaration-added-by-hand": (_before_a_declaration_added_by_hand, "a boundary declaration waits"),
+    "a-broken-state-ruling-added-by-hand": (_WAITING["a-ruling-the-step-wrote-before-a-broken-state-ruling-added-by-hand"], "a broken-state ruling waits"),
+}
+
+
+@pytest.mark.parametrize("case", list(_BESIDE))
+def test_a_break_beside_an_entry_that_opens_a_segment(case, launch_repository, tmp_path):
+    """The launch then opens a new segment and spends no pin break on the ruling: the refusal says so, and names no way
+    out that is refused. What it says is what the launch does."""
+    pinned = _Pinned(launch_repository, tmp_path)
+    brings, waits = _BESIDE[case]
+    brings(pinned)
+    [ruling] = [entry for entry in _entries(_log(pinned)) if entry["entry"] == _KIND]
+    ended, said = pinned.segment, _refused(pinned, _ASKED_AGAIN)
+    assert said == (
+        f"{_OPENING}the step log {_log(pinned)} {_WAITS}, written at {ruling['written_at']}: it waits for the next segment "
+        f"launch, which consumes it. Beside it {waits}, so that launch opens a new segment, whose pin covers every change, "
+        "and spends no pin break. The way out: run preflight, whose segment launch is due. Do not make the same call "
+        "again: that pin covers the change it asks for."
+    )
+    launch = _launches(pinned)
+    assert launch["reason"] == "boundary-re-pin" and launch["segment"] != ended
+    assert [entry for entry in _entries(_histories(pinned)[0]) if entry.get("reason") == "pin-break"] == []
+
+
 def test_the_inputs_restored_leave_the_ruling_waiting(launch_repository, tmp_path):
     """What the refusal says of its first way out: the ruling is no less consumed, and the segment's one break is spent."""
     pinned = _Pinned(launch_repository, tmp_path)
@@ -1068,9 +1103,9 @@ _CANNOT_BE_TOLD = {
 # A copy of the step that moves a step log aside where it does not read, and so writes the entry to a new one.
 _MOVES_A_STEP_LOG_THAT_DOES_NOT_READ_ASIDE = (
     "_sample_shipped_reading = _unconsumed\n\n\n"
-    "def _unconsumed(common_dir, kind):\n"
+    "def _unconsumed(common_dir, *kinds):\n"
     "    try:\n"
-    "        return _sample_shipped_reading(common_dir, kind)\n"
+    "        return _sample_shipped_reading(common_dir, *kinds)\n"
     "    except record_io.RecordError:\n"
     "        log = ucg_records.record_path('step-log', common_dir)\n"
     "        log.rename(log.with_name('sample-aside.jsonl'))\n"

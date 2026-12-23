@@ -58,9 +58,11 @@ that waits (its ``written_at``, or, where that is absent, no text or blank, word
 that say its entry gives no time), says that it waits for the next segment launch,
 which consumes it, and names the same two ways out as the first: restore the
 pinned inputs, or declare the boundary in ``/ucg-resolve``, which ends the
-segment. To tell what waits, the step reads the step log and every segment
-record, once it has found that none of them that is there is other than a regular
-file.
+segment. Where a boundary declaration or a broken-state ruling waits beside it, it
+says instead that the launch opens a new segment and spends no pin break, and
+names that launch as the way out. To tell what waits, the step reads the step log
+and every segment record, once it has found that none of them that is there is
+other than a regular file.
 
 ``boundary-declaration`` ends the current segment. Its answer is the operator's
 own words, kept as given: any text that is not blank declares the boundary. The
@@ -394,15 +396,19 @@ def _refuse_special_logs(common_dir: Path) -> None:
         launch_steps.refuse_special_file(record)
 
 
-def _unconsumed(common_dir: Path, kind: str) -> list[dict]:
-    """The rulings of `kind` the step log holds that no launch has consumed, in order, read by the reader a launch tells
+def _unconsumed(common_dir: Path, *kinds: str) -> list[dict]:
+    """The rulings of `kinds` the step log holds that no launch has consumed, in order, read by the reader a launch tells
     what it consumes by (launch_steps.pending_entries): of any segment, since the next launch consumes every entry that
     waits, whatever segment it names. Each file it reads is looked at first (_refuse_special_logs); a piece an append cut
     off at the step log's end is named by then (_write). Raises record_io.RecordError, a record a newer release wrote
     among them, where the step log or a segment record does not read: whether a launch consumed an entry cannot be told
     then."""
     _refuse_special_logs(common_dir)
-    return [entry for entry, _digest in launch_steps.pending_entries(common_dir) if entry["entry"] == kind]
+    return [entry for entry, _digest in launch_steps.pending_entries(common_dir) if entry["entry"] in kinds]
+
+
+# The entries that have the next launch open a new segment, whatever waits beside them, as a refusal names each.
+_OPENS_A_SEGMENT = {launch_steps.BOUNDARY_DECLARATION: "a boundary declaration", launch_steps.BROKEN_STATE_RULING: "a broken-state ruling"}
 
 
 def _pin_break(call: Call) -> Step:
@@ -422,14 +428,26 @@ def _pin_break(call: Call) -> Step:
         )
     # A ruling that waits is looked for after the count. The count's refusal holds for the rest of the segment, past the
     # launch that consumes such a ruling, so where both hold it is the one that tells the operator most, and it stands as
-    # it did. Neither hides a way out of the other: both name the same two, and the broken-state ruling that a history
-    # which cannot be counted asks for is one the next launch consumes beside a ruling that waits.
-    unconsumed = _unconsumed(call.common_dir, launch_steps.PIN_BREAK_RULING)
+    # it did. Neither hides a way out of the other: both name the same two, or the launch that a declaration waits for,
+    # and the broken-state ruling that a history which cannot be counted asks for is one the next launch consumes beside a
+    # ruling that waits.
+    waiting = _unconsumed(call.common_dir, launch_steps.PIN_BREAK_RULING, *_OPENS_A_SEGMENT)
+    unconsumed = [entry for entry in waiting if entry["entry"] == launch_steps.PIN_BREAK_RULING]
     if unconsumed:
-        raise CallSpent(
+        waits = (
             f"the step log {ucg_records.record_path('step-log', call.common_dir)} holds a pin-break ruling no launch has "
             f"consumed, written at {launch_steps.time_of(unconsumed[-1])}: it waits for the next segment launch, which "
-            "consumes it. The ways out: restore the pinned inputs, or declare the boundary in `/ucg-resolve`, which ends "
+            "consumes it"
+        )
+        beside = [entry for entry in waiting if entry["entry"] in _OPENS_A_SEGMENT]
+        if beside:
+            raise CallSpent(
+                f"{waits}. Beside it {_OPENS_A_SEGMENT[beside[-1]['entry']]} waits, so that launch opens a new segment, "
+                "whose pin covers every change, and spends no pin break. The way out: run preflight, whose segment launch "
+                "is due. Do not make the same call again: that pin covers the change it asks for"
+            )
+        raise CallSpent(
+            f"{waits}. The ways out: restore the pinned inputs, or declare the boundary in `/ucg-resolve`, which ends "
             "the segment. Restoring the inputs alone leaves the ruling waiting, and the next launch still spends the "
             "segment's one pin break on it. Do not make the same call again: neither way out leads back to it"
         )
