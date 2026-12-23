@@ -3,11 +3,11 @@
 
 - `Records` is a repository whose records the test writes itself, in this process, each through the kernel's own writer
   and in the order the launch, the pin break and `rearm.py` write them, so that a test sets every value: the UCG
-  version of the pin, the interpreter and tool paths, the times, and where a launch stops. No git runs: its `.git` is
-  the folder git lays out.
+  version of the pin, the interpreter and tool paths, the times, the approvals of the local settings file, and where a
+  launch stops. No git runs: its `.git` is the folder git lays out.
 - `filled` is a repository whose records the kernel's own scripts wrote, started as processes: two segment launches
   from a copy UCG's installer would leave, a remediation commit, a pin break asked for through its step, a re-arm, and
-  two decisions after them. Every section of the summary lists something there.
+  two decisions and an approval after them. Every section of the summary lists something there.
 - `told` runs a kernel script below an audit hook and returns what the process did: each file it opened and how, and
   each other event the hook saw.
 - `within` ends a block that still runs after a number of seconds, a read that waits on a pipe in it among them.
@@ -46,6 +46,10 @@ FIELDS = {
     "gh_real_path": None,
 }
 _INTERPRETER_FIELDS = ("start_path", "real_path", "version")
+# The approval the local settings file of a repository holds before its first launch.
+APPROVED = "Bash(sample-tool:*)"
+# The approval saved in the segment `filled` leaves.
+SAVED = "Bash(sample-new:*)"
 
 
 def library() -> types.SimpleNamespace:
@@ -101,6 +105,22 @@ class Records:
         self.segment = ""
         self.fields = dict(FIELDS)
         self._pins = 0
+        self.approve(APPROVED)
+
+    def settings(self, checkout: Path | None = None) -> Path:
+        """The local settings file of `checkout`, the repository's own when None."""
+        return Path(os.path.realpath(checkout or self.repo)) / ".claude" / "settings.local.json"
+
+    def approve(self, *rules: object, checkout: Path | None = None) -> Path:
+        """Make `rules` the whole `permissions.allow` list of the local settings file of `checkout`; that file."""
+        path = self.settings(checkout)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"permissions": {"allow": list(rules)}}), encoding="utf-8")
+        return path
+
+    def armed(self) -> dict:
+        """The two fields of what armed the hooks here, which the entry of a launch, a pin break and a re-arm holds."""
+        return library().launch_steps.armed_fields(self.repo)
 
     def path(self, kind: str, **parts) -> Path:
         return library().ucg_records.record_path(kind, self.common, **parts)
@@ -199,7 +219,7 @@ class Records:
         does. It `stops` before its `pin` or before its `launch` entry."""
         lib = library()
         since, self.segment = lib.pin_common.last_launch_segment(self.common), segment
-        interpreter = {"entry": "interpreter", **self._entry_of(_INTERPRETER_FIELDS, changed)}
+        interpreter = {"entry": "interpreter", **self._entry_of(_INTERPRETER_FIELDS, changed), **self.armed()}
         tools = {"entry": "tool-paths", **self._entry_of(set(FIELDS) - set(_INTERPRETER_FIELDS), changed)}
         if since is not None:
             lib.pin_common.level_histories(self.common)
@@ -226,6 +246,7 @@ class Records:
             return pinned
         done = {"entry": "launch", "reason": reason, "launched_at": at(second), "pin_digest": pinned, "pin_history_hashes": carried}
         done.update(step_log_listing_digest=listed, consumed_step_log_entries=list(consumed))
+        done.update(permissions_allow=json.loads(self.settings().read_bytes())["permissions"]["allow"])
         lib.launch_steps.write_segment_record(self.common, segment, [done])
         return pinned
 
@@ -239,7 +260,7 @@ class Records:
         entry = {"schema": 1, "class": "ruling", "reason": "pin-break", "segment": self.segment, "ucg_version": version}
         entry.update(old_pin_digest=old, new_pin_digest=pinned, written_at=at(second), **(ruling or {}))
         carried = [lib.pin_common.entry_hash(entry)]
-        opened = {"entry": "pin-break", "written_at": at(second), "pin_digest": pinned, **self._entry_of(FIELDS, changed)}
+        opened = {"entry": "pin-break", "written_at": at(second), "pin_digest": pinned, **self._entry_of(FIELDS, changed), **self.armed()}
         opened.update(step_log_listing_digest=listed, pin_history_hashes=carried)
         writes = {"entry": "pin-write", "reason": "pin-break", "written_at": at(second), "pin_digest": pinned, "pin_history_hashes": carried}
         lib.launch_steps.write_segment_record(self.common, self.segment, [opened, writes])
@@ -254,7 +275,7 @@ class Records:
         over, and the one it pins, the same one where it pins nothing."""
         lib = library()
         old = json.loads(self.pins[0].read_bytes())["pin_digest"]
-        entry = {"entry": "rearm", "written_at": at(second), **self._entry_of(FIELDS, changed)}
+        entry = {"entry": "rearm", "written_at": at(second), **self._entry_of(FIELDS, changed), **self.armed()}
         if not pins:
             lib.launch_steps.write_segment_record(self.common, self.segment, [entry])
             return old, old
@@ -344,6 +365,10 @@ def filled(fixture, tmp_path: Path, version: str = "9.0.0", edit=None):
     done = _rearm(fixture, script=pinned.script.with_name("rearm.py"), env=_without_run_values(fixture.env), answer=_TYPED)
     assert done.returncode == 0, done.stderr
     _by_hand(pinned, "".join(json.dumps(entry) + "\n" for entry in LATER_DECISIONS))
+    settings_file = fixture.repo / ".claude" / "settings.local.json"
+    settings = json.loads(settings_file.read_text(encoding="utf-8"))
+    settings["permissions"]["allow"].append(SAVED)
+    settings_file.write_text(json.dumps(settings), encoding="utf-8")
     return pinned
 
 

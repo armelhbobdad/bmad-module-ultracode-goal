@@ -38,6 +38,11 @@ file the run newly writes under the impl-artifacts dir (`false` on a project
 that gitignores its BMAD output, or keeps that dir outside the repository or
 behind a symlink; `null` only when there is no repository). The run's
 undo and its acceptance criteria depend on it; its readiness does not.
+Nor does it depend on `leftover_gh_rules`, the allow rules of the four `gh`
+commands release 8.0.0 asked for that the local settings file still holds
+(`path`, `rules`, and under `unread` why its allow list does not read, `rules`
+null then). The report lists them and removes none: that is the operator's to
+do, by hand.
 
 `green` is true iff `budget == 0`. A green preflight means there is nothing
 MECHANICAL left to clear; the LLM still owns the true-RED hard gate
@@ -263,8 +268,11 @@ or update, can remove them), the Claude Code version against the
 minimums step 1 enforces (`checks.cc_version`: below 2.1.295 Claude Code
 ignores the guard's "onFailure", and a version `claude --version` cannot
 give is reported with `read: false` and fails nothing), and, on a repository
-that holds a pin witness, the pin (`checks.pin`, below) and whether the pin
-library reads it as broken (`checks.damaged_pin`, below), reports the recall latch WITHOUT
+that holds a pin witness, the pin (`checks.pin`, below), whether the pin
+library reads it as broken (`checks.damaged_pin`, below) and the record of the
+run the session belongs to (`checks.run_record`, below), lists there the
+approvals saved in the segment (`checks.saved_approvals`, below), reports the
+recall latch WITHOUT
 certifying it (re-latching stays a model-owned Stage 1 step on every resume;
 a present latch also reports its `latch_version` and a derived `store_ok`
 colour, red for anything but a green latch v2),
@@ -275,7 +283,8 @@ story-boundary (no baseline), gate-owed (committed, green, un-gated, which
 requires --trace-output evidence and never fires without it; or a re-gate owed,
 a .regate-<story> marker naming HEAD), or mid-story.
 Exit 0 iff branch+hooks+env+skills are armed, the Claude Code version is
-not below a minimum, the pin check passes and the pin library does not read the pin as broken, and no
+not below a minimum, the pin check passes, the pin library does not read the pin as broken and the
+record of the session's run is the one its launch wrote, and no
 story start below sets `armed` false (one the limit
 on failed rounds stops, or one at that limit with its escalation sidecar open);
 the latch, the tracked fact and
@@ -317,6 +326,29 @@ decide. No close clears it. It looks at the pin alone, so a changed input fails
 the pin check and not this one. Where the state cannot be read, it fails with
 `state` null: the pin check's reason says why, and where that check has none,
 this one gives its own.
+The check of the run record finds the run the session belongs to
+(lib/ucg_records.py, session_run) and compares its record with what its launch
+left in the run-history chain: the fields the launch entry repeats
+(LAUNCH_FIELDS). It fails where one differs, and where the record is gone or does
+not read: every reader of a run takes such a record as a lost one, so the session
+would go on in an older run of its own, or in none. It fails too where the chain
+holds no launch entry of that run, since nothing says then what its launch wrote.
+`differences` holds each field with the value the launch wrote and the one the
+record holds, and `unread` what else is wrong. Its reason starts with the RED
+kind `changed-run-record`, stands right after that of a damaged pin, and gives
+the way out of a lost record: the Claude Code session closed, and a run launched
+from a new one. No close clears it. A run of another session whose record was
+changed fails nothing here: `others` holds one line for each such open run, and
+its own next story start fails. Where the chain does not read, whether the record
+changed cannot be told, and the check fails with the way out of the chain. It
+sees no change of a field the launch entry does not repeat, and none made alike
+in the record and in the chain.
+The approvals saved in the segment are the entries of `permissions.allow` in the
+local settings file added since the launch of the current segment, with those
+removed, each as it stands (`added`, `removed`); no pin break and no re-arm after
+that launch moves what they are told against. The pin leaves that one list out,
+since Claude Code writes an approval there in the middle of a story, so they fail
+nothing. Where they cannot be told, both are null and `unread` says why.
 In a moved or a copied folder, whose pin copy 1 records another common dir, it
 takes its handoff slot, the recorded start path and the `git` path from below
 the state root pin copy 1 names, as the guard armed there reads them, and writes
@@ -449,7 +481,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib.git_call import git_call, read_the_old_root  # noqa: E402  (the scripts folder, set above)
 from lib import boundary, ids, launch_steps, metrics_sources, pin_common, record_io, segment_summary, ucg_records  # noqa: E402  (the scripts folder, set above)
-from lib.vocab import ESCALATION_KINDS, GIT_PROGRAM_KEYS  # noqa: E402  (the scripts folder, set above)
+from lib.vocab import ESCALATION_KINDS, GIT_PROGRAM_KEYS, RED_KINDS  # noqa: E402  (the scripts folder, set above)
 
 # Minimum Claude Code versions the unattended run depends on.
 MIN_GOAL = (2, 1, 139)
@@ -1098,6 +1130,27 @@ def _tea_skills_detail(
     )
 
 
+# A rule that lets a shell run one of the four gh commands release 8.0.0 asked for a rule for: the command word for word,
+# then the end, or whatever follows white space, a colon or a star.
+_LEFTOVER_GH_RULE = re.compile(r"Bash\((?:gh auth status|gh issue list|gh label create|gh issue create)(?:[\s:*].*)?\)", re.DOTALL)
+
+
+def _leftover_gh_rules(project_root: Path) -> dict:
+    """The gh allow rules of release 8.0.0 the local settings file of `project_root` still holds: the `path` of the file;
+    under `rules` each entry of its `permissions.allow` that lets one of the four commands run, as it stands and in its
+    order, none where the file is absent; and, under `unread`, the path and why that list does not read, `rules` null
+    then."""
+    path = project_root / pin_common.LOCAL_SETTINGS
+    found: dict = {"path": str(path), "rules": [], "unread": None}
+    try:
+        found["rules"] = [rule for rule in segment_summary.allow_list(path) if _LEFTOVER_GH_RULE.fullmatch(rule)]
+    except FileNotFoundError:
+        pass
+    except (OSError, record_io.RecordError) as error:
+        found.update(rules=None, unread=f"{path}: {segment_summary._why(error, path)}")
+    return found
+
+
 def build_report(
     project_root: Path,
     epic: str,
@@ -1148,6 +1201,7 @@ def build_report(
         "story_skills": story_skills,
         "tea_skills": tea_skills,
         "impl_artifacts_tracked": impl_artifacts_tracked,
+        "leftover_gh_rules": _leftover_gh_rules(project_root),
     }
 
     blockers: list[dict] = []
@@ -2629,6 +2683,138 @@ def _state_reasons(project_root: Path, place: _Place, damage: dict, pin: dict) -
     return [f"{damage['kind']}: {said}. {_ESCALATE_FIRST}"]
 
 
+# The kind of the RED of a run record that is not the one its launch wrote: the one RED kind of lib/vocab.py's on it.
+[_CHANGED_RUN_RECORD] = [kind for kind in RED_KINDS if kind.endswith("-run-record")]
+
+
+def _what_differs(fault: ucg_records.RecordFault) -> str:
+    """The words for `fault`: each field the record and its launch entry differ in, with the two values, then what else is
+    wrong with the record. They are JSON text and stand on one line."""
+    told = []
+    for difference in fault.differences:
+        field, launched, recorded = difference["field"], difference["launched"], difference["recorded"]
+        told.append(
+            (f"it holds no {field}" if recorded is None else f"{field} is {recorded}")
+            + ", and "
+            + ("its launch entry holds none" if launched is None else f"the launch wrote {launched}")
+        )
+    return "; ".join([*told, *([] if fault.unread is None else [fault.unread])])
+
+
+def _other_runs(common_dir: Path, launches: list[dict]) -> list[str]:
+    """One line for each run of the launch entries `launches`, the other open ones, whose record is not the one its launch
+    wrote (ucg_records.record_fault)."""
+    lines = []
+    for launch in launches:
+        fault = ucg_records.record_fault(common_dir, launch)
+        if fault is not None:
+            # An id no record is kept under is told as JSON text: it may hold anything.
+            named = f"{json.dumps(launch.get('run_id'))}, another open run," if fault.path is None else f"{launch['run_id']}, another open run, {fault.path},"
+            lines.append(
+                f"the record of the run {named} does not match what its launch left in the run-history chain: {_what_differs(fault)}. "
+                "It turns nothing RED here, since any story start of that run itself raises it"
+            )
+    return lines
+
+
+def _assert_run_record(project_root: Path, call: _Call | None) -> dict:
+    """The run-record check every story start runs on a pinned repository: the record of the run the session of `call`
+    belongs to (ucg_records.session_run), compared with what its launch left in the run-history chain
+    (ucg_records.record_fault).
+
+    It holds the `kind` of its RED; whether it was `asked`, false where `call` is None, on a repository with no pin witness
+    and for a call with no handoff slot, whose session is not known; the `run_id` and the `path` of the record of that run,
+    null for a session that belongs to none, where it is ok; the `differences`, each `field` the launch entry repeats that
+    differs, with the value `launched` and the one `recorded` as JSON text; under `unread` the words of what else is wrong
+    with the record, a record that is gone among them, or, with no `run_id`, of a chain nothing could be compared with; and
+    under `others` one line for each other open run whose record is not the one its launch wrote, which fails nothing here.
+    Fail-closed: a difference and anything unread turn `ok` false."""
+    check: dict = {
+        "kind": _CHANGED_RUN_RECORD,
+        "asked": call is not None,
+        "run_id": None,
+        "path": None,
+        "differences": [],
+        _UNREAD: None,
+        "others": [],
+        "ok": True,
+    }
+    if call is None:
+        return check
+    with _loading_scripts():
+        import run_launch  # noqa: PLC0415  (sibling script, path set above; run_launch.py loads this one too)
+
+    chain_file = ucg_records.record_path("run-history", call.common_dir)
+    try:
+        if os.path.lexists(chain_file) and not os.path.isfile(chain_file):
+            raise record_io.RecordError(f"{chain_file}: it is no regular file; move it aside and {launch_steps.LOG_WAY_OUT}")
+        chain = launch_steps.read_log(chain_file, run_launch._CHAIN_SCHEMA)
+        session = {"session_id": call.handoff.session_id}
+        run_id, launched = ucg_records.session_run(call.common_dir, chain, session, call.claude)
+    except (OSError, ValueError) as error:  # a RecordError is a ValueError
+        return {**check, _UNREAD: _unusable(error, project_root) if isinstance(error, OSError) else str(error), "ok": False}
+    check["others"] = _other_runs(call.common_dir, [launch for launch in run_launch._open_runs(chain) if launch is not launched])
+    if run_id is None and launched is None:
+        return check
+    if launched is None:
+        path = ucg_records.record_path("run-record", call.common_dir, run_id=run_id)
+        fault = ucg_records.RecordFault(path, [], "the chain holds no launch entry of that run")
+    else:
+        fault = ucg_records.record_fault(call.common_dir, launched)
+    if fault is None:
+        return {**check, "run_id": run_id, "path": str(ucg_records.record_path("run-record", call.common_dir, run_id=run_id))}
+    if fault.path is None:
+        return {**check, _UNREAD: f"{chain_file}: {fault.unread}; {launch_steps.LOG_WAY_OUT}", "ok": False}
+    return {**check, "run_id": run_id, "path": str(fault.path), "differences": fault.differences, _UNREAD: fault.unread, "ok": False}
+
+
+def _run_record_reasons(call: _Call | None, record: dict) -> list[str]:
+    """The named reason of the run-record check `record` (_assert_run_record), with its way out and the operator's to fix:
+    the record of the session's run is not the one its launch wrote, or the chain that would say so does not read."""
+    if record["ok"]:
+        return []
+    if record["path"] is None:
+        return [
+            f"{record['kind']}: whether the record of this session's run is the one its launch wrote cannot be told: "
+            f"{record[_UNREAD]}. Then make the same call again. {_ESCALATE_FIRST}"
+        ]
+    fault = ucg_records.RecordFault(Path(record["path"]), record["differences"], record[_UNREAD])
+    return [
+        f"{record['kind']}: the record of the run {record['run_id']}, which this session belongs to, {record['path']}, does not "
+        f"match what its launch left in the run-history chain {ucg_records.record_path('run-history', call.common_dir)}: "
+        f"{_what_differs(fault)}. A changed run record reads as a lost one, and its way out is that of a lost one: close this "
+        f"Claude Code session, then launch a run from a new one. {_ESCALATE_FIRST}"
+    ]
+
+
+def _assert_saved_approvals(project_root: Path, place: _Place) -> dict:
+    """The approvals saved since the launch of the current segment, which every story start on a pinned repository lists:
+    what was added to and removed from the `permissions.allow` list of the local settings file of `project_root`
+    (segment_summary.saved_approvals). It fails nothing, so it has no `ok`.
+
+    It holds whether it was `asked`, false on a repository with no pin witness and in no repository; the `segment` whose
+    launch the list is told against; the `path` of the settings file; `added` and `removed`, each entry as it stands, both
+    null where what changed is not known; and, under `unread`, the file or the folder that keeps it so, and why."""
+    settings = project_root / pin_common.LOCAL_SETTINGS
+    check: dict = {
+        "asked": place.common_dir is not None or place.untold is not None,
+        "segment": None,
+        "path": str(settings),
+        "added": None,
+        "removed": None,
+        _UNREAD: place.untold,
+    }
+    if place.common_dir is None:
+        return check
+    try:
+        segment = pin_common.current_segment(place.common_dir)
+        found = segment_summary.saved_approvals(place.common_dir, segment, settings)
+    except (OSError, ValueError) as error:
+        return {**check, _UNREAD: _unusable(error, project_root) if isinstance(error, OSError) else str(error)}
+    unread = None if found.unread is None else f"{found.unread[0]}: {found.unread[1]}"
+    return {**check, "segment": segment, "added": found.added, "removed": found.removed, _UNREAD: unread}
+
+
 def _fault_ways(project_root: Path, common_dir: Path, faults: list[dict], broken: bool) -> str:
     """The ways out of `faults`, all of the pin copies or all of the opt-in record, each one that works as things stand,
     `broken` being whether the pin library reads the pin as broken: then they are those of a damaged pin
@@ -3093,7 +3279,7 @@ def _assert_story(
 
 
 # The checks of --assert-armed whose `ok` decides `armed`, by their names in `checks`: one that is not `ok` is a RED.
-_ARMING_CHECKS = ("branch", "hooks", "hook_env", "skills", "cc_version", "pin", "damaged_pin")
+_ARMING_CHECKS = ("branch", "hooks", "hook_env", "skills", "cc_version", "pin", "damaged_pin", "run_record")
 
 
 def _reds(checks: dict) -> list[dict]:
@@ -3110,6 +3296,7 @@ def build_assert_armed(
     story: str | None,
     run_id: str | None,
     trace_output: Path | None,
+    call: _Call | None = None,
 ) -> dict:
     branch = _assert_branch(project_root, epic_branch_prefix, protected)
     place = _place(project_root)
@@ -3118,6 +3305,7 @@ def build_assert_armed(
     skills = _assert_story_skills(project_root)
     cc_version = _assert_cc_version()
     pin, damage = _assert_pin(project_root, place), _assert_state(project_root, place)
+    run_record = _assert_run_record(project_root, call)
     checks: dict = {
         "branch": branch,
         "hooks": hooks,
@@ -3126,6 +3314,10 @@ def build_assert_armed(
         "cc_version": cc_version,
         "pin": pin,
         "damaged_pin": damage,
+        "run_record": run_record,
+        # Listed, never a reason to fail: the pin leaves this one list out,
+        # since Claude Code writes an approval there in the middle of a story.
+        "saved_approvals": _assert_saved_approvals(project_root, place),
         "latch": _read_latch(impl_artifacts, run_id),
         # Reported, never a reason to fail: a resumed session has no step-1
         # report, and execute.md's ignored-tree rule keys on this fact.
@@ -3146,6 +3338,7 @@ def build_assert_armed(
         reasons.append(_cc_version_reason(cc_version))
     reasons += _pin_reasons(project_root, place, pin, damage["state"] == pin_common.BROKEN)
     reasons += _state_reasons(project_root, place, damage, pin)
+    reasons += _run_record_reasons(call, run_record)
     if place.untold is not None:
         reasons.append(
             "the form of UCG's hook commands cannot be told, so they read as not armed: the form to read them in is another "
@@ -4259,12 +4452,14 @@ def main(argv: list[str] | None = None) -> int:
         "(claude --version, against the minimums the cc_version blocker "
         "enforces), the pin (on a pinned repository: every pinned input "
         "against the pin, and the pin against the segment records), whether "
-        "the pin library reads that pin as broken, the "
+        "the pin library reads that pin as broken, whether the record of "
+        "the session's run is the one its launch wrote, the approvals saved "
+        "in the segment (listed, never a reason to fail), the "
         "recall latch (reported, never certified), and, with --story, the story's "
         "artifact-derived resume route. Exit 0 iff branch+hooks+env+skills are "
         "armed, the version is not below a minimum (one it cannot read "
-        "fails nothing), the pin check passes and the pin does not read as "
-        "broken. On a pinned repository it first takes the handoff "
+        "fails nothing), the pin check passes, the pin does not read as "
+        "broken and that run record is unchanged. On a pinned repository it first takes the handoff "
         "slot UCG's guard wrote for this call, and exits 1, not armed, with "
         "the refusal as the first of the reasons, where there is none; with "
         "--story it then appends the story's start to the segment's tip "
@@ -4391,6 +4586,7 @@ def main(argv: list[str] | None = None) -> int:
             trace_output=_resolve(args.trace_output, project_root)
             if args.trace_output
             else None,
+            call=call,
         )
         if no_slot is not None:
             manifest.update(armed=False, reasons=[no_slot, *manifest["reasons"]])

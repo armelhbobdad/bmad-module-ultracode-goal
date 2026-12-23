@@ -18,6 +18,9 @@ sets every value, or by the kernel's own scripts. The expected lines are written
   the file and the reason, and the sections that do not read it stay as they were.
 - `test_lists_pin_history`, `test_lists_step_log`, `test_lists_break_and_rearm`, `test_lists_remediation_commits`: each
   entry, in order, with each value it holds.
+- `test_lists_saved_approvals`: each entry added to and removed from `permissions.allow` of the local settings file since
+  the segment's launch; `test_saved_approvals_of_the_checkout_armed_last` and
+  `test_saved_approvals_that_cannot_be_told`: which file that is, and each state in which it is not known.
 - `test_tool_path_changes_shown`, `test_interpreter_version_change_shown`: old and new of each recorded field that
   differs from what the last completed launch before the segment's recorded.
 
@@ -161,9 +164,9 @@ def test_no_figure_from_prose(read, everything, tmp_path):
     shown = [name for name, (_path, figure) in planted.items() if figure in done.stdout]
     assert (opened, shown) == (([], []) if read is None else ([read], [read]))
     if read is None:
-        # Nothing of the work tree is opened but what lies in its `.git`.
+        # Nothing of the work tree is opened but what lies in its `.git`, and its local settings file.
         inside = {path for path in touched if path.startswith(os.path.realpath(everything.repo) + os.sep)}
-        assert inside and all(path.startswith(everything.common + os.sep) for path in inside)
+        assert {path for path in inside if not path.startswith(everything.common + os.sep)} == {str(everything.settings())} != inside
         told = [line for line in done.stdout.splitlines() if line.startswith("- ")]
         assert len(told) == len(_summary(everything)["lines"]) >= len(_lib("metrics_sources").FIRST_SHIPPED)
         for line in told:
@@ -199,9 +202,8 @@ def test_unshipped_reads_na(version, ships, records):
     assert tuple(told) == _LINES
     if ships:
         assert not [line for lines in told.values() for line in lines if "n/a" in line]
-        assert told["segment"] == [
-            _line(f"segment: {FIRST}; reason: first-launch; launched_at: {at(1)}", records.record())
-        ]
+        launched = _line(f"segment: {FIRST}; reason: first-launch; launched_at: {at(1)}", records.record())
+        assert told["segment"] == [launched, *_saved_after(records, FIRST, _NO_CHANGE.format(FIRST))[1:]]
     else:
         unshipped = _line(f"n/a: its source first ships in UCG 9.0.0, and the pin names UCG {version}", records.pins[0])
         assert told == {name: [unshipped] for name in _LINES}
@@ -416,7 +418,10 @@ def test_a_launch_entry_that_holds_nothing_is_shown_as_it_stands(records):
     *earlier, _launch = records.record().read_bytes().splitlines(keepends=True)
     records.record().write_bytes(b"".join(earlier))
     records.append(records.record(), {"entry": "launch"})
-    assert _section(records, "segment") == [_line(f"segment: {FIRST}; reason: none recorded; launched_at: none recorded", records.record())]
+    assert _section(records, "segment") == [
+        _line(f"segment: {FIRST}; reason: none recorded; launched_at: none recorded", records.record()),
+        _line(f"unreadable: {_NO_LIST}, {_NOT_KNOWN.format(FIRST)}", records.record()),
+    ]
 
 
 @pytest.mark.parametrize("stops", ["pin", "launch"])
@@ -437,6 +442,7 @@ def test_a_later_segment_whose_record_does_not_read_is_named(everything):
         _line("unreadable: it is absent", everything.record(THIRD)),
         _line("unreadable: it is absent", everything.record(SECOND)),
         _line(f"segment: {FIRST}; reason: first-launch; launched_at: {at(2)}", everything.record(FIRST)),
+        *_saved_after(everything, FIRST, _NO_CHANGE.format(FIRST))[1:],
     ]
 
 
@@ -475,6 +481,169 @@ def test_no_segment_record_that_reads(everything):
         "Before the second launch.",
         "After the re-arm.",
     ]
+
+
+# ---------------------------------------------------------------------------
+# The approvals saved since the segment's launch
+# ---------------------------------------------------------------------------
+
+_NO_CHANGE = "none: no entry was added to or removed from permissions.allow since the launch of {}"
+_NOT_KNOWN = "so what was added to or removed from permissions.allow since the launch of {} is not known"
+
+
+def _saved_after(records, segment: str, *lines: str, settings: Path | None = None) -> list[str]:
+    """The whole section `segment` where the current one is `segment`: its launch, then a line for each of `lines`, read
+    from its record and the local settings file `settings`, the repository's own when None."""
+    entries = [json.loads(line) for line in records.record(segment).read_text(encoding="utf-8").splitlines()]
+    [launch] = [entry for entry in entries if entry["entry"] == "launch"]
+    launched = f"segment: {segment}; reason: {launch['reason']}; launched_at: {launch['launched_at']}"
+    sources = (records.record(segment), settings or records.settings())
+    return [_line(launched, records.record(segment)), *(_line(line, *sources) for line in lines)]
+
+
+def _added(rule: str) -> str:
+    return f"added to permissions.allow since the launch: {json.dumps(rule, ensure_ascii=False)}"
+
+
+def _removed(rule: str) -> str:
+    return f"removed from permissions.allow since the launch: {json.dumps(rule, ensure_ascii=False)}"
+
+
+_OLD, _KEPT, _NEW, _NEWER_STILL = "Bash(sample-old:*)", "Bash(sample-kept:*)", summary_records.SAVED, "Bash(sample-a-newer:*)"
+# Each case: the list at the segment's launch, the list now, and the lines.
+_APPROVALS = {
+    "one-added": ([_KEPT], [_KEPT, _NEW], [_added(_NEW)]),
+    "one-removed": ([_OLD, _KEPT], [_KEPT], [_removed(_OLD)]),
+    "one-added-and-one-removed": ([_OLD, _KEPT], [_KEPT, _NEW], [_added(_NEW), _removed(_OLD)]),
+    "several-of-each-in-the-order-of-their-own-list": (
+        [_OLD, _KEPT],
+        [_NEW, _NEWER_STILL],
+        [_added(_NEW), _added(_NEWER_STILL), _removed(_OLD), _removed(_KEPT)],
+    ),
+    "every-one-removed": ([_OLD, _KEPT], [], [_removed(_OLD), _removed(_KEPT)]),
+    "nothing-changed": ([_OLD, _KEPT], [_OLD, _KEPT], [_NO_CHANGE.format(SECOND)]),
+    "the-same-entries-in-another-order-and-number": ([_OLD, _KEPT], [_KEPT, _OLD, _KEPT], [_NO_CHANGE.format(SECOND)]),
+}
+
+
+@pytest.mark.parametrize("case", list(_APPROVALS))
+def test_lists_saved_approvals(case, records):
+    launched, now, lines = _APPROVALS[case]
+    # The segment before held another list, which the current one is not told against.
+    records.approve("Bash(sample-earlier:*)")
+    records.launch(FIRST, 1, reason="first-launch")
+    records.approve(*launched)
+    records.launch(SECOND, 2)
+    records.pin_break(3)
+    records.rearm(4)
+    before = _sections(records)
+    records.approve(*now)
+    told = _sections(records)
+    assert told["segment"] == _saved_after(records, SECOND, *lines)
+    states = [line["state"] for line in _summary(records)["lines"] if line["line"] == "segment"]
+    assert states == ["read", *(["none"] if lines[0].startswith("none") else ["read"] * len(lines))]
+    # No other section reads the settings file, and none is added for it.
+    assert {**told, "segment": []} == {**before, "segment": []} and tuple(told) == _LINES
+
+
+@pytest.mark.parametrize("arming", ["rearm", "pin-break"])
+def test_saved_approvals_of_the_checkout_armed_last(arming, records, tmp_path, monkeypatch):
+    """The list is the one of the checkout the segment's record names last: not of the one it was launched in, nor of the
+    working folder."""
+    records.launch(FIRST, 1, reason="first-launch")
+    last, here = tmp_path / "sample-last-checkout", tmp_path / "sample-working-folder"
+    records.approve(_OLD)
+    settings = records.approve(summary_records.APPROVED, _NEW, checkout=last)
+    records.approve(_NEWER_STILL, checkout=here)
+    monkeypatch.chdir(here)
+    records.append(records.record(), {"entry": arming, "armed_checkout": os.path.realpath(last)})
+    # An entry that names no checkout, or no text for one, is none the hooks were armed in.
+    records.append(records.record(), {"entry": "sample-entry"}, {"entry": "sample-entry", "armed_checkout": 61})
+    assert _section(records, "segment") == _saved_after(records, FIRST, _added(_NEW), settings=settings)
+
+
+def _no_checkout(records) -> Path:
+    entries = [json.loads(line) for line in records.record().read_text(encoding="utf-8").splitlines()]
+    kept = [{key: value for key, value in entry.items() if key != "armed_checkout"} for entry in entries]
+    records.record().write_text("".join(json.dumps(entry) + "\n" for entry in kept), encoding="utf-8")
+    return records.record()
+
+
+def _a_checkout_that_is_gone(records) -> Path:
+    gone = records.repo.parent / "sample-gone"
+    records.append(records.record(), {"entry": "sample-arming", "armed_checkout": str(gone)})
+    return gone
+
+
+def _a_file_where_the_checkout_was(records) -> Path:
+    path = _a_checkout_that_is_gone(records)
+    path.write_text("sample\n", encoding="utf-8")
+    return path
+
+
+def _the_launch_entry_holds(value: object):
+    def changed(records) -> Path:
+        entries = [json.loads(line) for line in records.record().read_text(encoding="utf-8").splitlines()]
+        [launch] = [entry for entry in entries if entry["entry"] == "launch"]
+        launch.update(permissions_allow=value)
+        records.record().write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+        return records.record()
+
+    return changed
+
+
+def _the_file_is(how: str):
+    def changed(records) -> Path:
+        _damage(records.settings(), how)
+        return records.settings()
+
+    return changed
+
+
+def _the_file_holds(content: object):
+    def changed(records) -> Path:
+        data = content if isinstance(content, bytes) else json.dumps(content).encode("utf-8")
+        records.settings().write_bytes(data)
+        return records.settings()
+
+    return changed
+
+
+_NO_LIST = "its launch entry holds no list of texts under permissions_allow"
+# Each state in which what changed cannot be told: the change, which returns the file or the folder at fault, and the
+# words for it.
+_NO_TELLING = {
+    "a-record-that-names-no-checkout": (_no_checkout, "it names no checkout the hooks were armed in"),
+    "a-checkout-that-is-gone": (_a_checkout_that_is_gone, "the checkout the hooks were armed in last is no folder any more"),
+    "a-file-where-the-checkout-was": (_a_file_where_the_checkout_was, "the checkout the hooks were armed in last is no folder any more"),
+    "no-settings-file": (_the_file_is("absent"), "it is absent"),
+    "a-pipe-in-its-place": (_the_file_is("pipe"), "it is no regular file"),
+    "a-folder-in-its-place": (_the_file_is("folder"), "it is no regular file"),
+    "a-device-in-its-place": (_the_file_is("device"), "it is no regular file"),
+    "a-settings-file-of-no-json": (_the_file_is("damaged"), "it holds no JSON UCG reads"),
+    "a-settings-file-of-no-text": (_the_file_holds(b"\xff"), "it is no UTF-8 text"),
+    "a-settings-file-nested-too-deep": (_the_file_holds(b"[" * 200_000 + b"]" * 200_000), "its JSON is nested too deep to read"),
+    "a-settings-file-of-no-object": (_the_file_holds([]), "it holds no JSON object"),
+    "permissions-that-is-no-object": (_the_file_holds({"permissions": []}), "its permissions is no JSON object"),
+    "an-allow-that-is-no-list": (_the_file_holds({"permissions": {"allow": {}}}), "its permissions.allow is no list"),
+    "an-entry-that-is-no-text": (_the_file_holds({"permissions": {"allow": [_OLD, None]}}), "its permissions.allow holds an entry that is no text"),
+    "a-launch-entry-whose-list-is-no-list": (_the_launch_entry_holds("sample"), _NO_LIST),
+    "a-launch-entry-that-holds-no-text": (_the_launch_entry_holds([_OLD, 61]), _NO_LIST),
+}
+
+
+@pytest.mark.parametrize("case", list(_NO_TELLING))
+def test_saved_approvals_that_cannot_be_told(case, records):
+    """One line that says why, never one that says nothing changed or that lists every entry as removed."""
+    records.launch(FIRST, 1, reason="first-launch")
+    records.approve(_NEW)
+    change, words = _NO_TELLING[case]
+    fault = change(records)
+    launched = _saved_after(records, FIRST)
+    with summary_records.within(30):
+        told, states = _section(records, "segment"), [line["state"] for line in _summary(records)["lines"] if line["line"] == "segment"]
+    assert told == [*launched, _line(f"unreadable: {words}, {_NOT_KNOWN.format(FIRST)}", fault)]
+    assert states == ["read", "unreadable"]
 
 
 # ---------------------------------------------------------------------------
@@ -1349,7 +1518,7 @@ def test_typed_text_fakes_no_line(text, records):
     records.decision(5, text, entry=text, **{f"k{text}": text})
     read = json.JSONDecoder().raw_decode
     told = _sections(records)
-    assert [len(told[name]) for name in _LINES] == [1, 1, 2, 1, 1, 1, 1, 1]
+    assert [len(told[name]) for name in _LINES] == [1, 2, 2, 1, 1, 1, 1, 1]
     for line in (line for lines in told.values() for line in lines):
         assert all(character.isprintable() for character in line), line
     [log], [tip], [pin_break] = told["step-log"], told["remediation-commits"], told["breaks-and-re-arms"]
@@ -1362,6 +1531,24 @@ def test_typed_text_fakes_no_line(text, records):
     for name in ("ruling", "boundary", "reason"):
         assert read(pin_break, pin_break.index(f"{name}: ") + len(f"{name}: "))[0] == text
     assert read(pin_break, pin_break.index("new_start_path: ") + len("new_start_path: "))[0] == f"/opt/{text}"
+
+
+@pytest.mark.parametrize("text", [*_FAKES.values(), "\ud800"], ids=[*_FAKES, "a-lone-surrogate"])
+def test_an_approval_fakes_no_line(text, records):
+    """Each entry stands whole in one line, as JSON that reads back as the very text."""
+    # No launch can record half a character, so none can be told as removed.
+    whole = text.encode("utf-8", "ignore").decode("utf-8")
+    records.approve(f"removed {whole}")
+    records.launch(FIRST, 1, reason="first-launch")
+    records.approve(f"added {text}")
+    summary = _summary(records)
+    _launch, added, removed = _section(records, "segment")
+    for line, start, rule in ((added, "- added to", f"added {text}"), (removed, "- removed from", f"removed {whole}")):
+        assert line.startswith(f"{start} permissions.allow since the launch: ") and all(character.isprintable() for character in line), line
+        assert json.JSONDecoder().raw_decode(line, line.index("launch: ") + len("launch: "))[0] == rule
+    # A record can hold the summary, as a boundary declaration keeps it.
+    kept = json.loads(summary_records.library().record_io.encode_line({"schema": 1, "summary": summary}))["summary"]
+    assert _lib("segment_summary").rendered(kept) == _lib("segment_summary").rendered(summary)
 
 
 @pytest.mark.parametrize("text", ["none", "none recorded", "absent", "unreadable", "n/a", "true", "null", "61", "1e5", "NaN", "a b", "a;b", "a,b", "a: b", "", "-x"])
@@ -1406,8 +1593,9 @@ def test_a_source_path_fakes_no_line(tmp_path, monkeypatch):
     folder.mkdir()
     records = summary_records.Records(folder, monkeypatch)
     records.launch(FIRST, 1, reason="first-launch")
-    [told] = _section(records, "segment")
+    told, saved = _section(records, "segment")
     assert told.endswith(f" [{json.dumps(str(records.record()))}]")
+    assert saved.endswith(f" [{json.dumps(str(records.record()))}, {json.dumps(str(records.settings()))}]")
     [unread] = _lib("segment_summary").rendered_lines(_lib("segment_summary").of_folder(folder)["lines"])
     assert "\n" not in unread
 
@@ -1511,7 +1699,7 @@ def test_a_malformed_pin_is_listed_as_it_stands(segment, records):
     assert _section(records, "pin") == [
         _line(f"ucg_version: 9.0.0; pin_digest: null; segment: {shown}; written_at: none recorded", *records.pins)
     ]
-    assert _section(records, "segment") == [_line(f"segment: {FIRST}; reason: first-launch; launched_at: {at(1)}", records.record())]
+    assert _section(records, "segment") == _saved_after(records, FIRST, _NO_CHANGE.format(FIRST))
 
 
 @pytest.mark.parametrize("value", ['"\\ud800"', "NaN"], ids=["a-lone-surrogate", "a-number-json-does-not-carry"])
@@ -1629,12 +1817,13 @@ def test_the_state_of_each_line(records):
     assert [line["state"] for line in _summary(records)["lines"]] == ["none"]
     records.launch(FIRST, 1, reason="first-launch")
     listed, nothing = _LINES[:3], _LINES[3:]
-    assert states() == {**dict.fromkeys(listed, ["read"]), **dict.fromkeys(nothing, ["none"])}
+    assert states() == {**dict.fromkeys(listed, ["read"]), **dict.fromkeys(nothing, ["none"]), "segment": ["read", "none"]}
     records.launch(SECOND, 2, consumed=(records.declaration(1),))
     records.remediation(3, ["sample.txt"])
     records.pin_break(4, git="/opt/new/git")
     records.decision(5)
-    assert states() == {**dict.fromkeys(_LINES, ["read"]), "pin-history": ["read", "read"]}
+    records.approve(_NEW)
+    assert states() == {**dict.fromkeys(_LINES, ["read"]), "pin-history": ["read", "read"], "segment": ["read", "read", "read"]}
     records.tip().unlink()
     assert states()["remediation-commits"] == ["unreadable"]
     records.launch(THIRD, 6, version="8.99.99")
@@ -1767,6 +1956,10 @@ def test_reads_what_the_scripts_wrote(launch_repository, tmp_path):
     pin, segment, history, log, breaks, paths, commits, passed = told.values()
     assert re.match(rf"- ucg_version: 9\.0\.0; pin_digest: [0-9a-f]{{64}}; segment: {pinned.segment}; written_at: 2\S+Z \[\S+, \S+\]$", pin[0])
     assert re.match(rf"- segment: {pinned.segment}; reason: boundary-re-pin; launched_at: 2\S+Z \[", segment[0])
+    # The one approval saved since: neither the pin break nor the re-arm changed the list here.
+    record = pinned.state_root / "segments" / pinned.segment / "segment.jsonl"
+    settings_file = Path(os.path.realpath(pinned.repo)) / ".claude" / "settings.local.json"
+    assert segment[1:] == [_line(_added(summary_records.SAVED), record, settings_file)]
     assert [re.match(r"- class: (\S+); reason: (\S+); ", line).groups() for line in history] == [
         ("launch", "boundary-re-pin"),
         ("ruling", "pin-break"),

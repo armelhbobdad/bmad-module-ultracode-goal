@@ -41,7 +41,7 @@ if str(_TESTS) not in sys.path:
 
 import summary_records
 from summary_records import FIRST, SECOND, THIRD, at
-from test_boundary_summary import _LINES, _NOT_WHOLE, _UNPLACED, _damage, _lib, _line, _section, _summary
+from test_boundary_summary import _LINES, _NO_CHANGE, _NOT_WHOLE, _UNPLACED, _damage, _lib, _line, _saved_after, _section, _summary
 
 # A segment between the first and the second.
 _MIDDLE = "seg-20260101T120000Z"
@@ -104,6 +104,7 @@ _PLACES = {
     "the-earlier-segment-folder": lambda records: records.record(FIRST).parent,
     "the-common-dir-copies-folder": lambda records: records.pins[0].parent,
     "the-tip-record-folder": lambda records: records.tip(SECOND).parent,
+    "the-local-settings-folder": lambda records: records.settings().parent,
 }
 _STATES = {"R": "read", "N": "none", "U": "unreadable"}
 # The states each section's lines read in then, the sections in order. A case the code before these rulings met too
@@ -111,17 +112,18 @@ _STATES = {"R": "read", "N": "none", "U": "unreadable"}
 _AFTER = [
     ("with_decisions", "the-state-root", "RU U U U U U U U", False),
     ("with_decisions", "the-segments-folder", "R U U RU U U U U", True),
-    ("with_decisions", "the-current-segment-folder", "R RU R R N N N N", True),
-    ("with_decisions", "the-earlier-segment-folder", "R R R R R U R U", False),
-    ("with_decisions", "the-common-dir-copies-folder", "RU R RU R RU R R N", True),
-    ("with_decisions", "the-tip-record-folder", "R R R R R R U N", True),
+    ("with_decisions", "the-current-segment-folder", "R RUN R R N N N N", True),
+    ("with_decisions", "the-earlier-segment-folder", "R RN R R R U R U", False),
+    ("with_decisions", "the-common-dir-copies-folder", "RU RN RU R RU R R N", True),
+    ("with_decisions", "the-tip-record-folder", "R RN R R R R U N", True),
+    ("with_decisions", "the-local-settings-folder", "R RU R R R R R N", False),
     ("with_decisions", "the-repository-moved", "RU U U U U U U U", False),
     ("with_no_decision", "the-state-root", "RU U U U U U U U", False),
     ("with_no_decision", "the-segments-folder", "R U U U U U U U", False),
-    ("with_no_decision", "the-current-segment-folder", "R RU R U N N N N", False),
-    ("with_no_decision", "the-earlier-segment-folder", "R R R U R U R U", False),
-    ("with_no_decision", "the-common-dir-copies-folder", "RU R RU U RU R R N", False),
-    ("with_no_decision", "the-tip-record-folder", "R R R N R R U N", True),
+    ("with_no_decision", "the-current-segment-folder", "R RUN R U N N N N", False),
+    ("with_no_decision", "the-earlier-segment-folder", "R RN R U R U R U", False),
+    ("with_no_decision", "the-common-dir-copies-folder", "RU RN RU U RU R R N", False),
+    ("with_no_decision", "the-tip-record-folder", "R RN R N R R U N", True),
     ("with_no_decision", "the-repository-moved", "RU U U U U U U U", False),
 ]
 
@@ -384,7 +386,7 @@ def test_a_later_segment_one_record_names_is_named(names, with_decisions):
     shutil.rmtree(with_decisions.record(SECOND).parent)
     assert _section(with_decisions, "segment") == [
         _line("unreadable: it is absent", with_decisions.record(SECOND)),
-        _line(f"segment: {FIRST}; reason: first-launch; launched_at: {at(2)}", with_decisions.record(FIRST)),
+        *_saved_after(with_decisions, FIRST, _NO_CHANGE.format(FIRST)),
     ]
 
 

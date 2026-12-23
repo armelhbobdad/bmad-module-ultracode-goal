@@ -1077,7 +1077,8 @@ def step_log_entries(common_dir) -> list[dict]:
 def red_overridable(red_id: str) -> bool:
     """Whether a close can drop the RED whose id is `red_id`: not where lib/vocab.py's RED_KINDS marks its kind, the part
     of the id before its first colon, not overridable. Such an integrity RED's exits are restoring the input or the pin
-    file, a re-pin, a broken-state ruling and its launch, a tip ruling or a readable code host."""
+    file, a re-pin, a broken-state ruling and its launch, a tip ruling, a readable code host, or, for a changed run
+    record, the Claude Code session closed and a run launched from a new one."""
     return vocab.RED_KINDS.get(red_id.partition(":")[0], {"overridable": True})["overridable"]
 
 

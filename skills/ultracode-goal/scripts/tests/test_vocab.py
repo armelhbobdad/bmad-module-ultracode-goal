@@ -63,7 +63,7 @@ _RULE_CLASSES = (
     "recall",
     "kernel-form",
 )
-_INTEGRITY_REDS = ("pin-mismatch", "damaged-pin", "hook-silencer", "unexplained-tip-move")
+_INTEGRITY_REDS = ("pin-mismatch", "damaged-pin", "hook-silencer", "unexplained-tip-move", "changed-run-record")
 # Each keyed default of a per-story gate: the opt-in state it applies under and the gate status it gives there.
 _KEYED_DEFAULTS = {"broken-pin": ("broken", "NOT_EVALUATED")}
 _PIN_HISTORY = {
@@ -302,6 +302,11 @@ def _integrity_problems(vocab) -> list[str]:
         ),
         pytest.param((('"pin-mismatch": {"overridable": False}', '"pin-mismatch": {}'),), "pin-mismatch", id="seeded-flag-missing"),
         pytest.param((('    "damaged-pin": {"overridable": False},\n', ""),), "damaged-pin", id="seeded-damaged-pin-dropped"),
+        pytest.param(
+            (('    "changed-run-record": {"overridable": False},\n', ""),),
+            "changed-run-record",
+            id="seeded-run-record-red-dropped",
+        ),
     ],
 )
 def test_integrity_reds_not_overridable(tmp_path, edits, expect):

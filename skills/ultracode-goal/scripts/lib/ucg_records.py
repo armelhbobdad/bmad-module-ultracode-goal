@@ -161,6 +161,13 @@ its ``session_id``, and the session's ``claude`` process:
   Epic-close record it reads ``epic``, the Epic id as the run record holds it,
   and ``written_at``.
 
+Two more questions are a story start's alone, and the hooks hold no copy of
+them. ``session_run`` is the run the session belongs to where the record of that
+run is lost, which ``run_of`` passes over: it asks the launch entries first.
+``record_fault`` says why the record a launch entry stands for is not the one
+its launch wrote: what ``launched_record`` refuses, with each field that differs
+or the words for what else is wrong.
+
 A segment's tip record, ``tip/<segment id>.jsonl``, holds one story-start entry
 for each story start ``preflight_check.py --assert-armed`` made. Such an entry
 names the run, the story and, where no closing entry of the run carries it, the
@@ -1043,6 +1050,116 @@ def run_rules_apply(common_dir: str | os.PathLike, hook_input: dict, process: Pr
     if process is None or not isinstance(session_id, str) or not session_id:
         runs += still_open
     return any(not _epic_closed(common_dir, run) for run in runs)
+
+
+# ---------------------------------------------------------------------------
+# Whether the record of a session's run is the one its launch wrote
+# ---------------------------------------------------------------------------
+
+# What a value read_run_record takes under each key is called, by its kind.
+_KIND_WORDS = MappingProxyType({int: "whole number", str: "text"})
+
+
+class RecordFault(NamedTuple):
+    """Why the record of a run is not the one its launch wrote. `path` is where it is kept, None where the launch entry
+    names no run a record is kept for. `differences` holds each `field` of LAUNCH_FIELDS the two differ in, with the value
+    `launched` and the value `recorded`, each as JSON text in ASCII, None where the one or the other holds no such field.
+    `unread` is the words for what keeps the record from being read whatever those fields hold, None where nothing does."""
+
+    path: Path | None
+    differences: list[dict]
+    unread: str | None
+
+
+def session_run(common_dir: str | os.PathLike, chain: list[dict], hook_input: dict, process: Process | None) -> tuple[str | None, dict | None]:
+    """The id of the run the session of `hook_input` belongs to, and the launch entry of that run in the run-history chain
+    `chain`; None for both where it belongs to none, and None for the entry of a run the chain does not hold. The hook
+    input and the process are given as run_of takes them.
+
+    It is the run run_of gives where every record is the one its launch wrote. run_of passes over a lost record, and then
+    gives an older run of the session, or none: here the launch entries say whose run it is, which hold the session id and
+    the process too, and a record is read only where none of them names the session. The latest entry that holds the
+    session id is asked for first, then the latest that holds the process, the order run_of has. Raises OSError where the
+    records then have to be listed and cannot be (_run_ids)."""
+    for told in (None, process):
+        named = [entry for entry in _launches(chain) if _names_session(entry, hook_input, told)]
+        if named:
+            return named[-1].get("run_id"), named[-1]
+        _run_ids(common_dir)  # run_of takes records that cannot be listed as lost ones
+        run = run_of(common_dir, hook_input, told)
+        if run is not None:
+            return run["run_id"], None
+    return None, None
+
+
+def record_fault(common_dir: str | os.PathLike, entry: dict) -> RecordFault | None:
+    """Why the record of the run the launch entry `entry` opened is not the one its launch wrote; None where it is.
+
+    launched_record alone says whether it is. What stands at the record's path is looked at before anything is opened: a
+    pipe there would hold the reader for ever."""
+    run_id = entry.get("run_id")
+    try:
+        path = record_path("run-record", common_dir, run_id=run_id) if isinstance(run_id, str) else None
+    except ValueError:
+        path = None
+    if path is None:
+        return RecordFault(None, [], "its launch entry names no run a record is kept for")
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return RecordFault(path, [], "it is no regular file")
+        if launched_record(common_dir, entry) is not None:
+            return None
+        differences, unread = _differences(path.read_bytes(), entry)
+    except FileNotFoundError:
+        return RecordFault(path, [], "it is gone")
+    except OSError as error:
+        return RecordFault(path, [], f"it cannot be read ({error.strerror or type(error).__name__})")
+    if not differences and unread is None:
+        unread = "it is none UCG takes for the record of that run"
+    return RecordFault(path, differences, unread)
+
+
+def _differences(data: bytes, entry: dict) -> tuple[list[dict], str | None]:
+    """What a run record holding `data` differs from the launch entry `entry` in, and the words for what else keeps it from
+    being read, as a RecordFault holds the two."""
+    try:
+        record = json.loads(data.decode("utf-8"))
+        if not isinstance(record, dict):
+            return [], "it holds no JSON object"
+        differences = [
+            {"field": name, "launched": _json_text(entry, name), "recorded": _json_text(record, name)}
+            for name in LAUNCH_FIELDS
+            if record.get(name) != entry.get(name)
+        ]
+        return differences, _malformed(record, [difference["field"] for difference in differences])
+    except UnicodeDecodeError:
+        return [], "it is no UTF-8 text"
+    except ValueError:
+        return [], "it holds no JSON UCG reads"
+    except RecursionError:
+        return [], "its JSON is nested too deep to read"
+
+
+def _json_text(held: dict, name: str) -> str | None:
+    return json.dumps(held[name]) if name in held else None
+
+
+def _malformed(record: dict, differ: list[str]) -> str | None:
+    """The words for the first thing read_run_record refuses the run record `record` for, its fields `differ`, which are
+    told already, left out; None where there is none."""
+    schema = record.get("schema")
+    if type(schema) is int and not 1 <= schema <= _RUN_SCHEMA:
+        return f"its schema, {json.dumps(schema)}, is none this release reads"
+    for name, kind in _RUN_RECORD_KINDS.items():
+        if name not in record and name not in differ:
+            return f"it is malformed: it holds no {name}"
+        if name not in differ and type(record[name]) is not kind:
+            return f"it is malformed: its {name}, {json.dumps(record[name])}, is no {_KIND_WORDS[kind]}"
+    if "session_id" not in differ and not record["session_id"]:
+        return "it is malformed: its session_id is empty"
+    if "written_at" not in differ and _written_at(record) is None:
+        return f"it is malformed: its written_at, {json.dumps(record.get('written_at'))}, is no time with a zone"
+    return None
 
 
 # ---------------------------------------------------------------------------

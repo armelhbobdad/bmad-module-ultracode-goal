@@ -24,7 +24,7 @@ Pass the profile Stage 1 confirmed: `--profile light` on a `--light` run, `--pro
  launch: {segment, reason, pin_digest, interpreter, tool_paths, step_log_listing, ...} | {waits_on: [id]},
  checks: {cc_version, goal_ok, workflows_ok, automemory_ok, hook_onfailure_ok,
           git_branch, git_clean, git_unborn, framework_present, framework_kind, test_artifacts_dirs,
-          sprint_status_present, project_context_count, tea_flags, tea_skills, story_skills,
+          sprint_status_present, project_context_count, tea_flags, tea_skills, leftover_gh_rules, story_skills,
           impl_artifacts_tracked}}
 ```
 

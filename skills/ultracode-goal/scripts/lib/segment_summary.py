@@ -3,15 +3,17 @@
 # requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
-"""The boundary summary: what UCG's records hold of a repository's current segment, computed from those records alone.
+"""The boundary summary: what UCG's records hold of a repository's current segment, computed from those records and,
+for the approvals saved since the segment's launch, from the local settings file.
 
 A shared kernel module, not a command: scripts import it as
 ``from lib import segment_summary``. `boundary_summary.py` prints the summary of
 the working folder's repository, and `status_render.py` the one of the
 repository it is given, with the same lines. It reads and nothing else: it
 writes no file, takes no lock and starts no process. Of the repository it opens
-UCG's records and what `.git` itself points with, so no file a model writes: no
-story file, decision log, run report, ledger or heartbeat.
+UCG's records, what `.git` itself points with and one file of a checkout, its
+local settings file, whose `permissions.allow` list alone it shows. So no line
+comes from a story file, a decision log, a run report, a ledger or a heartbeat.
 
 ``of_folder(folder)`` is the summary of the repository that folder lies in, and
 ``of_repository(common_dir)`` the one of the repository whose git common dir is
@@ -21,14 +23,21 @@ the name of its section (``line``), its ``state``, and the files it was read
 from (``sources``, absolute paths). ``rendered(summary)`` is its text.
 ``break_and_rearm_listing(common_dir, segments)`` is the pin breaks and re-arms
 of the segments it is given, for a segment launch and the close of an Epic to
-print.
+print. ``saved_approvals(common_dir, segment, settings_file)`` is what was added
+to and removed from a settings file's `permissions.allow` since the launch of a
+segment, for the section ``segment`` here and for a story start
+(`preflight_check.py`), so the two lists cannot part, and
+``allow_list(settings_file)`` that list as the file holds it now.
 
 The sections, in order:
 
 - ``pin``: what the two pin copies hold.
 - ``segment``: the current segment (``pin_common.current_segment``) and its
   launch, after each later segment whose record does not read: one whose folder
-  is there, or that pin copy 1 or a pin-history copy names.
+  is there, or that pin copy 1 or a pin-history copy names. After a launch that
+  completed, each entry added to `permissions.allow` since it and each one
+  removed (``saved_approvals``), in the local settings file of the checkout the
+  segment's record names last as the one its hooks were armed in.
 - ``pin-history``: the entries of the segment, in the order the copies hold
   them, each once, with the copies that hold it.
 - ``step-log``: the entries since the last pin, from where
@@ -62,7 +71,7 @@ The states of a line:
   other sources, but for three: the changed paths and the boundary pass stop at the
   segment whose launch cannot be told, and the step log's one line names the first
   place that does not read.
-- ``none``: there is nothing to list, and each record it names read. A folder it
+- ``none``: there is nothing to list, and each file it names read. A folder it
   names was searched: the segments folder, for a launch; the folder of
   ``of_folder``, for a git repository; and the two folders of the repository
   line, where each path ``pin_common.has_pin`` looks at is absent or holds no
@@ -79,7 +88,7 @@ others stand.
 
 No file is opened before what stands at its path is looked at, the files a
 library function opens for the summary included: a pipe would hold the reader
-for ever. A pipe, a device or a folder where a record a line is read from should
+for ever. A pipe, a device or a folder where a file a line is read from should
 be reads ``unreadable`` (``it is no regular file``), and one where
 ``pin_common.has_pin`` would open the run-history chain or a segment record
 counts as a witness of a pin, as a file it cannot open does. Pin copy 1 names
@@ -256,7 +265,102 @@ def _segment_lines(common_dir, segment: str | None) -> list[dict]:
         text = f"the launch of {segment} did not complete: its record holds no {pin_common.LAUNCH_ENTRY} entry"
         return [*lines, _line("segment", READ, [path], text=text)]
     told = {"segment": segment, **{key: launches[0][key] for key in ("reason", "launched_at") if key in launches[0]}}
-    return [*lines, _item("segment", told, [path])]
+    return [*lines, _item("segment", told, [path]), *_approval_lines(common_dir, segment)]
+
+
+# ---------------------------------------------------------------------------
+# The approvals saved since the segment's launch
+# ---------------------------------------------------------------------------
+
+# The list Claude Code saves an approval in, by its place in a settings file, and the key of a segment's `launch` entry
+# that holds it as it stood then.
+_ALLOW = "permissions.allow"
+_ALLOW_AT_LAUNCH = "permissions_allow"
+
+
+class SavedApprovals(NamedTuple):
+    """What changed in a settings file's `permissions.allow` list since the launch of a segment: the entries added, in the
+    file's order, and the ones removed, in the launch's, each once and as it stands. Where it is not known, None for
+    both, and under `unread` the file or folder that keeps it so and why."""
+
+    added: list[str] | None
+    removed: list[str] | None
+    unread: tuple[Path, str] | None
+
+
+def _texts(value) -> bool:
+    return isinstance(value, list) and all(isinstance(entry, str) for entry in value)
+
+
+def allow_list(settings_file: Path) -> list[str]:
+    """The entries of `permissions.allow` in `settings_file`, in its order; none where it holds no `permissions` or no
+    `allow`. Raises the OSError of a file that is absent or cannot be read, and record_io.RecordError where what stands
+    there is no regular file, or holds no list of texts under that key."""
+    _present(settings_file)
+    try:
+        settings = json.loads(settings_file.read_bytes().decode("utf-8"))
+    except UnicodeDecodeError:
+        raise record_io.RecordError("it is no UTF-8 text") from None
+    except ValueError:
+        raise record_io.RecordError("it holds no JSON UCG reads") from None
+    except RecursionError:
+        raise record_io.RecordError("its JSON is nested too deep to read") from None
+    if not isinstance(settings, dict):
+        raise record_io.RecordError("it holds no JSON object")
+    permissions = settings.get("permissions", {})
+    if not isinstance(permissions, dict):
+        raise record_io.RecordError("its permissions is no JSON object")
+    allow = permissions.get("allow", [])
+    if not isinstance(allow, list):
+        raise record_io.RecordError(f"its {_ALLOW} is no list")
+    if not _texts(allow):
+        raise record_io.RecordError(f"its {_ALLOW} holds an entry that is no text")
+    return allow
+
+
+def saved_approvals(common_dir, segment: str | None, settings_file: Path) -> SavedApprovals:
+    """What was added to and removed from the `permissions.allow` list of `settings_file` since the launch of `segment`,
+    told against the list that segment's own `launch` entry holds, which no pin break and no re-arm writes again. An
+    entry counts by its exact text, once: another order and a second copy are no change."""
+    if segment is None:
+        return SavedApprovals(None, None, (_segments_folder(common_dir), "no segment record under it reads"))
+    path = _segment_record(common_dir, segment)
+    try:
+        launches = [entry for entry in _log(path, pin_common.SEGMENT_SCHEMA) if entry.get("entry") == pin_common.LAUNCH_ENTRY]
+        if not launches:
+            raise record_io.RecordError(f"it holds no {pin_common.LAUNCH_ENTRY} entry, so the launch of {segment} did not complete")
+        launched = launches[0].get(_ALLOW_AT_LAUNCH)
+        if not _texts(launched):
+            raise record_io.RecordError(f"its {pin_common.LAUNCH_ENTRY} entry holds no list of texts under {_ALLOW_AT_LAUNCH}")
+        path = Path(settings_file)
+        held = allow_list(path)
+    except (OSError, record_io.RecordError) as error:
+        return SavedApprovals(None, None, (path, _why(error, path)))
+    added = [entry for entry in dict.fromkeys(held) if entry not in launched]
+    return SavedApprovals(added, [entry for entry in dict.fromkeys(launched) if entry not in held], None)
+
+
+def _approval_lines(common_dir, segment: str) -> list[dict]:
+    """The lines of the approvals saved since the launch of `segment`, which completed, in the local settings file of the
+    checkout its record names last as the one the hooks were armed in, whatever the working folder."""
+    record, unknown = _segment_record(common_dir, segment), f"so what was added to or removed from {_ALLOW} since the launch of {segment} is not known"
+    armed = [entry.get(launch_steps.ARMED_CHECKOUT_KEY) for entry in _log(record, pin_common.SEGMENT_SCHEMA)]
+    named = [folder for folder in armed if isinstance(folder, str)]
+    if not named:
+        return [_line("segment", UNREADABLE, [record], text=f"it names no checkout the hooks were armed in, {unknown}")]
+    if not os.path.isdir(named[-1]):
+        return [_line("segment", UNREADABLE, [named[-1]], text=f"the checkout the hooks were armed in last is no folder any more, {unknown}")]
+    settings = Path(named[-1]) / pin_common.LOCAL_SETTINGS
+    found = saved_approvals(common_dir, segment, settings)
+    if found.unread is not None:
+        path, why = found.unread
+        return [_line("segment", UNREADABLE, [path], text=f"{why}, {unknown}")]
+    told = [f"added to {_ALLOW} since the launch: {_json(entry)}" for entry in found.added]
+    told += [f"removed from {_ALLOW} since the launch: {_json(entry)}" for entry in found.removed]
+    if not told:
+        text = f"none: no entry was added to or removed from {_ALLOW} since the launch of {segment}"
+        return [_line("segment", NONE, [record, settings], text=text)]
+    return [_line("segment", READ, [record, settings], text=text) for text in told]
 
 
 # ---------------------------------------------------------------------------
