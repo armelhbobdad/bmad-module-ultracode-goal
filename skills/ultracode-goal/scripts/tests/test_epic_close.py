@@ -580,6 +580,8 @@ _CLOSE_PLACES = {
     ("ultracode-goal/scripts/hooks/guard_pretooluse.py", "the module"),
     ("ultracode-goal/scripts/hooks/guard_pretooluse.py", "_epic_closed"),
     ("ultracode-goal/scripts/hooks/budget_stop.py", "the module"),
+    # A story start reads the closes where the move of an Epic branch depends on one.
+    ("ultracode-goal/scripts/preflight_check.py", "_epic_closes"),
     _CLOSE_WRITER,
 }
 # The one function that has the writer called.

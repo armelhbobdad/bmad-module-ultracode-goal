@@ -211,8 +211,6 @@ _ROLLUP_PASSES = ("advance", "defer")
 _ROLLUP_TIMEOUT = 300  # seconds
 ATTENDED, HEADLESS = "attended", "headless"
 _, RECORD_LOST = RUN_END_REASONS
-# The prefix of an Epic branch's name where the segment's record holds none.
-DEFAULT_EPIC_BRANCH_PREFIX = "ultracode/epic-"
 
 _CHAIN_SCHEMA = 1
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
@@ -449,17 +447,11 @@ def _move_submodules(top: str, branch: str, moving: list[_Submodule]) -> None:
             )
 
 
-def _epic_branch(values: dict, epic: str) -> str:
-    """The name of the branch of the Epic `epic`, under the prefix the run values `values` hold, else the default one."""
-    prefix = values.get("epic_branch_prefix")
-    return (prefix if isinstance(prefix, str) else DEFAULT_EPIC_BRANCH_PREFIX) + epic
-
-
 def _on_epic_branch(common_dir: Path, segment: str, epic: str, named_base: str | None) -> dict:
     """Put the checkout on the Epic branch of `epic`, created at the run's base where it is absent, with its creation
     entry in the tip record of `segment`; its name, its tip and whether this created it."""
     values = launch_steps.recorded_workflow_values(common_dir, segment)
-    branch = _epic_branch(values, epic)
+    branch = launch_steps.epic_branch(values, epic)
     current = _read_git("symbolic-ref", "--quiet", "HEAD").removeprefix("refs/heads/")
     tip = _commit(f"refs/heads/{branch}")
     top, left = launch_steps.top_level(os.getcwd()), _commit("HEAD")
@@ -736,7 +728,7 @@ def _starts_a_story_of(epic: str, entry: dict) -> bool:
 def _remediation(common_dir: Path, segment: str | None, epic: str) -> tuple[list[dict], str]:
     """Every remediation commit of the branch of the Epic `epic`, in the order they were made, in any segment; and why
     they refuse the close of the Epic, empty where they do not."""
-    branch = _epic_branch(launch_steps.recorded_workflow_values(common_dir, segment), epic)
+    branch = launch_steps.epic_branch(launch_steps.recorded_workflow_values(common_dir, segment), epic)
     commits, waiting = [], []
     for entry in (entry for name in _tip_segments(common_dir) for entry in ucg_records.tip_entries(common_dir, name)):
         if entry.get("entry") == ucg_records.REMEDIATION_ENTRY and entry.get("branch") == branch:

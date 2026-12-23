@@ -542,6 +542,8 @@ def recorded_fields(common_dir, segment_id: str | None, *, nulls: bool = False, 
 # The key of a segment-record entry's run values: the object a segment launch writes from preflight's
 # `--workflow-values`, which the guard reads.
 WORKFLOW_VALUES = "workflow_values"
+# The prefix of an Epic branch's name where the segment's record holds none.
+DEFAULT_EPIC_BRANCH_PREFIX = "ultracode/epic-"
 
 
 def recorded_workflow_values(common_dir, segment_id: str | None) -> dict:
@@ -558,6 +560,13 @@ def recorded_workflow_values(common_dir, segment_id: str | None) -> dict:
         if isinstance(held, dict):
             values.update(held)
     return values
+
+
+def epic_branch(values: dict, epic: str) -> str:
+    """The name of the branch of the Epic `epic`, under the prefix the run values `values` (recorded_workflow_values) hold,
+    else the default one."""
+    prefix = values.get("epic_branch_prefix")
+    return (prefix if isinstance(prefix, str) else DEFAULT_EPIC_BRANCH_PREFIX) + epic
 
 
 def kept_fields(common_dir, previous: str | None) -> dict:

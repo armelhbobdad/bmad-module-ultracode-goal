@@ -17,9 +17,10 @@ on, the stories a segment gated, and the entry of each start of a run.
   in the call's options, the environment and `.current-story`, none of which is
   read; and on a checkout that is not armed, each check that can turn RED, with
   what it read. The manifest it prints gains no key.
-- `test_tips_of_each_branch`: the segment's Epic branch, each protected branch
-  and the branch checked out, a branch that does not exist with no tip and a tag
-  of a branch's name not read; a detached HEAD names none.
+- `test_tips_of_each_branch`: each protected branch and the branch checked out,
+  the Epic branch the launch named where the start is on no other, a branch that
+  does not exist with no tip and a tag of a branch's name not read; a detached
+  HEAD names none.
 - `test_program_valued_git_keys`, `test_a_git_key_that_holds_a_line_end` and
   `test_git_keys_where_git_does_not_answer`:
   the keys of the repository's own configuration whose value is a program, each
@@ -389,13 +390,14 @@ def test_tips_of_each_branch(launch_repository, tmp_path):
     # A tag may bear a branch's name: the tip is the branch's.
     pinned.git("tag", "main")
     pinned.made(pinned.start(_FIRST))
-    held = {_EPIC_BRANCH: first, "main": main, "sample-release": None}
+    protected = {"main": main, "sample-release": None}
     assert len({main, first, second}) == 3
-    assert pinned.starts()[-1]["tips"] == {**held, "ultracode/epic-62": second}
-    # A detached HEAD is on no branch: its name stands for none.
+    # The branch of the other Epic, which the launch named, is another run's: this start holds no tip of it.
+    assert pinned.starts()[-1]["tips"] == {**protected, "ultracode/epic-62": second}
+    # A detached HEAD is on no branch: its name stands for none, and the start's own Epic branch is the one the launch named.
     pinned.git("checkout", "-q", "--detach")
     assert pinned.session(pinned.start(_FIRST)).done.returncode == 1
-    assert pinned.starts()[-1]["tips"] == held
+    assert pinned.starts()[-1]["tips"] == {**protected, _EPIC_BRANCH: first}
 
 
 def _touched(repo: Path, name: str) -> Path:

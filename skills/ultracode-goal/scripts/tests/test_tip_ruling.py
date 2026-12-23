@@ -52,6 +52,7 @@ from test_tip_detector import (
     _APPEARED,
     _CHECK,
     _EPIC_BRANCH,
+    _EPIC_GONE,
     _EPIC_REF,
     _FORWARD,
     _GONE,
@@ -277,8 +278,8 @@ def _an_epic_branch_there_again(pinned: _Moved) -> list[dict]:
     pinned.git("checkout", "-q", "-b", "ultracode/epic-62")
     given, old = pinned.sha256(), pinned.at(_EPIC_REF)
     pinned.git("branch", "-D", _EPIC_BRANCH)
-    gone = _incident(_EPIC_REF, old, None, given, _GONE)
-    _is_red(pinned.story_start(), pinned, gone, more=("ultracode/epic-62",))
+    gone = _incident(_EPIC_REF, old, None, given, _EPIC_GONE)
+    _is_red(pinned.story_start(), pinned, gone, more=("ultracode/epic-62",), moved=(_EPIC_REF,))
     _accepted(pinned, (_EPIC_REF, None))
     _quiet(pinned.story_start(), pinned, "ultracode/epic-62")
     pinned.git("checkout", "-q", "-b", _EPIC_BRANCH, old)
@@ -294,6 +295,8 @@ _NOT_ACCEPTED = {
     "there-again-after-it-was-accepted-as-gone": _there_again_after_it_was_accepted_as_gone,
     "an-epic-branch-there-again": _an_epic_branch_there_again,
 }
+# The Epic branch a start of the case had checked out, which every later start reads too.
+_ALSO_READ = {"an-epic-branch-there-again": ("ultracode/epic-62",)}
 
 
 @pytest.mark.parametrize("case", list(_NOT_ACCEPTED))
@@ -301,13 +304,13 @@ def test_ruling_accepts_named_tips_only(case, launch_repository, tmp_path):
     pinned = _Moved(launch_repository, tmp_path, remote="origin")
     pinned.commit()
     _quiet(pinned.story_start(), pinned)
-    left = _NOT_ACCEPTED[case](pinned)
+    left, more = _NOT_ACCEPTED[case](pinned), _ALSO_READ.get(case, ())
     # At this start, and at the one after it: the ruling stands where it was given, and not at the end of the record.
     for story in (_SECOND, _THIRD):
-        _is_red(pinned.story_start(story=story), pinned, *left)
+        _is_red(pinned.story_start(story=story), pinned, *left, more=more)
     # A ruling on what is left clears it in its turn.
     _accepted(pinned, *{incident["ref"]: pinned.at(incident["ref"]) for incident in left}.items())
-    _quiet(pinned.story_start(), pinned)
+    _quiet(pinned.story_start(), pinned, *more)
 
 
 # ---------------------------------------------------------------------------
