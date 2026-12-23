@@ -15,6 +15,7 @@ record it reads, or the folder that holds it, is gone, does not read, or is no f
 - The start of the step-log entries since the last pin: where a record of that pin is gone, the entries are listed
   since an earlier one, and the first of them says so. A listing that counts below zero names no place to start from,
   and a re-arm that carries anything but text completed no pin.
+- The boundary pass: a launch entry whose list of consumed hashes does not read is named, never the step log.
 - A later segment whose folder is gone is named from the one record that still names it, and a pin break whose entry
   carries two ruling entries has a line for each.
 - A pipe where pin copy 1, the run-history chain or a segment record stands holds no reader, the status view of a
@@ -465,6 +466,42 @@ def test_a_re_arm_that_carries_no_text_completed_no_pin(carried, records):
     assert lib.launch_steps.step_log_since(records.common, FIRST)[0] == 1
     [line] = _section(records, "step-log")
     assert f"written_at: {at(3)};" in line and _MOVED_BACK in line
+
+
+# ---------------------------------------------------------------------------
+# The boundary pass
+# ---------------------------------------------------------------------------
+
+# What a launch's record holds where the hashes of the step-log entries it consumed belong, from the hash it wrote.
+_CONSUMED = {
+    "control-the-hash-it-wrote": lambda consumed: [consumed],
+    "an-object": lambda consumed: [{"sample": consumed}],
+    "a-list": lambda consumed: [[consumed]],
+    "a-number": lambda consumed: [7],
+    "null": lambda consumed: [None],
+    "a-number-beside-the-hash": lambda consumed: [consumed, 7],
+}
+
+
+@pytest.mark.parametrize("held", list(_CONSUMED))
+def test_a_list_of_consumed_hashes_that_does_not_read_is_named(held, records):
+    """A declaration added to the step log by hand, which no `boundary` entry backs, is told from those hashes alone. The
+    launch entry is named then, never an error of Python's, nor the step log as if it had lost an entry."""
+    lib = summary_records.library()
+    records.launch(FIRST, 1, reason="first-launch")
+    records.append(records.log, {"schema": 1, "entry": lib.launch_steps.BOUNDARY_DECLARATION})
+    declared = lib.pin_common.entry_hash(json.loads(records.log.read_bytes()))
+    records.launch(SECOND, 2, consumed=_CONSUMED[held](declared))
+    said = {
+        True: [_line(f"no time was recorded: the declaration that opened {SECOND} was added to the step log by hand", records.log, records.record())],
+        False: [
+            _line(
+                f"unreadable: its launch entry's list of consumed hashes does not read, so whether a declaration opened {SECOND} is not known",
+                records.record(),
+            )
+        ],
+    }
+    assert _section(records, "boundary-pass") == said[held.startswith("control")]
 
 
 # ---------------------------------------------------------------------------

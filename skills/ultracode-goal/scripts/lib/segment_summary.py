@@ -830,7 +830,8 @@ def _boundary_pass_lines(common_dir, segment: str | None) -> list[dict]:
     is the one in the latest `boundary` entry a step-log entry names (launch_steps.attested) in the record of the last
     completed launch's segment before it (_launch_before). Where there is no such entry, what the launch of `segment`
     consumed says why: a declaration whose `boundary` entry is gone; one the operator added by hand, which records no
-    time; an entry the step log lost; and `none` only where it consumed no declaration."""
+    time; an entry the step log lost; a list of hashes that does not read; and `none` only where it consumed no
+    declaration."""
     name = "boundary-pass"
     if segment is None:
         return [_no_segment(name, common_dir)]
@@ -862,6 +863,9 @@ def _boundary_pass_lines(common_dir, segment: str | None) -> list[dict]:
     unknown = f"so whether a declaration opened {segment} is not known"
     if not isinstance(consumed, list):
         text = f"its {pin_common.LAUNCH_ENTRY} entry does not say what the launch consumed, {unknown}"
+        return [*_unread_only(before.lines), _line(name, UNREADABLE, [record], text=text)]
+    if not all(isinstance(one, str) for one in consumed):
+        text = f"its {pin_common.LAUNCH_ENTRY} entry's list of consumed hashes does not read, {unknown}"
         return [*_unread_only(before.lines), _line(name, UNREADABLE, [record], text=text)]
     held = [steps[digest] for digest in consumed if digest in steps]
     declared = [entry for entry in held if entry.get("entry") == launch_steps.BOUNDARY_DECLARATION]
