@@ -13,6 +13,8 @@ answers one; both ask the same test. Beside the cases of `test_resolve_write.py`
   passed gate or a grant that names no stop, the stop is listed no more, a grant of
   it is refused with a line that says so, and the story's next stop is listed.
   `test_another_storys_restart_leaves_the_stop_pending`, with its seeded copy.
+- `test_a_restart_before_a_piece_is_seen`: the same, where the step log ends in a
+  piece an append cut off after the restart.
 - `test_a_stop_behind_another_counted_stop_names_it`: a later round that was
   itself stopped at the limit opened no fix round, and the refusal says so.
 - `test_an_earlier_segment_the_listing_passes_over`: one whose folder is missing,
@@ -56,6 +58,7 @@ from test_failed_rounds import (
     _OTHER,
     _PLANNING_CLOSE,
     _STORY,
+    _cut_off_after,
     _line_hash,
     _linked_to_nothing,
     _locked,
@@ -175,6 +178,24 @@ def test_a_restarted_count_leaves_no_stop_pending(case, launch_repository, tmp_p
     # The next stop of the story is one of its new count.
     again = pinned.at_the_limit()
     assert again["count"] == 1 and pinned.listed() == [again]
+
+
+@pytest.mark.parametrize("case", ["an-amendment-close", "a-grant-that-names-no-stop", "control-no-restart"])
+def test_a_restart_before_a_piece_is_seen(case, launch_repository, tmp_path):
+    """A piece an append cut off at the step log's end hides no restart recorded before it: the listing, which reads the
+    whole entries before the piece and names it once, tells the pending stops as it did without the piece."""
+    pinned = _Limited(launch_repository, tmp_path)
+    stop = pinned.at_the_limit()
+    pinned.step(_AMENDMENT_CLOSE, story=_OTHER)
+    _RESTARTS.get(case, lambda p: None)(pinned)
+    pending = [stop] if case.startswith("control") else []
+    assert pinned.listed() == pending
+    _cut_off_after("step-log", {"entry": _AMENDMENT_CLOSE, "story": _STORY})(pinned)
+    held = pinned.path("step-log").read_bytes()
+    done = pinned.listing()
+    assert done.returncode == 0 and json.loads(done.stdout)["pending_limit_stops"] == pending, (done.stdout, done.stderr)
+    [note] = done.stderr.splitlines()
+    assert str(pinned.path("step-log")) in note and pinned.path("step-log").read_bytes() == held, note
 
 
 @pytest.mark.parametrize("case", ["the-shipped-code", "seeded-any-restart-taken"])

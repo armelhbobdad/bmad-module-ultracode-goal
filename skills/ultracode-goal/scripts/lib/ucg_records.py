@@ -1475,12 +1475,20 @@ def _outcome_resets(after: list[dict], story: str, rounds: dict, gate_starts: in
 
 
 def failed_rounds(
-    common_dir: str | os.PathLike, segment: str, story: str, *, fix_round: str | None, route: str, epic_tip: str | None
+    common_dir: str | os.PathLike,
+    segment: str,
+    story: str,
+    *,
+    fix_round: str | None,
+    route: str,
+    epic_tip: str | None,
+    step_entries: list[dict] | None = None,
 ) -> FailedRounds:
     """What a start of `story` in the segment `segment` finds of the story's count of failed rounds, the checks in a row
     that sent it back for a fix round. `fix_round` is the loop the start names (FIX_ROUND_LOOPS), None for a plain
     start; `route` the route preflight_check.py gives the start; `epic_tip` the commit the Epic branch points at, None
-    where there is none.
+    where there is none; `step_entries` the entries of the step log where the caller has read them, as the listing of the
+    pending stops has past a piece cut off at its end, None, a start's, where they are read here.
 
     It reads three kinds of record and no other file, and compares no clock, the `written_at` of an entry among them: the
     tip records, from the one of `segment` back to the one of the latest segment that holds a story-start entry of the
@@ -1534,7 +1542,8 @@ def failed_rounds(
     segments = [name for name in pin_common.segments_latest_first(common_dir) if name <= segment]
     before, after = _latest_start(common_dir, segments, story)
     gate_starts = _gate_start_count(common_dir, story)
-    step_entries = _counted_log(record_path("step-log", common_dir), launch_steps.STEP_LOG_SCHEMA, operator=True)
+    if step_entries is None:
+        step_entries = _counted_log(record_path("step-log", common_dir), launch_steps.STEP_LOG_SCHEMA, operator=True)
     kinds = vocab.COUNT_RESTART_STEP_KINDS
     steps = [entry for entry in step_entries if entry.get("entry") in kinds and entry.get("story") == story]
 

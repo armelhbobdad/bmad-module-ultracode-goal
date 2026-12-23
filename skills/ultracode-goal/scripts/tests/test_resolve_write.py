@@ -1098,7 +1098,7 @@ _WRITER_PLACE = (f"ultracode-goal/scripts/{_WRITER}", "_write")
 # it, and whose line of the boundary pass looks at its file; and the one writer, whose steps of a boundary declaration
 # and of a RED close look at it first, whose steps of a broken-state ruling and of a pin break look at it before they read
 # it for a ruling that waits (_refuse_special_logs) and name it in the refusal of one, and whose step of a grant reads the
-# grants it holds (_grants). The health check's parser names a subcommand `queue`, which writes a file of its own.
+# grants it holds (_step_entries). The health check's parser names a subcommand `queue`, which writes a file of its own.
 _PLACES = {
     (_RECORDS, "the module"),
     (_RECORDS, "failed_rounds"),
@@ -1118,7 +1118,7 @@ _PLACES = {
     (f"ultracode-goal/scripts/{_WRITER}", "_refuse_special_logs"),
     (f"ultracode-goal/scripts/{_WRITER}", "_red_close"),
     (f"ultracode-goal/scripts/{_WRITER}", "_pin_break"),
-    (f"ultracode-goal/scripts/{_WRITER}", "_grants"),
+    (f"ultracode-goal/scripts/{_WRITER}", "_step_entries"),
     _WRITER_PLACE,
 }
 # The kind of one of the logs, or its file's name or path, as a whole string: no sentence.

@@ -726,25 +726,24 @@ def _folders_missing(common_dir: Path) -> list[str]:
     return sorted(name for name in named - set(pin_common.segments_latest_first(common_dir)) if ids.SEGMENT_ID.fullmatch(name))
 
 
-def _grants(common_dir: Path) -> list[dict]:
-    """Every grant the step log holds, in order, whatever its line leaves out. A piece an append cut off at the log's end
-    is left out, with a note on stderr: the listing writes nothing, so it does not name it, and the grant it serves
-    does. Raises ucg_records.UnreadRecord, naming the step log, where it does not read for another reason."""
+def _step_entries(common_dir: Path) -> list[dict]:
+    """Every entry the step log holds, in order. A piece an append cut off at the log's end is left out, with a note on
+    stderr: the listing writes nothing, so it does not name it, and the grant it serves does. Raises
+    ucg_records.UnreadRecord, naming the step log, where it does not read for another reason."""
     log = ucg_records.record_path("step-log", common_dir)
     if _cut_piece(log):
-        entries = record_io.read_lines(log, schema=launch_steps.STEP_LOG_SCHEMA, operator=True, past_piece=True)
-    else:
-        entries = ucg_records._counted_log(log, launch_steps.STEP_LOG_SCHEMA, operator=True)
-    return [entry for entry in entries if entry.get("entry") == _GRANT]
+        return record_io.read_lines(log, schema=launch_steps.STEP_LOG_SCHEMA, operator=True, past_piece=True)
+    return ucg_records._counted_log(log, launch_steps.STEP_LOG_SCHEMA, operator=True)
 
 
-def _restarted(common_dir: Path, story: str, rounds: dict) -> bool:
+def _restarted(common_dir: Path, story: str, rounds: dict, steps: list[dict]) -> bool:
     """Whether the count of failed rounds of `story` restarted after a start of it that holds `rounds`: a start of it made
-    now would find more resets than that one did, by the reading each start makes (ucg_records.failed_rounds). A record
-    that reading refuses tells of no reset: the story's next start stops for that record."""
+    now would find more resets than that one did, by the reading each start makes (ucg_records.failed_rounds), over the
+    step-log entries `steps` (_step_entries), so a restart before a piece cut off at the log's end counts. A record that
+    reading refuses tells of no reset: the story's next start stops for that record."""
     latest = pin_common.segments_latest_first(common_dir)[0]
     try:
-        found = ucg_records.failed_rounds(common_dir, latest, story, fix_round=None, route="", epic_tip=None)
+        found = ucg_records.failed_rounds(common_dir, latest, story, fix_round=None, route="", epic_tip=None, step_entries=steps)
     except ucg_records.UnreadRecord:
         return False
     return found.resets > rounds["resets"]
@@ -752,8 +751,10 @@ def _restarted(common_dir: Path, story: str, rounds: dict) -> bool:
 
 def _stops(common_dir: Path, named: str | None = None) -> list[_Stop]:
     """Every stop the story starts `_story_starts` reads record, in the order they were recorded, each with what answered
-    or followed it; `named` is the stop a grant names, as there. Raises as _story_starts and _grants do."""
-    starts, grants = _story_starts(common_dir, named), _grants(common_dir)
+    or followed it; `named` is the stop a grant names, as there. A grant is one whatever its line leaves out. Raises as
+    _story_starts and _step_entries do."""
+    starts, steps = _story_starts(common_dir, named), _step_entries(common_dir)
+    grants = [entry for entry in steps if entry.get("entry") == _GRANT]
     stops = []
     for index, (segment, entry, sha256, rounds) in enumerate(starts):
         stop, story = entry.get(ucg_records.FAILED_ROUND_STOP), entry["story"]
@@ -778,7 +779,7 @@ def _stops(common_dir: Path, named: str | None = None) -> list[_Stop]:
                 grant=next(iter(granted), None),
                 went_on=_written_at(went_on[0].entry) if went_on else None,
                 stopped_again=_written_at(again[0].entry) if again else None,
-                restarted=asked and _restarted(common_dir, story, rounds),
+                restarted=asked and _restarted(common_dir, story, rounds, steps),
             )
         )
     return stops
