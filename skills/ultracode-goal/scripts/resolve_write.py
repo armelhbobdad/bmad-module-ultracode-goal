@@ -90,6 +90,27 @@ launch writes the new pin, keeps the old pin-history copies under dated names
 and starts both afresh from that set (preflight_check.py); it opens a new segment,
 and what the old state root holds stays there, read by nothing that launch writes.
 
+``tip-ruling`` accepts where a branch stands after a move nothing explains, which
+every story start is RED for until then (``preflight_check.py --assert-armed``).
+The answer's first lines are ``accept: <ref> <commit>``, one for each ref the
+operator accepts, the ref by its full name and the commit in full, or ``none`` for
+a ref that is gone, blanks around either no part of it; the lines after them are
+the operator's own words, kept as given, which must not be blank. For a ref the
+step takes one commit alone, the one the latest story start that judged it found
+there, since a commit no start recorded has no incident on record that the ruling
+could accept. The ruling accepts every open incident of a ref it names, and none
+of another. What is open is told from the current segment's tip record as a story
+start tells it (``preflight_check.tips_on_record``). An answer it does not take is
+refused, exit 2, with the open incidents, the line it takes for each ref and what
+the answer lacks; that refusal is also how the operator gets the list. With no
+open incident it refuses, exit 1, whatever the answer says. The step writes one
+record beside its entry, in ``tip/rulings.jsonl``: ``segment``, ``after_sha256``
+(the sha256 of the tip record's last entry, right after which a reader takes the
+ruling to stand), ``incidents``, each in full as the start recorded it, ``tips``,
+each ref with its commit, null for one that is gone, and ``written_at``. The entry
+holds ``segment`` and ``tips``. The incidents stay counted: the tip record is not
+changed, and the ruling accepts no later move.
+
 ``red-close`` closes a preflight RED. The answer's first line is
 ``red: <RED id>``, the id of the RED as ``.preflight-reds.json`` holds it,
 white space around it no part of it, and the lines after it are the operator's
@@ -179,8 +200,8 @@ the close of the Epic list the entries written since the last pin.
 
 It prints one JSON object: ``entry``, the entry as written, ``step_log``,
 the file it stands in, and each record the step shows the operator, under its own
-kind: the ``boundary`` entry of a declaration. Exit 0 then. Exit 1 on a refusal,
-whose reason is on stderr: no slot, an answer file that is absent, no regular
+kind: the ``boundary`` entry of a declaration and the ``tip-ruling`` record. Exit 0
+then. Exit 1 on a refusal, whose reason is on stderr: no slot, an answer file that is absent, no regular
 file, no UTF-8 text or blank, a second pin break of a segment, a second close of
 a RED, a pin break asked
 for where either pin-history copy is absent or does not read (its way out is the
@@ -190,9 +211,10 @@ log, or where the step log or a segment record is no regular file, or a segment
 record does not read, one a newer release wrote a line of among them (what waits
 cannot be told then), a
 boundary declaration ``lib/boundary.py`` refuses, a broken-state ruling the
-state refuses, a grant or a close of an escalation the state refuses, a step log
-that does not read, a write that failed. Exit 2 on a kind the table does not hold,
-an answer the step does not take (a RED close of an integrity RED among them) and
+state refuses, a grant or a close of an escalation the state refuses, a tip ruling
+with no open incident to accept, or where the tip record or the log of the rulings
+does not read, a step log that does not read, a write that failed. Exit 2 on a kind
+the table does not hold, an answer the step does not take (a RED close of an integrity RED among them) and
 arguments it does not take, ``--pending-limit-stops`` beside another option among
 them. None of those records a decision. One
 over a step log that does not read may leave that log's lock file,
@@ -505,6 +527,90 @@ def _broken_state(call: Call) -> Step:
     return Step(fields, [])
 
 
+# A line of a tip ruling's answer that accepts a ref, and what a commit is written as where the ref is gone.
+_ACCEPT = "accept:"
+_ACCEPTS = re.compile(rf"{_ACCEPT}[ \t]*([^ \t\r]+)[ \t]+([^ \t\r]+)[ \t\r]*")
+_GONE = "none"
+
+
+def _accepted(answer: str, takes: dict[str, str | None]) -> tuple[dict[str, str | None], str | None]:
+    """The refs the first lines of `answer` accept, each at the commit it names, None for `none`, and what keeps the answer
+    from being taken, None where nothing does: its first lines are `accept: <ref> <commit>`, each of a ref of `takes`, once,
+    at the commit held there; and the lines after them, the operator's own words, are not blank. A line of that form after
+    the first of those words is one of them."""
+    lines = answer.split("\n")
+    named: dict[str, str | None] = {}
+    for number, line in enumerate(lines, 1):
+        if not line.startswith(_ACCEPT):
+            break
+        parts = _ACCEPTS.fullmatch(line)
+        if parts is None:
+            return named, f"its line {number} is no `accept: <ref> <commit>`"
+        ref, given = parts.groups()
+        if ref not in takes:
+            return named, f"it names {ref}, which has no open incident"
+        if ref in named:
+            return named, f"it names {ref} twice"
+        found = takes[ref] or _GONE
+        if given != found:
+            return named, (
+                f"it accepts {ref} at {given}, and the latest story start that judged it found it at {found}: a commit no start "
+                "recorded has no incident on record, so make the story start again first, which records where the branch stands"
+            )
+        named[ref] = takes[ref]
+    if not named:
+        return named, f"no `{_ACCEPT}` line opens it"
+    if not "\n".join(lines[len(named) :]).strip():
+        return named, f"it holds no words of the operator after its `{_ACCEPT}` lines"
+    return named, None
+
+
+def _tip_ruling(call: Call) -> Step:
+    """The operator's ruling on branches that moved with nothing to explain it: for each ref the answer names, the commit
+    the latest story start that judged it found there is accepted, with every open incident of that ref; one of a ref it
+    does not name stays open. What stands open is told from the tip record as a story start tells it
+    (preflight_check.tips_on_record), and before the answer is read: with nothing open there is nothing to accept,
+    whatever the answer says. The record names the last entry of the tip record, after which it takes its place."""
+    import preflight_check  # noqa: PLC0415  (sibling script, path set above)
+
+    common_dir = call.common_dir
+    segment, log = _segment_in_use(common_dir), ucg_records.record_path("step-log", common_dir)
+    entries = ucg_records.tip_entries(common_dir, segment, checked=True)
+    launch_steps.refuse_special_file(log)
+    try:
+        launch_steps.step_log_entries(common_dir)
+    except record_io.RecordError:
+        _close_end(log)
+    stands, incidents = preflight_check.tips_on_record(common_dir, segment, entries)
+    if not incidents:
+        raise CallSpent(
+            f"the tip record of the segment {segment} holds no open incident, so there is nothing to accept. A branch that "
+            "moved since the latest story start is told by the next one, which records it. Do not make the same call again"
+        )
+    takes = {incident["ref"]: stands[incident["ref"]].seen for incident in incidents}
+    named, lacks = _accepted(call.answer, takes)
+    if lacks is not None:
+        told = [f"- {held['ref']} moved from {held['from'] or _GONE} to {held['to'] or _GONE}: {held['why']}" for held in incidents]
+        lines = [f"{_ACCEPT} {ref} {commit or _GONE}" for ref, commit in takes.items()]
+        form = (
+            f"the tip ruling takes an answer whose first lines are `{_ACCEPT} <ref> <commit>`, one for each ref the operator "
+            f"accepts, the ref by its full name and the commit in full, or `{_GONE}` for a ref that is gone, and whose lines "
+            f"after them are the operator's own words, which are not blank. The open incidents of the segment {segment}:"
+        )
+        raise AnswerRefused("\n".join([form, *told, "The line it takes for each of those refs:", *lines, f"What this answer lacks: {lacks}"]))
+    record = {
+        "schema": ucg_records.TIP_SCHEMA,
+        "entry": launch_steps.TIP_RULING,
+        "segment": segment,
+        "after_sha256": pin_common.entry_hash(entries[-1]),
+        "incidents": [incident for incident in incidents if incident["ref"] in named],
+        "tips": named,
+        "written_at": record_io.utc_time(),
+    }
+    written = boundary._record(ucg_records.record_path("tip-rulings", common_dir), record, shown=True)
+    return Step({"segment": segment, "tips": named}, [Record(*written)])
+
+
 def _red_close_answer(answer: str) -> str:
     """The id of the RED a close names on the first line of `answer`, `red: <RED id>`, white space around the id no part
     of it; the lines after that one are the operator's answer to that RED, which is not blank."""
@@ -800,6 +906,7 @@ STEPS: dict[str, Callable[[Call], Step]] = {
     launch_steps.BOUNDARY_DECLARATION: _boundary,
     launch_steps.PIN_BREAK_RULING: _pin_break,
     launch_steps.BROKEN_STATE_RULING: _broken_state,
+    launch_steps.TIP_RULING: _tip_ruling,
     launch_steps.RED_CLOSE: _red_close,
     _GRANT: _grant,
     _AMENDMENT_CLOSE: lambda call: _close(call, _AMENDMENT_CLOSE),

@@ -1119,10 +1119,10 @@ _WRITES_THROUGH = {
         "Where the line says the entry was written, the entry stands in the step log: never make that call again, which would "
         "record the decision twice."
     ),
-    "the-seven-steps-that-have-a-kind": (
-        "Each step this script records names its kind, and seven have a kind so far, the pin break, the boundary declaration, "
-        "the broken-state ruling, a preflight RED's close, the grant of more rounds, the amendment close and the "
-        "planning-change close below: the answers of the pending decisions go where section 3 says."
+    "the-eight-steps-that-have-a-kind": (
+        "Each step this script records names its kind, and eight have a kind so far, the pin break, the boundary declaration, "
+        "the broken-state ruling, the tip ruling, a preflight RED's close, the grant of more rounds, the amendment close and "
+        "the planning-change close below: the answers of the pending decisions go where section 3 says."
     ),
     "from-inside-the-checkout": "Make it from inside the project's checkout.",
     "what-the-guard-refuses": (

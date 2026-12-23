@@ -68,6 +68,7 @@ from launched_run import (
     _SECOND,
     _THIRD,
     _copy_of_scripts,
+    _git_helper,
     _Pinned,
     _printed,
     _records,
@@ -481,6 +482,15 @@ def _a_red_close(pinned: _Pinned) -> None:
     pinned.launched(_write(pinned, answer, kind="red-close"))
 
 
+def _a_tip_ruling(pinned: _Pinned) -> None:
+    """A real one: `main` moves, a start finds it and records it, and the operator accepts the commit it found."""
+    git = _git_helper().git
+    new = git(pinned.repo, "commit-tree", "main^{tree}", "-m", "Sample history written again").strip()
+    git(pinned.repo, "branch", "-f", "main", new)
+    assert "branch_tips" in [red["check"] for red in pinned.started(story=_THIRD, code=1).entry["reds"]]
+    pinned.launched(_write(pinned, f"accept: refs/heads/main {new}\nSample ruling.\n", kind="tip-ruling"))
+
+
 def _a_grant(pinned: _Pinned) -> None:
     pinned.launched(_write(pinned, _grant_of(pinned.at_the_limit()), kind="failed-round-grant"))
 
@@ -499,6 +509,7 @@ _ANSWERED = {
     "boundary-declaration": _a_boundary_declaration,
     "pin-break-ruling": _a_pin_break,
     "broken-state-ruling": _a_broken_state_ruling,
+    "tip-ruling": _a_tip_ruling,
     "red-close": _a_red_close,
     "failed-round-grant": _a_grant,
     "ac-amendment-close": _a_close_of("ac-amendment-close", "ac-amendment-needed"),

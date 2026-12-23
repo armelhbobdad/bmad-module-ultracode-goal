@@ -807,11 +807,16 @@ KERNEL_SCRIPTS = (
 # record holds, the fenced PATH resolution being its fallback.
 # --- git_call copy begin: lib/git_call.py, line for line --------------------
 # The options a read puts before its subcommand: no repository hook (a hooks
-# folder that holds none) and no file-system monitor.
-_GIT_CALL_READ_OPTIONS = ("-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false")
+# folder that holds none), no file-system monitor and no commit-graph file.
+_GIT_CALL_READ_OPTIONS = ("-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false", "-c", "core.commitGraph=false")
 # The variables a read adds: no optional lock, so no index write of its own,
-# and no replace ref.
-_GIT_CALL_READ_VARIABLES = {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
+# no replace ref and no grafts file, by a path no file can have: for a file
+# that is there, an empty one too, git prints a hint on every call.
+_GIT_CALL_READ_VARIABLES = {
+    "GIT_OPTIONAL_LOCKS": "0",
+    "GIT_NO_REPLACE_OBJECTS": "1",
+    "GIT_GRAFT_FILE": os.devnull + "/none",
+}
 # The subcommands that print a patch, and those that check a signature.
 _GIT_CALL_PATCH_COMMANDS = frozenset({"diff", "log", "show"})
 _GIT_CALL_SIGNATURE_COMMANDS = frozenset({"log", "show"})

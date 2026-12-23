@@ -884,9 +884,10 @@ _WRITER_PLACE = (f"ultracode-goal/scripts/{_WRITER}", "_write")
 # it, and whose line of the boundary pass looks at its file; and the one writer, whose step of a boundary declaration
 # looks at it first, whose step of a broken-state ruling names it in a refusal, and whose step of a pin break looks at
 # it, and closes its end, before it reads it for a ruling that waits (_unconsumed_breaks), and names it in the refusal of
-# one, and whose step of a grant reads the grants it holds (_grants); and the ways out of a damaged pin, which look at
-# it as a launch does before they name one. The health check's parser names a subcommand `queue`, which writes a
-# file of its own.
+# one, whose step of a grant reads the grants it holds (_grants), and whose step of a tip ruling looks at it, closes its
+# end and places the rulings; the ways out of a damaged pin, which look at it as a launch does before they name one; and
+# the tip rulings a start reads, with the step log that names them (_tip_rulings). The health check's parser names a
+# subcommand `queue`, which writes a file of its own.
 _PLACES = {
     (_RECORDS, "the module"),
     (_RECORDS, "failed_rounds"),
@@ -907,6 +908,8 @@ _PLACES = {
     (f"ultracode-goal/scripts/{_WRITER}", "_unconsumed_breaks"),
     (f"ultracode-goal/scripts/{_WRITER}", "_pin_break"),
     (f"ultracode-goal/scripts/{_WRITER}", "_grants"),
+    (f"ultracode-goal/scripts/{_WRITER}", "_tip_ruling"),
+    ("ultracode-goal/scripts/preflight_check.py", "_tip_rulings"),
     _WRITER_PLACE,
 }
 # The kind of one of the logs, or its file's name or path, as a whole string: no sentence.

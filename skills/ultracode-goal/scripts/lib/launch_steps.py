@@ -987,6 +987,8 @@ RECORDS_KEY = "records"
 # The step-log entry kind of a preflight RED's close, which no launch consumes, and the key it names the RED's id under.
 RED_CLOSE = "red-close"
 RED_ID_KEY = "red_id"
+# The step-log entry kind of a tip ruling, which no launch consumes, and the kind of the record it names.
+TIP_RULING = "tip-ruling"
 
 
 # What a refusal on a log that does not read as one names as the way out: for a log UCG alone writes, its lines put

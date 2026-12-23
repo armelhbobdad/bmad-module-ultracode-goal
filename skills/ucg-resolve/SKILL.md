@@ -143,10 +143,10 @@ real answer.
 `{ucg-root}/scripts/resolve_write.py` is the one writer of the step log and of the records
 an attended step writes. It writes a step's records, then the step-log entry that names
 them, and a record no entry names counts for nothing. Each step this script records names
-its kind, and seven have a kind so far, the pin break, the boundary declaration, the
-broken-state ruling, a preflight RED's close, the grant of more rounds, the amendment close
-and the planning-change close below: the answers of the pending decisions go where section 3
-says. For a step that has a kind:
+its kind, and eight have a kind so far, the pin break, the boundary declaration, the
+broken-state ruling, the tip ruling, a preflight RED's close, the grant of more rounds, the
+amendment close and the planning-change close below: the answers of the pending decisions go
+where section 3 says. For a step that has a kind:
 
 1. Write the operator's answer word for word, with the Write tool, to
    `.resolve-answer.txt` in the run's own folder, or in
@@ -263,6 +263,45 @@ types `rearm.py` in that folder first, in a terminal outside the session, then y
 a new Claude Code session opened there. In a copied folder UCG's hook commands name the
 original's skill folder, before the launch and after it, since a launch arms from the copy it
 runs from: there `{ucg-root}` is the original's, as Conventions says.
+
+### A branch that moved with nothing to explain it: `tip-ruling`
+
+This step is for an operator a story start sent here for it, with a reason that starts with
+`unexplained-tip-move`: the Epic branch, a protected branch, or the copy the last fetch left
+of one of them on the remote, moved in a way nothing explains. The start recorded that move as
+one integrity incident of the segment, and every later start is RED for it until the operator
+accepts where the branch stands. First write `accept:` alone to the answer file and make the
+call above with the kind `tip-ruling`. It records nothing, exits 2, and prints each open
+incident (the ref, the commit it moved from and the one it moved to, and why nothing explains
+the move) and the one line the call takes for each ref.
+
+Show the operator that text as printed, and tell them what a ruling does and does not do:
+
+- The incident stays counted in the segment's record, whatever they answer.
+- The ruling accepts each ref they name at the commit printed for it, the one the latest story
+  start found there, and accepts no later move: a branch that moves again is a new incident.
+- A ref they do not name keeps its RED.
+- They can put a branch back first, by hand, and then have the story start made again. That way
+  back is a move too, so the start records it, and the ruling then accepts the commit the
+  branch is back at.
+
+Ask which of the refs they accept, and for their own words on it. Choose no ref and no commit
+for them, and word none of their answer. The answer file holds one `accept:` line for each ref
+they accept, as the call printed it, with `none` in the place of the commit for a ref that is
+gone, and their words below:
+
+```
+accept: <ref> <commit>
+<the operator's words>
+```
+
+Then make the call again. Exit 0 prints the ruling's record beside the step-log entry, and the
+next story start is not RED for those refs. Exit 2 prints the same list, and last what the
+answer lacks: ask the operator for that. Where it says that the latest story start found the
+branch at another commit, change no commit to make the answer fit: have the story start made
+again first, which records where the branch stands, and show the operator the new list. Where
+the line on stderr says that the segment holds no open incident, do not make the same call
+again: show the operator that line.
 
 ### A preflight RED's close: `red-close`
 

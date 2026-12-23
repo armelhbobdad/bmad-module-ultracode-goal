@@ -13,8 +13,8 @@ latest entry that has one, whatever PATH holds first; elsewhere it is the path
 resolved once per process among the absolute folders of PATH, never the
 current folder. It drops
 every `GIT_*` variable it inherits and sets `GIT_TERMINAL_PROMPT=0`. A read also
-runs with no repository hook, no file-system monitor, no replace ref, no optional
-lock, no external diff, no textconv program and no signature check; a write
+runs with no repository hook, no file-system monitor, no replace ref, no grafts
+file, no commit-graph file, no optional lock, no external diff, no textconv program and no signature check; a write
 keeps the repository's hooks. The guard imports nothing of UCG's, so it holds
 the module's code between two fence lines, and every kernel script, `lib/`
 module and hook reaches git through one of the two.
@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import ast
 import collections
+import hashlib
 import importlib.util
 import itertools
 import json
@@ -91,7 +92,12 @@ _WRITE_SITES: frozenset[tuple[str, str]] = frozenset(
 )
 
 # The only `GIT_*` variables a read hands git.
-_READ_VARIABLES = {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
+_READ_VARIABLES = {
+    "GIT_TERMINAL_PROMPT": "0",
+    "GIT_OPTIONAL_LOCKS": "0",
+    "GIT_NO_REPLACE_OBJECTS": "1",
+    "GIT_GRAFT_FILE": "/dev/null/none",
+}
 
 _MARKER = "planted-git-ran"
 _COUNTER = itertools.count()
@@ -447,6 +453,59 @@ def test_read_neutralises_hooks_and_replace(tmp_path):
     assert not _ran(index_hook), "a read status ran the repository's post-index-change hook"
     _plain(repo, "status", "--porcelain")
     assert _ran(monitor), "control: plain git status runs the core.fsmonitor hook"
+
+
+def test_a_read_ignores_a_grafts_file(tmp_path):
+    """The file gives a commit other parents than its own: plain git follows it, a read does not, and prints no word of it."""
+    repo = _repo(tmp_path / "repo", "first subject", "second subject", "third subject")
+    first, second, third = _ok(repo, "rev-list", "--reverse", "HEAD").split()
+    grafts = repo / ".git" / "info" / "grafts"
+    grafts.parent.mkdir(exist_ok=True)
+    grafts.write_text(f"{third} {first}\n", encoding="utf-8")
+    gc = _git_call()
+
+    ancestor = ["merge-base", "--is-ancestor", second, third]
+    assert _ok(repo, "rev-list", "HEAD").split() == [third, first] and _plain(repo, *ancestor).returncode == 1
+    listed = gc.git_call(["git", "rev-list", "HEAD"], cwd=repo, write=False, text=True)
+    assert (listed.stdout.split(), listed.stderr) == ([third, second, first], "")
+    asked = gc.git_call(["git", *ancestor], cwd=repo, write=False, text=True)
+    assert (asked.returncode, asked.stderr) == (0, "")
+
+
+def _with_a_forged_parent(repo: Path, child: str, parent: str) -> None:
+    """The commit-graph file of `repo` gives the commit `child` the one parent `parent`. Plain git believes it of a commit
+    it comes to from another, and reads the one it is given from its object."""
+    _ok(repo, "-c", "commitGraph.generationVersion=1", "commit-graph", "write", "--stdin-commits", input=f"{child}\n{parent}\n")
+    path = repo / ".git" / "objects" / "info" / "commit-graph"
+    data = bytearray(path.read_bytes())
+    # After eight bytes, of which the seventh counts the chunks, the name of each and its place in the file. OIDL is the ids
+    # in order. CDAT has 36 bytes for each: the tree, the places of two parents, then the level above 34 bits of the date.
+    places = {bytes(data[at : at + 4]): int.from_bytes(data[at + 4 : at + 12], "big") for at in range(8, 8 + 12 * data[6], 12)}
+    ids, rows = places[b"OIDL"], places[b"CDAT"]
+    of_child, of_parent = ((data.index(bytes.fromhex(commit), ids) - ids) // 20 for commit in (child, parent))
+    row, above = rows + 36 * of_child, rows + 36 * of_parent
+    level = (int.from_bytes(data[above + 28 : above + 36], "big") >> 34) + 1
+    date = int.from_bytes(data[row + 28 : row + 36], "big") & ((1 << 34) - 1)
+    no_second = 0x70000000
+    data[row + 20 : row + 36] = b"".join((of_parent.to_bytes(4, "big"), no_second.to_bytes(4, "big"), (level << 34 | date).to_bytes(8, "big")))
+    data[-20:] = hashlib.sha1(data[:-20]).digest()
+    path.chmod(0o644)
+    path.write_bytes(data)
+
+
+def test_a_read_ignores_a_commit_graph_file(tmp_path):
+    """The file gives a commit another parent than its own: plain git follows it, a read does not."""
+    repo = _repo(tmp_path / "repo", "first subject", "second subject", "third subject", "fourth subject")
+    first, second, third, fourth = _ok(repo, "rev-list", "--reverse", "HEAD").split()
+    _with_a_forged_parent(repo, third, first)
+    gc = _git_call()
+
+    ancestor = ["merge-base", "--is-ancestor", second, fourth]
+    assert _ok(repo, "rev-list", "HEAD").split() == [fourth, third, first] and _plain(repo, *ancestor).returncode == 1
+    listed = gc.git_call(["git", "rev-list", "HEAD"], cwd=repo, write=False, text=True)
+    assert (listed.stdout.split(), listed.stderr) == ([fourth, third, second, first], "")
+    asked = gc.git_call(["git", *ancestor], cwd=repo, write=False, text=True)
+    assert (asked.returncode, asked.stderr) == (0, "")
 
 
 def _diff_repo(tmp_path: Path) -> tuple[Path, Path, Path]:

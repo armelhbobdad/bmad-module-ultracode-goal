@@ -1390,7 +1390,7 @@ def _record_or_fail(common_dir, segment_id, entries):
 launch_steps.write_segment_record = _record_or_fail
 """,
     "tip-record": """
-def _write_segment_open(project_root, common_dir, segment, epic_branch, protected):
+def _write_segment_open(project_root, common_dir, segment, epic_branch, protected, remote):
     _seeded_failure(segment)
 """,
     "pin-copy-1": """

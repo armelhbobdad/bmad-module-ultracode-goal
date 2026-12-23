@@ -16,6 +16,10 @@ other reason is fixed before that.
   code-host reason only once the same call, made again, gives it again.
 - `test_a_text_that_says_less_is_reported`: the same reading of a text that
   leaves out one of them, or says it in another place, reports it.
+- `test_step_5_amends_only_a_commit_since_the_start`: a red after the commit is
+  mended by an amend only where the story's latest start did not find that commit
+  made, since the next start would find the branch at a rewritten one. The same
+  reading of a text that says less of it reports it.
 
 Stated limit: this is a presence proof over prose. It shows that the
 instruction is in the file, not that a conductor obeys it.
@@ -94,3 +98,55 @@ def test_a_text_that_says_less_is_reported(case):
     live = _EXECUTE.read_text(encoding="utf-8")
     less = change(live)
     assert less != live and _problems(live) == [] and _problems(less)[0] == problem
+
+
+_STEP_5 = "\n5. **Re-verify on the committed HEAD.**"
+_RED = (
+    "A red means the story is **not** done: remediate, write a fresh `.tests-ran-<story_id>` marker, and re-commit (amend or a "
+    "follow-up within the story boundary) until the committed HEAD is green, and only then advance."
+)
+_AMEND = "Amend only a commit made since this story's latest start;"
+_FOLLOW_UP = "where that start found the commit already made (the third and fourth cases), re-commit as a follow-up."
+_NEXT = "**That fresh marker carries the same `baseline=<sha>` line as step 2's**"
+# The two cases it counts by their place in the text, each by the words its paragraph opens with.
+_CASES = ("\n**A third case: a story already committed, green and un-gated.**", "\n**A fourth case: a closed `operator-evidence-owed` story owes a re-gate")
+
+
+def _amend_problems(text: str) -> list[str]:
+    """What step 5 of `text` fails to say of the commit a red after it may be mended in."""
+    start = text.index(_STEP_5)
+    step = text[start : text.index("\n\n", start)]
+    said = {
+        "which commit may be amended": f" {_AMEND} ",
+        "a follow-up where the start found the commit": f"; {_FOLLOW_UP} ",
+        "right after what a red means": f" {_RED} {_AMEND} {_FOLLOW_UP} {_NEXT}",
+    }
+    problems = [f"not said: {name}" for name, words in said.items() if step.count(words) != 1]
+    return problems + [f"no such case: {words.strip()}" for words in _CASES if text[:start].count(words) != 1]
+
+
+# Each text that says less of it: what it changes of the live one, and the first problem it must raise.
+_LESS_OF_AN_AMEND = {
+    "seeded-no-such-sentence": (_with(f" {_AMEND} {_FOLLOW_UP}", ""), "not said: which commit may be amended"),
+    "seeded-any-commit-amended": (_with(_AMEND, "Amend the story's commit;"), "not said: which commit may be amended"),
+    "seeded-no-word-of-a-follow-up": (_with(f"since this story's latest start; {_FOLLOW_UP}", "since this story's latest start;"), "not said: a follow-up where the start found the commit"),
+    "seeded-in-another-place": (
+        lambda text: text.replace(f" {_AMEND} {_FOLLOW_UP}", "", 1).replace(_RED, f"{_AMEND} {_FOLLOW_UP} {_RED}", 1),
+        "not said: right after what a red means",
+    ),
+    "seeded-in-another-step": (
+        lambda text: text.replace(f" {_AMEND} {_FOLLOW_UP}", "", 1).replace(_STEP_5, f"\n{_AMEND} {_FOLLOW_UP}\n{_STEP_5}", 1),
+        "not said: which commit may be amended",
+    ),
+    "seeded-a-case-that-is-not-there": (_with("**A fourth case: a closed", "**Another case: a closed"), f"no such case: {_CASES[1].strip()}"),
+}
+
+
+@pytest.mark.parametrize("case", ["the-shipped-text", *_LESS_OF_AN_AMEND])
+def test_step_5_amends_only_a_commit_since_the_start(case):
+    live = _EXECUTE.read_text(encoding="utf-8")
+    assert _amend_problems(live) == []
+    if case in _LESS_OF_AN_AMEND:
+        change, problem = _LESS_OF_AN_AMEND[case]
+        less = change(live)
+        assert less != live and _amend_problems(less)[0] == problem

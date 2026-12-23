@@ -639,7 +639,9 @@ def _close_the_epic(pinned: _Pinned, run: dict) -> None:
 @pytest.mark.parametrize("first", ["closed", "not-closed", "launched-again-after-its-close"])
 def test_second_epic_in_the_same_session(first, tree, launch_repository, tmp_path):
     pinned = _Pinned(launch_repository, tmp_path, branch=False)
-    pinned.git("commit", "-q", "-a", "-m", "Sample hooks")
+    # The hooks the segment launch armed are left out of every tree git compares: a commit of them here would move `main`,
+    # a protected branch, after that launch.
+    pinned.git("update-index", "--skip-worktree", _SETTINGS)
     launched, _ = pinned.made(pinned.launch(), pinned.start())
     if first != "not-closed":
         _close_the_epic(pinned, launched["run"])

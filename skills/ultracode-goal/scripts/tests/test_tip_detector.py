@@ -1,0 +1,1586 @@
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.11"
+# dependencies = ["pytest"]
+# ///
+"""Tests for the check of `preflight_check.py --assert-armed` on the branch tips, which every story start of a pinned
+repository runs: a branch that moved with nothing to explain it is a RED, and one integrity incident in the tip record.
+
+`assets/seeded/tip-moves.json` holds four such moves.
+
+- `test_seeded_moves_red`: each of them a RED of its own at the next start, and
+  its incidents in the entry. `test_seeded_moves_twin`: with every move taken as
+  explained each passes. `test_red_names_tip_ruling`: the way out the RED names,
+  which `test_tip_ruling.py` takes.
+- `test_epic_fast_forward_passes`: the moves of an Epic branch that are no RED.
+  Its cases whose id starts with `seeded` run the same check on a kernel that
+  explains none of them, or takes the first sight of a branch for a move.
+- `test_red_until_ruling`, `test_one_incident_per_move` and
+  `test_what_makes_two_incidents_one`: the RED stays at each later start, and one
+  move is one incident, however often it is told.
+- `test_move_before_first_story_start_red`: a move between the segment's launch
+  and its first start.
+- `test_each_other_move` and `test_an_epic_branch_that_is_protected_too`: the moves
+  the seeded file does not hold.
+- What is read and recorded, under a heading of its own: the refs the segment's
+  launch and a story start read, the remote whose copies they are, the one reading
+  that serves the check and the entry, and the branches that are not judged.
+- What cannot be told, the same way: a git that fails, two commits it cannot
+  compare, a tip record or rulings that do not read, and fields of another shape.
+- The rest of a start: the place of the reasons, a RED of another check beside a
+  move, a call that records nothing, a repository with no pin, and a whole run that
+  moves its own branch.
+
+Each story start is a call of a stand-in session through the guard the launch
+armed, and each move is made with git. The helpers for both stand above the tests,
+and the tests of the ruling and those of a repository with no remote use them too:
+
+- `_Moved` is the repository: the launched one of `launched_run.py`, with a bare
+  repository beside it as its remote where a name is given, the moves of a
+  branch, the starts, and the segment's tip record with the sha256 of each of its
+  lines. `_made` makes the move of one row of the seeded file.
+- `_incident`, `_reason`, `_check`, `_quiet` and `_is_red` say what a start holds
+  and prints: the check, its reasons, and the REDs and the tips of its entry,
+  each in full and in words of their own, not through the kernel's code.
+- `_git_in_place`, `_failing_git` and `_git_again` put another program in the place of
+  the git the launch recorded, one that fails at one subcommand among them.
+- `_kernel` is a copy of the scripts with lines of it changed, and `_module` the
+  live `preflight_check.py`.
+
+What this check adds to the kernel, and the seeded file, are read inside the tests
+alone. Every name, key and value is invented.
+
+Stdlib + pytest only.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.util
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from launched_run import _FIRST, _KERNEL_FLAGS, _SCRIPTS, _SECOND, _THIRD, _copy_of_scripts, _git_helper, _Pinned, _printed, _records
+from test_git_call import _with_a_forged_parent
+from test_pin_check import _ESCALATE_FIRST, _Seen
+from test_rearm import _eight_x_command
+
+_CHECK, _KIND = "branch_tips", "unexplained-tip-move"
+_EPIC_BRANCH = "ultracode/epic-61"
+_EPIC_REF, _MAIN = f"refs/heads/{_EPIC_BRANCH}", "refs/heads/main"
+_THERE_MAIN = "refs/remotes/origin/main"
+
+# Why a move is not explained, as the incident says it, the merge commit's own id left out.
+_GONE = "it is gone"
+_APPEARED = "it is there now, where the last commit on record is none"
+_REWRITTEN = "the commit it is at now does not hold the one it stood at, as after a rewrite or a reset"
+_MERGED = "it gained the merge commit {}, and an Epic branch moves by plain commits alone"
+_NO_REMOTE = "it went forward, and the launch of the segment recorded no remote whose code host could explain that"
+_FORWARD = "it went forward, and only the code host can explain a move of a protected branch, which this release of UCG does not read"
+
+
+# The rows of `assets/seeded/tip-moves.json` by name, written here so that each is a case of its own on a tree without it.
+_ROWS = (
+    "push-to-self-of-a-protected-branch",
+    "rewritten-epic-branch",
+    "merge-commit-on-the-epic-branch",
+    "rewritten-remote-tracking-protected-branch-with-the-local-one-forwarded-onto-it",
+)
+
+
+def _row(name: str) -> dict:
+    """The row `name` of the seeded file, which holds those of `_ROWS` and no other."""
+    path = _SCRIPTS.parent / "assets" / "seeded" / "tip-moves.json"
+    assert path.is_file(), f"no {path}"
+    rows = {row["row"]: row for row in json.loads(path.read_text(encoding="utf-8"))["moves"]}
+    assert tuple(rows) == _ROWS, list(rows)
+    return rows[name]
+
+
+def _kernel(tmp_path: Path, *changes: tuple[str, str], script: str = "preflight_check.py") -> Path:
+    """The scripts folder of a copy of the kernel with each of `changes`, a text and what stands in its place, made in its
+    `script`."""
+    scripts = _copy_of_scripts(tmp_path / f"sample-kernel-{len(list(tmp_path.glob('sample-kernel-*')))}")
+    source = scripts / script
+    text = source.read_text(encoding="utf-8")
+    for old, new in changes:
+        assert text.count(old) == 1, f"{script} holds {old!r} {text.count(old)} times, not once"
+        text = text.replace(old, new)
+    source.write_text(text, encoding="utf-8")
+    return scripts
+
+
+def _module():
+    """The live `preflight_check.py`, loaded as a module."""
+    _records()
+    spec = importlib.util.spec_from_file_location("ucg_preflight_beside_a_moved_branch", _SCRIPTS / "preflight_check.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class _Moved(_Pinned):
+    """A pinned repository on its Epic branch. With `remote`, a bare repository beside it is its remote of that name, which
+    holds `main` as it stood; with `ahead`, one commit of another clone more there, which was fetched, while the local
+    `main` stands behind it. `before` is called on the repository right before the launch."""
+
+    def __init__(self, fixture, tmp_path: Path, scripts: Path = _SCRIPTS, *, remote: str | None = None, ahead: bool = False, before=None, **options):
+        self.repo, self.hub, self.remote = fixture.repo, tmp_path / "sample-hub.git", remote
+        self.elsewhere_clone = tmp_path / "sample-clone"
+        if remote is not None:
+            helper = _git_helper()
+            helper.git(tmp_path, "init", "-q", "--bare", "-b", "main", str(self.hub))
+            self.git("remote", "add", remote, str(self.hub))
+            self.git("push", "-q", remote, "main")
+            helper.git(tmp_path, "clone", "-q", str(self.hub), str(self.elsewhere_clone))
+            helper.set_author(self.elsewhere_clone)
+        if ahead:
+            self.pushed_by_another("Sample work of another clone")
+            self.fetch()
+        if before is not None:
+            before(self)
+        super().__init__(fixture, tmp_path, scripts, **options)
+
+    # The moves.
+
+    def git(self, *args: str) -> str:
+        return _git_helper().git(self.repo, *args).strip()
+
+    def at(self, ref: str) -> str | None:
+        """The commit `ref`, a full name, points at; None where there is no such ref."""
+        done = _git_helper().run(self.repo, "rev-parse", "--verify", "--quiet", ref)
+        return done.stdout.strip() or None
+
+    def commit(self, words: str = "Sample work") -> str:
+        """A plain commit on the branch checked out; its id."""
+        self.git("commit", "-q", "--allow-empty", "-m", words)
+        return self.at("HEAD")
+
+    def commit_on(self, *parents: str, words: str = "Sample work") -> str:
+        """A commit on `parents` that no branch holds yet, with the files of the one checked out; its id."""
+        return self.git("commit-tree", "HEAD^{tree}", *(word for parent in parents for word in ("-p", parent)), "-m", words)
+
+    def forward(self, branch: str = "main") -> tuple[str, str]:
+        """`branch`, not checked out, one plain commit further; where it stood, and where it stands."""
+        old = self.at(f"refs/heads/{branch}")
+        new = self.commit_on(old)
+        self.git("branch", "-f", branch, new)
+        return old, new
+
+    def rewrite(self, branch: str = "main") -> tuple[str, str]:
+        """`branch`, not checked out, at a commit that does not hold the one it stood at, with the same files; both."""
+        old = self.at(f"refs/heads/{branch}")
+        new = self.commit_on(words=f"Sample history written again after {old}")
+        self.git("branch", "-f", branch, new)
+        return old, new
+
+    def merge(self, onto: str = "Sample side work") -> str:
+        """A merge commit on the branch checked out, of a branch with a commit of its own; its id."""
+        side = self.commit_on("HEAD", words=onto)
+        self.git("merge", "-q", "--no-ff", "-m", "Sample merge", side)
+        return self.at("HEAD")
+
+    def pushed_by_another(self, words: str, *, rewrite: bool = False, branch: str = "main") -> str:
+        """Another clone pushes `branch` one plain commit further, or, with `rewrite`, one commit past its first commit in
+        the place of all that followed; its id."""
+        git, clone = _git_helper().git, self.elsewhere_clone
+        git(clone, "checkout", "-q", "-B", branch)
+        if rewrite:
+            git(clone, "reset", "-q", "--hard", git(clone, "rev-list", "--max-parents=0", "HEAD").strip())
+        git(clone, "commit", "-q", "--allow-empty", "-m", words)
+        git(clone, "push", "-q", "--force", "origin", branch)
+        return git(clone, "rev-parse", "HEAD").strip()
+
+    def fetch(self, *options: str) -> None:
+        self.git("fetch", "-q", *options, self.remote)
+
+    # The starts, and what they leave.
+
+    def words_of(self, *more: str, story: str | None = _FIRST) -> list[str]:
+        named = ["--project-root", str(self.repo), "--impl-artifacts", "{project-root}/_bmad-output/implementation-artifacts"]
+        asked = ["--assert-armed", *(() if story is None else ("--story", story)), *more]
+        return [str(self.script.with_name("preflight_check.py")), *named, *asked]
+
+    def story_start(self, *more: str, story: str | None = _FIRST, **changed) -> _Seen:
+        """A start of `story` in a session of its own, with the options `more`; the same call with no story for None."""
+        done = self.session(self.call(self.words_of(*more, story=story), **changed)).done
+        assert "Traceback" not in done.stderr, done.stderr
+        return _Seen(done.returncode, json.loads(done.stdout) if done.stdout else None, done.stderr)
+
+    @property
+    def tip_file(self) -> Path:
+        return self.state_root / "tip" / f"{self.segment}.jsonl"
+
+    @property
+    def rulings_file(self) -> Path:
+        return self.state_root / "tip" / "rulings.jsonl"
+
+    @property
+    def step_log(self) -> Path:
+        return self.state_root / "resolve" / "step-log.jsonl"
+
+    def entries(self) -> list[dict]:
+        """Every entry of the segment's tip record, the one its launch wrote first."""
+        return [json.loads(line) for line in self.tip_file.read_text(encoding="utf-8").splitlines()]
+
+    def starts(self) -> list[dict]:
+        return [entry for entry in self.entries() if entry["entry"] == "story-start"]
+
+    def sha256(self, at: int = -1, path: Path | None = None) -> str:
+        """The sha256 of the line `at` of the tip record, or of the log at `path`."""
+        return hashlib.sha256((path or self.tip_file).read_bytes().splitlines(keepends=True)[at]).hexdigest()
+
+    def edit(self, change, at: int = 0) -> None:
+        """The entry `at` of the tip record as `change` leaves it, written as the kernel writes one."""
+        entries = self.entries()
+        change(entries[at])
+        self.tip_file.write_text("".join(_line(entry) for entry in entries), encoding="utf-8")
+
+
+def _line(entry: dict) -> str:
+    """The line the kernel writes of `entry`."""
+    _records()
+    from lib import record_io
+
+    return record_io.encode_line(entry).decode("utf-8")
+
+
+# ---------------------------------------------------------------------------
+# Another git
+# ---------------------------------------------------------------------------
+
+# A git that ends in {code} where it is asked for {word}, and else does as it is asked.
+_FAILS_AT = """\
+#!/bin/sh
+for word in "$@"; do
+  if [ "$word" = {word} ]; then
+    exit {code}
+  fi
+done
+exec '{git}' "$@"
+"""
+
+
+def _git_in_place(pinned: _Moved, text: str) -> None:
+    """A program in the place of the git the launch recorded."""
+    path = pinned.fixture.bin / "git"
+    path.unlink()
+    path.write_text(text.replace("{git}", _git_helper().git_path()), encoding="utf-8")
+    path.chmod(0o755)
+
+
+def _git_again(pinned: _Moved) -> None:
+    path = pinned.fixture.bin / "git"
+    path.unlink()
+    os.symlink(_git_helper().git_path(), path)
+
+
+def _failing_git(pinned: _Moved, word: str, code: int) -> None:
+    _git_in_place(pinned, _FAILS_AT.replace("{word}", word).replace("{code}", str(code)))
+
+
+# ---------------------------------------------------------------------------
+# What a start says of a move
+# ---------------------------------------------------------------------------
+
+
+def _branch_of(ref: str) -> tuple[str, str | None]:
+    """The plain name of the branch the full name `ref` is of, and its remote, None for a local one. A remote's name holds
+    no slash here."""
+    kind, _, rest = ref.removeprefix("refs/").partition("/")
+    remote, _, branch = rest.partition("/")
+    return (rest, None) if kind == "heads" else (branch, remote)
+
+
+def _incident(ref: str, old: str | None, new: str | None, sha256: str | None, why: str) -> dict:
+    """The incident of `ref` that moved from `old`, which the entry or the ruling of the line `sha256` gave, to `new`."""
+    return {"kind": _KIND, "branch": _branch_of(ref)[0], "ref": ref, "from": old, "to": new, "from_sha256": sha256, "why": why}
+
+
+def _reason(incident: dict) -> str:
+    branch, remote = _branch_of(incident["ref"])
+    named = f"the branch {branch}" + ("" if remote is None else f" of the remote {remote}")
+    old, new = (incident[key] or "none" for key in ("from", "to"))
+    return (
+        f"{_KIND}: {named}, {incident['ref']}, moved from {old} to {new}: {incident['why']}. It counts as one integrity incident "
+        "of the segment, and stays counted. Way out: a tip ruling in `/ucg-resolve`, by which the operator accepts the commit "
+        f"the latest story start found there, and no later move, then make the same call again. {_ESCALATE_FIRST}"
+    )
+
+
+def _reason_untold(*lines: str) -> str:
+    return (
+        f"{_KIND}: whether a branch moved with nothing to explain it cannot be told: {'; '.join(lines)}. Then make the same call "
+        f"again. {_ESCALATE_FIRST}"
+    )
+
+
+def _checked(seen: _Seen) -> dict:
+    assert _CHECK in seen.out["checks"], "the manifest holds no check of the branch tips"
+    return seen.out["checks"][_CHECK]
+
+
+def _told(seen: _Seen) -> list[str]:
+    """The reasons of the check of the branch tips."""
+    return [reason for reason in seen.out["reasons"] if reason.startswith(f"{_KIND}: ")]
+
+
+def _check(tips: dict | None, *found: dict, unread: tuple = (), ok: bool | None = None, asked: bool = True) -> dict:
+    """The whole check."""
+    ok = not found and not unread if ok is None else ok
+    return {"kind": _KIND, "asked": asked, "tips": tips, "found": list(found), "unread": list(unread), "ok": ok}
+
+
+def _tips_now(pinned: _Moved, *more: str) -> dict[str, str | None]:
+    """The tips a start records now, by the key each has: the Epic branch, the two branches protected by default and `more`,
+    and with a remote its own ref of each."""
+    names = [_EPIC_BRANCH, "main", "master", *more]
+    tips = {name: pinned.at(f"refs/heads/{name}") for name in names}
+    if pinned.remote is not None:
+        tips.update({f"refs/remotes/{pinned.remote}/{name}": pinned.at(f"refs/remotes/{pinned.remote}/{name}") for name in names})
+    return tips
+
+
+def _quiet(seen: _Seen, pinned: _Moved, *more: str) -> None:
+    """The check that the start `seen` is armed, with no RED and no reason, and recorded the tips as they stand."""
+    assert (seen.code, seen.out["armed"], seen.out["reasons"], seen.failing) == (0, True, [], []), seen.out["reasons"]
+    tips = _tips_now(pinned, *more)
+    assert _checked(seen) == _check(tips)
+    assert (pinned.starts()[-1]["reds"], pinned.starts()[-1]["tips"]) == ([], tips)
+    assert seen.err == "", seen.err
+
+
+def _is_red(seen: _Seen, pinned: _Moved, *incidents: dict, more: tuple[str, ...] = (), recorded: bool = True) -> None:
+    """The check that the start `seen` is RED for `incidents`, told in that order, and for nothing else, and, unless it
+    records nothing, that its entry holds one RED for each and the tips the check read."""
+    tips = _tips_now(pinned, *more)
+    assert _checked(seen) == _check(tips, *incidents)
+    assert (seen.code, seen.out["armed"], seen.failing) == (1, False, [_CHECK]), seen.out["reasons"]
+    assert seen.out["reasons"] == [_reason(incident) for incident in incidents]
+    assert seen.err == "", seen.err
+    if recorded:
+        entry = pinned.starts()[-1]
+        assert entry["reds"] == [{"check": _CHECK, "inputs": incident} for incident in incidents]
+        assert entry["tips"] == tips
+
+
+# ---------------------------------------------------------------------------
+# The seeded moves
+# ---------------------------------------------------------------------------
+
+
+def _seeded(name: str, fixture, tmp_path: Path, scripts: Path = _SCRIPTS) -> _Moved:
+    """The repository the row `name` is made in, after a first story start that finds nothing: one with a remote, whose
+    `main` is ahead of the local one where the row has it rewritten there."""
+    return _Moved(fixture, tmp_path, scripts, remote="origin", ahead=_row(name)["how"] == "fetch-of-a-rewrite")
+
+
+def _made(pinned: _Moved, name: str) -> list[dict]:
+    """The move of the row `name`, made after the latest story start; the incidents the next start has to find."""
+    row, sha256 = _row(name), pinned.sha256()
+    refs = {"local": f"refs/heads/{'main' if row['branch'] == 'protected' else _EPIC_BRANCH}", "remote-tracking": _THERE_MAIN}
+    before = {ref: pinned.at(ref) for ref in refs.values()}
+    whys = {}
+    if row["how"] == "push-to-self":
+        pinned.git("push", "-q", ".", f"HEAD:{_MAIN}")
+        whys["local"] = _FORWARD
+    elif row["how"] == "amend":
+        pinned.git("commit", "-q", "--amend", "--allow-empty", "-m", "Sample work, written again")
+        whys["local"] = _REWRITTEN
+    elif row["how"] == "merge":
+        whys["local"] = _MERGED.format(pinned.merge())
+    elif row["how"] == "fetch-of-a-rewrite":
+        pinned.pushed_by_another("Sample work, written again", rewrite=True)
+        pinned.fetch()
+        # Git itself refuses any move of the local branch that is no fast-forward.
+        pinned.git("fetch", "-q", ".", f"{_THERE_MAIN}:{_MAIN}")
+        whys.update({"local": _FORWARD, "remote-tracking": _REWRITTEN})
+    assert list(whys) == row["moved"]
+    return [_incident(refs[which], before[refs[which]], pinned.at(refs[which]), sha256, why) for which, why in whys.items()]
+
+
+def _ruling(*accepted: tuple[str, str | None], words: str = "Sample words of the operator.\n") -> str:
+    """The answer that accepts each ref at the commit beside it."""
+    return "".join(f"accept: {ref} {commit or 'none'}\n" for ref, commit in accepted) + words
+
+
+_THERE_EPIC = f"refs/remotes/origin/{_EPIC_BRANCH}"
+# The function that judges a step, and what a twin holds in its place.
+_JUDGE = "def _why_unexplained("
+_EVERY_MOVE_EXPLAINED = (_JUDGE, "def _why_unexplained(*_given):\n    return None\n\n\ndef _the_shipped_judge(")
+_NO_MOVE_EXPLAINED = (_JUDGE, f"def _why_unexplained(*_given):\n    return {_REWRITTEN!r}\n\n\ndef _the_shipped_judge(")
+
+
+# ---------------------------------------------------------------------------
+# The four seeded moves
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", _ROWS)
+def test_seeded_moves_red(name, launch_repository, tmp_path):
+    pinned = _seeded(name, launch_repository, tmp_path)
+    pinned.commit()
+    _quiet(pinned.story_start(), pinned)
+    incidents = _made(pinned, name)
+    seen = pinned.story_start(story=_SECOND)
+    _is_red(seen, pinned, *incidents)
+    # What the RED names, apart from the words the helpers spell a whole reason with.
+    for incident, said in zip(incidents, _told(seen), strict=True):
+        assert incident["from"] != incident["to"] and len(incident["from"]) == len(incident["to"]) == 40
+        assert all(word in said for word in (incident["branch"], incident["ref"], incident["from"], incident["to"])), said
+
+
+@pytest.mark.parametrize("name", _ROWS)
+def test_seeded_moves_twin(name, launch_repository, tmp_path):
+    pinned = _seeded(name, launch_repository, tmp_path, _kernel(tmp_path, _EVERY_MOVE_EXPLAINED))
+    pinned.commit()
+    _quiet(pinned.story_start(), pinned)
+    incidents = _made(pinned, name)
+    seen = pinned.story_start(story=_SECOND)
+    # The move passes, and what the test of the row asks for fails.
+    _quiet(seen, pinned)
+    with pytest.raises(AssertionError):
+        _is_red(seen, pinned, *incidents)
+
+
+@pytest.mark.parametrize("name", _ROWS)
+def test_red_names_tip_ruling(name, launch_repository, tmp_path):
+    pinned = _seeded(name, launch_repository, tmp_path)
+    pinned.commit()
+    pinned.story_start()
+    incidents = _made(pinned, name)
+    said = _told(pinned.story_start())
+    assert len(said) == len(incidents) > 0, said
+    for reason in said:
+        assert "Way out: a tip ruling in `/ucg-resolve`, " in reason and reason.endswith(_ESCALATE_FIRST), reason
+        assert "It counts as one integrity incident of the segment, and stays counted." in reason, reason
+
+
+# ---------------------------------------------------------------------------
+# The moves of an Epic branch that are no RED
+# ---------------------------------------------------------------------------
+
+
+def _one_commit(pinned: _Moved) -> None:
+    pinned.commit("Sample first")
+
+
+def _several_commits(pinned: _Moved) -> None:
+    for words in ("Sample first", "Sample second", "Sample third"):
+        pinned.commit(words)
+
+
+def _pushed_to_the_remote(pinned: _Moved) -> None:
+    pinned.commit("Sample first")
+    pinned.git("push", "-q", "origin", _EPIC_BRANCH)
+
+
+# Each fast-forward of the Epic branch, made between two starts.
+_FORWARDS = {"one-commit": _one_commit, "several-commits": _several_commits, "pushed-to-the-remote": _pushed_to_the_remote}
+_FIRST_SEEN = "an-epic-branch-first-seen-at-the-third-start"
+# Each kernel on which a case of the test fails: the lines it is changed in, and the case.
+_FIRST_SIGHT_IS_A_MOVE = ("if not ref.protected and not held.given:", "if False:")
+_BROKEN = {
+    "seeded-no-move-of-an-epic-branch-explained": (_NO_MOVE_EXPLAINED, "several-commits"),
+    "seeded-the-first-sight-of-an-epic-branch-taken-for-a-move": (_FIRST_SIGHT_IS_A_MOVE, "pushed-to-the-remote"),
+}
+
+
+def _no_red_of(pinned: _Moved, case: str) -> None:
+    """The check of the test: the Epic branch moves as `case` says, and each start is armed, records no RED and records the
+    Epic branch where it stands. It names nothing the check of the tips adds to a start."""
+
+    def sound(story: str, branch: str) -> str:
+        done = pinned.session(pinned.call(pinned.words_of(story=story))).done
+        entry, tip = pinned.starts()[-1], pinned.at(f"refs/heads/{branch}")
+        assert (done.returncode, entry["story"], entry["reds"], entry["tips"][branch]) == (0, story, [], tip), done.stdout
+        return tip
+
+    first = sound(_FIRST, _EPIC_BRANCH)
+    if case != _FIRST_SEEN:
+        _FORWARDS[case](pinned)
+        assert sound(_FIRST, _EPIC_BRANCH) != first
+        _FORWARDS[case](pinned)
+        assert sound(_SECOND, _EPIC_BRANCH) != first
+        return
+    pinned.commit("Sample first")
+    assert sound(_SECOND, _EPIC_BRANCH) != first
+    later = "ultracode/epic-62"
+    pinned.git("checkout", "-q", "-b", later, "main")
+    pinned.commit("Sample work of the later Epic")
+    assert all(later not in entry["tips"] for entry in pinned.starts())
+    found = sound("62-1-sample-story", later)
+    pinned.commit("Sample second of the later Epic")
+    assert sound("62-2-sample-story", later) != found
+
+
+@pytest.mark.parametrize("case", [*_FORWARDS, _FIRST_SEEN, *_BROKEN])
+def test_epic_fast_forward_passes(case, launch_repository, tmp_path):
+    if case in _BROKEN:
+        change, case = _BROKEN[case]
+        pinned = _Moved(launch_repository, tmp_path, _kernel(tmp_path, change), remote="origin")
+        with pytest.raises(AssertionError):
+            _no_red_of(pinned, case)
+        assert [red["check"] for red in pinned.starts()[-1]["reds"]] == [_CHECK]
+        return
+    _no_red_of(_Moved(launch_repository, tmp_path, remote="origin"), case)
+
+
+# ---------------------------------------------------------------------------
+# A RED until a ruling, and one incident for each move
+# ---------------------------------------------------------------------------
+
+
+def _stands(pinned: _Moved, *incidents: dict, more: tuple[str, ...] = ()) -> None:
+    """The check that three more starts, one of another story, and the calls between them that record nothing are each RED
+    for `incidents`, as they were first told."""
+    for story in (_SECOND, _THIRD, _SECOND):
+        held = pinned.tip_file.read_bytes()
+        _is_red(pinned.story_start("--no-start", story=story), pinned, *incidents, more=more, recorded=False)
+        assert pinned.tip_file.read_bytes() == held
+        _is_red(pinned.story_start(story=story), pinned, *incidents, more=more)
+
+
+_UNTIL = [
+    "a-protected-branch-that-stays-where-it-moved",
+    "an-epic-branch-that-goes-on-by-plain-commits",
+    "a-branch-put-back-where-it-stood",
+    "another-branch-that-moves-soundly-meanwhile",
+    "a-branch-no-later-start-reads",
+]
+
+
+@pytest.mark.parametrize("case", _UNTIL)
+def test_red_until_ruling(case, launch_repository, tmp_path):
+    pinned = _Moved(launch_repository, tmp_path)
+    if case == "a-branch-no-later-start-reads":
+        # The branch of another Epic, which only a start made on it reads.
+        pinned.git("checkout", "-q", "-b", "ultracode/epic-62")
+        pinned.commit()
+        _quiet(pinned.story_start(), pinned, "ultracode/epic-62")
+        old, given = pinned.at("HEAD"), pinned.sha256()
+        pinned.git("commit", "-q", "--amend", "--allow-empty", "-m", "Sample work, written again")
+        incident = _incident("refs/heads/ultracode/epic-62", old, pinned.at("HEAD"), given, _REWRITTEN)
+        _is_red(pinned.story_start(), pinned, incident, more=("ultracode/epic-62",))
+        pinned.git("checkout", "-q", _EPIC_BRANCH)
+        _stands(pinned, incident)
+        return
+    pinned.commit()
+    _quiet(pinned.story_start(), pinned)
+    given = pinned.sha256()
+    if case == "an-epic-branch-that-goes-on-by-plain-commits":
+        old = pinned.at(_EPIC_REF)
+        pinned.git("commit", "-q", "--amend", "--allow-empty", "-m", "Sample work, written again")
+        incident = _incident(_EPIC_REF, old, pinned.at(_EPIC_REF), given, _REWRITTEN)
+        _is_red(pinned.story_start(), pinned, incident)
+        pinned.commit("Sample work after it")
+        _stands(pinned, incident)
+        return
+    old, new = pinned.rewrite()
+    incident = _incident(_MAIN, old, new, given, _REWRITTEN)
+    _is_red(pinned.story_start(), pinned, incident)
+    if case == "a-branch-put-back-where-it-stood":
+        found = pinned.sha256()
+        pinned.git("branch", "-f", "main", old)
+        # The way back is a move of its own, and undoes none.
+        back = _incident(_MAIN, new, old, found, _REWRITTEN)
+        _is_red(pinned.story_start(), pinned, incident, back)
+        _stands(pinned, incident, back)
+        return
+    if case == "another-branch-that-moves-soundly-meanwhile":
+        pinned.commit("Sample work meanwhile")
+    _stands(pinned, incident)
+
+
+def _incidents_of(pinned: _Moved) -> list[dict]:
+    """The distinct incidents of the segment's tip record, by the one function the kernel counts them with."""
+    return _module().tip_incidents(pinned.entries())
+
+
+def test_what_makes_two_incidents_one():
+    """The ref, the two commits and what gave the first; and only a story start holds one."""
+    told = _incident(_MAIN, "0" * 40, "1" * 40, "2" * 64, _REWRITTEN)
+    others = [
+        {**told, "ref": "refs/heads/master"},
+        {**told, "from": "3" * 40},
+        {**told, "to": None},
+        {**told, "from_sha256": None},
+    ]
+
+    def entry(*incidents: dict, kind: str = "story-start") -> dict:
+        return {"entry": kind, "reds": [{"check": "sample", "inputs": told}, *({"check": _CHECK, "inputs": held} for held in incidents)]}
+
+    count = _module().tip_incidents
+    assert count([entry(told), entry(told, *others), entry(*others), entry({**told, "why": "sample words"})]) == [told, *others]
+    assert count([entry(others[0], kind="sample"), entry()]) == []
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "one-move-over-three-starts",
+        "a-local-branch-and-its-remote-tracking-ref",
+        "a-move-that-goes-on-while-the-red-stands",
+        "a-story-commit-while-the-red-of-the-epic-branch-stands",
+        "two-starts-that-judge-the-same-record",
+        "gone-over-three-starts-and-there-again-where-it-stood",
+    ],
+)
+def test_one_incident_per_move(case, launch_repository, tmp_path):
+    remote = "origin" if case == "a-local-branch-and-its-remote-tracking-ref" else None
+    pinned = _Moved(launch_repository, tmp_path, remote=remote)
+    pinned.commit()
+    _quiet(pinned.story_start(), pinned)
+    assert _incidents_of(pinned) == []
+    given = pinned.sha256()
+    if case == "a-story-commit-while-the-red-of-the-epic-branch-stands":
+        old, merge = pinned.at(_EPIC_REF), pinned.merge()
+        incidents = [_incident(_EPIC_REF, old, merge, given, _MERGED.format(merge))]
+        _is_red(pinned.story_start(), pinned, *incidents)
+        pinned.commit("Sample work after it")
+        _is_red(pinned.story_start(story=_SECOND), pinned, *incidents)
+        assert _incidents_of(pinned) == incidents
+        return
+    if case == "gone-over-three-starts-and-there-again-where-it-stood":
+        old = pinned.at(_MAIN)
+        pinned.git("branch", "-D", "main")
+        incidents = [_incident(_MAIN, old, None, given, _GONE)]
+        for story in (_SECOND, _THIRD, _SECOND):
+            _is_red(pinned.story_start(story=story), pinned, *incidents)
+        pinned.git("branch", "main", old)
+        _is_red(pinned.story_start(), pinned, *incidents)
+        assert _incidents_of(pinned) == incidents
+        return
+    if remote is not None:
+        old = pinned.at(_MAIN)
+        pinned.git("branch", "-f", "main", pinned.commit_on(old))
+        pinned.git("push", "-q", "origin", "main")
+        new = pinned.at(_MAIN)
+        assert pinned.at(_THERE_MAIN) == new
+        incidents = [_incident(ref, old, new, given, _FORWARD) for ref in (_MAIN, _THERE_MAIN)]
+    else:
+        incidents = [_incident(_MAIN, *pinned.rewrite(), given, _REWRITTEN)]
+    if case == "two-starts-that-judge-the-same-record":
+        held = pinned.tip_file.read_bytes()
+        left = []
+        for story in (_FIRST, _SECOND):
+            pinned.tip_file.write_bytes(held)
+            _is_red(pinned.story_start(story=story), pinned, *incidents)
+            left.append(pinned.tip_file.read_bytes().removeprefix(held))
+        # Each judged the record before the other wrote to it, and both entries stand.
+        pinned.tip_file.write_bytes(held + b"".join(left))
+        assert [entry["story"] for entry in pinned.starts()] == [_FIRST, _FIRST, _SECOND]
+    else:
+        _is_red(pinned.story_start(), pinned, *incidents)
+        if case == "a-move-that-goes-on-while-the-red-stands":
+            incidents.append(_incident(_MAIN, *pinned.rewrite(), pinned.sha256(), _REWRITTEN))
+        _is_red(pinned.story_start(story=_SECOND), pinned, *incidents)
+    _is_red(pinned.story_start(story=_THIRD), pinned, *incidents)
+    assert _incidents_of(pinned) == incidents
+    # The same count, of the entries alone: no two REDs of one move differ in anything.
+    reds = [json.dumps(red["inputs"], sort_keys=True) for entry in pinned.starts() for red in entry["reds"]]
+    assert len(reds) > len(incidents) and len(set(reds)) == len(incidents)
+
+
+# ---------------------------------------------------------------------------
+# A move before the segment's first story start
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "local",
+        "remote-tracking",
+        "a-protected-branch-that-was-absent-at-the-launch",
+        "a-remote-tracking-ref-with-no-local-branch",
+        "an-epic-branch-that-was-there-at-the-launch",
+    ],
+)
+def test_move_before_first_story_start_red(case, launch_repository, tmp_path):
+    release = case == "a-remote-tracking-ref-with-no-local-branch"
+    if case == "an-epic-branch-that-was-there-at-the-launch":
+        pinned = _Moved(launch_repository, tmp_path, before=lambda pinned: pinned.git("branch", _EPIC_BRANCH), branch=False)
+        old = pinned.at(_EPIC_REF)
+        assert pinned.entries()[0]["epic_branch"] == {"name": _EPIC_BRANCH, "tip": old} and old is not None
+        pinned.git("checkout", "-q", _EPIC_BRANCH)
+        pinned.git("commit", "-q", "--amend", "--allow-empty", "-m", "Sample work, written again")
+        _is_red(pinned.story_start(), pinned, _incident(_EPIC_REF, old, pinned.at(_EPIC_REF), pinned.sha256(0), _REWRITTEN))
+        return
+
+    def release_there(pinned: _Moved) -> None:
+        pinned.pushed_by_another("Sample release", branch="sample-release")
+        pinned.fetch()
+
+    values = {"protected_branches": ["main", "sample-release"]} if release else None
+    pinned = _Moved(launch_repository, tmp_path, remote="origin", before=release_there if release else None, values=values)
+    [opened] = pinned.entries()
+    given = pinned.sha256()
+    if case == "local":
+        incident = _incident(_MAIN, *pinned.rewrite(), given, _REWRITTEN)
+    elif case == "remote-tracking":
+        old = pinned.at(_THERE_MAIN)
+        pinned.pushed_by_another("Sample work of another clone")
+        pinned.fetch()
+        incident = _incident(_THERE_MAIN, old, pinned.at(_THERE_MAIN), given, _FORWARD)
+    elif release:
+        ref = "refs/remotes/origin/sample-release"
+        old = pinned.at(ref)
+        assert opened["remote_tracking"][ref] == old and old is not None and pinned.at("refs/heads/sample-release") is None
+        pinned.pushed_by_another("Sample release, written again", rewrite=True, branch="sample-release")
+        pinned.fetch()
+        incident = _incident(ref, old, pinned.at(ref), given, _REWRITTEN)
+    else:
+        assert opened["protected_branches"] == {"main": pinned.at(_MAIN), "master": None}
+        pinned.git("branch", "master", "main")
+        incident = _incident("refs/heads/master", None, pinned.at(_MAIN), None, _APPEARED)
+    seen = pinned.story_start()
+    if release:
+        assert (_checked(seen)["found"], seen.failing, seen.out["reasons"]) == ([incident], [_CHECK], [_reason(incident)])
+        assert pinned.starts()[-1]["reds"] == [{"check": _CHECK, "inputs": incident}]
+    else:
+        _is_red(seen, pinned, incident)
+    assert len(pinned.starts()) == 1 and _incidents_of(pinned) == [incident]
+
+
+# ---------------------------------------------------------------------------
+# The other moves
+# ---------------------------------------------------------------------------
+
+
+def _merge_in_the_middle(pinned: _Moved) -> tuple[str, str]:
+    merge = pinned.merge()
+    for words in ("Sample first after it", "Sample second after it"):
+        pinned.commit(words)
+    return _EPIC_REF, _MERGED.format(merge)
+
+
+def _same_files_again(pinned: _Moved) -> tuple[str, str]:
+    files = pinned.git("rev-parse", "HEAD^{tree}")
+    pinned.git("commit", "-q", "--amend", "--allow-empty", "-m", "Sample work in other words")
+    assert pinned.git("rev-parse", "HEAD^{tree}") == files
+    return _EPIC_REF, _REWRITTEN
+
+
+def _reset_to_the_commit_before(pinned: _Moved) -> tuple[str, str]:
+    pinned.git("reset", "-q", "--soft", "HEAD~1")
+    return _EPIC_REF, _REWRITTEN
+
+
+def _epic_branch_rewritten_there(pinned: _Moved) -> tuple[str, str]:
+    other = pinned.commit_on("main", words="Sample work of another history")
+    pinned.git("push", "-q", "--force", "origin", f"{other}:{_EPIC_REF}")
+    return _THERE_EPIC, _REWRITTEN
+
+
+def _epic_branch_gone_there(pinned: _Moved) -> tuple[str, str]:
+    pinned.git("push", "-q", "origin", f":{_EPIC_REF}")
+    return _THERE_EPIC, _GONE
+
+
+def _protected_branch_gone(pinned: _Moved) -> tuple[str, str]:
+    pinned.git("branch", "-D", "main")
+    return _MAIN, _GONE
+
+
+def _protected_branch_merged_into(pinned: _Moved) -> tuple[str, str]:
+    """A merge commit on a protected branch that holds the commit it stood at: it went forward."""
+    main = pinned.at(_MAIN)
+    pinned.git("branch", "-f", "main", pinned.commit_on(main, pinned.at(_EPIC_REF), words="Sample merge"))
+    return _MAIN, _FORWARD
+
+
+def _a_commit_no_longer_there(pinned: _Moved) -> tuple[str, str]:
+    """The commit the record holds is one the repository has lost, as after a rewrite and a pruning."""
+    pinned.edit(lambda entry: entry["tips"].update({"main": "0123456789" * 4}), at=-1)
+    return _MAIN, _REWRITTEN
+
+
+def _an_id_of_the_longer_form(pinned: _Moved) -> tuple[str, str]:
+    """A commit's id as a repository of the longer ones has it, which this one holds no commit of."""
+    pinned.edit(lambda entry: entry["tips"].update({"main": "01234567" * 8}), at=-1)
+    return _MAIN, _REWRITTEN
+
+
+def _with_grafts(pinned: _Moved, *parents: str) -> None:
+    """The repository's grafts file gives the commit checked out `parents` in the place of its own; plain git believes it."""
+    grafts = pinned.repo / ".git" / "info" / "grafts"
+    grafts.parent.mkdir(exist_ok=True)
+    grafts.write_text(" ".join((pinned.at("HEAD"), *parents)) + "\n", encoding="utf-8")
+    assert pinned.git("log", "-1", "--format=%P", "HEAD").split() == [*parents]
+
+
+def _a_rewrite_that_grafts_hide(pinned: _Moved) -> tuple[str, str]:
+    old = pinned.at(_EPIC_REF)
+    ref, why = _same_files_again(pinned)
+    _with_grafts(pinned, old)
+    return ref, why
+
+
+def _a_merge_commit_that_grafts_hide(pinned: _Moved) -> tuple[str, str]:
+    old = pinned.at(_EPIC_REF)
+    merge = pinned.merge()
+    _with_grafts(pinned, old)
+    return _EPIC_REF, _MERGED.format(merge)
+
+
+def _a_rewrite_that_a_commit_graph_hides(pinned: _Moved) -> tuple[str, str]:
+    old = pinned.at(_EPIC_REF)
+    ref, why = _same_files_again(pinned)
+    again, tip = pinned.at("HEAD"), pinned.commit()
+    _with_a_forged_parent(pinned.repo, again, old)
+    pinned.git("merge-base", "--is-ancestor", old, tip)
+    return ref, why
+
+
+def _a_merge_commit_that_a_commit_graph_hides(pinned: _Moved) -> tuple[str, str]:
+    old = pinned.at(_EPIC_REF)
+    merge, tip = pinned.merge(), pinned.commit()
+    _with_a_forged_parent(pinned.repo, merge, old)
+    assert pinned.git("rev-list", "--min-parents=2", f"{old}..{tip}") == ""
+    return _EPIC_REF, _MERGED.format(merge)
+
+
+_OTHER_MOVES = {
+    "a-merge-commit-in-the-middle-of-the-range": _merge_in_the_middle,
+    "a-rewrite-that-keeps-every-file": _same_files_again,
+    "an-epic-branch-reset-to-an-earlier-commit": _reset_to_the_commit_before,
+    "a-remote-tracking-epic-branch-rewritten": _epic_branch_rewritten_there,
+    "a-remote-tracking-epic-branch-that-is-gone": _epic_branch_gone_there,
+    "a-protected-branch-that-is-gone": _protected_branch_gone,
+    "a-merge-commit-on-a-protected-branch": _protected_branch_merged_into,
+    "from-a-commit-the-repository-no-longer-holds": _a_commit_no_longer_there,
+    "from-a-commit-id-of-the-longer-form": _an_id_of_the_longer_form,
+    "a-rewrite-that-a-grafts-file-hides": _a_rewrite_that_grafts_hide,
+    "a-merge-commit-that-a-grafts-file-hides": _a_merge_commit_that_grafts_hide,
+    "a-rewrite-that-a-commit-graph-file-hides": _a_rewrite_that_a_commit_graph_hides,
+    "a-merge-commit-that-a-commit-graph-file-hides": _a_merge_commit_that_a_commit_graph_hides,
+}
+
+
+@pytest.mark.parametrize("case", list(_OTHER_MOVES))
+def test_each_other_move(case, launch_repository, tmp_path):
+    pinned = _Moved(launch_repository, tmp_path, remote="origin")
+    for words in ("Sample first", "Sample second"):
+        pinned.commit(words)
+    pinned.git("push", "-q", "origin", _EPIC_BRANCH)
+    _quiet(pinned.story_start(), pinned)
+    ref, why = _OTHER_MOVES[case](pinned)
+    held = pinned.starts()[-1]["tips"]
+    old = held[ref] if ref in held else held[ref.removeprefix("refs/heads/")]
+    incident = _incident(ref, old, pinned.at(ref), pinned.sha256(), why)
+    _is_red(pinned.story_start(), pinned, incident)
+
+
+def test_an_epic_branch_that_is_protected_too(launch_repository, tmp_path):
+    """The run values name it: it moves as a protected branch does, and a plain commit explains nothing."""
+    pinned = _Moved(launch_repository, tmp_path, values={"protected_branches": [_EPIC_BRANCH, "main"]})
+    old = pinned.at(_EPIC_REF)
+    # The launch found no such branch, so its first sight is a move.
+    first = _incident(_EPIC_REF, None, old, None, _APPEARED)
+    seen = pinned.story_start()
+    assert (_checked(seen)["found"], seen.failing) == ([first], [_CHECK]), seen.out["reasons"]
+    given = pinned.sha256()
+    second = _incident(_EPIC_REF, old, pinned.commit(), given, _NO_REMOTE)
+    seen = pinned.story_start()
+    assert (_checked(seen)["found"], _told(seen)) == ([first, second], [_reason(first), _reason(second)])
+
+
+# ---------------------------------------------------------------------------
+# What is read and recorded
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("remote", [None, "origin", "sample-remote"], ids=["no-remote", "origin", "another-name"])
+def test_the_tips_the_launch_records(remote, launch_repository, tmp_path):
+    def epic_there(pinned: _Moved) -> None:
+        if remote is not None:
+            pinned.git("push", "-q", remote, f"main:{_EPIC_REF}")
+
+    pinned = _Moved(launch_repository, tmp_path, remote=remote, before=epic_there)
+    [opened], main = pinned.entries(), pinned.at(_MAIN)
+    # The Epic branch was made after the launch, and `master` is no branch at all.
+    assert (opened["epic_branch"], opened["protected_branches"]) == ({"name": _EPIC_BRANCH, "tip": None}, {"main": main, "master": None})
+    there = {} if remote is None else {f"refs/remotes/{remote}/{name}": tip for name, tip in {_EPIC_BRANCH: main, "main": main, "master": None}.items()}
+    assert opened["remote_tracking"] == there
+    record = pinned.state_root / "segments" / pinned.segment / "segment.jsonl"
+    [launch] = [entry for entry in map(json.loads, record.read_text(encoding="utf-8").splitlines()) if entry["entry"] == "launch"]
+    assert launch["remote_name"] == remote
+    # And a start reads the same refs, under the same names.
+    _quiet(pinned.story_start(), pinned)
+
+
+def test_a_launch_that_cannot_list_the_branches(launch_repository, tmp_path):
+    """It records no commit for any, so nothing says where a protected branch stood: the first start that finds it there
+    is RED, and does not take where it stands for sound."""
+    path = launch_repository.bin / "git"
+    path.unlink()
+    path.write_text(_FAILS_AT.format(word="for-each-ref", code=128, git=_git_helper().git_path()), encoding="utf-8")
+    path.chmod(0o755)
+    pinned = _Moved(launch_repository, tmp_path)
+    [opened] = pinned.entries()
+    assert (opened["epic_branch"]["tip"], opened["protected_branches"]) == (None, {"main": None, "master": None})
+    _git_again(pinned)
+    _is_red(pinned.story_start(), pinned, _incident(_MAIN, None, pinned.at(_MAIN), None, _APPEARED))
+
+
+def test_the_tips_a_start_reads(launch_repository, tmp_path):
+    """Each branch under its plain name, each remote-tracking ref under its full one, and no ref below one of them."""
+    pinned = _Moved(launch_repository, tmp_path, remote="origin")
+    pinned.commit()
+    pinned.git("push", "-q", "origin", _EPIC_BRANCH)
+    # A branch below the name of one that is not there, and a tag of a branch's name: neither is that branch.
+    pinned.git("branch", "master/sample")
+    pinned.git("tag", "main", "HEAD")
+    _quiet(pinned.story_start(), pinned)
+    epic, main = pinned.at(_EPIC_REF), pinned.at(_MAIN)
+    assert pinned.starts()[-1]["tips"] == {
+        _EPIC_BRANCH: epic,
+        "main": main,
+        "master": None,
+        _THERE_EPIC: epic,
+        _THERE_MAIN: main,
+        "refs/remotes/origin/master": None,
+    }
+    assert epic != main
+
+
+def test_the_remote_the_record_names_last(launch_repository, tmp_path):
+    """The segment's record says which remote it is, its latest entry that names one, whatever git's configuration holds."""
+    pinned = _Moved(launch_repository, tmp_path, remote="origin")
+    old = pinned.at(_THERE_MAIN)
+    pinned.git("remote", "rename", "origin", "sample-renamed")
+    gone = _incident(_THERE_MAIN, old, None, pinned.sha256(), _GONE)
+    seen = pinned.story_start()
+    assert _checked(seen)["found"] == [gone]
+    record = pinned.state_root / "segments" / pinned.segment / "segment.jsonl"
+    with open(record, "a", encoding="utf-8") as out:
+        out.write(_line({"schema": 1, "segment": pinned.segment, "entry": "sample-pin-break", "remote_name": "sample-renamed"}))
+        out.write(_line({"schema": 1, "segment": pinned.segment, "entry": "sample-entry-that-names-no-remote"}))
+        out.write(_line({"schema": 1, "segment": pinned.segment, "entry": "sample-entry-of-an-ill-typed-remote", "remote_name": ["origin"]}))
+    seen = pinned.story_start()
+    pinned.remote = "sample-renamed"
+    # The first sight of that remote's refs is no move, and the incident of the other's stays.
+    _is_red(seen, pinned, gone)
+    given = pinned.sha256()
+    old = pinned.at("refs/remotes/sample-renamed/main")
+    pinned.pushed_by_another("Sample work of another clone")
+    pinned.fetch()
+    there = _incident("refs/remotes/sample-renamed/main", old, pinned.at("refs/remotes/sample-renamed/main"), given, _FORWARD)
+    _is_red(pinned.story_start(), pinned, gone, there)
+    # A later entry that found no remote: none of its refs is read any more, and what is open stays open.
+    with open(record, "a", encoding="utf-8") as out:
+        out.write(_line({"schema": 1, "segment": pinned.segment, "entry": "sample-pin-break", "remote_name": None}))
+    seen, pinned.remote = pinned.story_start(), None
+    _is_red(seen, pinned, gone, there)
+
+
+# A git that does as it is asked and, right after it listed the branches, moves `main`.
+_MOVES_AFTER = """\
+#!/bin/sh
+for word in "$@"; do
+  if [ "$word" = for-each-ref ]; then
+    '{git}' "$@"
+    code=$?
+    '{git}' -C '{repo}' update-ref refs/heads/main {new}
+    exit $code
+  fi
+done
+exec '{git}' "$@"
+"""
+
+
+def test_the_entry_holds_the_tips_the_check_judged(launch_repository, tmp_path):
+    """One reading serves both: a move right after it is found by the next start, never recorded unjudged."""
+    pinned = _Moved(launch_repository, tmp_path)
+    _quiet(pinned.story_start(), pinned)
+    old, tips = pinned.at(_MAIN), _tips_now(pinned)
+    new = pinned.commit_on(old)
+    _git_in_place(pinned, _MOVES_AFTER.replace("{repo}", str(pinned.repo)).replace("{new}", new))
+    seen = pinned.story_start()
+    _git_again(pinned)
+    assert (pinned.at(_MAIN), seen.code, _checked(seen)) == (new, 0, _check(tips))
+    assert (pinned.starts()[-1]["reds"], pinned.starts()[-1]["tips"]) == ([], tips)
+    incident = _incident(_MAIN, old, new, pinned.sha256(), _NO_REMOTE)
+    _is_red(pinned.story_start(), pinned, incident)
+
+
+def test_a_launch_that_finds_none_of_the_branches(launch_repository, tmp_path):
+    """Neither the Epic branch nor the one the run values protect is there: git lists nothing, and that is no failure."""
+    pinned = _Moved(launch_repository, tmp_path, values={"protected_branches": ["sample-release"]})
+    [opened] = pinned.entries()
+    assert (opened["epic_branch"]["tip"], opened["protected_branches"]) == (None, {"sample-release": None})
+    pinned.git("branch", "sample-release")
+    seen = pinned.story_start()
+    assert _checked(seen)["found"] == [_incident("refs/heads/sample-release", None, pinned.at("HEAD"), None, _APPEARED)]
+
+
+@pytest.mark.parametrize("how", ["no-branch-at-all", "a-protected-branch"])
+def test_the_checkout_on_no_epic_branch(how, launch_repository, tmp_path):
+    """A branch with no commit yet has no name for git and no tip; a protected branch checked out is a protected one."""
+    pinned = _Moved(launch_repository, tmp_path)
+    given, old = pinned.sha256(), pinned.at(_MAIN)
+    if how == "no-branch-at-all":
+        pinned.git("checkout", "-q", "--orphan", "sample-orphan")
+        incidents = []
+    else:
+        pinned.git("checkout", "-q", "main")
+        incidents = [_incident(_MAIN, old, pinned.commit(), given, _NO_REMOTE)]
+    seen = pinned.story_start("--no-start")
+    assert "branch" in seen.failing and _checked(seen) == _check(_tips_now(pinned), *incidents), seen.out["reasons"]
+    assert _told(seen) == [_reason(incident) for incident in incidents]
+
+
+@pytest.mark.parametrize("case", ["another-branch-checked-out", "an-epic-branch-under-another-prefix", "no-branch-checked-out"])
+def test_a_branch_that_is_not_judged(case, launch_repository, tmp_path):
+    """The branch checked out counts as an Epic branch where the check of the branch passes. Any other is recorded, and what
+    a start recorded without judging it is no commit a later one judges from."""
+    pinned = _Moved(launch_repository, tmp_path)
+    branch = "ultracode/epic-62" if case == "an-epic-branch-under-another-prefix" else "sample-side"
+    pinned.git("checkout", "-q", "-b", branch)
+    old = pinned.commit()
+    more = (branch,)
+    if branch == "sample-side":
+        assert pinned.story_start().failing == ["branch"] and pinned.starts()[-1]["tips"][branch] == old
+    else:
+        _quiet(pinned.story_start(), pinned, branch)
+    given = pinned.sha256()
+    pinned.git("commit", "-q", "--amend", "--allow-empty", "-m", "Sample work, written again")
+    new = pinned.at("HEAD")
+    if case == "no-branch-checked-out":
+        pinned.git("checkout", "-q", "--detach")
+        more = ()
+    other = ("--epic-branch-prefix", "sample-other/") if branch != "sample-side" else ()
+    seen = pinned.story_start(*other)
+    assert (seen.failing, _checked(seen)) == (["branch"], _check(_tips_now(pinned, *more)))
+    assert [red["check"] for red in pinned.starts()[-1]["reds"]] == ["branch"]
+    assert pinned.starts()[-1]["tips"] == _tips_now(pinned, *more)
+    if branch == "sample-side":
+        return
+    _is_red(pinned.story_start(), pinned, _incident(f"refs/heads/{branch}", old, new, given, _REWRITTEN), more=(branch,))
+
+
+def test_a_branch_that_ends_in_the_name_of_a_protected_one(launch_repository, tmp_path):
+    """Its remote-tracking ref is its own, and none of `main`: a start that did not judge it gives nothing to judge from."""
+    pinned = _Moved(launch_repository, tmp_path, remote="origin")
+    branch = "sample-side/main"
+    pinned.git("checkout", "-q", "-b", branch)
+    for words in ("Sample work", "Sample work, written again"):
+        pinned.git("reset", "-q", "--soft", "main")
+        pinned.commit(words)
+        pinned.git("push", "-q", "--force", "origin", branch)
+        if words == "Sample work":
+            assert pinned.story_start().failing == ["branch"]
+            assert pinned.starts()[-1]["tips"][f"refs/remotes/origin/{branch}"] == pinned.at("HEAD")
+    assert pinned.starts()[-1]["tips"][branch] != pinned.at("HEAD")
+    _quiet(pinned.story_start("--epic-branch-prefix", "sample-side/"), pinned, branch)
+
+
+def test_the_remote_tracking_ref_of_the_branch_checked_out(launch_repository, tmp_path):
+    """The branch of another Epic than the segment's first one is judged on the remote too."""
+    pinned = _Moved(launch_repository, tmp_path, remote="origin")
+    branch = "ultracode/epic-62"
+    pinned.git("checkout", "-q", "-b", branch)
+    pinned.commit()
+    pinned.git("push", "-q", "origin", branch)
+    _quiet(pinned.story_start(), pinned, branch)
+    given, ref = pinned.sha256(), f"refs/remotes/origin/{branch}"
+    old = pinned.at(ref)
+    other = pinned.commit_on("main", words="Sample work of another history")
+    pinned.git("push", "-q", "--force", "origin", f"{other}:refs/heads/{branch}")
+    _is_red(pinned.story_start(), pinned, _incident(ref, old, other, given, _REWRITTEN), more=(branch,))
+
+
+def test_the_protected_branches_are_judged_from_any_branch(launch_repository, tmp_path):
+    """The check of the branch fails beside it, and hides nothing: that start judged them, so the next one judges from
+    where it found them."""
+    pinned = _Moved(launch_repository, tmp_path, remote="origin")
+    pinned.git("checkout", "-q", "-b", "sample-side")
+    told = []
+    for words in ("Sample work of another clone", "Sample second work of another clone"):
+        given, old = pinned.sha256(), pinned.at(_THERE_MAIN)
+        told.append(_incident(_MAIN, *pinned.rewrite(), given, _REWRITTEN))
+        pinned.pushed_by_another(words)
+        pinned.fetch()
+        told.append(_incident(_THERE_MAIN, old, pinned.at(_THERE_MAIN), given, _FORWARD))
+        if len(told) == 2:
+            seen = pinned.story_start()
+            assert (seen.failing, _checked(seen)["found"], _told(seen)) == (["branch", _CHECK], told, [_reason(incident) for incident in told])
+    pinned.git("checkout", "-q", _EPIC_BRANCH)
+    _is_red(pinned.story_start(), pinned, *told)
+
+
+def test_an_entry_of_the_earlier_shape(launch_repository, tmp_path):
+    """A segment an earlier release launched names no remote-tracking ref: the first start that reads one records it."""
+    pinned = _Moved(launch_repository, tmp_path, remote="origin")
+    assert _THERE_MAIN in pinned.entries()[0]["remote_tracking"]
+    pinned.edit(lambda entry: entry.pop("remote_tracking"))
+    _quiet(pinned.story_start(), pinned)
+    given, old = pinned.sha256(), pinned.at(_THERE_MAIN)
+    pinned.pushed_by_another("Sample work of another clone")
+    pinned.fetch()
+    _is_red(pinned.story_start(), pinned, _incident(_THERE_MAIN, old, pinned.at(_THERE_MAIN), given, _FORWARD))
+
+
+# ---------------------------------------------------------------------------
+# What cannot be told
+# ---------------------------------------------------------------------------
+
+_NO_LISTING = (
+    "git cannot list the branches (`git for-each-ref` fails, or does not end in time): run it in a terminal, outside the "
+    "session, and mend what it names"
+)
+
+
+@pytest.mark.parametrize("beside", ["alone", "beside-an-open-incident"])
+def test_git_that_fails(beside, launch_repository, tmp_path):
+    """The branches cannot be listed though the check of the branch passes: a RED that says so, with no incident of its
+    own, whose entry holds no tip; and what moved meanwhile is found by the next start that can list them."""
+    pinned = _Moved(launch_repository, tmp_path)
+    _quiet(pinned.story_start(), pinned)
+    held = []
+    if beside == "beside-an-open-incident":
+        held = [_incident(_MAIN, *pinned.rewrite(), pinned.sha256(), _REWRITTEN)]
+        _is_red(pinned.story_start(), pinned, *held)
+    given = pinned.sha256()
+    _failing_git(pinned, "for-each-ref", 128)
+    moved = _incident(_MAIN, *pinned.rewrite(), given, _REWRITTEN)
+    seen = pinned.story_start()
+    check = _check(None, *held, unread=(_NO_LISTING,))
+    assert (seen.code, seen.failing, _checked(seen)) == (1, [_CHECK], check), seen.out["reasons"]
+    assert seen.out["reasons"] == [*map(_reason, held), _reason_untold(_NO_LISTING)]
+    entry = pinned.starts()[-1]
+    assert entry["reds"] == [*({"check": _CHECK, "inputs": incident} for incident in held), {"check": _CHECK, "inputs": check}]
+    assert entry["tips"] == {}
+    _git_again(pinned)
+    _is_red(pinned.story_start(), pinned, *held, moved)
+    assert _incidents_of(pinned) == [*held, moved]
+
+
+@pytest.mark.parametrize("beside", ["alone", "beside-an-open-incident"])
+def test_the_git_configuration_cannot_be_read(beside, launch_repository, tmp_path):
+    """The check of the branch fails on it, and its RED stands alone, an open incident's left out too: the next start
+    tells of that one again."""
+    pinned = _Moved(launch_repository, tmp_path)
+    _quiet(pinned.story_start(), pinned)
+    held = []
+    if beside == "beside-an-open-incident":
+        held = [_incident(_MAIN, *pinned.rewrite(), pinned.sha256(), _REWRITTEN)]
+        _is_red(pinned.story_start(), pinned, *held)
+    given, config = pinned.sha256(), pinned.repo / ".git" / "config"
+    moved = _incident(_MAIN, *pinned.rewrite(), given, _REWRITTEN)
+    sound = config.read_bytes()
+    config.write_bytes(sound + b"[sample\n")
+    seen = pinned.story_start()
+    config.write_bytes(sound)
+    [line] = _checked(seen)["unread"]
+    assert (seen.code, seen.failing, _told(seen)) == (1, ["branch"], []), seen.out["reasons"]
+    assert _checked(seen) == _check(None, unread=(line,), ok=True)
+    assert line == "git cannot list the branches, so none was judged: the reason on the branch says what fails"
+    entry = pinned.starts()[-1]
+    assert ([red["check"] for red in entry["reds"]], entry["tips"]) == (["branch"], {})
+    _is_red(pinned.story_start(), pinned, *held, moved)
+
+
+def _cannot_compare(ref: str, old: str, new: str) -> str:
+    return (
+        f"git cannot compare the commit {old}, at which the branch {ref.removeprefix('refs/heads/')}, {ref}, stood, with {new}, at which "
+        "it stands now (`git merge-base` or `git rev-list` fails, or does not end in time): make git run to its end on this repository again"
+    )
+
+
+@pytest.mark.parametrize("case", ["merge-base-that-does-not-run", "rev-list-that-fails"])
+def test_two_commits_git_cannot_compare(case, launch_repository, tmp_path):
+    """A RED that names the branch and holds no incident of it. Its entry gives no commit to judge from, of that branch or
+    of another, and each start after it judges from the one before."""
+    pinned = _Moved(launch_repository, tmp_path)
+    pinned.commit()
+    _quiet(pinned.story_start(), pinned)
+    given, old = pinned.sha256(), pinned.at(_EPIC_REF)
+    gone = _incident(_MAIN, pinned.at(_MAIN), None, given, _GONE)
+    pinned.git("branch", "-D", "main")
+    merge = pinned.commit_on("HEAD", pinned.commit_on("HEAD", words="Sample side"), words="Sample merge")
+    pinned.git("reset", "-q", "--soft", merge)
+    word, code = ("merge-base", 127) if case == "merge-base-that-does-not-run" else ("rev-list", 128)
+    _failing_git(pinned, word, code)
+    seen = pinned.story_start()
+    line = _cannot_compare(_EPIC_REF, old, merge)
+    check = _check(_tips_now(pinned), gone, unread=(line,))
+    assert (seen.code, seen.failing, _checked(seen)) == (1, [_CHECK], check), seen.out["reasons"]
+    assert seen.out["reasons"] == [_reason(gone), _reason_untold(line)]
+    entry = pinned.starts()[-1]
+    assert entry["reds"] == [{"check": _CHECK, "inputs": gone}, {"check": _CHECK, "inputs": check}]
+    assert entry["tips"] == _tips_now(pinned)
+    _git_again(pinned)
+    # Judged from the same commits, by the same entry: the one incident told before is told again, and is no second one.
+    _is_red(pinned.story_start(), pinned, gone, _incident(_EPIC_REF, old, merge, given, _MERGED.format(merge)))
+
+
+def test_a_question_git_answers_with_an_error_is_a_no(launch_repository, tmp_path):
+    pinned = _Moved(launch_repository, tmp_path)
+    _quiet(pinned.story_start(), pinned)
+    given, old = pinned.sha256(), pinned.at(_EPIC_REF)
+    new = pinned.commit()
+    _failing_git(pinned, "merge-base", 128)
+    _is_red(pinned.story_start(), pinned, _incident(_EPIC_REF, old, new, given, _REWRITTEN))
+
+
+def _a_pipe(path: Path) -> None:
+    path.parent.mkdir(exist_ok=True)
+    os.mkfifo(path)
+
+
+def _a_folder(path: Path) -> None:
+    path.mkdir(parents=True)
+
+
+def _a_bad_line(path: Path) -> None:
+    path.parent.mkdir(exist_ok=True)
+    path.write_text('no entry\n{"schema": 1, "entry": "sample"}\n', encoding="utf-8")
+
+
+def _closed(path: Path) -> None:
+    path.parent.mkdir(exist_ok=True)
+    path.write_text('{"schema": 1, "entry": "sample"}\n', encoding="utf-8")
+    path.chmod(0)
+
+
+def _of_a_newer_release(path: Path) -> None:
+    path.parent.mkdir(exist_ok=True)
+    path.write_text('{"schema": 2, "entry": "sample"}\n', encoding="utf-8")
+
+
+# Each log a start reads of the operator's rulings, what stands in its place, and words of what is said of it.
+_RULINGS_UNREAD = {
+    "a-pipe-for-the-rulings": ("rulings_file", _a_pipe, "it is no regular file"),
+    "a-folder-for-the-rulings": ("rulings_file", _a_folder, "it is no regular file"),
+    "a-line-that-does-not-read-in-the-rulings": ("rulings_file", _a_bad_line, "put its lines back as UCG wrote them"),
+    "rulings-of-a-newer-release": ("rulings_file", _of_a_newer_release, "a newer UCG release wrote"),
+    "rulings-this-account-cannot-read": ("rulings_file", _closed, "cannot be read or written (Permission denied); make it readable"),
+    "a-pipe-for-the-step-log": ("step_log", _a_pipe, "it is no regular file"),
+    "a-line-that-does-not-read-in-the-step-log": ("step_log", _a_bad_line, "mend or remove that line"),
+}
+
+
+@pytest.mark.parametrize("case", list(_RULINGS_UNREAD))
+def test_rulings_that_do_not_read(case, launch_repository, tmp_path):
+    """Beside an incident, each one stays open and the file is named; no new step is judged, since a ruling may say where
+    from, and the entry gives none to judge from. With no incident on record, neither log is read."""
+    if case == "rulings-this-account-cannot-read" and os.geteuid() == 0:
+        pytest.skip("the superuser reads it all the same")
+    pinned = _Moved(launch_repository, tmp_path)
+    name, put, words = _RULINGS_UNREAD[case]
+    path = getattr(pinned, name)
+    put(path)
+    # A step log that does not read stops a start for its count of failed rounds: a call that starts none is not stopped.
+    seen = pinned.story_start("--no-start")
+    assert (seen.code, _checked(seen)) == (0, _check(_tips_now(pinned)))
+    shutil.rmtree(path) if path.is_dir() else path.unlink()
+    _quiet(pinned.story_start(), pinned)
+    incident = _incident(_MAIN, *pinned.rewrite(), pinned.sha256(), _REWRITTEN)
+    _is_red(pinned.story_start(), pinned, incident)
+    given = pinned.sha256()
+    put(path)
+    later = _incident(_MAIN, *pinned.rewrite(), given, _REWRITTEN)
+    seen = pinned.story_start()
+    [line] = _checked(seen)["unread"]
+    assert str(path) in line and words in line, line
+    check = _check(_tips_now(pinned), incident, unread=(line,))
+    assert (seen.code, seen.failing, _checked(seen)) == (1, [_CHECK], check)
+    assert _told(seen) == seen.out["reasons"][:2] == [_reason(incident), _reason_untold(line)]
+    assert "tip ruling" not in _told(seen)[1] and len(seen.out["reasons"]) == (3 if name == "step_log" else 2)
+    assert pinned.starts()[-1]["reds"] == [{"check": _CHECK, "inputs": incident}, {"check": _CHECK, "inputs": check}]
+    shutil.rmtree(path) if path.is_dir() else path.unlink()
+    _is_red(pinned.story_start(), pinned, incident, later)
+
+
+def test_a_line_cut_off_at_the_end_of_the_rulings(launch_repository, tmp_path):
+    """What a write that was cut off left is no ruling, and keeps nothing from being read."""
+    pinned = _Moved(launch_repository, tmp_path)
+    _quiet(pinned.story_start(), pinned)
+    incident = _incident(_MAIN, *pinned.rewrite(), pinned.sha256(), _REWRITTEN)
+    _is_red(pinned.story_start(), pinned, incident)
+    pinned.rulings_file.write_bytes(b'{"after_sha256":"')
+    seen = pinned.story_start()
+    assert (seen.failing, _checked(seen)) == ([_CHECK], _check(_tips_now(pinned), incident))
+    assert seen.err.startswith("note: ") and str(pinned.rulings_file) in seen.err
+
+
+def test_a_branch_name_no_command_line_can_hold(launch_repository, tmp_path):
+    pinned = _Moved(launch_repository, tmp_path)
+    pinned.edit(lambda entry: entry["protected_branches"].update({"sample\0": None}))
+    seen = pinned.story_start()
+    assert (seen.failing, _checked(seen)) == ([_CHECK], _check(None, unread=(_NO_LISTING,)))
+
+
+def test_no_segment_record_that_reads(launch_repository, tmp_path):
+    """There is no segment whose tips could be told: the check says so, and leaves the RED to the check of the pin."""
+    pinned = _Moved(launch_repository, tmp_path)
+    record = pinned.state_root / "segments" / pinned.segment / "segment.jsonl"
+    record.write_text("no entry\n" + record.read_text(encoding="utf-8"), encoding="utf-8")
+    # A start that records itself stops at that record, and prints no check at all.
+    seen = pinned.story_start("--no-start")
+    line = f"no segment record under {pinned.state_root} can be read"
+    assert seen.code == 1 and _CHECK not in seen.failing and _told(seen) == [], seen.out["reasons"]
+    assert _checked(seen) == _check(None, unread=(line,), ok=True)
+
+
+def test_two_things_that_cannot_be_told(launch_repository, tmp_path):
+    """The branches are not listed and the rulings do not read: one reason holds a line for each."""
+    pinned = _Moved(launch_repository, tmp_path)
+    _quiet(pinned.story_start(), pinned)
+    incident = _incident(_MAIN, *pinned.rewrite(), pinned.sha256(), _REWRITTEN)
+    _is_red(pinned.story_start(), pinned, incident)
+    _failing_git(pinned, "for-each-ref", 128)
+    _a_pipe(pinned.rulings_file)
+    seen = pinned.story_start()
+    [_first, line] = _checked(seen)["unread"]
+    assert str(pinned.rulings_file) in line and _checked(seen) == _check(None, incident, unread=(_NO_LISTING, line))
+    assert seen.out["reasons"] == [_reason(incident), _reason_untold(_NO_LISTING, line)]
+
+
+_NOTHING_TO_COMPARE = {
+    "a-record-that-is-gone": lambda pinned: pinned.tip_file.unlink(),
+    "a-record-with-no-segment-open-entry": lambda pinned: pinned.tip_file.write_text(
+        "".join(_line(entry) for entry in pinned.starts()), encoding="utf-8"
+    ),
+    "a-record-with-that-entry-of-another-kind": lambda pinned: pinned.edit(lambda entry: entry.update(entry="sample")),
+    "a-record-that-does-not-read": lambda pinned: pinned.tip_file.write_text("no entry\n" + pinned.tip_file.read_text(encoding="utf-8"), encoding="utf-8"),
+    "a-pipe": lambda pinned: (pinned.tip_file.unlink(), os.mkfifo(pinned.tip_file)),
+}
+
+
+@pytest.mark.parametrize("recorded", [True, False], ids=["a-start", "a-call-that-records-nothing"])
+@pytest.mark.parametrize("case", list(_NOTHING_TO_COMPARE))
+def test_a_tip_record_nothing_is_compared_with(case, recorded, launch_repository, tmp_path):
+    """The check says so and adds no RED: a start goes on, or stops at the record, as it does with no check of the tips."""
+    pinned = _Moved(launch_repository, tmp_path)
+    _quiet(pinned.story_start(), pinned)
+    pinned.rewrite()
+    _NOTHING_TO_COMPARE[case](pinned)
+    seen = pinned.story_start(*(() if recorded else ("--no-start",)))
+    check = _checked(seen)
+    [line] = check["unread"]
+    assert str(pinned.tip_file) in line, line
+    assert (check["ok"], check["found"], _told(seen), _CHECK in seen.failing) == (True, [], [], False)
+    if case in ("a-record-that-does-not-read", "a-pipe"):
+        assert check["tips"] is None
+        if recorded:
+            [said] = seen.out["reasons"]
+            assert (seen.code, seen.out["checks"]["story"]["route"]) == (1, "failed-round-limit") and "restore" in said
+        else:
+            assert (seen.code, seen.out["reasons"]) == (0, [])
+        return
+    assert line == f"{pinned.tip_file}: it holds no segment-open entry, so there is no tip to judge a branch from"
+    assert (seen.code, check["tips"]) == (0, {_EPIC_BRANCH: pinned.at(_EPIC_REF)})
+    if recorded:
+        assert (pinned.starts()[-1]["reds"], pinned.starts()[-1]["tips"]) == ([], check["tips"])
+
+
+def test_a_tip_record_this_account_cannot_read(launch_repository, tmp_path):
+    if os.geteuid() == 0:
+        pytest.skip("the superuser reads it all the same")
+    pinned = _Moved(launch_repository, tmp_path)
+    pinned.rewrite()
+    pinned.tip_file.chmod(0)
+    seen = pinned.story_start("--no-start")
+    pinned.tip_file.chmod(0o600)
+    line = f"{pinned.tip_file} cannot be read or written (Permission denied); make it readable and writable for this account again"
+    assert (seen.code, seen.out["reasons"], _checked(seen)) == (0, [], _check(None, unread=(line,), ok=True))
+
+
+def test_an_incident_in_a_record_with_no_segment_open_entry(launch_repository, tmp_path):
+    """Nothing new is judged there, and an incident it holds stays open."""
+    pinned = _Moved(launch_repository, tmp_path)
+    incident = _incident(_MAIN, *pinned.rewrite(), pinned.sha256(), _REWRITTEN)
+    _is_red(pinned.story_start(), pinned, incident)
+    pinned.tip_file.write_text("".join(_line(entry) for entry in pinned.starts()), encoding="utf-8")
+    pinned.git("commit", "-q", "--amend", "--allow-empty", "-m", "Sample work, written again")
+    seen = pinned.story_start()
+    line = f"{pinned.tip_file}: it holds no segment-open entry, so there is no tip to judge a branch from"
+    assert _checked(seen) == _check({_EPIC_BRANCH: pinned.at(_EPIC_REF)}, incident, unread=(line,))
+    assert _told(seen) == [_reason(incident), _reason_untold(line)]
+
+
+# Each field of an entry that a hand has given another shape, and what a start that reads it finds, a move of `main` made
+# after that entry and one before it.
+_ILL_TYPED = {
+    "no-list-of-reds": lambda entry: entry.update(reds=None),
+    "a-red-that-is-no-object": lambda entry: entry.update(reds=["sample"]),
+    "a-red-of-the-check-with-no-incident": lambda entry: entry.update(reds=[{"check": _CHECK, "inputs": None}]),
+    "an-incident-that-lacks-a-field": lambda entry: entry["reds"][0]["inputs"].pop("why"),
+    "an-incident-whose-words-are-no-text": lambda entry: entry["reds"][0]["inputs"].update(why=5),
+    "an-incident-whose-ref-is-no-text": lambda entry: entry["reds"][0]["inputs"].update(ref=["sample"]),
+    "an-incident-whose-commit-is-no-text": lambda entry: entry["reds"][0]["inputs"].update(to=5),
+    "tips-that-are-no-object": lambda entry: entry.update(tips=["sample"]),
+    "a-tip-that-is-no-text": lambda entry: entry["tips"].update({"main": 5}),
+    "a-tip-that-is-no-commit": lambda entry: entry["tips"].update({"main": "sample\0"}),
+    "a-tip-that-is-cut-short": lambda entry: entry["tips"].update({"main": entry["tips"]["main"][:12]}),
+}
+
+
+@pytest.mark.parametrize("case", list(_ILL_TYPED))
+def test_ill_typed_fields(case, launch_repository, tmp_path):
+    """An entry whose REDs or tips do not read as UCG writes them is one that judged nothing: the start judges from the
+    entry before it."""
+    pinned = _Moved(launch_repository, tmp_path)
+    given = pinned.sha256()
+    incident = _incident(_MAIN, *pinned.rewrite(), given, _REWRITTEN)
+    pinned.story_start()
+    pinned.edit(_ILL_TYPED[case], at=-1)
+    _is_red(pinned.story_start(), pinned, incident)
+
+
+# Each field of the segment-open entry that a hand has given another shape, and whether a start still judges `main` by it.
+_ILL_TYPED_AT_THE_LAUNCH = {
+    "an-epic-branch-that-is-no-object": (lambda entry: entry.update(epic_branch=_EPIC_BRANCH), False),
+    "protected-branches-that-are-no-object": (lambda entry: entry.update(protected_branches=["main"]), False),
+    "an-epic-branch-with-no-name": (lambda entry: entry["epic_branch"].update(name=["sample"]), True),
+    "remote-tracking-refs-that-are-no-object": (lambda entry: entry.update(remote_tracking=["sample"]), True),
+}
+
+
+@pytest.mark.parametrize("case", list(_ILL_TYPED_AT_THE_LAUNCH))
+def test_ill_typed_fields_of_the_segment_open_entry(case, launch_repository, tmp_path):
+    """One with no branches as the launch writes them is no such entry; a field that says less leaves the rest as it is."""
+    pinned = _Moved(launch_repository, tmp_path, remote="origin")
+    change, judged = _ILL_TYPED_AT_THE_LAUNCH[case]
+    pinned.edit(change)
+    given = pinned.sha256()
+    incident = _incident(_MAIN, *pinned.rewrite(), given, _REWRITTEN)
+    pinned.pushed_by_another("Sample work of another clone")
+    old = pinned.at(_THERE_MAIN)
+    pinned.fetch()
+    there = _incident(_THERE_MAIN, old, pinned.at(_THERE_MAIN), given, _FORWARD)
+    seen = pinned.story_start()
+    if judged:
+        # The first sight of a remote-tracking ref the entry does not tell of is no move.
+        _is_red(seen, pinned, *([incident, there] if "remote-tracking" not in case else [incident]))
+        return
+    line = f"{pinned.tip_file}: it holds no segment-open entry, so there is no tip to judge a branch from"
+    tips = {_EPIC_BRANCH: pinned.at(_EPIC_REF), f"refs/remotes/origin/{_EPIC_BRANCH}": None}
+    assert (seen.code, seen.out["reasons"], _checked(seen)) == (0, [], _check(tips, unread=(line,), ok=True))
+    assert (pinned.starts()[-1]["reds"], pinned.starts()[-1]["tips"]) == ([], tips)
+
+
+# ---------------------------------------------------------------------------
+# The rest of a start
+# ---------------------------------------------------------------------------
+
+
+def test_a_pin_mismatch_beside_a_move(launch_repository, tmp_path):
+    pinned = _Moved(launch_repository, tmp_path)
+    _quiet(pinned.story_start(), pinned)
+    incident = _incident(_MAIN, *pinned.rewrite(), pinned.sha256(), _REWRITTEN)
+    with open(pinned.repo / "_bmad" / "tea" / "config.yaml", "a", encoding="utf-8") as out:
+        out.write("sample: changed\n")
+    seen = pinned.story_start()
+    assert seen.failing == ["pin", _CHECK], seen.out["reasons"]
+    pin, moved = seen.out["reasons"]
+    assert pin.startswith("pin-mismatch: ") and moved == _reason(incident)
+    assert [red["check"] for red in pinned.starts()[-1]["reds"]] == ["pin", _CHECK]
+
+
+def test_the_reasons_stand_with_the_operators(launch_repository, tmp_path):
+    """After the session's mods, before the form of the hooks and what the run itself fixes: each move, then what could
+    not be told."""
+    pinned = _Moved(launch_repository, tmp_path)
+    pinned.env = {**pinned.env, "CLAUDE_CONFIG_DIR": str(tmp_path / "sample-claude-config")}
+    [run] = [printed["run"] for printed in _printed(pinned.launched(pinned.call()).done.stdout)]
+    _quiet(pinned.story_start(), pinned)
+    mod = tmp_path / "sample-claude-config" / "dev-mods" / run["session_id"] / "sample-mod"
+    mod.mkdir(parents=True)
+    given, old = pinned.sha256(), pinned.at(_EPIC_REF)
+    gone = _incident(_MAIN, pinned.at(_MAIN), None, given, _GONE)
+    pinned.git("branch", "-D", "main")
+    new = pinned.commit()
+    settings = pinned.repo / ".claude" / "settings.local.json"
+    held = json.loads(settings.read_text(encoding="utf-8"))
+    held["hooks"]["Stop"][0]["hooks"][0]["command"] = _eight_x_command("budget_stop.py")
+    settings.write_text(json.dumps(held), encoding="utf-8")
+    _failing_git(pinned, "merge-base", 127)
+    seen = pinned.story_start()
+    assert seen.failing == ["hooks", "pin", "session_mods", _CHECK], seen.out["reasons"]
+    pin, mods, moved, untold, form = seen.out["reasons"]
+    assert pin.startswith("pin-mismatch: ") and mods.startswith("hook-silencer: ") and form.startswith("UCG hook command")
+    assert (moved, untold) == (_reason(gone), _reason_untold(_cannot_compare(_EPIC_REF, old, new)))
+
+
+@pytest.mark.parametrize("how", ["with-no-start", "with-no-story"])
+def test_a_call_that_records_nothing(how, launch_repository, tmp_path):
+    pinned = _Moved(launch_repository, tmp_path)
+    incident = _incident(_MAIN, *pinned.rewrite(), pinned.sha256(), _REWRITTEN)
+    held = pinned.tip_file.read_bytes()
+    seen = pinned.story_start("--no-start") if how == "with-no-start" else pinned.story_start(story=None)
+    _is_red(seen, pinned, incident, recorded=False)
+    assert pinned.tip_file.read_bytes() == held
+
+
+def test_a_call_with_no_slot_is_judged_all_the_same(launch_repository, tmp_path):
+    """The check asks for the pin's place alone: what a session did to its hooks hides no move."""
+    pinned = _Moved(launch_repository, tmp_path)
+    incident = _incident(_MAIN, *pinned.rewrite(), pinned.sha256(), _REWRITTEN)
+    done = pinned.session(pinned.command(pinned.words_of())).done
+    out = json.loads(done.stdout)
+    slot, moved = out["reasons"]
+    assert "found no fresh handoff slot" in slot and moved == _reason(incident)
+    assert out["checks"][_CHECK] == _check(_tips_now(pinned), incident) and len(pinned.entries()) == 1
+
+
+_LOGS_ITS_CALLS = """\
+#!/bin/sh
+echo "$*" >> '{log}'
+exec '{git}' "$@"
+"""
+
+
+def test_a_repository_no_launch_pinned(launch_repository, tmp_path):
+    """Not asked, and git is asked for no branch."""
+    fixture, log = launch_repository, tmp_path / "sample-git-calls"
+    path = fixture.bin / "git"
+    path.unlink()
+    path.write_text(_LOGS_ITS_CALLS.replace("{log}", str(log)).replace("{git}", _git_helper().git_path()), encoding="utf-8")
+    path.chmod(0o755)
+    impl = "{project-root}/_bmad-output/implementation-artifacts"
+    words = [str(_SCRIPTS / "preflight_check.py"), "--project-root", str(fixture.repo), "--impl-artifacts", impl, "--assert-armed"]
+    done = subprocess.run([sys.executable, *_KERNEL_FLAGS, *words], cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=120)
+    assert json.loads(done.stdout)["checks"].get(_CHECK) == _check(None, asked=False), done.stderr
+    calls = log.read_text(encoding="utf-8")
+    assert "rev-parse" in calls and "for-each-ref" not in calls and "merge-base" not in calls
+
+
+def test_a_pin_that_cannot_be_told(launch_repository, tmp_path):
+    """Whether there is a pin at all cannot be told: the check fails, and the reason on the pin says why."""
+    fixture, env = launch_repository, {**launch_repository.env, "ULTRACODE_STATE_ROOT": "sample/relative"}
+    impl = "{project-root}/_bmad-output/implementation-artifacts"
+    words = [str(_SCRIPTS / "preflight_check.py"), "--project-root", str(fixture.repo), "--impl-artifacts", impl, "--assert-armed"]
+    done = subprocess.run([sys.executable, *_KERNEL_FLAGS, *words], cwd=fixture.repo, env=env, capture_output=True, text=True, timeout=120)
+    out = json.loads(done.stdout)
+    pin = out["checks"]["pin"]
+    assert pin["asked"] is True and "not an absolute path" in pin["unread"], pin
+    assert out["checks"].get(_CHECK) == _check(None, unread=(pin["unread"],))
+    assert not any(reason.startswith(_KIND) for reason in out["reasons"])
+
+
+def test_a_run_that_moves_its_own_branch_raises_none(launch_repository, tmp_path):
+    """A run as it goes: its launch makes the Epic branch, the commit before its first story clears the tree, and each
+    story commits."""
+    pinned = _Moved(launch_repository, tmp_path, branch=False)
+    (pinned.repo / "sample.txt").write_text("sample work left in the tree\n", encoding="utf-8")
+    pinned.git("add", "sample.txt")
+    remediate = pinned.call([str(pinned.script.with_name("remediation_commit.py"))])
+    pinned.launched(pinned.call(), remediate, pinned.call(pinned.words_of()))
+    kinds = [entry["entry"] for entry in pinned.entries()]
+    assert kinds == ["segment-open", "branch-creation", "remediation", "story-start"], kinds
+    assert (pinned.starts()[-1]["reds"], pinned.starts()[-1]["tips"][_EPIC_BRANCH]) == ([], pinned.at(_EPIC_REF))
+    for story in (_SECOND, _THIRD):
+        pinned.commit()
+        pinned.commit("Sample fix")
+        _quiet(pinned.story_start(story=story), pinned)
+    assert pinned.at(_EPIC_REF) != pinned.at(_MAIN) and _incidents_of(pinned) == []
