@@ -1957,6 +1957,14 @@
         "test_a_later_preflight_raises_an_orphaned_red_again": "cfcfbb6d9d85eed303e20acfd46865d529bc765105bb409b83ec6053ca2bbfc9"
       },
       "words": "the two tests that call red_ids.py give it a repository of their own and a state root under their own folder, so neither reads the state root of the checkout they run in; what each asserts is as before"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "e15d265e6724734cdc609c72639b95f2da6152d5dd57f47030892e230e8f3016",
+      "words": "the troubleshooting page says that closing a budget-overrun escalation leaves the story's turn counter alone, as the resolve skill does, so the pinned part of its last step follows; it said that the close resets the counter, which no close does any more"
     }
   ]
 }

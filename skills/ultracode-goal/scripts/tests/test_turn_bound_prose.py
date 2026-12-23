@@ -768,7 +768,7 @@ _TROUBLE_COUNT_PARTS = (
     "For an Epic whose stages run as workflows, raise `max_turns_per_story`",
     "Set it before the Epic's preflight, which writes the ceiling into the hook's command.",
     "Keep other Claude Code sessions on the project closed while a story is current.",
-    "Close a `budget-overrun` escalation with `/ucg-resolve`. Closing it resets that story's turn counter",
+    "Close a `budget-overrun` escalation with `/ucg-resolve`. Closing it leaves that story's turn counter alone",
 )
 
 

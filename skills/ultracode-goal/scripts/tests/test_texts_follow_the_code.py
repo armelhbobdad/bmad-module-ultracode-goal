@@ -3,8 +3,8 @@
 # requires-python = ">=3.11"
 # dependencies = ["pytest"]
 # ///
-"""What the docs pages, the stage files and the scripts' own texts say of the limit on failed rounds, of the runs a
-launch ends, of the guard's rules, of a boundary and of its summary, held against the code.
+"""What the docs pages, the stage files and the scripts' own texts say of the limit on failed rounds, of the turns, which
+bound no story, of the runs a launch ends, of the guard's rules, of a boundary and of its summary, held against the code.
 
 - The list of escalation kinds in references/execute.md names each kind of lib/vocab.py that a story stops with, but for
   the two hand-offs the same file sets out elsewhere.
@@ -106,12 +106,19 @@ _SAID = {
         "the latch, the tracked fact and the rest of the story block never move the exit code",
         "the latch, the tracked fact and the story block never move the exit code",
     ),
-    "the-limit-beside-the-turn-budget": (
+    "what-bounds-a-story-on-the-architecture-page": (
         "docs/architecture.md",
-        "Beside these layers stands the **limit on failed rounds**, which reads no turn count: at `max_failed_rounds` failed checks in "
-        "a row (3 by default), from the gate or from the review step, `preflight_check.py` stops the story before its next fix round "
-        "is planned, and the run asks the operator.",
-        "",
+        "What bounds a runaway story is the **limit on failed rounds**, which reads no turn count: at `max_failed_rounds` failed checks "
+        "in a row (3 by default), from the gate or from the review step, `preflight_check.py` stops the story before its next fix round "
+        "is planned, and the run asks the operator. Turns bound nothing:",
+        "Three layers can bound a runaway story, in order of authority:",
+    ),
+    "what-the-stop-hook-does-on-the-architecture-page": (
+        "docs/architecture.md",
+        "The count is a record: the heartbeat and the run report show it, and no story start, resume, re-loop or gate reads it to decide "
+        "anything.",
+        "The conductor reads it before a story starts and before each re-loop, where the gate's re-loop budget turns a re-loop that would "
+        "exceed the ceiling into `escalate`.",
     ),
     "the-limit-among-the-knobs": (
         "docs/architecture.md",
@@ -120,20 +127,43 @@ _SAID = {
     ),
     "the-limit-in-troubleshooting": (
         "docs/troubleshooting.md",
-        "The limit on failed rounds is a bound apart: at `max_failed_rounds` failed checks in a row (3 by default) the story stops "
-        "before its next fix round and asks, whatever its turn count, and `/ucg-resolve` grants it more.",
-        "",
+        "What bounds a runaway story is the limit on failed rounds: at `max_failed_rounds` failed checks in a row (3 by default) the "
+        "story stops before its next fix round and asks, whatever its turn count, and `/ucg-resolve` grants it more. Turns bound "
+        "nothing.",
+        "Three layers can bound a runaway story.",
+    ),
+    "what-can-stop-a-story-in-troubleshooting": (
+        "docs/troubleshooting.md",
+        "So the count is advisory; what can stop the story is the limit on failed rounds,",
+        "So at this layer the ceiling is advisory; what can stop the story is the conductor's re-loop budget checked against this count,",
+    ),
+    "the-turn-counter-after-a-close": (
+        "docs/troubleshooting.md",
+        "Closing it leaves that story's turn counter alone:",
+        "Closing it resets that story's turn counter,",
     ),
     "the-limit-in-the-comparison": (
         "docs/comparison.md",
         "UCG by `max_failed_rounds` (default 3), where a story that failed that many checks in a row, at the gate or in code review, "
-        "stops and asks before its next fix round, and by `max_turns_per_story`,",
-        "UCG by `max_turns_per_story`,",
+        "stops and asks before its next fix round. Turns bound no pass:",
+        "UCG by `max_turns_per_story`, where a re-loop that would exceed the budget escalates instead",
+    ),
+    "the-bound-of-a-story-in-the-comparison": (
+        "docs/comparison.md",
+        "UCG's is that limit on failed rounds, checked before each fix round, while the turns the Stop hook counts stop no story",
+        "UCG's is a turn ceiling the Stop hook counts and the gate's re-loop budget checks before each re-loop",
+    ),
+    "the-pieces-that-bound-the-loop-in-the-comparison": (
+        "docs/comparison.md",
+        "the preflight scripts with their limit on failed rounds, and the commit guard) bound the loop rather than run it,",
+        "and a budget hook that records turns but never blocks) bound the loop rather than run it, and only as far as those turn counts "
+        "can see.",
     ),
     "the-bounds-of-the-stable-keys": (
         "docs/_internal/STABILITY.md",
+        "The runaway bound is failed checks in a row, via `max_failed_rounds`, never tokens, and turns are only recorded, beside "
+        "`max_turns_per_story`.",
         "The runaway bounds are turns, via `max_turns_per_story`, and failed checks in a row, via `max_failed_rounds`, never tokens.",
-        "The runaway bound is turns only, via `max_turns_per_story`.",
     ),
     "the-bound-in-the-comment-of-a-retired-key": (
         _SKILL + "customize.toml",
@@ -220,9 +250,37 @@ _SAID = {
     ),
     "the-limit-on-the-reloop-edge": (
         "docs/how-it-works.md",
-        "The limit on failed rounds bounds that edge too: at `max_failed_rounds` failed checks in a row (3 by default) the story "
-        "escalates with kind `failed-round-limit` before its next fix round is planned, until the operator grants it more.",
-        "",
+        "The limit on failed rounds bounds the reloop edge: at `max_failed_rounds` failed checks in a row (3 by default) the story "
+        "escalates with kind `failed-round-limit` before its next fix round is planned, until the operator grants it more. Turns do not "
+        "bound it:",
+        "The reloop edge re-runs the story only while turn budget remains (`max_turns_per_story`); once exhausted, a FAIL becomes an "
+        "escalate.",
+    ),
+    "how-a-story-leaves-execute": (
+        "docs/how-it-works.md",
+        "| every story committed at green, or a story stopped at the limit on failed rounds escalates |",
+        "| every story committed at green, or a resume already at the turn ceiling escalates |",
+    ),
+    "the-condition-names-no-turns": (
+        "docs/how-it-works.md",
+        "that encodes the Definition-of-Done and names no number of turns,",
+        "that encodes the Definition-of-Done and carries the literal \"…or stop after N turns\" escape clause,",
+    ),
+    "what-reads-the-turn-count": (
+        "docs/how-it-works.md",
+        "The Stop hook records a turn count, once per response, which the heartbeat and the run report show and which decides nothing.",
+        "The Stop hook records a turn count, once per response, which the conductor reads before each story and each re-loop.",
+    ),
+    "what-bounds-a-story-on-the-reasons-page": (
+        "docs/why-ultracode-goal.md",
+        "at `max_failed_rounds` failed checks in a row (3 by default) that call, a script, stops the story before the fix round is "
+        "planned, and the run asks you. Turns bound nothing:",
+        "A **Stop** hook tracks turns against `max_turns_per_story` and writes an escalation marker when it is breached,",
+    ),
+    "what-the-stop-hook-does-on-the-security-page": (
+        "SECURITY.md",
+        "The count is a record: this hook lets the stop proceed and never blocks. What stops a runaway story is the limit on failed rounds",
+        "This hook records the overrun and lets the stop proceed; it never blocks.",
     ),
     "a-state-root-inside-the-repository": (
         _SKILL + "scripts/lib/ucg_records.py",
@@ -231,8 +289,8 @@ _SAID = {
     ),
     "the-reloop-in-the-gate-stage": (
         "docs/how-it-works.md",
+        "then hand the items to `ucg-dev-story` to fix and re-run the story within the limit on failed rounds)",
         "then hand the items to `ucg-dev-story` to fix and re-run the story within the remaining budget and the limit on failed rounds)",
-        "then run `bmad-correct-course` and re-run the story within the remaining budget)",
     ),
 }
 
