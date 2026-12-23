@@ -105,6 +105,19 @@ consumes it, are the way out only where the pair still reads `broken` once
   a temporary folder at test time, with one thing changed, and the same check
   reports that change alone.
 
+A story start looks for the mods of the session's open run in the folder Claude
+Code keeps them in, `dev-mods/<session id>`, and takes that id from the run's
+record. The record of the probe that resumed a session which had written a mod,
+`fixtures/probes/session-mods-resumed-run.json`, must therefore state that the
+session id is `kept` and that the folder is `keyed-by-session-id`: the session a
+resume gives is then one of the run, and the folder it loads its mods from is
+the one that run's record names.
+
+- `test_resumed_session_mods_folder_named_by_run`: the real record reads so, and
+  the run a launch of that session wrote names the same folder. Its cases whose
+  ids start with `seeded` each read a copy of the record, written to a temporary
+  folder at test time, with one thing changed, and the same check reports it.
+
 Stdlib + pytest only.
 """
 
@@ -673,3 +686,69 @@ def test_moved_folder_reads_broken_after_rearm(case, tmp_path):
     copy = tmp_path / _MOVED_RECORD.name
     copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
     assert _moved_problems(json.loads(copy.read_text(encoding="utf-8"))) == expected
+
+
+_RESUMED_MODS_RECORD = _PROBES / "session-mods-resumed-run.json"
+_BEFORE_RESUME, _ANOTHER_ID = "sample-session", "another-sample-session"
+_MODS_FOLDER = "dev-mods"
+
+
+def _resumed_mods_problems(record: dict, runs) -> list[str]:
+    """What the record of the resumed session says other than that the resume leaves it in its run, one of `runs`, and that
+    its mods folder is the one that run's record names."""
+    outcome, values = record.get("outcome") or {}, record.get("outcome_values") or {}
+    problems = [f"the values an outcome can have hold no {word}" for word in ("kept", "keyed-by-session-id") if word not in values]
+    after = {"kept": _BEFORE_RESUME, "changed": _ANOTHER_ID}.get(outcome.get("session_id"))
+    folder = {"keyed-by-session-id": f"{_MODS_FOLDER}/{after}", "other": f"{_MODS_FOLDER}/sample-folder"}.get(outcome.get("mods_folder"))
+    # The session goes on under that id in another process than the one the run's record holds.
+    run_id = runs.run_of(after, (4343, 7002))
+    if run_id is None:
+        problems.append(f"the session belongs to no run after the resume: its id reads {outcome.get('session_id')!r}")
+        return problems
+    held = json.loads(runs.record_file({"run_id": run_id}).read_text(encoding="utf-8"))
+    if folder != f"{_MODS_FOLDER}/{held['session_id']}":
+        problems.append(f"the run names another folder than the session's: its folder reads {outcome.get('mods_folder')!r}")
+    return problems
+
+
+# Each change to a copy of the record, and what the check says of it.
+_RESUMED_MODS_SEEDS = {
+    "seeded-another-session-id-after-the-resume": (
+        lambda record: record["outcome"].update(session_id="changed"),
+        ["the session belongs to no run after the resume: its id reads 'changed'"],
+    ),
+    "seeded-another-folder-after-the-resume": (
+        lambda record: record["outcome"].update(mods_folder="other"),
+        ["the run names another folder than the session's: its folder reads 'other'"],
+    ),
+    "seeded-no-folder-stated": (
+        lambda record: record["outcome"].pop("mods_folder"),
+        ["the run names another folder than the session's: its folder reads None"],
+    ),
+    "seeded-no-outcome": (
+        lambda record: record.pop("outcome"),
+        ["the session belongs to no run after the resume: its id reads None"],
+    ),
+    "seeded-the-words-mean-nothing": (
+        lambda record: record.pop("outcome_values"),
+        ["the values an outcome can have hold no kept", "the values an outcome can have hold no keyed-by-session-id"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", ["the-probe-record", *_RESUMED_MODS_SEEDS])
+def test_resumed_session_mods_folder_named_by_run(case, tmp_path, monkeypatch):
+    import run_history
+
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(tmp_path / "sample-state"))
+    runs = run_history.Runs(tmp_path)
+    runs.launch("2026-01-01T00:00:00Z", session=_BEFORE_RESUME)
+    record = json.loads(_RESUMED_MODS_RECORD.read_text(encoding="utf-8"))
+    if case == "the-probe-record":
+        assert _resumed_mods_problems(record, runs) == []
+        return
+    change, expected = _RESUMED_MODS_SEEDS[case]
+    change(record)
+    copy = tmp_path / _RESUMED_MODS_RECORD.name
+    copy.write_text(json.dumps(record, indent=2), encoding="utf-8")
+    assert _resumed_mods_problems(json.loads(copy.read_text(encoding="utf-8")), runs) == expected

@@ -267,10 +267,13 @@ story skills (a manual deletion between spawns, or an interrupted UCG install
 or update, can remove them), the Claude Code version against the
 minimums step 1 enforces (`checks.cc_version`: below 2.1.295 Claude Code
 ignores the guard's "onFailure", and a version `claude --version` cannot
-give is reported with `read: false` and fails nothing), and, on a repository
+give is reported with `read: false` and fails nothing), whether anything can
+keep UCG's hooks from running in this session (`checks.hook_silencers`, below),
+and, on a repository
 that holds a pin witness, the pin (`checks.pin`, below), whether the pin
-library reads it as broken (`checks.damaged_pin`, below) and the record of the
-run the session belongs to (`checks.run_record`, below), lists there the
+library reads it as broken (`checks.damaged_pin`, below), the record of the
+run the session belongs to (`checks.run_record`, below) and the mods folder of
+the session while that run is open (`checks.session_mods`, below), lists there the
 approvals saved in the segment (`checks.saved_approvals`, below), reports the
 recall latch WITHOUT
 certifying it (re-latching stays a model-owned Stage 1 step on every resume;
@@ -283,8 +286,10 @@ story-boundary (no baseline), gate-owed (committed, green, un-gated, which
 requires --trace-output evidence and never fires without it; or a re-gate owed,
 a .regate-<story> marker naming HEAD), or mid-story.
 Exit 0 iff branch+hooks+env+skills are armed, the Claude Code version is
-not below a minimum, the pin check passes, the pin library does not read the pin as broken and the
-record of the session's run is the one its launch wrote, and no
+not below a minimum, the pin check passes, the pin library does not read the pin as broken, the
+record of the session's run is the one its launch wrote, nothing is found that
+can keep UCG's hooks from running, a mod in the session's own mods folder among
+it, and no
 story start below sets `armed` false (one the limit
 on failed rounds stops, or one at that limit with its escalation sidecar open);
 the latch, the tracked fact and
@@ -343,6 +348,41 @@ its own next story start fails. Where the chain does not read, whether the recor
 changed cannot be told, and the check fails with the way out of the chain. It
 sees no change of a field the launch entry does not repeat, and none made alike
 in the record and in the chain.
+The check of the hook silencers looks for what can keep UCG's hooks from running
+(lib/settings_layers.py, silencers): `disableAllHooks` or `allowManagedHooksOnly`
+as JSON true in the managed, the user, the project or the local settings, or in
+the file or the JSON text a `--settings` option gives this session's `claude`
+process; a `--setting-sources` list of that process that leaves out `local`; and
+bare mode and safe mode, by the option of that process that starts one (`--bare`,
+`--safe-mode`) or by the variable that stands for it in the environment of this
+call (CLAUDE_CODE_SIMPLE, CLAUDE_CODE_SAFE_MODE). It is asked at each call of this
+mode, on a repository with no pin witness, in no repository and with no handoff
+slot to take too, since a guard that does not run writes none. `found` holds each
+one, and each gives a reason of its own, which starts with the RED kind
+`hook-silencer`, says where it was found and gives its way out: the setting
+removed from that file, which for a managed one is an administrator's to do, or
+the session started again without the option. These reasons stand right after that
+of the run record. A setting is found in each layer that holds it, whatever a
+layer that comes before that one says, so a reason says that it can keep the hooks
+from running, not that it does. No close clears it while it stands. `unread` holds
+one line for each settings file that is there and was not read, and one on the
+options where they were not read; they fail nothing. The JSON text of a
+`--settings` option can hold a secret: no part of it is printed or recorded, nor is
+another word of that command line but the names of the four options and the path of
+the file, and that only where it cannot be taken for such a text.
+The check of the session's mods looks into the folder Claude Code loads the mods of
+one session from, `dev-mods/<session id>` in `$CLAUDE_CONFIG_DIR`, else in
+`~/.claude` (lib/settings_layers.py, session_mods): for the session id the record
+of the open run the session belongs to holds, and for the one of this call, which
+differ once the session was cleared. Anything in it, a hidden file or an empty
+folder too, fails the check, and so does a folder that is there and cannot be
+listed, and a run that cannot be told; an absent folder holds nothing. `run_id` is
+that run, null where the session belongs to none that is open, and then no folder
+is looked at. Its reasons start with the same kind and stand right after those of
+the silencers: each names the folder, or what keeps it or the run from being told,
+and says to empty it, or to move that away, by hand from a terminal.
+No close clears it while the folder holds a mod. The mods of another session fail
+nothing here: the story starts of that session's own run find them.
 The approvals saved in the segment are the entries of `permissions.allow` in the
 local settings file added since the launch of the current segment, with those
 removed, each as it stands (`added`, `removed`); no pin break and no re-arm after
@@ -480,7 +520,7 @@ from typing import NamedTuple
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from lib.git_call import git_call, read_the_old_root  # noqa: E402  (the scripts folder, set above)
-from lib import boundary, ids, launch_steps, metrics_sources, pin_common, record_io, segment_summary, ucg_records  # noqa: E402  (the scripts folder, set above)
+from lib import boundary, ids, launch_steps, metrics_sources, pin_common, record_io, segment_summary, settings_layers, ucg_records  # noqa: E402  (the scripts folder, set above)
 from lib.vocab import ESCALATION_KINDS, GIT_PROGRAM_KEYS, RED_KINDS  # noqa: E402  (the scripts folder, set above)
 
 # Minimum Claude Code versions the unattended run depends on.
@@ -1143,7 +1183,7 @@ def _leftover_gh_rules(project_root: Path) -> dict:
     path = project_root / pin_common.LOCAL_SETTINGS
     found: dict = {"path": str(path), "rules": [], "unread": None}
     try:
-        found["rules"] = [rule for rule in segment_summary.allow_list(path) if _LEFTOVER_GH_RULE.fullmatch(rule)]
+        found["rules"] = [rule for rule in settings_layers.allow_list(path) if _LEFTOVER_GH_RULE.fullmatch(rule)]
     except FileNotFoundError:
         pass
     except (OSError, record_io.RecordError) as error:
@@ -2787,6 +2827,134 @@ def _run_record_reasons(call: _Call | None, record: dict) -> list[str]:
     ]
 
 
+# The kind of the REDs of what can keep UCG's hooks from running, a mod of the session's own among it: the one RED kind of
+# lib/vocab.py's on it.
+[_HOOK_SILENCER] = [kind for kind in RED_KINDS if kind.startswith("hook-")]
+
+
+def _assert_hook_silencers(project_root: Path) -> dict:
+    """What can keep UCG's hooks from running, which every story start looks for: the settings that switch hooks off, in
+    each settings layer Claude Code reads for a session at `project_root`, and the options of this session's `claude`
+    process (lib/settings_layers.py, silencers). It asks for no handoff slot, which a guard that is silenced writes none
+    of, and for no pin.
+
+    It holds the `kind` of its REDs; under `found` each setting and each option it found; and under `unread` one line for
+    each settings file that is there and was not read, and one on the options where they were not read, which fail
+    nothing. A finding turns `ok` false."""
+    found, unread = settings_layers.silencers(project_root, ucg_records.walk_to_claude().ancestor)
+    return {"kind": _HOOK_SILENCER, "found": found, _UNREAD: unread, "ok": not found}
+
+
+def _open_run_of(call: _Call) -> tuple[dict | None, str | None]:
+    """The record of the open run the session of `call` belongs to (ucg_records.run_of), None where it belongs to none that
+    is open; and why that cannot be told, None where it can. A run is open while the run-history chain does not say that
+    it ended for this session (ucg_records.run_ended): where the chain does not read, it says no such thing.
+
+    run_of takes records that cannot be listed as lost ones, and opens each file as it is, where a pipe or a device would
+    hold it for ever, so both are looked at before."""
+    folder = ucg_records.record_path("run-record", call.common_dir, run_id="any").parent
+    try:
+        records = [folder / f"{name}.json" for name in ucg_records._run_ids(call.common_dir)]
+    except OSError as error:
+        return None, f"{folder}: it cannot be read ({type(error).__name__})"
+    for path in (ucg_records.record_path("run-history", call.common_dir), *records):
+        if os.path.exists(path) and not os.path.isfile(path) and not os.path.isdir(path):
+            return None, f"{path}: it is no regular file"
+    session = {"session_id": call.handoff.session_id}
+    run = ucg_records.run_of(call.common_dir, session, call.claude)
+    chain = ucg_records._run_log("run-history", call.common_dir)
+    ended = run is not None and chain is not None and ucg_records.run_ended(chain, run, session)
+    return None if ended else run, None
+
+
+def _assert_session_mods(call: _Call | None) -> dict:
+    """The mods of this session's own, which every story start of an open run looks for: what the mods folder of the
+    session holds, both under the session id the run's record holds and under the one of `call`, which differ once the
+    session was cleared (lib/settings_layers.py, session_mods).
+
+    It holds the `kind` of its RED; whether it was `asked`, false where `call` is None, on a repository with no pin witness
+    and for a call with no handoff slot, whose session is not known; the `run_id` of the open run the session belongs to,
+    null where it belongs to none, and then no folder is looked at; under `found` each folder that holds anything; and
+    under `unread` one line for each that cannot be listed, or for what keeps the run from being told. Fail-closed: either
+    turns `ok` false."""
+    check: dict = {"kind": _HOOK_SILENCER, "asked": call is not None, "run_id": None, "found": [], _UNREAD: [], "ok": True}
+    if call is None:
+        return check
+    run, untold = _open_run_of(call)
+    if untold is not None:
+        return {**check, _UNREAD: [untold], "ok": False}
+    if run is None:
+        return check
+    sessions = list(dict.fromkeys([run["session_id"], call.handoff.session_id]))
+    found, unread = settings_layers.session_mods(sessions)
+    return {**check, "run_id": run["run_id"], "found": found, _UNREAD: unread, "ok": not found and not unread}
+
+
+_BY_ITS_PROCESS = "of this session's `claude` process"
+_START_AGAIN = "close this Claude Code session and start it again without"
+
+
+def _setting_told(finding: dict) -> tuple[str, str]:
+    """What a finding of a setting (settings_layers.silencers) is told as, and the way out of it."""
+    setting, layer, path = f"`{finding['setting']}`", finding["layer"], finding["path"]
+    if layer == settings_layers.OPTION_TEXT:
+        what = f"{setting} is true in the JSON text that the option `--settings` {_BY_ITS_PROCESS} gives, which is not shown"
+        return what, f"{_START_AGAIN} `--settings`, or with {setting} taken out of that text"
+    if layer == settings_layers.OPTION_FILE:
+        where = "whose path is not shown" if path is None else path
+        what = f"{setting} is true in the file that the option `--settings` {_BY_ITS_PROCESS} names, {where}"
+        return what, f"{_START_AGAIN} `--settings`, or with {setting} taken out of that file"
+    what = f"{setting} is true in the {layer} settings, {path}"
+    if layer != settings_layers.MANAGED_LAYER:
+        return what, f"remove {setting} from that file"
+    held = "the managed settings of the server that file is a copy from" if settings_layers.is_server_copy(path) else "that file"
+    return what, f"have an administrator remove {setting} from {held}"
+
+
+def _option_told(finding: dict) -> tuple[str, str]:
+    """What a finding of an option (settings_layers.silencers) is told as, and the way out of it."""
+    option, way = finding["option"], f"{_START_AGAIN} `{finding['option']}`"
+    if option == settings_layers.SOURCES_OPTION:
+        return f"the option `{option}` {_BY_ITS_PROCESS} leaves out `{settings_layers.LOCAL_LAYER}`, the settings UCG's hooks stand in", way
+    seen = ["the option stands on the command line of its `claude` process"] if option in finding["seen"] else []
+    for variable in finding["seen"]:
+        if variable != option:
+            seen.append(f"the variable `{variable}` is set in the environment of this call")
+            way += f", and without the variable `{variable}` set"
+    mode = f"{option.removeprefix('--').removesuffix('-mode')} mode"
+    return f"{mode}, which the option `{option}` starts, is on for this session: {' and '.join(seen)}", way
+
+
+def _silencer_reasons(silencers: dict) -> list[str]:
+    """One named reason for each finding of the check `silencers` (_assert_hook_silencers), with its way out and the
+    operator's to fix."""
+    told = [_setting_told(finding) if "setting" in finding else _option_told(finding) for finding in silencers["found"]]
+    return [
+        f"{silencers['kind']}: {what}. That can keep UCG's hooks from running. Way out: {way}, then make the same call again. "
+        f"{_ESCALATE_FIRST}"
+        for what, way in told
+    ]
+
+
+def _mods_reasons(mods: dict) -> list[str]:
+    """One named reason for each folder and each line of the check `mods` (_assert_session_mods), with its way out and the
+    operator's to fix."""
+    whose = "this session" if mods["run_id"] is None else f"this session's open run {mods['run_id']}"
+    can, hand = "A session mod can keep UCG's hooks from running", "by hand from a terminal, since a tool call into it is denied"
+    again = f"then make the same call again. {_ESCALATE_FIRST}"
+    return [
+        *(
+            f"{mods['kind']}: the session mods folder {folder} of {whose} is not empty. {can}. Way out: empty that folder {hand}, {again}"
+            for folder in mods["found"]
+        ),
+        *(
+            f"{mods['kind']}: whether {whose} has a session mod cannot be told: {line}. {can}. Way out: move what stands there "
+            f"away, or make it readable and empty it, {hand}, {again}"
+            for line in mods[_UNREAD]
+        ),
+    ]
+
+
 def _assert_saved_approvals(project_root: Path, place: _Place) -> dict:
     """The approvals saved since the launch of the current segment, which every story start on a pinned repository lists:
     what was added to and removed from the `permissions.allow` list of the local settings file of `project_root`
@@ -3279,7 +3447,18 @@ def _assert_story(
 
 
 # The checks of --assert-armed whose `ok` decides `armed`, by their names in `checks`: one that is not `ok` is a RED.
-_ARMING_CHECKS = ("branch", "hooks", "hook_env", "skills", "cc_version", "pin", "damaged_pin", "run_record")
+_ARMING_CHECKS = (
+    "branch",
+    "hooks",
+    "hook_env",
+    "skills",
+    "cc_version",
+    "pin",
+    "damaged_pin",
+    "run_record",
+    "hook_silencers",
+    "session_mods",
+)
 
 
 def _reds(checks: dict) -> list[dict]:
@@ -3306,6 +3485,7 @@ def build_assert_armed(
     cc_version = _assert_cc_version()
     pin, damage = _assert_pin(project_root, place), _assert_state(project_root, place)
     run_record = _assert_run_record(project_root, call)
+    silencers, mods = _assert_hook_silencers(project_root), _assert_session_mods(call)
     checks: dict = {
         "branch": branch,
         "hooks": hooks,
@@ -3315,6 +3495,8 @@ def build_assert_armed(
         "pin": pin,
         "damaged_pin": damage,
         "run_record": run_record,
+        "hook_silencers": silencers,
+        "session_mods": mods,
         # Listed, never a reason to fail: the pin leaves this one list out,
         # since Claude Code writes an approval there in the middle of a story.
         "saved_approvals": _assert_saved_approvals(project_root, place),
@@ -3339,6 +3521,8 @@ def build_assert_armed(
     reasons += _pin_reasons(project_root, place, pin, damage["state"] == pin_common.BROKEN)
     reasons += _state_reasons(project_root, place, damage, pin)
     reasons += _run_record_reasons(call, run_record)
+    reasons += _silencer_reasons(silencers)
+    reasons += _mods_reasons(mods)
     if place.untold is not None:
         reasons.append(
             "the form of UCG's hook commands cannot be told, so they read as not armed: the form to read them in is another "
@@ -4453,13 +4637,19 @@ def main(argv: list[str] | None = None) -> int:
         "enforces), the pin (on a pinned repository: every pinned input "
         "against the pin, and the pin against the segment records), whether "
         "the pin library reads that pin as broken, whether the record of "
-        "the session's run is the one its launch wrote, the approvals saved "
+        "the session's run is the one its launch wrote, what can keep UCG's "
+        "hooks from running (a setting that switches hooks off in any "
+        "settings layer or in what --settings gives this session's claude "
+        "process, that process started with --setting-sources without local, "
+        "with --bare or with --safe-mode, and a mod in the mods folder of a "
+        "session whose run is open), the approvals saved "
         "in the segment (listed, never a reason to fail), the "
         "recall latch (reported, never certified), and, with --story, the story's "
         "artifact-derived resume route. Exit 0 iff branch+hooks+env+skills are "
         "armed, the version is not below a minimum (one it cannot read "
         "fails nothing), the pin check passes, the pin does not read as "
-        "broken and that run record is unchanged. On a pinned repository it first takes the handoff "
+        "broken, that run record is unchanged and nothing is found that can "
+        "keep UCG's hooks from running. On a pinned repository it first takes the handoff "
         "slot UCG's guard wrote for this call, and exits 1, not armed, with "
         "the refusal as the first of the reasons, where there is none; with "
         "--story it then appends the story's start to the segment's tip "

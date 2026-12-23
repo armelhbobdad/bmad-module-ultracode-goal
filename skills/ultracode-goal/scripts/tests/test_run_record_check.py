@@ -871,7 +871,8 @@ def test_an_error_of_the_system_ends_in_the_check(at, pinned, preflight, monkeyp
 
 def test_each_check_that_decides_is_one_of_the_arming(preflight):
     """The run-record check decides whether the start is armed, after those before it, and the listing does not."""
-    assert preflight._ARMING_CHECKS[-3:] == ("pin", "damaged_pin", _CHECK) and "saved_approvals" not in preflight._ARMING_CHECKS
+    at = preflight._ARMING_CHECKS.index("pin")
+    assert preflight._ARMING_CHECKS[at : at + 3] == ("pin", "damaged_pin", _CHECK) and "saved_approvals" not in preflight._ARMING_CHECKS
     assert preflight._CHANGED_RUN_RECORD == _KIND
 
 

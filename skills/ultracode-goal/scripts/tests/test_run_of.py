@@ -41,9 +41,15 @@ id is the one recorded, or its process is.
   of `run_ended`, which says whether that run ended for the session, and of
   `_run_log`, which reads the chain, with its own `seeded` cases. `test_budget_stop.py` asks the
   Stop hook itself which session it books a turn in.
+- `test_one_membership_rule`: every comparison of a run's session or process,
+  and every use of the rule, in the sources UCG ships stands at a known place
+  (`source_names.py` reads them); and each script or hook that acts on whose run
+  a session is does as the rule says, since it answers for the run's own session
+  as for one in no run once the rule names nobody. Its cases whose ids start
+  with `seeded` add a comparison of its own to a copy, or have one decide.
 
-Every case asks the library and the guard's copy, which must answer alike
-(`run_history.py`). Every id, pid and time is invented.
+Every case of the first ones asks the library and the guard's copy, which must
+answer alike (`run_history.py`). Every id, pid and time is invented.
 
 Stdlib + pytest only.
 """
@@ -52,10 +58,14 @@ from __future__ import annotations
 
 import ast
 import json
+import subprocess
 import sys
 from pathlib import Path
 
 import pytest
+
+import source_names
+from launched_run import _copy_of_scripts, _Pinned, _printed
 
 _TESTS = Path(__file__).resolve().parent
 _SCRIPTS = _TESTS.parent
@@ -387,3 +397,330 @@ def test_stop_hook_copy_parity(case, tmp_path):
         return
     old, new, expected = _SEEDED_STOP_HOOKS[case]
     assert _seeded_problems("the Stop hook", _STOP_HOOK, (old, new), library, tmp_path) == expected
+
+
+# ---------------------------------------------------------------------------
+# One rule
+# ---------------------------------------------------------------------------
+
+# What a run record and a launch entry say whose run it is by.
+_WHOSE = {"session_id", "pid", "start_time"}
+# The rule, and what gives the runs it names: each use of one is told by its name.
+_RULE = {"_names_session", "_runs_of", "run_of", "session_run"}
+_LIB, _GUARD_FILE, _STOP_FILE = "lib/ucg_records.py", "hooks/guard_pretooluse.py", "hooks/budget_stop.py"
+
+_ITSELF = "the rule itself"
+_BY_ID = "which of the runs the rule names holds the session's id"
+_GOES_ON = "whether a run the rule named goes on for a session that resumed it"
+_THE_ENTRYS = "whether a record is the one its launch entry says, which asks nothing of a caller"
+_LAUNCHING = "whether an open run's process is the one that launches now, which asks for no session's run"
+# Each place that compares what a run says whose it is, with what it does there.
+_COMPARED = {
+    **{(file, "_names_session"): _ITSELF for file in (_LIB, _GUARD_FILE, _STOP_FILE)},
+    **{(file, "run_of"): _BY_ID for file in (_LIB, _GUARD_FILE, _STOP_FILE)},
+    **{(file, "launched_record"): _THE_ENTRYS for file in (_LIB, _GUARD_FILE, _STOP_FILE)},
+    **{(file, "run_ended"): _GOES_ON for file in (_LIB, _STOP_FILE)},
+    (_GUARD_FILE, "_open_run"): _GOES_ON,
+    (_LIB, "_differences"): _THE_ENTRYS,
+    ("run_launch.py", "_gone_runs"): _LAUNCHING,
+}
+# Each place that uses the rule, and what it uses.
+_USED = {
+    *((file, "run_of", "_runs_of") for file in (_LIB, _GUARD_FILE, _STOP_FILE)),
+    *((file, "_runs_of", "_names_session") for file in (_LIB, _GUARD_FILE, _STOP_FILE)),
+    (_LIB, "run_rules_apply", "_runs_of"),
+    (_LIB, "current_story", "run_of"),
+    (_LIB, "session_run", "_names_session"),
+    (_LIB, "session_run", "run_of"),
+    (_GUARD_FILE, "run_rules_apply", "_runs_of"),
+    (_GUARD_FILE, "_headless_run", "_names_session"),
+    (_GUARD_FILE, "_open_run", "run_of"),
+    (_STOP_FILE, "_in_open_run", "_names_session"),
+    (_STOP_FILE, "_in_open_run", "run_of"),
+    ("lib/boundary.py", "_refuse_another_run_in_mid_story", "_names_session"),
+    ("preflight_check.py", "_assert_run_record", "session_run"),
+    ("preflight_check.py", "_open_run_of", "run_of"),
+    ("preflight_check.py", "_record_story_start", "run_of"),
+    ("remediation_commit.py", "_story_started", "_names_session"),
+    ("run_launch.py", "_end", "run_of"),
+    ("run_launch.py", "_named_headless", "_names_session"),
+}
+
+
+def _takes_out(sources: source_names.Sources, node: ast.AST, place: source_names.Place) -> bool:
+    """Whether `node` takes what a run says whose it is out of it: a subscript, or a call given one of the three keys."""
+    if isinstance(node, ast.Subscript):
+        return bool(sources.texts(node.slice, place) & _WHOSE)
+    return isinstance(node, ast.Call) and any(sources.texts(argument, place) & _WHOSE for argument in node.args)
+
+
+def _of_a_run(sources: source_names.Sources, side: ast.AST, place: source_names.Place) -> bool:
+    """Whether a side of a comparison holds such a value, or a name bound to one."""
+    for part in ast.walk(side):
+        if _takes_out(sources, part, place):
+            return True
+        if isinstance(part, ast.Name):
+            for value, _element, where in sources._held(part.id, place):
+                held = value.elts if isinstance(value, (ast.Tuple, ast.List)) else [value]
+                if any(_takes_out(sources, one, where) for one in held):
+                    return True
+    return False
+
+
+def _membership_problems(scripts: Path) -> list[str]:
+    """Each place of the sources under `scripts` that compares a run's session or process, or uses the rule, and is on
+    neither list, and each one on a list that does so no more."""
+    sources, compared, used = source_names.Sources(scripts), set(), set()
+    for node, place in sources.expressions():
+        name = getattr(node, "attr", getattr(node, "id", None))
+        if name in _RULE:
+            used.add((place.file, place.name, name))
+        if isinstance(node, ast.Compare) and any(isinstance(one, (ast.Eq, ast.NotEq, ast.In, ast.NotIn)) for one in node.ops):
+            if any(_of_a_run(sources, side, place) for side in (node.left, *node.comparators)):
+                compared.add((place.file, place.name))
+    told = [f"{file}: {function} compares by itself" for file, function in compared - _COMPARED.keys()]
+    told += [f"{file}: {function} compares no more" for file, function in _COMPARED.keys() - compared]
+    told += [f"{file}: {function} uses {name}" for file, function, name in used - _USED]
+    return sorted([*told, *(f"{file}: {function} uses {name} no more" for file, function, name in _USED - used)])
+
+
+_PLAIN_FUNCTION = "def _sample(run, session_id, claude):\n    return {}\n"
+# Each comparison a copy of the kernel is given: the file, its text, and what the scan says of the place.
+_SEEDED_SITES = {
+    "a-comparison-spelled-out": ("run_launch.py", _PLAIN_FUNCTION.format('run.get("session_id") == session_id'), "compares by itself"),
+    "the-pid-and-the-start-time-alone": (
+        "remediation_commit.py",
+        _PLAIN_FUNCTION.format('(run["pid"], run["start_time"]) == (claude.pid, claude.start_time)'),
+        "compares by itself",
+    ),
+    "keys-that-come-from-variables": (
+        "preflight_check.py",
+        '_SAMPLE_KEYS = ("pid", "start_" + "time")\n\n\n' + _PLAIN_FUNCTION.format("all(run[key] == getattr(claude, key) for key in _SAMPLE_KEYS)"),
+        "compares by itself",
+    ),
+    "a-value-taken-out-first": (
+        "lib/boundary.py",
+        "def _sample(run, session_id):\n    held = run.get('session_id')\n    return held != session_id\n",
+        "compares by itself",
+    ),
+    "a-set-of-ids": ("gate_eval.py", _PLAIN_FUNCTION.format('session_id in {one["session_id"] for one in run}'), "compares by itself"),
+    "a-comparison-in-a-hook": (_GUARD_FILE, _PLAIN_FUNCTION.format('hash(run["session_id"]) == hash(session_id)'), "compares by itself"),
+    "the-rule-at-another-place": ("status_render.py", _PLAIN_FUNCTION.format("ucg_records.run_of(run, session_id, claude)"), "uses run_of"),
+    "the-rule-under-another-name": (
+        "status_render.py",
+        "def _sample(run, session_id, claude):\n    asked = ucg_records._names_session\n    return asked(run, session_id, claude)\n",
+        "uses _names_session",
+    ),
+}
+
+_IN_THE_RUN, _IN_NO_RUN = "sample-session", "a-session-in-no-run"
+_IMPL = Path("_bmad-output") / "implementation-artifacts"
+# What the run rules answer in the library and in the guard's copy, for a session in a process no run names.
+_ASKS_THE_RUN_RULES = """\
+import importlib.util
+import sys
+
+scripts, common_dir, session = sys.argv[1:4]
+sys.path.insert(0, scripts)
+from lib import ucg_records
+
+spec = importlib.util.spec_from_file_location("sample_guard", f"{scripts}/hooks/guard_pretooluse.py")
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+process = ucg_records.Process(4242, 1, "claude", 7001)
+print([held.run_rules_apply(common_dir, {"session_id": session}, process) for held in (ucg_records, guard)])
+"""
+
+
+def _run_rules(pinned: _Pinned, session: str) -> object:
+    given = [sys.executable, "-c", _ASKS_THE_RUN_RULES, str(pinned.script.parent), str(pinned.repo / ".git"), session]
+    done = subprocess.run(given, env=pinned.env, capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    return done.stdout.strip()
+
+
+def _turn_count(pinned: _Pinned, session: str) -> object:
+    """Whether the armed Stop hook counts a turn of the current story at a Stop of `session`."""
+    folder, counter = pinned.repo / _IMPL, pinned.repo / _IMPL / ".budget-61-1-sample-story.json"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / ".current-story").write_text("61-1-sample-story\n", encoding="utf-8")
+    settings = json.loads((pinned.repo / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
+    [command] = [item["command"] for group in settings["hooks"]["Stop"] for item in group["hooks"]]
+    event = {"hook_event_name": "Stop", "session_id": session, "cwd": str(pinned.repo)}
+    given = ["/bin/sh", "-c", command]
+    done = subprocess.run(given, input=json.dumps(event), cwd=pinned.repo, env=pinned.env, capture_output=True, text=True, timeout=120)
+    assert "Traceback" not in done.stderr, done.stderr
+    counted = counter.exists()
+    counter.unlink(missing_ok=True)
+    return counted
+
+
+def _refusal(pinned: _Pinned, session: str) -> object:
+    """Whether the armed guard refuses `session` the script that records an operator's decision."""
+    words = [str(pinned.script.with_name("resolve_write.py")), "--kind", "red-close", "--answer-file", "/sample/answer.txt"]
+    done = pinned.session(pinned.guard(words, session_id=session)).done
+    assert (done.returncode, "refusing this Bash command" in done.stderr) in ((0, False), (2, True)), (done.returncode, done.stderr)
+    return done.returncode
+
+
+def _story_start(pinned: _Pinned, session: str) -> dict:
+    named = ["--project-root", str(pinned.repo), "--impl-artifacts", str(pinned.repo / _IMPL)]
+    words = [str(pinned.script.with_name("preflight_check.py")), *named, "--assert-armed", "--story", "61-1-sample-story"]
+    done = pinned.session(pinned.call(words, session_id=session)).done
+    return json.loads(done.stdout)
+
+
+def _mods_red(pinned: _Pinned, session: str) -> object:
+    """Whether a story start of `session` finds the mod in that session's own mods folder."""
+    folder = Path(pinned.env["CLAUDE_CONFIG_DIR"]) / "dev-mods" / session
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "sample-mod").touch()
+    checks = _story_start(pinned, session)["checks"]
+    assert "session_mods" in checks, "the manifest holds no session_mods"
+    return checks["session_mods"]["ok"], checks["session_mods"]["found"] != []
+
+
+def _run_end(pinned: _Pinned, session: str) -> object:
+    """Whether `--end` ends a run for `session`."""
+    done = pinned.launched(pinned.call([str(pinned.script), "--end"], session_id=session)).done
+    [printed] = _printed(done.stdout)
+    return printed["ended"] is not None
+
+
+# The first of each hook's and script's own lines that asks the rule, and what compares by itself in its place.
+_ONE_OF = 'next((run for run in ({runs}) if run and run["session_id"] == {given}.get("session_id")), None)'
+_READ_THEM = "read_run_record(common_dir, run_id) for run_id in _run_ids(common_dir)"
+# What acts on whose run a session is: how it is asked, whether its run is a headless one and has a story started, and
+# the change to a copy that has it compare by itself.
+_DECIDERS = {
+    "the-run-rules": (
+        _run_rules,
+        "attended",
+        False,
+        (
+            _LIB,
+            '    session_id = hook_input.get("session_id")\n    if process is None or not isinstance(session_id, str) or not session_id:\n',
+            '    session_id = hook_input.get("session_id")\n    runs += [run for run in still_open if run["session_id"] == session_id]\n'
+            "    if process is None or not isinstance(session_id, str) or not session_id:\n",
+        ),
+    ),
+    "the-turn-count-of-the-stop-hook": (
+        _turn_count,
+        "attended",
+        False,
+        (_STOP_FILE, "    run = run_of(common_dir, event, process)\n", f"    run = {_ONE_OF.format(runs=_READ_THEM, given='event')}\n"),
+    ),
+    "the-refusal-of-an-attended-step-in-a-headless-run": (
+        _refusal,
+        "headless",
+        False,
+        (
+            _GUARD_FILE,
+            "        if _names_session(run, hook_input, process):\n            return run\n",
+            '        if run["session_id"] == hook_input.get("session_id"):\n            return run\n',
+        ),
+    ),
+    "the-refusal-of-an-attended-step-in-mid-story": (
+        _refusal,
+        "attended",
+        True,
+        (
+            _GUARD_FILE,
+            '    run, chain = run_of(common_dir, hook_input, process), _run_log("run-history", common_dir)\n',
+            f'    run, chain = {_ONE_OF.format(runs=_READ_THEM, given="hook_input")}, _run_log("run-history", common_dir)\n',
+        ),
+    ),
+    "the-red-of-a-session-mod": (
+        _mods_red,
+        "attended",
+        False,
+        (
+            "preflight_check.py",
+            "    run = ucg_records.run_of(call.common_dir, session, call.claude)\n",
+            f"    run = {_ONE_OF.format(runs='ucg_records.run_records(call.common_dir)', given='session')}\n",
+        ),
+    ),
+    "the-end-of-a-run": (
+        _run_end,
+        "attended",
+        False,
+        (
+            "run_launch.py",
+            "        run = ucg_records.run_of(common_dir, session, walk.ancestor)\n",
+            f"        run = {_ONE_OF.format(runs='ucg_records.run_records(common_dir)', given='session')}\n",
+        ),
+    ),
+}
+
+
+def _with_no_rule(root: Path, change: tuple[str, str, str] | None = None) -> Path:
+    """A copy of the scripts under `root` whose rule names no session, in the library and in each hook's copy, with
+    `change`, a file, a text of it and what stands in its place, made too."""
+    scripts = _copy_of_scripts(root)
+    for file in (_LIB, _GUARD_FILE, _STOP_FILE):
+        source = scripts / file
+        text = source.read_text(encoding="utf-8")
+        [function] = [node for node in ast.parse(text).body if getattr(node, "name", None) == "_names_session"]
+        lines = text.splitlines(keepends=True)
+        # After the docstring, its first statement.
+        lines.insert(function.body[0].end_lineno, "    return False\n")
+        source.write_text("".join(lines), encoding="utf-8")
+    if change is not None:
+        file, old, new = change
+        text = (scripts / file).read_text(encoding="utf-8")
+        assert text.count(old) == 1, f"{file} holds {old!r} {text.count(old)} times, not once"
+        (scripts / file).write_text(text.replace(old, new), encoding="utf-8")
+    return scripts
+
+
+def _asked(name: str, fixture, tmp_path: Path, scripts: Path, *sessions: str) -> list[object]:
+    """What the decider `name` of the kernel `scripts` answers for each of `sessions`, one run of `_IN_THE_RUN` open."""
+    ask, mode, started, _change = _DECIDERS[name]
+    pinned = _Pinned(fixture, tmp_path, scripts, values={"implementation_artifacts": str(fixture.repo / _IMPL)})
+    pinned.launched(pinned.call(pinned.words(mode=mode)))
+    if started:
+        # On the record under the run's id, whatever the rule of `scripts` says of the session.
+        _story_start(pinned, _IN_THE_RUN)
+        tip = pinned.state_root / "tip" / f"{pinned.segment}.jsonl"
+        [run] = pinned.records().values()
+        entries = [json.loads(line) for line in tip.read_text(encoding="utf-8").splitlines()]
+        named = [{**entry, "run_id": run["run_id"]} if "run_id" in entry else entry for entry in entries]
+        tip.write_text("".join(json.dumps(entry) + "\n" for entry in named), encoding="utf-8")
+    return [ask(pinned, session) for session in sessions]
+
+
+def _decider_problems(name: str, launch_repository_under, tmp_path: Path, change: tuple[str, str, str] | None = None) -> list[str]:
+    """How the decider `name` answers otherwise than by the rule: the same in a run and in none, or, once the rule names
+    nobody, otherwise for the run's own session than for one in no run."""
+    outside, inside = _asked(name, launch_repository_under("sample-shipped"), tmp_path, _SCRIPTS, _IN_NO_RUN, _IN_THE_RUN)
+    [unruled] = _asked(name, launch_repository_under("sample-copy"), tmp_path, _with_no_rule(tmp_path / "sample-kernel", change), _IN_THE_RUN)
+    problems = [f"{name}: it answers {inside!r} in a run and in none"] if inside == outside else []
+    return [*problems, *([f"{name}: with no rule it still answers {unruled!r}, not {outside!r}"] if unruled != outside else [])]
+
+
+_SCAN = "the-comparisons-and-the-uses-of-the-shipped-sources"
+
+
+@pytest.mark.parametrize(
+    "case",
+    [_SCAN, *_DECIDERS, *(f"seeded-{name}" for name in _SEEDED_SITES), *(f"seeded-{name}-by-a-comparison-of-its-own" for name in _DECIDERS)],
+)
+def test_one_membership_rule(case, tmp_path, launch_repository_under):
+    if case == _SCAN:
+        assert _membership_problems(_SCRIPTS) == []
+        return
+    if case in _DECIDERS:
+        assert _decider_problems(case, launch_repository_under, tmp_path) == []
+        return
+    name = case.removeprefix("seeded-")
+    if name in _SEEDED_SITES:
+        file, added, said = _SEEDED_SITES[name]
+        scripts = _copy_of_scripts(tmp_path)
+        with open(scripts / file, "a", encoding="utf-8") as source:
+            source.write(f"\n\n{added}")
+        # What the scan says of the copy beside what it says of the shipped sources.
+        assert set(_membership_problems(scripts)) - set(_membership_problems(_SCRIPTS)) == {f"{file}: _sample {said}"}
+        return
+    name = name.removesuffix("-by-a-comparison-of-its-own")
+    [problem] = _decider_problems(name, launch_repository_under, tmp_path, _DECIDERS[name][3])
+    assert problem.startswith(f"{name}: with no rule it still answers "), problem

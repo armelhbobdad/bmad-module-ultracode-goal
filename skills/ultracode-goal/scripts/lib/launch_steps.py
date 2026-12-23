@@ -225,7 +225,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from lib import pin_common, record_io, ucg_records, vocab
+from lib import pin_common, record_io, settings_layers, ucg_records, vocab
 from lib.ids import RED_ID, SEGMENT_ID
 from lib.git_call import can_start, git_call
 from lib.start_check import FIRST_UNTESTED, INSTALL, KERNEL_FLAGS, LOWEST, RANGE, quoted, recorded_start_path
@@ -829,25 +829,6 @@ def arm(project_root, common_dir, start_path: str, settings: dict | None = None,
 _STEP_SCRIPT = "resolve_write.py"
 
 
-def _json_object(path: Path) -> dict:
-    """The JSON object the file at `path` holds; an empty one where it holds none, or cannot be read."""
-    try:
-        held = json.loads(pin_common.file_bytes(path).decode("utf-8"))
-    except (OSError, ValueError, RecursionError):
-        return {}
-    return held if isinstance(held, dict) else {}
-
-
-def _hooks_disabled(folder: Path) -> bool:
-    """Whether the settings files of the checkout at `folder` switch every hook off: `disableAllHooks` in the local one,
-    which comes before the project's, else in the project's."""
-    for name in (pin_common.LOCAL_SETTINGS, pin_common.PROJECT_SETTINGS):
-        held = _json_object(folder / name)
-        if "disableAllHooks" in held:
-            return held["disableAllHooks"] is True
-    return False
-
-
 def _readable_file(path: str) -> bool:
     return os.path.isfile(path) and os.access(path, os.R_OK)
 
@@ -882,7 +863,7 @@ def _writes_slots(command: str, common_dir) -> bool:
 def _armed_guard_writes_slots(folder: Path, common_dir) -> bool:
     """Whether a session opened at `folder` runs a guard that can write the handoff slot of a step (_writes_slots): its
     local settings file holds UCG's guard command, each one there such a guard's and on every tool, and no settings file
-    of the checkout switches the hooks off."""
+    of the checkout switches the hooks off (settings_layers.hooks_disabled)."""
     try:
         settings = read_settings(folder)
     except ArmingError:
@@ -893,7 +874,7 @@ def _armed_guard_writes_slots(folder: Path, common_dir) -> bool:
         for item in group.get("hooks", [])
         if isinstance(item.get("command"), str) and GUARD_HOOK in item["command"]
     ]
-    if not armed or _hooks_disabled(folder):
+    if not armed or settings_layers.hooks_disabled(folder):
         return False
     return all(matcher in ("", "*") and _writes_slots(command, common_dir) for matcher, command in armed)
 
@@ -1077,8 +1058,9 @@ def step_log_entries(common_dir) -> list[dict]:
 def red_overridable(red_id: str) -> bool:
     """Whether a close can drop the RED whose id is `red_id`: not where lib/vocab.py's RED_KINDS marks its kind, the part
     of the id before its first colon, not overridable. Such an integrity RED's exits are restoring the input or the pin
-    file, a re-pin, a broken-state ruling and its launch, a tip ruling, a readable code host, or, for a changed run
-    record, the Claude Code session closed and a run launched from a new one."""
+    file, a re-pin, a broken-state ruling and its launch, a tip ruling, a readable code host, for a changed run record the
+    Claude Code session closed and a run launched from a new one, or, for what can keep UCG's hooks from running, the
+    setting removed, the session started again without the option, and the session's mods folder emptied."""
     return vocab.RED_KINDS.get(red_id.partition(":")[0], {"overridable": True})["overridable"]
 
 

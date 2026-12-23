@@ -1149,11 +1149,17 @@ _VARIABLES = {
     "ULTRACODE_EPIC_BRANCH_PREFIX": lambda p: "ultracode/",
     "HOME": lambda p: str(p.tmp_path / "sample-other-home"),
     **{name: lambda p: "off" for name in _HOOK_ENV if name != "ULTRACODE_EPIC_BRANCH_PREFIX"},
+    # What switches a mode of Claude Code on, which a start calls a RED of its own.
+    **{name: lambda p: "1" for name in ("CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE")},
 }
 # A read of one variable: by a key, by a test that it is there, or by the function that takes a name.
 _READ_VARIABLE = re.compile(r"environ(?:\.get\(|\[)\s*(\"?\w+\"?)|(\"?\w+\"?) in os\.environ(?![\w.])|getenv\(\s*(\"?\w+\"?)")
 # What each name in the code that stands for a variable's stands for.
-_STANDS_FOR = {"STATE_ROOT_VARIABLE": {"ULTRACODE_STATE_ROOT"}, "var": set(_HOOK_ENV)}
+_STANDS_FOR = {
+    "STATE_ROOT_VARIABLE": {"ULTRACODE_STATE_ROOT"},
+    "var": set(_HOOK_ENV),
+    "variable": {"CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"},
+}
 
 
 def _variables_read() -> set[str]:

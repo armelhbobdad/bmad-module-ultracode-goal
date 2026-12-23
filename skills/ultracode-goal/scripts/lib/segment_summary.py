@@ -26,8 +26,8 @@ of the segments it is given, for a segment launch and the close of an Epic to
 print. ``saved_approvals(common_dir, segment, settings_file)`` is what was added
 to and removed from a settings file's `permissions.allow` since the launch of a
 segment, for the section ``segment`` here and for a story start
-(`preflight_check.py`), so the two lists cannot part, and
-``allow_list(settings_file)`` that list as the file holds it now.
+(`preflight_check.py`), so the two lists cannot part. The list as the file holds
+it now is read by ``lib/settings_layers.py`` (``allow_list``).
 
 The sections, in order:
 
@@ -119,7 +119,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
-from lib import launch_steps, metrics_sources, pin_common, record_io, ucg_records
+from lib import launch_steps, metrics_sources, pin_common, record_io, settings_layers, ucg_records
 from lib.ids import SEGMENT_ID, SEGMENT_PREFIX
 from lib.ucg_records import record_path
 
@@ -272,9 +272,8 @@ def _segment_lines(common_dir, segment: str | None) -> list[dict]:
 # The approvals saved since the segment's launch
 # ---------------------------------------------------------------------------
 
-# The list Claude Code saves an approval in, by its place in a settings file, and the key of a segment's `launch` entry
-# that holds it as it stood then.
-_ALLOW = "permissions.allow"
+# The list Claude Code saves an approval in, and the key of a segment's `launch` entry that holds it as it stood then.
+_ALLOW = settings_layers.ALLOW
 _ALLOW_AT_LAUNCH = "permissions_allow"
 
 
@@ -292,32 +291,6 @@ def _texts(value) -> bool:
     return isinstance(value, list) and all(isinstance(entry, str) for entry in value)
 
 
-def allow_list(settings_file: Path) -> list[str]:
-    """The entries of `permissions.allow` in `settings_file`, in its order; none where it holds no `permissions` or no
-    `allow`. Raises the OSError of a file that is absent or cannot be read, and record_io.RecordError where what stands
-    there is no regular file, or holds no list of texts under that key."""
-    _present(settings_file)
-    try:
-        settings = json.loads(settings_file.read_bytes().decode("utf-8"))
-    except UnicodeDecodeError:
-        raise record_io.RecordError("it is no UTF-8 text") from None
-    except ValueError:
-        raise record_io.RecordError("it holds no JSON UCG reads") from None
-    except RecursionError:
-        raise record_io.RecordError("its JSON is nested too deep to read") from None
-    if not isinstance(settings, dict):
-        raise record_io.RecordError("it holds no JSON object")
-    permissions = settings.get("permissions", {})
-    if not isinstance(permissions, dict):
-        raise record_io.RecordError("its permissions is no JSON object")
-    allow = permissions.get("allow", [])
-    if not isinstance(allow, list):
-        raise record_io.RecordError(f"its {_ALLOW} is no list")
-    if not _texts(allow):
-        raise record_io.RecordError(f"its {_ALLOW} holds an entry that is no text")
-    return allow
-
-
 def saved_approvals(common_dir, segment: str | None, settings_file: Path) -> SavedApprovals:
     """What was added to and removed from the `permissions.allow` list of `settings_file` since the launch of `segment`,
     told against the list that segment's own `launch` entry holds, which no pin break and no re-arm writes again. An
@@ -333,7 +306,7 @@ def saved_approvals(common_dir, segment: str | None, settings_file: Path) -> Sav
         if not _texts(launched):
             raise record_io.RecordError(f"its {pin_common.LAUNCH_ENTRY} entry holds no list of texts under {_ALLOW_AT_LAUNCH}")
         path = Path(settings_file)
-        held = allow_list(path)
+        held = settings_layers.allow_list(path)
     except (OSError, record_io.RecordError) as error:
         return SavedApprovals(None, None, (path, _why(error, path)))
     added = [entry for entry in dict.fromkeys(held) if entry not in launched]

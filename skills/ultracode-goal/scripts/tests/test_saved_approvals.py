@@ -398,7 +398,7 @@ def test_the_allow_list_of_a_settings_file(case, tmp_path):
     content, held = _LISTS[case]
     path = tmp_path / "settings.local.json"
     path.write_text(json.dumps(content), encoding="utf-8")
-    assert _module("segment_summary").allow_list(path) == held
+    assert _module("settings_layers").allow_list(path) == held
 
 
 def test_a_settings_file_closed_to_reads(tmp_path):
@@ -407,10 +407,9 @@ def test_a_settings_file_closed_to_reads(tmp_path):
     path = tmp_path / "settings.local.json"
     path.write_text("{}", encoding="utf-8")
     path.chmod(0)
-    summary = _module("segment_summary")
     with pytest.raises(PermissionError) as refused:
-        summary.allow_list(path)
-    assert summary._why(refused.value, path) == "it cannot be read (PermissionError)"
+        _module("settings_layers").allow_list(path)
+    assert _module("segment_summary")._why(refused.value, path) == "it cannot be read (PermissionError)"
 
 
 @pytest.fixture

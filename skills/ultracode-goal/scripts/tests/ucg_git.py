@@ -147,13 +147,13 @@ def commit(repo: str | os.PathLike, message: str) -> str:
 
 def kernel_env(folder: str | os.PathLike, extra: dict[str, str] | None = None) -> dict[str, str]:
     """The environment of a process that runs a kernel script: an empty home, Claude Code's configuration folder and
-    a state root below it, and neither `CLAUDECODE` nor `CLAUDE_PID`, which a Claude Code session running the suite
-    sets and the operator's terminal does not: with the second, the guard hands each kernel call it lets through the
-    session of that process."""
+    a state root below it, and none of the variables a Claude Code session running the suite sets and the operator's
+    terminal does not: with `CLAUDE_PID`, the guard hands each kernel call it lets through the session of that process,
+    and the two of bare mode and of safe mode make a story start say that such a session runs none of UCG's hooks."""
     home = Path(folder)
     home.mkdir(parents=True, exist_ok=True)
     environment = _without_git_variables()
-    for name in ("CLAUDECODE", "CLAUDE_PID"):
+    for name in ("CLAUDECODE", "CLAUDE_PID", "CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"):
         environment.pop(name, None)
     environment.update(
         HOME=str(home),

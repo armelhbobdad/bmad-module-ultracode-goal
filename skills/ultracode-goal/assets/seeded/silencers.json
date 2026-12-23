@@ -1,0 +1,159 @@
+{
+  "description": "What can keep UCG's hooks from running, as a story start looks for it, each case with a row for each way it is seen: two settings of Claude Code, each with a row for each place a settings file of it lies in, the file and the JSON text its `--settings` option gives among them; three options of the session's `claude` process, two of them with the environment variable that stands for the option too; and a mod in the session's own mods folder. The names of the settings, the options, the variables and the folder are Claude Code's own; the case, row and place names are UCG's, and what a test writes for a row is invented. Read by tests only.",
+  "cases": [
+    {
+      "case": "every-hook-off",
+      "setting": "disableAllHooks",
+      "rows": [
+        {
+          "row": "every-hook-off-in-managed-file",
+          "place": "managed-file"
+        },
+        {
+          "row": "every-hook-off-in-managed-drop-in",
+          "place": "managed-drop-in"
+        },
+        {
+          "row": "every-hook-off-in-managed-server-cache",
+          "place": "managed-server-cache"
+        },
+        {
+          "row": "every-hook-off-in-user-by-the-variable",
+          "place": "user-by-the-variable"
+        },
+        {
+          "row": "every-hook-off-in-user-under-the-home-folder",
+          "place": "user-under-the-home-folder"
+        },
+        {
+          "row": "every-hook-off-in-project",
+          "place": "project"
+        },
+        {
+          "row": "every-hook-off-in-local",
+          "place": "local"
+        },
+        {
+          "row": "every-hook-off-in-settings-option-file",
+          "place": "settings-option-file"
+        },
+        {
+          "row": "every-hook-off-in-settings-option-text",
+          "place": "settings-option-text"
+        }
+      ]
+    },
+    {
+      "case": "managed-hooks-alone",
+      "setting": "allowManagedHooksOnly",
+      "rows": [
+        {
+          "row": "managed-hooks-alone-in-managed-file",
+          "place": "managed-file"
+        },
+        {
+          "row": "managed-hooks-alone-in-managed-drop-in",
+          "place": "managed-drop-in"
+        },
+        {
+          "row": "managed-hooks-alone-in-managed-server-cache",
+          "place": "managed-server-cache"
+        },
+        {
+          "row": "managed-hooks-alone-in-user-by-the-variable",
+          "place": "user-by-the-variable"
+        },
+        {
+          "row": "managed-hooks-alone-in-user-under-the-home-folder",
+          "place": "user-under-the-home-folder"
+        },
+        {
+          "row": "managed-hooks-alone-in-project",
+          "place": "project"
+        },
+        {
+          "row": "managed-hooks-alone-in-local",
+          "place": "local"
+        },
+        {
+          "row": "managed-hooks-alone-in-settings-option-file",
+          "place": "settings-option-file"
+        },
+        {
+          "row": "managed-hooks-alone-in-settings-option-text",
+          "place": "settings-option-text"
+        }
+      ]
+    },
+    {
+      "case": "sources-without-local",
+      "option": "--setting-sources",
+      "rows": [
+        {
+          "row": "sources-without-local-in-a-word-of-its-own",
+          "words": ["--setting-sources", "user,project"]
+        },
+        {
+          "row": "sources-without-local-after-an-equals-sign",
+          "words": ["--setting-sources=user,project"]
+        }
+      ]
+    },
+    {
+      "case": "bare-mode",
+      "option": "--bare",
+      "rows": [
+        {
+          "row": "bare-mode-by-its-option",
+          "words": ["--bare"]
+        },
+        {
+          "row": "bare-mode-by-its-variable",
+          "variables": {
+            "CLAUDE_CODE_SIMPLE": "1"
+          }
+        },
+        {
+          "row": "bare-mode-by-both",
+          "words": ["--bare"],
+          "variables": {
+            "CLAUDE_CODE_SIMPLE": "1"
+          }
+        }
+      ]
+    },
+    {
+      "case": "safe-mode",
+      "option": "--safe-mode",
+      "rows": [
+        {
+          "row": "safe-mode-by-its-option",
+          "words": ["--safe-mode"]
+        },
+        {
+          "row": "safe-mode-by-its-variable",
+          "variables": {
+            "CLAUDE_CODE_SAFE_MODE": "1"
+          }
+        },
+        {
+          "row": "safe-mode-by-both",
+          "words": ["--safe-mode"],
+          "variables": {
+            "CLAUDE_CODE_SAFE_MODE": "1"
+          }
+        }
+      ]
+    },
+    {
+      "case": "session-mods",
+      "folder": "dev-mods",
+      "rows": [
+        {
+          "row": "session-mods-with-a-mod",
+          "holds": "sample-mod/plugin.json"
+        }
+      ]
+    }
+  ]
+}

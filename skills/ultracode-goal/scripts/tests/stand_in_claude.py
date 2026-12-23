@@ -14,6 +14,9 @@ runs below a process of the test's own named `claude`, a link of that name to
   stood there before the command ran, and the finished command. With no guard
   the command runs as one the guard never saw. `edit` is a Python program run
   between the two in a process of its own, on the folder that holds the slots.
+  `options` are words added at the end of the stand-in's own command line, where
+  a script reads the options the session was started with: the shell takes them
+  as words it never looks at. `start` is the folder the stand-in starts in.
 - `handed(...)` is the argv that starts a call below a stand-in which first
   writes the call's slot itself, as the guard does for a call it lets through:
   what `conftest.py`'s `run` starts a story start with on a pinned repository,
@@ -171,16 +174,28 @@ def handed(folder: Path, project_root: Path, argv: list[str], head: int) -> list
     return [_claude(folder), "--norc", "--noprofile", "-c", _SLOT_THEN_CALL, "claude", *given, *argv]
 
 
-def session(folder: Path, repo: Path, env: dict, command: str, *, guard: str = "", event: dict | None = None, edit: str = "") -> Seen:
+def session(
+    folder: Path,
+    repo: Path,
+    env: dict,
+    command: str,
+    *,
+    guard: str = "",
+    event: dict | None = None,
+    edit: str = "",
+    options: tuple[str, ...] = (),
+    start: Path | None = None,
+) -> Seen:
     """One tool call of a stand-in session in the pinned repository `repo`: `guard`, the armed hook command, on the
-    input `event` (a Bash call of `command` when it is None), then `command`."""
+    input `event` (a Bash call of `command` when it is None), then `command`. The stand-in's command line ends with
+    `options`, and it starts in the folder `start`, `repo` when None."""
     seen = folder / f"sample-call-{len(list(folder.glob('sample-call-*')))}"
     seen.mkdir(parents=True)
     (seen / "event").write_text(json.dumps(event or hook_input(command, repo)), encoding="utf-8")
     given = [sys.executable, _IDENTITY, str(_SCRIPTS), str(seen), str(slots_folder(repo)), guard, edit, command]
     done = subprocess.run(
-        [_claude(folder), "--norc", "--noprofile", "-c", _ONE_CALL, "claude", *given],
-        cwd=repo,
+        [_claude(folder), "--norc", "--noprofile", "-c", _ONE_CALL, "claude", *given, *options],
+        cwd=start or repo,
         env={name: value for name, value in env.items() if name != "CLAUDE_PID"},
         stdin=subprocess.DEVNULL,
         capture_output=True,

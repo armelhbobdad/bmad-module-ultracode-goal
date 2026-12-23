@@ -128,9 +128,10 @@ class _Pinned:
         """The shell text that runs `text` in another session, while the session this runs in waits for it."""
         return shlex.join([sys.executable, "-c", _ELSEWHERE, str(_TESTS), str(self.tmp_path), str(self.repo), text])
 
-    def session(self, *texts: str, edit: str = ""):
-        """One session that makes the calls `texts` one after the other, and ends."""
-        return _stand_in().session(self.tmp_path, self.repo, self.env, " && ".join(texts), edit=edit)
+    def session(self, *texts: str, **options):
+        """One session that makes the calls `texts` one after the other, and ends; `options` as
+        `stand_in_claude.session` takes them."""
+        return _stand_in().session(self.tmp_path, self.repo, self.env, " && ".join(texts), **options)
 
     def launched(self, *texts: str, **options):
         """`session`, every call of which must succeed."""

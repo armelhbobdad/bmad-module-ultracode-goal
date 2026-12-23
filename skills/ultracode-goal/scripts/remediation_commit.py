@@ -207,11 +207,7 @@ def _story_started(common_dir: Path, segment: str, session_id: str, claude: ucg_
     Epic's run in the same session starts anew."""
     chain = launch_steps.read_log(ucg_records.record_path("run-history", common_dir), _CHAIN_SCHEMA)
     records = ucg_records.run_records(common_dir)
-    own = {
-        run.get("run_id")
-        for run in [*records, *chain]
-        if run.get("session_id") == session_id or (run.get("pid"), run.get("start_time")) == (claude.pid, claude.start_time)
-    }
+    own = {run.get("run_id") for run in [*records, *chain] if ucg_records._names_session(run, {"session_id": session_id}, claude)}
     own -= {run["run_id"] for run in records if run["run_id"] in own and ucg_records._epic_closed(common_dir, run)}
     held = ucg_records.tip_entries(common_dir, segment)
     return any(entry.get("entry") == ucg_records.STORY_START_ENTRY and entry.get("run_id") in own for entry in held)

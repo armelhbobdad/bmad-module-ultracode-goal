@@ -93,6 +93,7 @@ skills/ultracode-goal/
 │   ├── lib/pin_common.py          #   the pin library: has_pin, opt_in_state, the manifest, the pin and pin-history writer
 │   ├── lib/record_io.py           #   atomic record writes, locked log appends, canonical hashes, schema-aware reads
 │   ├── lib/segment_summary.py     #   computes the boundary summary from UCG's records, read-only, and renders it, for boundary_summary.py and /ucg-status
+│   ├── lib/settings_layers.py     #   reads Claude Code's settings layers, the options of a session's claude process and its mods folder: what can keep UCG's hooks from running
 │   ├── lib/start_check.py         #   the start-time checks every kernel script runs after the native-Windows refusal: the tested range, and the kernel start form on a pinned repository
 │   ├── lib/ucg_records.py         #   the one record resolver: the state root, the common dir's copies, every record's path; also the walk to the Claude Code process a script runs under, the handoff slots, and the run records a session's run and current story are read from
 │   ├── lib/vocab.py               #   the one vocabulary: kinds, classes, reasons, rule ids, the kernel script list

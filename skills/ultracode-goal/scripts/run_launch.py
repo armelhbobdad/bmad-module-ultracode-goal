@@ -631,7 +631,7 @@ def _named_headless(runs: list[dict], segment: str, session_id: str, claude: ucg
     return any(
         run.get("segment") == segment
         and run.get("mode") == HEADLESS
-        and (run.get("session_id") == session_id or (run.get("pid"), run.get("start_time")) == (claude.pid, claude.start_time))
+        and ucg_records._names_session(run, {"session_id": session_id}, claude)
         for run in runs
     )
 
