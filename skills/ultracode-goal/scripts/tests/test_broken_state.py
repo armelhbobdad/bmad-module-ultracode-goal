@@ -1339,21 +1339,18 @@ def test_a_history_copy_that_is_no_file_is_named_and_left(what, pin):
 
 
 @pytest.mark.parametrize("damage", ["histories-that-differ", "pin-copies-that-differ"])
-def test_a_waiting_pin_break_clears_only_a_pair_whose_histories_agree(damage, pin):
-    """A launch that consumes a pin-break ruling alone writes both pin copies and appends to the histories as they stand:
-    a pair whose copies differ is sound after it, one whose histories differ is not, and a broken-state ruling then
-    clears it."""
+def test_a_waiting_pin_break_clears_no_broken_pair(damage, pin):
+    """A launch is refused over a broken pair a pin-break ruling alone waits beside, whether or not the histories agree,
+    and writes nothing; the launch a broken-state ruling lets through consumes both and clears it."""
     pinned = pin()
     _damaged(pinned, damage)
     _by_hand(pinned, json.dumps({"schema": 1, "entry": "pin-break-ruling", "written_at": "2026-01-02T03:04:05Z"}) + "\n")
-    _launched(pinned)
-    if damage == "pin-copies-that-differ":
-        assert _state(pinned) == ("entries", [_SHARED])
-        return
-    assert _state(pinned) == ("broken", [])
+    files = pinned.files()
+    _names_the_step(_preflight_refuses(pinned), _KIND, True)
+    assert pinned.files() == files and _state(pinned) == ("broken", [])
     _ruled(pinned, _HISTORY)
     _launched(pinned)
-    assert _state(pinned) == ("entries", _SETS[_HISTORY])
+    assert _state(pinned) == ("entries", _SETS[_HISTORY] if damage == "histories-that-differ" else [_SHARED])
 
 
 # ---------------------------------------------------------------------------
@@ -1362,7 +1359,7 @@ def test_a_waiting_pin_break_clears_only_a_pair_whose_histories_agree(damage, pi
 
 _WAITS = {
     "a-broken-state-ruling": (_HAND, "histories-that-differ", True),
-    "a-pin-break-ruling-over-pin-copies-that-differ": ({**_HAND, "entry": "pin-break-ruling"}, "pin-copies-that-differ", True),
+    "a-pin-break-ruling-over-pin-copies-that-differ": ({**_HAND, "entry": "pin-break-ruling"}, "pin-copies-that-differ", False),
     "a-pin-break-ruling-over-histories-that-differ": ({**_HAND, "entry": "pin-break-ruling"}, "histories-that-differ", False),
     "a-declaration-over-histories-that-differ": ({**_HAND, "entry": "boundary-declaration"}, "histories-that-differ", False),
 }

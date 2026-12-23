@@ -63,7 +63,9 @@ _RULE_CLASSES = (
     "recall",
     "kernel-form",
 )
-_INTEGRITY_REDS = ("pin-mismatch", "hook-silencer", "unexplained-tip-move")
+_INTEGRITY_REDS = ("pin-mismatch", "damaged-pin", "hook-silencer", "unexplained-tip-move")
+# Each keyed default of a per-story gate: the opt-in state it applies under and the gate status it gives there.
+_KEYED_DEFAULTS = {"broken-pin": ("broken", "NOT_EVALUATED")}
 _PIN_HISTORY = {
     "launch": ("first-launch", "boundary-re-pin"),
     "opt-in": ("broken-state-ruling",),
@@ -149,6 +151,7 @@ def _kebab_problems(vocab) -> list[str]:
     values = [
         *vocab.RULE_CLASSES,
         *vocab.RED_KINDS,
+        *vocab.KEYED_DEFAULTS,
         *vocab.ESCALATION_KINDS,
         *vocab.COUNT_RESTART_STEP_KINDS,
         *vocab.PIN_HISTORY_CLASSES,
@@ -165,6 +168,7 @@ def _kebab_problems(vocab) -> list[str]:
     [
         pytest.param((), None, id="real-tree"),
         pytest.param((('"pin-mismatch": {', '"pin_mismatch": {'),), "pin_mismatch", id="seeded-red-kind-with-an-underscore"),
+        pytest.param((('"broken-pin": {', '"broken_pin": {'),), "broken_pin", id="seeded-keyed-default-with-an-underscore"),
         pytest.param((('"first-launch"', '"First-Launch"'),), "First-Launch", id="seeded-reason-in-capitals"),
         pytest.param((('"coupled-stories"', '"coupled stories"'),), "coupled stories", id="seeded-escalation-kind-with-a-space"),
         pytest.param((('"start-self-check": None', '"startSelfCheck": None'),), "startSelfCheck", id="seeded-deny-kind-in-camel-case"),
@@ -297,10 +301,46 @@ def _integrity_problems(vocab) -> list[str]:
             id="seeded-tip-red-dropped",
         ),
         pytest.param((('"pin-mismatch": {"overridable": False}', '"pin-mismatch": {}'),), "pin-mismatch", id="seeded-flag-missing"),
+        pytest.param((('    "damaged-pin": {"overridable": False},\n', ""),), "damaged-pin", id="seeded-damaged-pin-dropped"),
     ],
 )
 def test_integrity_reds_not_overridable(tmp_path, edits, expect):
     _expect(_integrity_problems(_vocab(tmp_path, edits)), expect)
+
+
+# ---------------------------------------------------------------------------
+# The keyed defaults of a per-story gate
+# ---------------------------------------------------------------------------
+
+
+def _keyed_default_problems(vocab, states, statuses) -> list[str]:
+    """Each keyed default that is not as listed, and each whose opt-in state is none of `states`, those the pin library
+    reads, or whose gate status is none of `statuses`, those gate_eval.py maps to a verdict: neither would ever apply."""
+    table = vocab.KEYED_DEFAULTS
+    held = {name: (row.get("state"), row.get("gate_status")) for name, row in table.items()}
+    problems = [f"the keyed default {name!r} is {held.get(name)!r}, not {row!r}" for name, row in _KEYED_DEFAULTS.items() if held.get(name) != row]
+    problems += [f"{name!r} applies under {state!r}, no state the pin library reads" for name, (state, _status) in held.items() if state not in states]
+    problems += [f"{name!r} gives {status!r}, no gate status" for name, (_state, status) in held.items() if status not in statuses]
+    return problems
+
+
+@pytest.mark.parametrize(
+    ("edits", "expect"),
+    [
+        pytest.param((), None, id="real-tree"),
+        pytest.param((('    "broken-pin": {"state": "broken", "gate_status": "NOT_EVALUATED"},\n', ""),), "None, not", id="seeded-row-dropped"),
+        pytest.param((('"state": "broken"', '"state": "damaged"'),), "no state the pin library reads", id="seeded-state-no-reader-gives"),
+        pytest.param((('"gate_status": "NOT_EVALUATED"', '"gate_status": "NONE"'),), "no gate status", id="seeded-status-with-no-verdict"),
+        pytest.param((('"gate_status": "NOT_EVALUATED"', '"gate_status": "PASS"'),), "'PASS')", id="seeded-another-status"),
+    ],
+)
+def test_keyed_defaults_name_a_state_and_a_status(tmp_path, monkeypatch, edits, expect):
+    monkeypatch.syspath_prepend(str(_SCRIPTS))
+    from lib import pin_common
+
+    states = (pin_common.NEVER, pin_common.BROKEN, pin_common.ENTRIES)
+    statuses = _load(_SCRIPTS / "gate_eval.py", "ucg_gate_eval_under_test").GATE_VERDICT
+    _expect(_keyed_default_problems(_vocab(tmp_path, edits), states, statuses), expect)
 
 
 # ---------------------------------------------------------------------------

@@ -1040,6 +1040,11 @@ _STOPPED = {
     "a-pin-of-a-newer-release": (_newer_pin, "install that release or a later one"),
     "a-story-id-no-record-can-hold": (None, "'utf-8' codec can't encode"),
 }
+# Those that keep the start from being armed too, and words of each reason it then gives.
+_REASONS_BESIDE = {
+    "no-current-segment": ["pin-mismatch: the pin is not the one UCG's records say was written", "UCG hook command is not in the kernel start form"],
+    "a-pin-of-a-newer-release": ["a newer UCG release wrote this record"],
+}
 # The cases whose cause is the tip record the entry would go to, which does not read: the start stops for it, and its
 # line names the record and its restore.
 _STOPS_THE_START = ("a-tip-record-that-is-no-log", "a-tip-record-of-a-newer-release", "a-tip-record-that-is-a-folder")
@@ -1063,7 +1068,10 @@ def test_refused_where_the_start_cannot_be_recorded(case, launch_repository, tmp
         assert (pinned.tip_file().read_bytes() if pinned.tip_file().is_file() else None) == held
         return
     assert (done.returncode, done.stdout) == (1, ""), done.stderr
-    assert len(said) == 1 and said[0].startswith("UltraCode-Goal: preflight_check.py could not record the story start: "), done.stderr
+    # Beside that line, each reason the start is not armed for, which no manifest on stdout gives.
+    reasons = _REASONS_BESIDE.get(case, [])
+    assert len(said) == 1 + len(reasons) and all(words in line for line, words in zip(said[1:], reasons)), done.stderr
+    assert said[0].startswith("UltraCode-Goal: preflight_check.py could not record the story start: "), done.stderr
     assert says in said[0] and said[0].endswith("Then make the same call again."), said[0]
     if case not in ("no-current-segment", "a-story-id-no-record-can-hold"):
         assert str(path) in said[0], said[0]
@@ -1096,11 +1104,11 @@ def test_a_pin_that_cannot_be_read_is_recorded_as_none(launch_repository, tmp_pa
     pinned = _Pinned(launch_repository, tmp_path)
     pinned.pin_file.write_text(json.dumps(dict(pinned.pin, manifest="sample")), encoding="utf-8")
     done = pinned.session(pinned.start(_FIRST)).done
-    # The start is not armed, for the pin alone, and still leaves its entry.
+    # The start is not armed, for the pin alone, whose copy 1 the pin library reads as broken, and still leaves its entry.
     [manifest] = _printed(done.stdout)
     assert (done.returncode, manifest["armed"]) == (1, False), done.stderr
     entry = pinned.starts()[-1]
-    assert entry["pin_digest"] is None and [red["check"] for red in entry["reds"]] == ["pin"], entry
+    assert entry["pin_digest"] is None and [red["check"] for red in entry["reds"]] == ["pin", "damaged_pin"], entry
 
 
 # ---------------------------------------------------------------------------

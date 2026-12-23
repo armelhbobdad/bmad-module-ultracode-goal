@@ -17,9 +17,18 @@ equal to this module, value for value. A change here is made there too.
   refusal a kernel script makes itself (a missing handoff, the start-time
   self-check) is no guard rule, and has no class.
 - ``RED_KINDS``: RED kinds with their overridable flag. The integrity REDs (a
-  pin mismatch, a hook silencer, an unexplained tip move) cannot be overridden:
-  their exits are restoring the input, a re-pin, a tip ruling or a readable code
-  host.
+  pin mismatch, a damaged pin, a hook silencer, an unexplained tip move) cannot
+  be overridden: their exits are restoring the input, a re-pin, a tip ruling or
+  a readable code host; and those of a damaged pin, a pin the pin library reads
+  as broken, are the damaged file put back as it was, or a broken-state ruling
+  and the new segment its launch opens.
+- ``KEYED_DEFAULTS``: what a per-story call of ``gate_eval.py``, one with neither
+  ``--rollup`` nor ``--epic-level``, answers in place of the verdict its gate
+  files give, a row for each state it answers so in. A row is keyed by a name of
+  that state, and holds the opt-in state it applies under (``state``, a state
+  ``lib/pin_common.py`` reads) and the gate status the call gives there
+  (``gate_status``, whose verdict ``gate_eval.py`` maps). With no row, each call
+  gives the verdict its gate files give.
 - ``ESCALATION_KINDS``: the kinds of an escalation or a hand-off the kernel and
   the stage text write.
 - ``COUNT_RESTART_STEP_KINDS``: the step-log entry kinds that restart a story's
@@ -89,8 +98,13 @@ DENY_KINDS: dict[str, str | None] = {
 
 RED_KINDS: dict[str, dict[str, bool]] = {
     "pin-mismatch": {"overridable": False},
+    "damaged-pin": {"overridable": False},
     "hook-silencer": {"overridable": False},
     "unexplained-tip-move": {"overridable": False},
+}
+
+KEYED_DEFAULTS: dict[str, dict[str, str]] = {
+    "broken-pin": {"state": "broken", "gate_status": "NOT_EVALUATED"},
 }
 
 ESCALATION_KINDS = (

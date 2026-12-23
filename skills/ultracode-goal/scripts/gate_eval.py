@@ -68,6 +68,26 @@ Artifact resolution:
     <start path> -I -S -B <skill-root>/scripts/gate_eval.py --trace-output DIR \
         --profile production --story 61-6 --nfr DIR/nfr-assessment.md \
         --test-review DIR/test-review.md
+
+A damaged pin:
+    A per-story call, one with neither --rollup nor --epic-level, reads no gate
+    file while the pin library reads the pin of the repository it was started in
+    as broken (lib/pin_common.py, opt_in_state): it answers NOT_EVALUATED, so
+    `escalate`, with every other status null and one reason, which names the
+    files at fault and the ways out that work as things stand
+    (lib/launch_steps.py, damaged_pin): those files put back as they were, or a
+    broken-state ruling in /ucg-resolve and the new segment its launch opens, or
+    the launch that is due alone. That answer is a row of the kernel's one
+    vocabulary (lib/vocab.py, KEYED_DEFAULTS), and the printed keys are those the
+    same call prints otherwise. The repository is the one the working folder lies in,
+    never the one --trace-output lies in. A folder with no .git at or above it
+    is in none, and one that holds no pin was never pinned: both answer from
+    their gate files, as every roll-up and every epic-level call does. Where the
+    state cannot be told (a working folder that is gone, a .git that does not
+    read, a state root that cannot be placed, a pin a newer release wrote), the
+    call answers NOT_EVALUATED too, its one reason naming what does not read. The exit status is 0 all the same.
+    Only the call does so: evaluate(), which a story start runs to record the
+    outcome of the story before it, says what the gate files say.
 """
 
 from __future__ import annotations
@@ -94,8 +114,11 @@ start_check.self_check(1, __file__)
 import argparse
 import itertools
 import json
+import os
 import re
 from pathlib import Path
+
+from lib import launch_steps, pin_common, ucg_records, vocab
 
 GATE_VERDICT = {
     "PASS": "advance",
@@ -1454,7 +1477,86 @@ def rollup_gate(
     }
 
 
+def _answer(
+    args: argparse.Namespace,
+    verdict: str,
+    gate_status: str,
+    reasons: list[str],
+    *,
+    gate: dict | None = None,
+    nfr_status: str | None = None,
+    review_score: int | None = None,
+    sweep_scope: str | None = None,
+) -> dict:
+    """The object the call `args` prints: one key set for each set of options, whatever the answer is. A status that was
+    not read is null."""
+    gate = gate or {}
+    result = {
+        "verdict": verdict,
+        "gate_status": gate_status,
+        "p0_status": gate.get("p0_status"),
+        "p1_status": gate.get("p1_status"),
+        "overall_status": gate.get("overall_status"),
+        "nfr_status": nfr_status,
+        "review_score": review_score,
+        # Machine-readable, because the `reasons` wording explicitly is not
+        # (docs/_internal/STABILITY.md). Without this key a consumer cannot tell
+        # an advance that ANDed both production signals from one that skipped
+        # them, and `nfr_status: null` alone does not say which.
+        "epic_level": bool(getattr(args, "epic_level", False)),
+    }
+    if getattr(args, "tests_ran", None) is not None:
+        # Present exactly when --tests-ran was supplied, absent otherwise - so
+        # the printed shape of every pre-flag invocation is unchanged (the
+        # stability policy classes a new key in a documented invocation's JSON
+        # as a shape change; a caller only sees this one by opting in). The
+        # value is the recognised scope= reading, or null when none was.
+        result["sweep_scope"] = sweep_scope
+    if getattr(args, "cycle_profile", None) is not None:
+        # Same conditional-presence contract as sweep_scope, same reason.
+        result["cycle_profile"] = args.cycle_profile
+    # reasons goes last, after any conditional keys, so the printed object
+    # reads verdict-first, evidence-last exactly as the documented examples
+    # show. Key ORDER is cosmetic; the contract is the key SET.
+    result["reasons"] = reasons
+    return result
+
+
+def _working_folder() -> Path:
+    """The real path of the folder this call was started in; an OSError whose words say so where it was removed since."""
+    try:
+        return Path(os.path.realpath(os.getcwd()))
+    except OSError as error:
+        said = f"the folder this call was started in is gone or cannot be read ({error.strerror})"
+        raise OSError(f"{said}: make the call again from a folder that is there") from None
+
+
+def _default_here(args: argparse.Namespace) -> dict | None:
+    """What the keyed default (lib/vocab.py, KEYED_DEFAULTS) has this call answer in place of the verdict its gate files
+    give, as the module docstring says; None where they decide: for a roll-up and an epic-level call, from a folder in no
+    repository, and while the opt-in state of the working folder's repository is another than the row's."""
+    row = vocab.KEYED_DEFAULTS.get("broken-pin")
+    if row is None or args.epic_level:  # a roll-up is an epic-level call: main() refuses --rollup without --epic-level
+        return None
+    try:
+        here = _working_folder()
+        if not any(os.path.lexists(folder / ".git") for folder in (here, *here.parents)):
+            return None
+        common_dir = ucg_records.find_common_dir(here)
+        (state, _entries), faults = pin_common.read_state(common_dir)
+    except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError, ValueError) as error:
+        # A pin a newer release wrote is a ValueError. A state that cannot be told is never read as sound.
+        said = f"it cannot be told whether this repository's pin is damaged: {str(error).rstrip('.')}"
+    else:
+        if state != row["state"]:
+            return None
+        said = launch_steps.damaged_pin(common_dir, faults, launch_steps.folders_up(here, launch_steps.top_level(here)))
+    reason = f"{pin_common.DAMAGED_PIN}: no gate file was read, since {said}."
+    return _answer(args, GATE_VERDICT[row["gate_status"]], row["gate_status"], [reason])
+
+
 def evaluate(args: argparse.Namespace) -> dict:
+    """The answer the gate files of the call `args` give, whatever the state of the repository's pin is."""
     reasons: list[str] = []
     trace_output = Path(args.trace_output)
 
@@ -1514,35 +1616,9 @@ def evaluate(args: argparse.Namespace) -> dict:
         )
         verdict = "reloop"
 
-    result = {
-        "verdict": verdict,
-        "gate_status": gate_status,
-        "p0_status": gate["p0_status"],
-        "p1_status": gate["p1_status"],
-        "overall_status": gate["overall_status"],
-        "nfr_status": nfr_status,
-        "review_score": review_score,
-        # Machine-readable, because the `reasons` wording explicitly is not
-        # (docs/_internal/STABILITY.md). Without this key a consumer cannot tell
-        # an advance that ANDed both production signals from one that skipped
-        # them, and `nfr_status: null` alone does not say which.
-        "epic_level": bool(getattr(args, "epic_level", False)),
-    }
-    if tests_ran is not None:
-        # Present exactly when --tests-ran was supplied, absent otherwise - so
-        # the printed shape of every pre-flag invocation is unchanged (the
-        # stability policy classes a new key in a documented invocation's JSON
-        # as a shape change; a caller only sees this one by opting in). The
-        # value is the recognised scope= reading, or null when none was.
-        result["sweep_scope"] = sweep_scope
-    if cycle_profile is not None:
-        # Same conditional-presence contract as sweep_scope, same reason.
-        result["cycle_profile"] = cycle_profile
-    # reasons goes last, after any conditional keys, so the printed object
-    # reads verdict-first, evidence-last exactly as the documented examples
-    # show. Key ORDER is cosmetic; the contract is the key SET.
-    result["reasons"] = reasons
-    return result
+    return _answer(
+        args, verdict, gate_status, reasons, gate=gate, nfr_status=nfr_status, review_score=review_score, sweep_scope=sweep_scope
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -1664,7 +1740,7 @@ def main(argv: list[str] | None = None) -> int:
             "per-story gate"
         )
 
-    result = evaluate(args)
+    result = _default_here(args) or evaluate(args)
     print(json.dumps(result, indent=2))
     return 0
 

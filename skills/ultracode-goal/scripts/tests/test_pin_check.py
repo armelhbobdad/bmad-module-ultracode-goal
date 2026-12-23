@@ -110,6 +110,8 @@ _SETTINGS = ".claude/settings.local.json"
 _HEX = re.compile(r"[0-9a-f]{64}")
 # The kind of the check, as a RED id starts with it, and an id of that kind.
 _KIND = "pin-mismatch"
+# The checks a pin pair the pin library reads as broken fails: this one, and the one of a damaged pin with its own reason.
+_BROKEN_PAIR = ["pin", "damaged_pin"]
 _RED_ID = f"{_KIND}:_bmad-output/implementation-artifacts/{_FIRST}.md:0123456789ab"
 # What every reason of the check ends with, and the re-pin it names, each in the words an operator reads.
 _ESCALATE_FIRST = (
@@ -458,6 +460,13 @@ def _declare(pinned) -> None:
 
 
 _DUE = "the segment launch that is due"
+# The ways out taken from a pin pair the pin library reads as broken.
+_OUT_OF_A_BROKEN_PAIR = {
+    "a-pin-copy-put-back",
+    "a-broken-state-ruling-over-a-pin-copy-that-is-gone",
+    "the-due-launch-of-a-ruling-that-waits",
+    "the-due-launch-over-a-pin-a-launch-left-half-written",
+}
 # Each way out: what fails the check, words its reason must hold, words it must not, and what the operator then does.
 _WAYS_OUT = {
     "an-input-put-back": (
@@ -541,7 +550,7 @@ def test_each_way_out_clears_it(case, pin):  # noqa: F811
     fail, holds, lacks, take = _WAYS_OUT[case]
     undo = fail(pinned)
     seen = _start(pinned)
-    assert (seen.code, seen.failing) == (1, ["pin"]), seen.out["reasons"]
+    assert (seen.code, seen.failing) == (1, _BROKEN_PAIR if case in _OUT_OF_A_BROKEN_PAIR else ["pin"]), seen.out["reasons"]
     said = " ".join(seen.said)
     assert [words for words in holds if words not in said] == [] and [words for words in lacks if words in said] == [], said
     take(pinned, undo)
@@ -705,6 +714,8 @@ _NO_PIN_PROVEN = {
     "both-pin-copies-removed-with-the-histories-left",
     *(case for case in _DAMAGED if case.startswith("both-")),
 }
+# The damages both copies took alike, which the pin library reads as a sound pair: the pin check alone finds those.
+_READ_AS_SOUND = {case for case in _NO_PIN_PROVEN if not case.startswith("both-pin-copies-removed")}
 _UNREAD_INPUTS = {
     "teas-config-a-link-to-itself": lambda p: p.repo / _TEA_CONFIG,
     "the-plan-row-record-a-link-to-itself": _plan_rows,
@@ -714,9 +725,13 @@ _NEWER = {"pin-copy-1-of-a-newer-release": "pin-copy-1", "pin-copy-2-of-a-newer-
 
 def _untold(seen: _Seen, pinned, case: str) -> list[str]:
     """What the start `seen` fails to say of the damage `case`."""
-    problems = [] if (seen.code, seen.out["armed"], seen.failing) == (1, False, ["pin"]) else [f"the start passed, or {seen.failing} fail"]
+    broken = case in _DAMAGED and case not in _READ_AS_SOUND
+    failing = _BROKEN_PAIR if broken or case in _NEWER else ["pin"]
+    problems = [] if (seen.code, seen.out["armed"], seen.failing) == (1, False, failing) else [f"the start passed, or {seen.failing} fail"]
     check = seen.out["checks"].get("pin") or {"faults": [], "unread": None}
-    if not seen.said or any(_KIND not in reason for reason in seen.out["reasons"]):
+    # Beside its own reasons, a broken pair has the one of a damaged pin, and no other damage has one.
+    others = [reason.partition(":")[0] for reason in seen.out["reasons"] if reason not in seen.said]
+    if not seen.said or others != (["damaged-pin"] if broken else []):
         problems.append(f"the reasons are {seen.out['reasons']}")
     said = " ".join(seen.said)
     if case in _DAMAGED:
@@ -778,7 +793,9 @@ def test_unreadable_twin(case, pin, tmp_path):  # noqa: F811
             kind, held = None, None
             _leads_to_itself(_UNREAD_INPUTS[damage](pinned))
         seen = _start(pinned, scripts=scripts)
-        assert (seen.code, seen.out["armed"], seen.check["ok"]) == (0, True, True), (damage, seen.out["reasons"])
+        # The check of a damaged pin is another one, which a pin copy that does not read still fails.
+        left = ["damaged_pin"] if damage in _DAMAGED else []
+        assert (seen.code, seen.failing, seen.check["ok"], seen.said) == (1 if left else 0, left, True, []), (damage, seen.out["reasons"])
         assert _untold(seen, pinned, damage) != []
         if kind is not None:
             path = _places(pinned)[kind]
@@ -811,7 +828,7 @@ def test_settings_that_are_no_object_end_in_a_failed_check(pin_copy, held, pin):
         _places(pinned)["pin-copy-2"].unlink()
     (pinned.repo / _SETTINGS).write_text(held, encoding="utf-8")
     seen = _start(pinned)
-    assert (seen.code, seen.failing) == (1, ["hooks", "pin"]), seen.err
+    assert (seen.code, seen.failing) == (1, ["hooks", *(["pin"] if pin_copy == "beside-a-sound-pin" else _BROKEN_PAIR)]), seen.err
     assert [item["input"] for item in seen.check["differences"]] == [_SETTINGS] and str(pinned.repo / _SETTINGS) in seen.said[-1]
     assert len(seen.said) == (1 if pin_copy == "beside-a-sound-pin" else 2) and seen.out["checks"]["hooks"]["settings_readable"] is False
 
@@ -997,7 +1014,8 @@ def test_opt_in_differs_is_mismatch(edit, where, pin):  # noqa: F811
     for path in places.values():
         _EDITS[edit](path, line)
     seen = _start(pinned)
-    assert (seen.code, seen.failing) == (1, ["pin"]), seen.out["reasons"]
+    # One copy edited alone leaves two histories that differ, which the pin library reads as broken.
+    assert (seen.code, seen.failing) == (1, ["pin"] if len(places) == 2 else _BROKEN_PAIR), seen.out["reasons"]
     # The pin copies are sound and every input is as pinned: the opt-in record alone fails the check.
     assert (seen.check["asked"], seen.check["differences"], seen.check["unread"]) == (True, [], None)
     # The copy that was edited is the one at fault, never the one that stands as it was.
@@ -1051,7 +1069,7 @@ def test_opt_in_entries_in_another_order_or_number_are_a_mismatch(case, pin):  #
     else:
         _swap(_histories(pinned)[1], second + first, first + second)
     seen = _start(pinned)
-    assert (seen.code, seen.failing) == (1, ["pin"])
+    assert (seen.code, seen.failing) == (1, ["pin"] if case == "an-entry-held-twice-in-one-copy" else _BROKEN_PAIR)
     faults = {item["witness"]: item["fault"] for item in seen.check["faults"]}
     assert faults == dict.fromkeys((_COPY, _HISTORY), "it holds the opt-in entries of the other copy in another order or number")
 
@@ -1070,10 +1088,13 @@ def test_a_history_copy_with_no_opt_in_entry_is_not_this_checks_to_fault(case, p
     pinned = pin()
     _NO_RECORD[case](pinned)
     assert _start(pinned).check["faults"] == []
-    # A changed input beside it is told alone, with ways out that name no reason that is not there.
+    # A changed input beside it is told alone by this check, and names no re-pin: the pin library reads the pair as broken,
+    # whose own reason, beside this one, names the one launch that writes over it.
     _add(pinned.repo / _TEA_CONFIG)
-    [said] = _start(pinned).said
-    assert _RE_PIN in said and "the reason on the pin" not in said, said
+    seen = _start(pinned)
+    [said] = seen.said
+    assert seen.check["faults"] == [] and seen.failing == _BROKEN_PAIR
+    assert _RE_PIN not in said and "let the segment launch that the reason on the pin leads to pin them" in said, said
 
 
 # ---------------------------------------------------------------------------
@@ -1410,17 +1431,18 @@ def test_non_kernel_form_hook_names_rearm(launch_repository, tmp_path):
 
 def _reason_of(reason: str) -> str:
     """Which check `reason` is of, by its first words."""
-    starts = {"UCG story skill(s) not installed": "skills", "Claude Code ": "version", _KIND: "pin", "UCG hook command is not in": "form"}
+    starts = {"UCG story skill(s) not installed": "skills", "Claude Code ": "version", _KIND: "pin", "damaged-pin": "damage", "UCG hook command is not in": "form"}
     return next((name for words, name in starts.items() if reason.startswith(words)), "other")
 
 
-# What fails the pin check, and how many reasons it gives beside the one on the story skill that is gone.
+# What fails the pin check, and the reasons this check gives with that of a damaged pin, in their order: the settings file
+# the test changes is an input that differs, wherever the inputs are compared.
 _REASONS = {
-    "a-changed-input": (lambda p: _add(p.repo / _TEA_CONFIG), 0),
-    "a-pin-copy-that-is-gone": (lambda p: _places(p)["pin-copy-2"].unlink(), 1),
-    "an-opt-in-record-edited": (lambda p: _edited(_histories(p)[0], _with_opt_in(p)), 1),
-    "an-input-that-does-not-read": (lambda p: _leads_to_itself(p.repo / _TEA_CONFIG), 0),
-    "a-pin-copy-a-newer-release-wrote": (lambda p: _edit_pin(_places(p)["pin-copy-2"], schema=2), 0),
+    "a-changed-input": (lambda p: _add(p.repo / _TEA_CONFIG), ["pin"]),
+    "a-pin-copy-that-is-gone": (lambda p: _places(p)["pin-copy-2"].unlink(), ["pin", "pin", "damage"]),
+    "an-opt-in-record-edited": (lambda p: _edited(_histories(p)[0], _with_opt_in(p)), ["pin", "pin", "damage"]),
+    "an-input-that-does-not-read": (lambda p: _leads_to_itself(p.repo / _TEA_CONFIG), ["pin"]),
+    "a-pin-copy-a-newer-release-wrote": (lambda p: _edit_pin(_places(p)["pin-copy-2"], schema=2), ["pin"]),
 }
 
 
@@ -1429,7 +1451,7 @@ def test_mismatch_says_escalate_first(case, pin):  # noqa: F811
     import ucg_git
 
     pinned = pin()
-    fail, more = _REASONS[case]
+    fail, of_the_pin = _REASONS[case]
     fail(pinned)
     # Beside it, every other check of the arming fails: the branch, the hooks, a story skill and the version.
     ucg_git.git(pinned.repo, "checkout", "-q", "main")
@@ -1440,7 +1462,7 @@ def test_mismatch_says_escalate_first(case, pin):  # noqa: F811
     shutil.rmtree(pinned.repo / ".claude" / "skills" / "ucg-create-story")
     (pinned.fixture.bin / "claude").write_text("#!/bin/sh\necho '2.1.200 (Claude Code)'\n", encoding="utf-8")
     reasons = _start(pinned).out["reasons"]
-    assert [_reason_of(reason) for reason in reasons] == ["skills", "version", *["pin"] * (1 + more), "form", "other", "other"], reasons
+    assert [_reason_of(reason) for reason in reasons] == ["skills", "version", *of_the_pin, "form", "other", "other"], reasons
     assert [reason for reason in reasons if _reason_of(reason) != "other" and not reason.endswith(_ESCALATE_FIRST)] == []
 
 

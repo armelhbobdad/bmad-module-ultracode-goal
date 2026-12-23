@@ -1769,6 +1769,32 @@
       ],
       "outside": "97d58181ba4aa55ee1b56a12cedc5c36e9f2c2d4c1fa9571457034b5958516c9",
       "words": "the preflight sentence on the resolved values gains the limit on failed rounds, so its digest in the reviewed list follows; it still names the turn ceiling as a value for the record"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_eval.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "e550c7e15ff35c8816fe498856216cacfd32450da544f4f394731f2cafedda63",
+      "words": "a per-story call answers NOT_EVALUATED while the pin library reads the pin of its repository as broken: four test functions are added, on that answer, on the call with the state no longer read, on the way out its reason names and on a folder in no repository, with the helpers that pin a throwaway repository and make the call; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_eval_rollup.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "63e3ea931507795d9b7aea4e7612a49795a7e971b16459c0c5ed1a077f27f272",
+      "words": "a roll-up and an epic-level call answer from their gate files whatever the pin reads as: one test function is added that holds both to it, with the calls and the answers it compares, and the file imports pytest for its parameters; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_red_ids.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "a14b206af81fc9392b0a9863fc850ae8fc34302aef5198ab8da0adf0d6cf8108",
+      "words": "the vocabulary gains the integrity RED of a damaged pin, so the pinned list of the kinds no close can drop, which one test function runs over, holds it too"
     }
   ]
 }

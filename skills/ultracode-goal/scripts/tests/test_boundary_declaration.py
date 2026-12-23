@@ -1769,7 +1769,8 @@ def test_a_launch_after_one_that_stopped_lists_the_segment_that_ended(launch_rep
 @pytest.mark.parametrize("case", ["", "a-story-started-in-the-second", "a-segment-record-that-does-not-read", "a-pin-history-copy-that-does-not-read"])
 def test_a_close_lists_every_segment_of_its_epic(case, launch_repository, tmp_path):
     """The first segment had a run of the Epic and a pin break, the second a run of another Epic and a pin break, and the
-    third, the current one, a re-arm. A record of a segment that does not read is an item, and refuses nothing."""
+    third, the current one, a re-arm. A record of a segment that does not read is an item, and refuses nothing. A
+    pin-history copy that does not read is one too, and the listing stands beside the refusal of a damaged pin."""
     pinned = _Closable(launch_repository, tmp_path)
     segments = []
     for epic in ("61", "62"):
@@ -1788,7 +1789,8 @@ def test_a_close_lists_every_segment_of_its_epic(case, launch_repository, tmp_pa
         _spoilt(_histories(pinned)[1])
     printed, done = pinned.tried(pinned.call(), pinned.close())
     close = printed[-1]["epic_close"]
-    assert close["closed"] is True, done.stderr
+    damaged = case == "a-pin-history-copy-that-does-not-read"
+    assert close["closed"] is not damaged and ("- damaged-pin: " in done.stderr) is damaged, done.stderr
     expected = [(segments[0], "pin-break"), *([(segments[1], "pin-break")] if case == "a-story-started-in-the-second" else []), (pinned.segment, "hooks-rearmed")]
     assert [(item["segment"], item["reason"]) for item in close["breaks_and_rearms"] if "reason" in item] == expected
     unread = {"a-segment-record-that-does-not-read": segments[:1], "a-pin-history-copy-that-does-not-read": [segments[0], pinned.segment]}

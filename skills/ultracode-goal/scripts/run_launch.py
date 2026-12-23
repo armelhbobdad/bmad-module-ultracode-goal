@@ -135,6 +135,12 @@ the run rules from the sessions of the Epic's runs launched before it. No other
 code writes that record. The close is refused, the run ended all the same, where
 one of these holds:
 
+- The pin library reads the repository's pin as broken (``opt_in_state`` in
+  ``lib/pin_common.py``). The refusal names the files at fault and the ways out that
+  work as things stand (``damaged_pin`` in ``lib/launch_steps.py``): those files put
+  back as they were, or a broken-state ruling in ``/ucg-resolve`` and the new segment
+  its launch opens, or the launch that is due alone; then the same call is made again,
+  in the same session.
 - The Epic's roll-up does not pass: ``gate_eval.py --rollup``, started as a process
   of its own on the folders the current segment's record holds, under the run's
   gate profile, answers neither ``advance`` nor ``defer``, or gives no answer.
@@ -156,7 +162,8 @@ segment a run of the Epic was launched in or a story of the Epic was started in,
 of the current one, in order. A list that cannot be read is null: ``breaks_and_rearms``
 is where the tip record of any segment does not read, which refuses the close as
 above. A segment record or a pin-history copy that does not read is an item of that
-list that says so, and refuses nothing.
+list that says so, and as one refuses nothing: the pin library reads the pin of such
+a copy as broken, which refuses the close as above.
 ``way_out`` says so where the close lifted the rules from the session. Exit 1 where
 the close is refused, each reason on stderr too. Made again in the same session,
 the call judges an Epic that is not closed yet once more, whether or not its run
@@ -823,6 +830,17 @@ def _append_close(common_dir: Path, run: dict, gate_status: str) -> None:
     record_io.append(log, {"schema": _CHAIN_SCHEMA, "entry": "epic-close", **held, "written_at": record_io.utc_time(moment)})
 
 
+def _damaged_pin(common_dir: Path) -> str:
+    """Why a pin the pin library reads as broken refuses the close, with the files at fault and the ways out
+    (launch_steps.damaged_pin); empty where it reads the pin otherwise."""
+    (state, _entries), faults = pin_common.read_state(common_dir)
+    if state != pin_common.BROKEN:
+        return ""
+    here = os.getcwd()
+    said = launch_steps.damaged_pin(common_dir, faults, launch_steps.folders_up(here, launch_steps.top_level(here)))
+    return f"{pin_common.DAMAGED_PIN}: {said}. Then make this call again, in this session"
+
+
 def _close_epic(common_dir: Path, segment: str | None, run: dict) -> dict:
     """Close the Epic of `run`, unless it was closed since the run's launch or something refuses it; what
     `--end --epic-close` prints of it."""
@@ -832,7 +850,7 @@ def _close_epic(common_dir: Path, segment: str | None, run: dict) -> dict:
         """What `step` gives; None where a record it needs cannot be read or written, which refuses the close."""
         try:
             return step(common_dir, *given)
-        except (record_io.RecordError, OSError) as error:
+        except (record_io.RecordError, ucg_records.StateRootError, OSError) as error:
             refused.append(f"{failed}: {error}")
             return None
 
@@ -841,8 +859,9 @@ def _close_epic(common_dir: Path, segment: str | None, run: dict) -> dict:
     steps = attempt("the step-log entries since the last pin cannot be read", _steps_since_the_pin, segment)
     breaks = attempt("the pin breaks and re-arms of the Epic's segments cannot be read", _breaks_and_rearms, segment, run["epic"])
     if not closed:
+        damaged = attempt("the state of the pin cannot be read", _damaged_pin)
         rollup, failed = attempt("the Epic's roll-up cannot be read", _rollup, segment, run) or (None, "")
-        refused += [reason for reason in (standing, failed) if reason]
+        refused += [reason for reason in (damaged, standing, failed) if reason]
         if not refused:
             attempt("the Epic-close record cannot be written", _append_close, run, rollup["gate_status"])
             closed = not refused
@@ -948,8 +967,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--epic-close",
         action="store_true",
-        help="With --end, close the Epic of the session's run too, where its roll-up passes and its branch's latest "
-        "remediation commit has a story start after it. A refused close exits 1, the run ended all the same.",
+        help="With --end, close the Epic of the session's run too, where the pin library does not read the "
+        "repository's pin as broken, its roll-up passes and its branch's latest remediation commit has a story start "
+        "after it. A refused close exits 1, the run ended all the same.",
     )
     args = parser.parse_args(argv)
     needed = {"--epic": args.epic, "--profile": args.profile, "--mode": args.mode}

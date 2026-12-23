@@ -67,7 +67,10 @@ so a pin pair it left half-written tells itself apart from one broken any
 other way (``half_written_by``), also where two or more launches stopped in a
 row since the last completed one (``half_made_since_launch``): pin copy 2 absent
 only before a first pin, and the pin-history copies holding no entry only where
-no record holds a ``launch`` entry. An entry of the run-history chain
+no record holds a ``launch`` entry. A pin break appends such an entry too, and
+once its pin is written a ``pin-break-consumed`` entry that closes it, so a pair
+a pin break left between its two pin copies is told apart the same way
+(``half_written_by_pin_break``). An entry of the run-history chain
 carries the pin digest under ``pin_digest`` too. ``refuse_newer_records``
 raises ``record_io.NewerSchemaError``, naming the file, where either pin copy
 or either pin-history copy holds a record a newer release wrote: every launch
@@ -143,16 +146,18 @@ asks it under the launch lock before it writes anything.
   an input lies. ``preflight_check.py --assert-armed`` fails a story start on
   any of them, under the kind ``PIN_MISMATCH``, and ``rearm.py`` prints them
   before it writes; ``RE_PIN`` names the re-pin that takes changed inputs as
-  pinned, for both.
+  pinned, for both. A state that reads ``broken`` fails that start under a kind
+  of its own, ``DAMAGED_PIN``.
 - ``witnesses(common_dir)`` is what each of the four files of the pin holds,
   as the broken-state ruling shows them (``resolve_write.py``): in a moved or a
   copied folder the state root's two are read below the state root pin copy 1
   still names (``ucg_records.old_root``), and left there. The readers of the
   current segment and its record take that root too (``root``), and so does
-  ``manifest`` (``state``) for the plan-row record. ``histories_go_on`` tells
-  whether a launch that does not start the pin-history copies afresh leaves
-  them agreeing. ``file_bytes`` reads a file only once it is no pipe or device,
-  whose read may never end, and every reader of the four files reads through it.
+  ``manifest`` (``state``) for the plan-row record. ``read_state(common_dir)`` is
+  the opt-in state with, where it reads ``broken``, which of the four files are at
+  fault and why; it refuses a record a newer release wrote in any of the four.
+  ``file_bytes`` reads a file only once it is no pipe or device, whose read may
+  never end, and every reader of the four files reads through it.
 - The way out of a refusal whose answer is a step-log entry is the step of
   `/ucg-resolve` that writes it (``resolve_step``), with the line the operator
   appends in a terminal outside the session (``operator_appends``) only where no
@@ -371,6 +376,8 @@ HISTORY_SCHEMA = 1
 SEGMENT_SCHEMA = 1
 # The kind of the failed check on a pin: the one RED kind of lib/vocab.py's on it, which no close drops.
 [PIN_MISMATCH] = [kind for kind in RED_KINDS if kind.startswith("pin-")]
+# The kind of the failed check on a pin this library reads as broken, which no close drops either.
+[DAMAGED_PIN] = [kind for kind in RED_KINDS if kind.startswith("damaged-")]
 # The re-pin that takes changed inputs as the pinned ones, as each report of a difference names it, and the one that is left
 # where no boundary declaration can be made. Neither writes a pin over a pair the pin library reads as broken:
 # BROKEN_PIN_WAY_OUT does.
@@ -471,6 +478,10 @@ LAUNCH_ENTRY = "launch"
 # The segment-record entry a launch or a pin break appends before it writes the pin: the pin's digest, and the hashes
 # of the pin-history entries it will append. A pin copy that names the segment and that digest is the one it wrote.
 PIN_WRITE_ENTRY = "pin-write"
+# The segment-record entries of a pin break: the first, whose name its `pin-write` entry gives as its `reason`, and the
+# closing one, which it appends last, once its pin and its pin-history entry are written.
+PIN_BREAK_ENTRY = "pin-break"
+PIN_BREAK_CLOSING = "pin-break-consumed"
 
 
 def segments_latest_first(common_dir, root: Path | None = None) -> list[str]:
@@ -613,7 +624,7 @@ def refuse_newer_records(common_dir) -> None:
             record_io.check(json.loads(file_bytes(path)), schema=PIN_SCHEMA)
         except record_io.NewerSchemaError as error:
             raise record_io.NewerSchemaError(f"{path}: {error}") from None
-        except (OSError, ValueError, RecordError):
+        except (OSError, ValueError, RecursionError):  # RecursionError: JSON nested too deep
             continue
     for kind in ("pin-history-copy", "pin-history"):
         path = record_path(kind, common_dir)
@@ -716,17 +727,35 @@ def witnesses(common_dir) -> list[dict]:
     return found
 
 
-def histories_go_on(common_dir) -> bool:
-    """Whether a launch that starts neither pin-history copy afresh leaves the two agreeing: they agree by the hashes the
-    current segment's record carries (histories_agree), so the launch adds the same lines to both, or neither holds a
-    byte, so it writes the first lines of both. A broken-state ruling's launch alone starts them afresh."""
-    try:
-        first, second = (_held(path) for path in _history_copies(common_dir))
-    except OSError:
-        return False
-    if not first and not second:
-        return True
-    return first is not None and second is not None and histories_agree(first, second, carried_hashes(common_dir))
+def serves_elsewhere(served: str, common_dir) -> str:
+    """The fault of a pin copy that serves the common dir `served` and not `common_dir`, in words."""
+    return f"it serves the git common dir {served}, not this repository's, {common_dir}, as in a folder that was moved or copied"
+
+
+def read_state(common_dir) -> tuple[OptInState, list[dict]]:
+    """The opt-in state (opt_in_state), and, where it reads broken, the files of the pin at fault: the `witness` of each
+    (WITNESS_KINDS), its `path` and the `fault`, in words. A file is at fault that is absent or cannot be read; pin copy 1
+    is where it serves another common dir; and both of a pair are where each reads and the two differ. None is where the
+    state is another. A file of the four a newer release wrote raises record_io.NewerSchemaError, naming it, also where
+    the pair reads as broken whatever that file holds."""
+    held = witnesses(common_dir)
+    state = opt_in_state(common_dir)
+    if state.state != BROKEN:
+        return state, []
+    faults = []
+    for item, other in zip(held, (held[1], held[0], held[3], held[2])):
+        if item["state"] == ABSENT:
+            fault = "it is absent"
+        elif item["state"] == UNREADABLE:
+            fault = f"it cannot be read: {item['reason']}"
+        elif item["witness"] == WITNESS_KINDS[0] and not same_common_dir(item["names"]["common_dir"], common_dir):
+            fault = serves_elsewhere(item["names"]["common_dir"], common_dir)
+        elif item["differs_from_pair"] and other["state"] == READ:
+            fault = "it differs from the other copy"
+        else:
+            continue
+        faults.append({"witness": item["witness"], "path": item["path"], "fault": fault})
+    return state, faults
 
 
 def pin_written(common_dir, segment: str) -> str | None:
@@ -764,6 +793,57 @@ def history_hashes(common_dir) -> frozenset[str]:
     return frozenset(held[0] & held[1])
 
 
+def _witness_bytes(common_dir) -> list[bytes | None] | None:
+    """The bytes of each of the four files of the pin (WITNESS_KINDS), None for one that is absent; None in their place
+    where one of them cannot be read."""
+    held: list[bytes | None] = []
+    for kind in WITNESS_KINDS:
+        try:
+            held.append(file_bytes(record_path(kind, common_dir)))
+        except FileNotFoundError:
+            held.append(None)
+        except OSError:
+            return None
+    return held
+
+
+def _pin_of(data: bytes | None, common_dir) -> dict | None:
+    """The pin the bytes `data` of a pin copy hold, when a reader takes it (pin_held); None for a copy that is absent, or
+    whose JSON is nested too deep to read."""
+    try:
+        return None if data is None else pin_held(data, common_dir)
+    except RecursionError:
+        return None
+
+
+def half_written_by_pin_break(common_dir) -> str | None:
+    """The segment whose pin break, stopped between its two pin copies, left the pin pair just as its write order leaves
+    it there; None where none did. The segment is the last completed launch's (last_launch_segment), the one a pin break
+    runs under, whether or not a launch after it stopped before it wrote a pin copy. Its record holds a `pin-write` entry
+    of a pin break with no `pin-break-consumed` entry after it, pin copy 1 names the segment and the digest that entry
+    holds, pin copy 2 holds other bytes that a reader takes as a pin, as it does before the pin break writes it, and the
+    two pin-history copies both hold entries and agree by the hashes that record carries. So a pin copy removed, one
+    damaged past reading, a pin-history copy removed or edited, and any damage after a launch or a pin break that
+    completed leave none."""
+    segment, held = last_launch_segment(common_dir), _witness_bytes(common_dir)
+    if held is None:
+        return None
+    begun: list = []
+    # With no completed launch, the path of its record names none, and there is no entry to read.
+    for entry in segment_entries(common_dir, str(segment)) or ():
+        if entry.get("entry") == PIN_BREAK_CLOSING:
+            begun = []
+        elif entry.get("entry") == PIN_WRITE_ENTRY and entry.get("reason") == PIN_BREAK_ENTRY:
+            begun.append(entry.get(PIN_DIGEST_KEY))
+    first, second = (_pin_of(data, common_dir) for data in held[:2])
+    if first is None or second is None or held[0] == held[1]:
+        return None
+    if first.get("segment") != segment or first.get(PIN_DIGEST_KEY) not in begun:
+        return None
+    histories = [data and record_io.whole_part(data) for data in held[2:]]
+    return segment if all(histories) and histories_agree(*histories, _carried_by(common_dir, segment)) else None
+
+
 def half_written_by(common_dir, segment: str) -> bool:
     """Whether the pin pair reads broken only as the launch of the segment `segment`, which wrote no `launch` entry,
     leaves it when stopped while it writes the pin in its order (pin copy 1, pin copy 2, then the pin-history
@@ -781,14 +861,9 @@ def half_written_by(common_dir, segment: str) -> bool:
     entries = segment_entries(common_dir, segment)
     if digest is None or entries is None or any(entry.get("entry") == LAUNCH_ENTRY for entry in entries):
         return False
-    held = []
-    for kind in ("pin-copy-1", "pin-copy-2", "pin-history-copy", "pin-history"):
-        try:
-            held.append(file_bytes(record_path(kind, common_dir)))
-        except FileNotFoundError:
-            held.append(None)
-        except OSError:
-            return False
+    held = _witness_bytes(common_dir)
+    if held is None:
+        return False
     first, second = held[0], held[1]
     histories = [None if data is None else record_io.whole_part(data) for data in held[2:]]
     fresh = not any(histories)
@@ -798,7 +873,7 @@ def half_written_by(common_dir, segment: str) -> bool:
         return False
 
     def written(data: bytes | None) -> bool:
-        pin = None if data is None else pin_held(data, common_dir)
+        pin = _pin_of(data, common_dir)
         return pin is not None and (pin.get("segment"), pin.get(PIN_DIGEST_KEY)) == (segment, digest)
 
     if fresh and first is None and second is None:
@@ -810,10 +885,10 @@ def half_written_by(common_dir, segment: str) -> bool:
     if second == first:
         return True
     if not fresh:
-        return pin_held(second, common_dir) is not None
+        return _pin_of(second, common_dir) is not None
     # Over no completed pin, pin copy 2 may hold the pin a launch stopped before this one, since the last completed
     # launch, wrote: two or more launches stopped in a row.
-    earlier = pin_held(second, common_dir)
+    earlier = _pin_of(second, common_dir)
     return earlier is not None and any(
         (earlier.get("segment"), earlier.get(PIN_DIGEST_KEY)) == (other, pin_written(common_dir, other))
         for other in half_made_since_launch(common_dir)

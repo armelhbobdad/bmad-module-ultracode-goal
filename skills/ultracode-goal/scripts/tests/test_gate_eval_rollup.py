@@ -40,6 +40,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 SCRIPTS = Path(__file__).resolve().parents[1]
 SCRIPT = SCRIPTS / "gate_eval.py"
 
@@ -956,3 +958,73 @@ def test_gate_md_documents_the_rollup_invocation() -> None:
     assert epic_cmd, "gate.md no longer shows an epic-level invocation"
     assert "--rollup" in epic_cmd and "--sprint-status" in epic_cmd
     assert "partial-by-design exception below binds `--rollup` unchanged" in gate_md
+
+
+# --- A broken pin -------------------------------------------------------------
+
+# The test of gate_eval.py that leaves the Epic's own calls their verdict, whatever the pin state is.
+_EPIC_CALLS_KEEP = "if row is None or args.epic_level:"
+_EPIC_ANSWER = {
+    "verdict": "advance",
+    "gate_status": "PASS",
+    "nfr_status": None,
+    "review_score": None,
+    "epic_level": True,
+}
+
+
+def _kept_problems(pinned, script: Path, trace: Path, *more: str) -> list[str]:
+    """How the call of the Epic `61`, started as a kernel call is in the pinned repository `pinned`, differs from the
+    verdict its stories' gate files give."""
+    named = ("--trace-output", str(trace), "--profile", "production", "--story", "61", "--epic-level", *more)
+    done = subprocess.run(
+        [pinned.start, "-I", "-S", "-B", str(script), *named],
+        cwd=pinned.repo,
+        env=pinned.fixture.env,
+        capture_output=True,
+        text=True,
+    )
+    if (done.returncode, done.stderr) != (0, ""):
+        return [f"it exits {done.returncode} and says {done.stderr!r}"]
+    answer = json.loads(done.stdout)
+    if set(answer) != _CONTRACT_KEYS:
+        return [f"its keys are {sorted(answer)}"]
+    if {key: answer[key] for key in _EPIC_ANSWER} != _EPIC_ANSWER:
+        return [f"it answers {answer}"]
+    return []
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "a-rollup",
+        "an-epic-level-call",
+        "seeded-a-rollup-of-a-script-that-applies-the-default-to-every-call",
+        "seeded-an-epic-level-call-of-a-script-that-applies-the-default-to-every-call",
+    ],
+)
+def test_broken_pin_rollup_keeps_verdict(case: str, launch_repository, tmp_path: Path, monkeypatch) -> None:
+    from launched_run import _Pinned, _copy_of_scripts, _records
+
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(launch_repository.state_base))
+    pinned = _Pinned(launch_repository, tmp_path)
+    trace, script, more = tmp_path / "trace", SCRIPT, ()
+    for story in ("61-1", "61-2"):
+        _gate(trace, story, "PASS")
+    if "rollup" in case:
+        more = ("--rollup", "--sprint-status", str(_sprint(tmp_path, {"61-1": "done", "61-2": "done"})))
+    else:
+        _gate(trace, "61", "PASS")
+    (pinned.state_root / "pin" / "history.jsonl").unlink()
+    _records()
+    from lib import pin_common
+
+    assert pin_common.opt_in_state(pinned.repo / ".git").state == "broken"
+    if case.startswith("seeded"):
+        script = _copy_of_scripts(tmp_path / "sample-mutant") / "gate_eval.py"
+        text = script.read_text(encoding="utf-8")
+        assert text.count(_EPIC_CALLS_KEEP) == 1
+        script.write_text(text.replace(_EPIC_CALLS_KEEP, "if row is None:"), encoding="utf-8")
+        assert any("NOT_EVALUATED" in problem for problem in _kept_problems(pinned, script, trace, *more))
+        return
+    assert _kept_problems(pinned, script, trace, *more) == []

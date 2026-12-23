@@ -181,6 +181,17 @@ whether the latest segment holds no completed launch, and
 ``launch_due(common_dir)`` whether preflight's segment launch is due, as
 preflight and ``rearm.py`` both tell it.
 
+Over a pin the pin library reads as broken (``pin_common.opt_in_state``), a
+launch that is due writes a new pin in two cases alone
+(``due_launch_over(common_dir)``): the step log holds a broken-state ruling no
+launch has consumed (``clearing_entry``), or a launch or a pin break stopped
+while it wrote the pin left the pair so (``half_written``), which that launch
+completes. ``damaged_pin(common_dir, faults, folders)`` is the one sentence that
+says a pin reads as broken: a story start, a per-story ``gate_eval.py`` call, the
+close of an Epic and that launch's refusal each give it, with which files are at
+fault, that a moved or a copied folder reads so too, and the ways out that work
+as things stand (``broken_pin_ways``).
+
 Step 10, ``list_step_log(common_dir, segment_id, since=...)``, lists every
 step-log entry since the last pin: from where the latest listing of the
 segment ``since`` that says where it ended, by an integer ``to``, and whose
@@ -1065,8 +1076,8 @@ def step_log_entries(common_dir) -> list[dict]:
 
 def red_overridable(red_id: str) -> bool:
     """Whether a close can drop the RED whose id is `red_id`: not where lib/vocab.py's RED_KINDS marks its kind, the part
-    of the id before its first colon, not overridable. Such an integrity RED's exits are restoring the input, a re-pin,
-    a tip ruling or a readable code host."""
+    of the id before its first colon, not overridable. Such an integrity RED's exits are restoring the input or the pin
+    file, a re-pin, a broken-state ruling and its launch, a tip ruling or a readable code host."""
     return vocab.RED_KINDS.get(red_id.partition(":")[0], {"overridable": True})["overridable"]
 
 
@@ -1112,8 +1123,8 @@ def attested(common_dir, path, entries: list[dict]) -> list[dict]:
 
 # The segment-record entries of a pin break: the first, which records its listing's digest, and the closing one, which
 # it writes last once its pin is written.
-PIN_BREAK_ENTRY = "pin-break"
-PIN_BREAK_CLOSING = "pin-break-consumed"
+PIN_BREAK_ENTRY = pin_common.PIN_BREAK_ENTRY
+PIN_BREAK_CLOSING = pin_common.PIN_BREAK_CLOSING
 # The segment-record entry of a boundary declaration: it counts where a step-log entry names it (attested).
 BOUNDARY_ENTRY = "boundary"
 
@@ -1206,15 +1217,98 @@ def launch_due(common_dir) -> bool:
 
 
 def clearing_entry(common_dir) -> dict | None:
-    """The step-log entry no launch has consumed that lets the launch that is due write a sound pin over a pin pair the
-    pin library reads as broken: the last broken-state ruling, since the launch that consumes one starts both pin-history
-    copies afresh; else the last pin-break ruling or declaration, only where the two copies can go on as they stand
-    (pin_common.histories_go_on), which those launches add their lines to. None where no entry does."""
-    pending = [entry for entry, _digest in pending_entries(common_dir)]
-    rulings = [entry for entry in pending if entry["entry"] == BROKEN_STATE_RULING]
-    if rulings:
-        return rulings[-1]
-    return pending[-1] if pending and pin_common.histories_go_on(common_dir) else None
+    """The step-log entry no launch has consumed that lets the launch that is due write a new pin over a pin pair the pin
+    library reads as broken: the last broken-state ruling, and no other entry. None where no such ruling waits."""
+    rulings = [entry for entry, _digest in pending_entries(common_dir) if entry["entry"] == BROKEN_STATE_RULING]
+    return rulings[-1] if rulings else None
+
+
+def half_written(common_dir) -> tuple[str, str] | None:
+    """What was stopped while it wrote the pin and left the pin pair so, "segment launch" or "pin break", and its segment,
+    where the segment launch that is due completes the pin with no broken-state ruling: the latest launch since the last
+    completed one that left it (pin_common.half_made_since_launch, pin_common.half_written_by), else the pin break that
+    did (pin_common.half_written_by_pin_break), while a launch is due (launch_due), as the ruling that break did not
+    consume makes one. None where neither did."""
+    for segment in pin_common.half_made_since_launch(common_dir):
+        if pin_common.half_written_by(common_dir, segment):
+            return "segment launch", segment
+    segment = pin_common.half_written_by_pin_break(common_dir)
+    return ("pin break", segment) if segment is not None and launch_due(common_dir) else None
+
+
+def due_launch_over(common_dir) -> str | None:
+    """Why the segment launch that is due may write a new pin over a pin pair the pin library reads as broken, in words: a
+    stopped write it completes (half_written), or the ruling that waits (clearing_entry). None where it may not."""
+    stopped = half_written(common_dir)
+    if stopped is not None:
+        what, segment = stopped
+        return f"the {what} of the segment {segment}, stopped while it wrote the pin, left the pin so"
+    if clearing_entry(common_dir) is not None:
+        return "the step log already holds a broken-state ruling no launch has consumed"
+    return None
+
+
+# The next step where the segment launch that is due writes a sound pin, with nothing more to decide.
+DUE_LAUNCH = "run preflight_check.py with the run's own options: the segment launch that is due writes a new pin"
+
+
+def log_no_launch_reads(common_dir) -> str | None:
+    """That no segment launch writes another pin, in words, naming the log, where the step log or a segment record does not
+    read as a launch reads it (read_log); None where each one does. A pipe or a device in the place of one is told before
+    anything reads it, which would never end."""
+    records = [
+        record_path("segment-record", common_dir, segment_id=segment, name=pin_common.SEGMENT_RECORD)
+        for segment in pin_common.segments_latest_first(common_dir)
+    ]
+    try:
+        for path in (record_path("step-log", common_dir), *records):
+            refuse_special_file(path)
+        refuse_unreadable_logs(common_dir, None)
+    except (OSError, record_io.RecordError) as unread:
+        return f"no segment launch writes another pin while a log it reads does not read ({unread})"
+    return None
+
+
+def put_back(files: int) -> str:
+    """The way out of a fault in `files` files of the pin that the operator takes alone: the guard refuses a session's
+    write there."""
+    return f"put the file{'' if files == 1 else 's'} back as {'it was' if files == 1 else 'they were'}, outside the session"
+
+
+def broken_pin_ways(common_dir, folders, files: int) -> str:
+    """The ways out of a pin the pin library reads as broken, each one that works as things stand, for a call given in one
+    of `folders` (way_to_entry): `files` files at fault put back, or the broken-state ruling and the launch that consumes
+    it; the launch that is due alone where it writes a new pin over the pair (due_launch_over). In a moved or a copied
+    folder the files are as UCG wrote them, and with `files` 0 none is named, so there is nothing to put back. While a log
+    a launch reads does not read, none launches, and the step of the ruling refuses."""
+    ruling = f"make {pin_common.BROKEN_PIN_WAY_OUT}: {way_to_entry(BROKEN_STATE_RULING, common_dir, folders)}"
+    ruling = f"{ruling}; then run preflight_check.py with the run's own options"
+    alone = files == 0 or old_root(common_dir) is not None
+    closed = log_no_launch_reads(common_dir)
+    if closed is not None:
+        return f"{closed}; once it reads, {ruling}" if alone else f"{put_back(files)}; {closed}"
+    due = due_launch_over(common_dir)
+    if due is not None:
+        return f"{DUE_LAUNCH}, since {due}"
+    return ruling if alone else f"{put_back(files)}, or {ruling}"
+
+
+def damaged_pin(common_dir, faults: list[dict], folders, so: str = "") -> str:
+    """What is said, by whatever meets it, of a pin the pin library reads as broken, `faults` being which files are at
+    fault (pin_common.read_state): those files, each by its path with its fault; `so`, what follows from it for the caller,
+    where it says so; that a moved or a copied folder reads so too; and the ways out (broken_pin_ways). One sentence after
+    another, with no period after the last, so that a caller can add to it."""
+    listed = "; ".join(f"{fault['witness']}, {fault['path']}: {fault['fault']}" for fault in faults)
+    return (
+        f"the pin library reads this repository's pin as broken{f' ({listed})' if listed else ''}{so}. A moved or a copied "
+        f"repository folder reads as a damaged pin too. The way out: {broken_pin_ways(common_dir, folders, len(faults))}"
+    )
+
+
+def folders_up(here, top) -> list[str]:
+    """Each folder from `here` up to the top of its checkout, `top`, the nearest first."""
+    folder = Path(os.path.realpath(here))
+    return [str(each) for each in (folder, *folder.parents) if each == Path(top) or Path(top) in each.parents]
 
 
 def list_step_log(common_dir, segment_id: str, *, since: str | None) -> tuple[dict, str]:

@@ -226,8 +226,9 @@ kernel-form class:
   launch may wait for. It names preflight's call as the way out; where the
   pin library reads the pin pair as broken (the fenced copy of
   pin_pair_sound), it names first the way out the pin library gives for a
-  broken pin (BROKEN_PIN_WAY_OUT), which that launch consumes: the step of
-  `/ucg-resolve` that writes the entry (resolve_step), with the line the
+  broken pin (BROKEN_PIN_WAY_OUT), a broken-state ruling, the one entry that
+  lets a launch write over such a pair: the step of
+  `/ucg-resolve` that writes that ruling (resolve_step), with the line the
   operator appends to the step log in a terminal outside the session only
   where this guard can write no handoff slot for that step. It never falls
   back to 8.0.0's rules on a pinned repository.
@@ -655,8 +656,13 @@ DENY_KINDS: dict[str, str | None] = {
 
 RED_KINDS: dict[str, dict[str, bool]] = {
     "pin-mismatch": {"overridable": False},
+    "damaged-pin": {"overridable": False},
     "hook-silencer": {"overridable": False},
     "unexplained-tip-move": {"overridable": False},
+}
+
+KEYED_DEFAULTS: dict[str, dict[str, str]] = {
+    "broken-pin": {"state": "broken", "gate_status": "NOT_EVALUATED"},
 }
 
 ESCALATION_KINDS = (
@@ -8465,8 +8471,8 @@ def _hook_script_gate(command: str) -> None:
 # The kernel script that launches a segment, and so writes a segment record.
 _PREFLIGHT = "preflight_check.py"
 # The two kernel scripts the kernel-form rule lets through on a pinned repository where no segment folder holds a readable
-# record with a start path: that one, and the one that records the operator's entry a launch over a broken pin pair, or
-# over a sound one with a pinned file changed, waits for.
+# record with a start path: that one, and the one that records the operator's entry a launch waits for, a broken-state
+# ruling over a broken pin pair, any entry a launch consumes over a sound one with a pinned file changed.
 _NO_START_SCRIPTS = (_PREFLIGHT, "resolve_write.py")
 
 
@@ -8487,7 +8493,7 @@ def _no_start_gate(command: str) -> None:
     _NO_START_SCRIPTS in the kernel start form on the start path the guard's own hook command names. The deny names
     preflight, whose segment launch writes a record, as the way out where the pin library reads the pin pair as sound,
     and the way out it gives for a broken pin first where it does not, since a launch writes a pin over a broken pair
-    only where the step log holds an entry no launch has consumed: the step of `/ucg-resolve` that writes that entry,
+    only where the step log holds a broken-state ruling no launch has consumed: the step of `/ucg-resolve` that writes it,
     and the line the operator appends outside the session only where this guard can write no handoff slot for it (its own
     hook command names no start path, or the session's process cannot be told)."""
     own = _own_start()
@@ -8506,9 +8512,8 @@ def _no_start_gate(command: str) -> None:
         hands_off = own is not None and _session_process() is not None
         way_out = (
             "the pin library reads this repository's pin pair (its two pin copies and their pin histories) as "
-            "broken, so a launch writes a new pin over it only where the step log holds an entry no launch has "
-            "consumed: a broken-state ruling, or a pin-break ruling or a boundary declaration already there, which "
-            f"lets the launch run too. The way out: {BROKEN_PIN_WAY_OUT}: "
+            "broken, so a launch writes a new pin over it only where the step log holds a broken-state ruling no "
+            f"launch has consumed. The way out: {BROKEN_PIN_WAY_OUT}: "
             f"{resolve_step('broken-state-ruling', _pinned_common_dir(), hands_off)}. "
             + (f"{writer}. " if hands_off else "")
             + f"Then run {preflight}."
