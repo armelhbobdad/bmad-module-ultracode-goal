@@ -221,22 +221,23 @@ def test_reads_old_root_writes_new(script, what, pin, tmp_path):  # noqa: F811
     old, new = moved.old_root, moved.state_root
     assert old == _places(moved)["pin-copy-2"].parents[1] and new == _key_root(moved) != old
     if what == "slot":
-        # With a slot in the old root the call goes on; with none there it names the folder it looked in.
+        # With a slot in the old root the call goes on; with none there it names the folder it looked in. The call with none
+        # is a session's too, no guard before it: a script with no `claude` process above it looks in no folder, and what
+        # runs the tests may have one above it or none.
         asked = moved.call(_preflight_words(moved)) if script == "preflight" else _write(moved, "sample\n", kind="sample-bare-step")
         done = moved.session(asked).done
         if script == "resolve-write":
             assert done.returncode == 0 and _entries(_log(moved))[-1]["session_id"] == _stand_in().SESSION_ID, done.stderr
             assert _stand_in().slots(old / "runs" / "handoff") == {} and not (new / "runs").exists()
-            said = _direct(moved, script).stderr
+            alone = _writer_words(moved)
         else:
             # Preflight takes a slot at a story start: the one the guard left for that call is under the old root.
             words = [*_preflight_words(moved), "--assert-armed", "--story", "61-1-sample-story"]
             started = moved.session(moved.call(words)).done
             assert "found no fresh handoff slot" not in started.stderr, started.stderr
             assert [name for name in _stand_in().slots(old / "runs" / "handoff") if name.endswith(_words_key(words))] == []
-            said = subprocess.run(
-                [moved.start, *_KERNEL_FLAGS, *words], cwd=moved.repo, env=moved.env, capture_output=True, text=True, timeout=180
-            ).stderr
+            alone = [moved.start, *_KERNEL_FLAGS, *words]
+        said = moved.session(shlex.join(alone)).done.stderr
         assert f"in {old / 'runs' / 'handoff'}" in said and "found no fresh handoff slot" in said, said
         return
     if what == "start-path":
