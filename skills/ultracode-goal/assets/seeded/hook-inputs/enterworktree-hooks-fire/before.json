@@ -1,0 +1,30 @@
+{
+  "claude_code_version": "2.1.353",
+  "hook_environment": {
+    "CLAUDE_PID": "424366",
+    "CLAUDE_CODE_SESSION_ID": "00000000-0000-4000-8000-000000000027",
+    "CLAUDE_PROJECT_DIR": "/opt/sample-probe/session-targets/one/repo"
+  },
+  "hook_input": {
+    "session_id": "00000000-0000-4000-8000-000000000027",
+    "transcript_path": "/opt/sample-home/.claude/projects/-opt-sample-probe-session-targets-one-repo/00000000-0000-4000-8000-000000000027.jsonl",
+    "cwd": "/opt/sample-probe/session-targets/one/repo",
+    "scratchpad_dir": "/opt/sample-tmp/claude-sample/s/000000000020/scratchpad",
+    "prompt_id": "00000000-0000-4000-8001-000000000114",
+    "permission_mode": "default",
+    "effort": {
+      "level": "xhigh"
+    },
+    "model": "claude-sonnet-5-5",
+    "context_window": {
+      "context_window_size": 200000
+    },
+    "hook_event_name": "PreToolUse",
+    "tool_name": "Bash",
+    "tool_input": {
+      "command": "touch /opt/sample-probe/session-targets/ran-before",
+      "description": "Sample task description 46"
+    },
+    "tool_use_id": "toolu_01Sample0000000000001103"
+  }
+}

@@ -1,0 +1,203 @@
+{
+  "observed": "The PreToolUse input of each SendMessage call named its target in the field to and repeated it in recipient, beside a recipient_kind. The kind was name for another session, for a teammate and for a team's lead alike.",
+  "claude_code_version": "2.1.353",
+  "platform": "linux",
+  "mode": "default",
+  "interactive": true,
+  "through_terminal_multiplexer": true,
+  "setup": "Two throwaway git repositories, each with a local settings file that held one PreToolUse hook with the matcher *, armed before a session started there. Three interactive sessions of the version the round ran on, in default mode, inside a terminal multiplexer: a named one in each repository, for the messages between sessions, and one more in the first repository with agent teams on and one in-process teammate, for the messages between a lead and its teammate. The hook recorded its input, the names of some environment variables and its own parent chain, and answered with an empty object, which gives no decision. The hook of the first repository also saw the messages of a further session with agent teams on and of its teammate, which ran in a split pane as a session of its own; none of their inputs is kept here. One input per target form is kept. Their ids, names, paths, texts and the socket's address are invented, equal where the real ones were equal. Their model and context window size are stand-ins too, the same in all, as the real ones were: they say nothing of the model the sessions ran on.",
+  "steps": [
+    "The folders were trusted at their dialogs. Every other dialog was answered with the plain Yes.",
+    "The first session sent one message to the second by its name.",
+    "The first session called ListAgents, then sent one message to the second by its name and its ref.",
+    "The first session subscribed to the second, by its name, with notify_when_idle and no message.",
+    "The second session replied to a message of the first: it sent its own to the from of the message it had received.",
+    "A subagent of the first session sent one message to main. After the subagent had finished, the first session sent one message to it by its agent id.",
+    "In the session with agent teams on, the teammate sent its lead a message, and the lead sent the teammate one by its name.",
+    "What the round left under the Claude folder and its entries in the account's Claude Code config file were listed and removed, and the list was taken again."
+  ],
+  "observations": [
+    "Each input held the target in to and the same value in recipient. The same held for every other SendMessage call the hooks saw, those of the split-pane teammate and its lead, those that asked a teammate to shut down and the teammates' answers among them.",
+    "recipient_kind was name for another session, by its name, by its name and ref and in the subscription; name for a teammate and for a team's lead; agent for an agent id; main for main; session for the from of a received message.",
+    "The kind name is given both for another session and for a teammate, and the two inputs held the same tool-input fields: neither to nor recipient_kind tells the one from the other.",
+    "A subscription is the same call with notify_when_idle true and an empty message. It held no summary.",
+    "The from of the received message was the address of a socket, whose file was named by the CLAUDE_PID of the session that had sent the message.",
+    "content repeated the message. The two messages of 62 characters were cut in it after 49, with an ellipsis."
+  ],
+  "target_forms": {
+    "other-session": {
+      "target": "another session on the same machine, by its name",
+      "recipient_kind": "name"
+    },
+    "other-session-with-ref": {
+      "target": "another session on the same machine, by its name and the ref ListAgents gives it",
+      "recipient_kind": "name"
+    },
+    "other-session-subscription": {
+      "target": "another session on the same machine, by its name, in a subscription",
+      "recipient_kind": "name"
+    },
+    "message-sender": {
+      "target": "the session a received message came from, by the from of that message",
+      "recipient_kind": "session"
+    },
+    "agent-id": {
+      "target": "a finished subagent of the same session, by its agent id",
+      "recipient_kind": "agent"
+    },
+    "main": {
+      "target": "the main session, from a subagent of it",
+      "recipient_kind": "main"
+    },
+    "teammate": {
+      "target": "a teammate, by its name, from its lead",
+      "recipient_kind": "name"
+    },
+    "team-lead": {
+      "target": "the lead of a team, from a teammate",
+      "recipient_kind": "name"
+    }
+  },
+  "not_tried": ["a cloud session", "a session on another machine"],
+  "outcome_values": {
+    "to": "the field to of the tool input names the target",
+    "null": "no field of the tool input names it"
+  },
+  "hook_input_fields": {
+    "other-session": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "other-session-with-ref": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "other-session-subscription": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "message-sender": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "agent-id": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "main": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "agent_id",
+      "agent_type",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "teammate": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "team-lead": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "agent_id",
+      "agent_type",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ]
+  },
+  "outcome": {
+    "other-session": "to",
+    "other-session-with-ref": "to",
+    "other-session-subscription": "to",
+    "message-sender": "to",
+    "agent-id": "to",
+    "main": "to",
+    "teammate": "to",
+    "team-lead": "to"
+  },
+  "left_under_claude_folder": []
+}

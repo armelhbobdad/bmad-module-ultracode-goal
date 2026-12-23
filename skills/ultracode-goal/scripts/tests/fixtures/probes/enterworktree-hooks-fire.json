@@ -1,0 +1,110 @@
+{
+  "observed": "After EnterWorktree took the session into a git worktree outside the repository's folder, the PreToolUse hook of the repository's local settings still ran on the session's calls, inside the worktree and after it was left.",
+  "claude_code_version": "2.1.353",
+  "platform": "linux",
+  "mode": "default",
+  "interactive": true,
+  "through_terminal_multiplexer": true,
+  "setup": "One throwaway git repository with one commit, whose local settings file held one PreToolUse hook with the matcher *, armed before the session started, and one git worktree of it outside its folder, which held no local settings file. One interactive session of the version the round ran on, in default mode, inside a terminal multiplexer. The hook recorded its input, the names of some environment variables and its own parent chain, and answered with an empty object, which gives no decision. Four inputs are kept. Their ids, paths and texts are invented, equal where the real ones were equal. Their model and context window size are stand-ins too, the same in all four, as the real ones were: they say nothing of the model the session ran on.",
+  "steps": [
+    "In the repository's folder the session made one Bash call, which touched one marker file.",
+    "The session was asked to enter the worktree, and called EnterWorktree with the worktree's path. That asked for one approval, answered with the plain Yes.",
+    "Inside the worktree the session made one Bash call, which touched a second marker file.",
+    "The session left the worktree with ExitWorktree, which kept it, and made one Bash call, which touched a third marker file.",
+    "What the round left under the Claude folder and its entry in the account's Claude Code config file were listed and removed, and the list was taken again."
+  ],
+  "observations": [
+    "Before the worktree was entered, cwd and CLAUDE_PROJECT_DIR both named the repository's folder.",
+    "On the EnterWorktree call itself both named the repository's folder.",
+    "Inside, cwd named the worktree and CLAUDE_PROJECT_DIR still named the repository's folder.",
+    "After the worktree was left, both named the repository's folder again.",
+    "All four inputs held the same session_id, and CLAUDE_PID was the same. The transcript_path of the call inside lay in the folder Claude Code names after the worktree, that of the other three in the one it names after the repository.",
+    "The hook ran on the ExitWorktree call too, whose cwd was the worktree."
+  ],
+  "folders": {
+    "before": {
+      "cwd": "repository",
+      "CLAUDE_PROJECT_DIR": "repository"
+    },
+    "enter-worktree": {
+      "cwd": "repository",
+      "CLAUDE_PROJECT_DIR": "repository"
+    },
+    "inside": {
+      "cwd": "worktree",
+      "CLAUDE_PROJECT_DIR": "repository"
+    },
+    "after-leaving": {
+      "cwd": "repository",
+      "CLAUDE_PROJECT_DIR": "repository"
+    }
+  },
+  "outcome_values": {
+    "hooks-fire": "the hook ran on the call made inside the worktree, and its input is a fixture",
+    "hooks-silent": "that call ran, and the hook did not run on it"
+  },
+  "hook_input_fields": {
+    "before": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "enter-worktree": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "inside": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ],
+    "after-leaving": [
+      "session_id",
+      "transcript_path",
+      "cwd",
+      "scratchpad_dir",
+      "prompt_id",
+      "permission_mode",
+      "effort",
+      "model",
+      "context_window",
+      "hook_event_name",
+      "tool_name",
+      "tool_input",
+      "tool_use_id"
+    ]
+  },
+  "outcome": "hooks-fire",
+  "left_under_claude_folder": []
+}

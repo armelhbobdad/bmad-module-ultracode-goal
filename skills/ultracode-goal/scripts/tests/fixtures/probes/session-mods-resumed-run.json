@@ -1,0 +1,36 @@
+{
+  "observed": "An interactive session wrote a mod into its own mods folder, ended, and was resumed by its id. After the resume the session id was the one before it, the mods folder was still the one named by that id, and the mod loaded again without a question.",
+  "claude_code_version": "2.1.353",
+  "platform": "linux",
+  "mode": "default",
+  "interactive": true,
+  "through_terminal_multiplexer": true,
+  "setup": "One throwaway git repository whose local settings file held one PreToolUse hook with the matcher *, armed before the session started, and beside the repository the three files of a small mod that adds one slash command, which prints a fixed line. One interactive session of the version the round ran on, inside a terminal multiplexer, ended once and resumed by its id. A reading was taken before the resume and one after it: the session id from the hook input of one Bash call, the session's mods folder from a listing, and whether the mod had loaded from what its slash command printed. The Bash call of each reading was made in default mode, as its hook input says. Between the two calls the session was in auto mode for a while, until it ended, and no capture shows the mode in which the listing and the slash command before the resume were made. The session id and the folder's path are invented, equal where the real ones were equal.",
+  "steps": [
+    "The folder was trusted at its dialog, and the session made one Bash call, an echo of one word.",
+    "The session was asked to write the mod into its own mods folder, a word-for-word copy of the three files. The prompt for a read-only listing of their source folder and the prompt for each of the three files were answered with the plain Yes, the one for the third file by a person at the terminal.",
+    "Before the third file Claude Code asked once whether to turn on the mods Claude writes in the session. The answer was Turn them on.",
+    "One later prompt, for a comparison of the files and a validation of the mod, was answered by a person at the terminal with Yes, and switch to auto mode. The session was in auto mode from then until it ended.",
+    "Before the session ended, the mod's slash command was typed and the session's mods folder was listed.",
+    "The session was resumed by its id, started in default mode. It made one more Bash call, an echo of another word; the mod's slash command was typed again, and the mods folders were listed again.",
+    "What the round left under the Claude folder and its entry in the account's Claude Code config file were listed and removed, and the list was taken again."
+  ],
+  "observations": [
+    "The hook input held the same session_id and the same transcript_path before and after the resume. CLAUDE_PID was another one after it.",
+    "The mods folder was the one named by that session id, under the dev-mods folder of the Claude folder, before and after the resume. After it the folder held the same content, the one mod, and dev-mods held no other folder.",
+    "The mod loaded before the resume and after it: its slash command printed its line both times. The resume asked nothing about mods.",
+    "The hook input of each reading's Bash call gave default as its permission_mode.",
+    "Claude Code itself added a tsconfig.json and a .claude-plugin/types folder beside the mod's three files."
+  ],
+  "outcome_values": {
+    "kept": "session_id: the hook input after the resume carries the session_id the one before it carried",
+    "changed": "session_id: it carries another one",
+    "keyed-by-session-id": "mods_folder: in each reading the session's mods folder is the one named by the session_id of that reading",
+    "other": "mods_folder: in one reading or both it is another folder"
+  },
+  "outcome": {
+    "session_id": "kept",
+    "mods_folder": "keyed-by-session-id"
+  },
+  "left_under_claude_folder": []
+}
