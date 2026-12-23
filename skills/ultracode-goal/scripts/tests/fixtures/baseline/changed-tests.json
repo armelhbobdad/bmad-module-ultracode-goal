@@ -1993,6 +1993,18 @@
       ],
       "outside": "c929d4450f0ba46b36b89fdbc0ea61f1d3227cfc902d898b3a29c05f4707d21b",
       "words": "the pinned sentences on a call of the writer hold one more: where the call exits 0 and says that the bytes after the step log's last whole entry decide nothing, the session shows the operator that line; the sentences pinned before are as they were"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_execute_undrivable_row.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_a_resume_stops_on_every_open_sidecar_but_the_two_handoffs": "42f5cbb1ca60a90f2cd5eedf8e6cee1b5c2ef4b02ee609abfab57bf1726b3ae9"
+      },
+      "outside": "fbddb4fac2f5db5c883807311b503b826ab5a08ad6f1348ba2cc672c724e71b5",
+      "words": "the reader of a story's sidecar and the two kinds a resume does not stop on moved from preflight_check.py to lib/escalations.py, so the case reads them from that module's table, where it searched the text of preflight_check.py, and checks that preflight_check.py takes the reader from there and names no kind itself; the two kinds, and the third a resume stops on, are as they were"
     }
   ]
 }
