@@ -326,6 +326,11 @@ _SAID = {
         "Where an 8.x release armed the hooks, keep other Claude Code sessions on the project closed while a story is current.",
         "Keep other Claude Code sessions on the project closed while a story is current.",
     ),
+    "what-reports-a-child-row-below-its-parent": (
+        _SKILL + "references/execute.md",
+        "so Stage 2 of the next run reports it uncovered (a resume that goes straight to Execute does not run that check).",
+        "so preflight's next check, a resume's included, reports it uncovered.",
+    ),
 }
 
 

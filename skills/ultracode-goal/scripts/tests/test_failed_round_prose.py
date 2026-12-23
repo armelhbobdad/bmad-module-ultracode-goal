@@ -306,15 +306,18 @@ def _after_a_gate_grant(gate: str, execute: str) -> None:
 
 
 def _after_a_grant_that_names_no_loop(gate: str, execute: str) -> None:
-    """The stop came at a plain start: the first start after the grant has no loop to resume at."""
+    """The stop came at a plain start, or no entry says where it came: the first start after the grant has no loop to
+    resume at in either case, and only the first says where the stop came."""
     assert _in_order(
         _limit_stop(execute),
-        "Where that line names no loop, the stop came at a plain start, and the first start after the grant is a plain "
-        "story start through step 1 below",
+        "Where that line names no loop (the stop came at a plain start), or says that the loop is not known, the first "
+        "start after the grant is a plain story start through step 1 below",
         "which reads the story's last gate artifacts as any start does",
     )
     line = _PREFLIGHT._grant_line("61-1-sample-story", _PREFLIGHT.ucg_records.Grant({}, True, None))
     assert line.endswith("recorded no fix-round loop.")
+    line = _PREFLIGHT._grant_line("61-1-sample-story", _PREFLIGHT.ucg_records.Grant({}, False, None))
+    assert line.endswith("the fix-round loop that entry recorded is not known.")
 
 
 def _names_the_loop(execute: str, loop: str, place: str) -> None:
