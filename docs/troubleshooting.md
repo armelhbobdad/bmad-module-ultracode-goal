@@ -126,6 +126,16 @@ If you need the session working before you can fix the cause, remove the guard's
 
 **What you do.** Quit Claude Code and start it again under a UTF-8 locale, typed in a terminal (`LC_ALL=C.UTF-8 claude`, or a `.UTF-8` locale of your language), then resume the run. The same fix ends Python's `can't open file` error. Where `rearm.py`, typed in a terminal, refuses with these words, type it again under a UTF-8 locale, as its line says: by its path from the folder you typed it in where that path is ASCII (`LC_ALL=C.UTF-8 uv run --no-config .claude/skills/ultracode-goal/scripts/rearm.py` from the project root), else the command you typed with `LC_ALL=C.UTF-8` in front. Python 3.15 runs in UTF-8 mode by default: on a repository whose recorded start path is a Python 3.15, nothing is refused under any locale. The Bash tool's own shell may still run under another locale through your shell profile; the guard reads a command as bash reads it there too.
 
+## Two guards in a linked worktree
+
+**Symptom.** In a linked worktree (one `git worktree add` made), a story start fails with a reason that says two guards refuse each other's kernel calls. Or a guard refuses the calls of UCG's own scripts there, as naming a script of another skill copy (rule `G-kernel-form-02`), or as the same call it let through a moment before (rule `G-kernel-form-04`).
+
+**What happened.** In a linked worktree Claude Code runs the hooks of two files, the main checkout's `.claude/settings.local.json` and the worktree's own, an identical command once. Here the worktree's own file holds UCG hook commands other than the main checkout's, so two guards can judge each call, and two Stop hooks can count each turn. A copy of the file made before the main checkout's hooks were armed again is one way to get there: a launch or a re-arm made in the main checkout writes the main checkout's file alone.
+
+**What you do.** Take UCG's hook entries out of the worktree's own `.claude/settings.local.json` by hand, in a terminal: the item under `PreToolUse` whose command names `guard_pretooluse.py`, and the one under `Stop` whose command names `budget_stop.py`. Keep what else the file holds. Then start a new session there. The main checkout's hooks run in the worktree from then on, and its story starts read them.
+
+`rearm.py`, typed in the worktree, never edits the worktree's own file in that state: it re-arms the main checkout's hooks where they need it, and names the same way out. In every other state it re-arms the files that hold UCG's hooks there: the main checkout's alone, the worktree's own alone, or both where both hold the same commands. Where one of the two files is there and does not read, because it holds no JSON, say, a story start in the worktree fails and names it, and so do a launch and `rearm.py`, which then write nothing: mend that file, or move it aside.
+
 ## Budget exhausted mid-story
 
 **Symptom.** A story stops before its next fix round and the run asks you (an escalation of kind `failed-round-limit`). Or the Stop hook's message says that a story's turns have reached `max_turns_per_story`, or a `budget-overrun` escalation of an earlier release is still open.

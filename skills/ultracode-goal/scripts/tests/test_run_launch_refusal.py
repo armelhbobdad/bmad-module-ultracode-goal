@@ -221,9 +221,11 @@ def test_refusal_with_no_claude_process_above(case, launch_repository, tmp_path,
 
 # How the hooks of the checkout the launch runs in stand, and what the refusal's first line names.
 _UNARMED = ("the-form-of-the-8.x-releases", "no-settings-file", "a-linked-worktree")
+# The same where the hooks run: in the armed checkout, and in a linked worktree, where Claude Code runs the main checkout's.
+_ARMED = ("armed", "a-linked-worktree-of-the-armed-checkout")
 
 
-@pytest.mark.parametrize("case", [*_UNARMED, "armed"])
+@pytest.mark.parametrize("case", [*_UNARMED, *_ARMED])
 def test_refusal_names_hooks_that_are_not_armed_here(case, launch_repository, tmp_path):
     pinned = _Pinned(launch_repository, tmp_path)
     settings, here = pinned.repo / ".claude" / "settings.local.json", pinned.repo
@@ -234,20 +236,23 @@ def test_refusal_names_hooks_that_are_not_armed_here(case, launch_repository, tm
         settings.write_text(json.dumps(held), encoding="utf-8")
     elif case == "no-settings-file":
         settings.unlink()
-    elif case == "a-linked-worktree":
+    elif case.startswith("a-linked-worktree"):
         here = tmp_path / "sample-worktree"
         _git_helper().git(pinned.repo, "worktree", "add", "-q", "--detach", str(here))
+        if case not in _ARMED:
+            settings.unlink()
     done = pinned.session(f"cd {shlex.quote(str(here))} && {pinned.command(pinned.words())}").done
     assert (done.returncode, done.stdout) == (1, ""), done.stderr
     first, *rest = done.stderr.splitlines()
     # The shared message and the line to report stand below it, as they are.
-    assert "found no fresh handoff slot" in (first if case == "armed" else rest[0]) and "What the launch saw: " in rest[-1]
-    if case == "armed":
+    assert "found no fresh handoff slot" in (first if case in _ARMED else rest[0]) and "What the launch saw: " in rest[-1]
+    if case in _ARMED:
         assert "rearm.py" not in done.stderr
         return
     assert os.path.realpath(here / ".claude" / "settings.local.json") in first and "not armed" in first
     command = f"uv run --no-config {_SCRIPTS.parent}/scripts/rearm.py"
     if case == "a-linked-worktree":
+        assert os.path.realpath(settings) in first
         assert command not in done.stderr and first.endswith(f"in {os.path.realpath(pinned.repo)}, the checkout a segment launch armed.")
     else:
         assert f"`{command}`" in first

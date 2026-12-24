@@ -79,8 +79,13 @@ with no pin copy 1 (``lib/git_call.py``): only an absolute folder counts,
 other than the current folder.
 
 Step 4, ``arm(project_root, common_dir, start_path)``, is the one function
-that writes UCG's hook wiring and its allow rule into the local settings file,
-``.claude/settings.local.json`` of the checkout at ``project_root``. It
+that writes UCG's hook wiring and its allow rule into the local settings files,
+``.claude/settings.local.json`` of the checkout at ``project_root`` and, in a
+linked worktree, that of the main checkout, whose hooks and allow rules Claude Code
+applies there too: into the one that holds UCG's hooks; into both, the worktree's own
+first, where both hold the same commands; into the main checkout's alone where the
+two hold different ones; and into the worktree's own where neither holds any
+(``settings_layers.local_files``). In each it
 removes every hook item whose command names ``guard_pretooluse.py`` or
 ``budget_stop.py``, under any event, 8.0.0's command form included, with each
 group that held only those, and arms both hooks in the kernel start
@@ -112,15 +117,17 @@ as matching: ``Bash(<start path> -I -S -B:*)``, the start path as
 single quotes, with an empty quote pair between a character past ASCII and an
 ASCII digit right after it (``start_check.quoted``), as a kernel call writes
 it; the ``uv run`` rule the first launch is started under stays
-beside it. Every other key stays as it was. It writes the file whole, through
+beside it. Every other key stays as it was. It writes a file whole, through
 a new file in its folder renamed onto it, with the mode of the file it
 replaces (a new file is readable by its owner alone). A file that is no JSON
 object, or whose ``hooks``, an event's list, a group, a hook item,
 ``permissions.allow`` or a rule in it has another type than the one Claude
 Code reads, is refused with ``ArmingError``, which names the file and the way out:
-``read_settings(project_root)`` reads it so before a launch writes anything,
-and ``arm`` takes what it read. ``armed_settings(settings, start_path,
-common_dir, skill_root)`` is what ``arm`` writes, computed and not written, so
+``read_settings(project_root)`` reads every file to write so before a launch writes
+anything, refuses there too on the other file of a linked worktree where that one is
+there and holds no JSON object, since which files to write is not known then, and
+``arm`` takes what it read. ``armed_settings(settings, start_path,
+common_dir, skill_root)`` is what ``arm`` writes in one, computed and not written, so
 ``rearm.py`` can hash the file as a re-arm on the recorded start path would
 leave it, naming this copy's hook scripts or another copy's.
 
@@ -628,8 +635,7 @@ def changed_fields(recorded: dict, found: dict) -> list[dict]:
 # Step 4: UCG's hooks and the allow rule, in the kernel start form
 # ---------------------------------------------------------------------------
 
-GUARD_HOOK = "guard_pretooluse.py"
-STOP_HOOK = "budget_stop.py"
+GUARD_HOOK, STOP_HOOK = settings_layers.GUARD_HOOK, settings_layers.STOP_HOOK
 # The skill root this module lies in: <skill-root>/scripts/lib/launch_steps.py.
 SKILL_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # The end of an allow rule of the kernel start form: an earlier arming's is replaced.
@@ -741,18 +747,22 @@ def _recorded(common_dir, key: str, root: Path | None = None) -> frozenset[str]:
     return frozenset(found)
 
 
-def _settings_path(project_root) -> Path:
-    return Path(project_root) / pin_common.LOCAL_SETTINGS
+class ArmedFrom(NamedTuple):
+    """What an arming in one checkout starts from, as read_settings read it: the local settings files of the checkout
+    (settings_layers.LocalFiles), what each file it writes holds, by its path, and what the file the pin reads holds."""
+
+    files: settings_layers.LocalFiles
+    held: dict[Path, dict]
+    settings: dict
 
 
 def _refused(settings_file: Path, found: str) -> ArmingError:
     return ArmingError(f"UCG cannot arm its hooks in {settings_file}: {found}. {_WAY_OUT}")
 
 
-def read_settings(project_root) -> dict:
-    """The local settings file of the checkout at `project_root`, an empty object where there is none. Raises
-    ArmingError for a file the arming cannot rewrite."""
-    settings_file = _settings_path(project_root)
+def _rewritable(settings_file: Path) -> dict:
+    """What the local settings file at `settings_file` holds, an empty object where there is none. Raises ArmingError for a
+    file the arming cannot rewrite."""
     try:
         text = pin_common.file_bytes(settings_file).decode("utf-8")
     except FileNotFoundError:
@@ -782,9 +792,19 @@ def read_settings(project_root) -> dict:
     return settings
 
 
-def _is_ucg_item(item: dict) -> bool:
-    command = item.get("command")
-    return isinstance(command, str) and (GUARD_HOOK in command or STOP_HOOK in command)
+def read_settings(project_root) -> ArmedFrom:
+    """What an arming in the checkout at `project_root` starts from, every file it writes read before it writes one. Raises
+    ArmingError for a file to write that the arming cannot rewrite, and for one of the checkout's local settings files that
+    is there and holds no settings object, whether it would be written or not: what it holds is not known, and so neither
+    are the files to write."""
+    files = settings_layers.local_files(project_root)
+    for path, why in files.unread:
+        # The words of a file to write; the ones it was found with where it has come to read since.
+        _rewritable(path)
+        raise _refused(path, why)
+    held = {path: _rewritable(path) for path in files.written}
+    # The file the pin reads is one of those written, by its own path or, behind a link, by the path the link leads to.
+    return ArmedFrom(files, held, held[files.written[-1]])
 
 
 def _write(settings_file: Path, settings: dict) -> None:
@@ -809,7 +829,7 @@ def _write(settings_file: Path, settings: dict) -> None:
 
 
 def armed_settings(settings: dict, start_path: str, common_dir, skill_root: str = SKILL_ROOT, scalar=None) -> dict:
-    """What step 4 writes in the local settings file that holds `settings`, as `read_settings` read it: UCG's hooks
+    """What step 4 writes in a local settings file that holds `settings`, as `read_settings` read it: UCG's hooks
     armed in the kernel start form on `start_path`, naming the hook scripts of `skill_root`, and its allow rule. The
     common dir those commands pass is `scalar`, `common_dir` where it is None."""
     hooks = {}
@@ -817,7 +837,7 @@ def armed_settings(settings: dict, start_path: str, common_dir, skill_root: str 
         kept = []
         for group in groups:
             items = group.get("hooks", [])
-            left = [item for item in items if not _is_ucg_item(item)]
+            left = [item for item in items if not settings_layers.is_ucg_command(item.get("command"))]
             if len(left) == len(items):
                 kept.append(group)
             elif left:
@@ -868,25 +888,36 @@ def _place(armed: str, recorded: object = None) -> str:
 
 def armed_fields(project_root, skill_root: str = SKILL_ROOT) -> dict:
     """What a segment-record entry records of an arming at `project_root` from the skill copy at `skill_root`: the real path
-    of that folder, whose local settings file it armed, its place below the top of its checkout, which the entry alone
-    tells once that checkout is gone, and the skill root the hook commands name."""
+    of that folder, its place below the top of its checkout, which the entry alone tells once that checkout is gone, and
+    the skill root the hook commands name. A launch and a pin break give the folder they were made in, and a re-arm the
+    one whose local settings file it wrote, which in a linked worktree can be the main checkout's."""
     armed = os.path.realpath(project_root)
     return {ARMED_CHECKOUT_KEY: armed, ARMED_PLACE_KEY: _place(armed), SKILL_ROOT_KEY: skill_root}
 
 
-def arm(project_root, common_dir, start_path: str, settings: dict | None = None, skill_root: str = SKILL_ROOT, scalar=None) -> dict:
+def arm(
+    project_root, common_dir, start_path: str, settings: ArmedFrom | None = None, skill_root: str = SKILL_ROOT, scalar=None
+) -> dict:
     """Launch step 4: arm UCG's hooks in the kernel start form and the allow rule of `start_path` in the local settings
-    file of the checkout at `project_root`, starting from `settings` as `read_settings` read it (read now when None),
-    the hook commands naming the hook scripts of the skill copy at `skill_root` (this copy unless given) and passing
-    `scalar`, `common_dir` where it is None; the hook commands and the rule written. Raises ArmingError."""
-    settings_file = _settings_path(project_root)
+    files an arming in the checkout at `project_root` writes, in their order (settings_layers.local_files), starting from
+    `settings` as `read_settings` read them (read now when None), the hook commands naming the hook scripts of the skill
+    copy at `skill_root` (this copy unless given) and passing `scalar`, `common_dir` where it is None. It gives the file the
+    pin reads, each file written, the hook commands and the rule. Raises ArmingError."""
     settings = read_settings(project_root) if settings is None else settings
     guard, stop = (hook_command(start_path, hook, scalar or common_dir, skill_root) for hook in (GUARD_HOOK, STOP_HOOK))
-    try:
-        _write(settings_file, armed_settings(settings, start_path, common_dir, skill_root, scalar))
-    except OSError as error:
-        raise _refused(settings_file, f"writing it failed ({type(error).__name__}: {error})") from None
-    return {"settings": str(settings_file), "guard": guard, "stop": stop, "allow_rule": allow_rule(start_path)}
+    for settings_file, held in settings.held.items():
+        try:
+            _write(settings_file, armed_settings(held, start_path, common_dir, skill_root, scalar))
+        except OSError as error:
+            raise _refused(settings_file, f"writing it failed ({type(error).__name__}: {error})") from None
+    written = [str(path) for path in settings.held]
+    return {
+        "settings": str(settings.files.read),
+        "written": written,
+        "guard": guard,
+        "stop": stop,
+        "allow_rule": allow_rule(start_path),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -930,14 +961,19 @@ def _writes_slots(command: str, common_dir) -> bool:
 
 def _armed_guard_writes_slots(folder: Path, common_dir) -> bool:
     """Whether a session opened at `folder` runs a guard that can write the handoff slot of a step (_writes_slots): its
-    local settings file holds UCG's guard command, each one there such a guard's and on every tool, and no settings file
-    of the checkout switches the hooks off (settings_layers.hooks_disabled)."""
+    local settings files (settings_layers.local_files) hold UCG's guard command, each one there such a guard's and on every
+    tool, the two files of a linked worktree hold no different ones, since each of two guards refuses what the other lets
+    through, and no settings file of the checkout switches the hooks off (settings_layers.hooks_disabled)."""
+    files = settings_layers.local_files(folder)
+    if files.state == settings_layers.DIFFERENT:
+        return False
     try:
-        settings = read_settings(folder)
+        held = [_rewritable(path) for path in files.files]
     except ArmingError:
         return False
     armed = [
         (group.get("matcher", "*"), item.get("command"))
+        for settings in held
         for group in settings.get("hooks", {}).get("PreToolUse", [])
         for item in group.get("hooks", [])
         if isinstance(item.get("command"), str) and GUARD_HOOK in item["command"]

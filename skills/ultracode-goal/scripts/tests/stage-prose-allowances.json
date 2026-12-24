@@ -40,6 +40,8 @@
     { "phase": "builder", "bytes": 455, "fragment": "max-failed-rounds.yaml" },
     { "phase": "gate", "bytes": 20, "fragment": "ci-judged-part-parked.yaml" },
     { "phase": "builder", "bytes": 233, "fragment": "assert-armed-pin-mismatch.yaml" },
-    { "phase": "builder", "bytes": 161, "fragment": "assert-armed-tip-detector.yaml" }
+    { "phase": "builder", "bytes": 161, "fragment": "assert-armed-tip-detector.yaml" },
+    { "phase": "builder", "bytes": 520, "fragment": "run-in-linked-worktree.yaml" },
+    { "phase": "gate", "bytes": 266, "fragment": "run-in-linked-worktree.yaml" }
   ]
 }

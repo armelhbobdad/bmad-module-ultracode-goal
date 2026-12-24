@@ -8568,6 +8568,31 @@ def _accepted_command(start: str, name: str) -> str:
     return " ".join([_quoted(start), *_KERNEL_START_FLAGS, _quoted(os.path.join(_scripts_dir(), name))])
 
 
+# How the operator ends the state of two guards, "that file" being a linked worktree's own local settings file: the words of
+# the RED a story start gives there (TWO_GUARDS_WAY_OUT, lib/settings_layers.py).
+TWO_GUARDS_WAY_OUT = "take UCG's hook entries out of that file by hand, in a terminal, and start a new session there"
+
+
+def _two_guards_text(command: str) -> str:
+    """What the deny of `command` says beside its own way out where that command is one simple command that starts a kernel
+    script on the kernel start form's flags from a scripts folder that is not this guard's, as a call does whose words come
+    from another guard's hook command; empty for any other. Claude Code runs the guards of both local settings files of a
+    linked worktree, so where the two name different skill copies each of them refuses the calls the other lets through,
+    the story start that would tell of it among them."""
+    words = _exact_words(command)
+    if words is None or len(words) < 5 or tuple(words[1:4]) != _KERNEL_START_FLAGS:
+        return ""
+    script = os.path.normpath(words[4])
+    folder, name = os.path.split(script)
+    if name not in KERNEL_SCRIPTS or os.path.basename(folder) != "scripts" or script in _kernel_paths():
+        return ""
+    return (
+        "The script it names is one of another skill copy. Where two guards refuse each other's scripts, in a linked worktree "
+        "whose own .claude/settings.local.json holds UCG hook commands other than those of the main checkout's file, the way "
+        f"out is the operator's: {TWO_GUARDS_WAY_OUT}. "
+    )
+
+
 def _hook_script_gate(command: str) -> None:
     """Refuse a Bash command that runs a script under scripts/hooks/, on a repository where the kernel start form
     is in force, whatever its segment folders hold."""
@@ -8653,6 +8678,7 @@ def _no_start_gate(command: str) -> None:
         + way_out[0].upper()
         + way_out[1:]
         + " "
+        + _two_guards_text(command)
         + _message_way("a kernel script")
     )
 
@@ -8692,6 +8718,7 @@ def _kernel_start_gate(command: str) -> None:
             + _digit_pairs_text(command)
             + _expansion_text(command)
             + f"The way out: {'; and '.join(ways)}. "
+            + _two_guards_text(command)
             + _message_way("a kernel script")
         )
 

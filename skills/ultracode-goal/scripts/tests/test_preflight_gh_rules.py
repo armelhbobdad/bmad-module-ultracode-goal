@@ -7,7 +7,9 @@
 
 8.0.0 asked for an allow rule for each of four gh commands. The report lists each
 one the local settings file still holds, as it stands there, and blocks nothing
-for it.
+for it. It holds one list for each local settings file Claude Code reads: one here,
+where no folder is a linked worktree; `test_worktree_settings_file.py` holds the two
+of one.
 
 - `test_lists_leftover_rules`: each of the four commands in each spelling of a
   rule that lets it run, in the report the script prints before a segment
@@ -104,6 +106,12 @@ def _holds(project: Path, settings: object) -> Path:
     return path
 
 
+def _of_its_one_file(report: dict) -> dict:
+    """What the report lists of the one local settings file a checkout that is no linked worktree has."""
+    [listed] = report["checks"][_CHECK]
+    return listed
+
+
 def _allow(*rules: object) -> dict:
     return {"permissions": {"allow": list(rules)}}
 
@@ -118,7 +126,7 @@ def test_lists_leftover_rules(command, launch_repository):
     assert (done.returncode, done.stderr) == (0, "")
     report = json.loads(done.stdout)
     assert _CHECK in report["checks"], "the report lists no gh rule"
-    assert report["checks"][_CHECK] == {"path": str(path), "rules": held, "unread": None}
+    assert _of_its_one_file(report) == {"path": str(path), "rules": held, "unread": None}
     # Listed and left there: the launch arms its hooks beside them, and takes none away.
     allow = json.loads(path.read_text(encoding="utf-8"))["permissions"]["allow"]
     assert allow[: len(held) + len(_OTHERS)] == [_OTHERS[0], *held, *_OTHERS[1:]]
@@ -127,23 +135,23 @@ def test_lists_leftover_rules(command, launch_repository):
 def test_each_of_the_four_is_listed_beside_the_others(preflight, tmp_path):
     rules = [f"Bash({command}:*)" for command in reversed(_COMMANDS)]
     path = _holds(tmp_path, _allow(*rules, *_OTHERS))
-    assert _report(preflight, tmp_path)["checks"][_CHECK] == {"path": str(path), "rules": rules, "unread": None}
+    assert _of_its_one_file(_report(preflight, tmp_path)) == {"path": str(path), "rules": rules, "unread": None}
 
 
 @pytest.mark.parametrize("rule", _OTHERS)
 def test_a_rule_for_something_else_is_not_listed(rule, preflight, tmp_path):
     real = "Bash(gh issue create:*)"
     _holds(tmp_path, _allow(rule, real))
-    assert _report(preflight, tmp_path)["checks"][_CHECK]["rules"] == [real]
+    assert _of_its_one_file(_report(preflight, tmp_path))["rules"] == [real]
 
 
 def test_leftover_rules_block_nothing(preflight, tmp_path):
     _holds(tmp_path, _allow())
     without = _report(preflight, tmp_path)
-    assert without["checks"].pop(_CHECK)["rules"] == []
+    assert _of_its_one_file(without)["rules"] == [] and without["checks"].pop(_CHECK)
     _holds(tmp_path, _allow(*(f"Bash({command}:*)" for command in _COMMANDS)))
     beside = _report(preflight, tmp_path)
-    assert len(beside["checks"].pop(_CHECK)["rules"]) == 4
+    assert len(_of_its_one_file(beside)["rules"]) == 4 and beside["checks"].pop(_CHECK)
     # No blocker, no question of the budget, and the same verdict.
     assert beside == without
 
@@ -151,14 +159,14 @@ def test_leftover_rules_block_nothing(preflight, tmp_path):
 def test_only_the_allow_list_is_read(preflight, tmp_path):
     rules = [f"Bash({command}:*)" for command in _COMMANDS]
     _holds(tmp_path, {"permissions": {"deny": rules, "ask": rules, "allow": ["Bash(sample-tool:*)"]}, "allow": rules})
-    assert _report(preflight, tmp_path)["checks"][_CHECK]["rules"] == []
+    assert _of_its_one_file(_report(preflight, tmp_path))["rules"] == []
 
 
 @pytest.mark.parametrize("content", [None, {}, {"permissions": {}}, _allow()], ids=["absent", "no-permissions", "no-allow", "an-empty-list"])
 def test_a_settings_file_that_holds_no_list(content, preflight, tmp_path):
     if content is not None:
         _holds(tmp_path, content)
-    assert _report(preflight, tmp_path)["checks"][_CHECK] == {"path": str(tmp_path / _SETTINGS), "rules": [], "unread": None}
+    assert _of_its_one_file(_report(preflight, tmp_path)) == {"path": str(tmp_path / _SETTINGS), "rules": [], "unread": None}
 
 
 # Each state that is not known, with the words that say it.
@@ -180,7 +188,7 @@ def test_a_settings_file_that_does_not_read(case, preflight, tmp_path):
         os.mkfifo(path)
     with summary_records.within(60):
         report = _report(preflight, tmp_path)
-    assert report["checks"][_CHECK] == {"path": str(path), "rules": None, "unread": f"{path}: {words}"}
+    assert _of_its_one_file(report) == {"path": str(path), "rules": None, "unread": f"{path}: {words}"}
     # No blocker comes of it either: those are the ones of a folder with no settings file at all.
     path.unlink()
     assert report["blockers"] == _report(preflight, tmp_path)["blockers"]

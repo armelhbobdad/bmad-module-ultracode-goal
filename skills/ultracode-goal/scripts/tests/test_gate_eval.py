@@ -1745,9 +1745,17 @@ def test_broken_pin_not_evaluated(case, launch_repository, tmp_path):
     answer = _per_story_call(pinned, status, **changed)
     assert _not_the_default(answer, sound) == [], answer
     assert str(_history_copy(pinned)) in answer["reasons"][0] and "gate_status" not in answer["reasons"][0], answer
-    # The guard armed at the top of the checkout writes the slot of the ruling's step, so another session is named from a
-    # linked worktree alone, which arms none.
-    assert ("in a Claude Code session opened in" in answer["reasons"][0]) is (changed.get("where") == "a-linked-worktree"), answer
+    # The guard armed at the top of the checkout writes the slot of the ruling's step, and Claude Code runs it in a linked
+    # worktree too, so no other session is named.
+    assert "in a Claude Code session opened in" not in answer["reasons"][0], answer
+    if changed.get("where") == "a-linked-worktree":
+        # With a second guard there, which the worktree's own file holds, the main checkout's session is.
+        settings = pinned.tmp_path / "sample-worktree" / ".claude" / "settings.local.json"
+        settings.parent.mkdir(exist_ok=True)
+        guards = [{"matcher": "*", "hooks": [{"type": "command", "command": "sample-start /sample/hooks/guard_pretooluse.py"}]}]
+        settings.write_text(json.dumps({"hooks": {"PreToolUse": guards}}), encoding="utf-8")
+        answer = _per_story_call(pinned, status, **changed)
+        assert f"in a Claude Code session opened in {os.path.realpath(pinned.repo)}" in answer["reasons"][0], answer
 
 
 # The one row of the keyed defaults, in lib/vocab.py.

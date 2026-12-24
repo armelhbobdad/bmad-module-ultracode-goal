@@ -55,19 +55,24 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   typed, says what differs and names the broken-state ruling as the way
   out, and writes nothing.
 - `test_checkout_the_records_name`: typed in a linked worktree nested in
-  the checkout a launch armed (the gate's), or in the main checkout where
-  only a launch in a linked worktree armed anything, it refuses, since no
-  folder from there up to its checkout's top is one a segment record names
+  the main checkout a launch armed (the gate's), it re-arms the main
+  checkout's local settings file, whose hooks run there, and writes none in
+  the worktree; typed in the main checkout or in another linked worktree
+  where only a launch in a linked worktree armed anything, it refuses, since
+  no folder from there up to its checkout's top is one a segment record names
   as armed or one whose settings hold UCG's hooks, names the checkout the
   records name as armed, and writes nothing; typed in a linked worktree a
   launch armed itself, it re-arms that worktree's local settings file and
-  writes none in the main checkout.
+  writes none in the main checkout. Its seeded case takes any folder for an
+  armed one, and arms the other worktree.
 - `test_main_checkout_after_a_later_launch_in_a_worktree`: a first launch
-  armed the main checkout and a later one a linked worktree; typed in the
+  armed the main checkout and a later one, made in a linked worktree whose
+  own file held the same hooks, both; typed in the
   main checkout, `rearm.py` re-arms the main checkout's local settings file,
   which an earlier segment's record names as armed, and leaves the
   worktree's as it is, also with the worktree removed; typed then in a
-  linked worktree no launch armed, it refuses, naming the main checkout and
+  linked worktree no launch armed, once the main checkout's file holds no
+  hook of UCG's, it refuses, naming the main checkout and
   never the removed worktree.
 - `test_project_root_below_the_checkout_top`: a launch armed a project root
   below the top of its checkout; typed in that project root or in a folder
@@ -1912,13 +1917,17 @@ def test_other_skill_copy(case, launch_repository, tmp_path):
 _CHECKOUTS = [
     "a-worktree-nested-in-the-armed-checkout",
     "the-main-checkout-where-a-launch-armed-a-linked-worktree",
+    "another-linked-worktree-where-a-launch-armed-one",
     "a-linked-worktree-a-launch-armed",
+    "seeded-another-linked-worktree-taken-for-the-armed-one",
 ]
+# Whether a folder is one the records name as armed, and a script that takes any for one once there is one.
+_NAMED_AS_ARMED = ("if str(candidate) in armed or ", "if armed or ")
 
 
 @pytest.mark.parametrize("case", _CHECKOUTS)
 def test_checkout_the_records_name(case, launch_repository, tmp_path):
-    fixture = launch_repository
+    fixture, scripts = launch_repository, _SCRIPTS
     env = _without_run_values(fixture.env)
     if case == "a-worktree-nested-in-the-armed-checkout":
         # The gate's worktree, inside the checkout a launch armed.
@@ -1929,10 +1938,18 @@ def test_checkout_the_records_name(case, launch_repository, tmp_path):
     else:
         worktree = tmp_path / "sample-linked-worktree"
         _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
-        done = fixture.run(env=env, project_root=worktree)
+        if case.startswith("seeded"):
+            scripts = _copy_of_scripts(tmp_path / "sample-seeded")
+            source = (scripts / "rearm.py").read_text(encoding="utf-8")
+            assert source.count(_NAMED_AS_ARMED[0]) == 1
+            (scripts / "rearm.py").write_text(source.replace(*_NAMED_AS_ARMED), encoding="utf-8")
+        done = fixture.run(script=scripts / "preflight_check.py", env=env, project_root=worktree)
         assert done.returncode == 0, done.stderr
         start, common = json.loads(done.stdout)["launch"]["interpreter"]["start_path"], os.path.realpath(fixture.repo / ".git")
         typed_in = fixture.repo if case.startswith("the-main-checkout") else worktree
+        if "another-linked-worktree" in case:
+            typed_in = tmp_path / "sample-unarmed-worktree"
+            _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(typed_in), "HEAD")
         armed = worktree
     env, found = _with_found(fixture, tmp_path, env)
     os.unlink(start)
@@ -1940,17 +1957,28 @@ def test_checkout_the_records_name(case, launch_repository, tmp_path):
     worktree_settings = worktree / _SETTINGS
     worktree_before = worktree_settings.read_bytes() if worktree_settings.exists() else None
 
-    done = _rearm(fixture, env=env, cwd=typed_in, answer=_TYPED)
+    done = _rearm(fixture, script=scripts / "rearm.py", env=env, cwd=typed_in, answer=_TYPED)
 
     said = _words(done.stderr)
+    if case.startswith("seeded"):
+        assert _rearmed_problems(done, typed_in / _SETTINGS, str(found), common, scripts) == []
+        return
     if case == "a-linked-worktree-a-launch-armed":
         # It re-arms the worktree's own local settings file, and writes none in the main checkout.
         assert done.returncode == 0 and "Traceback" not in done.stderr, done.stderr
         assert _ucg_commands(_read(worktree_settings), "PreToolUse", _GUARD) == [_kernel_form(str(found), _GUARD, common)]
         assert not (fixture.repo / _SETTINGS).exists(), "rearm.py wrote a local settings file in the main checkout"
         return
+    if case == "a-worktree-nested-in-the-armed-checkout":
+        # Claude Code runs the main checkout's hooks there: that file is re-armed, and the worktree gets none.
+        assert _rearmed_problems(done, _settings_file(fixture), str(found), common) == []
+        assert not worktree_settings.exists(), "rearm.py wrote a local settings file in the worktree"
+        entry = _entries(_current_record(fixture))[-1]
+        assert (entry["entry"], entry["armed_checkout"], entry["armed_place"]) == ("rearm", os.path.realpath(armed), ".")
+        return
     assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr)
     assert _snapshot(fixture) == before and (worktree_settings.read_bytes() if worktree_settings.exists() else None) == worktree_before
+    assert typed_in == worktree or not (typed_in / _SETTINGS).exists()
     assert f"it was typed in {os.path.realpath(typed_in)}, and no folder from there up to the top of its checkout" in said, said
     assert f"UCG's hooks run from the local settings file of {os.path.realpath(armed)}, the checkout a segment launch armed" in said, said
 
@@ -1992,11 +2020,13 @@ def _rearmed_problems(done: subprocess.CompletedProcess, settings_file: Path, st
 
 
 def _later_launch_in_a_worktree(fixture, tmp_path: Path, env: dict) -> tuple[str, str, Path]:
-    """A launch in the main checkout, then a later one, after a boundary declaration, in a linked worktree: the start
-    path, the common dir and the worktree."""
+    """A launch in the main checkout, then a later one, after a boundary declaration, in a linked worktree whose own local
+    settings file is a copy of the main checkout's, so that it arms both: the start path, the common dir and the
+    worktree."""
     start, common = _pin(fixture, env=env)
     worktree = tmp_path / "sample-linked-worktree"
     _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
+    (worktree / _SETTINGS).write_bytes(_settings_file(fixture).read_bytes())
     _boundary(fixture)
     done = fixture.run(env=env, project_root=worktree)
     assert done.returncode == 0, done.stderr
@@ -2007,10 +2037,11 @@ def _later_launch_in_a_worktree(fixture, tmp_path: Path, env: dict) -> tuple[str
 
 @pytest.mark.parametrize("case", ["worktree-kept", "worktree-removed"])
 def test_main_checkout_after_a_later_launch_in_a_worktree(case, launch_repository, tmp_path):
-    """The main checkout a first launch armed, then a later launch armed a linked worktree: typed in the main checkout,
-    it re-arms the main checkout's local settings file, whose path an arming entry of an earlier segment's record
-    names, and leaves the worktree's hooks as they are; the same with the worktree removed. Typed in another linked
-    worktree no launch armed, it refuses, naming the main checkout and never the worktree that is gone."""
+    """The main checkout a first launch armed, then a later launch armed a linked worktree's own file too: typed in the
+    main checkout, it re-arms the main checkout's local settings file, whose path an arming entry of an earlier segment's
+    record names, and leaves the worktree's hooks as they are; the same with the worktree removed. Typed in another linked
+    worktree no launch armed, where no file holds UCG's hooks any more, it refuses, naming the main checkout and never the
+    worktree that is gone."""
     fixture = launch_repository
     env = _without_run_values(fixture.env)
     start, common, worktree = _later_launch_in_a_worktree(fixture, tmp_path, env)
@@ -2033,6 +2064,7 @@ def test_main_checkout_after_a_later_launch_in_a_worktree(case, launch_repositor
     assert not worktree.exists(), "rearm.py made the removed worktree again"
     other = tmp_path / "sample-unarmed-worktree"
     _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(other), "HEAD")
+    _write(_settings_file(fixture), {key: value for key, value in _read(_settings_file(fixture)).items() if key != "hooks"})
     refused = _rearm(fixture, env=env, cwd=other, answer=_TYPED)
     said = _words(refused.stderr)
     assert refused.returncode == 1 and "Traceback" not in refused.stderr, refused.stderr

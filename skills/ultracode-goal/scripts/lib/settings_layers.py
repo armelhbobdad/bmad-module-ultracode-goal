@@ -9,9 +9,24 @@ UCG's hooks from running, and what Claude Code saves in a settings file.
 A shared kernel module, not a command: scripts import it as
 ``from lib import settings_layers``. It reads files and the process table alone,
 writes nothing and starts nothing but ``ps``. Every reading of a settings file, of
-an option or of a mods folder is here, but for that of UCG's own hook entries and
-allow rule in the local settings file, which lie with the code that writes them,
-and for the bytes the pin hashes.
+an option or of a mods folder is here, but for two: the code that arms UCG's hooks,
+and that which checks them, reads the entries and the allow rule it is about, and
+the pin library reads the bytes it hashes. Which local settings file each of them
+reads is told here, for all of them.
+
+``local_files(project_root)`` is that: the local settings files Claude Code reads for
+a session at ``project_root``. In a linked worktree there are two, the main
+checkout's and the worktree's own, and Claude Code runs the hooks of both, an
+identical command once, and applies the allow rules of both. Everywhere else there
+is one: in the main checkout, outside a repository, where the git layout does not
+read, in a submodule, and in a worktree of a repository whose git dir is no folder
+named ``.git``, as with a bare repository or a separate git dir. Two paths that lead
+to one file are one file. It says which of them holds UCG's hooks, a hook command
+that names one of the two hook scripts, and so which file the arming checks and the
+pin read, and which ones an arming writes. The two files differ where the
+worktree's own holds a UCG command the main checkout's does not, each compared as the
+event it stands under and the words the shell splits it into. ``two_guards(files)``
+says what that comes to and the way out. It starts no git.
 
 ``silencers(project_root, claude)`` is what can switch every hook off, or every
 one but a managed one, in the session whose `claude` process is ``claude``: the
@@ -32,8 +47,8 @@ the order they are told:
   not read;
 - user: ``settings.json`` in Claude Code's own folder, the one
   ``$CLAUDE_CONFIG_DIR`` names, else ``~/.claude``;
-- project and local: ``.claude/settings.json`` and
-  ``.claude/settings.local.json`` of ``project_root``;
+- project: ``.claude/settings.json`` of ``project_root``;
+- local: each file ``local_files`` gives for it, the main checkout's first;
 - each file and each JSON text a ``--settings`` option of the process gives.
 
 A file that is absent holds nothing. One that is there and is no regular file,
@@ -67,9 +82,9 @@ holds anything, and a line for each that cannot be listed: the folder a session'
 own mods lie in is ``dev-mods/<session id>`` in Claude Code's folder.
 
 ``hooks_disabled(folder)`` is whether the settings files of a checkout switch
-every hook off, the local file's value before the project's: what
+every hook off, the value of its local files before the project file's: what
 ``launch_steps.slot_writer`` asks of a checkout whose guard is to write a handoff
-slot. A checkout's own two files alone are asked there.
+slot. The files ``local_files`` gives and the project file alone are asked there.
 
 ``allow_list(settings_file)`` is the list Claude Code saves an approval in.
 
@@ -81,10 +96,12 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import stat
 import subprocess
 import sys
 from pathlib import Path
+from typing import NamedTuple
 
 from lib import pin_common, record_io, ucg_records
 
@@ -108,6 +125,14 @@ _OFF = ("", "0", "false", "no", "off")
 
 # The list Claude Code saves an approval in, by its place in a settings file.
 ALLOW = "permissions.allow"
+
+# UCG's two hook scripts: a hook command that names one of them is UCG's.
+GUARD_HOOK, STOP_HOOK = "guard_pretooluse.py", "budget_stop.py"
+# Which of a checkout's local settings files hold UCG's hooks: one of the two, both with the same commands, both with
+# different ones, neither; or that it cannot be told, one of them being there and no settings file.
+MAIN_ALONE, OWN_ALONE, ALIKE, DIFFERENT, NEITHER, UNTOLD = "main", "own", "alike", "different", "neither", "untold"
+# How the operator ends the state of two guards, "that file" being the worktree's own. The guard holds the same words.
+TWO_GUARDS_WAY_OUT = "take UCG's hook entries out of that file by hand, in a terminal, and start a new session there"
 
 
 # ---------------------------------------------------------------------------
@@ -155,6 +180,130 @@ def _why(error: Exception, path: Path) -> str:
     return f"it cannot be read ({type(error).__name__})"
 
 
+# ---------------------------------------------------------------------------
+# The local settings files of a checkout
+# ---------------------------------------------------------------------------
+
+
+class LocalFiles(NamedTuple):
+    """The local settings files Claude Code reads for a session in one checkout, as local_files tells them.
+
+    `files` are the paths, the main checkout's first and the worktree's own last, one path where there is one file, there
+    or not. `state` says which of them hold UCG's hooks. `read` is the file the arming checks and the pin read, and
+    `written` those an arming writes, in the order it writes them, none where one of the files does not read. `unread` is
+    each file that is there and does not read as a settings object, and why."""
+
+    files: tuple[Path, ...]
+    state: str
+    read: Path
+    written: tuple[Path, ...]
+    unread: tuple[tuple[Path, str], ...]
+
+    @property
+    def root(self) -> Path:
+        """The project root whose local settings file is `read`."""
+        return self.read.parents[len(Path(pin_common.LOCAL_SETTINGS).parts) - 1]
+
+    @property
+    def there(self) -> tuple[Path, ...]:
+        """Those of `files` where something stands; the last of them where nothing stands at any."""
+        return tuple(path for path in self.files if os.path.lexists(path)) or self.files[-1:]
+
+
+def is_ucg_command(command: object) -> bool:
+    """Whether `command`, what a hook item holds under that key, names one of UCG's two hook scripts."""
+    return isinstance(command, str) and (GUARD_HOOK in command or STOP_HOOK in command)
+
+
+def _ucg_commands(settings: dict) -> frozenset:
+    """UCG's hook commands in `settings`, each as the event it stands under and the words the shell splits it into, or its
+    text where the shell cannot split it. What is no hook item, by Claude Code's shape of the file, holds none."""
+    hooks, found = settings.get("hooks"), set()
+    for event, groups in hooks.items() if isinstance(hooks, dict) else ():
+        for group in groups if isinstance(groups, list) else ():
+            items = group.get("hooks") if isinstance(group, dict) else None
+            for item in items if isinstance(items, list) else ():
+                command = item.get("command") if isinstance(item, dict) else None
+                if is_ucg_command(command):
+                    try:
+                        found.add((event, tuple(shlex.split(command))))
+                    except ValueError:
+                        found.add((event, command))
+    return frozenset(found)
+
+
+def _in_main_checkout(project_root) -> Path | None:
+    """The folder of the main checkout at the place `project_root` has in its own, where that one is a linked worktree of a
+    repository whose git common dir is the main checkout's `.git`; None everywhere else (local_files)."""
+    root = Path(os.path.realpath(project_root))
+    try:
+        common = ucg_records.find_common_dir(root)
+        top = next(folder for folder in (root, *root.parents) if os.path.lexists(folder / ".git"))
+        gitdir = ucg_records._gitdir(top / ".git", os.stat(top / ".git").st_mode)
+    except (ucg_records.GitLayoutError, OSError):
+        return None
+    # The git dir of the main checkout, of a submodule and of a checkout with a separate one is the common dir itself.
+    if common.name != ".git" or os.path.realpath(gitdir) == str(common):
+        return None
+    return common.parent / root.relative_to(top)
+
+
+def local_files(project_root) -> LocalFiles:
+    """The local settings files Claude Code reads for a session in the checkout of `project_root`, and which of them holds
+    UCG's hooks, as the module's docstring tells it.
+
+    The file that is read is the main checkout's where it holds UCG's hooks, whatever the worktree's own holds, else the
+    worktree's own. An arming writes the one that holds them; both, the worktree's own first, where both hold the same
+    commands; the main checkout's alone where they differ; and the worktree's own where neither holds them. A file that is
+    absent, and a link that leads nowhere, holds nothing. One that is there and does not read is never taken for one that
+    holds nothing: nothing is written then, and the main checkout's is the file that is read where it is that one."""
+    own, main = Path(project_root, pin_common.LOCAL_SETTINGS), _in_main_checkout(project_root)
+    files = (own,) if main is None else (main / pin_common.LOCAL_SETTINGS, own)
+    linked = len(files) > 1 and os.path.realpath(files[0]) == os.path.realpath(own)
+    if linked:
+        files = files[:1]
+    main, own = files[0], files[-1]
+    held, unread = {}, []
+    for path in files:
+        try:
+            held[path] = _ucg_commands(_settings(path))
+        except FileNotFoundError:
+            held[path] = frozenset()
+        except (OSError, record_io.RecordError) as error:
+            unread.append((path, _why(error, path)))
+    read = own if held.get(main) == frozenset() else main
+    if unread:
+        return LocalFiles(files, UNTOLD, read, (), tuple(unread))
+    if main == own:
+        # Behind two paths, the file itself is written, so that a link that leads to it stays one.
+        target = Path(os.path.realpath(main)) if linked else main
+        return LocalFiles(files, OWN_ALONE if held[main] else NEITHER, read, (target,), ())
+    others = held[own] - held[main]
+    if not held[main]:
+        return LocalFiles(files, OWN_ALONE if others else NEITHER, read, (own,), ())
+    if others:
+        return LocalFiles(files, DIFFERENT, read, (main,), ())
+    return LocalFiles(files, ALIKE, read, (own, main), ()) if held[own] else LocalFiles(files, MAIN_ALONE, read, (main,), ())
+
+
+def two_guards(files: LocalFiles) -> str:
+    """What a linked worktree whose two files `files` hold different commands of UCG's comes to, with the way out; empty in
+    every other state."""
+    if files.state != DIFFERENT:
+        return ""
+    main, own = files.files
+    return (
+        f"In a linked worktree Claude Code runs the hooks of both local settings files, and the worktree's own, {own}, holds "
+        f"UCG hook commands other than those of the main checkout's, {main}. Two guards refuse each other's kernel calls, and "
+        f"two Stop hooks count each turn twice. The way out, for {own}: {TWO_GUARDS_WAY_OUT}."
+    )
+
+
+# ---------------------------------------------------------------------------
+# The settings layers
+# ---------------------------------------------------------------------------
+
+
 def _claude_folder() -> Path | None:
     """Claude Code's own folder, as the pin library finds it; None where no home folder can be told."""
     skills = pin_common.personal_skills_folder()
@@ -177,8 +326,8 @@ def _layers(project_root: Path, unread: list[str]) -> list[tuple[str, Path]]:
         unread.append(f"the {USER_LAYER} settings, and the {MANAGED_LAYER} ones a server gives, were not read: {told}")
     else:
         files += [(MANAGED_LAYER, folder / _SERVER_COPY), (USER_LAYER, folder / _USER_FILE)]
-    root = Path(project_root)
-    return [*files, (PROJECT_LAYER, root / pin_common.PROJECT_SETTINGS), (LOCAL_LAYER, root / pin_common.LOCAL_SETTINGS)]
+    local = [(LOCAL_LAYER, path) for path in local_files(project_root).files]
+    return [*files, (PROJECT_LAYER, Path(project_root) / pin_common.PROJECT_SETTINGS), *local]
 
 
 def is_server_copy(path) -> bool:
@@ -194,15 +343,20 @@ def _held_silencers(settings: dict, layer: str, path: Path | None) -> list[dict]
 
 
 def hooks_disabled(folder) -> bool:
-    """Whether the settings files of the checkout at `folder` switch every hook off: `disableAllHooks` in the local one,
-    which comes before the project's, else in the project's. One that does not read says nothing."""
-    for name in (pin_common.LOCAL_SETTINGS, pin_common.PROJECT_SETTINGS):
-        try:
-            held = _settings(Path(folder) / name)
-        except (OSError, record_io.RecordError):
-            continue
-        if _EVERY_HOOK_OFF in held:
-            return held[_EVERY_HOOK_OFF] is True
+    """Whether the settings files of the checkout at `folder` switch every hook off: `disableAllHooks` true in one of its
+    local files (local_files), which come before the project's; where one of them holds another value and none that one, they
+    do not; and where none holds it, as the project's says. One that does not read says nothing."""
+    for paths in (local_files(folder).files, (Path(folder) / pin_common.PROJECT_SETTINGS,)):
+        values = []
+        for path in paths:
+            try:
+                held = _settings(path)
+            except (OSError, record_io.RecordError):
+                continue
+            if _EVERY_HOOK_OFF in held:
+                values.append(held[_EVERY_HOOK_OFF] is True)
+        if values:
+            return any(values)
     return False
 
 

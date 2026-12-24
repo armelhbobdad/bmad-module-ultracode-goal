@@ -1087,10 +1087,11 @@ def _no_launch_due(pinned: _Pinned, armed: bool, tmp_path: Path) -> None:
     worktree = tmp_path / "sample-linked-worktree"
     git(pinned.repo, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
     _by_hand(pinned, json.dumps({"schema": 1, "entry": "boundary-declaration", "written_at": "2026-01-02T03:04:05Z"}) + "\n")
+    # With the main checkout's hooks gone, that launch arms the worktree's own file.
+    settings.unlink()
     there = copy.copy(pinned)
     there.repo = worktree
     _launched_by_hand(there)
-    settings.unlink()
     # The main checkout's own arming is of an earlier segment, and its record names it: take that segment away.
     shutil.rmtree(pinned.state_root / "segments" / pinned.segment)
     if armed:

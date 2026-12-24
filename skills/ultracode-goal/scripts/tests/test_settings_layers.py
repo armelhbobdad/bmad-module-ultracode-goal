@@ -29,8 +29,10 @@ session's `claude` process and its mods folder.
 - `test_the_copy_of_a_servers_settings`: which file is one.
 - `test_a_session_id_that_names_no_folder`: an id no mods folder is named by.
 
-What the module gives a story start is tested in `test_silencers.py`, and its
-reading of `permissions.allow` in `test_saved_approvals.py`. The module is
+What the module gives a story start is tested in `test_silencers.py`, its
+reading of `permissions.allow` in `test_saved_approvals.py`, and which local
+settings files a checkout has, with who reads them, in
+`test_worktree_settings_file.py`. The module is
 loaded inside the tests alone. Every name, key and value is invented, but those
 Claude Code gives its own files, settings, options and variables.
 
@@ -88,8 +90,8 @@ _NAMES = {
 }
 # The two settings that switch hooks off, which no place beside the module names, whatever it reads of a settings file.
 _SWITCHES = {"disableallhooks", "allowmanagedhooksonly"}
-# What hands over the path or the content of the local settings file: a use of one of these names it too.
-_HANDED = {"_settings_path", "read_settings", "_local_settings"}
+# What hands over the path or the content of a local settings file: a use of one of these names it too.
+_HANDED = {"local_files", "_local_settings_path", "_rewritable", "read_settings", "_local_settings"}
 
 _WRITES = "the arming writer, which reads the local settings file it writes UCG's hook entries and allow rule into"
 _SLOT = "slot_writer, which reads UCG's guard commands in a checkout's local settings file"
@@ -114,7 +116,7 @@ _KNOWN = {
     ("hooks/guard_pretooluse.py", "_hook_script_gate"): _OWN_HOOK,
     ("lib/git_call.py", "_GIT_CALL_READ_OPTIONS"): _GIT_KEY,
     ("lib/launch_steps.py", "_armed_guard_writes_slots"): _SLOT,
-    ("lib/launch_steps.py", "_settings_path"): _WRITES,
+    ("lib/launch_steps.py", "_rewritable"): _WRITES,
     ("lib/launch_steps.py", "arm"): _WRITES,
     ("lib/launch_steps.py", "armed_settings"): _WRITES,
     ("lib/launch_steps.py", "hook_command"): _OWN_HOOK,
@@ -124,7 +126,9 @@ _KNOWN = {
     ("lib/pin_common.py", "LOCAL_SETTINGS"): _HASH,
     ("lib/pin_common.py", "PROJECT_SETTINGS"): _HASH,
     ("lib/pin_common.py", "_inputs"): _HASH,
+    ("lib/pin_common.py", "_local_settings_path"): _HASH,
     ("lib/pin_common.py", "_project_inputs"): _HASH,
+    ("lib/pin_common.py", "input_path"): _HASH,
     ("lib/segment_summary.py", "_approval_lines"): _APPROVALS,
     ("lib/vocab.py", "GIT_PROGRAM_KEYS"): _GIT_KEY,
     ("preflight_check.py", "_ARMING_CHECKS"): _ITS_CHECK,
@@ -136,17 +140,17 @@ _KNOWN = {
     ("preflight_check.py", "_kernel_command_problem"): _OWN_HOOK,
     ("preflight_check.py", "_launch_segment"): _WRITES,
     ("preflight_check.py", "_leftover_gh_rules"): _APPROVALS,
-    ("preflight_check.py", "_local_settings"): _CHECKS,
     ("preflight_check.py", "_permissions_allow"): _BASELINE,
     ("preflight_check.py", "_pin_break"): _WRITES,
     ("preflight_check.py", "_rearmed_hashes"): _WRITES,
     ("preflight_check.py", "_reds"): _ITS_CHECK,
     ("preflight_check.py", "_renamed_tea_skills"): _SKILL_THERE,
+    ("preflight_check.py", "_settings_files_reason"): _CHECKS,
     ("preflight_check.py", "_skills_installed"): _SKILL_THERE,
     ("preflight_check.py", "_spelling_line"): _SPELLED,
     ("preflight_check.py", "build_assert_armed"): _ITS_CHECK,
+    ("rearm.py", "_chosen_folder"): _REARM,
     ("rearm.py", "_commands"): _REARM,
-    ("rearm.py", "_holds_ucg_hooks"): _REARM,
     ("rearm.py", "_hook_scripts"): _REARM,
     ("rearm.py", "_hooked_folder"): _REARM,
     ("rearm.py", "_names_ucg_hooks"): _REARM,
@@ -178,9 +182,20 @@ def _switched(scripts: Path) -> set[tuple[str, str]]:
     return _places(scripts, _SWITCHES, set())
 
 
+def _below_a_folder(scripts: Path) -> set[tuple[str, str]]:
+    """Each place of the sources under `scripts` that puts the name of the local settings file below a folder, however it
+    spells the two, and so chooses a checkout's file by itself."""
+    sources, name = source_names.Sources(scripts), ".claude/settings.local.json"
+    return {
+        (place.file, place.name)
+        for node, place in sources.expressions()
+        if any(text.endswith(name) and text != name for text in sources.texts(node, place))
+    }
+
+
 # The reasons by which a place names a file and opens none, and the calls that would read one.
 _OPENS_NONE = {_ITS_CHECK, _APPROVALS, _NAMED, _OWN_HOOK, _SKILL_THERE}
-_READING_CALLS = {"open", "read", "read_text", "read_bytes", "file_bytes", "load", "loads", "read_settings", "_local_settings"}
+_READING_CALLS = {"open", "read", "read_text", "read_bytes", "file_bytes", "load", "loads", "read_settings", "_rewritable", "_local_settings"}
 
 
 def _opened(scripts: Path) -> set[tuple[str, str]]:
@@ -213,6 +228,10 @@ _SEEDED = {
     "through-the-reader-of-the-arming": (
         "run_launch.py",
         'def _sample(root):\n    return launch_steps.read_settings(root).get("sample")\n',
+    ),
+    "through-the-function-that-names-the-files": (
+        "status_render.py",
+        "def _sample(root):\n    return settings_layers.local_files(root).read.read_text()\n",
     ),
     "the-managed-file-by-join": (
         "lib/boundary.py",

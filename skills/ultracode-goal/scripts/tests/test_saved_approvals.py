@@ -102,7 +102,7 @@ def _listing(seen: _Seen) -> dict:
 
 def _listed(pinned: _Pinned, added: list | None, removed: list | None, unread: str | None = None) -> dict:
     """The whole listing of a start on `pinned`."""
-    named = {"asked": True, "segment": pinned.segment, "path": str(_settings(pinned))}
+    named = {"asked": True, "segment": pinned.segment, "paths": [str(_settings(pinned))]}
     return {**named, "added": added, "removed": removed, "unread": unread}
 
 
@@ -363,7 +363,7 @@ def test_where_nothing_is_compared(preflight, launch_repository, tmp_path):
     settings.parent.mkdir(parents=True, exist_ok=True)
     settings.write_text(json.dumps(_BEFORE), encoding="utf-8")
     done = fixture.run(args=("--assert-armed", "--story", _FIRST))
-    nothing = {"segment": None, "path": str(settings), "added": None, "removed": None}
+    nothing = {"segment": None, "paths": [str(settings)], "added": None, "removed": None}
     assert json.loads(done.stdout)["checks"][_CHECK] == {"asked": False, **nothing, "unread": None}
     # Where it cannot be told whether a repository is pinned, what changed is not known.
     untold = preflight._assert_saved_approvals(fixture.repo, preflight._Place(None, untold="sample words"))

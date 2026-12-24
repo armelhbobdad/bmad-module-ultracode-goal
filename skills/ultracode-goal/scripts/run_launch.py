@@ -18,7 +18,9 @@ environment variable. With no slot the launch exits 1 with nothing on stdout
 and nothing written. Where UCG's hooks are not armed in this checkout in the
 kernel start form, as ``--assert-armed`` of ``preflight_check.py`` reads them, the
 refusal says so first, with the command that arms them again, or with the
-checkout a launch armed where none armed this one. Then it gives the ways out,
+checkout a launch armed where none armed this one; and where the two local
+settings files of a linked worktree hold different commands of UCG's, it says so
+first, with the way out of that. Then it gives the ways out,
 and, in a line made to be reported in public, what the launch saw: the platform,
 the Claude Code version, the pid and the name of each process it walked (what
 ``shown_processes`` in ``lib/ucg_records.py`` shows of a name a process gave
@@ -206,7 +208,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-from lib import ids, launch_steps, pin_common, record_io, segment_summary, ucg_records
+from lib import ids, launch_steps, pin_common, record_io, segment_summary, settings_layers, ucg_records
 from lib.git_call import git_call
 from lib.vocab import RUN_END_REASONS
 
@@ -265,27 +267,33 @@ def _claude_code_version() -> str | None:
 
 def _hooks_not_armed(common_dir: Path) -> str:
     """The line the refusal of a launch with no slot starts with where UCG's hooks are not armed in this checkout as a
-    launch arms them, in the kernel start form, so that no guard wrote a slot: read as `--assert-armed` reads them, with
-    the way out; empty where they are, and on a repository no launch pinned."""
+    launch arms them, in the kernel start form, so that no guard wrote a slot: read as `--assert-armed` reads them, in the
+    local settings files Claude Code reads here, each of them named, with the way out; and where the two files of a linked
+    worktree hold different hook commands, that and its way out (settings_layers.two_guards). Empty where they are armed and
+    there is one guard, and on a repository no launch pinned."""
     import preflight_check  # noqa: PLC0415  (sibling script, path set above)
 
     if not pin_common.has_pin(common_dir):
         return ""
     checkout = launch_steps.top_level(os.getcwd())
     root = launch_steps.project_root_of(common_dir, str(pin_common.current_segment(common_dir)), checkout)
-    hooks = preflight_check._assert_hooks(root)
+    hooks, files = preflight_check._assert_hooks(root), settings_layers.local_files(root)
+    guards = settings_layers.two_guards(files)
     if hooks["kernel_form"] and hooks["commands_start_scripts"]:
-        return ""
+        return f"UltraCode-Goal: {guards}\n" if guards else ""
+    here = os.path.realpath(root)
     named = {os.path.realpath(armed) for armed in launch_steps._recorded(common_dir, launch_steps.ARMED_CHECKOUT_KEY)}
     armed = sorted(folder for folder in named if os.path.isdir(folder))
+    looked_in = " or in ".join(os.path.realpath(path) for path in files.files)
     said = (
-        f"UltraCode-Goal: UCG's hooks are not armed in {os.path.realpath(root / pin_common.LOCAL_SETTINGS)} in the form a "
-        "segment launch arms them in, so no guard wrote a handoff slot for this launch. The way out: "
+        f"UltraCode-Goal: {guards}{' ' if guards else ''}UCG's hooks are not armed in {looked_in} in the form a segment "
+        "launch arms them in, so no guard wrote a handoff slot for this launch. The way out: "
     )
-    if armed and os.path.realpath(root) not in armed:
+    if armed and not {here, os.path.realpath(files.root)} & set(armed):
         return f"{said}start Claude Code and the run in {', or in '.join(armed)}, the checkout a segment launch armed.\n"
     rearm = f"uv run --no-config {start_check.quoted(launch_steps.SKILL_ROOT)}/scripts/{start_check.REARM}"
-    return f"{said}rearm.py, typed in that checkout in a terminal outside the session, `{rearm}`, which arms them again.\n"
+    checkout_named = "that checkout" if len(files.files) == 1 else here
+    return f"{said}rearm.py, typed in {checkout_named} in a terminal outside the session, `{rearm}`, which arms them again.\n"
 
 
 def _refusal(missing: ucg_records.HandoffMissing, common_dir: Path, walk: ucg_records.ProcessWalk) -> str:

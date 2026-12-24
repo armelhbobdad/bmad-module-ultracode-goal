@@ -73,7 +73,10 @@ scripts hold the stop.
   in every kernel call exactly as preflight prints the quoted form (`start_path_quoted`):
   bare when `shlex.quote` leaves it bare, else in single quotes, with an empty quote pair
   (`''`) between a character past ASCII and an ASCII digit right after it (`第''3`), as
-  UCG's hook commands spell it too. When that command is
+  UCG's hook commands spell it too. In a linked worktree whose own file holds no such
+  command, read it from the main checkout's; and in every checkout the `{ucg-root}` of
+  every kernel call is the folder whose scripts that command names, since the guard lets
+  through only the scripts of its own copy. When that command is
   absent or in 8.0.0's form (`uv run` and the script, after any `KEY='value'` words), use
   the first-launch form, `uv run {ucg-root}/scripts/<name>.py`. Where a script refuses the
   first-launch form because a launch pinned the repository, take the start path from the

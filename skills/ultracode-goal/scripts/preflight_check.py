@@ -39,7 +39,8 @@ that gitignores its BMAD output, or keeps that dir outside the repository or
 behind a symlink; `null` only when there is no repository). The run's
 undo and its acceptance criteria depend on it; its readiness does not.
 Nor does it depend on `leftover_gh_rules`, the allow rules of the four `gh`
-commands release 8.0.0 asked for that the local settings file still holds
+commands release 8.0.0 asked for that a local settings file still holds: one
+member for each such file Claude Code reads here, two in a linked worktree
 (`path`, `rules`, and under `unread` why its allow list does not read, `rules`
 null then). The report lists them and removes none: that is the operator's to
 do, by hand.
@@ -120,7 +121,8 @@ neither does `--rollup` or `--assert-armed`.
     start form, the recorded start path then `-I -S -B`, the hook and the
     common dir as its one argument, in place of every UCG hook entry an
     earlier arming left, 8.0.0's included, and the allow rule of that form,
-    in the local settings file (step 4, `lib/launch_steps.py`); writes the new
+    in the local settings file, in a linked worktree the main checkout's or both
+    where that one holds UCG's hooks (step 4, `lib/launch_steps.py`); writes the new
     segment's launch plan-row record, the story rows of `--epic` in `sprint-status.yaml`
     (step 5); hashes the manifest (step 6); writes the segment record (step
     7): the interpreter, the `git` and `gh` paths and the `--workflow-values`
@@ -304,7 +306,9 @@ the rest of the story block never move the exit code, because they inform model-
 than certify them. `armed` certifies what `.claude/settings.local.json` holds, not that
 the running Claude Code session loaded those hooks, which no script can see:
 preflight step 5's last bullet proves that with a `git commit --dry-run` the
-guard must refuse (references/preflight.md).
+guard must refuse (references/preflight.md). In a linked worktree Claude Code reads
+two files of that name, the main checkout's and the worktree's own, and so does
+this check (`settings_layers.local_files`).
 The pin check works the manifest out again (lib/pin_common.py, manifest) and
 compares it with the pin, and reads the pin itself against what the segment
 records say was written. It fails on an input whose hash is not the pinned one;
@@ -495,7 +499,8 @@ which is the RED of the check before this one, so that `unread` says that no bra
 judged; and a tip record in which a newer UCG release wrote an entry, or no segment
 record that reads, at which a start stops as it does without this check.
 The approvals saved in the segment are the entries of `permissions.allow` in the
-local settings file added since the launch of the current segment, with those
+local settings files (`paths`; two in a linked worktree, their lists taken
+together) added since the launch of the current segment, with those
 removed, each as it stands (`added`, `removed`); no pin break and no re-arm after
 that launch moves what they are told against. The pin leaves that one list out,
 since Claude Code writes an approval there in the middle of a story, so they fail
@@ -1326,20 +1331,23 @@ def _tea_skills_detail(
 _LEFTOVER_GH_RULE = re.compile(r"Bash\((?:gh auth status|gh issue list|gh label create|gh issue create)(?:[\s:*].*)?\)", re.DOTALL)
 
 
-def _leftover_gh_rules(project_root: Path) -> dict:
-    """The gh allow rules of release 8.0.0 the local settings file of `project_root` still holds: the `path` of the file;
-    under `rules` each entry of its `permissions.allow` that lets one of the four commands run, as it stands and in its
-    order, none where the file is absent; and, under `unread`, the path and why that list does not read, `rules` null
-    then."""
-    path = project_root / pin_common.LOCAL_SETTINGS
-    found: dict = {"path": str(path), "rules": [], "unread": None}
-    try:
-        found["rules"] = [rule for rule in settings_layers.allow_list(path) if _LEFTOVER_GH_RULE.fullmatch(rule)]
-    except FileNotFoundError:
-        pass
-    except (OSError, record_io.RecordError) as error:
-        found.update(rules=None, unread=f"{path}: {segment_summary._why(error, path)}")
-    return found
+def _leftover_gh_rules(project_root: Path) -> list[dict]:
+    """The gh allow rules of release 8.0.0 the local settings files of `project_root` still hold, one member for each file
+    Claude Code reads there (settings_layers.local_files), since each rule is taken out of its own by hand: the `path` of
+    the file; under `rules` each entry of its `permissions.allow` that lets one of the four commands run, as it stands and
+    in its order, none where the file is absent; and, under `unread`, the path and why that list does not read, `rules`
+    null then."""
+    listed = []
+    for path in settings_layers.local_files(project_root).files:
+        found: dict = {"path": str(path), "rules": [], "unread": None}
+        try:
+            found["rules"] = [rule for rule in settings_layers.allow_list(path) if _LEFTOVER_GH_RULE.fullmatch(rule)]
+        except FileNotFoundError:
+            pass
+        except (OSError, record_io.RecordError) as error:
+            found.update(rules=None, unread=f"{path}: {segment_summary._why(error, path)}")
+        listed.append(found)
+    return listed
 
 
 def build_report(
@@ -2404,11 +2412,11 @@ def _kernel_command_problem(command: str, script: str, start: str | None, common
     return None
 
 
-def _local_settings(project_root: Path) -> dict | None:
-    """The object the local settings file of `project_root` holds; None where the file is absent, does not read (a pipe or a
-    device in its place among them, which no read may wait on) or holds none."""
+def _local_settings(files: settings_layers.LocalFiles) -> dict | None:
+    """The object the file of `files` that the arming checks read holds; None where that file is absent, does not read (a
+    pipe or a device in its place among them, which no read may wait on) or holds none."""
     try:
-        settings = json.loads(pin_common.file_bytes(project_root / pin_common.LOCAL_SETTINGS).decode("utf-8"))
+        settings = json.loads(pin_common.file_bytes(files.read).decode("utf-8"))
     except (OSError, ValueError, RecursionError):  # RecursionError: JSON nested too deep
         return None
     return settings if isinstance(settings, dict) else None
@@ -2438,11 +2446,28 @@ def _assert_hooks(project_root: Path, place: _Place | None = None) -> dict:
     object (`_local_settings`) is NOT armed, and neither is any hook where it
     cannot be told whether the repository holds a pin witness, since the form
     to read it in cannot be told then.
+
+    In a linked worktree Claude Code runs the hooks of the main checkout's local
+    settings file and of the worktree's own (settings_layers.local_files): the
+    commands are read in the one that holds UCG's, `settings_file`, the main
+    checkout's where both do. `settings_files` names each of them, there or not.
+    `differing_file` is the worktree's own where it holds other UCG commands
+    than the main checkout's, so that two guards run, and null else.
+    `unread_files` names each one that is there and does not read, and why.
+    Either of the two states is not `ok`, whatever the file that was read holds.
     """
     place = _place(project_root) if place is None else place
-    settings = _local_settings(project_root)
+    files = settings_layers.local_files(project_root)
+    settings = _local_settings(files)
+    told = {
+        "settings_file": str(files.read),
+        "settings_files": [str(path) for path in files.files],
+        "differing_file": str(files.files[-1]) if files.state == settings_layers.DIFFERENT else None,
+        "unread_files": [{"path": str(path), "reason": why} for path, why in files.unread],
+    }
     if settings is None:
         return {
+            **told,
             "settings_readable": False,
             "guard_present": False,
             "budget_present": False,
@@ -2475,7 +2500,9 @@ def _assert_hooks(project_root: Path, place: _Place | None = None) -> dict:
             problem = _command_problem(entry["command"], script)
         if problem is not None:
             problems.append("%s under %s: %s" % (script, event, problem))
+    one_guard = files.state not in (settings_layers.DIFFERENT, settings_layers.UNTOLD)
     return {
+        **told,
         "settings_readable": True,
         "guard_present": bool(guard),
         "budget_present": bool(budget),
@@ -2485,7 +2512,7 @@ def _assert_hooks(project_root: Path, place: _Place | None = None) -> dict:
         "commands_start_scripts": not problems and place.untold is None,
         "command_problems": problems,
         "kernel_form": bool(guard) and bool(budget) and place.common_dir is not None,
-        "ok": bool(guard) and bool(budget) and matcher_ok and on_failure_ok and not problems and place.untold is None,
+        "ok": one_guard and bool(guard) and bool(budget) and matcher_ok and on_failure_ok and not problems and place.untold is None,
     }
 
 
@@ -2563,6 +2590,24 @@ def _form_reason(problems: list[str]) -> str:
     )
 
 
+def _settings_files_reason(project_root: Path) -> str | None:
+    """The named reason where the local settings files of a linked worktree do not come to one guard: its own holds other UCG
+    hook commands than the main checkout's (settings_layers.two_guards), or whether one of the two holds any cannot be told.
+    None in every other state, and where there is one file, whose own reasons tell what is wrong with it. Only the operator
+    can write either file."""
+    files = settings_layers.local_files(project_root)
+    if len(files.files) == 1 or files.state not in (settings_layers.DIFFERENT, settings_layers.UNTOLD):
+        return None
+    if files.state == settings_layers.DIFFERENT:
+        return f"{settings_layers.two_guards(files)} {_ESCALATE_FIRST}"
+    unread = "; ".join(f"{path}: {why}" for path, why in files.unread)
+    return (
+        "In a linked worktree Claude Code runs the hooks of both local settings files, the main checkout's and the worktree's "
+        f"own, and whether it holds UCG hook commands cannot be told of one that does not read: {unread}. The way out: mend "
+        f"the file by hand, or move it aside, in a terminal, then make the same call again. {_ESCALATE_FIRST}"
+    )
+
+
 def _assert_hook_env(project_root: Path, asked: bool = True) -> dict:
     """Where each injected hook var lives: the hook command string, the process
     env, or nowhere. `ok` is all-five-present — a missing var is an invariant
@@ -2573,7 +2618,7 @@ def _assert_hook_env(project_root: Path, asked: bool = True) -> dict:
     not armed at all (`_assert_hooks`)."""
     if not asked:
         return {"asked": False, "sources": {}, "missing": [], "ok": True}
-    commands = [c for _, _, c in _hook_commands(_local_settings(project_root) or {})]
+    commands = [c for _, _, c in _hook_commands(_local_settings(settings_layers.local_files(project_root)) or {})]
     sources: dict[str, str] = {}
     for var in HOOK_ENV_VARS:
         # Boundary-anchored per command: `X_ULTRACODE_MAX_TURNS=1` must not
@@ -3919,17 +3964,18 @@ def _tips_reasons(place: _Place, check: dict) -> list[str]:
 
 def _assert_saved_approvals(project_root: Path, place: _Place) -> dict:
     """The approvals saved since the launch of the current segment, which every story start on a pinned repository lists:
-    what was added to and removed from the `permissions.allow` list of the local settings file of `project_root`
-    (segment_summary.saved_approvals). It fails nothing, so it has no `ok`.
+    what was added to and removed from the `permissions.allow` lists of the local settings files of `project_root`, those
+    of a linked worktree taken together (segment_summary.saved_approvals, settings_layers.local_files). It fails nothing, so
+    it has no `ok`.
 
     It holds whether it was `asked`, false on a repository with no pin witness and in no repository; the `segment` whose
-    launch the list is told against; the `path` of the settings file; `added` and `removed`, each entry as it stands, both
-    null where what changed is not known; and, under `unread`, the file or the folder that keeps it so, and why."""
-    settings = project_root / pin_common.LOCAL_SETTINGS
+    launch the list is told against; the `paths` of the settings files read; `added` and `removed`, each entry as it stands,
+    both null where what changed is not known; and, under `unread`, the file or the folder that keeps it so, and why."""
+    settings = settings_layers.local_files(project_root).there
     check: dict = {
         "asked": place.common_dir is not None or place.untold is not None,
         "segment": None,
-        "path": str(settings),
+        "paths": [str(path) for path in settings],
         "added": None,
         "removed": None,
         _UNREAD: place.untold,
@@ -3938,7 +3984,7 @@ def _assert_saved_approvals(project_root: Path, place: _Place) -> dict:
         return check
     try:
         segment = pin_common.current_segment(place.common_dir)
-        found = segment_summary.saved_approvals(place.common_dir, segment, settings)
+        found = segment_summary.saved_approvals(place.common_dir, segment, *settings)
     except (OSError, ValueError) as error:
         return {**check, _UNREAD: _unusable(error, project_root) if isinstance(error, OSError) else str(error)}
     unread = None if found.unread is None else f"{found.unread[0]}: {found.unread[1]}"
@@ -4382,6 +4428,9 @@ def build_assert_armed(
         )
     elif place.common_dir is not None and hooks["command_problems"]:
         reasons.append(_form_reason(hooks["command_problems"]))
+    guards = _settings_files_reason(project_root)
+    if guards is not None:
+        reasons.append(guards)
     if not branch["ok"]:
         reasons.append(
             "branch %r is not an epic branch under prefix %r (or is protected)"
@@ -4459,12 +4508,14 @@ def _bmad_release(project_root: Path) -> str | None:
     return None
 
 
-def _permissions_allow(project_root: Path) -> list:
-    """The `permissions.allow` list of the local settings file as it stands; empty when it holds none."""
-    settings = _json_file(project_root / pin_common.LOCAL_SETTINGS)
-    permissions = settings.get("permissions") if isinstance(settings, dict) else None
-    allow = permissions.get("allow") if isinstance(permissions, dict) else None
-    return allow if isinstance(allow, list) else []
+def _permissions_allow(project_root: Path) -> list[str]:
+    """The entries of the `permissions.allow` lists of the local settings files as they stand (settings_layers.local_files),
+    each once, the main checkout's first; a file that is absent, or whose list does not read, adds none."""
+    entries: list[str] = []
+    for path in settings_layers.local_files(project_root).files:
+        with contextlib.suppress(OSError, record_io.RecordError):
+            entries += settings_layers.allow_list(path)
+    return list(dict.fromkeys(entries))
 
 
 def without_userinfo(address: str) -> str:
@@ -5074,7 +5125,7 @@ def _end_segment(common_dir: Path, ended: str | None, undecidable: list) -> list
 
 
 def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: list, options: argparse.Namespace) -> dict:
-    """A launch that opens a new segment: steps 2 to 10, the local settings file read for step 4 before step 2, and
+    """A launch that opens a new segment: steps 2 to 10, the local settings files read for step 4 before step 2, and
     the segment record's entries of step 3's result written before anything else lands in the new segment's folder:
     every reader takes the latest segment folder that holds a record that reads as the current segment and its record
     as the source of the start path and the run values. Given no `--workflow-values`, it carries forward the run
@@ -5317,10 +5368,10 @@ class LaunchRefused(Exception):
 
 
 def _rearmed_hashes(project_root: Path, common_dir: Path) -> frozenset[str]:
-    """The hashes the local settings file of `project_root` takes armed again on each start path and from each skill
-    copy an arming may have pinned it with (launch_steps.rearmed_hashes); none where the arming cannot read it."""
+    """The hashes the local settings file the pin reads for `project_root` takes armed again on each start path and from
+    each skill copy an arming may have pinned it with (launch_steps.rearmed_hashes); none where the arming cannot read it."""
     try:
-        return launch_steps.rearmed_hashes(launch_steps.read_settings(project_root), common_dir)
+        return launch_steps.rearmed_hashes(launch_steps.read_settings(project_root).settings, common_dir)
     except launch_steps.ArmingError:
         return frozenset()
 
@@ -5779,7 +5830,7 @@ def _spelling_line(project_root: Path, start: str | None) -> str | None:
     """The line a launch prints where its project root, the skill root it arms from or the start path holds an ASCII
     digit right after a character past ASCII: each such path, and the spelling a kernel call must give it and every
     path under it (`start_check.quoted`); None where none does."""
-    [skill_root, *_] = [*launch_steps.hook_roots(launch_steps.read_settings(project_root)), launch_steps.SKILL_ROOT]
+    [skill_root, *_] = [*launch_steps.hook_roots(launch_steps.read_settings(project_root).settings), launch_steps.SKILL_ROOT]
     paths = (("the project root", str(project_root)), ("the skill root", skill_root), ("the start path", start))
     named = [
         f"{label} {path} as {start_check.quoted(path)}"

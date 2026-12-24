@@ -40,7 +40,11 @@ outcome.
   neither its Epic, its checkout nor its gate profile reads as one whose record
   is lost, at a story start, at its end and at the next launch.
 - `test_two_epics_from_launch_to_close`: both runs, taking turns, from the
-  launch through a story start, a commit and a gate to the close of the Epic.
+  launch through a story start, a commit and a gate to the close of the Epic,
+  with UCG's hooks in the local settings files of both checkouts.
+  `test_two_epics_on_the_main_checkouts_hooks`: the same with those hooks in the
+  main checkout's file alone, which a worktree with no such file, and one whose
+  file holds none of UCG's, run on.
 
 Every session is a stand-in one and every call goes through the armed guard, as
 `launched_run.py` says; the worktree and the commits are git's own. Every name,
@@ -83,6 +87,7 @@ _STORY, _UNSWEPT = _FIRST, "61-9-sample-story"
 _ACCEPTANCE = "tests/acceptance/sample.spec.ts"
 _COMMIT = "git commit -q -m 'Sample work'"
 _BELOW = "sample-project"
+_LOCAL_SETTINGS = Path(".claude") / "settings.local.json"
 
 
 class _Side:
@@ -842,11 +847,19 @@ class _Live:
             (self.folder / f"go-{turn}").touch()
 
 
+def _guards_of(side: _Side) -> list[str]:
+    """The guard's command in the local settings file of the checkout of `side`; none where that file is absent or holds no
+    hook of UCG's."""
+    path = side.checkout / _LOCAL_SETTINGS
+    settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return [item["command"] for group in settings.get("hooks", {}).get("PreToolUse", []) for item in group["hooks"]]
+
+
 def _calls_of(world: _Beside, side: _Side) -> list[str]:
     """The calls of one run, in order: its launch, the start of its first story, a commit before the story's sweep, the
-    commit after it, the story's gate and the close of its Epic. The hook is the one of the checkout's own settings."""
-    settings = json.loads((side.checkout / ".claude" / "settings.local.json").read_text(encoding="utf-8"))
-    world.hook = settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    commit after it, the story's gate and the close of its Epic. The hook is the one of the checkout's own settings file, or
+    of the main checkout's where the worktree's holds none."""
+    [world.hook] = _guards_of(side) or _guards_of(world.main)
     scripts, story, own = world.script.parent, side.stories[0], {"session_id": side.session}
     named = ["--project-root", str(side.checkout), "--impl-artifacts", "{project-root}/_bmad-output/implementation-artifacts"]
     gate = [str(scripts / "gate_eval.py"), "--trace-output", str(side.trace), "--profile", "light", "--story", story]
@@ -870,14 +883,9 @@ def _current(world: _Beside, side: _Side, *, swept: bool) -> None:
     marker.write_text(f"baseline={world.base}\nscope=full\n", encoding="utf-8") if swept else marker.unlink(missing_ok=True)
 
 
-@pytest.mark.parametrize("last", ["the-worktrees-launch-last", "the-main-checkouts-launch-last"])
-def test_two_epics_from_launch_to_close(last, launch_repository, tmp_path):
-    world = _Beside(launch_repository, tmp_path, armed=False)
+def _from_launch_to_close(world: _Beside) -> None:
+    """The run of each of the two checkouts, the two taking turns, from its launch to the close of its Epic."""
     main, worktree = world.main, world.worktree
-    assert not (worktree.checkout / ".claude" / "settings.local.json").exists()
-    world.segment_launch(worktree)
-    if last == "the-main-checkouts-launch-last":
-        world.segment_launch(main)
     for side in (main, worktree):
         # Each checkout holds its own Epic's story passed and done, and the other one's failed and not done.
         for good, whose in ((True, side), (False, world.beside(side))):
@@ -923,3 +931,40 @@ def test_two_epics_from_launch_to_close(last, launch_repository, tmp_path):
     assert [(entry["epic"], entry["run_id"]) for entry in closes] == [(side.epic, records[side.epic]) for side, _live in runs]
     assert world.ends() == [(records[side.epic], None) for side, _live in runs]
     assert [(entry["story"], entry["reds"]) for entry in _starts(world)] == [(side.stories[0], []) for side, _live in runs]
+
+
+def _allowed(path: Path) -> list[str]:
+    """The allow rules of the settings file at `path`."""
+    return json.loads(path.read_text(encoding="utf-8"))["permissions"]["allow"]
+
+
+@pytest.mark.parametrize("last", ["the-worktrees-launch-last", "the-main-checkouts-launch-last"])
+def test_two_epics_from_launch_to_close(last, launch_repository, tmp_path):
+    world = _Beside(launch_repository, tmp_path, armed=False)
+    files = [side.checkout / _LOCAL_SETTINGS for side in (world.main, world.worktree)]
+    assert not files[1].exists()
+    # The worktree's own file holds the main checkout's hooks, so a launch there arms both: UCG's allow rule, gone from each,
+    # is in each again.
+    held = json.loads(files[0].read_text(encoding="utf-8"))
+    [rule] = held["permissions"]["allow"]
+    for path in files:
+        path.write_text(json.dumps({**held, "permissions": {"allow": []}}), encoding="utf-8")
+    world.segment_launch(world.worktree)
+    assert [_allowed(path) for path in files] == [[rule], [rule]]
+    if last == "the-main-checkouts-launch-last":
+        world.segment_launch(world.main)
+    _from_launch_to_close(world)
+
+
+@pytest.mark.parametrize("held", ["no-file-of-its-own", "a-file-with-no-hook-of-ucgs"])
+def test_two_epics_on_the_main_checkouts_hooks(held, launch_repository, tmp_path):
+    world = _Beside(launch_repository, tmp_path, armed=False)
+    own = world.worktree.checkout / _LOCAL_SETTINGS
+    assert not own.exists() and _guards_of(world.main)
+    if held == "a-file-with-no-hook-of-ucgs":
+        own.write_text(json.dumps({"permissions": {"allow": ["Bash(sample-of-the-worktree:*)"]}}), encoding="utf-8")
+    before = own.read_bytes() if own.exists() else None
+    world.segment_launch(world.worktree)
+    _from_launch_to_close(world)
+    # The run of the worktree went on the main checkout's hooks to its end, and nothing armed the worktree's own file.
+    assert _guards_of(world.worktree) == [] and (own.read_bytes() if own.exists() else None) == before

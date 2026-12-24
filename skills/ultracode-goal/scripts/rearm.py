@@ -8,19 +8,35 @@ terminal, outside the session:
 
     uv run --no-config <skill-root>/scripts/rearm.py
 
-from the folder whose local settings file a segment launch armed (the
+from the folder a segment launch armed UCG's hooks in (the
 project root of the main checkout or of a linked worktree a launch ran in),
-or from any folder below it that lies in no other checkout. `--no-config`
+from any folder below it that lies in no other checkout, or from any linked
+worktree where the main checkout's hooks run, as Claude Code runs them in every
+one. `--no-config`
 keeps a `.python-version` or a `uv.toml` of the project from choosing the
 interpreter uv starts it on. It takes no argument.
 
 It works on the nearest folder at or above the one it is typed in, and no
-higher than the top of that folder's checkout, whose local settings file an
-arming entry of any segment record names (``armed_checkout``) or holds UCG's
-hook commands for this repository's git common dir. Where there is none, it
+higher than the top of that folder's checkout, that an
+arming entry of any segment record names (``armed_checkout``), or for which one
+of the local settings files Claude Code reads there
+(``settings_layers.local_files``: in a linked worktree the main checkout's and the
+worktree's own) holds UCG's hook commands for this repository's git common dir, or,
+in whatever form, stands in a folder such an entry names. Where there is none, it
 refuses, writes nothing and names each checkout the segment records name as
 armed that still exists, never one that is gone; where none exists, it
 names preflight's segment launch as the way out.
+
+Of the two files of a linked worktree it judges, probes and compares with the pin the
+one the pin reads, the main checkout's where that one holds UCG's hooks, and arms the
+ones a launch there would arm: that one; the worktree's own too, first, where it holds
+the same commands; or the worktree's own alone where it alone holds them. Where the
+worktree's own holds other commands of UCG's than the main checkout's, it leaves that
+file as it is, and names it with the way out, which only the operator can take
+(``settings_layers.two_guards``), in what it shows, in its closing line and where it
+refuses sound hooks. The other inputs it compares in the folder it works on. "The local
+settings file" below is the one the pin reads. Where either file is there and holds no
+JSON object, it refuses, naming it, since what to arm is not known then.
 
 It runs where UCG's armed hooks cannot start or refuse their own start: the
 recorded start path gone or not executable, an interpreter there that fails
@@ -55,8 +71,9 @@ nothing; where no segment record that reads holds a start path, it names the
 next step there, as below.
 
 Each entry of a segment record that arms the hooks (a launch's first entry,
-a pin break's, a re-arm's) records the real path of the checkout whose local
-settings file it armed (``armed_checkout``) and the skill root its hook
+a pin break's, a re-arm's) records the real path of a checkout
+(``armed_checkout``), the one a launch or a pin break was made in, and the one whose
+local settings file a re-arm wrote, the main one where it wrote both; and the skill root its hook
 commands name (``skill_root``). An install holds two copies of the skill,
 under `.claude/skills/` and under `_bmad/ucg/`. The skill root a re-arm
 names is, in this order: the first copy UCG's armed hook commands name by an
@@ -133,8 +150,8 @@ the lock, it re-arms the hooks: launch step 3 keeps the start path the
 probe took when the probe passed, the interpreter there then passing the
 self-check, and chooses one inside the tested range otherwise; launch step 4
 rewrites both hook commands and the allow rule in the kernel start form,
-naming the hook scripts of the root it chose, in the local settings file of
-the folder it works on. It appends one entry, ``rearm``, to the
+naming the hook scripts of the root it chose, in each file it arms
+(``written`` in what it prints on stdout). It appends one entry, ``rearm``, to the
 current segment's record, holding step 3's result, so every reader that takes
 the start path or the ``git`` path from the latest entry that holds one takes
 the re-arm's. Then:
@@ -176,9 +193,9 @@ step 4 rewrites its command with the guard's.
 In a moved or a copied repository folder, whose pin copy 1 records another
 common dir (``ucg_records.old_place``), the pin reads as broken until a
 broken-state ruling and the launch that consumes it, and no segment record lies
-under the folder's own state root. There it works on the nearest local settings
-file at or above the folder it is typed in, no higher than the top of its
-checkout, that holds UCG's hook commands, and re-arms it only where those
+under the folder's own state root. There it works on the nearest folder at or above
+the one it is typed in, no higher than the top of its checkout, for which the local
+settings file the pin reads holds UCG's hook commands, and re-arms them only where those
 commands name a skill folder that is gone, as after a move of a folder that holds
 its skill copy: with this copy's hook scripts, passing as their scalar the common
 dir pin copy 1 records, so that the guard they start reads the records left
@@ -277,7 +294,7 @@ import stat
 import subprocess
 from pathlib import Path
 
-from lib import launch_steps, pin_common, record_io, ucg_records
+from lib import launch_steps, pin_common, record_io, settings_layers, ucg_records
 
 # How long the probe call may take, as long as a launch step's own process.
 _TIMEOUT = 120
@@ -356,11 +373,11 @@ def _armed_checkouts(common_dir, root: Path | None = None) -> list[str]:
     return named
 
 
-def _holds_ucg_hooks(folder: str, common_dir) -> bool:
-    """Whether the local settings file of `folder` holds a hook command of UCG's that names this repository's git
+def _holds_ucg_hooks(settings_file: Path, common_dir) -> bool:
+    """Whether the local settings file at `settings_file` holds a hook command of UCG's that names this repository's git
     common dir as one of its words, as each command an arming writes does."""
     try:
-        settings = json.loads(Path(folder, pin_common.LOCAL_SETTINGS).read_text(encoding="utf-8"))
+        settings = json.loads(pin_common.file_bytes(settings_file).decode("utf-8"))
         commands = [
             command
             for event, hook in (("PreToolUse", launch_steps.GUARD_HOOK), ("Stop", launch_steps.STOP_HOOK))
@@ -380,11 +397,16 @@ def _holds_ucg_hooks(folder: str, common_dir) -> bool:
 
 def _chosen_folder(here: str, top: str, armed: list[str], common_dir) -> str | None:
     """The folder a re-arm works on: the nearest folder at or above `here` and no higher than the top of its checkout,
-    `top`, whose local settings file an arming entry of a segment record names (`armed`) or holds UCG's hook commands
-    for this repository's git common dir; None where none does."""
+    `top`, that an arming entry of a segment record names (`armed`), or for which one of the local settings files Claude
+    Code reads there (settings_layers.local_files) holds UCG's hook commands for this repository's git common dir, or
+    lies in a folder of `armed` and holds hook commands of UCG's in any form, or does not read; None where there is
+    none."""
     folder = Path(os.path.realpath(here))
     for candidate in (folder, *folder.parents):
-        if str(candidate) in armed or _holds_ucg_hooks(str(candidate), common_dir):
+        files = settings_layers.local_files(candidate)
+        if str(candidate) in armed or any(_holds_ucg_hooks(path, common_dir) for path in files.files):
+            return str(candidate)
+        if files.state != settings_layers.NEITHER and os.path.realpath(files.root) in armed:
             return str(candidate)
         if candidate == Path(top):
             break
@@ -742,25 +764,30 @@ def _other_copy(root: str, where: str, this_root: str) -> str:
     )
 
 
-def _not_a_string(settings: dict, settings_file: str) -> str | None:
-    """The refusal for a hook item of UCG's hooks whose command is no string, which Claude Code cannot run, or holds a
-    NUL character, which no path holds; None where there is none."""
+def _not_a_string(held: launch_steps.ArmedFrom) -> str | None:
+    """The refusal for a hook item of UCG's hooks, in a file of `held` a re-arm would write, whose command is no string,
+    which Claude Code cannot run, or holds a NUL character, which no path holds; None where there is none."""
     way_out = (
         "It re-arms nothing and writes nothing. The way out: mend that item by hand, or remove it, outside the session, "
         "then type rearm.py again."
     )
-    for event, hook in (("PreToolUse", launch_steps.GUARD_HOOK), ("Stop", launch_steps.STOP_HOOK)):
-        for command in _commands(settings, event, hook):
-            if not isinstance(command, str):
-                return (
-                    f"a {event} hook item in {settings_file} names {hook} in a command that is no string but a JSON "
-                    f"{type(command).__name__}, which Claude Code cannot run and a re-arm cannot read. {way_out}"
-                )
-            if "\0" in command:
-                return (
-                    f"a {event} hook item in {settings_file} names {hook} in a command that holds a NUL character, "
-                    f"which no path holds and a re-arm cannot read. {way_out}"
-                )
+    found = [
+        (settings_file, event, hook, command)
+        for settings_file, settings in held.held.items()
+        for event, hook in (("PreToolUse", launch_steps.GUARD_HOOK), ("Stop", launch_steps.STOP_HOOK))
+        for command in _commands(settings, event, hook)
+    ]
+    for settings_file, event, hook, command in found:
+        if not isinstance(command, str):
+            return (
+                f"a {event} hook item in {settings_file} names {hook} in a command that is no string but a JSON "
+                f"{type(command).__name__}, which Claude Code cannot run and a re-arm cannot read. {way_out}"
+            )
+        if "\0" in command:
+            return (
+                f"a {event} hook item in {settings_file} names {hook} in a command that holds a NUL character, "
+                f"which no path holds and a re-arm cannot read. {way_out}"
+            )
     return None
 
 
@@ -768,32 +795,31 @@ def _names_ucg_hooks(path: Path) -> bool:
     """Whether the local settings file at `path` holds a hook item whose command names one of UCG's hook scripts, in
     any form: the kernel start form, or the `uv run` one an 8.x release armed."""
     try:
-        settings = json.loads(path.read_text(encoding="utf-8"))
+        settings = json.loads(pin_common.file_bytes(path).decode("utf-8"))
         events = settings.get("hooks", {}).values()
         commands = [item.get("command") for groups in events for group in groups for item in group.get("hooks", [])]
     except (OSError, ValueError, AttributeError, TypeError):
         return False
-    return any(isinstance(command, str) and hook in command for command in commands for hook in (launch_steps.GUARD_HOOK, launch_steps.STOP_HOOK))
+    return any(map(settings_layers.is_ucg_command, commands))
 
 
 def _no_witness(here: str, top: str) -> str:
-    """The refusal on a repository with no pin witness, naming the local settings file that holds UCG's hook entries,
-    the nearest at or above `here` and no higher than the top of its checkout, `top`."""
-    held = None
+    """The refusal on a repository with no pin witness, naming the local settings file that holds UCG's hook entries, or
+    both files of a linked worktree where both do, of the nearest folder at or above `here` for which one does
+    (settings_layers.local_files), no higher than the top of its checkout, `top`."""
+    held: list[str] = []
     folder = Path(os.path.realpath(here))
     for candidate in (folder, *folder.parents):
-        if _names_ucg_hooks(candidate / pin_common.LOCAL_SETTINGS):
-            held = str(candidate / pin_common.LOCAL_SETTINGS)
+        held = [str(path) for path in settings_layers.local_files(candidate).files if _names_ucg_hooks(path)]
+        if held or candidate == Path(top):
             break
-        if candidate == Path(top):
-            break
-    if held is None:
+    if not held:
         where = (
             f"the local settings file that holds them, outside the session (none from {folder} up to the top of its "
             f"checkout, {top}, holds a hook entry of UCG's)"
         )
     else:
-        where = f"{held}, outside the session"
+        where = f"{' and from '.join(held)}, outside the session"
     return (
         "no 9.0.0 launch has pinned this repository, so there is no recorded interpreter to re-arm UCG's hooks on, "
         "and it writes nothing. The way out: run the launch (start a UCG run, whose preflight pins the repository and "
@@ -875,9 +901,10 @@ def _shown(seen: dict) -> str:
     """What it prints on stderr before it writes, from what it found (`seen`): the pin check's differences, every
     step-log entry since the last pin, what it will write, and the word it waits for."""
     lines = [
-        f"{_SAID} re-arms UCG's hooks in {seen['settings_file']}: {'; '.join(seen['faults'])}. Before it writes "
+        f"{_SAID} re-arms UCG's hooks in {' and in '.join(seen['written'])}: {'; '.join(seen['faults'])}. Before it writes "
         "anything, here is what it found.",
         "",
+        *([f"It leaves the worktree's own file as it is. {seen['guards']}", ""] if seen["guards"] else []),
         f"The pin check's differences, the manifest now against pin copy 1, {seen['pin_file']}, input by input:",
     ]
     if seen["differences"] is None:
@@ -958,12 +985,12 @@ def _changed_meanwhile() -> str:
 
 
 def _hooked_folder(here: str, top: str) -> str | None:
-    """The nearest folder at or above `here`, no higher than the top of its checkout, `top`, whose local settings file
-    holds a hook command of UCG's that names a skill copy (launch_steps.hook_roots), whatever common dir it passes; None
-    where none does."""
+    """The nearest folder at or above `here`, no higher than the top of its checkout, `top`, for which the local settings
+    file the pin reads (settings_layers.local_files) holds a hook command of UCG's that names a skill copy
+    (launch_steps.hook_roots), whatever common dir it passes; None where none does."""
     for folder in launch_steps.folders_up(here, top):
         try:
-            if launch_steps.hook_roots(json.loads(Path(folder, pin_common.LOCAL_SETTINGS).read_text(encoding="utf-8"))):
+            if launch_steps.hook_roots(json.loads(pin_common.file_bytes(settings_layers.local_files(folder).read).decode("utf-8"))):
                 return folder
         except (OSError, ValueError, AttributeError, TypeError):
             continue
@@ -993,9 +1020,9 @@ def _rearm_left_behind(here: str, top: str, common_dir, place: ucg_records.OldPl
     folder = _hooked_folder(here, top)
     if folder is None:
         return _refuse(_no_armed_folder(here, top, [], common_dir))
-    settings_file = os.path.join(folder, pin_common.LOCAL_SETTINGS)
-    settings = launch_steps.read_settings(folder)
-    not_a_string = _not_a_string(settings, settings_file)
+    held = launch_steps.read_settings(folder)
+    settings_file, settings, guards = str(held.files.read), held.settings, settings_layers.two_guards(held.files)
+    not_a_string = _not_a_string(held)
     if not_a_string is not None:
         return _refuse(not_a_string)
     pin_file = ucg_records.record_path("pin-copy-1", common_dir)
@@ -1060,7 +1087,8 @@ def _rearm_left_behind(here: str, top: str, common_dir, place: ucg_records.OldPl
         {
             "faults": [f"they name the skill copy at {' and at '.join(gone)}, which is gone, and {said}"],
             "pinned_elsewhere": None,
-            "settings_file": settings_file,
+            "written": [str(path) for path in held.held],
+            "guards": guards,
             "pin_file": pin_file,
             "differences": differences,
             "hooks_only": pin is not None and pin["manifest"].get(pin_common.LOCAL_SETTINGS) in rearmed,
@@ -1077,11 +1105,11 @@ def _rearm_left_behind(here: str, top: str, common_dir, place: ucg_records.OldPl
         launch_steps.refuse_unreadable_logs(old, segment)
         if (_records_now(common_dir), _records_now(old)) != before:
             return _refuse(_changed_meanwhile())
-        written = launch_steps.arm(folder, common_dir, start, settings, root, old)
+        written = launch_steps.arm(folder, common_dir, start, held, root, old)
         entry = None
         if changes:
             tools = launch_steps.tool_paths()
-            entry = {"entry": _ENTRY, "written_at": record_io.utc_time(), **chosen, **tools, **launch_steps.armed_fields(folder, root)}
+            entry = {"entry": _ENTRY, "written_at": record_io.utc_time(), **chosen, **tools, **launch_steps.armed_fields(held.files.root, root)}
             launch_steps.write_segment_record(old, segment, [entry])
     shown = {
         "found": {
@@ -1104,8 +1132,8 @@ def _rearm_left_behind(here: str, top: str, common_dir, place: ucg_records.OldPl
     print(json.dumps({"rearmed": shown}, indent=2))
     appended = "" if entry is None else f", appended an entry naming it to {record}"
     print(
-        f"{_SAID} re-armed UCG's hooks in {settings_file} on {start}{appended}, and wrote no pin and no pin-history entry. "
-        + _next_there(common_dir, folder),
+        f"{_SAID} re-armed UCG's hooks in {' and in '.join(written['written'])} on {start}{appended}, and wrote no pin and no "
+        f"pin-history entry. {_next_there(common_dir, folder)}{' ' if guards else ''}{guards}",
         file=sys.stderr,
     )
     return 0
@@ -1146,16 +1174,16 @@ def rearm(here: str) -> int:
     before = _records_now(common_dir)
     segment = before[0]
     entries = _record_entries(common_dir, segment)
-    # The folder whose local settings file UCG's hooks run from, nearest to where it was typed: one an arming entry of
-    # any segment record names (the main checkout, a linked worktree a launch ran in, or a project root below either's
-    # top), or one whose local settings file holds UCG's hook commands for this common dir.
+    # The folder UCG's hooks run in, nearest to where it was typed: one an arming entry of any segment record names (the
+    # main checkout, a linked worktree a launch ran in, or a project root below either's top), or one of whose local
+    # settings files, the main checkout's in a linked worktree among them, holds UCG's hook commands for this common dir.
     armed = _armed_checkouts(common_dir)
     folder = _chosen_folder(here, top, armed, common_dir)
     if folder is None:
         return _refuse(_no_armed_folder(here, top, armed, common_dir))
-    settings_file = os.path.join(folder, pin_common.LOCAL_SETTINGS)
-    settings = launch_steps.read_settings(folder)
-    not_a_string = _not_a_string(settings, settings_file)
+    held = launch_steps.read_settings(folder)
+    settings_file, settings, guards = str(held.files.read), held.settings, settings_layers.two_guards(held.files)
+    not_a_string = _not_a_string(held)
     if not_a_string is not None:
         return _refuse(not_a_string)
     recorded = start_check.recorded_start_path(common_dir)
@@ -1212,7 +1240,7 @@ def rearm(here: str) -> int:
             # No segment record that reads holds a start path: the guard lets no kernel call through but preflight's and
             # resolve_write.py's.
             sound += " No segment record that reads holds a start path. " + _launch_next(common_dir, folder, compared()[2])
-        return _refuse(sound)
+        return _refuse(f"{sound}{' ' if guards else ''}{guards}")
     if pin_common.opt_in_state(common_dir).state == pin_common.BROKEN:
         stopped = launch_steps.half_written(common_dir)
         return _refuse(_broken_pin(common_dir, folder) if stopped is None else _half_written_pin(stopped))
@@ -1244,7 +1272,8 @@ def rearm(here: str) -> int:
     seen = {
         "faults": faults,
         "pinned_elsewhere": pinned_elsewhere,
-        "settings_file": settings_file,
+        "written": [str(path) for path in held.held],
+        "guards": guards,
         "pin_file": pin_file,
         "differences": differences,
         "hooks_only": hooks_only,
@@ -1269,9 +1298,9 @@ def rearm(here: str) -> int:
             return _refuse(_changed_meanwhile())
         passed = started is not None and started.returncode == 0
         found = launch_steps.interpreter_and_tool_paths(folder, common_dir, {"start_path": probed} if passed else None)
-        written = launch_steps.arm(folder, common_dir, found["interpreter"]["start_path"], settings, chosen)
+        written = launch_steps.arm(folder, common_dir, found["interpreter"]["start_path"], held, chosen)
         now = record_io.utc_time()
-        entry = {"entry": _ENTRY, "written_at": now, **found["interpreter"], **found["tool_paths"], **launch_steps.armed_fields(folder, chosen)}
+        entry = {"entry": _ENTRY, "written_at": now, **found["interpreter"], **found["tool_paths"], **launch_steps.armed_fields(held.files.root, chosen)}
         ruling = new = None
         if no_pin is None:
             new = pin_common.manifest(folder, segment)
@@ -1318,6 +1347,7 @@ def rearm(here: str) -> int:
                 f" The next story start shows this as a failed check, {pin_common.PIN_MISMATCH}, until what differs from the pin "
                 f"is put back as it was or you {pin_common.RE_PIN}."
             )
+        closing += f" {guards}" if guards else ""
         shown = {
             "found": {
                 "recorded_start_path": recorded,

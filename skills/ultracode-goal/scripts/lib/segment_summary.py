@@ -4,15 +4,15 @@
 # dependencies = []
 # ///
 """The boundary summary: what UCG's records hold of a repository's current segment, computed from those records and,
-for the approvals saved since the segment's launch, from the local settings file.
+for the approvals saved since the segment's launch, from the local settings files.
 
 A shared kernel module, not a command: scripts import it as
 ``from lib import segment_summary``. `boundary_summary.py` prints the summary of
 the working folder's repository, and `status_render.py` the one of the
 repository it is given, with the same lines. It reads and nothing else: it
 writes no file, takes no lock and starts no process. Of the repository it opens
-UCG's records, what `.git` itself points with and one file of a checkout, its
-local settings file, whose `permissions.allow` list alone it shows. So no line
+UCG's records, what `.git` itself points with and the local settings files Claude
+Code reads for a checkout, whose `permissions.allow` lists alone it shows. So no line
 comes from a story file, a decision log, a run report, a ledger or a heartbeat.
 
 ``of_folder(folder)`` is the summary of the repository that folder lies in, and
@@ -23,11 +23,11 @@ the name of its section (``line``), its ``state``, and the files it was read
 from (``sources``, absolute paths). ``rendered(summary)`` is its text.
 ``break_and_rearm_listing(common_dir, segments)`` is the pin breaks and re-arms
 of the segments it is given, for a segment launch and the close of an Epic to
-print. ``saved_approvals(common_dir, segment, settings_file)`` is what was added
-to and removed from a settings file's `permissions.allow` since the launch of a
-segment, for the section ``segment`` here and for a story start
-(`preflight_check.py`), so the two lists cannot part. The list as the file holds
-it now is read by ``lib/settings_layers.py`` (``allow_list``).
+print. ``saved_approvals(common_dir, segment, *settings_files)`` is what was added
+to and removed from the `permissions.allow` lists of those settings files, taken
+together, since the launch of a segment, for the section ``segment`` here and for a
+story start (`preflight_check.py`), so the two lists cannot part. The list as a file
+holds it now is read by ``lib/settings_layers.py`` (``allow_list``).
 
 The sections, in order:
 
@@ -36,8 +36,10 @@ The sections, in order:
   launch, after each later segment whose record does not read: one whose folder
   is there, or that pin copy 1 or a pin-history copy names. After a launch that
   completed, each entry added to `permissions.allow` since it and each one
-  removed (``saved_approvals``), in the local settings file of the checkout the
-  segment's record names last as the one its hooks were armed in. Then each git
+  removed (``saved_approvals``), in the local settings files Claude Code reads for
+  the checkout the segment's record names last as the one its hooks were armed in:
+  in a linked worktree the main checkout's too
+  (``settings_layers.local_files``). Then each git
   configuration key that names a program and is new at a story start
   (``_key_lines``), as the segment's tip record holds what each start found.
 - ``pin-history``: the entries of the segment, in the order the copies hold
@@ -326,9 +328,9 @@ _ALLOW_AT_LAUNCH = "permissions_allow"
 
 
 class SavedApprovals(NamedTuple):
-    """What changed in a settings file's `permissions.allow` list since the launch of a segment: the entries added, in the
-    file's order, and the ones removed, in the launch's, each once and as it stands. Where it is not known, None for
-    both, and under `unread` the file or folder that keeps it so and why."""
+    """What changed in the `permissions.allow` lists of a checkout's settings files, taken together, since the launch of a
+    segment: the entries added, in the files' order, and the ones removed, in the launch's, each once and as it stands.
+    Where it is not known, None for both, and under `unread` the file or folder that keeps it so and why."""
 
     added: list[str] | None
     removed: list[str] | None
@@ -339,10 +341,11 @@ def _texts(value) -> bool:
     return isinstance(value, list) and all(isinstance(entry, str) for entry in value)
 
 
-def saved_approvals(common_dir, segment: str | None, settings_file: Path) -> SavedApprovals:
-    """What was added to and removed from the `permissions.allow` list of `settings_file` since the launch of `segment`,
-    told against the list that segment's own `launch` entry holds, which no pin break and no re-arm writes again. An
-    entry counts by its exact text, once: another order and a second copy are no change."""
+def saved_approvals(common_dir, segment: str | None, *settings_files: Path) -> SavedApprovals:
+    """What was added to and removed from the `permissions.allow` lists of `settings_files`, taken together, since the launch
+    of `segment`, told against the list that segment's own `launch` entry holds, which no pin break and no re-arm writes
+    again. An entry counts by its exact text, once: another order and a second copy, in the same file or in another one, are
+    no change. Where one of the files does not read, what changed is not known."""
     if segment is None:
         return SavedApprovals(None, None, (_segments_folder(common_dir), "no segment record under it reads"))
     path = _segment_record(common_dir, segment)
@@ -356,8 +359,9 @@ def saved_approvals(common_dir, segment: str | None, settings_file: Path) -> Sav
         launched = launches[0].get(_ALLOW_AT_LAUNCH)
         if not _texts(launched):
             raise record_io.RecordError(f"its {pin_common.LAUNCH_ENTRY} entry holds no list of texts under {_ALLOW_AT_LAUNCH}")
-        path = Path(settings_file)
-        held = settings_layers.allow_list(path)
+        held: list[str] = []
+        for path in map(Path, settings_files):
+            held += settings_layers.allow_list(path)
     except (OSError, record_io.RecordError) as error:
         return SavedApprovals(None, None, (path, _why(error, path)))
     added = [entry for entry in dict.fromkeys(held) if entry not in launched]
@@ -365,8 +369,9 @@ def saved_approvals(common_dir, segment: str | None, settings_file: Path) -> Sav
 
 
 def _approval_lines(common_dir, segment: str) -> list[dict]:
-    """The lines of the approvals saved since the launch of `segment`, which completed, in the local settings file of the
-    checkout its record names last as the one the hooks were armed in, whatever the working folder."""
+    """The lines of the approvals saved since the launch of `segment`, which completed, in the local settings files Claude
+    Code reads for the checkout its record names last as the one the hooks were armed in, whatever the working folder. Each
+    line names every file that was read."""
     record, unknown = _segment_record(common_dir, segment), f"so what was added to or removed from {_ALLOW} since the launch of {segment} is not known"
     armed = [entry.get(launch_steps.ARMED_CHECKOUT_KEY) for entry in _log(record, pin_common.SEGMENT_SCHEMA)]
     named = [folder for folder in armed if isinstance(folder, str)]
@@ -374,8 +379,8 @@ def _approval_lines(common_dir, segment: str) -> list[dict]:
         return [_line("segment", UNREADABLE, [record], text=f"it names no checkout the hooks were armed in, {unknown}")]
     if not os.path.isdir(named[-1]):
         return [_line("segment", UNREADABLE, [named[-1]], text=f"the checkout the hooks were armed in last is no folder any more, {unknown}")]
-    settings = Path(named[-1]) / pin_common.LOCAL_SETTINGS
-    found = saved_approvals(common_dir, segment, settings)
+    settings = settings_layers.local_files(named[-1]).there
+    found = saved_approvals(common_dir, segment, *settings)
     if found.unread is not None:
         path, why = found.unread
         return [_line("segment", UNREADABLE, [path], text=f"{why}, {unknown}")]
@@ -383,8 +388,8 @@ def _approval_lines(common_dir, segment: str) -> list[dict]:
     told += [f"removed from {_ALLOW} since the launch: {_json(entry)}" for entry in found.removed]
     if not told:
         text = f"none: no entry was added to or removed from {_ALLOW} since the launch of {segment}"
-        return [_line("segment", NONE, [record, settings], text=text)]
-    return [_line("segment", READ, [record, settings], text=text) for text in told]
+        return [_line("segment", NONE, [record, *settings], text=text)]
+    return [_line("segment", READ, [record, *settings], text=text) for text in told]
 
 
 # ---------------------------------------------------------------------------

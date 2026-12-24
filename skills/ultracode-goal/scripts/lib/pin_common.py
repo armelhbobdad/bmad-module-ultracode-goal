@@ -111,7 +111,9 @@ asks it under the launch lock before it writes anything.
   skill a run invokes, the BMAD configuration files those skills read,
   ``.claude/settings.json``, ``.claude/settings.local.json`` but its
   ``permissions.allow`` list (every other key of that file is hashed, each
-  sibling of the allow list included), the same-named folder of each of those
+  sibling of the allow list included; in a linked worktree the file is the main
+  checkout's where it holds UCG's hooks or does not read, as
+  ``settings_layers.local_files`` tells), the same-named folder of each of those
   UCG and TEA skills in the personal skills folder (``personal_skills_folder``,
   where preflight's skill check looks too: Claude Code runs a personal copy in
   place of the project's), each named ``personal-skills/<skill>`` and recorded
@@ -1152,11 +1154,21 @@ def _personal_inputs() -> dict:
     return inputs
 
 
+def _local_settings_path(root: Path) -> Path:
+    """The local settings file of the project at `root` that the pin reads: in a linked worktree the main checkout's where it
+    holds UCG's hooks, or does not read."""
+    from lib import settings_layers  # noqa: PLC0415  (settings_layers imports this module)
+
+    return settings_layers.local_files(root).read
+
+
 def _project_inputs(root: Path) -> dict:
-    """Each manifest input but the launch plan-row record, which the launch writes itself, by its name."""
+    """Each manifest input but the launch plan-row record, which the launch writes itself, by its name. The local settings
+    file is the one that settings_layers.local_files gives as the file the pin reads."""
     inputs = {}
     for name in _inputs():
-        inputs[name] = _input(root / name, _local_settings_hash if name == LOCAL_SETTINGS else _file_hash)
+        local = name == LOCAL_SETTINGS
+        inputs[name] = _input(_local_settings_path(root) if local else root / name, _local_settings_hash if local else _file_hash)
     inputs.update(_personal_inputs())
     return inputs
 
@@ -1189,7 +1201,8 @@ def manifest(project_root, segment_id: str, state: Path | None = None) -> dict:
 def input_path(project_root, name: str, segment_id: str) -> Path:
     """Where the manifest input `name` of the project at `project_root` lies, as a path a person can open: the launch
     plan-row record of the segment `segment_id`; the folder of a skill in the personal skills folder, never the name the
-    manifest gives it; else the path below the project root that its name is."""
+    manifest gives it; the local settings file that was hashed, which in a linked worktree can be the main checkout's; else
+    the path below the project root that its name is."""
     if name == PLAN_ROW_INPUT:
         return record_path("segment-record", find_common_dir(project_root), segment_id=segment_id, name=LAUNCH_PLAN_ROWS)
     home, _slash, skill = name.partition("/")
@@ -1197,6 +1210,8 @@ def input_path(project_root, name: str, segment_id: str) -> Path:
         folder = personal_skills_folder()
         # Where no home folder can be resolved there is none to open: the place as a shell writes it.
         return Path("~/.claude/skills" if folder is None else os.path.abspath(folder), skill)
+    if name == LOCAL_SETTINGS:
+        return _local_settings_path(Path(project_root))
     return Path(project_root, name)
 
 
