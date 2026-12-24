@@ -66,7 +66,6 @@ from test_tip_detector import (
     _EPIC_REF,
     _EVERY_MOVE_EXPLAINED,
     _FIRST_SIGHT_IS_A_MOVE,
-    _FORWARD,
     _GONE,
     _MADE_AGAIN,
     _MAIN,
@@ -608,6 +607,7 @@ def test_auto_delete_on_merge_red(case, launch_repository, tmp_path):
     pinned.git("push", "-q", "origin", _EPIC_BRANCH)
     _quiet(pinned.story_start(), pinned)
     given, old, main = pinned.sha256(), pinned.at(_THERE_EPIC), pinned.at(_THERE_MAIN)
+    assert None not in (old, main)
     incidents, more = [], ()
     if case == "the-local-branch-gone-too":
         _on_the_later_branch(pinned)
@@ -615,8 +615,9 @@ def test_auto_delete_on_merge_red(case, launch_repository, tmp_path):
     _merged_and_deleted_there(pinned)
     pinned.fetch("--prune")
     assert pinned.at(_THERE_EPIC) is None
-    # The merge moved the remote's `main` too, which is a protected branch.
-    incidents += [_incident(_THERE_EPIC, old, None, given, _EPIC_GONE), _incident(_THERE_MAIN, main, pinned.at(_THERE_MAIN), given, _FORWARD)]
+    # The merge moved the remote's `main` too, which is a protected branch: the code host has it where the copy is now.
+    assert pinned.at(_THERE_MAIN) == pinned.there() != main
+    incidents.append(_incident(_THERE_EPIC, old, None, given, _EPIC_GONE))
     _is_red(pinned.story_start(), pinned, *incidents, more=more, moved=(_EPIC_REF, _THERE_EPIC) if more else ())
     assert _incidents_of(pinned) == incidents
     _accepted(pinned, *((incident["ref"], pinned.at(incident["ref"])) for incident in incidents))

@@ -54,7 +54,6 @@ from test_tip_detector import (
     _EPIC_BRANCH,
     _EPIC_GONE,
     _EPIC_REF,
-    _FORWARD,
     _GONE,
     _KIND,
     _MAIN,
@@ -66,6 +65,7 @@ from test_tip_detector import (
     _checked,
     _failing_git,
     _git_again,
+    _host_lacks,
     _incident,
     _is_red,
     _line,
@@ -122,7 +122,7 @@ def _branch_gone(pinned: _Moved) -> list[dict]:
 
 def _branch_moved_twice(pinned: _Moved) -> list[dict]:
     first = _rewritten(pinned)
-    return [first, _incident(_MAIN, *pinned.forward(), pinned.sha256(), _FORWARD)]
+    return [first, _incident(_MAIN, *pinned.forward(), pinned.sha256(), _host_lacks(first["from"]))]
 
 
 def _branch_gone_twice(pinned: _Moved) -> list[dict]:
@@ -258,7 +258,8 @@ def _the_local_branch_alone(pinned: _Moved) -> list[dict]:
     given, old = pinned.sha256(), pinned.at(_MAIN)
     pinned.git("branch", "-f", "main", pinned.commit_on(old))
     pinned.git("push", "-q", "origin", "main")
-    both = [_incident(ref, old, pinned.at(ref), given, _FORWARD) for ref in (_MAIN, _THERE_MAIN)]
+    pinned.put_back_there(old)
+    both = [_incident(ref, old, pinned.at(ref), given, _host_lacks(old)) for ref in (_MAIN, _THERE_MAIN)]
     _is_red(pinned.story_start(), pinned, *both)
     _accepted(pinned, (_MAIN, both[0]["to"]))
     return both[1:]

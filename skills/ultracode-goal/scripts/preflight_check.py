@@ -177,11 +177,12 @@ neither does `--rollup` or `--assert-armed`.
   - One consuming a pin-break ruling and nothing else keeps the segment: it
     runs steps 3, 4, 6, 9 and 10, its step 3 keeping what the current
     segment's record holds, appends one `pin-break` entry to the segment
-    record in the place of step 7, and appends a pin-history entry of class
-    `ruling`, reason `pin-break`, with the old and the new pin digest and, from
-    the latest pending ruling that holds a written ruling, as `resolve_write.py`
-    records one, that ruling, its class and the story boundary; where none
-    does, it leaves those three keys out.
+    record in the place of step 7, which holds the remote as a launch entry
+    does, its name and its address as git gives them by then, and appends a
+    pin-history entry of class `ruling`, reason `pin-break`, with the old and
+    the new pin digest and, from the latest pending ruling that holds a
+    written ruling, as `resolve_write.py` records one, that ruling, its class
+    and the story boundary; where none does, it leaves those three keys out.
   - Each launch prints the limit on failed rounds of its segment under
     `max_failed_rounds`: a segment launch the one its launch entry records,
     the `max_failed_rounds` run value where it is a whole number from 1 up
@@ -423,27 +424,50 @@ no commit.
 Every other move is a RED and one integrity incident: an Epic branch that no longer
 holds that commit or that gained a merge commit; one that is gone, or that a
 creation shows was deleted, whose reason says that a deletion does not stop a run
-and that Ctrl-C does; and any move of a protected branch, one that is gone and one
-that only went forward among them, since no close speaks for it, only the code host
-could explain that it went forward, and this release does not read it. A local branch and
+and that Ctrl-C does; and any move of a protected branch that the code host does not
+explain, one that is gone among them, since no close speaks for it. A local branch and
 its remote's copy that both moved are two moves. Nothing shows a branch deleted and
 made again by hand between two starts where it comes back at the commit it stood at
-or on plain commits on top of it. `found` holds each open incident: the
-`branch`, the `ref`, the commit it moved `from` and `to`, null for none, the
-sha256 of the entry or the ruling that gave the first (`from_sha256`) and `why`
-nothing explains it. An incident stays open at every later start, wherever the
+or on plain commits on top of it.
+The code host explains one move of a protected branch, or of the remote's copy of one:
+that it went forward to the commit the host has that branch at, or to one that commit
+holds. The host is that of the remote whose name and address the latest entry of the
+segment's record that names one holds, the launch's or a pin break's. A start asks
+it where a protected ref went forward, unless that move is an open incident already,
+and once for all of them; it asks nothing for an Epic branch, for a move that is no
+fast-forward, or with no remote on record, where a protected branch that went forward
+is an incident. `git ls-remote --get-url <name>` comes first: only where it gives the
+address on record, each without its userinfo part, does `git ls-remote <name>` read the
+host, by the name, since the record holds no user to log in as. Both are reads of
+`lib/git_call.py`, with no `GIT_*` variable of the environment, and no `gh` is started.
+The host's branch at a commit that does not hold the one the ref went to is an
+incident. What the host does not settle is none: `code_host` then holds one line on it,
+which fails the check and gives a reason of its own after those of the incidents, with
+the same RED kind, both commits of each ref and its own way out, and the next start
+judges the move from the same commit. One line names every ref that went forward where
+the address is not the one on record, or is missing on either side, where the remote's
+name starts with `-`, which git reads as an option, and where the host cannot be read
+within the limit each call of git has here; one line for each branch says that the host
+lists no such branch, or has it at a commit this repository does not hold. What git
+prints on its stderr is not shown, since it can hold a login. A start does not see that
+the user part of the address alone changed, since the record holds none, nor, where no
+protected branch went forward, that the address did: the first start that finds one
+forward tells of it.
+`found` holds each open incident: the `branch`, the `ref`, the commit it moved `from`
+and `to`, null for none, the sha256 of the entry or the ruling that gave the first
+(`from_sha256`) and `why` nothing explains it. An incident stays open at every later start, wherever the
 branch stands by then, until the operator accepts it by the step `tip-ruling` of
 `/ucg-resolve` (resolve_write.py); no other close clears it, and the ruling
 accepts no later move. It stays counted then too. Each gives a reason of its own,
 which starts with the RED kind `unexplained-tip-move`, names the branch, the ref,
 both commits and that way out, and stands right after those of the session's mods.
-`unread` holds one line for each thing that could not be told: refs git cannot
-list, two commits it cannot compare, an Epic-close log that does not read where a
-move depends on it, and, while the record holds an incident, a log of the rulings
-or a step log that does not read, which leaves every incident open. Each fails the
-check with one reason that names no ruling, and adds no incident; what moved is
-judged by the next start that can, from the same commit, and so is what an entry
-written meanwhile leaves to judge.
+`unread` holds one line for each other thing that could not be told: refs git cannot
+list, two commits it cannot compare, the host's among them, an Epic-close log that
+does not read where a move depends on it, and, while the record holds an incident, a
+log of the rulings or a step log that does not read, which leaves every incident
+open. Each fails the check with one reason that names no ruling, and adds no
+incident; what moved is judged by the next start that can, from the same commit, and
+so is what an entry written meanwhile leaves to judge.
 Two cases add no RED: where the check of the branch fails too, refs git cannot
 list, an open incident then told by the next start again; and a tip record that is
 absent, does not read or holds no segment-open entry, at which a start goes on, or
@@ -601,6 +625,7 @@ import json
 import os
 import platform
 import re
+import shlex
 import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -768,6 +793,10 @@ def _cc_version_detail(cc_raw: str | None, below: list[str]) -> str:
     return "Claude Code %s is below the minimum for: %s" % (cc_raw or "(version unreadable)", ", ".join(below))
 
 
+# How long a call of git may take, a read of the code host among them.
+_GIT_SECONDS = 30
+
+
 def _git(args: list[str], project_root: Path) -> tuple[int, str]:
     """git's (returncode, stripped stdout) in project_root, a read; 127 when
     it cannot start or times out."""
@@ -777,7 +806,7 @@ def _git(args: list[str], project_root: Path) -> tuple[int, str]:
             cwd=str(project_root) if project_root else None,
             write=False,
             text=True,
-            timeout=30,
+            timeout=_GIT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired):
         return 127, ""
@@ -3073,6 +3102,10 @@ _NOT_LISTED = (
     "session, and mend what it names"
 )
 _NOT_LISTED_BESIDE = "git cannot list the branches, so none was judged: the reason on the branch says what fails"
+# Under which the check holds what the code host was asked and did not settle.
+_CODE_HOST = "code_host"
+# What _why_unexplained says of a move only the code host can explain, which is asked last (_host_says).
+_ASK_THE_HOST = "it went forward, and only the code host can explain that"
 
 
 class _TipRef(NamedTuple):
@@ -3123,6 +3156,14 @@ class _Stand(NamedTuple):
     given: bool = False
     there: bool = False
     later: tuple[_Step, ...] | None = None
+
+
+class _Remote(NamedTuple):
+    """The remote the segment's record names: its name, and the address git gave for that name by then, None where the entry
+    that names it holds none."""
+
+    name: str
+    address: str | None
 
 
 class _NotCompared(Exception):
@@ -3357,11 +3398,15 @@ def tips_on_record(common_dir: Path, segment: str, entries: list[dict]) -> tuple
     return _tip_stands(entries, _tip_rulings(common_dir, segment) if tip_incidents(entries) else [])
 
 
-def _remote_in_use(common_dir: Path, segment: str) -> str | None:
-    """The name of the remote that the latest entry of the record of `segment` that names one holds, the launch's; None
-    where that one found none, or where no entry names one."""
-    held = [None, *(entry.get("remote_name", 0) for entry in pin_common.segment_entries(common_dir, segment) or ())]
-    return [name for name in held if name is None or isinstance(name, str)][-1]
+def _remote_in_use(common_dir: Path, segment: str) -> _Remote | None:
+    """The remote that the latest entry of the record of `segment` that names one holds, the launch's or a pin break's, its
+    name and its address both from that entry; None where that one found none, or where no entry names one. An address that
+    is the name itself is none: git gives the name back for a remote that has no address."""
+    named = [entry for entry in pin_common.segment_entries(common_dir, segment) or () if isinstance(entry.get("remote_name", 0), (str, type(None)))]
+    if not named or named[-1]["remote_name"] is None:
+        return None
+    name, address = named[-1]["remote_name"], named[-1].get("remote_get_url")
+    return _Remote(name, address if isinstance(address, str) and address != name else None)
 
 
 def _tip_refs(
@@ -3425,12 +3470,13 @@ def _merge_beside(project_root: Path, base: str, to: str, made: list[tuple[str, 
     return _merge_between(project_root, base, to)
 
 
-def _why_unexplained(project_root: Path, ref: _TipRef, step: _Step, remote: str | None, made: list[tuple[str, str]]) -> str | None:
+def _why_unexplained(project_root: Path, ref: _TipRef, step: _Step, remote: _Remote | None, made: list[tuple[str, str]]) -> str | None:
     """Why the move `step` of `ref` is not explained, None where it is; whether a close of its Epic explains it is asked
-    elsewhere (_new_moves). `remote` is the remote the segment's record names. An Epic branch moves by plain commits on top
-    of the one it stood at, and across each of `made`, the remediation commits the step can hold, which can be merge
-    commits. Nothing explains a move of a protected branch yet. Raises _NotCompared where git does not say how the two
-    commits lie."""
+    elsewhere (_new_moves), and so is the code host, of a move this gives _ASK_THE_HOST for. `remote` is the remote the
+    segment's record names. An Epic branch moves by plain commits on top of the one it stood at, and across each of `made`,
+    the remediation commits the step can hold, which can be merge commits. A protected branch may go forward to what the
+    code host has, and nothing else explains a move of one. Raises _NotCompared where git does not say how the two commits
+    lie."""
     base, now = step.base, step.to
     if step.recreated:
         return _CREATED_AGAIN
@@ -3447,7 +3493,7 @@ def _why_unexplained(project_root: Path, ref: _TipRef, step: _Step, remote: str 
         return f"it gained the merge commit {merge}, and an Epic branch moves by plain commits alone" if merge else None
     if remote is None:
         return "it went forward, and the launch of the segment recorded no remote whose code host could explain that"
-    return "it went forward, and only the code host can explain a move of a protected branch, which this release of UCG does not read"
+    return _ASK_THE_HOST
 
 
 def _epic_closes(common_dir: Path, segment: str) -> list[tuple[str, str, datetime]]:
@@ -3481,19 +3527,152 @@ def _tip_named(branch: str, ref: str) -> str:
     return f"the branch {branch} of the remote {ref.removeprefix(_REMOTE_TRACKING).removesuffix(f'/{branch}')}"
 
 
+def _host_tips(project_root: Path, name: str) -> dict[str, str] | None:
+    """The commit of each ref the code host of the remote `name` lists, by the ref's full name, from one read, by that name:
+    git finds the address itself, with the login in it that the record leaves out. None where git fails or does not end in
+    time. What git prints on its stderr is passed on nowhere, since it can hold a login."""
+    try:
+        done = git_call(["git", "ls-remote", name], cwd=str(project_root), write=False, timeout=_GIT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode != 0:
+        return None
+    # The name of a ref on the host can be no UTF-8, and git prints it as it is.
+    lines = done.stdout.decode("utf-8", "surrogateescape").split("\n")
+    return {ref: commit for commit, _tab, ref in (line.partition("\t") for line in lines)}
+
+
+def _host_holds(project_root: Path, there: str, now: str) -> bool | None:
+    """Whether the commit `there`, at which the code host has a branch, is `now` or holds it; None where this repository does
+    not hold `there`. Raises _NotCompared where git fails, which is neither."""
+    if there == now:
+        return True
+    code, _said = _git(["merge-base", "--is-ancestor", now, there], project_root)
+    if code in (0, 1):
+        return code == 0
+    # A question about a commit that is not here ends in an error too, which `cat-file -e` tells from a git that fails.
+    if _git(["cat-file", "-e", there], project_root)[0] != 1:
+        raise _NotCompared
+    return None
+
+
+def _address_differs(remote: _Remote, name: str, now: str | None) -> tuple[str, str]:
+    """What keeps the host of `remote`, named `name` in a command, from being asked where git gives the address `now` for it
+    and that is not the one on record, or either is missing; and the way out."""
+    asked = f"`git ls-remote --get-url {name}` gives"
+    if remote.address is None:
+        return (
+            f"the segment's record holds no address of the remote {remote.name}, so what git gives for it now has none to compare with, "
+            "and the host was not asked",
+            f"with an address set for that remote, {pin_common.RE_PIN}, which records it",
+        )
+    if now is None or now == remote.name:
+        return (
+            f"{asked} no address, and the segment's record holds {remote.address}, so the host was not asked: the remote has "
+            "another name now, is gone or lost its address, or git does not read it",
+            f"restore the remote and its address as they were, or, where it has another name now, {pin_common.RE_PIN}, which "
+            "records the remote the launch then finds: `origin`, else the first `git remote` lists",
+        )
+    return (
+        f"{asked} {now}, and the segment's record holds {remote.address}, so the host was not asked: a "
+        "`url.<base>.insteadOf` rewrite rule, or the address of the remote itself, was added, changed or taken away",
+        f"restore the rewrite rule or the address as it was, or {pin_common.RE_PIN}, which records the address as it then stands",
+    )
+
+
+def _host_says(project_root: Path, remote: _Remote, forward: dict[_TipRef, _Step]) -> tuple[dict[_TipRef, str], list[str], list[str]]:
+    """What the code host of `remote` says of `forward`, each ref of a protected branch that went forward with its step: why
+    the host does not explain it, by the ref, for each it says that of; one line for each thing it did not settle, with the
+    way out; and one for each two commits git could not compare. A ref in none of the three went to the commit the host has
+    its branch at, or to one that commit holds, which explains it.
+
+    git is asked first which address it gives for the remote's name, as the record was made (_get_url), and the host is
+    read once, by that name, only where the two are one."""
+    name = shlex.quote(remote.name)
+
+    def not_settled(steps: dict[_TipRef, _Step], cause: str, way: str) -> str:
+        went = (f"that {_tip_named(ref.branch, ref.ref)}, {ref.ref}, went forward from {step.base} to {step.to}" for ref, step in steps.items())
+        return f"whether the code host explains {' and '.join(went)} cannot be told, which is no integrity incident: {cause}. Way out: {way}"
+
+    if remote.name.startswith("-"):
+        cause = f"git reads the name of the remote, {remote.name}, as an option, so the host was not asked"
+        way = f"give the remote a name that starts with no `-`, by `git remote rename -- {name} <new-name>`, and {pin_common.RE_PIN}"
+        return {}, [not_settled(forward, cause, f"{way}, which records the new name")], []
+    now = _get_url(project_root, remote.name)
+    if remote.address is None or now != remote.address:
+        return {}, [not_settled(forward, *_address_differs(remote, name, now))], []
+    tips = _host_tips(project_root, remote.name)
+    if tips is None:
+        cause = f"`git ls-remote {name}` fails, or does not end in {_GIT_SECONDS} seconds"
+        way = (
+            "a readable code host. Make the same call once more first, since a host can be out of reach for a moment. Where it "
+            "gives this again, run that command in a terminal, outside the session, and mend what it names: UCG's read answers no "
+            "prompt and takes no `GIT_*` variable, so a login has to work without either"
+        )
+        return {}, [not_settled(forward, cause, way)], []
+    whys, open_there, uncompared = {}, [], []
+    for branch in dict.fromkeys(ref.branch for ref in forward):
+        steps, absent = {ref: step for ref, step in forward.items() if ref.branch == branch}, {}
+        there = tips.get(f"{_LOCAL_BRANCH}{branch}")
+        if there is None:
+            way = (
+                "a readable code host that has the branch: push it there, at a commit that holds the one it stands at here, or put "
+                "what moved here back at the commit it stood at"
+            )
+            open_there.append(not_settled(steps, f"`git ls-remote {name}` lists no branch {branch}", way))
+            continue
+        for ref, step in steps.items():
+            try:
+                held = _host_holds(project_root, there, step.to)
+            except _NotCompared:
+                uncompared.append(
+                    f"git cannot tell whether the commit {there}, at which the code host has the branch {branch}, holds {step.to}, at which "
+                    f"{_tip_named(branch, ref.ref)}, {ref.ref}, stands now (`git merge-base` or `git cat-file` fails, or does not end in "
+                    "time): make git run to its end on this repository again"
+                )
+                continue
+            if held is None:
+                absent[ref] = step
+            elif not held:
+                whys[ref] = f"it went forward to a commit that the code host's branch {branch} does not hold: the remote {remote.name} has it at {there}"
+        if absent:
+            cause = f"the code host has the branch {branch} at {there}, a commit this repository does not hold"
+            # The full name: git takes a plain one for a tag of that name where the host has one.
+            fetch = shlex.join(["git", "fetch", remote.name, f"{_LOCAL_BRANCH}{branch}"])
+            open_there.append(not_settled(absent, cause, f"a readable code host whose commit is here too: run `{fetch}`, which brings it"))
+    return whys, open_there, uncompared
+
+
+def _moved(ref: _TipRef, step: _Step, why: str) -> dict:
+    """The incident of the move `step` of `ref`, which nothing explains for the reason `why`."""
+    sha256 = None if step.source is None else pin_common.entry_hash(step.source)
+    return {"kind": _TIP_MOVE, "branch": ref.branch, "ref": ref.ref, "from": step.base, "to": step.to, "from_sha256": sha256, "why": why}
+
+
 def _new_moves(
-    project_root: Path, common_dir: Path, segment: str, refs: dict, tips: dict, stands: dict[str, _Stand], remote: str | None, made: dict
-) -> tuple[list[dict], list[str]]:
+    project_root: Path,
+    common_dir: Path,
+    segment: str,
+    refs: dict[str, _TipRef],
+    tips: dict,
+    stands: dict[str, _Stand],
+    known: list[dict],
+    remote: _Remote | None,
+    made: dict,
+) -> tuple[list[dict], list[str], list[str]]:
     """The incident of each step of `refs` that nothing explains, those of a ref in their order: the steps its stand among
-    `stands` holds that no start has judged, then the one from where it stood to where `tips` has it. And one line for each
-    thing that could not be told: a ref with a step that could not be judged has no incident here, so that the next start
-    judges each of them. A ref no entry tells of, and an Epic branch none gave a commit for, is seen for the first time:
-    that is no move. `made` holds the remediation commits of each branch (_remediation_steps): a step of a remote's copy can
-    hold some, where a push moved it across them, and one of the branch itself holds none UCG made, since each entry ends
-    one there.
+    `stands` holds that no start has judged, then the one from where it stood to where `tips` has it. Then one line for each
+    thing the code host did not settle, and one for each other thing that could not be told: a ref with a step that could
+    not be judged has no incident here, so that the next start judges each of them. A ref no entry tells of, and an Epic
+    branch none gave a commit for, is seen for the first time: that is no move. `made` holds the remediation commits of each
+    branch (_remediation_steps): a step of a remote's copy can hold some, where a push moved it across them, and one of the
+    branch itself holds none UCG made, since each entry ends one there.
 
     A step of an Epic branch, or of a remote's copy of one, that nothing else explains is explained by a close of its Epic
-    since (_closed_since). The log of the closes is read where there is such a step, and only there."""
+    since (_closed_since). The log of the closes is read where there is such a step, and only there.
+
+    The code host is asked last (_host_says), once for all the refs of a protected branch that went forward, of which each
+    has one step here, and only where there is one whose incident is not among `known`, those open already."""
     moves, untold = [], []
     for key, ref in refs.items():
         now, held = tips[key], stands.get(ref.ref)
@@ -3530,12 +3709,11 @@ def _new_moves(
             moves = [move for move in moves if move[0].protected]
         else:
             moves = [(ref, step, why) for ref, step, why in moves if ref.protected or not _closed_since(closes, ref.branch, step.since)]
-    incidents = []
-    for ref, step, why in moves:
-        sha256 = None if step.source is None else pin_common.entry_hash(step.source)
-        moved = {"from": step.base, "to": step.to, "from_sha256": sha256}
-        incidents.append({"kind": _TIP_MOVE, "branch": ref.branch, "ref": ref.ref, **moved, "why": why})
-    return incidents, untold
+    told = set(map(_identity, known))
+    forward = {ref: step for ref, step, why in moves if why == _ASK_THE_HOST and _identity(_moved(ref, step, why)) not in told}
+    whys, open_there, uncompared = _host_says(project_root, remote, forward) if forward else ({}, [], [])
+    moves = [(ref, step, whys.get(ref) if why == _ASK_THE_HOST else why) for ref, step, why in moves]
+    return [_moved(ref, step, why) for ref, step, why in moves if why is not None], open_there, [*untold, *uncompared]
 
 
 def _assert_branch_tips(project_root: Path, place: _Place, branch: dict) -> dict:
@@ -3547,17 +3725,20 @@ def _assert_branch_tips(project_root: Path, place: _Place, branch: dict) -> dict
     It holds the `kind` of its REDs; whether it was `asked`, false on a repository with no pin witness and in no
     repository, where it is ok; the `tips` it read, by the name a story-start entry holds each under, of which that entry
     holds a part (_own_tips), null where none were read; under `found` each open incident, those the record holds first,
-    then one for each move this call found that nothing explains; and under `unread` one line for each thing that could not
-    be told.
-    An open incident turns `ok` false. So does what could not be told, but for two cases, in which a start goes on or
-    stops as it would without this check: the tip record does not read, or holds no segment-open entry to compare with;
-    and git cannot list the refs while the check of the branch fails too, whose RED then stands alone."""
+    then one for each move this call found that nothing explains; under `unread` one line for each thing that could not be
+    told; and under `code_host` one for each thing the code host was asked, or was to be asked, of a protected branch that
+    went forward and did not settle (_host_says), which is no incident.
+    An open incident turns `ok` false, and so does a line under `code_host`. So does one under `unread`, but for two cases,
+    in which a start goes on or stops as it would without this check: the tip record does not read, or holds no
+    segment-open entry to compare with; and git cannot list the refs while the check of the branch fails too, whose RED
+    then stands alone."""
     check: dict = {
         "kind": _TIP_MOVE,
         "asked": place.common_dir is not None or place.untold is not None,
         "tips": None,
         "found": [],
         _UNREAD: [] if place.untold is None else [place.untold],
+        _CODE_HOST: [],
         "ok": place.untold is None,
     }
     common_dir = place.common_dir
@@ -3574,8 +3755,9 @@ def _assert_branch_tips(project_root: Path, place: _Place, branch: dict) -> dict
     epic, protected = _named_branches(opened)
     # The rulings name no branch the entries do not, and with no segment-open entry nothing tells an Epic branch from another.
     others = [] if opened is None else _branches_on_record(_tip_stands(entries, [])[0])
-    refs = _tip_refs(epic, protected, remote, others, branch["current"], branch["ok"])
+    refs = _tip_refs(epic, protected, None if remote is None else remote.name, others, branch["current"], branch["ok"])
     tips, unread = _read_tips(project_root, refs), []
+    open_there: list[str] = []
     if opened is None:
         record = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
         unread.append(f"{record}: it holds no segment-open entry, so there is no tip to judge a branch from")
@@ -3591,12 +3773,14 @@ def _assert_branch_tips(project_root: Path, place: _Place, branch: dict) -> dict
         unread.append(_unusable(error, project_root) if isinstance(error, OSError) else str(error))
     else:
         if opened is not None and tips is not None:
-            moves, untold = _new_moves(project_root, common_dir, segment, refs, tips, stands, remote, _remediation_steps(entries, protected))
+            made = _remediation_steps(entries, protected)
+            moves, open_there, untold = _new_moves(project_root, common_dir, segment, refs, tips, stands, found, remote, made)
             held = set(map(_identity, found))
             # A move the start before this one told of, but could not make the last word on its branch, is told once.
             found += [move for move in moves if _identity(move) not in held]
             unread += untold
-    return {**check, "tips": tips, "found": found, _UNREAD: unread, "ok": not found and (not unread or opened is None)}
+    check.update({"tips": tips, "found": found, _UNREAD: unread, _CODE_HOST: open_there})
+    return {**check, "ok": not found and not check[_CODE_HOST] and (not unread or opened is None)}
 
 
 def _own_tips(entries: list[dict], branch: dict, check: dict) -> tuple[str | None, dict]:
@@ -3625,8 +3809,9 @@ def _own_tips(entries: list[dict], branch: dict, check: dict) -> tuple[str | Non
 
 def _tips_reasons(place: _Place, check: dict) -> list[str]:
     """The named reasons of the check of the branch tips `check` (_assert_branch_tips), the operator's to fix: one for each
-    open incident, with its way out, then one for what could not be told, which no ruling clears. Where it cannot be told
-    whether the repository holds a pin at all, the pin check's reason alone says so."""
+    open incident, with its way out, then one for each thing the code host did not settle, and one for what else could not
+    be told; no ruling clears either. Where it cannot be told whether the repository holds a pin at all, the pin check's
+    reason alone says so."""
     if check["ok"] or place.common_dir is None:
         return []
     reasons = [
@@ -3636,6 +3821,7 @@ def _tips_reasons(place: _Place, check: dict) -> list[str]:
         f"found there, and no later move, then make the same call again. {_ESCALATE_FIRST}"
         for incident in check["found"]
     ]
+    reasons += [f"{check['kind']}: {line}. Then make the same call again. {_ESCALATE_FIRST}" for line in check[_CODE_HOST]]
     if check[_UNREAD]:
         reasons.append(
             f"{check['kind']}: whether a branch moved with nothing to explain it cannot be told: {'; '.join(check[_UNREAD])}. "
@@ -4027,13 +4213,13 @@ _ARMING_CHECKS = (
 def _reds(checks: dict) -> list[dict]:
     """Each RED among the manifest's `checks`, with its inputs: what its check read. The check of the branch tips gives one
     for each open incident, whose inputs are that incident, and one for the whole check where it fails and something
-    could not be told."""
+    could not be told, by the code host or at all."""
     reds = []
     for name in _ARMING_CHECKS:
         check = checks[name]
         if check["ok"]:
             continue
-        each = [check] if name != _TIPS_CHECK else [*check["found"], *([check] if check[_UNREAD] else [])]
+        each = [check] if name != _TIPS_CHECK else [*check["found"], *([check] if check[_UNREAD] or check[_CODE_HOST] else [])]
         reds += [{"check": name, "inputs": inputs} for inputs in each]
     return reds
 
@@ -4203,18 +4389,31 @@ def without_userinfo(address: str) -> str:
     return head.rpartition("@")[2] + colon + path
 
 
+def _address(project_root: Path, args: list[str]) -> str | None:
+    """The address git prints when asked with `args`, without its userinfo part; None where it prints none, or none that is
+    UTF-8, which no record can hold."""
+    try:
+        return without_userinfo(_git(args, project_root)[1]) or None
+    except ValueError:
+        return None
+
+
+def _get_url(project_root: Path, name: str) -> str | None:
+    """The address git gives for the remote `name` once the rewrite rules of its configuration are applied (_address), as the
+    record holds it and as a story start compares it. git gives the name back for a remote that has none."""
+    return _address(project_root, ["ls-remote", "--get-url", name])
+
+
 def _remote(project_root: Path) -> dict:
-    """The remote the launch records (`origin`, else the first listed): its address and the value `git ls-remote
+    """The remote a launch and a pin break record (`origin`, else the first listed): its address and the value `git ls-remote
     --get-url` gives for it, each without its userinfo part; None for each where there is none."""
     _code, listed = _git(["remote"], project_root)
     names = listed.splitlines()
     name = "origin" if "origin" in names else (names[0] if names else None)
-    found = {"remote_name": name, "remote_address": None, "remote_get_url": None}
     if name is None:
-        return found
-    for key, args in (("remote_address", ["config", "--get", f"remote.{name}.url"]), ("remote_get_url", ["ls-remote", "--get-url", name])):
-        found[key] = without_userinfo(_git(args, project_root)[1]) or None
-    return found
+        return {"remote_name": None, "remote_address": None, "remote_get_url": None}
+    address = _address(project_root, ["config", "--get", f"remote.{name}.url"])
+    return {"remote_name": name, "remote_address": address, "remote_get_url": _get_url(project_root, name)}
 
 
 def _plan_rows(project_root: Path, impl_artifacts: Path, epic: str) -> list[dict]:
@@ -4331,7 +4530,7 @@ def _program_valued_git_keys(project_root: Path) -> list[str] | None:
     # feed.
     asked = ["git", "config", "--local", "--name-only", "--list", "-z"]
     try:
-        done = git_call(asked, cwd=str(project_root), write=False, timeout=30)
+        done = git_call(asked, cwd=str(project_root), write=False, timeout=_GIT_SECONDS)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if done.returncode != 0:
@@ -4913,17 +5112,17 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
     """A launch that consumes a pin-break ruling: steps 3, 4, 6, 9 and 10 under the current segment, its entries
     appended to its record in the place of step 7. Every manifest input, the launch plan-row record this segment's
     launch wrote included, is read before it writes anything, so one it cannot read refuses it with nothing written.
-    Its writes, in order: the `pin-break` entry (what it armed, its listing's digest and the pin's), the `pin-write`
-    entry, pin copy 1, pin copy 2, the pin-history entry, which holds what the operator's ruling says (_written_ruling),
-    and last the `pin-break-consumed` entry, which carries the hashes of the step-log entries it consumes: a pin break
-    stopped after any write leaves the ruling pending, and the next preflight runs it again. It prints the limit on
-    failed rounds the segment's launch recorded, which it keeps whatever its options hold."""
+    Its writes, in order: the `pin-break` entry (what it armed, the remote as git gives it by then, its listing's digest
+    and the pin's), the `pin-write` entry, pin copy 1, pin copy 2, the pin-history entry, which holds what the operator's
+    ruling says (_written_ruling), and last the `pin-break-consumed` entry, which carries the hashes of the step-log
+    entries it consumes: a pin break stopped after any write leaves the ruling pending, and the next preflight runs it
+    again. It prints the limit on failed rounds the segment's launch recorded, which it keeps whatever its options hold."""
     settings = launch_steps.read_settings(project_root)
     pin_common.read_inputs(project_root, segment)
     recorded = launch_steps.recorded_fields(common_dir, segment)
     # What the last launch recorded, a null included, read before this one's entry: the changes are told against it.
     last = launch_steps.recorded_fields(common_dir, segment, nulls=True)
-    found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
+    found, remote = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded), _remote(project_root)
     launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
     manifest = pin_common.manifest(project_root, segment)
     listing, listing_digest = launch_steps.list_step_log(common_dir, segment, since=segment)
@@ -4949,6 +5148,7 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
         **found["interpreter"],
         **found["tool_paths"],
         **launch_steps.armed_fields(project_root),
+        **remote,
         launch_steps.LISTING_DIGEST_KEY: listing_digest,
         pin_common.CARRIED_KEY: carried,
     }
@@ -5225,14 +5425,16 @@ def main(argv: list[str] | None = None) -> int:
         "session whose run is open), whether an Epic branch or a protected "
         "branch, or the remote's copy of one, moved with nothing to explain "
         "it since the tip record's last word on it, or an earlier such move "
-        "waits for a tip ruling, the approvals saved "
+        "waits for a tip ruling, where a protected branch went forward the "
+        "code host being asked with git ls-remote, the approvals saved "
         "in the segment (listed, never a reason to fail), the "
         "recall latch (reported, never certified), and, with --story, the story's "
         "artifact-derived resume route. Exit 0 iff branch+hooks+env+skills are "
         "armed, the version is not below a minimum (one it cannot read "
         "fails nothing), the pin check passes, the pin does not read as "
         "broken, that run record is unchanged, nothing is found that can "
-        "keep UCG's hooks from running and no such move of a branch is open. On a pinned repository it first takes the handoff "
+        "keep UCG's hooks from running and no such move of a branch is open "
+        "or could not be told. On a pinned repository it first takes the handoff "
         "slot UCG's guard wrote for this call, and exits 1, not armed, with "
         "the refusal as the first of the reasons, where there is none; with "
         "--story it then appends the story's start to the segment's tip "

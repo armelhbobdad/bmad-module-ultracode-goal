@@ -22,6 +22,11 @@ repository runs: a branch that moved with nothing to explain it is a RED, and on
   and its first start.
 - `test_each_other_move` and `test_an_epic_branch_that_is_protected_too`: the moves
   the seeded file does not hold.
+- `test_protected_fast_forward_to_host_passes` and `test_protected_non_ff_red`: a
+  protected branch, or the remote's copy of it, that went forward to what the code
+  host has, and the moves the host does not explain. The cases of the second whose
+  id starts with `seeded` run its check on a kernel that explains every move, or
+  asks the host at each start. `test_code_host_read.py` holds the rest on the host.
 - What is read and recorded, under a heading of its own: the refs the segment's
   launch and a story start read, the remote whose copies they are, the one reading
   that serves the check and the entry, and the branches that are not judged.
@@ -44,6 +49,8 @@ and the tests of the ruling and those of a repository with no remote use them to
   each in full and in words of their own, not through the kernel's code.
 - `_git_in_place`, `_failing_git` and `_git_again` put another program in the place of
   the git the launch recorded, one that fails at one subcommand among them.
+  `_logging_git` puts one there that logs the words of each call, and
+  `_asked_the_host` gives the calls of that log that ask about the code host.
 - `_kernel` is a copy of the scripts with lines of it changed, and `_module` the
   live `preflight_check.py`.
 
@@ -84,7 +91,11 @@ _APPEARED = "it is there now, where the last commit on record is none"
 _REWRITTEN = "the commit it is at now does not hold the one it stood at, as after a rewrite or a reset"
 _MERGED = "it gained the merge commit {}, and an Epic branch moves by plain commits alone"
 _NO_REMOTE = "it went forward, and the launch of the segment recorded no remote whose code host could explain that"
-_FORWARD = "it went forward, and only the code host can explain a move of a protected branch, which this release of UCG does not read"
+
+
+def _host_lacks(there: str, branch: str = "main", remote: str = "origin") -> str:
+    """The same of a protected branch that went forward to a commit that the one of the code host, at `there`, does not hold."""
+    return f"it went forward to a commit that the code host's branch {branch} does not hold: the remote {remote} has it at {there}"
 
 
 # The rows of `assets/seeded/tip-moves.json` by name, written here so that each is a case of its own on a tree without it.
@@ -134,7 +145,7 @@ class _Moved(_Pinned):
 
     def __init__(self, fixture, tmp_path: Path, scripts: Path = _SCRIPTS, *, remote: str | None = None, ahead: bool = False, before=None, **options):
         self.repo, self.hub, self.remote = fixture.repo, tmp_path / "sample-hub.git", remote
-        self.elsewhere_clone = tmp_path / "sample-clone"
+        self.elsewhere_clone, self.git_config = tmp_path / "sample-clone", fixture.home / ".gitconfig"
         if remote is not None:
             helper = _git_helper()
             helper.git(tmp_path, "init", "-q", "--bare", "-b", "main", str(self.hub))
@@ -152,7 +163,14 @@ class _Moved(_Pinned):
     # The moves.
 
     def git(self, *args: str) -> str:
-        return _git_helper().git(self.repo, *args).strip()
+        """A git of the operator's: it reads the file of their configuration in the home folder of a session, which a git of
+        the kernel's reads too, where a test wrote one."""
+        extra = {"GIT_CONFIG_GLOBAL": str(self.git_config)} if self.git_config.exists() else None
+        return _git_helper().git(self.repo, *args, extra=extra).strip()
+
+    def there(self, branch: str = "main") -> str | None:
+        """The commit the remote has `branch` at; None where it has no such branch."""
+        return _git_helper().run(self.hub, "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}").stdout.strip() or None
 
     def at(self, ref: str) -> str | None:
         """The commit `ref`, a full name, points at; None where there is no such ref."""
@@ -201,6 +219,11 @@ class _Moved(_Pinned):
 
     def fetch(self, *options: str) -> None:
         self.git("fetch", "-q", *options, self.remote)
+
+    def put_back_there(self, commit: str, branch: str = "main") -> None:
+        """`branch` of the remote at `commit`, which the last fetch says nothing of."""
+        self.git("push", "-q", "--force", str(self.hub), f"{commit}:refs/heads/{branch}")
+        assert self.there(branch) == commit != self.at(f"refs/remotes/{self.remote}/{branch}")
 
     # The starts, and what they leave.
 
@@ -287,6 +310,37 @@ def _failing_git(pinned: _Moved, word: str, code: int) -> None:
     _git_in_place(pinned, _FAILS_AT.replace("{word}", word).replace("{code}", str(code)))
 
 
+# A git that does as it is asked and logs the words of each call, each between brackets, one call to a line.
+_LOGS_EACH_WORD = """\
+#!/bin/sh
+{ printf '[%s]' "$@"; echo; } >> '{log}'
+exec '{git}' "$@"
+"""
+# What a read of the kernel's has git start with, before its own words.
+_READ = "[-c][core.hooksPath=/dev/null][-c][core.fsmonitor=false][-c][core.commitGraph=false]"
+
+
+def _logging_git(pinned: _Moved) -> Path:
+    """The git the launch recorded logs its calls from here on; the log, which is empty."""
+    log = pinned.fixture.home.parent / "sample-calls-of-git"
+    log.write_bytes(b"")
+    _git_in_place(pinned, _LOGS_EACH_WORD.replace("{log}", str(log)))
+    return log
+
+
+def _asked_the_host(log: Path) -> list[str]:
+    """The calls of `git ls-remote` in `log`, in order, which is emptied; each as it was made, the words a read starts with
+    left out. The log holds the calls of a start: it asks for the branches each time."""
+    calls = log.read_text(encoding="utf-8").splitlines()
+    log.write_bytes(b"")
+    assert any("[for-each-ref]" in call for call in calls), calls
+    return [call.removeprefix(_READ) for call in calls if "ls-remote" in call]
+
+
+# The two calls a start makes of the host of the remote `origin`, in their order.
+_BOTH_CALLS = ["[ls-remote][--get-url][origin]", "[ls-remote][origin]"]
+
+
 # ---------------------------------------------------------------------------
 # What a start says of a move
 # ---------------------------------------------------------------------------
@@ -333,10 +387,13 @@ def _told(seen: _Seen) -> list[str]:
     return [reason for reason in seen.out["reasons"] if reason.startswith(f"{_KIND}: ")]
 
 
-def _check(tips: dict | None, *found: dict, unread: tuple = (), ok: bool | None = None, asked: bool = True) -> dict:
+def _check(
+    tips: dict | None, *found: dict, unread: tuple = (), code_host: tuple = (), ok: bool | None = None, asked: bool = True
+) -> dict:
     """The whole check."""
-    ok = not found and not unread if ok is None else ok
-    return {"kind": _KIND, "asked": asked, "tips": tips, "found": list(found), "unread": list(unread), "ok": ok}
+    ok = not found and not unread and not code_host if ok is None else ok
+    told = {"unread": list(unread), "code_host": list(code_host)}
+    return {"kind": _KIND, "asked": asked, "tips": tips, "found": list(found), **told, "ok": ok}
 
 
 def _tips_now(pinned: _Moved, *more: str) -> dict[str, str | None]:
@@ -405,7 +462,7 @@ def _made(pinned: _Moved, name: str) -> list[dict]:
     whys = {}
     if row["how"] == "push-to-self":
         pinned.git("push", "-q", ".", f"HEAD:{_MAIN}")
-        whys["local"] = _FORWARD
+        whys["local"] = _host_lacks(before[_MAIN])
     elif row["how"] == "amend":
         pinned.git("commit", "-q", "--amend", "--allow-empty", "-m", "Sample work, written again")
         whys["local"] = _REWRITTEN
@@ -414,10 +471,11 @@ def _made(pinned: _Moved, name: str) -> list[dict]:
     elif row["how"] == "fetch-of-a-rewrite":
         pinned.pushed_by_another("Sample work, written again", rewrite=True)
         pinned.fetch()
-        # Git itself refuses any move of the local branch that is no fast-forward.
+        # Git itself refuses any move of the local branch that is no fast-forward. The code host explains this one: it has
+        # the branch where the local one is now.
         pinned.git("fetch", "-q", ".", f"{_THERE_MAIN}:{_MAIN}")
-        whys.update({"local": _FORWARD, "remote-tracking": _REWRITTEN})
-    assert list(whys) == row["moved"]
+        whys["remote-tracking"] = _REWRITTEN
+    assert [which for which, ref in refs.items() if pinned.at(ref) != before[ref]] == row["moved"] and set(whys) <= set(row["moved"])
     return [_incident(refs[which], before[refs[which]], pinned.at(refs[which]), sha256, why) for which, why in whys.items()]
 
 
@@ -679,7 +737,8 @@ def test_one_incident_per_move(case, launch_repository, tmp_path):
         pinned.git("push", "-q", "origin", "main")
         new = pinned.at(_MAIN)
         assert pinned.at(_THERE_MAIN) == new
-        incidents = [_incident(ref, old, new, given, _FORWARD) for ref in (_MAIN, _THERE_MAIN)]
+        pinned.put_back_there(old)
+        incidents = [_incident(ref, old, new, given, _host_lacks(old)) for ref in (_MAIN, _THERE_MAIN)]
     else:
         incidents = [_incident(_MAIN, *pinned.rewrite(), given, _REWRITTEN)]
     if case == "two-starts-that-judge-the-same-record":
@@ -744,7 +803,8 @@ def test_move_before_first_story_start_red(case, launch_repository, tmp_path):
         old = pinned.at(_THERE_MAIN)
         pinned.pushed_by_another("Sample work of another clone")
         pinned.fetch()
-        incident = _incident(_THERE_MAIN, old, pinned.at(_THERE_MAIN), given, _FORWARD)
+        pinned.put_back_there(old)
+        incident = _incident(_THERE_MAIN, old, pinned.at(_THERE_MAIN), given, _host_lacks(old))
     elif release:
         ref = "refs/remotes/origin/sample-release"
         old = pinned.at(ref)
@@ -809,7 +869,7 @@ def _protected_branch_merged_into(pinned: _Moved) -> tuple[str, str]:
     """A merge commit on a protected branch that holds the commit it stood at: it went forward."""
     main = pinned.at(_MAIN)
     pinned.git("branch", "-f", "main", pinned.commit_on(main, pinned.at(_EPIC_REF), words="Sample merge"))
-    return _MAIN, _FORWARD
+    return _MAIN, _host_lacks(main)
 
 
 def _a_commit_no_longer_there(pinned: _Moved) -> tuple[str, str]:
@@ -909,6 +969,205 @@ def test_an_epic_branch_that_is_protected_too(launch_repository, tmp_path):
 
 
 # ---------------------------------------------------------------------------
+# A protected branch and the code host
+# ---------------------------------------------------------------------------
+
+
+def _to_the_tip(pinned: _Moved) -> str:
+    """The commit the remote has `main` at now, one past the one a start found, in this repository and on no ref of it."""
+    pinned.pushed_by_another("Sample work of another clone")
+    pinned.git("fetch", "-q", str(pinned.hub), "main")
+    return pinned.there()
+
+
+def _to_an_ancestor(pinned: _Moved) -> str:
+    """The same of the commit before that one, which is one past the one a start found too."""
+    first = pinned.pushed_by_another("Sample work of another clone")
+    assert first != _to_the_tip(pinned)
+    return first
+
+
+def _pulled(pinned: _Moved) -> None:
+    pinned.pushed_by_another("Sample work of another clone")
+    pinned.git("checkout", "-q", "main")
+    pinned.git("pull", "-q", "origin", "main")
+    pinned.git("checkout", "-q", _EPIC_BRANCH)
+
+
+# Each fast-forward of a protected branch that the code host explains: the refs that move, and how they do.
+_EXPLAINED = {
+    "the-local-branch-to-the-tip": ([_MAIN], _to_the_tip),
+    "the-local-branch-to-an-ancestor-of-it": ([_MAIN], _to_an_ancestor),
+    "the-remote-tracking-ref-to-the-tip": ([_THERE_MAIN], _to_the_tip),
+    "the-remote-tracking-ref-to-an-ancestor-of-it": ([_THERE_MAIN], _to_an_ancestor),
+    "both-by-a-pull": ([_MAIN, _THERE_MAIN], _pulled),
+}
+
+
+@pytest.mark.parametrize("case", list(_EXPLAINED))
+def test_protected_fast_forward_to_host_passes(case, launch_repository, tmp_path):
+    pinned = _Moved(launch_repository, tmp_path, remote="origin")
+    start = pinned.story_start()
+    assert (start.code, start.out["reasons"]) == (0, []), start.out["reasons"]
+    refs, move = _EXPLAINED[case]
+    before = {ref: pinned.at(ref) for ref in (_MAIN, _THERE_MAIN)}
+    new = move(pinned)
+    if new is not None:
+        pinned.git("update-ref", refs[0], new)
+    assert [ref for ref, old in before.items() if pinned.at(ref) != old] == refs
+    for ref in refs:
+        # A fast-forward, as git itself tells one, to the commit the host has or to one that commit holds.
+        assert pinned.git("merge-base", before[ref], pinned.at(ref)) == before[ref]
+        assert (pinned.at(ref) == pinned.there()) is ("ancestor" not in case)
+        assert pinned.git("merge-base", pinned.at(ref), pinned.there()) == pinned.at(ref)
+    log = _logging_git(pinned)
+    _quiet(pinned.story_start(), pinned)
+    # Where the host has the very commit nothing more is asked of git, else whether the host's commit holds it, once.
+    calls = [call.removeprefix(_READ) for call in log.read_text(encoding="utf-8").splitlines()]
+    after = [call for call in calls[calls.index(_BOTH_CALLS[1]) + 1 :] if "[merge-base]" in call or "[cat-file]" in call]
+    assert after == ([] if "ancestor" not in case else [f"[merge-base][--is-ancestor][{new}][{pinned.there()}]"])
+    assert _asked_the_host(log) == _BOTH_CALLS
+    # That start gave the commit the next one judges from, which asks nothing.
+    _quiet(pinned.story_start(story=_SECOND), pinned)
+    assert (_asked_the_host(log), _incidents_of(pinned)) == ([], [])
+
+
+def _rewritten_here(pinned: _Moved) -> dict[str, str]:
+    pinned.rewrite()
+    return {_MAIN: _REWRITTEN}
+
+
+def _rewritten_there(pinned: _Moved) -> dict[str, str]:
+    pinned.pushed_by_another("Sample work, written again", rewrite=True)
+    pinned.fetch()
+    return {_THERE_MAIN: _REWRITTEN}
+
+
+def _committed_here_alone(pinned: _Moved) -> dict[str, str]:
+    there = pinned.there()
+    pinned.git("checkout", "-q", "main")
+    pinned.commit("Sample work on a protected branch")
+    pinned.git("checkout", "-q", _EPIC_BRANCH)
+    return {_MAIN: _host_lacks(there)}
+
+
+def _committed_on_top_of_the_hosts(pinned: _Moved) -> dict[str, str]:
+    """The host's commit is one the branch went past."""
+    pinned.git("fetch", "-q", str(pinned.hub), "main:main")
+    there = pinned.there()
+    assert pinned.at(_MAIN) == there
+    pinned.forward()
+    return {_MAIN: _host_lacks(there)}
+
+
+def _epic_branch_pushed_onto_it(pinned: _Moved) -> dict[str, str]:
+    there = pinned.there()
+    pinned.git("push", "-q", ".", f"{_EPIC_BRANCH}:main")
+    return {_MAIN: _host_lacks(there)}
+
+
+def _merged_here_alone(pinned: _Moved) -> dict[str, str]:
+    """The Epic branch merged into the protected one, which the host has one commit further, and not merged."""
+    there = pinned.pushed_by_another("Sample work of another clone")
+    pinned.git("fetch", "-q", str(pinned.hub), "main:main")
+    pinned.git("branch", "-f", "main", pinned.commit_on(there, pinned.at(_EPIC_REF), words="Sample merge"))
+    return {_MAIN: _host_lacks(there)}
+
+
+def _one_of_two_there(pinned: _Moved) -> dict[str, str]:
+    """Both refs of the branch go forward, and the host has the copy's commit, and not the local branch's."""
+    there = pinned.pushed_by_another("Sample work of another clone")
+    pinned.fetch()
+    pinned.forward()
+    return {_MAIN: _host_lacks(there)}
+
+
+def _one_branch_of_two(pinned: _Moved) -> dict[str, str]:
+    """The same of two protected branches."""
+    pinned.pushed_by_another("Sample work of another clone")
+    pinned.git("fetch", "-q", str(pinned.hub), "main:main")
+    pinned.forward("master")
+    return {"refs/heads/master": _host_lacks(pinned.there("master"), "master")}
+
+
+# Each move of a protected branch the code host does not explain: how it is made, which gives the ref and why.
+_NOT_EXPLAINED = {
+    "a-commit-the-host-lacks": _committed_here_alone,
+    "a-commit-on-top-of-the-hosts": _committed_on_top_of_the_hosts,
+    "the-epic-branch-pushed-onto-it": _epic_branch_pushed_onto_it,
+    "a-merge-commit-the-host-lacks": _merged_here_alone,
+    "the-local-branch-where-the-host-explains-the-copy": _one_of_two_there,
+    "one-branch-where-the-host-explains-another": _one_branch_of_two,
+}
+_NO_FAST_FORWARD = {"the-local-branch-rewritten": _rewritten_here, "the-remote-tracking-ref-rewritten": _rewritten_there}
+_NOT_READABLE = "-with-a-host-that-cannot-be-read"
+# A line a kernel holds whether it can read the host or not, and what a twin that asks the host at each start holds there.
+_ASKS_AT_EACH_START = (
+    "tips, unread = _read_tips(project_root, refs), []",
+    'tips, unread = _read_tips(project_root, refs), []\n    _git(["ls-remote", "origin"], project_root)',
+)
+# Each kernel on which the check of a rewritten branch has to fail, and what that check then finds.
+_BROKEN_FOR_A_REWRITE = {
+    "seeded-every-move-explained": (_EVERY_MOVE_EXPLAINED, ["no RED", "no incident"]),
+    "seeded-a-call-of-the-host-at-each-start": (_ASKS_AT_EACH_START, ["a call of the host"]),
+}
+
+
+def _wrong_of_a_rewrite(pinned: _Moved, move, *, readable: bool) -> list[str]:
+    """What is wrong at the start after `move` wrote a protected branch again, the host out of reach by then unless it is
+    `readable`: it is to be a RED and an integrity incident, and to ask the host nothing. This names nothing that reading
+    the host adds to a start."""
+    given, before = pinned.sha256(), {ref: pinned.at(ref) for ref in (_MAIN, _THERE_MAIN)}
+    [(ref, why)] = move(pinned).items()
+    incident = _incident(ref, before[ref], pinned.at(ref), given, why)
+    if not readable:
+        pinned.hub.rename(pinned.hub.with_name("sample-hub-that-is-away.git"))
+    log = _logging_git(pinned)
+    seen, wrong = pinned.story_start(story=_SECOND), []
+    if (seen.code, seen.failing, seen.out["reasons"]) != (1, [_CHECK], [_reason(incident)]):
+        wrong.append("no RED")
+    if pinned.starts()[-1]["reds"] != [{"check": _CHECK, "inputs": incident}] or _incidents_of(pinned) != [incident]:
+        wrong.append("no incident")
+    if _asked_the_host(log):
+        wrong.append("a call of the host")
+    return wrong
+
+
+_REWRITES = [f"{case}{host}" for case in _NO_FAST_FORWARD for host in ("", _NOT_READABLE)]
+
+
+def _with_two_protected_branches(pinned: _Moved) -> None:
+    """`master`, the other branch protected by default, is there too, here and on the remote."""
+    pinned.git("branch", "master", "main")
+    pinned.git("push", "-q", "origin", "master")
+
+
+@pytest.mark.parametrize("case", [*_NOT_EXPLAINED, *_REWRITES, *_BROKEN_FOR_A_REWRITE])
+def test_protected_non_ff_red(case, launch_repository, tmp_path):
+    change, wrong = _BROKEN_FOR_A_REWRITE.get(case, (None, []))
+    scripts = _SCRIPTS if change is None else _kernel(tmp_path, change)
+    pinned = _Moved(launch_repository, tmp_path, scripts, remote="origin", ahead=True, before=_with_two_protected_branches)
+    pinned.commit()
+    start = pinned.story_start()
+    assert (start.code, start.out["reasons"]) == (0, []), start.out["reasons"]
+    if case not in _NOT_EXPLAINED:
+        move = _NO_FAST_FORWARD.get(case.removesuffix(_NOT_READABLE), _rewritten_there)
+        assert _wrong_of_a_rewrite(pinned, move, readable=not case.endswith(_NOT_READABLE)) == wrong
+        return
+    given, before = pinned.sha256(), {ref: pinned.at(ref) for ref in (_MAIN, "refs/heads/master")}
+    [(ref, why)] = _NOT_EXPLAINED[case](pinned).items()
+    # A fast-forward, as git itself tells one, and to a commit the host does not hold.
+    assert pinned.git("merge-base", before[ref], pinned.at(ref)) == before[ref] != pinned.at(ref)
+    assert pinned.git("merge-base", pinned.at(ref), pinned.there(_branch_of(ref)[0])) != pinned.at(ref)
+    incident, log = _incident(ref, before[ref], pinned.at(ref), given, why), _logging_git(pinned)
+    _is_red(pinned.story_start(story=_SECOND), pinned, incident)
+    assert _asked_the_host(log) == _BOTH_CALLS
+    # The start after it tells of the same incident, and asks nothing for it.
+    _is_red(pinned.story_start(story=_THIRD), pinned, incident)
+    assert (_asked_the_host(log), _incidents_of(pinned)) == ([], [incident])
+
+
+# ---------------------------------------------------------------------------
 # What is read and recorded
 # ---------------------------------------------------------------------------
 
@@ -976,10 +1235,14 @@ def test_the_remote_the_record_names_last(launch_repository, tmp_path):
     seen = pinned.story_start()
     assert _checked(seen)["found"] == [gone]
     record = pinned.state_root / "segments" / pinned.segment / "segment.jsonl"
+    # Its address stands in the same entry: one in an entry that names no remote is of none.
+    another = {"remote_get_url": str(tmp_path / "sample-other-hub.git")}
     with open(record, "a", encoding="utf-8") as out:
-        out.write(_line({"schema": 1, "segment": pinned.segment, "entry": "sample-pin-break", "remote_name": "sample-renamed"}))
-        out.write(_line({"schema": 1, "segment": pinned.segment, "entry": "sample-entry-that-names-no-remote"}))
-        out.write(_line({"schema": 1, "segment": pinned.segment, "entry": "sample-entry-of-an-ill-typed-remote", "remote_name": ["origin"]}))
+        named = {"remote_name": "sample-renamed", "remote_get_url": str(pinned.hub)}
+        out.write(_line({"schema": 1, "segment": pinned.segment, "entry": "sample-pin-break", **named}))
+        out.write(_line({"schema": 1, "segment": pinned.segment, "entry": "sample-entry-that-names-no-remote", **another}))
+        ill_typed = {"entry": "sample-entry-of-an-ill-typed-remote", "remote_name": ["origin"], **another}
+        out.write(_line({"schema": 1, "segment": pinned.segment, **ill_typed}))
     seen = pinned.story_start()
     pinned.remote = "sample-renamed"
     # The first sight of that remote's refs is no move, and the incident of the other's stays.
@@ -988,7 +1251,9 @@ def test_the_remote_the_record_names_last(launch_repository, tmp_path):
     old = pinned.at("refs/remotes/sample-renamed/main")
     pinned.pushed_by_another("Sample work of another clone")
     pinned.fetch()
-    there = _incident("refs/remotes/sample-renamed/main", old, pinned.at("refs/remotes/sample-renamed/main"), given, _FORWARD)
+    pinned.put_back_there(old)
+    why = _host_lacks(old, remote="sample-renamed")
+    there = _incident("refs/remotes/sample-renamed/main", old, pinned.at("refs/remotes/sample-renamed/main"), given, why)
     _is_red(pinned.story_start(), pinned, gone, there)
     # A later entry that found no remote: none of its refs is read any more, and what is open stays open.
     with open(record, "a", encoding="utf-8") as out:
@@ -1127,7 +1392,8 @@ def test_the_protected_branches_are_judged_from_any_branch(launch_repository, tm
         told.append(_incident(_MAIN, *pinned.rewrite(), given, _REWRITTEN))
         pinned.pushed_by_another(words)
         pinned.fetch()
-        told.append(_incident(_THERE_MAIN, old, pinned.at(_THERE_MAIN), given, _FORWARD))
+        pinned.put_back_there(old)
+        told.append(_incident(_THERE_MAIN, old, pinned.at(_THERE_MAIN), given, _host_lacks(old)))
         if len(told) == 2:
             seen = pinned.story_start()
             assert (seen.failing, _checked(seen)["found"], _told(seen)) == (["branch", _CHECK], told, [_reason(incident) for incident in told])
@@ -1144,7 +1410,8 @@ def test_an_entry_of_the_earlier_shape(launch_repository, tmp_path):
     given, old = pinned.sha256(), pinned.at(_THERE_MAIN)
     pinned.pushed_by_another("Sample work of another clone")
     pinned.fetch()
-    _is_red(pinned.story_start(), pinned, _incident(_THERE_MAIN, old, pinned.at(_THERE_MAIN), given, _FORWARD))
+    pinned.put_back_there(old)
+    _is_red(pinned.story_start(), pinned, _incident(_THERE_MAIN, old, pinned.at(_THERE_MAIN), given, _host_lacks(old)))
 
 
 # ---------------------------------------------------------------------------
@@ -1476,7 +1743,8 @@ def test_ill_typed_fields_of_the_segment_open_entry(case, launch_repository, tmp
     pinned.pushed_by_another("Sample work of another clone")
     old = pinned.at(_THERE_MAIN)
     pinned.fetch()
-    there = _incident(_THERE_MAIN, old, pinned.at(_THERE_MAIN), given, _FORWARD)
+    pinned.put_back_there(old)
+    there = _incident(_THERE_MAIN, old, pinned.at(_THERE_MAIN), given, _host_lacks(old))
     seen = pinned.story_start()
     if judged:
         # The first sight of a remote-tracking ref the entry does not tell of is no move.
