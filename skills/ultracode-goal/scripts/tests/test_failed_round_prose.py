@@ -283,10 +283,19 @@ def _red_backfill(gate: str, execute: str) -> None:
 
 def _resume_of_an_uncommitted_reloop(gate: str, execute: str) -> None:
     form = _between(execute, _FIFTH_SECOND_FORM, _FIFTH_END)
-    always = f"This resume always makes that route's `{_OPTION} {_GATE_LOOP}` call before the generalize step"
-    assert always in form
-    assert "a repeat of a counted call counts nothing" in form
+    makes = f"This resume makes that route's `{_OPTION} {_GATE_LOOP}` call before the generalize step: a repeat of a counted call counts nothing."
+    assert makes in form
     assert form.count(_OPTION) == 1
+    # The two starts that make no such call, and what each does instead.
+    [said] = [sentence for sentence in re.split(r"(?<=[.])\s", form) if sentence.startswith("Two starts make no such call,")]
+    assert _in_order(
+        said,
+        "each a plain start that goes on at the generalize step:",
+        "the story's first start after a grant",
+        "and the next resume once the operator has closed a stop that found no gate cycle on record",
+        f"(`{_PREFLIGHT.ucg_records.NO_GATE_CYCLE_STOP}`)",
+        "as the third way out of that stop's line says",
+    )
 
 
 def _after_a_gate_grant(gate: str, execute: str) -> None:
@@ -294,6 +303,21 @@ def _after_a_gate_grant(gate: str, execute: str) -> None:
     [said] = re.findall(opens, _opening(gate)) or [""]
     assert _in_order(said, "is a plain start, with no such call", "it resumes this route at the generalize step")
     _names_the_loop(execute, _GATE_LOOP, "the `reloop` route of `references/gate.md`")
+
+
+def _after_a_grant_that_names_no_loop(gate: str, execute: str) -> None:
+    """The stop came at a plain start, or no entry says where it came: the first start after the grant has no loop to
+    resume at in either case, and only the first says where the stop came."""
+    assert _in_order(
+        _limit_stop(execute),
+        "Where that line names no loop (the stop came at a plain start), or says that the loop is not known, the first "
+        "start after the grant is a plain story start through step 1 below",
+        "which reads the story's last gate artifacts as any start does",
+    )
+    line = _PREFLIGHT._grant_line("61-1-sample-story", _PREFLIGHT.ucg_records.Grant({}, True, None))
+    assert line.endswith("recorded no fix-round loop.")
+    line = _PREFLIGHT._grant_line("61-1-sample-story", _PREFLIGHT.ucg_records.Grant({}, False, None))
+    assert line.endswith("the fix-round loop that entry recorded is not known.")
 
 
 def _names_the_loop(execute: str, loop: str, place: str) -> None:
@@ -371,6 +395,7 @@ def _gate_mutant(gate: str, execute: str) -> None:
         pytest.param(_red_backfill, id="the-re-loop-of-a-red-backfill-sweep"),
         pytest.param(_resume_of_an_uncommitted_reloop, id="the-resume-of-a-re-loop-that-committed-nothing"),
         pytest.param(_after_a_gate_grant, id="the-first-start-after-a-grant"),
+        pytest.param(_after_a_grant_that_names_no_loop, id="the-first-start-after-a-grant-that-names-no-loop"),
         *_controls(_NO_GATE_CALL, _GATE_LOOP),
         pytest.param(_gate_mutant, id="seeded-keyed-on-the-exit-code-alone"),
     ],
@@ -477,7 +502,15 @@ def _stops_at_the_limit(stop: str) -> None:
     assert _ROUTE in _PREFLIGHT.ESCALATION_KINDS
     checks = {
         "on exit 1 with the route": lambda s: f"On exit 1 of an `--assert-armed` call with the route `{_ROUTE}`," in s,
-        "ahead of any other reason": lambda s: "whatever other reasons stand beside it, fix nothing and write" in s,
+        "first of the story's own routes": lambda s: "take this route first of the story's own routes." in s,
+        "after a reason that is the operator's to fix": lambda s: _in_order(
+            s,
+            "Where a reason that is the operator's to fix (a skills failure, or a Claude Code below the minimum) stands "
+            "beside it, that one goes first, by the sweep paragraph above:",
+            "nothing runs until it is fixed",
+            "the stop's entry stays on record for the story's next start",
+        ),
+        "ahead of any other reason": lambda s: "Whatever other reasons stand beside it, fix nothing and write" in s,
         "the vocabulary's kind": lambda s: f"escalation sidecar with `kind` `{_ROUTE}`" in s,
         "the printed line, word for word": lambda s: _in_order(
             s,
@@ -517,6 +550,34 @@ def test_route_writes_kind_and_stops(check):
     pending = _between(execute, opens, "**A story at the limit")
     assert f"refused-write and `{_ROUTE}` routes in this file each write `escalation-<story_id>.json`" in pending
     check(stop)
+
+
+# --- the routes a start can print ----------------------------------------------------
+
+
+# Each list of `execute.md` that names what a start's route does, by its opening words, and what it says of the limit's.
+_ROUTE_LISTS = {
+    "the-sweep-s-list": (
+        "**The re-assertion sweep is one script call, not a tool action per fact.**",
+        "**A hooks reason is fixed in place",
+        "`decision-pending` (the next paragraph), `failed-round-limit` (on exit 1, a start that stops: "
+        '"A story at the limit on failed rounds stops", below), `story-boundary`, `mid-story`, or `gate-owed`',
+    ),
+    "the-loop-s-rule": (
+        "**Every story start runs `--assert-armed`, not only a resume's.**",
+        "0. **Set the current story",
+        "The `route` it reports steers a resume alone, except `decision-pending` and `failed-round-limit`, each of which stops any start.",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", [*_ROUTE_LISTS, *(f"seeded-{case}-without-it" for case in _ROUTE_LISTS)])
+def test_each_list_of_routes_holds_the_limit_s(case):
+    opens, end, said = _ROUTE_LISTS[case.removeprefix("seeded-").removesuffix("-without-it")]
+    execute = _flat(_read("execute.md"))
+    if case.startswith("seeded"):
+        execute = execute.replace(_ROUTE, "sample-route")
+    assert (said in _between(execute, opens, end)) is not case.startswith("seeded")
 
 
 # --- the readings that can end the route come first ---------------------------------

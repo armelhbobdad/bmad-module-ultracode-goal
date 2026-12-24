@@ -97,6 +97,7 @@ _REARM = "rearm.py, which writes UCG's hook entries again, and reads them there"
 _CHECKS = "preflight_check.py's checks of UCG's hooks"
 _ITS_CHECK = "the name of that check in the manifest"
 _BASELINE = "the segment launch's reading of permissions.allow, which the segment record holds"
+_SPELLED = "the line a launch prints on the skill root UCG's hook commands name, which the arming writer reads for it"
 _APPROVALS = "the file whose permissions.allow the one reader is asked for"
 _HASH = "the hash of the pinned inputs, and the names of the two settings files among them"
 _NAMED = "the file's path in the words of a refusal"
@@ -118,6 +119,7 @@ _KNOWN = {
     ("lib/launch_steps.py", "armed_settings"): _WRITES,
     ("lib/launch_steps.py", "hook_command"): _OWN_HOOK,
     ("lib/launch_steps.py", "hook_roots"): _WRITES,
+    ("lib/launch_steps.py", "own_skill_root"): _OWN_HOOK,
     ("lib/launch_steps.py", "read_settings"): _WRITES,
     ("lib/pin_common.py", "LOCAL_SETTINGS"): _HASH,
     ("lib/pin_common.py", "PROJECT_SETTINGS"): _HASH,
@@ -141,6 +143,7 @@ _KNOWN = {
     ("preflight_check.py", "_reds"): _ITS_CHECK,
     ("preflight_check.py", "_renamed_tea_skills"): _SKILL_THERE,
     ("preflight_check.py", "_skills_installed"): _SKILL_THERE,
+    ("preflight_check.py", "_spelling_line"): _SPELLED,
     ("preflight_check.py", "build_assert_armed"): _ITS_CHECK,
     ("rearm.py", "_commands"): _REARM,
     ("rearm.py", "_holds_ucg_hooks"): _REARM,

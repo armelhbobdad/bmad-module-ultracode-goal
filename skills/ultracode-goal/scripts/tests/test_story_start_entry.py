@@ -377,6 +377,7 @@ def test_entry_fields(case, launch_repository, tmp_path):
         "interpreter": {"real_path": os.path.realpath(pinned.start_path), "version": platform.python_version()},
         "story_outcome": None,
         "failed_rounds": {"fix_round": None, "count": 0, "counted": False, "repeat": False, "gate_starts": 0, "resets": 0},
+        "failed_rounds_carried": {"counted_gate_starts": None, "counted_tip": None, "most_gate_starts": 0, "step_resets": 0},
         "failed_round_stop": None,
     }
 
@@ -780,7 +781,8 @@ def test_previous_outcome_recorded(case, launch_repository, tmp_path):
     held = entry["story_outcome"]
     assert _told(held) == expected, held
     if expected is not None:
-        assert set(held) == {"story", "outcome", "reasons"}
+        # A story that passed its gate holds the number of its gate-start entries too.
+        assert set(held) == {"story", "outcome", "reasons", *(("gate_starts",) if held["outcome"] in ("advance", "defer") else ())}
         assert held["reasons"] and all(isinstance(reason, str) for reason in held["reasons"])
         assert named in " ".join(held["reasons"]), held
     # Whatever the outcome reads, the start stands and turns no RED.

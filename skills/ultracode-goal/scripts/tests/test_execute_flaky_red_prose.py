@@ -95,8 +95,8 @@ _EVIDENCE_SWEEP_ROW = (
 _EVIDENCE_HEAD = "**Commit the gate's evidence before the next story starts.**"
 _EVIDENCE_STAGING = "While `.current-story` still names this story, stage those of these paths"
 _INVARIANT = (
-    "Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, and the rows open `gate-gap:` "
-    "lines become) is allowed onto the ledger"
+    "Only non-gate-blocking work (CONCERNS, non-critical findings, parked decisions, the part of a criterion only CI "
+    "can judge, and the rows open `gate-gap:` lines become) is allowed onto the ledger"
 )
 _DOCS_CLAUSE = (
     ", except that a red in a case outside the story's changes, whose cause shows inside that test, and that a "

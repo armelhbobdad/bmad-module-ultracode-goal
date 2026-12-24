@@ -1281,7 +1281,7 @@ _RULINGS_UNREAD = {
     "a-folder-for-the-rulings": ("rulings_file", _a_folder, "it is no regular file"),
     "a-line-that-does-not-read-in-the-rulings": ("rulings_file", _a_bad_line, "put its lines back as UCG wrote them"),
     "rulings-of-a-newer-release": ("rulings_file", _of_a_newer_release, "a newer UCG release wrote"),
-    "rulings-this-account-cannot-read": ("rulings_file", _closed, "cannot be read or written (Permission denied); make it readable"),
+    "rulings-this-account-cannot-read": ("rulings_file", _closed, "it cannot be read (Permission denied); make the file readable by this account"),
     "a-pipe-for-the-step-log": ("step_log", _a_pipe, "it is no regular file"),
     "a-line-that-does-not-read-in-the-step-log": ("step_log", _a_bad_line, "mend or remove that line"),
 }
@@ -1410,7 +1410,7 @@ def test_a_tip_record_this_account_cannot_read(launch_repository, tmp_path):
     pinned.tip_file.chmod(0)
     seen = pinned.story_start("--no-start")
     pinned.tip_file.chmod(0o600)
-    line = f"{pinned.tip_file} cannot be read or written (Permission denied); make it readable and writable for this account again"
+    line = f"{pinned.tip_file}: it cannot be read (Permission denied); make the file readable by this account"
     assert (seen.code, seen.out["reasons"], _checked(seen)) == (0, [], _check(None, unread=(line,), ok=True))
 
 

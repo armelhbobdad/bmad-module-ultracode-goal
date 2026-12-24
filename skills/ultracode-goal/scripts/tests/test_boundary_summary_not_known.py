@@ -12,6 +12,10 @@ record it reads, or the folder that holds it, is gone, does not read, or is no f
   reads, and `unreadable` where one of them does not, or where one shows an entry, a pin-history entry among them.
 - The changed paths: the last completed launch before the segment is looked for in each earlier segment whose folder
   is there or that a pin-history copy names, a copy kept under its dated name included.
+- The start of the step-log entries since the last pin: where a record of that pin is gone, the entries are listed
+  since an earlier one, and the first of them says so. A listing that counts below zero names no place to start from,
+  and a re-arm that carries anything but text completed no pin.
+- The boundary pass: a launch entry whose list of consumed hashes does not read is named, never the step log.
 - A later segment whose folder is gone is named from the one record that still names it, and a pin break whose entry
   carries two ruling entries has a line for each.
 - A pipe where pin copy 1, the run-history chain or a segment record stands holds no reader, the status view of a
@@ -108,7 +112,7 @@ _PLACES = {
 }
 _STATES = {"R": "read", "N": "none", "U": "unreadable"}
 # The states each section's lines read in then, the sections in order. A case the code before these rulings met too
-# is a control.
+# is a control, and its id says so.
 _AFTER = [
     ("with_decisions", "the-state-root", "RU U U U U U U U", False),
     ("with_decisions", "the-segments-folder", "R U U RU U U U U", True),
@@ -130,7 +134,7 @@ _AFTER = [
 
 @pytest.mark.parametrize(
     "fixture, place, states",
-    [pytest.param(*case[:3], id=("seeded-" if case[3] else "") + f"{case[1]}-{case[0].replace('_', '-')}") for case in _AFTER],
+    [pytest.param(*case[:3], id=("control-" if case[3] else "") + f"{case[1]}-{case[0].replace('_', '-')}") for case in _AFTER],
 )
 def test_no_none_unless_its_source_reads(fixture, place, states, request, tmp_path):
     records = request.getfixturevalue(fixture)
@@ -243,8 +247,8 @@ def _stopped_before_its_listing(records) -> None:
 @pytest.mark.parametrize(
     "change",
     [
-        pytest.param(lambda records: records.rearm(3), id="seeded-the-ruling-entry-of-a-re-arm"),
-        pytest.param(_stopped_before_its_listing, id="seeded-a-launch-stopped-before-its-listing"),
+        pytest.param(lambda records: records.rearm(3), id="control-the-ruling-entry-of-a-re-arm"),
+        pytest.param(_stopped_before_its_listing, id="control-a-launch-stopped-before-its-listing"),
     ],
 )
 def test_a_record_that_shows_no_entry_of_the_step_log(change, records):
@@ -308,7 +312,7 @@ def _lines_of(case: str, r) -> list[str]:
             *(_line("unreadable: it is absent", path) for path in r.kept(SECOND)),
             _line(f"unreadable: {unread}, {_untold(SECOND)}", r.segments, *r.kept(SECOND)),
         ],
-        "seeded-a-launch-a-kept-copy-names": [_line(f"none changed since the launch of {FIRST}", r.record(FIRST), r.record(SECOND))],
+        "control-a-launch-a-kept-copy-names": [_line(f"none changed since the launch of {FIRST}", r.record(FIRST), r.record(SECOND))],
         "a-segment-no-copy-names-before-one-that-cannot-be-told": [
             _line("unreadable: it is absent", r.record(_MIDDLE)),
             _line(f"unreadable: it is absent, and {named.format(FIRST)}", r.record(FIRST), *r.histories),
@@ -340,8 +344,11 @@ def _kept_no_copy(records) -> None:
     opt_in = {"class": "opt-in", "reason": "broken-state-ruling", "entries": [], "segment": SECOND, "written_at": at(3)}
     kept = {"old_copy_hashes": {"pin-history-copy": None, "pin-history": None}}
     named = {key: value for key, value in opt_in.items() if key != "segment"}
+    held = [{**opt_in, **kept}, {**opt_in, "old_copy_hashes": ["sample"]}, {**named, "old_copy_hashes": {"pin-history": "sample"}}]
     for path in records.histories:
-        records.append(path, {**opt_in, **kept}, {**opt_in, "old_copy_hashes": ["sample"]}, {**named, "old_copy_hashes": {"pin-history": "sample"}})
+        records.append(path, *held)
+    entry_hash = summary_records.library().pin_common.entry_hash
+    records.append(records.record(), {"entry": "sample-carrier", "pin_history_hashes": [entry_hash({"schema": 1, **entry}) for entry in held]})
 
 
 # Each case: the records, then what is taken away.
@@ -358,7 +365,7 @@ _WALKS = {
     "a-segment-no-pin-history-copy-names": (_a_segment_no_copy_names, lambda r: None),
     "the-folder-of-a-launch-a-kept-copy-names-gone": (_kept, lambda r: shutil.rmtree(r.record(FIRST).parent)),
     "the-kept-copies-gone-too": (_kept, lambda r: [shutil.rmtree(r.record(FIRST).parent), *(path.unlink() for path in r.kept(SECOND))]),
-    "seeded-a-launch-a-kept-copy-names": (_kept, lambda r: None),
+    "control-a-launch-a-kept-copy-names": (_kept, lambda r: None),
     "a-segment-no-copy-names-before-one-that-cannot-be-told": (_a_segment_no_copy_names, lambda r: r.record(FIRST).unlink()),
     "an-opt-in-entry-that-kept-no-copy": (_kept_no_copy, lambda r: None),
 }
@@ -375,7 +382,7 @@ def test_the_last_completed_launch_before_the_segment(case, records):
     assert _section(records, "recorded-paths") == _lines_of(case, records)
 
 
-@pytest.mark.parametrize("names", ["the-pin-history", "seeded-pin-copy-1"])
+@pytest.mark.parametrize("names", ["the-pin-history", "control-pin-copy-1"])
 def test_a_later_segment_one_record_names_is_named(names, with_decisions):
     """Its folder is gone, and the other record that names it does not read."""
     if names == "the-pin-history":
@@ -388,6 +395,115 @@ def test_a_later_segment_one_record_names_is_named(names, with_decisions):
         _line("unreadable: it is absent", with_decisions.record(SECOND)),
         *_saved_after(with_decisions, FIRST, _NO_CHANGE.format(FIRST)),
     ]
+
+
+# ---------------------------------------------------------------------------
+# Where the step-log entries since the last pin start
+# ---------------------------------------------------------------------------
+
+_MOVED_BACK = "listed since an earlier pin, for the records of a later one do not all stand"
+
+
+def _without_its_last_line(path: Path) -> None:
+    path.write_bytes(b"".join(path.read_bytes().splitlines(keepends=True)[:-1]))
+
+
+# What pinned last, and the record of that pin that is gone, None in a control.
+_LAST_PINS = {
+    "one-pin-history-copy-after-a-re-arm": ("rearm", lambda r: r.histories[1]),
+    "the-last-line-of-a-listing": ("pin_break", lambda r: r.listing()),
+    "the-line-that-closes-a-pin-break": ("pin_break", lambda r: r.record()),
+    "control-every-record-of-a-re-arm-stands": ("rearm", None),
+    "control-every-record-of-a-pin-break-stands": ("pin_break", None),
+}
+
+
+@pytest.mark.parametrize("case", _LAST_PINS)
+def test_a_start_moved_back_is_said_on_the_first_entry(case, records):
+    pins, gone = _LAST_PINS[case]
+    records.launch(FIRST, 1, reason="first-launch")
+    records.decision(2)
+    getattr(records, pins)(3)
+    records.decision(4)
+    if gone is not None:
+        _without_its_last_line(gone(records))
+    told = _section(records, "step-log")
+    listed = [re.search(r"written_at: (\S+);", line)[1] for line in told]
+    assert listed == ([at(4)] if gone is None else [at(2), at(4)])
+    assert [_MOVED_BACK in line for line in told] == ([False] if gone is None else [True, False])
+
+
+def test_a_listing_that_counts_below_zero_names_no_place_to_start_from(records):
+    """No script writes such a count: the entries before the last pin are listed then, never the ones a count from the end
+    would leave."""
+    records.decision(1)
+    records.decision(2)
+    records.launch(FIRST, 3, reason="first-launch")
+    lib = summary_records.library()
+    held = json.loads(records.listing().read_bytes())
+    below = {**held, "to": -1}
+    records.listing().write_bytes(lib.record_io.encode_line(below))
+    old, new = (lib.pin_common.entry_hash(entry).encode("ascii") for entry in (held, below))
+    launched = records.record().read_bytes()
+    assert launched.count(old) == 1
+    records.record().write_bytes(launched.replace(old, new))
+    told = _section(records, "step-log")
+    assert told[0].startswith("- unreadable: ") and "so every entry of the step log is listed" in told[0]
+    assert [re.search(r"written_at: (\S+);", line)[1] for line in told[1:]] == [at(1), at(2)]
+    assert lib.launch_steps.step_log_since(records.common, FIRST)[0] == 0
+
+
+@pytest.mark.parametrize("carried", [[{}], [["sample"]], [7], [None]], ids=["an-object", "a-list", "a-number", "null"])
+def test_a_re_arm_that_carries_no_text_completed_no_pin(carried, records):
+    """Every reader of the listings takes the launch's, the last pin the records show, and none raises."""
+    records.decision(1)
+    records.launch(FIRST, 2, reason="first-launch")
+    records.decision(3)
+    launched = json.loads(records.listing().read_bytes())
+    lib = summary_records.library()
+    records.append(records.listing(), {**launched, "to": 2})
+    later = lib.pin_common.entry_hash(json.loads(records.listing().read_bytes().splitlines()[-1]))
+    records.append(records.record(), {"entry": "rearm", "step_log_listing_digest": later, "pin_history_hashes": carried})
+    assert lib.launch_steps.completed_listings(records.common, FIRST) == {lib.pin_common.entry_hash(launched)}
+    assert lib.launch_steps.step_log_since(records.common, FIRST)[0] == 1
+    [line] = _section(records, "step-log")
+    assert f"written_at: {at(3)};" in line and _MOVED_BACK in line
+
+
+# ---------------------------------------------------------------------------
+# The boundary pass
+# ---------------------------------------------------------------------------
+
+# What a launch's record holds where the hashes of the step-log entries it consumed belong, from the hash it wrote.
+_CONSUMED = {
+    "control-the-hash-it-wrote": lambda consumed: [consumed],
+    "an-object": lambda consumed: [{"sample": consumed}],
+    "a-list": lambda consumed: [[consumed]],
+    "a-number": lambda consumed: [7],
+    "null": lambda consumed: [None],
+    "a-number-beside-the-hash": lambda consumed: [consumed, 7],
+}
+
+
+@pytest.mark.parametrize("held", list(_CONSUMED))
+def test_a_list_of_consumed_hashes_that_does_not_read_is_named(held, records):
+    """A declaration added to the step log by hand, which no `boundary` entry backs, is told from those hashes alone. The
+    launch entry is named then, never an error of Python's, nor the step log as if it had lost an entry."""
+    lib = summary_records.library()
+    records.launch(FIRST, 1, reason="first-launch")
+    records.append(records.log, {"schema": 1, "entry": lib.launch_steps.BOUNDARY_DECLARATION})
+    declared = lib.pin_common.entry_hash(json.loads(records.log.read_bytes()))
+    records.launch(SECOND, 2, consumed=_CONSUMED[held](declared))
+    said = {
+        True: [_line(f"no time was recorded: the declaration that opened {SECOND} was added to the step log by hand", records.log, records.record())],
+        False: [
+            _line(
+                f"unreadable: its launch entry's list of consumed hashes does not read, so whether a declaration opened {SECOND} is not known",
+                records.record(),
+            )
+        ],
+    }
+    assert _section(records, "boundary-pass") == said[held.startswith("control")]
 
 
 # ---------------------------------------------------------------------------
@@ -405,7 +521,7 @@ def test_no_pin_break_and_no_re_arm_is_told_from_the_segment_record_alone(record
     assert _lib("segment_summary").rendered_lines(lines) == [_line("unreadable: it is absent", records.record(_MIDDLE))]
 
 
-@pytest.mark.parametrize("rulings", [pytest.param(2, id="seeded-two-ruling-entries")])
+@pytest.mark.parametrize("rulings", [pytest.param(2, id="control-two-ruling-entries")])
 def test_an_entry_that_carries_ruling_entries_has_a_line_for_each(rulings, records):
     records.launch(FIRST, 1, reason="first-launch")
     lib = summary_records.library()

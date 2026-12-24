@@ -469,8 +469,8 @@ def test_the_route_follows_the_sweep_and_the_precondition_points_at_it():
 def test_the_preflight_bullet_hands_a_resume_to_that_route():
     flat = _flat(_hooks_bullet())
     assert (
-        "a resume, which never reaches this stage, re-arms the guard through the launch it owes, where step 1's check "
-        "lets that launch run, before its `--assert-armed` can name the missing key (`references/execute.md`, the resume "
+        "a resume, which runs step 1's check alone of this stage, re-arms the guard through the launch it owes, where that "
+        "check lets that launch run, before its `--assert-armed` can name the missing key (`references/execute.md`, the resume "
         "rule and the re-assertion sweep)" in flat
     )
 

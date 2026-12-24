@@ -412,7 +412,9 @@ _OUTCOMES = {
 def _is_the_outcome(held: dict, story: str, outcome: str, named: str = "") -> None:
     """The check that `held` is what a closing entry holds of `story`."""
     assert (held["story"], held["outcome"]) == (story, outcome), held
-    assert set(held) == {"story", "outcome", "reasons"}
+    # A story that passed its gate holds the number of its gate-start entries too, 0 where no test opened a gate cycle.
+    assert set(held) == {"story", "outcome", "reasons", *(("gate_starts",) if outcome in ("advance", "defer") else ())}
+    assert held.get("gate_starts", 0) == 0, held
     assert held["reasons"] and all(isinstance(reason, str) for reason in held["reasons"])
     assert named in " ".join(held["reasons"]), held
 

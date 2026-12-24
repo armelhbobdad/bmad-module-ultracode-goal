@@ -125,7 +125,8 @@ def _resume_way_back_is_named(rule: str) -> bool:
     """Issue #186: a headless resume escalates a refused write, so its way back
     closes that escalation with /ucg-resolve, unlike Stage 2's."""
     return bool(
-        re.search(r"A resume never reaches this stage", rule)
+        re.search(r"A resume never reaches this stage but for step 1's check, whose launch writes the file", rule)
+        and re.search(r"where that call is refused, the resume stops with no escalation, and its way back is an attended resume", rule)
         and re.search(r"it escalates the story it was about to drive instead", rule)
         and re.search(r"an attended resume that makes the write, with `/ucg-resolve` closing that escalation", rule)
     )
@@ -152,7 +153,11 @@ def test_troubleshooting_gives_a_headless_resume_its_way_back():
     bullet = _troubleshooting_refused_write()
     assert "At preflight the run then stops, and `/ucg-resolve` is not the way back" in bullet
     assert "a headless resume whose write is refused escalates the story it was about to drive instead" in bullet
-    assert "close that escalation with `/ucg-resolve`, which the resume offers before it drives the story" in bullet
+    assert "where that call is refused, the run stops before any story starts and escalates none" in bullet
+    assert (
+        "close that escalation, where there is one, with `/ucg-resolve`, which the resume offers before it drives the story"
+        in bullet
+    )
     assert "under `bypassPermissions` the write lands, under Auto Mode the classifier decides" in bullet
 
 

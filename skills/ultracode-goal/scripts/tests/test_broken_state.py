@@ -362,11 +362,12 @@ def _preflight_words(pinned: _Pinned, *more: str) -> list[str]:
 
 def _launched(pinned: _Pinned) -> dict:
     """What the next segment launch prints, made through the armed guard; `pinned` then names the new segment, its start
-    path, its state root and its guard."""
+    path, its state root, its guard and the scripts beside that guard, the ones it lets through."""
     done = pinned.launched(pinned.call(_preflight_words(pinned))).done
     launch = _printed(done.stdout)[-1]["launch"]
     pin = json.loads((pinned.copies / "pin.json").read_bytes())
     pinned.segment, pinned.start, pinned.hook = launch["segment"], launch["interpreter"]["start_path"], _hook_of(pinned.repo)
+    pinned.script = Path(shlex.split(pinned.hook)[4]).parents[1] / pinned.script.name
     pinned.state_root = Path(pin["state_root"])
     pinned.runs, pinned.slots = pinned.state_root / "runs", pinned.state_root / "runs" / "handoff"
     pinned.__dict__.pop("old_root", None)
@@ -528,10 +529,25 @@ def test_ruling_prints_old_root(folder, pin):
     left, old = _leave_records(pinned.state_root), pinned.state_root
     pinned = _elsewhere(pinned, folder)
     said = _refused(pinned, "stands:\n")
-    assert f"the old state root: {old}" in said, said
+    assert f"the old state root: {old}" in said and "still open there" not in said, said
     assert [kind for kind, count in left.items() if f"{count} {kind}" not in said] == []
     entry = _ruled(pinned, _COPY)
     assert (entry["old_state_root"], entry["left_there"]) == (str(old), left)
+
+
+@pytest.mark.parametrize("folder", ["moved", "copied"])
+def test_ruling_names_the_runs_left_open(folder, pin):
+    """The refusal that shows the state names each run the chain holds open whose record lies below the old state root:
+    no launch ends it, and nothing under the new root names it."""
+    pinned = pin()
+    open_run, ended, lost = (f"epic-61-2026010{day}T000000Z" for day in (1, 2, 3))
+    runs = [_run_of(pinned, "another-sample-session", run_id=run) for run in (open_run, ended, lost)]
+    _chained(pinned, *({"entry": "run-launch", **run} for run in runs), {"entry": "run-end", "run_id": ended, "reason": "ended"})
+    (pinned.runs / f"{lost}.json").unlink()
+    pinned = _elsewhere(pinned, folder)
+    said = _refused(pinned, "stands:\n")
+    assert said.rstrip().endswith(f"; the runs still open there, which no record under the new one names: {open_run}."), said
+    assert _ruled(pinned, _COPY)["left_there"]["run-record"] == 2
 
 
 @pytest.mark.parametrize("folder", ["in-its-place", "moved", "copied"])
@@ -1137,6 +1153,14 @@ def test_another_entry_that_waits_refuses_no_ruling(other, pin):
     assert _state(pinned) == ("entries", _SETS[_HISTORY])
 
 
+@pytest.mark.parametrize("time", [{}, {"written_at": None}, {"written_at": " "}, {"written_at": 7}], ids=["none", "null", "blank", "no-text"])
+def test_a_ruling_that_waits_and_gives_no_time(time, pin):
+    pinned = pin()
+    _damaged(pinned, "histories-that-differ")
+    _by_hand(pinned, json.dumps({"schema": 1, "entry": _KIND, "entries": [], **time}) + "\n")
+    assert "no launch has consumed, written at a time its entry does not give. " in _refused(pinned, f"stands: {_COPY}\n", code=1)
+
+
 # A copy of preflight whose launch stops once pin copy 1 is written.
 _STOPS = """
 _sample_replace = record_io.replace
@@ -1338,10 +1362,39 @@ def test_a_history_copy_that_is_no_file_is_named_and_left(what, pin):
     assert _state(pinned) == ("entries", _SETS[_COPY])
 
 
-@pytest.mark.parametrize("damage", ["histories-that-differ", "pin-copies-that-differ"])
-def test_a_waiting_pin_break_clears_no_broken_pair(damage, pin):
+# A copy of the scripts whose launch leaves a second pin copy that is there as it stands.
+_WRITES_ONE_PIN_COPY = """
+
+_write_both_pin_copies = write_pin
+
+
+def write_pin(common_dir, manifest, **named):
+    \"\"\"An invented fault.\"\"\"
+    second = record_path("pin-copy-2", common_dir)
+    held = second.read_bytes() if second.exists() else None
+    pin = _write_both_pin_copies(common_dir, manifest, **named)
+    if held is not None:
+        second.write_bytes(held)
+    return pin
+"""
+
+
+@pytest.mark.parametrize("damage", ["histories-that-differ", "pin-copies-that-differ", "seeded-pin-copies-that-differ"])
+def test_a_waiting_pin_break_clears_no_broken_pair(damage, pin, tmp_path):
     """A launch is refused over a broken pair a pin-break ruling alone waits beside, whether or not the histories agree,
-    and writes nothing; the launch a broken-state ruling lets through consumes both and clears it."""
+    and writes nothing; the launch a broken-state ruling lets through consumes both and clears it, where it writes both
+    pin copies."""
+    if damage.startswith("seeded-"):
+        scripts = _copy_of_scripts(tmp_path / "sample-seeded")
+        with open(scripts / "lib" / "pin_common.py", "a", encoding="utf-8") as module:
+            module.write(_WRITES_ONE_PIN_COPY)
+        pinned = pin(scripts)
+        _damaged(pinned, damage.removeprefix("seeded-"))
+        _by_hand(pinned, json.dumps({"schema": 1, "entry": "pin-break-ruling", "written_at": "2026-01-02T03:04:05Z"}) + "\n")
+        _ruled(pinned, _HISTORY)
+        _launched(pinned)
+        assert _state(pinned) == ("broken", [])
+        return
     pinned = pin()
     _damaged(pinned, damage)
     _by_hand(pinned, json.dumps({"schema": 1, "entry": "pin-break-ruling", "written_at": "2026-01-02T03:04:05Z"}) + "\n")

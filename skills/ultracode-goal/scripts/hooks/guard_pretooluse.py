@@ -990,6 +990,20 @@ def state_root_base() -> Path:
     return account_home() / _BASE_NAME
 
 
+def _open_at_once(path: str, flags: int) -> int:
+    return os.open(path, flags | os.O_NONBLOCK)
+
+
+def read_regular(path: str | os.PathLike) -> bytes:
+    """The bytes of the regular file at `path`, its type checked on the file once open: opened with O_NONBLOCK, a pipe
+    there never holds the caller, and neither it nor a device is read. Raises the OSError of the open or of the read, a
+    folder's among them, and one of its own where anything else stands there."""
+    with open(path, "rb", opener=_open_at_once) as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError(errno.EINVAL, "it is no regular file", str(path))
+        return handle.read()
+
+
 def same_common_dir(first: str | os.PathLike, second: str | os.PathLike) -> bool:
     """Whether two paths name one git common dir, read as the key reads them."""
     return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
@@ -999,12 +1013,8 @@ def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
     """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read."""
     path = common_dir_home(common_dir) / RECORD_KINDS["pin-copy-1"][1]
     try:
-        # A read of a pipe or of a device there may never end.
-        if not stat.S_ISREG(os.stat(path).st_mode):
-            return None
-        with open(path, "rb") as handle:
-            record = json.loads(handle.read())
-    except (OSError, ValueError):
+        record = json.loads(read_regular(path))
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(record, dict):
         return None
@@ -1180,10 +1190,9 @@ def fresh_handoff(path: Path, bound: int) -> dict | None:
     """The handoff slot at `path` while its time lies no more than `bound` seconds from now; None past that, and
     where no slot can be read there."""
     try:
-        with open(path, "rb") as handle:
-            slot = json.loads(handle.read())
+        slot = json.loads(read_regular(path))
         age = datetime.now(timezone.utc) - datetime.fromisoformat(slot["written_at"])
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     return slot if abs(age.total_seconds()) <= bound else None
 
@@ -1217,8 +1226,7 @@ def read_run_record(common_dir: str | os.PathLike, run_id: str) -> dict | None:
     """The record of the run `run_id`; None where it is missing, cannot be read or is malformed: no JSON object of a
     schema this release reads, another run's record, or one that lacks what says whose run it is."""
     try:
-        with open(record_path("run-record", common_dir, run_id=run_id), "rb") as handle:
-            record = json.loads(handle.read().decode("utf-8"))
+        record = json.loads(read_regular(record_path("run-record", common_dir, run_id=run_id)).decode("utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(record, dict) or record.get("run_id") != run_id or _written_at(record) is None:
@@ -1246,8 +1254,7 @@ def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:
     """Every entry of the log of `kind`, the run-history chain or the Epic-close log; none where it is missing, and
     None where it cannot be read or a newer release wrote one of its entries."""
     try:
-        with open(record_path(kind, common_dir), "rb") as handle:
-            entries = log_entries(handle.read(), lambda entry: None, lambda text: None)
+        entries = log_entries(read_regular(record_path(kind, common_dir)), lambda entry: None, lambda text: None)
     except FileNotFoundError:
         return []
     except (OSError, ValueError):
@@ -1367,8 +1374,7 @@ _HAS_PIN_ANY_SEGMENT = "any"
 def _has_pin_digest_entry(path) -> bool:
     """Whether the log at `path` holds an entry carrying a pin digest; one that cannot be read counts as one."""
     try:
-        with open(path, "rb") as handle:
-            data = handle.read()
+        data = read_regular(path)
     except FileNotFoundError:
         return False
     except OSError:
@@ -1376,7 +1382,7 @@ def _has_pin_digest_entry(path) -> bool:
     for line in data.split(b"\n"):
         try:
             entry = json.loads(line)
-        except ValueError:
+        except (ValueError, RecursionError):
             continue
         if isinstance(entry, dict) and entry.get(PIN_DIGEST_KEY):
             return True
@@ -1477,13 +1483,8 @@ def resolve_step(kind: str, common_dir, armed: bool, where: str = "") -> str:
 
 
 def file_bytes(path) -> bytes:
-    """The bytes of the file at `path`, which is looked at before it is opened: a read of a pipe or of a device there may
-    never end. Raises the OSError of the look or of the read, a folder's among them, and one of its own where such a thing
-    stands there."""
-    mode = os.stat(path).st_mode
-    if not stat.S_ISREG(mode) and not stat.S_ISDIR(mode):
-        raise OSError(errno.EINVAL, "it is no regular file", str(path))
-    return Path(path).read_bytes()
+    """The bytes of the file at `path`, a regular one, as read_regular reads it and raising what it raises."""
+    return read_regular(path)
 
 
 def line_hash(line: bytes) -> str:
@@ -1509,7 +1510,7 @@ def pin_held(data: bytes, common_dir) -> dict | None:
     PIN_SCHEMA, serving the common dir `common_dir`, with an absolute state root; None otherwise."""
     try:
         record = json.loads(data)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None
     if not isinstance(record, dict):
         return None
@@ -1686,11 +1687,7 @@ def _current_reading(common_dir: str) -> tuple[Path, tuple[dict, ...]] | None:
     for name in names:
         try:
             record = record_path("segment-record", common_dir, segment_id=name, name="segment")
-            if not stat.S_ISREG(os.stat(record).st_mode):
-                continue
-            with open(record, "rb") as handle:
-                data = handle.read()
-            return record, tuple(log_entries(data, lambda entry: None, lambda text: None))
+            return record, tuple(log_entries(read_regular(record), lambda entry: None, lambda text: None))
         except (OSError, ValueError):
             continue
     return None
@@ -8708,24 +8705,29 @@ def _deny_unconsumed(script: str, held: dict) -> NoReturn:
 # limits, none of them refused:
 #   - a headless session that is no UCG run: no field of its hook input marks it;
 #   - a headless session whose first launch said it was attended;
-#   - a script the session writes and then runs, whose call of resolve_write.py the guard does not see, and so writes no
-#     handoff slot for;
-#   - the model of an attended run's session, once that session ended the run.
-# The next segment launch and the close of the Epic list each write since the last pin, theirs too
-# (launch_steps.step_log_since).
+#   - a session that launched a second run without `run_launch.py --end`: its first run may be in mid-story still, but only
+#     the latest run is the session's (run_of), and `--end` ends no other;
+#   - the model of an attended run's session, once that session ended the run;
+#   - a script the session writes and then runs, whose call of resolve_write.py the guard does not see.
+# That last call records nothing, since it gets no handoff slot. What the others record, the next segment launch and the
+# close of the Epic list, as they do each write since the last pin (launch_steps.step_log_since).
 _DECISION_WRITER = "resolve_write.py"
 _AGENT_RULE = "G-attended-step-01"
 _HEADLESS_RULE = "G-attended-step-02"
 _MID_STORY_RULE = "G-attended-step-03"
 # What the functions below read that the ucg_records copy does not hold, each as the kernel writes it: the mode of a
 # headless run (run_launch.py), and of lib/ucg_records.py the reason of the end a launch writes of a run whose process is
-# gone, the highest schema read of a tip record's entries, and two kinds of them with the key of a story's outcome.
+# gone, the highest schema read of a tip record's entries, two kinds of them with the key of a story's outcome, and the
+# keys of the count of failed rounds and of the stop of a start, with the reason of a stop at a record that does not read.
 _HEADLESS_MODE = "headless"
 _SESSION_GONE = "session-gone"
 _TIP_SCHEMA = 1
 _STORY_START_ENTRY = "story-start"
 _CLOSING_ENTRY = "closing"
 _STORY_OUTCOME = "story_outcome"
+_FAILED_ROUNDS = "failed_rounds"
+_FAILED_ROUND_STOP = "failed_round_stop"
+_UNREADABLE_STOP = "unreadable-record"
 
 
 class _TipUnread(Exception):
@@ -8822,9 +8824,9 @@ def _attended_step_refusal(
 
 
 def _headless_run(common_dir: str, hook_input: dict, process: Process | None, recorded: bool) -> dict | None:
-    """A run record or a launch entry of the current segment whose mode is headless and that names the session, as
-    run_launch.py's _named_headless looks for one: a record that does not read and a chain that does not read say
-    nothing, and the other of the two still counts. Where no segment record holds a start path (`recorded` false), one of
+    """A run record or a launch entry of the current segment whose mode is headless and that names the session. A record
+    that does not read and a chain that does not read say nothing, and the other of the two still counts; a launch looks
+    for such a run too (run_launch.py's _named_headless), and refuses where the chain does not read. Where no segment record holds a start path (`recorded` false), one of
     any segment, since none is known to be the current one; and there it raises _RunsUnread where none is found and a
     record or the chain does not read, since that one may name the session."""
     segment = _current_record(common_dir).parent.name if recorded else None
@@ -8850,8 +8852,8 @@ def _headless_run(common_dir: str, hook_input: dict, process: Process | None, re
 
 def _open_run(common_dir: str, hook_input: dict, process: Process | None) -> dict | None:
     """The run the session belongs to (run_of) while it has not ended for that session, as lib/ucg_records.py's run_ended
-    tells it: the end a launch wrote because the run's process was gone is none for the session the record names by its
-    id, which goes on in another process. None, too, where the run-history chain does not read, since whether the run
+    tells it: the end a launch wrote because the run's process was gone, or could not be told, is none for the session the
+    record names by its id, which goes on. None, too, where the run-history chain does not read, since whether the run
     ended is not known then."""
     run, chain = run_of(common_dir, hook_input, process), _run_log("run-history", common_dir)
     if run is None or chain is None:
@@ -8863,8 +8865,9 @@ def _open_run(common_dir: str, hook_input: dict, process: Process | None) -> dic
 
 def _run_entries(common_dir: str, run: dict) -> list[dict]:
     """Every entry of the run `run` in the tip records of its segment and of each later one, the latest last, as
-    lib/ucg_records.py's run_entries reads them. Raises _TipUnread where one of those does not read, where they cannot
-    be listed, and where the run record names no segment."""
+    lib/ucg_records.py's run_entries reads them, but for the story starts its previous_story passes over (_stopped_unread).
+    Raises _TipUnread where one of those does not read, where they cannot be listed, and where the run record names no
+    segment."""
     folder, entries = record_path("tip-record", common_dir, segment_id="any").parent, []
     if not isinstance(run.get("segment"), str):
         raise _TipUnread(f"the run record of {run['run_id']} names no segment")
@@ -8880,14 +8883,20 @@ def _run_entries(common_dir: str, run: dict) -> list[dict]:
             continue
         tip = folder / name
         try:
-            with open(tip, "rb") as handle:
-                held = log_entries(handle.read(), lambda entry: None, lambda text: None)
+            held = log_entries(read_regular(tip), lambda entry: None, lambda text: None)
         except (OSError, ValueError) as error:
             raise _TipUnread(f"the tip record {tip} does not read ({error})") from None
         if any(entry["schema"] > _TIP_SCHEMA for entry in held):
             raise _TipUnread(f"the tip record {tip} does not read (a newer UCG release wrote an entry of it)")
-        entries += [entry for entry in held if entry.get("run_id") == run["run_id"]]
+        entries += [entry for entry in held if entry.get("run_id") == run["run_id"] and not _stopped_unread(entry)]
     return entries
+
+
+def _stopped_unread(entry: dict) -> bool:
+    """Whether `entry` is that of a story start a record that did not read stopped, as lib/ucg_records.py's _stopped_unread
+    tells it: such a start opened no story."""
+    stop = entry.get(_FAILED_ROUND_STOP)
+    return entry.get(_FAILED_ROUNDS, entry) is None and isinstance(stop, dict) and stop.get("reason") == _UNREADABLE_STOP
 
 
 def _unclosed_story(entries: list[dict]) -> str | None:

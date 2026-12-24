@@ -23,6 +23,9 @@ state root:
 4. the ``boundary`` entry in the segment record: ``declared_at``, the count of the
    segment's gated stories, the minimum its release asks for, and ``short`` where
    the count is below it, a key that is left out where it is not.
+   It says what held at the declaration, and the launch that consumes the
+   declaration does not count again: a story gated between the two is in the tip
+   record, and neither in this count nor in the mark.
 
 The second and the third hold ``written_by``, the kind of the step, which tells
 them from a launch's or a run's own. Each counts where a step-log entry names it
@@ -142,9 +145,11 @@ def _record(log: Path, entry: dict, *, shown: bool = False) -> Written:
 
 def _lost(common_dir, said: str) -> DeclarationRefused:
     """The refusal of a declaration that needs a record which is not there as `said` tells, with the way out where its
-    lines are to be had, and the one where they are not."""
+    lines are to be had, and the one where they are not: the line the operator appends, since the step of /ucg-resolve
+    that writes the entry is the one this refuses (launch_steps.way_to_entry would name it again)."""
     by_hand = pin_common.operator_appends(DECLARATION, common_dir)
-    return DeclarationRefused(f"{said}; {launch_steps.LOG_WAY_OUT}, or, where they are lost, in place of this call {by_hand}")
+    lost = f"where they are lost, this step cannot write the entry, so in place of this call {by_hand}"
+    return DeclarationRefused(f"{said}; {launch_steps.LOG_WAY_OUT}, or, {lost}")
 
 
 def _lines(common_dir, log: Path, schema: int) -> list[dict]:
@@ -194,9 +199,8 @@ def _refuse_a_launch_that_is_due(common_dir, segment: str | None) -> None:
         raise DeclarationSpent(f"{named}, so there is none to end, and a launch is due already. The way out: run {launch}. {spent}")
     declared = [entry for entry, _digest in launch_steps.pending_entries(common_dir) if entry.get("entry") == DECLARATION]
     if declared:
-        made = declared[-1].get("written_at", "a time its entry does not give")
         raise DeclarationSpent(
-            f"a boundary declaration made at {made} stands in the step log, and no launch has consumed it. The way out: run "
+            f"a boundary declaration made at {launch_steps.time_of(declared[-1])} stands in the step log, and no launch has consumed it. The way out: run "
             f"{launch}, which consumes it and opens the next segment. {spent}"
         )
 

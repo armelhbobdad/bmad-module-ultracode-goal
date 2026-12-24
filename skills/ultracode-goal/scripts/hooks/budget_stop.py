@@ -25,8 +25,8 @@ of the record library's run_of places in a run, by the session id the Stop input
 carries or by the live `claude` process CLAUDE_PID names, while the run-history
 chain holds no run-end entry of that run. A run-end entry whose reason is
 `session-gone` is no end for the session whose id the run record holds: a launch
-of another session wrote it, finding the recorded process gone, and the session
-goes on, resumed in another process. Of several runs that name the session,
+of another session wrote it, finding the recorded process gone, or unable to
+tell, and the session goes on, in that process or resumed in another. Of several runs that name the session,
 run_of's one answer counts: the latest launched of those that hold its session
 id, and only where none does, the latest launched of those that hold its
 process. A chain that is missing or cannot be read says of no run that it ended,
@@ -378,6 +378,20 @@ def state_root_base() -> Path:
     return account_home() / _BASE_NAME
 
 
+def _open_at_once(path: str, flags: int) -> int:
+    return os.open(path, flags | os.O_NONBLOCK)
+
+
+def read_regular(path: str | os.PathLike) -> bytes:
+    """The bytes of the regular file at `path`, its type checked on the file once open: opened with O_NONBLOCK, a pipe
+    there never holds the caller, and neither it nor a device is read. Raises the OSError of the open or of the read, a
+    folder's among them, and one of its own where anything else stands there."""
+    with open(path, "rb", opener=_open_at_once) as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            raise OSError(errno.EINVAL, "it is no regular file", str(path))
+        return handle.read()
+
+
 def same_common_dir(first: str | os.PathLike, second: str | os.PathLike) -> bool:
     """Whether two paths name one git common dir, read as the key reads them."""
     return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
@@ -387,12 +401,8 @@ def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
     """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read."""
     path = common_dir_home(common_dir) / RECORD_KINDS["pin-copy-1"][1]
     try:
-        # A read of a pipe or of a device there may never end.
-        if not stat.S_ISREG(os.stat(path).st_mode):
-            return None
-        with open(path, "rb") as handle:
-            record = json.loads(handle.read())
-    except (OSError, ValueError):
+        record = json.loads(read_regular(path))
+    except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(record, dict):
         return None
@@ -563,8 +573,8 @@ _RUN_SCHEMA = 1
 # The entries of the run-history chain that open a run and that end it.
 RUN_LAUNCH_ENTRY = "run-launch"
 RUN_END_ENTRY = "run-end"
-# The reason of the run-end entry a launch writes of a run whose process is gone, as lib/vocab.py names it; the end a run
-# writes itself has none.
+# The reason of the run-end entry a launch writes of a run whose process is gone, or cannot be told live from gone, as
+# lib/vocab.py names it; the end a run writes itself has none.
 SESSION_GONE = "session-gone"
 # The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost.
 LAUNCH_FIELDS = ("run_id", "segment", "session_id", "pid", "start_time", "mode", "written_at")
@@ -585,8 +595,7 @@ def read_run_record(common_dir: str | os.PathLike, run_id: str) -> dict | None:
     """The record of the run `run_id`; None where it is missing, cannot be read or is malformed: no JSON object of a
     schema this release reads, another run's record, or one that lacks what says whose run it is."""
     try:
-        with open(record_path("run-record", common_dir, run_id=run_id), "rb") as handle:
-            record = json.loads(handle.read().decode("utf-8"))
+        record = json.loads(read_regular(record_path("run-record", common_dir, run_id=run_id)).decode("utf-8"))
     except (OSError, ValueError, RecursionError):
         return None
     if not isinstance(record, dict) or record.get("run_id") != run_id or _written_at(record) is None:
@@ -614,8 +623,7 @@ def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:
     """Every entry of the log of `kind`, the run-history chain or the Epic-close log; none where it is missing, and
     None where it cannot be read or a newer release wrote one of its entries."""
     try:
-        with open(record_path(kind, common_dir), "rb") as handle:
-            entries = log_entries(handle.read(), lambda entry: None, lambda text: None)
+        entries = log_entries(read_regular(record_path(kind, common_dir)), lambda entry: None, lambda text: None)
     except FileNotFoundError:
         return []
     except (OSError, ValueError):
@@ -682,8 +690,9 @@ def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | N
 
 def run_ended(chain: list[dict], run: dict, hook_input: dict) -> bool:
     """Whether the run-history chain `chain` says that `run`, the record run_of gives for the session of `hook_input`, has
-    ended for that session. A launch ends a run whose process is gone, and the session the record names by its id may be
-    going on in another process, resumed: that end (SESSION_GONE) is none for it."""
+    ended for that session. A launch ends a run whose process is gone, or cannot be told live from gone, and the session
+    the record names by its id may be going on, resumed in another process where its own is gone: that end (SESSION_GONE)
+    is none for it."""
     ends = [entry.get("reason") for entry in chain if entry.get("entry") == RUN_END_ENTRY and entry.get("run_id") == run["run_id"]]
     resumed = run["session_id"] == hook_input.get("session_id")
     return any(not resumed or reason != SESSION_GONE for reason in ends)
@@ -828,11 +837,7 @@ def _current_entries(common_dir: str) -> list[dict] | None:
     for name in names:
         try:
             record = record_path("segment-record", common_dir, segment_id=name, name="segment")
-            if not stat.S_ISREG(os.stat(record).st_mode):
-                continue
-            with open(record, "rb") as handle:
-                data = handle.read()
-            return log_entries(data, lambda entry: None, lambda text: None)
+            return log_entries(read_regular(record), lambda entry: None, lambda text: None)
         except (OSError, ValueError):
             continue
     return None

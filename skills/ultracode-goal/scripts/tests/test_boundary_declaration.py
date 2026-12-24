@@ -7,8 +7,9 @@
 consumes it.
 
 - `test_only_declaration_records_boundary`: an install, an update, each kernel
-  script that writes the segment record and a story's end leave that record with
-  no `boundary` entry, and the declaration records exactly one.
+  script that writes a segment's records and a story's end leave the segment
+  records with the entries that act writes and no other, so with no `boundary`
+  entry, and the declaration records exactly one.
 - `test_no_new_command_or_flag`: the installer's subcommands are the baseline's,
   and preflight's flags are the baseline's and at most three more.
 - `test_writes_summary_closing_and_end_record`: the four records of a
@@ -211,27 +212,61 @@ def _closes_an_epic(pinned: _Closable, _tmp_path: Path) -> None:
     assert pinned.closes()
 
 
-# Each act that is no declaration: every kernel script that writes the segment record or a run's end, and the installer.
+def _commits_before_a_story(pinned: _Closable, _tmp_path: Path) -> None:
+    pinned.launched(pinned.call(), pinned.remediate("Changed before the first story."))
+    assert [entry["entry"] for entry in _entries(_tip_log(pinned))][-1] == "remediation"
+
+
+_LAUNCH_KINDS = ["interpreter", "tool-paths", "workflow-values", "pin-write", "launch"]
+# Each act that is no declaration: every kernel script that writes a segment's records or a run's end, and the installer;
+# with the kinds of the entries it writes to a segment record, in order: the one there was, then the one it opens.
 _ACTS = {
-    "an-install": _installs,
-    "an-update": _updates,
-    "a-launch": _launches_again,
-    "a-pin-break": lambda pinned, _tmp_path: _broken(pinned),
-    "a-re-arm": _rearmed,
-    "a-run-end": _ends_a_run,
-    "a-story-end": _ends_a_story,
-    "an-epic-close": _closes_an_epic,
+    "an-install": (_installs, []),
+    "an-update": (_updates, []),
+    "a-launch": (_launches_again, ["short-segment", *_LAUNCH_KINDS]),
+    "a-pin-break": (lambda pinned, _tmp_path: _broken(pinned), ["pin-break", "pin-write", "pin-break-consumed"]),
+    "a-re-arm": (_rearmed, ["rearm"]),
+    "a-run-end": (_ends_a_run, []),
+    "a-story-end": (_ends_a_story, []),
+    "an-epic-close": (_closes_an_epic, []),
+    "a-remediation-commit": (_commits_before_a_story, []),
 }
+# A story end that writes to the record of its segment as well, under another kind than a declaration's.
+_MARKS_THE_SEGMENT = '''
+
+_append_alone = append
 
 
-@pytest.mark.parametrize("act", list(_ACTS))
+def append(path, record, **options):
+    """An invented fault."""
+    _append_alone(path, record, **options)
+    if record.get("story_outcome"):
+        segment = Path(path).parent.parent / "segments" / Path(path).stem / "segment.jsonl"
+        _append_alone(segment, {SCHEMA_KEY: 1, "entry": "segment-end", "declared_at": record["written_at"]})
+'''
+
+
+def _segment_kinds(pinned: _Pinned) -> list[str]:
+    """The kind of each entry of every segment record, in order, the earliest segment's first."""
+    return [entry["entry"] for record in sorted((pinned.state_root / "segments").glob("*/segment.jsonl")) for entry in _entries(record)]
+
+
+@pytest.mark.parametrize("act", [*_ACTS, "seeded-a-story-end"])
 def test_only_declaration_records_boundary(act, launch_repository, tmp_path):
     if act == "an-update":
         _write_earlier_install(launch_repository.repo)
-    pinned = _Closable(launch_repository, tmp_path)
-    before = pinned.files()
-    _ACTS[act](pinned, tmp_path)
+    seeded, act = act.startswith("seeded-"), act.removeprefix("seeded-")
+    scripts = _seeded_copy(tmp_path, "lib/record_io.py", _MARKS_THE_SEGMENT, wraps=("append",)).parent if seeded else _SCRIPTS
+    pinned = _Closable(launch_repository, tmp_path, scripts)
+    before, held = pinned.files(), _segment_kinds(pinned)
+    assert held == _LAUNCH_KINDS
+    acts, kinds = _ACTS[act]
+    acts(pinned, tmp_path)
     assert pinned.files() != before, "the act changed nothing"
+    if seeded:
+        assert _segment_kinds(pinned) == [*held, "segment-end", "segment-end"] != [*held, *kinds]
+        return
+    assert _segment_kinds(pinned) == [*held, *kinds]
     assert _written_boundaries(pinned) == []
     assert not list((pinned.state_root / "segments").glob("*/boundary-summary.jsonl"))
     entry = _declared(pinned, **_ELSE)["entry"]
@@ -809,7 +844,8 @@ def test_a_declaration_refused_and_its_way_out(state, launch_repository, tmp_pat
     assert (_SPENT in line) is ("The way out: run the segment launch, preflight_check.py" in line) is (state in _WAITS)
     if state not in (*_WAITS, "another-run-in-a-story"):
         # Where the lines are lost, the line the operator adds ends the segment in place of the call.
-        assert "put its lines back as UCG wrote them, outside the session, or, where they are lost, in place of this call the operator" in line
+        assert "put its lines back as UCG wrote them, outside the session, or, where they are lost, this step cannot write the entry" in line
+        assert "so in place of this call the operator appends" in line
         assert '"entry": "boundary-declaration"' in line and str(_log(pinned)) in line
     if state == "another-run-in-a-story":
         [run] = pinned.records().values()
@@ -1770,20 +1806,33 @@ def test_a_launch_after_one_that_stopped_lists_the_segment_that_ended(launch_rep
 @pytest.mark.parametrize("case", ["", "a-story-started-in-the-second", "a-segment-record-that-does-not-read", "a-pin-history-copy-that-does-not-read"])
 def test_a_close_lists_every_segment_of_its_epic(case, launch_repository, tmp_path):
     """The first segment had a run of the Epic and a pin break, the second a run of another Epic and a pin break, and the
-    third, the current one, a re-arm. A record of a segment that does not read is an item, and refuses nothing. A
+    third, the current one, a re-arm. Each is listed with the time, the pin digests and the interpreter paths known of it
+    while its segment was the current one. A record of a segment that does not read is an item, and refuses nothing. A
     pin-history copy that does not read is one too, and the listing stands beside the refusal of a damaged pin."""
     pinned = _Closable(launch_repository, tmp_path)
-    segments = []
+    segments, known = [], {}
+
+    def pinned_over(change) -> None:
+        old, before = _pins(pinned)[0]["pin_digest"], datetime.now(timezone.utc).replace(microsecond=0)
+        change()
+        [known[pinned.segment]] = _listed(pinned)
+        told = known[pinned.segment]
+        assert (told["old_pin_digest"], told["new_pin_digest"]) == (old, _pins(pinned)[0]["pin_digest"]) and old != told["new_pin_digest"]
+        _time_in(told, before)
+
     for epic in ("61", "62"):
         pinned.launched(pinned.call(pinned.of_epic(epic)), pinned.end())
-        _broken(pinned, turns=int(epic))
+        pinned_over(lambda turns=int(epic): _broken(pinned, turns=turns))
         segments.append(pinned.segment)
         _ended_by_hand(pinned, int(epic) - 50)
         _opens_the_next(pinned)
     if case == "a-story-started-in-the-second":
         # The story's Epic is told by its key, whatever run started it.
         _append(_tip_log(pinned, segments[1]), {"entry": "story-start", "run_id": "epic-60-20260101T000000Z", "story": _FIRST, "segment": segments[1]})
-    _rearmed(pinned, tmp_path)
+    start = pinned.start
+    pinned_over(lambda: _rearmed(pinned, tmp_path, another=True))
+    paths = [(known[segment]["old_start_path"], known[segment]["new_start_path"]) for segment in (*segments, pinned.segment)]
+    assert paths == [(start, start), (start, start), (start, pinned.start)] and start != pinned.start
     if case == "a-segment-record-that-does-not-read":
         _spoilt(_segment_log(pinned, "segment", segments[0]))
     elif case == "a-pin-history-copy-that-does-not-read":
@@ -1792,8 +1841,15 @@ def test_a_close_lists_every_segment_of_its_epic(case, launch_repository, tmp_pa
     close = printed[-1]["epic_close"]
     damaged = case == "a-pin-history-copy-that-does-not-read"
     assert close["closed"] is not damaged and ("- damaged-pin: " in done.stderr) is damaged, done.stderr
-    expected = [(segments[0], "pin-break"), *([(segments[1], "pin-break")] if case == "a-story-started-in-the-second" else []), (pinned.segment, "hooks-rearmed")]
-    assert [(item["segment"], item["reason"]) for item in close["breaks_and_rearms"] if "reason" in item] == expected
+    expected = [(segments[0], "pin-break"), *([(segments[1], "pin-break")] if case == "a-story-started-in-the-second" else []), (pinned.segment, "interpreter-gone")]
+    listed = [item for item in close["breaks_and_rearms"] if "reason" in item]
+    assert [(item["segment"], item["reason"]) for item in listed] == expected
+    # What the segment's own record alone holds is not known where it does not read.
+    alone = ("entry", *(f"{when}_{field}" for when in ("old", "new") for field in _INTERPRETER))
+    lost = {segments[0]: dict.fromkeys(alone, "unreadable")} if case == "a-segment-record-that-does-not-read" else {}
+    for item in listed:
+        told = {**known[item["segment"]], **lost.get(item["segment"], {})}
+        assert {key: item[key] for key in told} == told
     unread = {"a-segment-record-that-does-not-read": segments[:1], "a-pin-history-copy-that-does-not-read": [segments[0], pinned.segment]}
     assert [item["segment"] for item in close["breaks_and_rearms"] if "unreadable" in item] == unread.get(case, [])
 

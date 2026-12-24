@@ -756,7 +756,9 @@ def test_no_script_names_the_kind_and_a_resume_stops_on_it(tmp_path: Path, monke
         patch.setattr(drive_epic, "HANDOFF_KINDS", drive_epic.HANDOFF_KINDS | {_KIND})
         assert not _stops_on_it(preflight_check, drive_epic, impl, tmp_path, started)
     with monkeypatch.context() as patch:
-        patch.setattr(preflight_check, "_HANDOFF_KINDS", preflight_check._HANDOFF_KINDS | {_KIND})
+        from lib import escalations  # the reader preflight_check.py takes a resume's answer from
+
+        patch.setattr(escalations, "HANDOFF_KINDS", escalations.HANDOFF_KINDS | {_KIND})
         assert not _stops_on_it(preflight_check, drive_epic, impl, tmp_path, started)
     # /ucg-resolve's close, keyed by the id red_ids.py mints, is read as closed.
     rid = red_ids.mint_id(_SIDECAR["kind"], _SIDECAR["source"], _SIDECAR["decision_needed"])

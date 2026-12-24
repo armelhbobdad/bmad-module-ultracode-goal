@@ -27,8 +27,9 @@ max_turns_per_story = 25
 # next segment launch.
 max_failed_rounds = 3
 # DEPRECATED: accepted but no-op. Nothing reads this key any more; the runaway
-# bound is turns only, via max_turns_per_story. Kept so existing overrides keep
-# resolving without error. Setting it changes nothing.
+# bound is failed checks in a row, via max_failed_rounds, and turns are only
+# recorded, beside max_turns_per_story. Kept so existing overrides keep resolving
+# without error. Setting it changes nothing.
 story_token_budget = 1500000
 
 # DEPRECATED: accepted but no-op. The experimental --parallel fan-out is retired;

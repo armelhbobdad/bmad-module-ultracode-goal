@@ -440,6 +440,13 @@ def test_the_segments_own_launch_is_the_baseline(records):
     assert told(records.common, third, settings) == (None, None, (records.record(third), said))
     records.record(third).unlink()
     assert told(records.common, third, settings) == (None, None, (records.record(third), "it is absent"))
+    # A record that lost entries a pin copy shows it held says nothing of whether the launch completed.
+    fifth = "seg-20260105T000000Z"
+    records.launch(fifth, 5)
+    kept = [line for line in records.record(fifth).read_text(encoding="utf-8").splitlines(True) if json.loads(line)["entry"] not in ("pin-write", "launch")]
+    records.record(fifth).write_text("".join(kept), encoding="utf-8")
+    lost = f"it no longer holds an entry another record shows that it held, so whether the launch of {fifth} completed is not known"
+    assert told(records.common, fifth, settings) == (None, None, (records.record(fifth), lost))
     # And no segment at all, where no record reads.
     assert told(records.common, None, settings) == (None, None, (records.segments, "no segment record under it reads"))
     # Both the record and the file do not read: the record is named, since without it there is nothing to compare with.

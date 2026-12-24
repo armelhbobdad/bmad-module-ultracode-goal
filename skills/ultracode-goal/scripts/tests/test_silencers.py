@@ -1069,6 +1069,7 @@ _ENTRY_KEYS = {
     "interpreter",
     "story_outcome",
     "failed_rounds",
+    "failed_rounds_carried",
     "failed_round_stop",
 }
 _UNREAD_LINE = "a-command-line-that-cannot-be-read"

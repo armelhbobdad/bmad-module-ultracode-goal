@@ -14,6 +14,9 @@
   the new segment; when it has one, the launch leaves it as it is. Its seeded
   case shows the order check reporting an end record written after the
   launch record.
+- A sprint status that is not UTF-8 stops no launch: the launch's own record
+  holds no row, as for one that cannot be read, and the end record it writes
+  of the segment before says why it holds none.
 
 Every launch runs on the shared launch fixture, `launch_repository` in
 `conftest.py`, started in the kernel start form once a launch has pinned the
@@ -157,3 +160,22 @@ def test_missing_end_record_first(case, repository, tmp_path):
     assert written[0]["rows"] == _rows(moved)
     opened = record_io.read_lines(_path(fixture, "segment-record", segment_id=segment, name="plan-rows-launch"), schema=1)
     assert [(record["epic"], record["rows"]) for record in opened] == [("62", _rows({"62-1-sample-other-story": "backlog"}))]
+
+
+def test_a_sprint_status_that_is_not_utf8_stops_no_launch(repository):
+    fixture, record_io = repository, _lib().record_io
+    _sprint_status(fixture, _ROWS)
+    previous = _report(fixture.run())["launch"]["segment"]
+    path = fixture.repo / "_bmad-output" / "implementation-artifacts" / "sprint-status.yaml"
+    path.write_bytes(path.read_bytes() + b"  61-4-sample-\xe9tape: backlog\n")
+    log = _path(fixture, "step-log")
+    log.parent.mkdir(parents=True, exist_ok=True)
+    record_io.append(log, {"schema": 1, "entry": "boundary-declaration", "segment": previous, "written_at": record_io.utc_time()})
+
+    segment = _report(fixture.run())["launch"]["segment"]
+
+    assert segment != previous
+    [opened] = record_io.read_lines(_path(fixture, "segment-record", segment_id=segment, name="plan-rows-launch"), schema=1)
+    [ended] = record_io.read_lines(_path(fixture, "segment-record", segment_id=previous, name="plan-rows-end"), schema=1)
+    assert (opened["rows"], ended["rows"]) == ([], [])
+    assert ended["sprint_status_unread"] == {"path": str(path), "reason": "it is no UTF-8 text"}

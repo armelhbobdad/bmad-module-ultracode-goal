@@ -127,6 +127,16 @@
       "words": "no script but the kernel's vocabulary module and the guard's fenced copy of it names the kind"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_ac_prescribed_downgrade_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_no_script_names_the_kind_and_a_resume_stops_on_it": "434b5045047ce5e6ad94923fb4c6866383a45ee75b9cd58b8a0e71adc198621a"
+      },
+      "words": "the reader of an escalation sidecar moved into the kernel's library, so the twin with a wider set of handoff kinds widens it there; what it asserts is as before"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_claim_check.py",
       "done": [
         "changed",
@@ -302,6 +312,18 @@
       },
       "outside": "a999dea59646406660b75a8ea428a51c7deb9bddc975998e561cd4017ce8fde3",
       "words": "the kernel scripts import lib/ from their own folder, so the helper that writes the mutant with the first key check copies the lib folder beside it, and the test that installs the harness under a project with its own pyproject.toml copies the lib folder beside the script, as an install holds it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_mutate_check.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_a_mutant_that_breaks_collection_is_no_kill": "69fd86d1a019602863d2f3af8ba001badd1c6fb2a7828c55b2f04ee05b39fc98"
+      },
+      "outside": "97bdb429a46ac95f5160ab9ceabd9d834580cce503d72022f68247c911b3c33d",
+      "words": "the case of a mutant that breaks collection prints, where it fails, what the row's own runs of pytest printed, which a new helper keeps in a file; what it asserts is as before"
     },
     {
       "file": "skills/ultracode-goal/scripts/tests/test_formalize_check.py",
@@ -1025,6 +1047,14 @@
       "words": "the gate creates its worktree with the `gate_worktree.py add` call, so the pinned sentence holds that call"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_nfr_inputs_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "c3fa8b145e3a12069fc5c71c363ac991039d41996821b85bacf24517244790e1",
+      "words": "the pinned sentence on the main tree's criteria and sources names a closed planning change beside the move and the closed amendment, and the documents its escalation named; no test function changed"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_gate_nfr_measured_files_prose.py",
       "done": [
         "changed"
@@ -1033,6 +1063,19 @@
         "test_the_rebuild_and_the_removal_discard_what_was_copied_in": "50f5cdf7788dffd264389b7176b2e94e9614f78e1d22997394616e944eada9dd"
       },
       "words": "the rebuild and the removal once the verdict is recorded run through `gate_worktree.py`, which takes the worktree away with whatever it holds, so the pinned sentences follow it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_nfr_measured_files_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_criteria_predicate_rejects_a_one_clause_mutant": "e820e46d73ab259dc7728ad05afec434dd0c5eded7ee799d3fdf32a4862a730a",
+        "test_sources_predicate_rejects_a_one_clause_mutant": "1ed5b5d7487747c7e0efd59c5f6a910c61e0741007cff33b0f973f3082982138"
+      },
+      "outside": "c8aeb6b60f6db399e44da9991e9866f06461adfa8f5c822eae5ac68549ecca48",
+      "words": "the pinned sentence and the two readers of it name a closed planning change beside the move and the closed amendment, and the documents its escalation named; their one-clause mutants follow the new words, and one is added for the planning change and one for its documents"
     },
     {
       "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
@@ -1078,6 +1121,18 @@
       },
       "outside": "96962629d1a312a9b6f6d79d4cd14364d95a1be8e27119b92f7514ed2d19596c",
       "words": "preflight makes its commit before a run's first story with `remediation_commit.py`, UCG's hooks armed: the pins on taking the hooks out for it and on the commit handed to the operator go, and the new ones hold that the hooks stay armed whoever armed them and that a refused settings write hands the operator no commit; the getting-started sentence on arming by hand follows"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_auto_mode_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_troubleshooting_gives_a_headless_resume_its_way_back": "650fb3a9a09df28eba9cc31b120b2eb5bb0c21ba1a067f24cf22447a96a2a9b6"
+      },
+      "outside": "c3b63d385b19220f5bfa98e4785c0e944891824e2f68b5765228caa3e0c3b5b3",
+      "words": "the two passages on a resume's refused settings write also hold the refusal of preflight's check call, which stops the run and escalates no story"
     },
     {
       "file": "skills/ultracode-goal/scripts/tests/test_preflight_conditional_wording.py",
@@ -1236,6 +1291,14 @@
       ],
       "outside": "c8b79cc87866808cc480b36c4b240102a0fdbadc84a7f7334f882a24156f73b5",
       "words": "the gate's invariant says re-loop or escalate, with no budget, so the pinned sentence follows it"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_owned_gap_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "6a1a6dd85dc7801c41212f2200c008c185e60c0ae36ddbfb9ea2ad85c6e732a2",
+      "words": "the pins of what the ledger takes name the part of a criterion only CI can judge"
     },
     {
       "file": "skills/ultracode-goal/scripts/tests/test_gate_pass_over_turn_ceiling.py",
@@ -1590,6 +1653,16 @@
       "words": "a resume re-arms the guard through the launch it owes, not by a merge of its own, so the pinned sentences of the hooks bullet, the hooks-reason paragraph and the getting-started page take those words: the bullet's test changed, and the table that test_a_resume_re_arms_only_once_no_operators_reason_stands_beside_it reads, whose own source is the same"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_hook_onfailure_prose.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_the_preflight_bullet_hands_a_resume_to_that_route": "e1262bedf4eb960b518f54100038ce89b7b1d5894c0a231792e4fb8a8921d164"
+      },
+      "words": "the preflight bullet says that a resume runs the stage's first check alone, where it said that a resume never reaches the stage"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
       "done": [
         "helpers changed"
@@ -1620,6 +1693,16 @@
       ],
       "outside": "12055797cdce6a8cd4dc97dba300bcc3e27b0f743dc606a5cb55635270dc8089",
       "words": "a test function: the view with the boundary summary leaves the work tree, its common dir and the state root's base as they were, and a copy whose view writes is found"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_status_renderer.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_a_done_row_marks_the_story_advanced_after_the_heartbeat_drops_it": "8e8a850ab17d71959fedc55f0b80eed41e448134a082433f4b616f9e920428ac"
+      },
+      "words": "the comment of the test of a done row says why a heartbeat can hold no entry of the story: an earlier release wrote it"
     },
     {
       "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
@@ -1664,6 +1747,15 @@
       "words": "the override now honours a RED close only from the step log: the six cases that close a RED write that close as a step-log entry of a throwaway repository, through a new helper, in place of a decisions-file entry, and a fixture runs every case outside any repository with a state root of its own; four test functions are added for the reader, the integrity kinds, the id library and the escalation closes"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_red_ids.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "0ba10ee84d1594460a6f4cf1aa3afdc1fe83bae02c21df9bedece7d78f30fd4a",
+      "words": "the cases a script that reads no step log would pass each get a copy of the reader or of the override with a fault put in, which they must fail; two cases are added for a close whose session or time is blank, and one test function for the ids the command line prints, which must be the minted ones; each earlier function stays as it was"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_preflight_hook_liveness_prose.py",
       "done": [
         "changed",
@@ -1693,6 +1785,37 @@
       ],
       "outside": "0bd2a0fde31513aadf54f57ead3ffcdbf5e82a4f57316c0ccf4dcabe55bb261f",
       "words": "the tables the writer check reads hold the skill's new sentence, that seven steps have a kind so far, the grant of more rounds and the two closes that restart a story's count among them, in the place of the one that said four have, and the second call of the writer the skill makes, which lists the pending limit stops; one test function is added for those stops, their grant and the two closes; each earlier function stays as it was"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "outside": "d0f67b8847e68b3222638495399082ca17afc4622ef505e6411935ea05358eca",
+      "words": "the resume rule's check of the words the two scripts print gets a copy of the scripts that print other words beside it, which that check must report"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "0bafcf8b8c9339babaf9c5c714572812b44371a5ff79a1519b99056283b5da2c",
+      "words": "the table of the resume rule's sentences holds the new one, on a check call that is refused or exits with a code other than 0 or 1"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "changed",
+        "extended",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_readers_read_the_documented_shape_with_history": "0792bd2d30eb3b39ed9649b401a3a2237b60e1fa072126e7eba0cc51ce53d3bc"
+      },
+      "outside": "6f106600b8f209d47c43b5f70ce1c5d959bf6c4d9f869876268e09f9f0d9a3e5",
+      "words": "one test function is added for what the pass says beside its enumerated items: a limit stop only its listing shows, a ruling that counts as a closed item, a RED's earlier entry, the pin an earlier release's close waits for, and the order of a close said once; the reader test's docstring says that a close there drops no RED"
     },
     {
       "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
@@ -1739,6 +1862,18 @@
       "words": "the route of the limit on failed rounds writes a sidecar too, so the pinned list of the routes that do gains it, and the two mutants that shorten the list follow its words"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_assert_armed.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_module_docstring_says_an_operator_s_reason_goes_first": "f28dec2ad24d08576b94999b36a549cfa016b0318faeadfe5780755fb96f390d"
+      },
+      "outside": "951c9c4742b358c29261cdd66bc53037e31ac8ccd58e6bda11b46a6c5dccb9a9",
+      "words": "the two texts on the resume after an operator's fix say that the launch it owes re-arms the hooks, where they said that the resume re-merges them"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_gate_ac_prescribed_downgrade_prose.py",
       "done": [
         "changed"
@@ -1763,12 +1898,113 @@
       "words": "the steps a stopped re-loop resumes name the fix handed to the dev skill in place of correct-course, and the reviewed list gains the preflight sentence on the resolved values, whose new key names failed rounds and no hook"
     },
     {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "6a95c926241864220dc5ca1d79597f1f401803f88c35c6850f213cbf754e8281",
+      "words": "the sentence on what the re-assertion sweep's exit 0 asserts was read again with the route of the limit on failed rounds in its list, and the preflight stage's sentence on a resume's refused settings write no longer speaks of a hook, so its entry goes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed",
+        "reviewed list extended"
+      ],
+      "outside": "72a7eaa4e10151c9130a7a418ca929d37aa951fa78afc450d3e54455ecf81c84",
+      "words": "the pins of what the ledger takes name the part of a criterion only CI can judge, in the stage text and on two docs pages; the list of reviewed sentences holds the new text of four of them, one on the kinds of re-loop the gate trail shows as escalated"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed",
+        "reviewed list extended"
+      ],
+      "outside": "24a157b78d3de229b63182f2599fc3474233ec852cc1d2a02c47e6ee48d23d07",
+      "words": "the list of reviewed sentences holds the status view's table as it reads now, its row on the boundary summary naming the time the pass over the boundary took"
+    },
+    {
       "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
       "done": [
         "helpers changed"
       ],
       "outside": "97d58181ba4aa55ee1b56a12cedc5c36e9f2c2d4c1fa9571457034b5958516c9",
       "words": "the preflight sentence on the resolved values gains the limit on failed rounds, so its digest in the reviewed list follows; it still names the turn ceiling as a value for the record"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_execute_flaky_red_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "686ac503c74351245466b4d36797963145f994d057f42a852441e82e849c464e",
+      "words": "the pins of what the ledger takes name the part of a criterion only CI can judge"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "5ee21c2490c39d9e2481006d3f811840dcbac0ba320f033aa0259d52ef831665",
+      "words": "the reviewed list follows two sentences of the resolve skill on the limit stops still pending: the one that says a close prints that story's stop no more has a new digest, and the one that says what the listing holds now names the restart of the story's count; both name the count of failed rounds, which is not the turn count"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "changed"
+      ],
+      "test_functions": {
+        "test_no_reader_reads_an_orphaned_entry": "8615007c002db042829cba1c34ab3b1370386ff449c40f2fecaaecca92c0992a",
+        "test_a_later_preflight_raises_an_orphaned_red_again": "cfcfbb6d9d85eed303e20acfd46865d529bc765105bb409b83ec6053ca2bbfc9"
+      },
+      "words": "the two tests that call red_ids.py give it a repository of their own and a state root under their own folder, so neither reads the state root of the checkout they run in; what each asserts is as before"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "e15d265e6724734cdc609c72639b95f2da6152d5dd57f47030892e230e8f3016",
+      "words": "the troubleshooting page says that closing a budget-overrun escalation leaves the story's turn counter alone, as the resolve skill does, so the pinned part of its last step follows; it said that the close resets the counter, which no close does any more"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_gap_route_scan_covers_every_surface_beyond_gate_md": "a51cfac5a5ea3ffcf7a3d4512b149f7da994714a790e12669499803daa1809f1"
+      },
+      "outside": "4e5381fcb318deca81a0e48a3d5d55d3ad61e3b699f663ded9d913cdd0876b3c",
+      "words": "SKILL.md's rule on a P0 or critical FAIL and the gate-model page's sentence on the deferred-work ledger say that a re-loop runs within the limit on failed rounds, where they said within budget, so the seeded sentence, the pinned one and its digest on the reviewed list follow; neither sends a `gate-gap:` line anywhere it did not go before"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "2789ce20b8e791f75e20fcd444c58ec23b67de8b5324a345f69fb16bcd6f7a22",
+      "words": "the troubleshooting page says that a hook armed by a 9.0.0 launch counts only the stops of the run's own session, and that one an 8.x release armed counts every session's, so three pinned parts of what the count includes and of what to do follow, and one is new; and execute.md's sentence on a session with no operator `/goal` says that the limit on failed rounds bounds the re-loops inside one response, where it said nothing does, so its digest on the reviewed list follows"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "c929d4450f0ba46b36b89fdbc0ea61f1d3227cfc902d898b3a29c05f4707d21b",
+      "words": "the pinned sentences on a call of the writer hold one more: where the call exits 0 and says that the bytes after the step log's last whole entry decide nothing, the session shows the operator that line; the sentences pinned before are as they were"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_execute_undrivable_row.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_a_resume_stops_on_every_open_sidecar_but_the_two_handoffs": "42f5cbb1ca60a90f2cd5eedf8e6cee1b5c2ef4b02ee609abfab57bf1726b3ae9"
+      },
+      "outside": "fbddb4fac2f5db5c883807311b503b826ab5a08ad6f1348ba2cc672c724e71b5",
+      "words": "the reader of a story's sidecar and the two kinds a resume does not stop on moved from preflight_check.py to lib/escalations.py, so the case reads them from that module's table, where it searched the text of preflight_check.py, and checks that preflight_check.py takes the reader from there and names no kind itself; the two kinds, and the third a resume stops on, are as they were"
     },
     {
       "file": "skills/ultracode-goal/scripts/tests/test_gate_eval.py",
@@ -1793,7 +2029,7 @@
       "done": [
         "helpers changed"
       ],
-      "outside": "a14b206af81fc9392b0a9863fc850ae8fc34302aef5198ab8da0adf0d6cf8108",
+      "outside": "885042e9c6736304cfa418e6863816eac2dbbb327c5e77d0625b60a2612c8a66",
       "words": "the vocabulary gains the integrity RED of a damaged pin, so the pinned list of the kinds no close can drop, which one test function runs over, holds it too"
     },
     {
@@ -1801,7 +2037,7 @@
       "done": [
         "helpers changed"
       ],
-      "outside": "77eca60a9902f619bb1859597faafdcb272f634bf685ba357fee03e9b8648e37",
+      "outside": "16002e6526385196d06909777ec16945f8e96f806fd5e4953203bf81c474fe00",
       "words": "the vocabulary gains the integrity RED of a changed run record, so the pinned list of the kinds no close can drop, which one test function runs over, holds it too"
     },
     {
@@ -1809,7 +2045,7 @@
       "done": [
         "helpers changed"
       ],
-      "outside": "3f13a5470480aab718efffeeae352f9f55cd68971fc28af8039e4cefb7b6d683",
+      "outside": "92c1ac39f84a1550011074a49205c19f581afc680aabe165a302ecbc0a4f7565",
       "words": "the table the writer check reads holds the skill's new sentence, that eight steps have a kind so far, the tip ruling among them, in the place of the one that said seven have; no test function the record holds changes"
     }
   ]

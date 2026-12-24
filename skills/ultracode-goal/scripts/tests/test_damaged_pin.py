@@ -15,8 +15,10 @@ while writing.
   damage, a start of another story and a call that starts none, for each damage;
   `test_red_twin`: with the test of the state removed, the start passes.
   `test_red_names_ruling`: the way out the reason names, taken;
-  `test_the_files_put_back_clear_it`, `test_a_ruling_that_waits_leaves_the_launch`
-  and `test_a_step_log_that_does_not_read`: the ways out of the other states.
+  `test_the_files_put_back_clear_it`, `test_a_ruling_that_waits_leaves_the_launch`,
+  `test_a_step_log_that_does_not_read` and
+  `test_a_list_of_consumed_hashes_that_does_not_read`: the ways out of the other
+  states.
 - `test_the_reason_stands_ahead_of_the_branch`,
   `test_a_start_that_cannot_be_recorded_prints_its_reasons`,
   `test_a_pin_a_newer_release_wrote_has_one_reason`,
@@ -335,6 +337,19 @@ def test_a_step_log_that_does_not_read(case, pin):  # noqa: F811
     _ruled(pinned, _COPY)
     _launched(pinned)
     _passes(_start(pinned))
+
+
+@pytest.mark.parametrize("hashes", ["{}", "[7]"], ids=["no-list", "a-hash-that-is-no-text"])
+def test_a_list_of_consumed_hashes_that_does_not_read(hashes, pin):  # noqa: F811
+    """No launch goes on over a segment record that does not say what a launch consumed, so the reason of a start and the
+    one of a gate say that beside the files to put back, and name no ruling, which no launch would read."""
+    pinned, _files = _damaged(pin(), "the-state-roots-history-copy-gone")
+    _swap(_segment_file(pinned), '"consumed_step_log_entries":[]', f'"consumed_step_log_entries":{hashes}')
+    [said] = _told(_start(pinned, "--no-start"))
+    closed = f"no segment launch writes another pin while a log it reads does not read ({_segment_file(pinned)}: its launch entry holds no list of hashes"
+    assert closed in said and "put the file back as it was" in said and _STEP not in said, said
+    [reason] = _gated(pinned)["reasons"]
+    assert closed in reason, reason
 
 
 def test_the_reason_stands_ahead_of_the_branch(pin):  # noqa: F811

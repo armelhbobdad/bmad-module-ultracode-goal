@@ -12,9 +12,11 @@ under `skills/` that builds a run or a segment id string, by an f-string (its
 format spec included), a `%` or `.format` template (with positional, numbered
 or keyword fields), `strftime` with the id's prefix, a join or a
 concatenation, a module constant or a name bound to a part of the id among
-them. A pattern that only checks an id is outside the scan, and so are RED ids,
-which `red_ids.py` builds itself, and an id prefix inside a longer word. The
-scan's patterns stand in this file.
+them. A pattern that only checks an id is outside the scan, and so are an id prefix
+inside a longer word and the RED ids, whose form no prefix marks: that
+`red_ids.py` mints each through `lib/ids.py` is `test_red_ids.py`'s to show,
+and that `formalize_check.py` mints its candidates' ids there is shown here.
+The scan's patterns stand in this file.
 
 Each case whose id starts with `seeded` writes a copy of a script that builds
 an id itself beside a copy of `lib/ids.py` under a temporary folder, and the
@@ -343,6 +345,23 @@ def _formats(ids) -> None:
     assert ids.red_id("pin-mismatch", "docs/sample.md", red_ids.digest_of(decision)) == minted
     assert ids.RED_ID.fullmatch(minted)
     assert len(red_ids.digest_of(decision)) == ids.RED_DIGEST_LENGTH
+
+
+def test_a_candidate_id_is_minted_here(monkeypatch):
+    """A judgment candidate's id is built by the one function that builds a RED's, its digest as long."""
+    if str(_SCRIPTS) not in sys.path:
+        sys.path.insert(0, str(_SCRIPTS))
+    from lib import ids
+
+    formalize_check = _load(_SCRIPTS / "formalize_check.py", "formalize_check_under_test")
+    candidate = {"kind": "sample_kind", "source": "docs/sample.md:2", "why_machine_cannot_decide": "sample reason"}
+    texts, built = {"docs/sample.md": "one\ntwo\n"}, []
+    whole = formalize_check._candidate_id(candidate, texts)
+    assert re.fullmatch(r"sample_kind:docs/sample\.md:[0-9a-f]{12}", whole)
+    monkeypatch.setattr(ids, "RED_DIGEST_LENGTH", 9)
+    monkeypatch.setattr(ids, "red_id", lambda *parts: built.append(parts) or "sample-built")
+    assert formalize_check._candidate_id(candidate, texts) == "sample-built"
+    assert built == [("sample_kind", "docs/sample.md", whole.rpartition(":")[2][:9])]
 
 
 def _copy_tree(tmp_path: Path, added: str) -> tuple[Path, Path, int]:

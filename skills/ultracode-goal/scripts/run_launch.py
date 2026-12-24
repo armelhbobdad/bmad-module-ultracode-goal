@@ -116,7 +116,8 @@ writes, in this order:
    ``preflight_check.py``), read from the story's gate files under the gate
    profile the run record holds, in the folders that segment's record holds, and
    ``unreadable``, with its reasons, where they give none. Folders named from the project root lie in the checkout the run was launched
-   in. A run that started no story leaves no closing entry.
+   in. A start that a record that did not read stopped is passed over: the story
+   before it is the run's last. A run that started no story leaves no closing entry.
 2. The run-end entry, with no reason. It comes last, so an end cut off between
    the two leaves the run open, and the same call made again ends it.
 
@@ -267,7 +268,7 @@ def _hooks_not_armed(common_dir: Path) -> str:
     if not pin_common.has_pin(common_dir):
         return ""
     checkout = launch_steps.top_level(os.getcwd())
-    root = _project_root(common_dir, str(pin_common.current_segment(common_dir)), checkout)
+    root = launch_steps.project_root_of(common_dir, str(pin_common.current_segment(common_dir)), checkout)
     hooks = preflight_check._assert_hooks(root)
     if hooks["kernel_form"] and hooks["commands_start_scripts"]:
         return ""
@@ -496,17 +497,6 @@ def _open_runs(chain: list[dict]) -> list[dict]:
     return [entry for entry in chain if entry.get("entry") == ucg_records.RUN_LAUNCH_ENTRY and entry.get("run_id") not in ended]
 
 
-def _project_root(common_dir: Path, segment: str, checkout: str) -> Path:
-    """The project root of a run launched in `checkout`: the folder that lies there where the project UCG armed for
-    the segment `segment` lies in its own checkout, the top in most projects."""
-    entries = pin_common.segment_entries(common_dir, segment) or ()
-    armed = [entry[launch_steps.ARMED_CHECKOUT_KEY] for entry in entries if isinstance(entry.get(launch_steps.ARMED_CHECKOUT_KEY), str)]
-    try:
-        return Path(checkout, os.path.relpath(armed[-1], launch_steps.top_level(armed[-1])))
-    except (IndexError, StopIteration):  # no arming on record, or of a checkout that is gone
-        return Path(checkout)
-
-
 def _recomputed(common_dir: Path, segment: str, record: dict | None, story: str) -> dict:
     """The outcome of `story`, the last one the run of `record` started (None for a run whose record is lost), as a
     story start records the one before it: from the folders the record of the segment `segment` holds, under the
@@ -519,7 +509,7 @@ def _recomputed(common_dir: Path, segment: str, record: dict | None, story: str)
         import preflight_check  # noqa: PLC0415  (sibling script, path set above)
 
         try:
-            root = _project_root(common_dir, segment, record["checkout"])
+            root = launch_steps.project_root_of(common_dir, segment, record["checkout"])
             return preflight_check.story_outcome(root, common_dir, segment, record, story)
         except (record_io.RecordError, OSError) as error:
             reason = str(error)
@@ -528,8 +518,9 @@ def _recomputed(common_dir: Path, segment: str, record: dict | None, story: str)
 
 def _closing(common_dir: Path, launch: dict, record: dict | None) -> _Closing | None:
     """The closing of the run the launch entry `launch` opened, whose record is `record` (None where it is lost), in the
-    segment the run's last story was started in, whose gated stories it is one of; None where the run started none."""
-    started = [entry for entry in ucg_records.run_entries(common_dir, launch) if entry.get("entry") == ucg_records.STORY_START_ENTRY]
+    segment the run's last story was started in, whose gated stories it is one of; None where the run started none. A
+    start a record that did not read stopped is none of its stories' (ucg_records.stories_started)."""
+    started = ucg_records.stories_started(ucg_records.run_entries(common_dir, launch))
     if not started:
         return None
     segment = started[-1]["segment"]
@@ -786,7 +777,7 @@ def _rollup(common_dir: Path, segment: str | None, run: dict) -> tuple[dict | No
         )
     if not isinstance(run.get("checkout"), str):
         return None, "the Epic's roll-up has nothing to read: the run record names no checkout"
-    root = _project_root(common_dir, segment, run["checkout"])
+    root = launch_steps.project_root_of(common_dir, segment, run["checkout"])
     trace, artifacts = (root / folder.replace("{project-root}", str(root)) for folder in folders)
     argv = [sys.executable, "-I", "-S", "-B", str(Path(__file__).resolve().parent / "gate_eval.py")]
     argv += ["--trace-output", str(trace), "--story", run["epic"], "--profile", str(run.get("gate_profile"))]
@@ -906,7 +897,10 @@ def _end(epic_close: bool = False) -> dict:
 
 def _run_end(epic_close: bool) -> int:
     """`--end`, with `--epic-close` where `epic_close` is true, and its refusals; the exit code."""
-    left = "A run left open stays so until its `claude` process is gone: a later launch closes it then."
+    left = (
+        "A run left open stays so until its `claude` process is gone: a later launch closes it then. Where that cannot be "
+        "told, the segment launch that consumes a boundary declaration closes it."
+    )
     try:
         ended = _end(epic_close)
     except ucg_records.HandoffMissing as missing:

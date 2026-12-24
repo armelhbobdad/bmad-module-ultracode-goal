@@ -105,7 +105,8 @@ scripts hold the stop.
   an installed project, whose launch arms the hooks from that copy, or
   `uv run --no-config {ucg-root}/scripts/rearm.py` in a source checkout. Typed from
   another copy, `rearm.py` refuses and names the command of the copy it chose: type that
-  one.
+  one. In a moved folder whose hook commands name a skill folder that is gone, it re-arms from
+  the copy it is typed from instead.
 
 ## On Activation
 
@@ -300,10 +301,10 @@ pinned, the guard refuses a kernel call fed on stdin.
 <start path> -I -S -B {ucg-root}/scripts/red_ids.py --scan "<run folder>/formalize-scan-<n>.json" --impl-artifacts {workflow.implementation_artifacts} --dry-run
 ```
 
-It mints each red's stable id and drops every red whose id an operator already closed in
-`{workflow.implementation_artifacts}/.decisions.json`, so a decision answered through
-`/ucg-resolve` does not re-block this surface at every invocation. Never mint, compare, or
-edit an id by hand, and a non-zero exit clears nothing: every scanned red stands.
+It mints each red's stable id and drops every red whose id a RED close in the step log names,
+the entry `/ucg-resolve` records for the operator, so a decision answered there does not
+re-block this surface at every invocation. A `close` in `.decisions.json` drops none. Never
+mint, compare, or edit an id by hand, and a non-zero exit clears nothing: every scanned red stands.
 `--dry-run` is deliberate: `.preflight-reds.json` is the autonomous run's durable
 registry and a standalone readiness check must not overwrite it, which also means a red
 found only here is not answerable through `/ucg-resolve` until an autonomous preflight

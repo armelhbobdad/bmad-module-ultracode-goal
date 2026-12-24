@@ -395,9 +395,9 @@ def _shape(**fields) -> dict:
 
 def test_the_readers_read_the_documented_shape_with_history(tmp_path):
     """Every reader of `.decisions.json` keys on `id` and `action` alone: a
-    `close` carrying `history` (and a key no reader knows) still suppresses its
-    RED and closes its escalation, and an entry with no `action` closes
-    nothing, so its question is still pending."""
+    `close` carrying `history` (and a key no reader knows) is still read as a
+    close of its id, which closes an escalation and drops no RED, and an entry
+    with no `action` closes nothing, so its question is still pending."""
     red_ids, preflight_check = _load_script("red_ids"), _load_script("preflight_check")
     impl = tmp_path / "impl"
     impl.mkdir()
@@ -802,12 +802,16 @@ def test_the_status_pin_reds_on_the_hand_back_without_the_pointer():
     assert not _only_orphans_points_at_status(old)
 
 
-def test_no_reader_reads_an_orphaned_entry(tmp_path):
+def test_no_reader_reads_an_orphaned_entry(tmp_path, monkeypatch):
     """No reader that blocks reads an orphaned entry. With the orphaned entries
     in `.decisions.json` or without them, preflight's override keeps the same
     reds, the same ids read as closed, and the resume reads the same sidecar
     state. The entries an item carries are the RED's id and the sidecar's ids,
     so the pass can tell the two apart by an exact compare."""
+    import ucg_git
+
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(tmp_path / "state"))
+    common_dir = ucg_git.init(tmp_path / "repository") / ".git"
     red_ids, preflight_check = _load_script("red_ids"), _load_script("preflight_check")
     impl = tmp_path / "impl"
     impl.mkdir()
@@ -844,7 +848,7 @@ def test_no_reader_reads_an_orphaned_entry(tmp_path):
 
     def readers() -> tuple:
         return (
-            red_ids.apply(scan, impl),
+            red_ids.apply(scan, impl, common_dir=common_dir),
             red_ids.closed_ids(decisions),
             preflight_check._escalation_of(impl, "7-1", tmp_path),
         )
@@ -864,7 +868,7 @@ def test_no_reader_reads_an_orphaned_entry(tmp_path):
     assert not {entry["id"] for entry in orphaned} & carried
 
 
-def test_a_later_preflight_raises_an_orphaned_red_again(tmp_path):
+def test_a_later_preflight_raises_an_orphaned_red_again(tmp_path, monkeypatch):
     """`.preflight-reds.json` is one project-wide file each preflight replaces.
     Epic B's preflight raises a RED and the operator defers it. Epic A's
     preflight then writes the file from its own scan, so no RED carries B's
@@ -872,6 +876,11 @@ def test_a_later_preflight_raises_an_orphaned_red_again(tmp_path):
     RED again under the same id, the defer suppresses nothing, and the hard
     gate blocks on it: the pass after that preflight carries the entry's id
     and asks it."""
+    import ucg_git
+
+    # red_ids.py finds the repository from the working folder, as in the call preflight.md makes.
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(tmp_path / "state"))
+    monkeypatch.chdir(ucg_git.init(tmp_path / "repository"))
     red_ids = _load_script("red_ids")
     impl = tmp_path / "impl"
     impl.mkdir()
@@ -1111,6 +1120,10 @@ _WRITES_THROUGH = {
     "the-file-after-the-call": (
         "Exit 0 prints the step-log entry: log it to the decision log and delete the answer file."
     ),
+    "a-piece-the-call-found-in-the-log": (
+        "Where it exits 0 with a line on stderr that says that the bytes after the step log's last whole entry decide "
+        "nothing, show the operator that line too: a decision they added there by hand is not on record."
+    ),
     "a-call-that-fails": (
         "Any other exit recorded no decision, unless the line on stderr says that the entry was written: show the operator "
         "that line, keep the answer file, and make the same call again once what it names is cleared."
@@ -1261,6 +1274,13 @@ _RESUME = {
         "Attended, the `decision-pending` route waits, and its fresh `--assert-armed` call comes only after the check has run "
         "again and routed the resume by this rule.",
     ),
+    "a-check-call-refused-or-one-that-exits-otherwise": (
+        _RULE,
+        "Where the permission layer refuses the check call, whose launch writes `.claude/settings.local.json`, or the check "
+        "exits with a code other than 0 or 1 (2 is a call it could not read: put its words right and make it once more), stop "
+        "the run as where it exits 1, the refusal or the check's message in the place of a blocker, with no escalation written; "
+        "the way back from a refusal is an attended resume.",
+    ),
     "a-launch-script-that-exits-1": (
         _RULE,
         "Where `run_launch.py`, or the `--end` call before it, exits 1, and exits 1 again when made once more as the branch "
@@ -1320,7 +1340,13 @@ _RESUME = {
         "launch is held or preflight's check exits 1, and before any story start where `run_launch.py` exits 1.",
     ),
 }
-_ORDERS = ["the-order-in-the-rule", "the-order-in-the-parent-skill", "nothing-else-places-a-launch", "the-words-the-scripts-print"]
+_ORDERS = [
+    "the-order-in-the-rule",
+    "the-order-in-the-parent-skill",
+    "nothing-else-places-a-launch",
+    "the-words-the-scripts-print",
+    "seeded-scripts-that-print-other-words",
+]
 # What each page says of a resume or a run that writes no hook entry on a pinned repository: only one that owes no launch
 # writes none, since a launch arms the hooks.
 _OWES_NONE = "that owes no launch writes no hook entry"
@@ -1396,8 +1422,11 @@ def test_resume_is_relaunch(branch):
         assert [sentence for sentence in _sentences(left) if _LAUNCH_ACTS.search(sentence)] == []
     else:
         check, launch = ((_SKILL_ROOT / "scripts" / name).read_text(encoding="utf-8") for name in ("preflight_check.py", "run_launch.py"))
+        lost = ["waits_on", "way_out"] if branch.startswith("seeded") else []
+        for word in lost:
+            check, launch = (source.replace(f'"{word}"', '"sample_word"') for source in (check, launch))
         named = {check: ("waits_on", "segment", "story_skills", "cc_version", "--no-start"), launch: ("--end", "way_out")}
-        assert [word for source, words in named.items() for word in words if f'"{word}"' not in source] == []
+        assert [word for source, words in named.items() for word in words if f'"{word}"' not in source] == lost
         # The command the rule names stands in preflight's step 1, and the rule spells none of its own.
         preflight = (_SKILL_ROOT / "references" / "preflight.md").read_text(encoding="utf-8")
         step = _section(preflight, "1. Run the mechanical check")
@@ -1564,6 +1593,77 @@ def _unsaid(text: str, part: str) -> list[str]:
     where, sentences = _LIMIT_PARTS[part]
     told = where(text)
     return [sentence for sentence in sentences if sentence not in told]
+
+
+# What the pass says of a decision that is not one of the enumerated items, or waits elsewhere, one parameter each: where
+# the skill says it, the sentence, and the words of a wrong copy of it.
+_PASS_PARTS = {
+    "a-limit-stop-with-no-sidecar-shown-by-the-listing-alone": (
+        lambda text: _norm(_section(text, "1.")),
+        "gets that from the read-only `/ucg-status`, but for a limit stop with no sidecar, which only the listing below shows;",
+        "gets that from the read-only `/ucg-status`;",
+    ),
+    "a-limit-stop-left-pending-blocks-at-the-story-s-next-start": (
+        lambda text: _norm(_section(text, "4.")),
+        "that anything still pending blocks the run again: at the next preflight, or, for a limit stop, at the story's next start.",
+        "that anything still pending re-blocks at the next preflight.",
+    ),
+    "a-ruling-of-the-pass-counts-as-a-closed-item": (
+        lambda text: _norm(_section(text, "4.")),
+        "A pin-break ruling, a boundary declaration or a broken-state ruling this pass recorded counts as a closed item, "
+        "whatever the enumeration held: hand back, since the resume's preflight check consumes it, and never say of such a pass "
+        "that the run stopped for a non-decision reason.",
+        "",
+    ),
+    "the-pin-an-earlier-release-s-amendment-close-waits-for": (
+        lambda text: _step_of(text, "ac-amendment-close"),
+        "can be closed only once a segment launch has pinned the repository. That pin comes from resuming the run: the resume's "
+        "preflight check launches and pins, then the resume stops at `decision-pending`, and this close can be made.",
+        "can be closed only once a segment launch has pinned the repository.",
+    ),
+    "the-earlier-entry-of-a-closed-red": (
+        lambda text: _norm(_disposition_in(text, "close")),
+        "Where the RED already has an entry in `.decisions.json`, a `defer` say, replace that entry in place with one whose "
+        "`action` is `close` and whose `history` carries the earlier answers: no reader honours it for a RED, and no later pass "
+        "lists it.",
+        "",
+    ),
+    "a-red-s-close-takes-effect-in-the-step-log-alone": (
+        lambda text: _norm(_disposition_in(text, "close")),
+        "never as a `.decisions.json` entry: it takes effect only through the step log.",
+        "never as a `.decisions.json` entry.",
+    ),
+    "a-pin-break-asked-for-while-one-waits": (
+        lambda text: _step_of(text, "pin-break-ruling"),
+        "or that the step log holds a pin-break ruling no launch has consumed, do not make the same call again:",
+        "do not make the same call again:",
+    ),
+    "a-second-broken-state-ruling-by-hand": (
+        lambda text: _step_of(text, "broken-state-ruling"),
+        "No second ruling is appended by hand after a launch of the first one stopped part-way: the next launch takes the last "
+        "ruling, and records the old pin-history copies as they stand by then, not as the first ruling found them.",
+        "",
+    ),
+}
+# The order of a close that writes a step-log entry stands in the grant's step and in the two rules above, and nowhere
+# else in the words an earlier text said it again in.
+_ORDER_AGAIN = re.compile(r"the step log first|first act of the `close`|while the sidecar is still open|record no `close` and delete no sidecar")
+_ORDER_BACK = ("escalation, stand in both.", "escalation, stand in both, the step log first.")
+
+
+@pytest.mark.parametrize("copy", ["shipped", "seeded"])
+@pytest.mark.parametrize("case", [*_PASS_PARTS, "the-order-of-a-close-said-once"])
+def test_what_the_pass_says_beside_its_items(case, copy):
+    text = _text()
+    if case not in _PASS_PARTS:
+        if copy == "seeded":
+            text = _mutate(text, *_ORDER_BACK)
+        assert (_ORDER_AGAIN.findall(_norm(text)) == []) is (copy == "shipped")
+        return
+    where, said, wrong = _PASS_PARTS[case]
+    if copy == "seeded":
+        text = _mutate(text, said, wrong)
+    assert (where(text).count(said) == 1) is (copy == "shipped")
 
 
 # One clause of a part changed at a time: the part, the clause, and what is put in its place.

@@ -33,8 +33,9 @@ equal to this module, value for value. A change here is made there too.
   ``lib/pin_common.py`` reads) and the gate status the call gives there
   (``gate_status``, whose verdict ``gate_eval.py`` maps). With no row, each call
   gives the verdict its gate files give.
-- ``ESCALATION_KINDS``: the kinds of an escalation or a hand-off the kernel and
-  the stage text write.
+- ``ESCALATION_KINDS``: the kinds of an escalation or a hand-off the stage text
+  has a run write, and ``budget-overrun``, which only a sidecar an 8.x release left
+  open still holds.
 - ``COUNT_RESTART_STEP_KINDS``: the step-log entry kinds that restart a story's
   count of failed rounds, the grant's kind first: ``failed-round-grant``,
   ``ac-amendment-close`` and ``planning-change-close``. The step log's other
@@ -42,8 +43,9 @@ equal to this module, value for value. A change here is made there too.
 - ``PIN_HISTORY_CLASSES``: the classes of a pin-history entry, each with the
   reasons an entry of that class gives.
 - ``RUN_END_REASONS``: the reasons of a run-end entry of the run-history chain a
-  later launch writes for a run whose ``claude`` process is gone: its record
-  stood as it was written, or was missing, unreadable or changed.
+  later launch writes for a run whose ``claude`` process is gone, or, where that
+  launch consumes a boundary declaration, cannot be told live from gone: its
+  record stood as it was written, or was missing, unreadable or changed.
 - ``HANDOFF_FRESH_SECONDS``: how long a handoff slot counts after the guard wrote
   it: past that it stops no call, and no kernel script takes it.
 - ``GIT_PROGRAM_KEYS``: the keys of a git configuration whose value is a program, as

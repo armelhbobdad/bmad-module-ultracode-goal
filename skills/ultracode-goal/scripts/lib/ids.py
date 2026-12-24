@@ -19,15 +19,22 @@ elsewhere.
   ``YYYYMMDDTHHMMSSZ``: no colon, since the ids name folders and files.
 - A RED id is ``<kind>:<bare artifact path>:<digest>``, the digest being the
   first 12 hex of the sha256 of the decision the RED asks for. ``red_ids.py``
-  mints each through ``red_id``, its digest as long as ``RED_DIGEST_LENGTH``,
-  and ``RED_ID`` is the pattern a whole one matches.
+  mints each through ``red_id``, its digest as long as ``RED_DIGEST_LENGTH``.
+  ``RED_ID`` is the pattern of one a close can name: its kind is lowercase words
+  joined by hyphens, as preflight's scan gives one. ``red_ids.py`` mints an id
+  for a kind of another form too, and no close drops that RED.
+- A judgment candidate's id has the same form, its kind one ``formalize_check.py``
+  gives (words joined by underscores), its digest that of the flagged line and of
+  the reason. ``formalize_check.py`` mints each through ``red_id`` too.
 
 Stdlib only.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
+import unicodedata
 from datetime import datetime, timezone
 
 RUN_PREFIX = "epic-"
@@ -65,6 +72,35 @@ def segment_id(moment: datetime | None = None) -> str:
     return SEGMENT_PREFIX + utc_stamp(moment)
 
 
+def normalize(text: str) -> str:
+    """Collapse a decision statement to its comparable form.
+
+    NFC so visually identical text digests identically, and whitespace collapsed
+    so a re-wrap of the same sentence is the same sentence.
+    """
+    return re.sub(r"\s+", " ", unicodedata.normalize("NFC", text or "")).strip()
+
+
+def digest_of(decision_needed: str) -> str:
+    """The digest of a RED id, of the decision the RED asks for in its comparable form (normalize)."""
+    return hashlib.sha256(normalize(decision_needed).encode("utf-8")).hexdigest()[:RED_DIGEST_LENGTH]
+
+
+def bare_path(source: str) -> str:
+    """`<path>:<line>` -> `<path>`.
+
+    Only a trailing all-digit segment is stripped: a path may legitimately contain
+    a colon, and a line number is the only suffix the scan contract appends.
+    """
+    return re.sub(r":\d+$", "", (source or "").strip())
+
+
+def mint_id(kind: str, source: str, decision_needed: str) -> str:
+    """The RED id of a decision, from the three fields of the RED, or of the escalation sidecar, that asks for it."""
+    return red_id((kind or "").strip(), bare_path(source), digest_of(decision_needed))
+
+
 def red_id(kind: str, bare_path: str, digest: str) -> str:
-    """The id of a RED of `kind` on the artifact at `bare_path`, its decision digested to `digest`."""
+    """The id of a RED, or of a judgment candidate, of `kind` on the artifact at `bare_path`, what it asks digested to
+    `digest`."""
     return f"{kind}:{bare_path}:{digest}"

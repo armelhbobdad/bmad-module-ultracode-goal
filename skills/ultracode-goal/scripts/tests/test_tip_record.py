@@ -935,7 +935,7 @@ _CLOSES_UNREAD = {
     "a-folder": (_a_folder, "it is no regular file"),
     "a-line-that-does-not-read": (_a_bad_line, "put its lines back as UCG wrote them"),
     "of-a-newer-release": (_of_a_newer_release, "a newer UCG release wrote"),
-    "this-account-cannot-read-it": (_closed, "cannot be read or written (Permission denied); make it readable"),
+    "this-account-cannot-read-it": (_closed, "it cannot be read (Permission denied); make the file readable by this account"),
 }
 
 

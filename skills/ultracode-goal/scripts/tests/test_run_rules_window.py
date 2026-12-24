@@ -472,9 +472,9 @@ def test_reads_what_it_needs(tmp_path, monkeypatch):
         """What one call of the predicate of `module` opens of `sought`, each once."""
         seen = set()
 
-        def noting(path, *given):
+        def noting(path, *given, **named):
             seen.add(sought.get(Path(path)))
-            return open(path, *given)
+            return open(path, *given, **named)
 
         with monkeypatch.context() as patched:
             patched.setattr(module, "open", noting, raising=False)
