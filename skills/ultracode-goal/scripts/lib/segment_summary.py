@@ -25,7 +25,8 @@ from (``sources``, absolute paths). ``rendered(summary)`` is its text.
 of the segments it is given, for a segment launch and the close of an Epic to
 print. ``saved_approvals(common_dir, segment, *settings_files)`` is what was added
 to and removed from the `permissions.allow` lists of those settings files, taken
-together, since the launch of a segment, for the section ``segment`` here and for a
+together, since the launch of a segment, the allow rules UCG's own arming wrote left
+out (``launch_steps.arming_rules``), for the section ``segment`` here and for a
 story start (`preflight_check.py`), so the two lists cannot part. The list as a file
 holds it now is read by ``lib/settings_layers.py`` (``allow_list``).
 
@@ -36,8 +37,9 @@ The sections, in order:
   launch, after each later segment whose record does not read: one whose folder
   is there, or that pin copy 1 or a pin-history copy names. After a launch that
   completed, each entry added to `permissions.allow` since it and each one
-  removed (``saved_approvals``), in the local settings files Claude Code reads for
-  the checkout the segment's record names last as the one its hooks were armed in:
+  removed, UCG's own allow rules left out (``saved_approvals``), in the local
+  settings files Claude Code reads for the checkout the segment's record names
+  last as the one its hooks were armed in:
   in a linked worktree the main checkout's too
   (``settings_layers.local_files``). Then each git
   configuration key that names a program and is new at a story start
@@ -329,7 +331,8 @@ _ALLOW_AT_LAUNCH = "permissions_allow"
 
 class SavedApprovals(NamedTuple):
     """What changed in the `permissions.allow` lists of a checkout's settings files, taken together, since the launch of a
-    segment: the entries added, in the files' order, and the ones removed, in the launch's, each once and as it stands.
+    segment: the entries added, in the files' order, and the ones removed, in the launch's, each once and as it stands, but
+    for the allow rules UCG's own arming wrote, which no person approved.
     Where it is not known, None for both, and under `unread` the file or folder that keeps it so and why."""
 
     added: list[str] | None
@@ -345,7 +348,8 @@ def saved_approvals(common_dir, segment: str | None, *settings_files: Path) -> S
     """What was added to and removed from the `permissions.allow` lists of `settings_files`, taken together, since the launch
     of `segment`, told against the list that segment's own `launch` entry holds, which no pin break and no re-arm writes
     again. An entry counts by its exact text, once: another order and a second copy, in the same file or in another one, are
-    no change. Where one of the files does not read, what changed is not known."""
+    no change. A rule UCG's own arming wrote is neither added nor removed, whoever changed it, and that too is told by its
+    exact text (launch_steps.arming_rules). Where one of the files does not read, what changed is not known."""
     if segment is None:
         return SavedApprovals(None, None, (_segments_folder(common_dir), "no segment record under it reads"))
     path = _segment_record(common_dir, segment)
@@ -364,8 +368,9 @@ def saved_approvals(common_dir, segment: str | None, *settings_files: Path) -> S
             held += settings_layers.allow_list(path)
     except (OSError, record_io.RecordError) as error:
         return SavedApprovals(None, None, (path, _why(error, path)))
-    added = [entry for entry in dict.fromkeys(held) if entry not in launched]
-    return SavedApprovals(added, [entry for entry in dict.fromkeys(launched) if entry not in held], None)
+    own = launch_steps.arming_rules(common_dir)
+    added = [entry for entry in dict.fromkeys(held) if entry not in launched and entry not in own]
+    return SavedApprovals(added, [entry for entry in dict.fromkeys(launched) if entry not in held and entry not in own], None)
 
 
 def _approval_lines(common_dir, segment: str) -> list[dict]:
@@ -387,7 +392,7 @@ def _approval_lines(common_dir, segment: str) -> list[dict]:
     told = [f"added to {_ALLOW} since the launch: {_json(entry)}" for entry in found.added]
     told += [f"removed from {_ALLOW} since the launch: {_json(entry)}" for entry in found.removed]
     if not told:
-        text = f"none: no entry was added to or removed from {_ALLOW} since the launch of {segment}"
+        text = f"none: no entry was added to or removed from {_ALLOW} since the launch of {segment}, UCG's own allow rules aside"
         return [_line("segment", NONE, [record, *settings], text=text)]
     return [_line("segment", READ, [record, *settings], text=text) for text in told]
 

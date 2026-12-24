@@ -128,9 +128,11 @@ have pinned it with, as a launch reads it (``launch_steps.rearmed_hashes``),
 or on the start path the probe took, would hash as pinned);
 then every step-log entry since the last pin (from the latest step-log
 listing of the current segment, as launch step 10 reads it), and what it
-will write. Then it waits for the word it shows, ``rearm``, typed on stdin and
-ended by Enter: any other input, none included, ends it with exit 1 and
-nothing written. It reads the word only from a terminal, outside a Claude
+will write, each allow rule for a command of `allowlist_commands` by its
+text, or the line that says that it writes none and why. Then it waits for the
+word it shows, ``rearm``, typed on stdin and ended by Enter: any other input,
+none included, ends it with exit 1 and nothing written. It reads the word only
+from a terminal, outside a Claude
 Code session: where its standard input is not a terminal, or where
 ``CLAUDECODE`` is set in its environment (Claude Code sets it in every
 process a session starts), it refuses before it shows the word, writes
@@ -151,7 +153,13 @@ probe took when the probe passed, the interpreter there then passing the
 self-check, and chooses one inside the tested range otherwise; launch step 4
 rewrites both hook commands and the allow rule in the kernel start form,
 naming the hook scripts of the root it chose, in each file it arms
-(``written`` in what it prints on stdout). It appends one entry, ``rearm``, to the
+(``written`` in what it prints on stdout), and in the same write the allow rule
+of each entry of `allowlist_commands` that the run values of the current
+segment's record hold (``entry_rules`` there), so that a rule taken out by hand
+stands again. Where that record holds no such key, or no list of texts under it,
+and where no segment record reads, it writes the kernel's own allow rule alone,
+and one line says so three times: before the word, before the closing line, and
+on stdout (``allowlist_commands_fallback``). It appends one entry, ``rearm``, to the
 current segment's record, holding step 3's result, so every reader that takes
 the start path or the ``git`` path from the latest entry that holds one takes
 the re-arm's. Then:
@@ -182,10 +190,9 @@ hook commands, since every arming rewrites them; a pin-break ruling first,
 named as the step of `/ucg-resolve` that writes it, where another input
 differs; and a broken-state ruling first where the pin pair reads as broken.
 The guard refuses every kernel call but preflight and resolve_write.py until a
-launch writes a segment record. It prints
-what it found
-and what it wrote as one JSON object on stdout, and one closing line on
-stderr, and exits 0.
+launch writes a segment record. It prints what it found and what it wrote as
+one JSON object on stdout, and one closing line on stderr, the last one, with
+the line on the allow rules before it where there is one, and exits 0.
 
 It never starts the Stop hook, which books a turn while a story is current:
 step 4 rewrites its command with the guard's.
@@ -203,7 +210,8 @@ under the state root pin copy 1 names and writes its handoff slots there. It
 shows the differences against pin copy 1 (the plan-row record read below that
 root), every step-log entry of that root since its last pin and of the current
 one, and waits for the word; under the launch lock it reads the records of both
-roots again. The start path is the one recorded there while the guard starts and
+roots again. The entries whose allow rules it writes are those of the current segment's
+record there. The start path is the one recorded there while the guard starts and
 passes its check on it, else one launch step 3 chooses. Where it changes, the
 ``rearm`` entry goes to that record, the one that guard reads, only where the old
 common dir is gone (a move); where it is still there (a copy) it refuses and
@@ -936,6 +944,10 @@ def _shown(seen: dict) -> str:
         "What it writes once you type the word:",
         f"  UCG's hooks and the allow rule, in the kernel start form, on {interpreter};",
     ]
+    if seen["entry_rules"]:
+        lines.append(f"  the allow rule of each entry of {launch_steps.ALLOWLIST_KEY} in {seen['record']}, in each file that does not hold it yet:")
+        # As JSON, so that no character of an entry breaks a line or moves the terminal's cursor.
+        lines += [f"    {json.dumps(rule)}" for rule in seen["entry_rules"]]
     if "entry" in seen:
         lines.append(f"  {seen['entry']};")
     elif seen["segment"] is None:
@@ -946,12 +958,37 @@ def _shown(seen: dict) -> str:
         lines.append(f"  a new pin under that segment, with one pin-history entry of class ruling, reason {seen['reason']}.")
     else:
         lines.append(f"  no new pin, since {seen['no_pin']}.")
+    if seen["no_rules"] is not None:
+        lines += ["", seen["no_rules"]]
     lines += [
         "",
         f"{_SAID} writes nothing until you type the word {WORD} and press Enter; any other input ends it with nothing "
         "written.",
     ]
     return "\n".join(lines)
+
+
+def _allowlisted(common_dir, segment: str | None, root=None) -> tuple[tuple[str, ...], dict]:
+    """The commands a re-arm writes an allow rule for (launch_steps.allowlist_entries), from the run values the record of
+    the segment `segment` holds in the repository whose git common dir is `common_dir`; and what it shows of them before
+    the word (_shown): the record they are read from, the state root `root` named with it where one is given, their rules,
+    and the line that says why there are none (launch_steps.no_allowlist), None where that record holds a list of texts."""
+    values = launch_steps.recorded_workflow_values(common_dir, segment)
+    if segment is None:
+        segments = ucg_records.record_path("segment-record", common_dir, segment_id="any", name=pin_common.SEGMENT_RECORD).parent.parent
+        record = f"a segment record, since none under {segments} reads"
+    else:
+        record = f"the record of {segment}{'' if root is None else f' under {root}'}"
+    entries = launch_steps.allowlist_entries(values)
+    return entries, {"record": record, "entry_rules": launch_steps.entry_rules(entries), "no_rules": launch_steps.no_allowlist(values, record)}
+
+
+def _printed(shown: dict, closing: str, no_rules: str | None) -> None:
+    """Print what it wrote, `shown`, as one JSON object on stdout, and `closing` on stderr; and `no_rules`, the line that
+    says why it wrote no allow rule for the project's commands, in both, where it is not None: before `closing`, which
+    stays the last line, since it names the next step."""
+    print(json.dumps({"rearmed": shown if no_rules is None else {**shown, launch_steps.ALLOWLIST_FALLBACK: no_rules}}, indent=2))
+    print(closing if no_rules is None else f"{no_rules}\n{closing}", file=sys.stderr)
 
 
 def _not_given(seen: dict) -> str | None:
@@ -1050,6 +1087,7 @@ def _rearm_left_behind(here: str, top: str, common_dir, place: ucg_records.OldPl
         )
     segment = pin_common.current_segment(old)
     launch_steps.refuse_unreadable_logs(old, segment)
+    commands, allowlist = _allowlisted(old, segment, place.state_root)
     before = (_records_now(common_dir), _records_now(old))
     recorded = start_check.recorded_start_path(old)
     probed = recorded if recorded is not None else _armed_start(settings)
@@ -1096,6 +1134,7 @@ def _rearm_left_behind(here: str, top: str, common_dir, place: ucg_records.OldPl
             "on": f"the start path {start}, naming this skill copy's hook scripts and passing the common dir {old}",
             "entry": entry_line,
             "no_pin": "the pin library reads the pin as broken until a broken-state ruling and the segment launch that consumes it",
+            **allowlist,
         }
     )
     if not_given is not None:
@@ -1105,7 +1144,7 @@ def _rearm_left_behind(here: str, top: str, common_dir, place: ucg_records.OldPl
         launch_steps.refuse_unreadable_logs(old, segment)
         if (_records_now(common_dir), _records_now(old)) != before:
             return _refuse(_changed_meanwhile())
-        written = launch_steps.arm(folder, common_dir, start, held, root, old)
+        written = launch_steps.arm(folder, common_dir, start, held, root, old, entries=commands)
         entry = None
         if changes:
             tools = launch_steps.tool_paths()
@@ -1129,13 +1168,12 @@ def _rearm_left_behind(here: str, top: str, common_dir, place: ucg_records.OldPl
         "pin_history_entry": None,
         "new_pin_digest": None,
     }
-    print(json.dumps({"rearmed": shown}, indent=2))
     appended = "" if entry is None else f", appended an entry naming it to {record}"
-    print(
+    closing = (
         f"{_SAID} re-armed UCG's hooks in {' and in '.join(written['written'])} on {start}{appended}, and wrote no pin and no "
-        f"pin-history entry. {_next_there(common_dir, folder)}{' ' if guards else ''}{guards}",
-        file=sys.stderr,
+        f"pin-history entry. {_next_there(common_dir, folder)}{' ' if guards else ''}{guards}"
     )
+    _printed(shown, closing, allowlist["no_rules"])
     return 0
 
 
@@ -1174,6 +1212,7 @@ def rearm(here: str) -> int:
     before = _records_now(common_dir)
     segment = before[0]
     entries = _record_entries(common_dir, segment)
+    commands, allowlist = _allowlisted(common_dir, segment)
     # The folder UCG's hooks run in, nearest to where it was typed: one an arming entry of any segment record names (the
     # main checkout, a linked worktree a launch ran in, or a project root below either's top), or one of whose local
     # settings files, the main checkout's in a linked worktree among them, holds UCG's hook commands for this common dir.
@@ -1284,6 +1323,7 @@ def rearm(here: str) -> int:
         "segment": segment,
         "no_pin": no_pin,
         "reason": reason,
+        **allowlist,
     }
     not_given = _not_given(seen)
     if not_given is not None:
@@ -1298,7 +1338,7 @@ def rearm(here: str) -> int:
             return _refuse(_changed_meanwhile())
         passed = started is not None and started.returncode == 0
         found = launch_steps.interpreter_and_tool_paths(folder, common_dir, {"start_path": probed} if passed else None)
-        written = launch_steps.arm(folder, common_dir, found["interpreter"]["start_path"], held, chosen)
+        written = launch_steps.arm(folder, common_dir, found["interpreter"]["start_path"], held, chosen, entries=commands)
         now = record_io.utc_time()
         entry = {"entry": _ENTRY, "written_at": now, **found["interpreter"], **found["tool_paths"], **launch_steps.armed_fields(held.files.root, chosen)}
         ruling = new = None
@@ -1366,8 +1406,7 @@ def rearm(here: str) -> int:
             "pin_history_entry": ruling,
             "new_pin_digest": None if new is None else new["digest"],
         }
-        print(json.dumps({"rearmed": shown}, indent=2))
-        print(closing, file=sys.stderr)
+        _printed(shown, closing, allowlist["no_rules"])
         return 0
 
 

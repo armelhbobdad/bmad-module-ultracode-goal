@@ -2789,7 +2789,7 @@ _HOOK_REJECTION_SENTENCES = {
         # Reviewed: the resolved values the launch call passes, the settings a
         # hook reads and the limit on failed rounds among them; it names no
         # commit and no hook's rejection of one.
-        ("Pass `--workflow-values` on this call and on every re-run of it in step ", "3726d80f74b7"),
+        ("Pass `--workflow-values` on this call and on every re-run of it in step ", "846968fb6e05"),
         # Reviewed (#211): step 5's liveness probe, a `git commit --dry-run`
         # the guard must refuse while no story is set. Its refusal is the
         # proof, acted on in nothing; a second call it does not refuse means
@@ -2816,7 +2816,7 @@ _HOOK_REJECTION_SENTENCES = {
         ("Where a hook of the project's refused the commit, mend what this pass wr", "b72f11b3dd0f"),
         # Reviewed: which settings writes the permission classifier may refuse,
         # the hooks among them; nothing of a hook's rejection of a commit.
-        ("**A refused settings write.** Step 5 writes the allowlist, and on a repo", "e4e6e0374837"),
+        ("**A refused settings write.** On a repository no 9.0.0 launch has pinned", "4c328b5ebeaf"),
         ("Claude Code only invokes a PreToolUse group for tools its matcher select", "5df2ca1f552d"),
         ("Deleting it costs nothing a later step needs: step 0 writes it afresh be", "df83ff84a5f2"),
         ("If the operator declines, or the resumed session still does not refuse t", "e971900cd84f"),

@@ -381,7 +381,7 @@ _RECORD_ONLY = {
     },
     "preflight.md": {
         # The resolved values a hook reads, and preflight's own counts.
-        ("Pass `--workflow-values` on this call and on every re-run of it in step ", "3726d80f74b7"),
+        ("Pass `--workflow-values` on this call and on every re-run of it in step ", "846968fb6e05"),
         ("`budget` is the count of mechanical blockers.", "e7aa64e5f9da"),
         ("The check that launches a held segment, before the branch step, is a run", "f50a7ad0d7eb"),
         # What a purge clears and a resume keeps, and where a stop is booked.

@@ -2063,6 +2063,22 @@
       ],
       "outside": "978047ac5affccab9efac887a0674a1ca7655b8761d4ad8b831cef7d3baac18d",
       "words": "the table the writer check reads holds the skill's new list of the integrity REDs, a lost tip record among them, in the place of the one that ended with a tip move; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "fd5ced4069cf2675535102647b7dd53c5ffa0357c62643ee34d58a88993093b6",
+      "words": "the preflight sentence on the resolved values gains the commands the launch writes an allow rule for, so its digest in the reviewed list follows; it still names the turn ceiling as a value for the record"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "b9aed98969cb8f49dd01cdbd2cdb364beb44a18fc69c6dc4a0d2934b877b6f36",
+      "words": "two preflight sentences changed, so the reviewed list follows: the one on the resolved values gains the commands the launch writes an allow rule for, and the one on a refused settings write says that step 5 writes the allowlist, as the hooks, only where no launch pinned the repository; neither names the evidence commit or a hook's rejection of a commit"
     }
   ]
 }

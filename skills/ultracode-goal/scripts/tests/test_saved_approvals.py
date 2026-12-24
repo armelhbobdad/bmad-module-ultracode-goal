@@ -15,6 +15,10 @@ since that launch, and fails for none of them.
 - `test_other_keys_red`: a hook group and each other key of `permissions`
   changed in the same file, each a RED of the pin check that says nothing of
   the approval saved beside it.
+- `test_ucgs_own_rules_left_out`: the allow rules UCG's arming wrote, which no person
+  approved, are in neither list, in the main checkout's file, in a linked worktree's own
+  and in both, whatever changed them; and the rules a person approved beside them are,
+  those written like UCG's among them.
 - `test_baseline_kept_across_break`: after a pin break and after a re-arm the
   list is still told against the launch's, and after the launch of a later
   segment against that one's.
@@ -38,16 +42,17 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 from pathlib import Path
 
 import pytest
 
 import summary_records
-from launched_run import _FIRST, _SCRIPTS, _SECOND, _Pinned, _records
+from launched_run import _FIRST, _SCRIPTS, _SECOND, _append, _Pinned, _records
 from test_broken_state import _common, _is_a_pipe
 from test_pin_break import _broken, _in_a_new_segment, _segment_file
 from test_pin_check import _NESTED, _SETTINGS, _passes, _Seen
-from test_rearm import _TYPED, _break, _rearm, _without_run_values
+from test_rearm import _TYPED, _break, _rearm, _rule, _with_found, _without_run_values
 from test_resolve_write import _declaration
 
 _CHECK = "saved_approvals"
@@ -156,11 +161,189 @@ def test_saved_approval_listed_not_red(case, approved):
 
 
 def test_a_list_that_is_gone_lists_every_entry_as_removed(approved):
-    held = [_READS, _RUNS, json.loads(_settings(approved).read_bytes())["permissions"]["allow"][2]]
+    """Every one a person approved: the kernel's own rule, which the launch wrote beside them, is not listed."""
+    assert json.loads(_settings(approved).read_bytes())["permissions"]["allow"] == [_READS, _RUNS, _rule(approved.start)]
     _edit(approved, lambda settings: settings["permissions"].pop("allow"))
     seen = _story_start(approved)
     _passes(seen)
-    assert _listing(seen) == _listed(approved, [], held)
+    assert _listing(seen) == _listed(approved, [], [_READS, _RUNS])
+
+
+# ---------------------------------------------------------------------------
+# The rules UCG's own arming wrote
+# ---------------------------------------------------------------------------
+
+_KEY = "allowlist_commands"
+# The entries the launch of the current segment is given, the rules it writes for them, and those of a later arming.
+_GIVEN, _RULES = ["sample-two --all", "sample-one"], ["Bash(sample-two --all:*)", "Bash(sample-one:*)"]
+_OTHERS, _OTHER_RULE = ["sample-three", "sample-one"], "Bash(sample-three:*)"
+# What the launch before it was given: no list of texts, so UCG wrote no rule for the text it holds.
+_NO_TEXTS = ["sample-listed", 61]
+# What a person approves beside them: a command of their own; a rule in the form of UCG's for an entry no record holds, and
+# for one a record holds in a value that is no list of texts; one that differs from a rule of UCG's by a blank; and one of
+# the kernel start form for an interpreter no launch recorded.
+_PERSONS = [
+    _SAVED,
+    "Bash(sample-of-no-entry:*)",
+    "Bash(sample-listed:*)",
+    "Bash(sample-one :*)",
+    "Bash('/sample/operator python/python3' -I -S -B:*)",
+]
+
+
+class _Checkout:
+    """A checkout whose current segment was launched with the entries _GIVEN, one before it with a value that is no list of
+    texts. Its local settings files, `read`, are the main checkout's alone, or in a linked worktree that one and the
+    worktree's own; `armed` are those that hold UCG's hooks and rules, as `place` says."""
+
+    def __init__(self, place: str, fixture, tmp_path: Path):
+        # Not at the top of the file: that module takes helpers from here.
+        from test_worktree_settings_file import _Linked
+
+        self.fixture, self.tmp_path, self.linked = fixture, tmp_path, place != "the-main-checkouts-file"
+        if self.linked:
+            self.world = _Linked(fixture, tmp_path)
+            self.world.put({"the-worktrees-own-file": "the-worktrees-own-alone", "both-files": "both-alike"}[place])
+            self.root, self.values = self.world.worktree.root, self.world.main.folders
+            self.read = [self.world.mains, self.world.own]
+            self.armed = self.read if place == "both-files" else [self.world.own]
+            if place != "both-files":
+                # UCG's hooks left the main checkout's file above, and the kernel's rule with them.
+                self.edit(self.world.mains, lambda allow: [rule for rule in allow if rule != _rule(self.world.start)])
+        else:
+            settings = fixture.repo / _SETTINGS
+            settings.parent.mkdir(parents=True, exist_ok=True)
+            settings.write_text(json.dumps(_BEFORE), encoding="utf-8")
+            self.world = _Pinned(fixture, tmp_path)
+            self.root, self.values, self.read, self.armed = fixture.repo, {}, [settings], [settings]
+        self.segment = self.world.segment
+        self.launch(_NO_TEXTS)
+        self.launch(_GIVEN)
+
+    def launch(self, entries: list, kind: str = "boundary-declaration") -> None:
+        """The launch made here that consumes a step-log entry of `kind`, given `entries`."""
+        entry = {"entry": kind, "written_at": "2026-01-02T03:04:05Z", "segment": self.segment}
+        _append(self.world.state_root / "resolve" / "step-log.jsonl", entry)
+        args = ("--workflow-values", json.dumps({**self.values, _KEY: entries}))
+        done = self.fixture.run(script=_SCRIPTS / "preflight_check.py", project_root=self.root, args=args)
+        assert done.returncode == 0, done.stderr
+        self.segment = json.loads(done.stdout)["launch"]["segment"]
+
+    def allowed(self) -> list[str]:
+        """Every rule the files hold, each once, the main checkout's first."""
+        return list(dict.fromkeys(rule for path in self.read for rule in json.loads(path.read_bytes())["permissions"]["allow"]))
+
+    def launched(self) -> list[str]:
+        """The list the launch of the current segment recorded."""
+        record = self.world.state_root / "segments" / self.segment / "segment.jsonl"
+        entries = [json.loads(line) for line in record.read_text(encoding="utf-8").splitlines()]
+        return [entry["permissions_allow"] for entry in entries if entry["entry"] == "launch"][0]
+
+    def edit(self, path: Path, change) -> None:
+        """The allow list of the file at `path`, as `change` makes it."""
+        settings = json.loads(path.read_bytes())
+        settings["permissions"]["allow"] = change(settings["permissions"]["allow"])
+        path.write_text(json.dumps(settings), encoding="utf-8")
+
+    def take_out(self, *rules: str) -> None:
+        """Each of UCG's `rules` taken out by hand of each file that holds it."""
+        for path in self.armed:
+            held = json.loads(path.read_bytes())["permissions"]["allow"]
+            assert set(rules) <= set(held), held
+            self.edit(path, lambda allow: [rule for rule in allow if rule not in rules])
+
+    def re_arm(self) -> str:
+        """`rearm.py` typed here where the recorded start path is gone; the start path it armed the hooks on."""
+        os.unlink(self.world.start)
+        env, found = _with_found(self.fixture, self.tmp_path, _without_run_values(self.fixture.env))
+        done = _rearm(self.fixture, cwd=self.root, env=env, answer=_TYPED)
+        assert done.returncode == 0, done.stderr
+        self.world.env = dict(self.world.env, PATH=env["PATH"])
+        return str(found)
+
+    def started(self) -> _Seen:
+        """A story start here, the guard armed last before it."""
+        if self.linked:
+            return self.world.started()
+        [self.world.hook] = [item["command"] for group in json.loads(self.read[0].read_bytes())["hooks"]["PreToolUse"] for item in group["hooks"]]
+        self.world.start = shlex.split(self.world.hook)[0]
+        return _story_start(self.world)
+
+
+def _a_new_start_path(there: _Checkout) -> tuple[list[str], list[str]]:
+    old = there.world.start
+    return [_rule(there.re_arm())], [_rule(old)]
+
+
+def _the_kernel_rule_out(there: _Checkout) -> tuple[list[str], list[str]]:
+    there.take_out(_rule(there.world.start))
+    return [], [_rule(there.world.start)]
+
+
+def _an_entrys_rule_out(there: _Checkout) -> tuple[list[str], list[str]]:
+    there.take_out(_RULES[1])
+    return [], [_RULES[1]]
+
+
+def _every_entrys_rule_out_and_back(there: _Checkout) -> tuple[list[str], list[str]]:
+    there.take_out(*_RULES)
+    assert not set(_RULES) & set(there.allowed())
+    there.launch(_GIVEN, "pin-break-ruling")
+    assert set(_RULES) <= set(there.allowed())
+    return [], []
+
+
+def _a_new_entry_at_a_pin_break(there: _Checkout) -> tuple[list[str], list[str]]:
+    there.launch(_OTHERS, "pin-break-ruling")
+    return [_OTHER_RULE], []
+
+
+def _the_rule_of_an_entry_since_dropped_out(there: _Checkout) -> tuple[list[str], list[str]]:
+    there.launch(_OTHERS)
+    there.take_out(_RULES[0])
+    return [], [_RULES[0]]
+
+
+# Each change of UCG's own rules since the launch of the current segment: what makes it, which gives the rules of UCG's that
+# are in the files now and not in the launch's list, and those that are in that list and no longer in the files.
+_OWN_RULES = {
+    "a-new-start-path-after-a-re-arm": _a_new_start_path,
+    "the-kernel-rule-taken-out": _the_kernel_rule_out,
+    "an-entrys-rule-taken-out": _an_entrys_rule_out,
+    "every-entrys-rule-taken-out-and-back-after-a-pin-break": _every_entrys_rule_out_and_back,
+    "a-new-entry-at-a-pin-break": _a_new_entry_at_a_pin_break,
+    "the-rule-of-an-entry-an-earlier-segment-alone-holds-taken-out": _the_rule_of_an_entry_since_dropped_out,
+}
+_PLACES = ("the-main-checkouts-file", "the-worktrees-own-file", "both-files")
+
+
+@pytest.mark.parametrize("place", _PLACES)
+@pytest.mark.parametrize("change", list(_OWN_RULES))
+def test_ucgs_own_rules_left_out(change, place, launch_repository, tmp_path):
+    there = _Checkout(place, launch_repository, tmp_path)
+    added, removed = _OWN_RULES[change](there)
+    held, launched = there.allowed(), there.launched()
+    assert ([rule for rule in held if rule not in launched], [rule for rule in launched if rule not in held]) == (added, removed)
+    # A person's own approvals in each file that holds UCG's rules, and the first rule each held before UCG taken out.
+    gone = {json.loads(path.read_bytes())["permissions"]["allow"][0] for path in there.armed}
+    assert not gone & {*_RULES, _OTHER_RULE, _rule(there.world.start)}
+    for path in there.read:
+        there.edit(path, lambda allow: [rule for rule in allow if rule not in gone])
+    persons = {path: _PERSONS[number :: len(there.armed)] for number, path in enumerate(there.armed)}
+    for path, rules in persons.items():
+        assert rules and not set(rules) & set(there.allowed())
+        there.edit(path, lambda allow, rules=rules: [*allow, *rules])
+    seen = there.started()
+    _passes(seen)
+    assert seen.out["checks"][_CHECK] == {
+        "asked": True,
+        "segment": there.segment,
+        "paths": [str(path) for path in there.read],
+        "added": [rule for path in there.read for rule in persons.get(path, [])],
+        "removed": [rule for rule in launched if rule in gone],
+        "unread": None,
+    }
+    assert seen.out["checks"][_CHECK]["removed"] != []
 
 
 # ---------------------------------------------------------------------------

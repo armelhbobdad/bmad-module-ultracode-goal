@@ -21,6 +21,8 @@ sets every value, or by the kernel's own scripts. The expected lines are written
 - `test_lists_saved_approvals`: each entry added to and removed from `permissions.allow` of the local settings file since
   the segment's launch; `test_saved_approvals_of_the_checkout_armed_last` and
   `test_saved_approvals_that_cannot_be_told`: which file that is, and each state in which it is not known.
+- `test_ucgs_own_rules_left_out`: no line for an allow rule UCG's own arming wrote, whichever file of a checkout holds it
+  and whatever changed it, and one for each rule a person approved or took out beside it.
 - `test_lists_new_program_keys`: each git key whose value is a program that is new at a story start of the segment, told
   against the start before it, over the segments and past a record that does not read;
   `test_the_keys_of_a_later_segment_are_told_of_no_start`; `test_lists_the_keys_of_real_story_starts`:
@@ -497,7 +499,7 @@ def test_no_segment_record_that_reads(everything):
 # The approvals saved since the segment's launch
 # ---------------------------------------------------------------------------
 
-_NO_CHANGE = "none: no entry was added to or removed from permissions.allow since the launch of {}"
+_NO_CHANGE = "none: no entry was added to or removed from permissions.allow since the launch of {}, UCG's own allow rules aside"
 _NOT_KNOWN = "so what was added to or removed from permissions.allow since the launch of {} is not known"
 # The line of the program-valued git keys where none is new.
 _NO_NEW_KEY = "none: no program-valued git key is new at a story start the tip record of {} holds"
@@ -557,6 +559,105 @@ def test_lists_saved_approvals(case, records):
     assert states == ["read", *(["none"] if lines[0].startswith("none") else ["read"] * len(lines)), "none"]
     # No other section reads the settings file, and none is added for it.
     assert {**told, "segment": []} == {**before, "segment": []} and tuple(told) == _LINES
+
+
+# The start path a launch here records, the one a re-arm does, and the allow rule UCG's arming writes for each.
+_START, _LATER_START = "/opt/sample-tools/bin/python3.11", "/opt/sample later/python3.12"
+_KERNEL_RULE, _LATER_KERNEL_RULE = "Bash(/opt/sample-tools/bin/python3.11 -I -S -B:*)", "Bash('/opt/sample later/python3.12' -I -S -B:*)"
+_TWO, _ONE, _THREE = "Bash(sample-two --all:*)", "Bash(sample-one:*)", "Bash(sample-three:*)"
+# What a person approves beside them: a command of their own; a rule in the form of UCG's for an entry no record holds, and
+# for one a record holds in a value that is no list of texts; one that differs from a rule of UCG's by a blank; and one of
+# the kernel start form for an interpreter no launch recorded.
+_PERSONS = [
+    summary_records.SAVED,
+    "Bash(sample-of-no-entry:*)",
+    "Bash(sample-listed:*)",
+    "Bash(sample-one :*)",
+    "Bash('/sample/operator python/python3' -I -S -B:*)",
+]
+
+
+def _given(records, segment: str, entries: object) -> None:
+    """The run values the record of `segment` holds from here on."""
+    records.append(records.record(segment), {"entry": "workflow-values", "workflow_values": {"allowlist_commands": entries}})
+
+
+def _a_later_start_path(records) -> list[str]:
+    records.rearm(3, start_path=_LATER_START, real_path=_LATER_START)
+    return [_TWO, _ONE, _LATER_KERNEL_RULE]
+
+
+def _a_new_entry_at_a_pin_break(records) -> list[str]:
+    records.pin_break(3)
+    _given(records, SECOND, ["sample-three", "sample-one"])
+    return [_TWO, _ONE, _THREE, _KERNEL_RULE]
+
+
+def _back_after_a_pin_break(records) -> list[str]:
+    records.pin_break(3)
+    return [_KERNEL_RULE, _TWO, _ONE]
+
+
+# Each change of UCG's own rules since the launch of the current segment, whose files held _TWO, _ONE and _KERNEL_RULE: what
+# the records hold of it, and the rules of UCG's that are in the files after it.
+_OWN_RULES = {
+    "a-new-start-path-after-a-re-arm": _a_later_start_path,
+    "the-kernel-rule-taken-out": lambda _records: [_TWO, _ONE],
+    "an-entrys-rule-taken-out": lambda _records: [_TWO, _KERNEL_RULE],
+    "every-entrys-rule-taken-out-and-back-after-a-pin-break": _back_after_a_pin_break,
+    "a-new-entry-at-a-pin-break": _a_new_entry_at_a_pin_break,
+    "the-rule-of-an-entry-an-earlier-segment-alone-holds-taken-out": lambda _records: [_ONE, _KERNEL_RULE],
+}
+
+
+def _a_linked_worktree(records) -> Path:
+    """A linked worktree of the repository, as git leaves one."""
+    worktree, gitdir = records.repo.parent / "sample-worktree", records.repo / ".git" / "worktrees" / "sample-worktree"
+    worktree.mkdir()
+    gitdir.mkdir(parents=True)
+    (gitdir / "HEAD").write_text("ref: refs/heads/sample\n", encoding="utf-8")
+    (gitdir / "commondir").write_text("../..\n", encoding="utf-8")
+    (worktree / ".git").write_text(f"gitdir: {gitdir}\n", encoding="utf-8")
+    return worktree
+
+
+@pytest.mark.parametrize("place", ["the-main-checkouts-file", "the-worktrees-own-file", "both-files"])
+@pytest.mark.parametrize("change", list(_OWN_RULES))
+def test_ucgs_own_rules_left_out(change, place, records):
+    """A line for each rule a person approved or took out, and none for a rule UCG's arming wrote."""
+    records.launch(FIRST, 1, reason="first-launch", start_path=_START, real_path=_START)
+    # What this launch was given is no list of texts, so UCG wrote no rule for the text it holds.
+    _given(records, FIRST, ["sample-listed", 61])
+    earlier = change == "the-rule-of-an-entry-an-earlier-segment-alone-holds-taken-out"
+    if earlier:
+        _given(records, FIRST, ["sample-two --all", "sample-one"])
+    records.launch(SECOND, 2)
+    _given(records, SECOND, ["sample-one"] if earlier else ["sample-two --all", "sample-one"])
+    checkouts = {None: _KEPT} if place == "the-main-checkouts-file" else {None: _KEPT, _a_linked_worktree(records): _OLD}
+    # The files that hold UCG's rules, by the checkout they lie in, and what the launch found in every file, the main
+    # checkout's first.
+    armed = list(checkouts)[1:] if place == "the-worktrees-own-file" else list(checkouts)
+    launched = [_KEPT, *([_TWO, _ONE, _KERNEL_RULE] if None in armed else []), *([_OLD] if len(checkouts) > 1 else []), _TWO, _ONE, _KERNEL_RULE]
+    _the_launch_entry_holds(list(dict.fromkeys(launched)))(records)
+    own = _OWN_RULES[change](records)
+    # The checkout the record names last as the one UCG's hooks were armed in.
+    records.append(records.record(), {"entry": "sample-arming", "armed_checkout": os.path.realpath(list(checkouts)[-1] or records.repo)})
+
+    def held(persons: dict) -> list[Path]:
+        """Each file with the rules UCG has there now between a person's own rule, where it still stands, and `persons`."""
+        kept = {checkout: [] if checkout in armed and persons else [rule] for checkout, rule in checkouts.items()}
+        rules = {checkout: [*kept[checkout], *(own if checkout in armed else []), *persons.get(checkout, [])] for checkout in checkouts}
+        return [records.approve(*rules[checkout], checkout=checkout) for checkout in checkouts]
+
+    launch, no_key = _saved_after(records, SECOND)
+    files = held({})
+    # Where nothing but UCG's own rules changed, no entry is listed, and the line says that they are left out.
+    assert _section(records, "segment") == [launch, _line(_NO_CHANGE.format(SECOND), records.record(), *files), no_key]
+    persons = {checkout: _PERSONS[number :: len(armed)] for number, checkout in enumerate(armed)}
+    held(persons)
+    lines = [_added(rule) for rules in persons.values() for rule in rules] + [_removed(rule) for checkout, rule in checkouts.items() if checkout in armed]
+    assert len(lines) == len(_PERSONS) + len(armed)
+    assert _section(records, "segment") == [launch, *(_line(line, records.record(), *files) for line in lines), no_key]
 
 
 @pytest.mark.parametrize("arming", ["rearm", "pin-break"])

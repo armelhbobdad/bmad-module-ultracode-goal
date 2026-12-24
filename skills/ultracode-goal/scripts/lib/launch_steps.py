@@ -79,7 +79,7 @@ with no pin copy 1 (``lib/git_call.py``): only an absolute folder counts,
 other than the current folder.
 
 Step 4, ``arm(project_root, common_dir, start_path)``, is the one function
-that writes UCG's hook wiring and its allow rule into the local settings files,
+that writes UCG's hook wiring and its allow rules into the local settings files,
 ``.claude/settings.local.json`` of the checkout at ``project_root`` and, in a
 linked worktree, that of the main checkout, whose hooks and allow rules Claude Code
 applies there too: into the one that holds UCG's hooks; into both, the worktree's own
@@ -117,10 +117,22 @@ as matching: ``Bash(<start path> -I -S -B:*)``, the start path as
 single quotes, with an empty quote pair between a character past ASCII and an
 ASCII digit right after it (``start_check.quoted``), as a kernel call writes
 it; the ``uv run`` rule the first launch is started under stays
-beside it. Every other key stays as it was. It writes a file whole, through
-a new file in its folder renamed onto it, with the mode of the file it
-replaces (a new file is readable by its owner alone). A file that is no JSON
-object, or whose ``hooks``, an event's list, a group, a hook item,
+beside it. Before that rule it writes one for each of the ``entries`` it is given, the
+commands the run values hold under ``allowlist_commands`` (``allowlist_entries``):
+``Bash(<entry>:*)``, the entry exactly as it stands (``entry_rule``), in the entries'
+order, one that comes twice once, and one the file holds already left where it is. The
+rule of an entry it is not given stays, so a command dropped from the configuration
+keeps its rule, and a rule taken out by hand stands again after the next arming that is
+given its entry. A segment launch gives the entries of the run values it records, a pin
+break those its segment's record holds once its own option is in it, and ``rearm.py``
+those of the record it takes the start path from; where the values hold no such key, or
+no list of texts under it, no entry is given, and ``no_allowlist(values, source)`` is the
+one line that says so. No person approved these rules, so ``arming_rules(common_dir)``,
+which tells them by the start paths and the entries the segment records hold, is what the
+listings of saved approvals leave out. Every other key stays as it was. It writes a
+file whole, hooks and rules in one write, through a new file in its folder renamed onto
+it, with the mode of the file it replaces (a new file is readable by its owner alone).
+A file that is no JSON object, or whose ``hooks``, an event's list, a group, a hook item,
 ``permissions.allow`` or a rule in it has another type than the one Claude
 Code reads, is refused with ``ArmingError``, which names the file and the way out:
 ``read_settings(project_root)`` reads every file to write so before a launch writes
@@ -632,7 +644,7 @@ def changed_fields(recorded: dict, found: dict) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# Step 4: UCG's hooks and the allow rule, in the kernel start form
+# Step 4: UCG's hooks and the allow rules
 # ---------------------------------------------------------------------------
 
 GUARD_HOOK, STOP_HOOK = settings_layers.GUARD_HOOK, settings_layers.STOP_HOOK
@@ -640,6 +652,10 @@ GUARD_HOOK, STOP_HOOK = settings_layers.GUARD_HOOK, settings_layers.STOP_HOOK
 SKILL_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 # The end of an allow rule of the kernel start form: an earlier arming's is replaced.
 _RULE_END = " " + " ".join(KERNEL_FLAGS) + ":*)"
+# The run value that holds the commands the arming writes an allow rule for, and the key of the line a launch's report and
+# rearm.py print beside it where it gives none.
+ALLOWLIST_KEY = "allowlist_commands"
+ALLOWLIST_FALLBACK = f"{ALLOWLIST_KEY}_fallback"
 _WAY_OUT = "Mend the file by hand, or move it aside, outside the session, then run preflight again."
 
 
@@ -658,6 +674,47 @@ def allow_rule(start_path: str) -> str:
     """The allow rule for every call in the kernel start form on the start path `start_path`, written as a kernel call
     writes it (`quoted`)."""
     return f"Bash({quoted(start_path)}{_RULE_END}"
+
+
+def _texts(value) -> bool:
+    return isinstance(value, list) and all(isinstance(entry, str) for entry in value)
+
+
+def allowlist_entries(values) -> tuple[str, ...]:
+    """The commands the run values `values` have the arming write an allow rule for: the list they hold under ALLOWLIST_KEY,
+    each entry as it stands, where its every member is a text. None where one member is of another kind, for a value that
+    is no list, where `values` hold no such key, and where they are no object."""
+    held = values.get(ALLOWLIST_KEY) if isinstance(values, dict) else None
+    return tuple(held) if _texts(held) else ()
+
+
+def no_allowlist(values: dict, source: str) -> str | None:
+    """The one line that says why the arming writes no rule for the project's own commands, where the run values `values`,
+    read from `source`, hold no ALLOWLIST_KEY, or no list of texts under it, and what follows; None where they hold one, an
+    empty list too."""
+    held = values.get(ALLOWLIST_KEY)
+    if _texts(held):
+        return None
+    kinds = {type(None): "null", bool: "true or false", str: "a text", dict: "an object", list: "a list with a member that is no text"}
+    if ALLOWLIST_KEY not in values:
+        found = f"no {ALLOWLIST_KEY} in {source}"
+    else:
+        found = f"{ALLOWLIST_KEY} in {source} is {kinds.get(type(held), 'a number')}, not a list of texts"
+    return (
+        f"UltraCode-Goal: {found}, so the arming writes only the allow rule of UCG's own kernel calls, and Claude Code asks "
+        "before the project's other commands where no other rule allows them."
+    )
+
+
+def entry_rule(entry: str) -> str:
+    """The allow rule for the command `entry` of ALLOWLIST_KEY, alone or with a space and anything after it: the entry
+    exactly as it stands, nothing trimmed, quoted or escaped."""
+    return f"Bash({entry}:*)"
+
+
+def entry_rules(entries) -> list[str]:
+    """The allow rule of each of `entries` (entry_rule), in their order, the rule of one that comes twice once."""
+    return list(dict.fromkeys(map(entry_rule, entries)))
 
 
 def allowed_start_paths(settings: dict) -> list[str]:
@@ -702,7 +759,8 @@ def rearmed_hashes(settings: dict, common_dir, scalar=None) -> frozenset[str]:
     in `settings` names, since an arming keeps the rule of a start path no record holds, so a record lost since
     leaves it there; and this skill copy, every one a segment record names and every one UCG's hook commands in
     `settings` name. A file that differs from one an arming wrote only in UCG's hook commands, which every arming
-    rewrites, hashes as that one did under one of them. `scalar` is the common dir those commands pass, `common_dir`
+    rewrites, hashes as that one did under one of them; the manifest leaves the allow list out, so which rules an arming
+    writes there for the entries it is given changes no hash. `scalar` is the common dir those commands pass, `common_dir`
     where it is None."""
     starts = sorted(recorded_start_paths(common_dir) | set(allowed_start_paths(settings)))
     roots = sorted({SKILL_ROOT, *_recorded(common_dir, SKILL_ROOT_KEY), *_left_recorded(common_dir, SKILL_ROOT_KEY), *hook_roots(settings)})
@@ -715,9 +773,21 @@ def rearmed_hashes(settings: dict, common_dir, scalar=None) -> frozenset[str]:
 
 def recorded_start_paths(common_dir) -> frozenset[str]:
     """Every start path an entry of a segment record of the repository whose git common dir is `common_dir` holds,
-    in any segment: those an arming of this repository wrote an allow rule for. In a moved or a copied folder, those the
-    records below the state root pin copy 1 still names hold too. A record that cannot be read adds none."""
+    in any segment: those an arming of this repository wrote a kernel-form allow rule for. In a moved or a copied folder,
+    those the records below the state root pin copy 1 still names hold too. A record that cannot be read adds none."""
     return _recorded(common_dir, "start_path") | _left_recorded(common_dir, "start_path")
+
+
+def arming_rules(common_dir) -> frozenset[str]:
+    """Every allow rule UCG's arming wrote for the repository whose git common dir is `common_dir`, told by its segment
+    records: the kernel-form rule of each start path (recorded_start_paths), and the rule of each entry of ALLOWLIST_KEY
+    that the run values of any entry of a record hold, in any segment, those a later value took the place of among them. In
+    a moved or a copied folder, those the records below the state root pin copy 1 still names hold too. A value that is no
+    list of texts adds none, since no rule was written for it, and neither does a record that cannot be read."""
+    root = old_root(common_dir)
+    records = [_every_entry(common_dir), *([] if root is None else [_every_entry(common_dir, root)])]
+    commands = {command for entries in records for entry in entries for command in allowlist_entries(entry.get(ucg_records.WORKFLOW_VALUES))}
+    return frozenset({entry_rule(command) for command in commands} | {allow_rule(path) for path in recorded_start_paths(common_dir)})
 
 
 def _left_recorded(common_dir, key: str) -> frozenset[str]:
@@ -729,22 +799,25 @@ def _left_recorded(common_dir, key: str) -> frozenset[str]:
 def _recorded(common_dir, key: str, root: Path | None = None) -> frozenset[str]:
     """Every text an entry of a segment record of the repository whose git common dir is `common_dir` holds under
     `key`, in any segment. A record that cannot be read adds none. With `root`, the records below that state root."""
+    return frozenset(entry[key] for entry in _every_entry(common_dir, root) if isinstance(entry.get(key), str))
+
+
+def _every_entry(common_dir, root: Path | None = None) -> list[dict]:
+    """Every entry of every segment record of the repository whose git common dir is `common_dir` that can be read. With
+    `root`, of the records below that state root."""
     segments = path_below(root, "segment-record", common_dir, segment_id="any", name=pin_common.SEGMENT_RECORD).parent.parent
     try:
         names = os.listdir(segments)
     except OSError:
-        return frozenset()
-    found: set[str] = set()
+        return []
+    found: list[dict] = []
     for name in names:
         if not pin_common.SEGMENT_ID.fullmatch(name):
             continue
         path = path_below(root, "segment-record", common_dir, segment_id=name, name=pin_common.SEGMENT_RECORD)
-        try:
-            entries = record_io.read_lines(path, schema=pin_common.SEGMENT_SCHEMA)
-        except (OSError, record_io.RecordError):
-            continue
-        found.update(entry[key] for entry in entries if isinstance(entry.get(key), str))
-    return frozenset(found)
+        with contextlib.suppress(OSError, record_io.RecordError):
+            found += record_io.read_lines(path, schema=pin_common.SEGMENT_SCHEMA)
+    return found
 
 
 class ArmedFrom(NamedTuple):
@@ -828,10 +901,10 @@ def _write(settings_file: Path, settings: dict) -> None:
         raise
 
 
-def armed_settings(settings: dict, start_path: str, common_dir, skill_root: str = SKILL_ROOT, scalar=None) -> dict:
+def armed_settings(settings: dict, start_path: str, common_dir, skill_root: str = SKILL_ROOT, scalar=None, entries=()) -> dict:
     """What step 4 writes in a local settings file that holds `settings`, as `read_settings` read it: UCG's hooks
-    armed in the kernel start form on `start_path`, naming the hook scripts of `skill_root`, and its allow rule. The
-    common dir those commands pass is `scalar`, `common_dir` where it is None."""
+    armed in the kernel start form on `start_path`, naming the hook scripts of `skill_root`, its allow rule, and the rule
+    of each of `entries` (entry_rule). The common dir those commands pass is `scalar`, `common_dir` where it is None."""
     hooks = {}
     for event, groups in settings.get("hooks", {}).items():
         kept = []
@@ -848,10 +921,14 @@ def armed_settings(settings: dict, start_path: str, common_dir, skill_root: str 
     hooks.setdefault("Stop", []).append({"hooks": [{"type": "command", "command": stop}]})
     permissions = dict(settings.get("permissions", {}))
     rule = allow_rule(start_path)
-    # An earlier arming's rule is replaced: the rule of a start path a segment record of this repository holds. One of
-    # the same form for another interpreter, which no record holds, is the operator's own and stays.
-    earlier = {allow_rule(path) for path in recorded_start_paths(common_dir)} | {rule}
-    permissions["allow"] = [entry for entry in permissions.get("allow", []) if entry not in earlier] + [rule]
+    commands = entry_rules(entries)
+    # An earlier arming's kernel rule is replaced: the rule of a start path a segment record of this repository holds. One
+    # of the same form for another interpreter, which no record holds, is the operator's own and stays, and so does one an
+    # entry has written now. Every other rule stays where it is, the one of an entry given no more among them, so an arming
+    # made again leaves the list as it was.
+    earlier = ({allow_rule(path) for path in recorded_start_paths(common_dir)} - set(commands)) | {rule}
+    kept = [each for each in permissions.get("allow", []) if each not in earlier]
+    permissions["allow"] = [*kept, *(each for each in commands if each not in kept and each != rule), rule]
     return {**settings, "hooks": hooks, "permissions": permissions}
 
 
@@ -896,18 +973,19 @@ def armed_fields(project_root, skill_root: str = SKILL_ROOT) -> dict:
 
 
 def arm(
-    project_root, common_dir, start_path: str, settings: ArmedFrom | None = None, skill_root: str = SKILL_ROOT, scalar=None
+    project_root, common_dir, start_path: str, settings: ArmedFrom | None = None, skill_root: str = SKILL_ROOT, scalar=None, entries=()
 ) -> dict:
-    """Launch step 4: arm UCG's hooks in the kernel start form and the allow rule of `start_path` in the local settings
-    files an arming in the checkout at `project_root` writes, in their order (settings_layers.local_files), starting from
-    `settings` as `read_settings` read them (read now when None), the hook commands naming the hook scripts of the skill
-    copy at `skill_root` (this copy unless given) and passing `scalar`, `common_dir` where it is None. It gives the file the
-    pin reads, each file written, the hook commands and the rule. Raises ArmingError."""
+    """Launch step 4: arm UCG's hooks in the kernel start form, the allow rule of `start_path` and the rule of each of
+    `entries`, the commands of the run values (allowlist_entries), in the local settings files an arming in the checkout at
+    `project_root` writes, each in one write, in their order (settings_layers.local_files), starting from `settings` as
+    `read_settings` read them (read now when None), the hook commands naming the hook scripts of the skill copy at
+    `skill_root` (this copy unless given) and passing `scalar`, `common_dir` where it is None. It gives the file the pin
+    reads, each file written, the hook commands, the kernel's rule and those of the entries. Raises ArmingError."""
     settings = read_settings(project_root) if settings is None else settings
     guard, stop = (hook_command(start_path, hook, scalar or common_dir, skill_root) for hook in (GUARD_HOOK, STOP_HOOK))
     for settings_file, held in settings.held.items():
         try:
-            _write(settings_file, armed_settings(held, start_path, common_dir, skill_root, scalar))
+            _write(settings_file, armed_settings(held, start_path, common_dir, skill_root, scalar, entries))
         except OSError as error:
             raise _refused(settings_file, f"writing it failed ({type(error).__name__}: {error})") from None
     written = [str(path) for path in settings.held]
@@ -917,6 +995,7 @@ def arm(
         "guard": guard,
         "stop": stop,
         "allow_rule": allow_rule(start_path),
+        "entry_rules": entry_rules(entries),
     }
 
 

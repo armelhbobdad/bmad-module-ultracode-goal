@@ -121,6 +121,8 @@ neither does `--rollup` or `--assert-armed`.
     start form, the recorded start path then `-I -S -B`, the hook and the
     common dir as its one argument, in place of every UCG hook entry an
     earlier arming left, 8.0.0's included, and the allow rule of that form,
+    and in the same write the allow rule of each command the run values it records hold
+    under `allowlist_commands`, `Bash(<entry>:*)`,
     in the local settings file, in a linked worktree the main checkout's or both
     where that one holds UCG's hooks (step 4, `lib/launch_steps.py`); writes the new
     segment's launch plan-row record, the story rows of `--epic` in `sprint-status.yaml`
@@ -198,6 +200,13 @@ neither does `--rollup` or `--assert-armed`.
     segment prints the same keys at the top of its report, from the current
     segment's record, where the repository has one. A new value takes effect
     at the next segment launch.
+  - Each launch whose run values give no commands to write an allow rule for
+    (no `allowlist_commands`, or one that is no list of texts) writes the
+    kernel's own allow rule alone, and prints one line under
+    `allowlist_commands_fallback` that names what stood where, in the printed
+    JSON and never on stderr; an empty list is a list of texts, and prints
+    none. A pin break takes them from its own option where that holds the
+    key, else from the segment's record.
   - Each launch prints, under `changes`, every change of the interpreter's
     start path, real path or version, and of a `git` or `gh` path or real
     path, with the old and the new value, against what the last completed
@@ -501,7 +510,9 @@ record that reads, at which a start stops as it does without this check.
 The approvals saved in the segment are the entries of `permissions.allow` in the
 local settings files (`paths`; two in a linked worktree, their lists taken
 together) added since the launch of the current segment, with those
-removed, each as it stands (`added`, `removed`); no pin break and no re-arm after
+removed, each as it stands (`added`, `removed`), but for the allow rules UCG's own
+arming wrote, which no person approved, told by the start paths and the entries the
+segment records hold (`launch_steps.arming_rules`); no pin break and no re-arm after
 that launch moves what they are told against. The pin leaves that one list out,
 since Claude Code writes an approval there in the middle of a story, so they fail
 nothing. Where they cannot be told, both are null and `unread` says why.
@@ -3969,8 +3980,9 @@ def _assert_saved_approvals(project_root: Path, place: _Place) -> dict:
     it has no `ok`.
 
     It holds whether it was `asked`, false on a repository with no pin witness and in no repository; the `segment` whose
-    launch the list is told against; the `paths` of the settings files read; `added` and `removed`, each entry as it stands,
-    both null where what changed is not known; and, under `unread`, the file or the folder that keeps it so, and why."""
+    launch the list is told against; the `paths` of the settings files read; `added` and `removed`, each entry as it stands
+    and none that UCG's own arming wrote, both null where what changed is not known; and, under `unread`, the file or the
+    folder that keeps it so, and why."""
     settings = settings_layers.local_files(project_root).there
     check: dict = {
         "asked": place.common_dir is not None or place.untold is not None,
@@ -5006,6 +5018,14 @@ def _recorded_limit_shown(project_root: Path) -> dict:
     return _limit_shown(ucg_records.recorded_limit(common_dir, segment), f"the record of {segment}")
 
 
+def _allowlist_shown(values: dict | None, source: str) -> dict:
+    """What a launch or a pin break prints of the commands its arming wrote an allow rule for, where the run values
+    `values` (None for none), read from `source`, give none: the line that says why, under launch_steps.ALLOWLIST_FALLBACK,
+    in the report's JSON and never on stderr; nothing where they give a list of texts."""
+    line = launch_steps.no_allowlist(values or {}, source)
+    return {} if line is None else {launch_steps.ALLOWLIST_FALLBACK: line}
+
+
 def _segment_fields(project_root: Path, found: dict, workflow_values: dict | None, skill_root: str) -> list[dict]:
     """The segment-record entries of step 3's result, the first naming the checkout step 4 armed and the skill root
     its hook commands name, and of the `--workflow-values` option."""
@@ -5131,8 +5151,9 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     as the source of the start path and the run values. Given no `--workflow-values`, it carries forward the run
     values the current segment's record holds (launch_steps.recorded_workflow_values) into the new one's, each folder of
     the project moved to its place in the checkout this launch is made in, which it arms, so that a run of any checkout
-    finds its own from there; the tips it records, the Epic branch's prefix and the limit on failed rounds are read from
-    them. Its `launch` entry records that
+    finds its own from there; the tips it records, the Epic branch's prefix, the limit on failed rounds and the commands its
+    arming writes an allow rule for (launch_steps.allowlist_entries) are read from them, and where they give no such
+    commands it prints the line that says why (_allowlist_shown). Its `launch` entry records that
     limit (ucg_records.read_limit), and it prints it, with the line that says where it read as the default and why
     (_limit_shown). Its step 3 keeps what the current segment's record holds,
     the one the hooks were last armed from, in a moved or a copied folder the one below the state root pin copy 1 still
@@ -5193,7 +5214,8 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     last = {} if launched is None else launch_steps.recorded_fields(common_dir, launched, nulls=True)
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
     skill_root = launch_steps.own_skill_root(project_root, common_dir) if rulings else launch_steps.SKILL_ROOT
-    launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings, skill_root)
+    entries = launch_steps.allowlist_entries(options.workflow_values)
+    launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings, skill_root, entries=entries)
     pin_common.level_histories(common_dir)
     breaks_and_rearms = _end_segment(common_dir, launched, undecidable)
     # Past every segment folder, not only the current segment: a folder a stopped launch left, whose record does not
@@ -5269,6 +5291,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         "step_log_listing": listing,
         "breaks_and_rearms": breaks_and_rearms,
         **_limit_shown(limit, source),
+        **_allowlist_shown(options.workflow_values, source),
     }
 
 
@@ -5291,14 +5314,23 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
     and the pin's), the `pin-write` entry, pin copy 1, pin copy 2, the pin-history entry, which holds what the operator's
     ruling says (_written_ruling), and last the `pin-break-consumed` entry, which carries the hashes of the step-log
     entries it consumes: a pin break stopped after any write leaves the ruling pending, and the next preflight runs it
-    again. It prints the limit on failed rounds the segment's launch recorded, which it keeps whatever its options hold."""
+    again. It prints the limit on failed rounds the segment's launch recorded, which it keeps whatever its options hold.
+
+    Its arming writes an allow rule for each command of the run values the segment record holds once its own entry stands
+    there: its option's where that holds the key, else the recorded ones, so that no record names commands whose rules were
+    not written. Where they give none it prints the line that says why (_allowlist_shown)."""
     settings = launch_steps.read_settings(project_root)
     pin_common.read_inputs(project_root, segment)
+    given, key = options.workflow_values, launch_steps.ALLOWLIST_KEY
+    values = {**launch_steps.recorded_workflow_values(common_dir, segment), **(given or {})}
+    option, record = "the --workflow-values object of this pin break", f"the record of {segment}"
+    source = option if key in (given or {}) else record if given is None or key in values else f"{option} or in {record}"
     recorded = launch_steps.recorded_fields(common_dir, segment)
     # What the last launch recorded, a null included, read before this one's entry: the changes are told against it.
     last = launch_steps.recorded_fields(common_dir, segment, nulls=True)
     found, remote = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded), _remote(project_root)
-    launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings)
+    entries = launch_steps.allowlist_entries(values)
+    launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings, entries=entries)
     manifest = pin_common.manifest(project_root, segment)
     listing, listing_digest = launch_steps.list_step_log(common_dir, segment, since=segment)
     pinned = _completed_pins(_segment_record(common_dir, segment))
@@ -5343,7 +5375,8 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
         "consumed": consumed,
         "step_log_listing": listing,
         # The limit the segment's launch recorded, which a pin break keeps: it reads none from its option.
-        **_limit_shown(ucg_records.recorded_limit(common_dir, segment), f"the record of {segment}"),
+        **_limit_shown(ucg_records.recorded_limit(common_dir, segment), record),
+        **_allowlist_shown(values, source),
     }
 
 
@@ -5662,8 +5695,9 @@ def main(argv: list[str] | None = None) -> int:
         type=json_object,
         default=None,
         help="Normal mode only: a JSON object of the resolved [workflow] values a segment launch records in the "
-        "segment record (the values hooks read, the trace output folder, and TEA's test-artifacts root among them). "
-        "Left out, the launch records none.",
+        "segment record (the values hooks read, the trace output folder, TEA's test-artifacts root, and "
+        f"{launch_steps.ALLOWLIST_KEY}, the commands its arming writes an allow rule for, among them). Left out, the launch "
+        "records those the current segment's record holds, and none where it holds none.",
     )
     parser.add_argument(
         "--epic-branch-prefix",
