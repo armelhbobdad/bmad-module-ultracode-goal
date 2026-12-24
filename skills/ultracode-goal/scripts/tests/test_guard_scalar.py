@@ -437,10 +437,17 @@ def _has_pin_problems(where: str, copy: list[str] | None, library: list[str] | N
     return problems
 
 
+# The line that gives a run its folders at their place in its own checkout, and one that gives them as recorded.
+_FOLDERS_AS_HELD = (
+    "            values.update({key: _in_checkout(value, top, here) if key in FOLDER_VALUES else value for key, value in held.items()})",
+    "            values.update(held)",
+)
 # Each seeded case: the hook, the line of its fenced copy it changes and what that line becomes.
 _SEEDED_COPIES = {
     "seeded-guard-resolver-copy-with-one-line-changed": (_GUARD, _RESOLVER_FENCE, "_KEY_LENGTH = 16", "_KEY_LENGTH = 15"),
     "seeded-stop-hook-resolver-copy-with-one-line-changed": (_STOP_HOOK, _RESOLVER_FENCE, "_KEY_LENGTH = 16", "_KEY_LENGTH = 15"),
+    "seeded-guard-copy-with-the-folders-of-a-run-as-held": (_GUARD, _RESOLVER_FENCE, *_FOLDERS_AS_HELD),
+    "seeded-stop-hook-copy-with-the-folders-of-a-run-as-held": (_STOP_HOOK, _RESOLVER_FENCE, *_FOLDERS_AS_HELD),
     "seeded-guard-has-pin-copy-with-one-line-changed": (
         _GUARD,
         _HAS_PIN_FENCE,
@@ -680,8 +687,8 @@ _OUTSIDE = "kernel-form-values-of-the-armed-repository-from-a-repository-outside
 _SEEDED_WORKING_FOLDER = "seeded-guard-copy-that-reads-the-values-through-the-working-folder"
 # The line of the guard that reads the values from the armed repository's record, and what the seeded copy reads in
 # its place: the record of the repository whose top is the working folder.
-_VALUES_READ = "    for entry in _record_entries(_pinned_common_dir()):\n"
-_VALUES_READ_HERE = '    for entry in _record_entries(os.path.join(os.getcwd(), ".git")):\n'
+_VALUES_READ = "    return workflow_values(_record_entries(_pinned_common_dir()), _run_checkout())\n"
+_VALUES_READ_HERE = '    return workflow_values(_record_entries(os.path.join(os.getcwd(), ".git")), _run_checkout())\n'
 _LATER_ENTRY = "kernel-form-later-entry-holding-another-protected-branch"
 _EIGHT_X_FORM = "eight-x-form-on-a-pinned-repository-whose-record-holds-other-values"
 _NO_WITNESS = "a-repository-with-no-pin-witness"
@@ -801,8 +808,8 @@ _SEEDED_LACKING = {
     ),
     "seeded-guard-copy-that-keeps-eight-x-values-with-no-start-path": (
         _NO_START_PATH,
-        "    if _pinned_common_dir() is None:\n        return None\n    values: dict = {}\n",
-        "    if _kernel_start() is None:\n        return None\n    values: dict = {}\n",
+        f"    if _pinned_common_dir() is None:\n        return None\n{_VALUES_READ}",
+        f"    if _kernel_start() is None:\n        return None\n{_VALUES_READ}",
     ),
     "seeded-guard-copy-that-lets-kernel-calls-through-with-no-start-path": (
         _NO_START_PATH,

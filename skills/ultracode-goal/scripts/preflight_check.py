@@ -125,7 +125,8 @@ neither does `--rollup` or `--assert-armed`.
     (step 5); hashes the manifest (step 6); writes the segment record (step
     7): the interpreter, the `git` and `gh` paths and the `--workflow-values`
     object when given, else the run values the current segment's record holds
-    (each key from the latest entry that holds it, as the guard reads them),
+    (each key from the latest entry that holds it, as the guard reads them, a
+    folder of the project at its place in the checkout this launch is made in),
     carried forward where it holds any, written first of all the new segment's folder holds
     (before step 5), so a launch cut off at any later write leaves a latest
     segment folder whose record names the start path and the run values,
@@ -554,7 +555,8 @@ it begins no record afresh, and counts no failed round. The entry holds:
     story's gate files, under the run record's gate profile, in the trace
     output folder, the folder its sweep left its marker in
     (implementation_artifacts) and, in production, TEA's test-artifacts
-    folder, each as the segment record holds it; `unreadable`, with its
+    folder, each as the segment record holds it, at its place in the checkout
+    the run was launched in; `unreadable`, with its
     reasons, where that verdict cannot be had; and, for a verdict that lets the
     story through, the number of the story's gate-start entries then on record,
     `gate_starts`, unless that record does not read;
@@ -4640,8 +4642,10 @@ def story_outcome(project_root: Path, common_dir: Path, segment: str, run: dict,
     gate files, with its reasons, under the gate profile of the run record `run`. The files are the story's gate
     decision in the trace output folder, the marker of its sweep, `.tests-ran-<story>`, in the implementation-artifacts
     folder and, in production, its `nfr-assessment-<story>.md` and `test-review-<story>.md` in TEA's test-artifacts
-    folder, each folder as the record of the segment `segment` holds it. A marker that is missing or names no scope
-    counts as in the gate's own call.
+    folder. Each folder is the one the record of the segment `segment` holds, at its place in the checkout the run record
+    names (launch_steps.recorded_workflow_values), there or not, and as recorded where that names none; `project_root`,
+    the project in that checkout, is what a folder named from the project root and a relative one are resolved against.
+    A marker that is missing or names no scope counts as in the gate's own call.
 
     The outcome is `unreadable`, its reasons saying why, where there is no such verdict: a gate profile UCG does not
     know, a folder the segment record does not hold, an assessment that is not there, or a gate decision that is
@@ -4655,7 +4659,7 @@ def story_outcome(project_root: Path, common_dir: Path, segment: str, run: dict,
     profile = run.get("gate_profile")
     if profile not in PROFILES:
         return told(ucg_records.UNREADABLE, [f"the run record holds no gate profile UCG knows: {profile!r}"])
-    values = launch_steps.recorded_workflow_values(common_dir, segment)
+    values = launch_steps.recorded_workflow_values(common_dir, segment, run.get("checkout"))
     needed = ("trace_output_dir", "implementation_artifacts", *(("test_artifacts",) if profile == "production" else ()))
     missing = [name for name in needed if not isinstance(values.get(name), str) or not values[name]]
     if missing:
@@ -5074,8 +5078,10 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     the segment record's entries of step 3's result written before anything else lands in the new segment's folder:
     every reader takes the latest segment folder that holds a record that reads as the current segment and its record
     as the source of the start path and the run values. Given no `--workflow-values`, it carries forward the run
-    values the current segment's record holds (launch_steps.recorded_workflow_values) into the new one's, the tips it
-    records, the Epic branch's prefix and the limit on failed rounds read from them. Its `launch` entry records that
+    values the current segment's record holds (launch_steps.recorded_workflow_values) into the new one's, each folder of
+    the project moved to its place in the checkout this launch is made in, which it arms, so that a run of any checkout
+    finds its own from there; the tips it records, the Epic branch's prefix and the limit on failed rounds are read from
+    them. Its `launch` entry records that
     limit (ucg_records.read_limit), and it prints it, with the line that says where it read as the default and why
     (_limit_shown). Its step 3 keeps what the current segment's record holds,
     the one the hooks were last armed from, in a moved or a copied folder the one below the state root pin copy 1 still
@@ -5112,8 +5118,9 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     source = "the --workflow-values object of this segment launch"
     if options.workflow_values is None:
         # Given no --workflow-values, as a launch run by hand from a refusal's next step is, it carries forward the run
-        # values the current segment's record holds, so the new segment keeps the protection the run was given.
-        carried = launch_steps.recorded_workflow_values(common_dir, previous)
+        # values the current segment's record holds, so the new segment keeps the protection the run was given. Its
+        # folders are those of the checkout armed then: they go to their place in the one this launch arms.
+        carried = launch_steps.recorded_workflow_values(common_dir, previous, launch_steps.top_level(project_root))
         source = "the run values of this segment launch, which was given no --workflow-values and found none to carry forward"
         if carried:
             options = _launch_options(options.epic, options.impl_artifacts, options.epic_branch_prefix, carried)

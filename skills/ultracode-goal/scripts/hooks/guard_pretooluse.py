@@ -425,7 +425,10 @@ Config resolution, in one of two forms (see _kernel_values):
   branch prefix from the segment record of the repository its common-dir
   argument names, each from the latest entry whose `workflow_values` object
   holds it (the values a segment launch records from preflight's
-  `--workflow-values`). It reads none of them from its environment or from
+  `--workflow-values`). It reads the two folders at their place in the
+  checkout of the run the calling session belongs to, since the record holds
+  those of the one checkout that was armed, and as recorded for a session of
+  no run. It reads none of the four from its environment or from
   the hook input's working folder, so its hook command carries no environment
   assignment. A value the record lacks, or holds in another shape, and every
   value where no segment folder holds a readable record, reads as
@@ -896,7 +899,8 @@ def git_call(
 # This hook imports nothing from lib/ (module docstring), so it keeps its own
 # copy of the record resolver, lib/ucg_records.py, between the two fence
 # lines below: the parts of it the start-time self-check, the handoff slots, the
-# attended steps and the run rules (run_of, run_rules_apply) need, each line the
+# folders of a run (workflow_values), the attended steps and the run rules
+# (run_of, run_rules_apply) need, each line the
 # module's own, in the module's order, its reader of `.git` left out, since the
 # hook is handed its common dir. The log_entries they call is the one fenced
 # further below. What the attended steps read beyond it stands in their section.
@@ -1208,8 +1212,9 @@ _RUN_SCHEMA = 1
 # The entries of the run-history chain that open a run and that end it.
 RUN_LAUNCH_ENTRY = "run-launch"
 RUN_END_ENTRY = "run-end"
-# The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost.
-LAUNCH_FIELDS = ("run_id", "segment", "session_id", "pid", "start_time", "mode", "written_at")
+# The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost. Whose
+# run it is, and what its stories' outcomes are read by: its Epic, its checkout and its gate profile.
+LAUNCH_FIELDS = ("run_id", "segment", "epic", "session_id", "pid", "start_time", "checkout", "mode", "gate_profile", "written_at")
 # The kind of each value the rules below read of a run record, its run id and its time apart.
 _RUN_RECORD_KINDS = {"schema": int, "epic": str, "session_id": str, "pid": int, "start_time": int}
 
@@ -1239,11 +1244,92 @@ def read_run_record(common_dir: str | os.PathLike, run_id: str) -> dict | None:
 
 def launched_record(common_dir: str | os.PathLike, entry: dict) -> dict | None:
     """The record of the run the launch entry `entry` opened; None where it is lost: it does not read
-    (read_run_record), or it differs from the entry in a field the entry repeats."""
+    (read_run_record), or it differs from the entry in a field the entry repeats, its Epic, its checkout and its gate
+    profile among them. One that both hold alike, or both lack, does not differ."""
     record = read_run_record(common_dir, entry.get("run_id"))
     if record is None or any(record.get(name) != entry.get(name) for name in LAUNCH_FIELDS):
         return None
     return record
+
+
+# ---------------------------------------------------------------------------
+# The folders of a run
+# ---------------------------------------------------------------------------
+
+# The key an entry of a segment record holds run values under, and those of them that name a folder of the project.
+WORKFLOW_VALUES = "workflow_values"
+FOLDER_VALUES = ("implementation_artifacts", "test_artifacts", "trace_output_dir")
+# The keys an entry that arms UCG's hooks names the project root it armed them in under, by its real path, and the place
+# of that project below the top of its checkout, `.` at the top.
+ARMED_CHECKOUT_KEY = "armed_checkout"
+ARMED_PLACE_KEY = "armed_place"
+# What a run value names the project root of the run by.
+_PROJECT_ROOT_TOKEN = "{project-root}"
+
+
+def _real_path(path: object) -> Path | None:
+    """The real path of `path`, there or not; None where it is no absolute path as text, or one no path can hold."""
+    try:
+        return Path(os.path.realpath(path)) if isinstance(path, str) and os.path.isabs(path) else None
+    except ValueError:
+        return None
+
+
+def checkout_top(armed: str, place: object) -> Path:
+    """The top of the checkout that holds the project root `armed`, one an entry of a segment record armed, whose `place`
+    below that top the entry holds: `armed` without it, which is told of a checkout that is gone too. A place counts where
+    it is a relative path with no `..` whose parts are the last ones of `armed`. Without one, the top is the first folder at
+    or above `armed` that holds a `.git`, while `armed` is a folder; else `armed` itself."""
+    folder = Path(armed)
+    below = Path(place).parts if isinstance(place, str) and place and not os.path.isabs(place) else None
+    if below is not None and ".." not in below and folder.parts[len(folder.parts) - len(below) :] == below:
+        return Path(*folder.parts[: len(folder.parts) - len(below)])
+    above = (folder, *folder.parents) if os.path.isdir(folder) else ()
+    return next((candidate for candidate in above if os.path.lexists(candidate / ".git")), folder)
+
+
+def _parts_below(folder: str, top: Path | None) -> tuple[str, ...] | None:
+    """The parts of the absolute path `folder` below the folder whose real path is `top`, as they are written, a link among
+    them included; None where none of the folders the path goes through is that one, or `top` is None."""
+    parts = Path(folder).parts
+    # What stands before a `..` is no folder above the one the path names.
+    first = max((index for index, part in enumerate(parts) if part == ".."), default=0) + 1
+    return next((parts[end:] for end in range(first, len(parts) + 1) if _real_path(str(Path(*parts[:end]))) == top), None)
+
+
+def _in_checkout(folder: object, top: Path | None, checkout: Path | None) -> object:
+    """The recorded folder `folder` of a project whose checkout has its top at `top`, None for no checkout, at its place in the
+    checkout `checkout`, or as it is where workflow_values says that it stays."""
+    if checkout is None or top == checkout or _real_path(folder) is None or _PROJECT_ROOT_TOKEN in folder:
+        return folder
+    below = _parts_below(folder, top)
+    if below is None or (top in checkout.parents and _parts_below(folder, checkout) is not None):
+        return folder
+    return str(checkout.joinpath(*below))
+
+
+def workflow_values(entries: list[dict], checkout: object) -> dict:
+    """The run values the entries `entries` of a segment record hold, as a run launched in `checkout` reads them: for each
+    key of a `workflow_values` object, the value the latest entry whose object holds it gives, each folder of FOLDER_VALUES
+    at its place in `checkout`.
+
+    Each of those is told on its own, from the checkout that was armed when it was recorded: the one the latest entry at or
+    before the value's own arms, that entry included. Its path below the top of that checkout (checkout_top) is kept as it
+    is written, and a folder given through a link that leads to the checkout lies in it too. The folders are told by their
+    paths alone, there or not.
+
+    A folder stays as recorded where `checkout` is no absolute path, as where a session belongs to no run; where no entry
+    armed a checkout yet, or armed `checkout` itself; where it lies outside the armed checkout; where it is no absolute
+    path or names `{project-root}`, which its reader resolves against the run's own project root; and where it lies in
+    `checkout` already, a checkout inside the armed one."""
+    here, top, values = _real_path(checkout), None, {}
+    for entry in entries:
+        if isinstance(entry.get(ARMED_CHECKOUT_KEY), str):
+            top = _real_path(str(checkout_top(entry[ARMED_CHECKOUT_KEY], entry.get(ARMED_PLACE_KEY))))
+        held = entry.get(WORKFLOW_VALUES)
+        if isinstance(held, dict):
+            values.update({key: _in_checkout(value, top, here) if key in FOLDER_VALUES else value for key, value in held.items()})
+    return values
 
 
 # ---------------------------------------------------------------------------
@@ -1816,28 +1902,56 @@ def _own_start() -> str | None:
 # the Epic branch prefix from the segment record of the repository its armed
 # scalar names, read through the fenced resolver copy: each from the latest
 # entry of the current segment's record whose `workflow_values` object holds it,
-# the object a segment launch writes from preflight's `--workflow-values`. There
-# it reads none of them from its environment or from the hook input's working
-# folder, so its hook command carries no environment. Elsewhere (8.0.0's
-# command form, or a repository with no pin witness) each reader below reads
-# 8.0.0's value from its environment, as 8.0.0 does.
-_WORKFLOW_VALUES = "workflow_values"
+# the object a segment launch writes from preflight's `--workflow-values`. The
+# record holds the two folders of one checkout, the one armed when they were
+# recorded, and a run of another, one in a linked worktree say, has its own:
+# they are read at their place in the checkout of the run the calling session
+# belongs to (the fenced workflow_values and run_of), whether that run has
+# ended or not. A session of no run, or of one whose record is lost, has them
+# as recorded. There the guard reads none of the four from its environment or
+# from the hook input's working folder, so its hook command carries no
+# environment. Elsewhere (8.0.0's command form, or a repository with no pin
+# witness) each reader below reads 8.0.0's value from its environment, as 8.0.0
+# does, and no run is looked for.
+
+# The hook input this process decides on, once _decide has read it: whose run's folders the guard reads turns on it.
+_judged_events: list[dict] = []
+# The fenced reading of a log, which `_run_log` below calls once for each log.
+_read_run_log = _run_log
+
+
+@functools.lru_cache(maxsize=None)
+def _run_log_once(kind: str, common_dir: str) -> list[dict] | None:
+    return _read_run_log(kind, common_dir)
+
+
+def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:  # noqa: F811  (binds the name the fenced functions call again)
+    """The fenced _run_log, each log read once in a guard call, so that every rule of the call judges the same runs: the
+    chain a launch or an end appends to meanwhile is the next call's. Loaded as a module, where no hook command armed it
+    and one process asks for many repositories in turn, each call reads anew."""
+    return _read_run_log(kind, common_dir) if _armed_scalar() is None else _run_log_once(kind, str(common_dir))
+
+
+def _run_checkout() -> str | None:
+    """The checkout of the run the calling session belongs to (the fenced run_of), as its record names it; None where the
+    session belongs to none, or to one whose record is lost or names none. Raises where the hook input is not read yet:
+    no value may be read before it is known whose it is, and the call is refused (main)."""
+    if not _judged_events:
+        raise RuntimeError("a value of the segment record was asked for before the hook input was read")
+    run = run_of(_pinned_common_dir(), _judged_events[-1], _session_process())
+    return None if run is None else run.get("checkout")
 
 
 @functools.lru_cache(maxsize=1)
 def _kernel_values() -> dict | None:
     """The values the guard reads while the kernel start form is in force: for each key of a `workflow_values` object
-    in the armed repository's current segment record, the value the latest entry whose object holds it gives; none
-    where no segment folder holds a readable record. None elsewhere, where the guard reads 8.0.0's values from its
-    environment: never on a pinned repository, whatever its segment folders hold."""
+    in the armed repository's current segment record, the value the latest entry whose object holds it gives, its
+    folders at their place in the checkout of the calling session's run; none where no segment folder holds a readable
+    record. None elsewhere, where the guard reads 8.0.0's values from its environment: never on a pinned repository,
+    whatever its segment folders hold."""
     if _pinned_common_dir() is None:
         return None
-    values: dict = {}
-    for entry in _record_entries(_pinned_common_dir()):
-        held = entry.get(_WORKFLOW_VALUES)
-        if isinstance(held, dict):
-            values.update(held)
-    return values
+    return workflow_values(_record_entries(_pinned_common_dir()), _run_checkout())
 
 
 def _recorded_folder(values: dict, key: str) -> Path | None:
@@ -9776,6 +9890,7 @@ def _decide() -> None:
             "closed) rather than let through unchecked."
         )
     event = _monitor_as_bash(event)
+    _judged_events.append(event)
 
     # UCG's records, on a pinned repository: a file tool's call here, before every other gate; a Bash command below,
     # after the gates on hook scripts and kernel calls, so a deny there names its own rule.

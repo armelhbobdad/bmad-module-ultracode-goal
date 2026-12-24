@@ -346,6 +346,7 @@ def test_carrier_entry_appended(launch_repository, tmp_path):
     assert all(entry["segment"] == pinned.segment and entry["pin_history_hashes"] == carried for entry in (opened, written, closed))
     assert opened["pin_digest"] == written["pin_digest"] == _pins(pinned)[0]["pin_digest"]
     assert closed["consumed_step_log_entries"] == [_digest(ruling)]
+    assert (opened["armed_checkout"], opened["armed_place"]) == (os.path.realpath(pinned.repo), ".")
     # The current segment's record carried the hash before either copy held the line.
     appended = [call for call in json.loads(trace.read_text(encoding="utf-8")) if call["path"] in map(str, _histories(pinned))]
     assert len(appended) == 2 and all(carried[0] in call["carried"] for call in appended)

@@ -33,6 +33,9 @@ on, the stories a segment gated, and the entry of each start of a run.
   segment's record holds, whatever the default folders, an older segment's, the
   call's own option or another run's record names; and what cannot be
   recomputed, unreadable with its reason.
+- `test_a_start_whose_run_record_is_lost_records_no_outcome`: with the run's
+  record changed in its gate profile or its checkout, which its launch entry
+  holds too, the start is in no run, names no outcome and is RED for the record.
 - `test_current_story_from_entry`: the latest start of the session's run,
   whatever `.current-story` says, and whatever another run, a session in no run
   or an older segment recorded.
@@ -623,9 +626,18 @@ def _without(*names: str):
     return lambda pinned_values: {name: value for name, value in pinned_values.items() if name not in names}
 
 
+def _rewritten(pinned: _Pinned, run: dict, *left_out: str, alike: bool, **fields) -> None:
+    """Change the record of `run` and, with `alike`, its launch entry too (launched_run.py)."""
+    chain_file = pinned.common_dir / "ucg" / "run-history.jsonl"
+    _helper("launched_run")._rewritten(pinned.state_root / "runs", chain_file, run, *left_out, alike=alike, **fields)
+
+
 def _bad_profile(pinned: _Pinned, run: dict) -> None:
-    path = pinned.state_root / "runs" / f"{run['run_id']}.json"
-    path.write_text(json.dumps(dict(run, gate_profile="sample-profile")), encoding="utf-8")
+    _rewritten(pinned, run, alike=True, gate_profile="sample-profile")
+
+
+def _no_checkout(pinned: _Pinned, run: dict) -> None:
+    _rewritten(pinned, run, "checkout", alike=True)
 
 
 def _not_json(pinned: _Pinned, run: dict) -> None:
@@ -667,7 +679,9 @@ _RECOMPUTED = {
         "unreadable",
         f"test-review-{_FIRST}.md",
     ),
-    "a-run-record-of-no-profile-ucg-knows": ("light", _bad_profile, "unreadable", "'sample-profile'"),
+    "a-run-of-no-profile-ucg-knows": ("light", _bad_profile, "unreadable", "'sample-profile'"),
+    # The start reads its own project's files, and the folders as the segment record holds them.
+    "a-run-that-names-no-checkout": ("light", _no_checkout, "advance", ""),
 }
 # Each case of what the segment record holds: the workflow values the launch recorded, the profile, the outcome and
 # what its reasons must name.
@@ -788,6 +802,36 @@ def test_previous_outcome_recorded(case, launch_repository, tmp_path):
         assert named in " ".join(held["reasons"]), held
     # Whatever the outcome reads, the start stands and turns no RED.
     assert entry["reds"] == []
+
+
+# Each change of a run's record that its launch entry does not hold: the fields left out and those that change.
+_LOST_RECORDS = {
+    "a-run-record-of-no-profile-ucg-knows": ((), {"gate_profile": "sample-profile"}),
+    "a-run-record-that-names-no-checkout": (("checkout",), {}),
+}
+
+
+@pytest.mark.parametrize("case", list(_LOST_RECORDS))
+def test_a_start_whose_run_record_is_lost_records_no_outcome(case, launch_repository, tmp_path):
+    output = launch_repository.repo / "_bmad-output"
+    artifacts = output / "test-artifacts"
+    values = {"trace_output_dir": str(artifacts / "traceability"), "test_artifacts": str(artifacts), _IMPL: str(output / "implementation-artifacts")}
+    pinned = _Pinned(launch_repository, tmp_path, values)
+    pinned.gate(_FIRST)
+    pinned.swept(_FIRST)
+    run = pinned.launched()
+    pinned.made(pinned.start(_FIRST))
+    [first] = pinned.starts()
+    assert (first["run_id"], first["reds"]) == (run["run_id"], [])
+    left_out, fields = _LOST_RECORDS[case]
+    _rewritten(pinned, run, *left_out, alike=False, **fields)
+    pinned.session(pinned.start(_SECOND))
+    second = pinned.starts()[-1]
+    # The start is recorded in no run, so it names no story before it, and what it is RED for is the record.
+    assert (second["story"], second["run_id"], second["story_outcome"]) == (_SECOND, None, None)
+    [red] = second["reds"]
+    [field] = [*left_out, *fields]
+    assert red["check"] == "run_record" and [told["field"] for told in red["inputs"]["differences"]] == [field]
 
 
 # ---------------------------------------------------------------------------

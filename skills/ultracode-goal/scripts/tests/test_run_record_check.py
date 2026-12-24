@@ -100,7 +100,14 @@ def _rewrite(pinned: _Pinned, run: dict, **fields) -> None:
 
 def _another_value(field: str, value: object) -> object:
     """A value a run could hold under `field`, that is not `value`."""
-    others = {"written_at": "2026-01-02T03:04:05Z", "mode": "headless", "segment": "seg-20260101T000000Z"}
+    others = {
+        "written_at": "2026-01-02T03:04:05Z",
+        "mode": "headless",
+        "segment": "seg-20260101T000000Z",
+        "epic": "62",
+        "checkout": "/sample/other-checkout",
+        "gate_profile": "production",
+    }
     return value + 1 if isinstance(value, int) else others.get(field, f"sample-{value}")
 
 
@@ -178,8 +185,6 @@ _STATES = {
     "of-a-newer-schema": (lambda run: json.dumps(dict(run, schema=2)), "its schema, 2, is none this release reads"),
     "of-schema-zero": (lambda run: json.dumps(dict(run, schema=0)), "its schema, 0, is none this release reads"),
     "with-no-schema": (lambda run: _without(run, "schema"), "it is malformed: it holds no schema"),
-    "with-no-epic": (lambda run: _without(run, "epic"), "it is malformed: it holds no epic"),
-    "whose-epic-is-a-number": (lambda run: json.dumps(dict(run, epic=61)), "it is malformed: its epic, 61, is no text"),
     "whose-pid-is-no-whole-number": (lambda run: json.dumps(dict(run, pid=float(run["pid"]))), "it is malformed: its pid, {pid}.0, is no whole number"),
 }
 _CLOSED, _OTHER_RUN = "after-a-close-in-the-step-log-that-names-it", "of-another-open-run"
@@ -297,10 +302,10 @@ def _written_another_way(pinned: _Pinned) -> dict:
 
 
 def _another_field_changed(pinned: _Pinned) -> dict:
-    """The launch entry repeats no gate profile, so nothing says what the launch wrote there."""
+    """The launch entry repeats no version of Claude Code, so nothing says what the launch wrote there."""
     run = _run(pinned)
-    assert "gate_profile" not in _FIELDS
-    _rewrite(pinned, run, gate_profile="production")
+    assert "claude_code_version" not in _FIELDS and run["claude_code_version"] != "9.9.9"
+    _rewrite(pinned, run, claude_code_version="9.9.9")
     return run
 
 
@@ -765,6 +770,10 @@ def _contents(run: dict) -> dict[str, object]:
     return told
 
 
+# A field neither the record nor its launch entry holds.
+_LEFT_OUT = object()
+
+
 def test_every_refused_record_is_told(runs):
     """Whether a record is the launch's is what launched_record answers, and each one it refuses has a word."""
     records = _records()
@@ -786,7 +795,7 @@ def test_every_refused_record_is_told(runs):
             path.rmdir()
         path.write_text("{}", encoding="utf-8")
     # The sweep met both: a record as written, one changed where the entry repeats nothing, and every other.
-    assert "as-written" in taken and "gate_profile-as-null" in taken and "no-checkout" in taken
+    assert "as-written" in taken and "claude_code_version-as-null" in taken and "no-claude_code_version" in taken
     assert len(refused) > 60 and {*(f"no-{field}" for field in records.LAUNCH_FIELDS)} <= set(refused)
 
 
@@ -799,12 +808,27 @@ def test_every_refused_record_is_told(runs):
         ("start_time", "7001", 'it is malformed: its start_time, "7001", is no whole number'),
         ("written_at", "2026-01-01T00:00:00", 'it is malformed: its written_at, "2026-01-01T00:00:00", is no time with a zone'),
         ("written_at", 61, "it is malformed: its written_at, 61, is no time with a zone"),
+        ("epic", 61, "it is malformed: its epic, 61, is no text"),
+        ("epic", _LEFT_OUT, "it is malformed: it holds no epic"),
     ],
-    ids=["an-empty-session-id", "a-null-session-id", "a-truth-value-for-a-pid", "a-text-for-a-start-time", "a-time-with-no-zone", "a-number-for-a-time"],
+    ids=[
+        "an-empty-session-id",
+        "a-null-session-id",
+        "a-truth-value-for-a-pid",
+        "a-text-for-a-start-time",
+        "a-time-with-no-zone",
+        "a-number-for-a-time",
+        "a-number-for-an-epic",
+        "no-epic",
+    ],
 )
 def test_a_malformed_record_its_entry_repeats(field, value, words, runs):
-    """The entry holds the same value, so no difference tells why the record is refused."""
-    run = runs.launch("2026-01-01T00:00:00Z", **({"session": value} if field == "session_id" else {field: value}))
+    """The entry holds the same value, or none either, so no difference tells why the record is refused."""
+    held = {} if value is _LEFT_OUT else {"session" if field == "session_id" else field: value}
+    run = runs.launch("2026-01-01T00:00:00Z", **held)
+    if value is _LEFT_OUT:
+        runs.rewrite(run, _without(run, field))
+        runs.chain_file.write_text(_without(_entry_of(runs, run), field) + "\n", encoding="utf-8")
     records = _records()
     assert records.launched_record(runs.common_dir, _entry_of(runs, run)) is None
     assert records.record_fault(runs.common_dir, _entry_of(runs, run)) == (runs.record_file(run), [], words)

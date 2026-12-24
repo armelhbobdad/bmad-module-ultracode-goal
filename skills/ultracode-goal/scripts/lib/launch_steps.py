@@ -131,7 +131,10 @@ entry in order, each carrying the schema and the segment. One entry of that reco
 is appended by other means: the ``boundary`` entry of a declaration
 (``BOUNDARY_ENTRY``), which ``resolve_write.py`` appends as it does every record
 of its steps. A launch writes the result of step 3 there as the entries
-``interpreter`` and ``tool-paths``, and a pin break one entry of its own; every
+``interpreter`` and ``tool-paths``, and a pin break one entry of its own; the
+``interpreter`` entry, a pin break's and a re-arm's hold what was armed too
+(``armed_fields``): the checkout, the project's place below its top and the skill
+root; every
 reader of a field takes it from the latest entry that holds it, a field whose
 value is null held by none.
 
@@ -238,7 +241,15 @@ from lib import pin_common, record_io, settings_layers, ucg_records, vocab
 from lib.ids import RED_ID, SEGMENT_ID
 from lib.git_call import can_start, git_call
 from lib.start_check import FIRST_UNTESTED, INSTALL, KERNEL_FLAGS, LOWEST, RANGE, quoted, recorded_start_path
-from lib.ucg_records import STATE_ROOT_VARIABLE, old_root, path_below, record_path, state_root
+from lib.ucg_records import (
+    ARMED_CHECKOUT_KEY,
+    ARMED_PLACE_KEY,
+    STATE_ROOT_VARIABLE,
+    old_root,
+    path_below,
+    record_path,
+    state_root,
+)
 
 # The search, its preferences in the order they run, and what a candidate reports when it runs.
 _SEARCH = ("python", "find", "--system", "--no-project", "--no-config")
@@ -548,27 +559,20 @@ def recorded_fields(common_dir, segment_id: str | None, *, nulls: bool = False, 
     return found
 
 
-# The key of a segment-record entry's run values: the object a segment launch writes from preflight's
-# `--workflow-values`, which the guard reads.
-WORKFLOW_VALUES = "workflow_values"
 # The prefix of an Epic branch's name where the segment's record holds none.
 DEFAULT_EPIC_BRANCH_PREFIX = "ultracode/epic-"
 
 
-def recorded_workflow_values(common_dir, segment_id: str | None) -> dict:
-    """The run values the segment record of `segment_id` holds, as the guard reads them: for each key of a
-    `workflow_values` object among its entries, the value the latest entry whose object holds it gives; none where that
-    segment has no record or holds no such object. A segment launch given no `--workflow-values` carries them into the
-    new segment's record."""
+def recorded_workflow_values(common_dir, segment_id: str | None, checkout: object = None) -> dict:
+    """The run values the segment record of `segment_id` holds, as a run launched in `checkout` reads them and as the guard
+    reads them for it: the folders of the project at their place there (ucg_records.workflow_values), or as recorded with
+    no `checkout`, for a caller that reads no folder of them; empty where that segment has no record or holds no
+    `workflow_values` object. A segment launch given no `--workflow-values` carries them into the new segment's record, as
+    the checkout it is made in reads them."""
     if segment_id is None:
         return {}
     path = record_path("segment-record", common_dir, segment_id=str(segment_id), name=pin_common.SEGMENT_RECORD)
-    values: dict = {}
-    for entry in read_log(path, pin_common.SEGMENT_SCHEMA):
-        held = entry.get(WORKFLOW_VALUES)
-        if isinstance(held, dict):
-            values.update(held)
-    return values
+    return ucg_records.workflow_values(read_log(path, pin_common.SEGMENT_SCHEMA), checkout)
 
 
 def epic_branch(values: dict, epic: str) -> str:
@@ -586,14 +590,15 @@ def resolved_path(path_arg: str, project_root: Path) -> Path:
 
 
 def project_root_of(common_dir, segment: str, checkout: str) -> Path:
-    """The project root of a run launched in `checkout`: the folder that lies there where the project UCG armed for
-    the segment `segment` lies in its own checkout, the top in most projects."""
+    """The project root of a run launched in `checkout`: the folder that lies there where the project the latest arming
+    entry of the segment `segment` names lies in its own checkout, the top in most projects. It is told from that entry,
+    by the rule the folders of the run are read by (ucg_records.checkout_top), so it is known once the armed checkout is
+    gone. The top where no entry arms one."""
     entries = pin_common.segment_entries(common_dir, segment) or ()
-    armed = [entry[ARMED_CHECKOUT_KEY] for entry in entries if isinstance(entry.get(ARMED_CHECKOUT_KEY), str)]
-    try:
-        return Path(checkout, os.path.relpath(armed[-1], top_level(armed[-1])))
-    except (IndexError, StopIteration):  # no arming on record, or of a checkout that is gone
+    armed = [entry for entry in entries if isinstance(entry.get(ARMED_CHECKOUT_KEY), str)]
+    if not armed:
         return Path(checkout)
+    return Path(checkout, _place(armed[-1][ARMED_CHECKOUT_KEY], armed[-1].get(ARMED_PLACE_KEY)))
 
 
 def kept_fields(common_dir, previous: str | None) -> dict:
@@ -830,9 +835,9 @@ def armed_settings(settings: dict, start_path: str, common_dir, skill_root: str 
     return {**settings, "hooks": hooks, "permissions": permissions}
 
 
-# The keys of a segment-record entry that arms UCG's hooks (a launch's first entry, a pin break's, a re-arm's): the
-# real path of the checkout whose local settings file it armed, and the skill root its hook commands name.
-ARMED_CHECKOUT_KEY = "armed_checkout"
+# The key of a segment-record entry that arms UCG's hooks (a launch's first entry, a pin break's, a re-arm's) for the
+# skill root its hook commands name, beside the checkout it armed and the project's place there, whose keys the record
+# library names.
 SKILL_ROOT_KEY = "skill_root"
 
 
@@ -855,10 +860,18 @@ def own_skill_root(project_root, common_dir) -> str:
     return own if all(_readable_file(os.path.join(own, "scripts", "hooks", hook)) for hook in (GUARD_HOOK, STOP_HOOK)) else SKILL_ROOT
 
 
+def _place(armed: str, recorded: object = None) -> str:
+    """The place of the project root `armed` below the top of its checkout, `.` at the top, as the entry that armed it
+    holds it under `recorded`, or as the folders there show it."""
+    return os.path.relpath(armed, ucg_records.checkout_top(armed, recorded))
+
+
 def armed_fields(project_root, skill_root: str = SKILL_ROOT) -> dict:
-    """What a segment-record entry records of an arming of the checkout at `project_root` from the skill copy at
-    `skill_root`: the checkout whose local settings file it armed, and the skill root its hook commands name."""
-    return {ARMED_CHECKOUT_KEY: os.path.realpath(project_root), SKILL_ROOT_KEY: skill_root}
+    """What a segment-record entry records of an arming at `project_root` from the skill copy at `skill_root`: the real path
+    of that folder, whose local settings file it armed, its place below the top of its checkout, which the entry alone
+    tells once that checkout is gone, and the skill root the hook commands name."""
+    armed = os.path.realpath(project_root)
+    return {ARMED_CHECKOUT_KEY: armed, ARMED_PLACE_KEY: _place(armed), SKILL_ROOT_KEY: skill_root}
 
 
 def arm(project_root, common_dir, start_path: str, settings: dict | None = None, skill_root: str = SKILL_ROOT, scalar=None) -> dict:

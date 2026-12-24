@@ -1875,6 +1875,35 @@ def test_a_close_looks_in_the_checkout_of_its_call(case, launch_repository, tmp_
     assert done.returncode == 0, done.stderr
 
 
+@pytest.mark.parametrize("made_in", ["the-main-checkout-after-a-launch-in-the-worktree", "the-worktree-beside-the-main-checkouts-folder"])
+def test_a_close_beside_the_recorded_folder_of_another_checkout(made_in, launch_repository, tmp_path):
+    """The segment record names the folder of one checkout by its path, and a call made in the other one looks for the
+    sidecar at that folder's place there."""
+    pinned = _Limited(launch_repository, tmp_path)
+    worktree, place = tmp_path / "sample-checkout", pinned.impl.relative_to(pinned.repo)
+    _git_helper().git(pinned.repo, "worktree", "add", "-q", "--detach", str(worktree))
+    own, other = worktree, pinned.repo
+    if made_in.startswith("the-main-checkout"):
+        own, other = other, own
+        # What a segment launch in the worktree records.
+        _records()
+        from lib import launch_steps
+
+        record = pinned.state_root / "segments" / pinned.segment / "segment.jsonl"
+        _append(record, {"entry": "sample-arming", **launch_steps.armed_fields(worktree), "workflow_values": {"implementation_artifacts": str(worktree / place)}})
+    pinned.impl = other / place
+    pinned.sidecar(_AMENDMENT)
+    words = [str(pinned.script.with_name(_WRITER)), "--kind", _AMENDMENT_CLOSE, "--answer-file", str(_answer_file(pinned, _close_of()))]
+    done = pinned.session(pinned.call(words, own)).done
+    looked = Path(os.path.realpath(own)) / place / f"escalation-{_STORY}.json"
+    assert done.returncode == 1 and f"there is no escalation sidecar at {looked}" in done.stderr, done.stderr
+    pinned.impl.joinpath(looked.name).unlink()
+    pinned.impl = own / place
+    pinned.sidecar(_AMENDMENT)
+    done = pinned.session(pinned.call(words, own)).done
+    assert done.returncode == 0, done.stderr
+
+
 @pytest.mark.parametrize("held", ["no-such-key", "an-empty-text", "no-text"])
 @pytest.mark.parametrize("kind", list(_CLOSED_BY))
 def test_a_close_with_no_folder_on_record(kind, held, launch_repository, tmp_path):

@@ -76,8 +76,10 @@ repository run one after the other, it writes, in this order:
    refuses a launch: where the run's entries cannot be read, the launch says so
    on stderr, writes the run-end entry alone and goes on.
 3. This run's launch entry in the chain, which repeats the fields of the run
-   record that say whose run it is (LAUNCH_FIELDS in ``lib/ucg_records.py``)
-   and holds the pin digest. It comes before the record, so a launch cut off
+   record that say whose run it is and those its stories' outcomes are read by,
+   its Epic, its checkout and its gate profile (LAUNCH_FIELDS in
+   ``lib/ucg_records.py``), and holds the pin digest. It comes before the
+   record, so a launch cut off
    between the two leaves a run whose record is lost, which a later launch
    closes, and never a record the chain does not know. Where the record cannot
    be written, the launch appends the run-end entry of its own run, reason
@@ -114,9 +116,10 @@ writes, in this order:
    started in, whose gated stories that story is one of, with the outcome of
    that story: the one a story start would record for it now (``story_outcome`` in
    ``preflight_check.py``), read from the story's gate files under the gate
-   profile the run record holds, in the folders that segment's record holds, and
-   ``unreadable``, with its reasons, where they give none. Folders named from the project root lie in the checkout the run was launched
-   in. A start that a record that did not read stopped is passed over: the story
+   profile the run record holds, in the folders that segment's record holds, at
+   their place in the checkout the run was launched in, and ``unreadable``, with
+   its reasons, where they give none. A start that a record that did not read
+   stopped is passed over: the story
    before it is the run's last. A run that started no story leaves no closing entry.
 2. The run-end entry, with no reason. It comes last, so an end cut off between
    the two leaves the run open, and the same call made again ends it.
@@ -143,8 +146,9 @@ one of these holds:
   its launch opens, or the launch that is due alone; then the same call is made again,
   in the same session.
 - The Epic's roll-up does not pass: ``gate_eval.py --rollup``, started as a process
-  of its own on the folders the current segment's record holds, under the run's
-  gate profile, answers neither ``advance`` nor ``defer``, or gives no answer.
+  of its own on the folders the current segment's record holds, at their place in
+  the checkout the run was launched in, under the run's gate profile, answers
+  neither ``advance`` nor ``defer``, or gives no answer.
 - The latest remediation commit of the Epic branch (``remediation_commit.py``) has no
   start of a story of the Epic after it, in its segment or a later one, so no gate
   judged what it changed. The ways out are to run a story on the branch, or to
@@ -499,8 +503,9 @@ def _open_runs(chain: list[dict]) -> list[dict]:
 
 def _recomputed(common_dir: Path, segment: str, record: dict | None, story: str) -> dict:
     """The outcome of `story`, the last one the run of `record` started (None for a run whose record is lost), as a
-    story start records the one before it: from the folders the record of the segment `segment` holds, under the
-    run's own gate profile. `unreadable`, never a gate's verdict, where it cannot be had."""
+    story start records the one before it: from the folders the record of the segment `segment` holds, at their place
+    in the run's own checkout, under the run's own gate profile. `unreadable`, never a gate's verdict, where it cannot be
+    had, and where the record names no checkout, since nothing says then whose folders they are."""
     if record is None:
         reason = "the run's record is lost, and with it the gate profile and the checkout the run had"
     elif not isinstance(record.get("checkout"), str):
@@ -766,9 +771,10 @@ def _breaks_and_rearms(common_dir: Path, segment: str | None, epic: str) -> list
 
 
 def _rollup(common_dir: Path, segment: str | None, run: dict) -> tuple[dict | None, str]:
-    """What gate_eval.py answers of the Epic of `run` from its stories' gate files, None where it gives no answer; and
-    why the roll-up does not pass, empty where it does."""
-    values = launch_steps.recorded_workflow_values(common_dir, segment)
+    """What gate_eval.py answers of the Epic of `run` from its stories' gate files, in the folders the record of the
+    segment `segment` holds at their place in the run's own checkout, None where it gives no answer; and why the roll-up
+    does not pass, empty where it does."""
+    values = launch_steps.recorded_workflow_values(common_dir, segment, run.get("checkout"))
     folders = [values.get(name) for name in ("trace_output_dir", "implementation_artifacts")]
     if not all(isinstance(folder, str) and folder for folder in folders):
         return None, (

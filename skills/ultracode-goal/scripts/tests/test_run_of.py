@@ -34,7 +34,8 @@ id is the one recorded, or its process is.
   session, the one whose launch the chain holds is the later.
 - `test_guard_copy_parity`: the guard's copies of `run_of`, of
   `run_rules_apply` and of every name of the library the two use are the
-  library's, statement for statement, and the guard binds none of them again.
+  library's, statement for statement, and the guard binds none of them again
+  but `_run_log`, once, to read each log once in a call.
   Its cases whose ids start with `seeded` change one copy, and the check
   reports it.
 - `test_stop_hook_copy_parity`: the same of the Stop hook's copies of `run_of`,
@@ -255,6 +256,9 @@ _PREDICATES = {"the guard": ("run_of", "run_rules_apply"), "the Stop hook": ("ru
 # The one name they use whose text differs: the library hands its call on to lib/record_io.py's reader, and each hook
 # holds that reader itself, line for line, between fences of its own.
 _READER = "log_entries"
+# The name a hook binds a second time, below its copies: the guard's reading of a log once in a call, which the copies
+# call and which calls the copied one (test_run_beside_run.py holds what the guard reads and how often).
+_BOUND_AGAIN = {"the guard": ("_run_log",), "the Stop hook": ()}
 
 
 def _bindings(source: str) -> dict[str, list[ast.stmt]]:
@@ -297,9 +301,9 @@ def _copy_problems(hook: str, source: str, library: str) -> list[str]:
     library_lines, hook_lines = library.split("\n"), source.split("\n")
     problems = [f"the library binds no {name}" for name in _PREDICATES[hook] if name not in own]
     for name in _used(_PREDICATES[hook], own):
-        found = copied.get(name, [])
-        if len(found) != 1:
-            problems.append(f"{hook} binds {name} {len(found)} times, not once")
+        found, times = copied.get(name, []), 2 if name in _BOUND_AGAIN[hook] else 1
+        if len(found) != times:
+            problems.append(f"{hook} binds {name} {len(found)} times, not {'twice' if times == 2 else 'once'}")
         elif name != _READER and _text(hook_lines, found[0]) != _text(library_lines, own[name][0]):
             problems.append(f"{hook} writes {name} otherwise than the library")
     return problems
@@ -340,6 +344,16 @@ _SEEDED_COPIES = {
         "",
         "\n\ndef _written_at(record):\n    return None\n",
         ["the guard binds _written_at 2 times, not once"],
+    ),
+    "seeded-a-changed-reading-of-the-chain": (
+        "def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:\n",
+        "def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:\n    return None\n",
+        ["the guard writes _run_log otherwise than the library"],
+    ),
+    "seeded-the-reading-of-the-chain-bound-a-third-time": (
+        "",
+        "\n\ndef _run_log(kind, common_dir):\n    return None\n",
+        ["the guard binds _run_log 3 times, not twice"],
     ),
 }
 
@@ -435,6 +449,7 @@ _USED = {
     (_GUARD_FILE, "run_rules_apply", "_runs_of"),
     (_GUARD_FILE, "_headless_run", "_names_session"),
     (_GUARD_FILE, "_open_run", "run_of"),
+    (_GUARD_FILE, "_run_checkout", "run_of"),
     (_STOP_FILE, "_in_open_run", "_names_session"),
     (_STOP_FILE, "_in_open_run", "run_of"),
     ("lib/boundary.py", "_refuse_another_run_in_mid_story", "_names_session"),

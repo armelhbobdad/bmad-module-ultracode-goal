@@ -2025,6 +2025,8 @@ def test_main_checkout_after_a_later_launch_in_a_worktree(case, launch_repositor
     done = _rearm(fixture, env=env, cwd=fixture.repo, answer=_TYPED)
 
     assert _rearmed_problems(done, _settings_file(fixture), str(found), common) == []
+    entry = _entries(_current_record(fixture))[-1]
+    assert (entry["entry"], entry["armed_checkout"], entry["armed_place"]) == ("rearm", os.path.realpath(fixture.repo), ".")
     if case == "worktree-kept":
         assert worktree_settings.read_bytes() == worktree_before, "rearm.py wrote the worktree's local settings file"
         return

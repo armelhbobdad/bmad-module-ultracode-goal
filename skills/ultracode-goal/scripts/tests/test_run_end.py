@@ -52,6 +52,7 @@ from launched_run import (
     _HELD,
     _KERNEL_FLAGS,
     _LATER,
+    _LOST_RECORDS,
     _OTHER_SESSION,
     _OUTCOMES,
     _SCRIPTS,
@@ -117,6 +118,9 @@ def _end_of(case: str, pinned: _Driven, tmp_path: Path) -> tuple[dict, dict]:
         worktree = tmp_path / "sample-worktree"
         _git_helper().git(pinned.repo, "worktree", "add", "-q", str(worktree), f"ultracode/epic-{_EPIC}")
         pinned.gate(_SECOND, "CONCERNS", worktree / "sample-kept")
+        # The marker is the worktree's own too: the main checkout's says that the sweep covered less.
+        pinned.swept(_SECOND, checkout=worktree)
+        pinned.swept(_SECOND, "scope=scoped")
         (worktree / "sample-folder").mkdir()
         calls = [pinned.call(cwd=worktree), pinned.start_of(_SECOND, worktree), pinned.end(worktree / "sample-folder")]
         run, *_, told = pinned.made(*calls)
@@ -201,6 +205,7 @@ _NO_OPEN_RUN = (
     "its-run-has-ended",
     "its-earlier-run-is-still-open",
     "its-record-is-lost",
+    *_LOST_RECORDS,
     "no-run-was-launched",
     "no-slot-and-no-run-was-launched",
     "no-slot-and-every-run-has-ended",
@@ -215,9 +220,10 @@ def _no_open_run(case: str, pinned: _Driven) -> tuple[str, int]:
         pinned.made(pinned.call(session_id=_OTHER_SESSION), pinned.start_of(_SECOND, session_id=_OTHER_SESSION))
     elif case == "its-earlier-run-is-still-open":
         pinned.made(pinned.call(), pinned.start_of(_FIRST), pinned.call(), pinned.start_of(_SECOND), pinned.end())
-    elif case == "its-record-is-lost":
+    elif case == "its-record-is-lost" or case in _LOST_RECORDS:
         run = pinned.made(pinned.call(), pinned.start_of(_SECOND))[0]["run"]
-        (pinned.runs / f"{run['run_id']}.json").unlink()
+        change = _LOST_RECORDS.get(case, lambda pinned, run: (pinned.runs / f"{run['run_id']}.json").unlink())
+        change(pinned, run)
     elif case in ("its-run-has-ended", "no-slot-and-every-run-has-ended"):
         pinned.made(pinned.call(), pinned.start_of(_SECOND), pinned.end())
     still_open = len(pinned.chain()) - 2 * len([entry for entry in pinned.chain() if entry["entry"] == "run-end"])
@@ -240,8 +246,8 @@ def test_end_without_run_is_noop(case, request, tmp_path):
     else:
         pinned = _Driven(request.getfixturevalue("launch_repository"), tmp_path)
         call, still_open = _no_open_run(case, pinned)
-        expected = {"another-sessions-run-is-open": 1, "its-earlier-run-is-still-open": 1}
-        assert still_open == {**expected, "its-record-is-lost": 1}.get(case, 0)
+        expected = ("another-sessions-run-is-open", "its-earlier-run-is-still-open", "its-record-is-lost", *_LOST_RECORDS)
+        assert still_open == (1 if case in expected else 0)
         before = pinned.files()
         done = pinned.session(call).done
         assert _changed_files(before, pinned.files(), pinned) == []

@@ -1169,17 +1169,19 @@ def _grant(call: Call) -> Step:
 
 
 def _artifacts_folder(common_dir: Path) -> tuple[Path, Path]:
-    """The implementation-artifacts folder the current segment's record holds, its project-root token and a relative path
-    resolved against the project in the checkout the call is made from, and that project's root."""
+    """The implementation-artifacts folder the current segment's record holds, read at its place in the checkout the call is
+    made from (launch_steps.recorded_workflow_values), its project-root token and a relative path resolved against the
+    project there, and that project's root."""
     segment = _segment_in_use(common_dir)
-    folder = launch_steps.recorded_workflow_values(common_dir, segment).get("implementation_artifacts")
+    checkout = launch_steps.top_level(os.getcwd())
+    folder = launch_steps.recorded_workflow_values(common_dir, segment, checkout).get("implementation_artifacts")
     if not isinstance(folder, str) or not folder:
         raise WriteRefused(
             f"the record of the segment {segment} holds no folder under `implementation_artifacts`, so where the story's "
             "escalation sidecar lies is not known. The way out: declare the boundary in `/ucg-resolve`, then run preflight "
             "with that folder in its --workflow-values, whose segment launch records it"
         )
-    root = launch_steps.project_root_of(common_dir, segment, launch_steps.top_level(os.getcwd()))
+    root = launch_steps.project_root_of(common_dir, segment, checkout)
     return launch_steps.resolved_path(folder, root), root
 
 

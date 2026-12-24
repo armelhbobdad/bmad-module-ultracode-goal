@@ -13,6 +13,8 @@ armed. Every launch runs on the shared launch fixture, `launch_repository` in
   there, and the calls that start a story and end a run.
 - `_OUTCOMES` is each outcome a run's last story can have, for the two callers
   that record it: the end of a run and a launch that finds its process gone.
+- `_LOST_RECORDS` is each record of a run that names a checkout or a gate
+  profile its launch entry does not, or none, which reads as a lost one.
 
 Every name, key and value is invented.
 
@@ -337,10 +339,12 @@ class _Driven(_Pinned):
         review = "# Review\n\n**Quality Score**: 92/100\n\n**Recommendation**: Approve\n"
         (self.assessments / f"test-review-{story}.md").write_text(review, encoding="utf-8")
 
-    def swept(self, story: str, scope: str = "scope=full") -> None:
-        """The marker the story's sweep leaves, with the line `scope` of what it covered."""
-        self.impl.mkdir(parents=True, exist_ok=True)
-        (self.impl / f".tests-ran-{story}").write_text(f"baseline=sample\n{scope}\n", encoding="utf-8")
+    def swept(self, story: str, scope: str = "scope=full", checkout: Path | None = None) -> None:
+        """The marker the story's sweep leaves, with the line `scope` of what it covered, in the artifacts folder or, given
+        a `checkout`, at that folder's place there."""
+        folder = self.impl if checkout is None else checkout / self.impl.relative_to(self.repo)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f".tests-ran-{story}").write_text(f"baseline=sample\n{scope}\n", encoding="utf-8")
 
 
 def _printed(text: str) -> list[dict]:
@@ -364,15 +368,34 @@ def _changed_files(before: dict[str, bytes], after: dict[str, bytes], pinned: _P
     return sorted(changed - {str(pinned.runs), str(pinned.slots), f"{pinned.slots}.lock"})
 
 
-def _bad_profile(pinned: _Driven, run: dict) -> None:
-    (pinned.runs / f"{run['run_id']}.json").write_text(json.dumps(dict(run, gate_profile="sample-profile")), encoding="utf-8")
+def _rewritten(runs: Path, chain_file: Path, run: dict, *left_out: str, alike: bool, **fields) -> None:
+    """Rewrite the record of `run`, kept in `runs`: `fields` in the place of its own, those of `left_out` gone. With
+    `alike` its launch entry in `chain_file` changes the same way, so the two do not differ and the record is not lost."""
+
+    def changed(held: dict) -> dict:
+        return {name: fields.get(name, value) for name, value in held.items() if name not in left_out}
+
+    (runs / f"{run['run_id']}.json").write_text(json.dumps(changed(run)), encoding="utf-8")
+    if alike:
+        entries = [json.loads(line) for line in chain_file.read_text(encoding="utf-8").splitlines()]
+        kept = [changed(entry) if (entry["entry"], entry["run_id"]) == ("run-launch", run["run_id"]) else entry for entry in entries]
+        assert kept != entries, "the launch entry holds none of the fields that change"
+        chain_file.write_text("".join(json.dumps(entry) + "\n" for entry in kept), encoding="utf-8")
 
 
-def _no_checkout(pinned: _Driven, run: dict) -> None:
-    held = {name: value for name, value in run.items() if name != "checkout"}
-    (pinned.runs / f"{run['run_id']}.json").write_text(json.dumps(held), encoding="utf-8")
+def _bad_profile(pinned: _Pinned, run: dict, alike: bool = True) -> None:
+    _rewritten(pinned.runs, pinned.chain_file, run, alike=alike, gate_profile="sample-profile")
 
 
+def _no_checkout(pinned: _Pinned, run: dict, alike: bool = True) -> None:
+    _rewritten(pinned.runs, pinned.chain_file, run, "checkout", alike=alike)
+
+
+# Each change of a run's record alone, whose launch entry holds what the launch wrote: the record reads as lost.
+_LOST_RECORDS = {
+    "a-run-record-of-no-profile-ucg-knows": lambda pinned, run: _bad_profile(pinned, run, alike=False),
+    "a-run-record-that-names-no-checkout": lambda pinned, run: _no_checkout(pinned, run, alike=False),
+}
 # Each case of the outcome a run leaves of its last story, the second one, at its end and where a later launch finds its
 # process gone: the run's profile, what happens after the story's start, the outcome, and what its reasons must name.
 _OUTCOMES = {
@@ -409,8 +432,8 @@ _OUTCOMES = {
         "unreadable",
         "test_artifacts",
     ),
-    "a-run-record-of-no-profile-ucg-knows": ("light", _bad_profile, "unreadable", "'sample-profile'"),
-    "a-run-record-that-names-no-checkout": ("light", _no_checkout, "unreadable", "checkout"),
+    "a-run-of-no-profile-ucg-knows": ("light", _bad_profile, "unreadable", "'sample-profile'"),
+    "a-run-that-names-no-checkout": ("light", _no_checkout, "unreadable", "checkout"),
 }
 
 

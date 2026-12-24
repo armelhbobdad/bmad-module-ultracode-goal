@@ -49,6 +49,7 @@ from launched_run import (
     _FIRST,
     _LATER,
     _LATEST,
+    _LOST_RECORDS,
     _OTHER_SESSION,
     _OUTCOMES,
     _Pinned,
@@ -114,6 +115,9 @@ _LOST = {
     "naming-another-segment": lambda record: json.dumps(dict(record, segment="seg-20260101T000000Z")),
     "naming-another-run": lambda record: json.dumps(dict(record, run_id="epic-61-20260101T000000Z")),
     "naming-another-time": lambda record: json.dumps(dict(record, written_at="2026-01-01T00:00:00Z")),
+    "naming-another-epic": lambda record: json.dumps(dict(record, epic="62")),
+    "naming-another-checkout": lambda record: json.dumps(dict(record, checkout="/sample/checkout")),
+    "naming-another-gate-profile": lambda record: json.dumps(dict(record, gate_profile="production")),
 }
 
 
@@ -159,6 +163,7 @@ def test_nothing_else_is_closed(case, launch_repository, tmp_path):
 # reasons must name.
 _GONE = {
     "its-record-lost": (_SECOND, "unreadable", "record"),
+    **{case: (_SECOND, "unreadable", "the run's record is lost") for case in _LOST_RECORDS},
     "of-an-earlier-segment": (_SECOND, "advance", ""),
     "of-a-segment-it-was-re-pinned-into": (_SECOND, "defer", ""),
     "an-earlier-segment-whose-record-does-not-read": (_SECOND, "unreadable", "segment.jsonl"),
@@ -179,6 +184,8 @@ def _leave(case: str, pinned: _Driven, tmp_path: Path) -> tuple[dict, str, list[
         git(pinned.repo, "worktree", "add", "-q", str(worktree), f"ultracode/epic-{_EPIC}")
         pinned.gate(_SECOND, "CONCERNS", worktree / "sample-kept")
         pinned.gate(_SECOND, "FAIL", pinned.repo / "sample-kept")
+        pinned.swept(_SECOND, checkout=worktree)
+        pinned.swept(_SECOND, "scope=scoped")
         run = pinned.made(pinned.call(cwd=worktree), pinned.start_of(_SECOND, worktree))[0]["run"]
         if case == "in-a-worktree-that-was-removed":
             git(pinned.repo, "worktree", "remove", "--force", str(worktree))
@@ -207,6 +214,8 @@ def _leave(case: str, pinned: _Driven, tmp_path: Path) -> tuple[dict, str, list[
         path.mkdir()
     elif case == "its-record-lost":
         (pinned.runs / f"{run['run_id']}.json").unlink()
+    elif case in _LOST_RECORDS:
+        _LOST_RECORDS[case](pinned, run)
     return run, pinned.segment, pinned.of_epic("62", profile="production") if case == "its-files-on-its-own-branch" else later
 
 
@@ -227,7 +236,7 @@ def test_gone_run_outcome_recomputed(case, launch_repository, tmp_path):
         expected = (_SECOND, outcome, named)
     before = datetime.now(timezone.utc)
     [printed] = pinned.made(pinned.call(words, session_id="later-sample-session"))
-    reason = "record-lost" if case == "its-record-lost" else "session-gone"
+    reason = "record-lost" if case == "its-record-lost" or case in _LOST_RECORDS else "session-gone"
     assert printed["closed"] == [{"run_id": run["run_id"], "reason": reason}]
     assert _run_ends(pinned.chain()) == [(run["run_id"], reason)]
     if case == "its-files-on-its-own-branch":  # the launch took the files with the branch it left

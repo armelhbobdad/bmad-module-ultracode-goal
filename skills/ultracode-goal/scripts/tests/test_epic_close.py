@@ -63,6 +63,7 @@ from launched_run import (
     _GATES,
     _KERNEL_FLAGS,
     _LATER,
+    _LOST_RECORDS,
     _OTHER_SESSION,
     _Pinned,
     _SCRIPT,
@@ -179,8 +180,8 @@ _ROLLUPS = {
         "implementation_artifacts",
     ),
     "no-trace-folder-in-the-segment-record": ("light", lambda p, run: p.record_values(trace_output_dir=""), None, "trace_output_dir"),
-    "a-run-record-that-names-no-checkout": ("light", _no_checkout, None, "checkout"),
-    "a-run-record-of-no-profile-ucg-knows": ("light", _bad_profile, None, "sample-profile"),
+    "a-run-that-names-no-checkout": ("light", _no_checkout, None, "checkout"),
+    "a-run-of-no-profile-ucg-knows": ("light", _bad_profile, None, "sample-profile"),
 }
 
 
@@ -698,7 +699,9 @@ def test_epic_close_comes_after_the_launchs_own_second(launch_repository, tmp_pa
     assert [record["written_at"] for record in pinned.closes()] == [(launched + timedelta(seconds=1)).strftime(_UTC)]
 
 
-@pytest.mark.parametrize("case", ["no-run-was-launched", "its-record-is-lost", "on-a-repository-no-launch-pinned", "outside-any-repository"])
+@pytest.mark.parametrize(
+    "case", ["no-run-was-launched", "its-record-is-lost", *_LOST_RECORDS, "on-a-repository-no-launch-pinned", "outside-any-repository"]
+)
 def test_epic_close_without_run_is_noop(case, request, tmp_path):
     if case in ("on-a-repository-no-launch-pinned", "outside-any-repository"):
         folder = tmp_path / "sample-folder"
@@ -711,9 +714,10 @@ def test_epic_close_without_run_is_noop(case, request, tmp_path):
         assert {str(path) for path in tmp_path.rglob("*")} == before
     else:
         pinned = _Closable(request.getfixturevalue("launch_repository"), tmp_path)
-        if case == "its-record-is-lost":
+        if case != "no-run-was-launched":
             run = pinned.made(pinned.call())[0]["run"]
-            (pinned.runs / f"{run['run_id']}.json").unlink()
+            change = _LOST_RECORDS.get(case, lambda pinned, run: (pinned.runs / f"{run['run_id']}.json").unlink())
+            change(pinned, run)
         files = pinned.files()
         done = pinned.session(pinned.close()).done
         assert _changed_files(files, pinned.files(), pinned) == []
