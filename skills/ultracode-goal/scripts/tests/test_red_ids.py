@@ -562,7 +562,7 @@ def _closes_only_from_step_log(case, tmp_path, monkeypatch, capsys):
         assert "every pending RED stands" in lines[0] and named in lines[0], err
 
 
-_INTEGRITY_KINDS = ("pin-mismatch", "damaged-pin", "hook-silencer", "unexplained-tip-move", "changed-run-record")
+_INTEGRITY_KINDS = ("pin-mismatch", "damaged-pin", "hook-silencer", "unexplained-tip-move", "lost-tip-record", "changed-run-record")
 
 
 @pytest.mark.parametrize("kind", _INTEGRITY_KINDS)

@@ -381,8 +381,8 @@ def test_writes_summary_closing_and_end_record(launch_repository, tmp_path):
     stored, rows, closing, boundary = (_entries(log)[-1] for log in logs)
     common = {"schema": 1, "segment": pinned.segment}
     assert stored == {**common, "entry": "boundary-summary", "written_at": _time_in(stored, before), "summary": summary}
-    # The launch, and that no approval was saved since.
-    assert [line["state"] for line in summary["lines"] if line["line"] == "segment"] == ["read", "none"]
+    # The launch, that no approval was saved since, and that no program-valued git key is new at the story start.
+    assert [line["state"] for line in summary["lines"] if line["line"] == "segment"] == ["read", "none", "none"]
     written = {"entry": "plan-rows", "point": "end", "epic": "61", "rows": _rows(pinned), "written_by": _KIND}
     assert rows == {**common, **written, "written_at": _time_in(rows, before)}
     assert closing == {**common, "entry": "closing", "written_by": _KIND, "written_at": _time_in(closing, before)}
@@ -720,7 +720,7 @@ def test_a_declaration_cut_off_is_completed_by_a_repeat(cut, launch_repository, 
     names = [_named(pinned, log, record) for log, record in zip(logs, (stored, rows, closing))]
     assert printed["entry"]["records"] == [*names, _named(pinned, _segment_file(pinned), printed["boundary"])]
     assert (stored["entry"], rows["entry"], closing["entry"]) == ("boundary-summary", "plan-rows", "closing")
-    assert [line["state"] for line in stored["summary"]["lines"] if line["line"] == "segment"] == ["read", "none"]
+    assert [line["state"] for line in stored["summary"]["lines"] if line["line"] == "segment"] == ["read", "none", "none"]
     assert _boundaries(pinned) == [printed["boundary"]]
     # The next launch consumes that one decision.
     launched = pinned.fixture.run(script=pinned.script.with_name("preflight_check.py"), kernel_form=True)

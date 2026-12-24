@@ -66,7 +66,8 @@ def records(tmp_path, monkeypatch):
 
 @pytest.fixture
 def with_decisions(records):
-    """Two launches, a remediation commit, a pin break and a re-arm, and a decision before each launch and after."""
+    """Two launches, a remediation commit, a pin break and a re-arm, a decision before each launch and after, and two story
+    starts."""
     summary_records.everything(records)
     return records
 
@@ -112,14 +113,14 @@ _PLACES = {
 }
 _STATES = {"R": "read", "N": "none", "U": "unreadable"}
 # The states each section's lines read in then, the sections in order. A case the code before these rulings met too
-# is a control, and its id says so.
+# is a control, and its id says so. The section of the segment reads its tip record for one line of its own.
 _AFTER = [
     ("with_decisions", "the-state-root", "RU U U U U U U U", False),
     ("with_decisions", "the-segments-folder", "R U U RU U U U U", True),
     ("with_decisions", "the-current-segment-folder", "R RUN R R N N N N", True),
     ("with_decisions", "the-earlier-segment-folder", "R RN R R R U R U", False),
     ("with_decisions", "the-common-dir-copies-folder", "RU RN RU R RU R R N", True),
-    ("with_decisions", "the-tip-record-folder", "R RN R R R R U N", True),
+    ("with_decisions", "the-tip-record-folder", "R RUN R R R R U N", False),
     ("with_decisions", "the-local-settings-folder", "R RU R R R R R N", False),
     ("with_decisions", "the-repository-moved", "RU U U U U U U U", False),
     ("with_no_decision", "the-state-root", "RU U U U U U U U", False),
@@ -127,7 +128,7 @@ _AFTER = [
     ("with_no_decision", "the-current-segment-folder", "R RUN R U N N N N", False),
     ("with_no_decision", "the-earlier-segment-folder", "R RN R U R U R U", False),
     ("with_no_decision", "the-common-dir-copies-folder", "RU RN RU U RU R R N", False),
-    ("with_no_decision", "the-tip-record-folder", "R RN R N R R U N", True),
+    ("with_no_decision", "the-tip-record-folder", "R RUN R N R R U N", False),
     ("with_no_decision", "the-repository-moved", "RU U U U U U U U", False),
 ]
 

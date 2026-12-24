@@ -63,7 +63,7 @@ _RULE_CLASSES = (
     "recall",
     "kernel-form",
 )
-_INTEGRITY_REDS = ("pin-mismatch", "damaged-pin", "hook-silencer", "unexplained-tip-move", "changed-run-record")
+_INTEGRITY_REDS = ("pin-mismatch", "damaged-pin", "hook-silencer", "unexplained-tip-move", "lost-tip-record", "changed-run-record")
 # Each keyed default of a per-story gate: the opt-in state it applies under and the gate status it gives there.
 _KEYED_DEFAULTS = {"broken-pin": ("broken", "NOT_EVALUATED")}
 _PIN_HISTORY = {

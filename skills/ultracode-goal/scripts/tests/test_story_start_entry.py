@@ -730,6 +730,7 @@ def _start_beside_other_sources(case: str, pinned: _Pinned) -> dict:
         segment, segments = _LATER, pinned.state_root / "segments"
         shutil.copytree(segments / pinned.segment, segments / segment)
         _append(segments / segment / "segment.jsonl", {"entry": "workflow-values", "workflow_values": away})
+        _append(pinned.state_root / "tip" / f"{segment}.jsonl", {**pinned.entries()[0], "segment": segment})
     # The story loop's own call names a trace output folder too, and `.current-story` a story.
     named = pinned.repo / "sample-named-in-the-call"
     pinned.gate(_FIRST, "CONCERNS", folder=named)
@@ -1038,9 +1039,9 @@ def _newer_pin(pinned: _Pinned) -> Path:
 # Each thing that keeps a start from being recorded, and what the refusal must say beside the file it names.
 _STOPPED = {
     "no-current-segment": (_no_segment_record, "run preflight_check.py"),
-    "a-tip-record-that-is-no-log": (_in_tip_record(b"sample\n"), "put its lines back as UCG wrote them, outside the session"),
+    "a-tip-record-that-is-no-log": (_in_tip_record(b"sample\n"), "is lost: line 1 is not a whole entry"),
     "a-tip-record-of-a-newer-release": (_in_tip_record(b'{"schema":2}\n'), "install that release or a later one"),
-    "a-tip-record-that-is-a-folder": (_folder_in_its_place, "it is no regular file"),
+    "a-tip-record-that-is-a-folder": (_folder_in_its_place, "is lost: it is no regular file"),
     "a-pin-of-a-newer-release": (_newer_pin, "install that release or a later one"),
     "a-story-id-no-record-can-hold": (None, "'utf-8' codec can't encode"),
 }
@@ -1049,9 +1050,10 @@ _REASONS_BESIDE = {
     "no-current-segment": ["pin-mismatch: the pin is not the one UCG's records say was written", "UCG hook command is not in the kernel start form"],
     "a-pin-of-a-newer-release": ["a newer UCG release wrote this record"],
 }
-# The cases whose cause is the tip record the entry would go to, which does not read: the start stops for it, and its
-# line names the record and its restore.
-_STOPS_THE_START = ("a-tip-record-that-is-no-log", "a-tip-record-of-a-newer-release", "a-tip-record-that-is-a-folder")
+# The cases whose cause is the tip record the entry would go to. One a newer release wrote in stops the start for the count of
+# failed rounds, whose line names the record and its restore; the others are lost, which is a RED of its own.
+_STOPS_THE_START = ("a-tip-record-of-a-newer-release",)
+_LOSES_THE_RECORD = ("a-tip-record-that-is-no-log", "a-tip-record-that-is-a-folder")
 
 
 @pytest.mark.parametrize("case", list(_STOPPED))
@@ -1069,6 +1071,14 @@ def test_refused_where_the_start_cannot_be_recorded(case, launch_repository, tmp
         assert len(said) == 1 and said[0] == manifest["reasons"][-1], done.stderr
         assert said[0].startswith(f"UltraCode-Goal: the story {_FIRST} stops: ") and said[0].endswith("then make the same call again."), said[0]
         assert says in said[0] and str(path) in said[0], said[0]
+        assert (pinned.tip_file().read_bytes() if pinned.tip_file().is_file() else None) == held
+        return
+    if case in _LOSES_THE_RECORD:
+        manifest = json.loads(done.stdout)
+        [reason] = manifest["reasons"]
+        assert (done.returncode, manifest["armed"], manifest["checks"]["story"]["route"]) == (1, False, "story-boundary"), done.stderr
+        assert said == [] and reason.startswith(f"lost-tip-record: the tip record of the segment, {path}, {says}"), reason
+        assert "a tip ruling in `/ucg-resolve`" in reason, reason
         assert (pinned.tip_file().read_bytes() if pinned.tip_file().is_file() else None) == held
         return
     assert (done.returncode, done.stdout) == (1, ""), done.stderr
@@ -1098,10 +1108,12 @@ def test_a_damaged_record_the_run_has_no_part_in(launch_repository, tmp_path):
 def test_a_start_beside_a_lost_tip_record(launch_repository, tmp_path):
     pinned = _Pinned(launch_repository, tmp_path)
     shutil.rmtree(pinned.tip_file().parent)
-    pinned.made(pinned.start(_FIRST))
-    # With no segment-open entry to name the branches, the one checked out is the one it tells.
-    [entry] = pinned.entries()
-    assert (entry["story"], entry["tips"]) == (_FIRST, {_EPIC_BRANCH: pinned.tip(_EPIC_BRANCH)})
+    done = pinned.session(pinned.start(_FIRST)).done
+    [manifest] = _printed(done.stdout)
+    [reason] = manifest["reasons"]
+    assert (done.returncode, manifest["armed"]) == (1, False) and reason.startswith("lost-tip-record: "), done.stderr
+    # No record is begun in its place: one that knows nothing of what the branches did would pass at the next start.
+    assert not pinned.tip_file().parent.exists()
 
 
 def test_a_pin_that_cannot_be_read_is_recorded_as_none(launch_repository, tmp_path):

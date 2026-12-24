@@ -168,6 +168,12 @@ the refusal names that write too, as the second way out (``PIECE_WAY_OUT``).
 attended step writes: it counts where a step-log entry names its log and its
 sha256 under ``records``, whatever that entry's kind, and for nothing where none
 does.
+``tip_record(common_dir, segment)`` reads the tip record of a segment and is the
+one place that says whether it is lost, and why: gone, not readable, with no
+opening entry (``opening_entry``), or written anew by a tip ruling that no
+step-log entry names. The check of a story start, the start itself, the tip ruling
+and the boundary summary each ask it, so none of them takes a lost record for one
+that holds no entry.
 An entry of the kind ``red-close`` (``RED_CLOSE``) is the close of a preflight
 RED, which no launch consumes. ``red_closes(common_dir)`` gives those that
 close a RED, by the id each names under ``red_id`` (``RED_ID_KEY``): only an
@@ -226,6 +232,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import NamedTuple
 
 from lib import pin_common, record_io, settings_layers, ucg_records, vocab
 from lib.ids import RED_ID, SEGMENT_ID
@@ -1126,9 +1133,10 @@ def step_log_entries(common_dir) -> list[dict]:
 def red_overridable(red_id: str) -> bool:
     """Whether a close can drop the RED whose id is `red_id`: not where lib/vocab.py's RED_KINDS marks its kind, the part
     of the id before its first colon, not overridable. Such an integrity RED's exits are restoring the input or the pin
-    file, a re-pin, a broken-state ruling and its launch, a tip ruling, a readable code host, for a changed run record the
-    Claude Code session closed and a run launched from a new one, or, for what can keep UCG's hooks from running, the
-    setting removed, the session started again without the option, and the session's mods folder emptied."""
+    file, a re-pin, a broken-state ruling and its launch, a tip ruling, which writes a lost tip record anew too, a readable
+    code host, for a changed run record the Claude Code session closed and a run launched from a new one, for a lost tip
+    record whose segment's launch did not complete that launch, or, for what can keep UCG's hooks from running, the setting
+    removed, the session started again without the option, and the session's mods folder emptied."""
     return vocab.RED_KINDS.get(red_id.partition(":")[0], {"overridable": True})["overridable"]
 
 
@@ -1170,6 +1178,102 @@ def attested(common_dir, path, entries: list[dict]) -> list[dict]:
     # A key a named record carries beyond these two is one a later release added: it is not read.
     pairs = [(record.get("record"), record.get("sha256")) for record in records]
     return [entry for entry in entries if tuple(named_record(common_dir, path, entry).values()) in pairs]
+
+
+# ---------------------------------------------------------------------------
+# The tip record of a segment, and whether it is lost
+# ---------------------------------------------------------------------------
+
+# The keys of the opening entry a tip ruling writes that a segment launch's does not hold: what was lost, whose presence says
+# that a ruling wrote the entry, and the commit of each Epic branch beside the one the segment was launched for. And the key
+# the ruling's step-log entry holds what was lost under.
+TIP_RULING_KEY = "tip_ruling"
+FURTHER_BRANCHES_KEY = "further_epic_branches"
+LOST_RECORD_KEY = "lost_record"
+# Why a record that a ruling wrote anew is lost all the same.
+_NOT_NAMED = "a tip ruling wrote it anew, and no entry of the step log names it, as after a call that was stopped"
+
+
+class TipRecord(NamedTuple):
+    """What tip_record finds of the tip record at `path`: its entries, in order, and under `opened` the one it opens with.
+    `lost` is why the record is lost, None where it is not; a lost one gives no entry. `untold` is why the step log does not
+    tell whether the tip ruling that wrote the record counts, None where it does or where no ruling wrote it."""
+
+    path: Path
+    entries: list[dict]
+    opened: dict | None
+    lost: str | None = None
+    untold: str | None = None
+
+
+def _lost_record(path: Path, why: str) -> TipRecord:
+    return TipRecord(path, [], None, why)
+
+
+def opening_entry(entries: list[dict]) -> dict | None:
+    """The first segment-open entry of `entries` that holds an Epic branch and protected branches as a segment launch writes
+    them, which a tip ruling writes too; None where they hold none."""
+    for entry in entries:
+        if entry.get("entry") == ucg_records.SEGMENT_OPEN_ENTRY:
+            if all(isinstance(entry.get(key), dict) for key in ("epic_branch", "protected_branches")):
+                return entry
+    return None
+
+
+def _refuse_a_newer_line(path: Path) -> None:
+    """Raise ucg_records.UnreadRecord where a whole line of the tip record at `path` carries a schema a newer UCG release
+    wrote, whatever else is wrong with that record."""
+    try:
+        data = ucg_records.read_regular(path)
+    except OSError:
+        return
+    for entry in filter(None, record_io._lines(data)[1]):
+        try:
+            record_io.check(entry, schema=ucg_records.TIP_SCHEMA)
+        except record_io.NewerSchemaError as newer:
+            raise ucg_records.UnreadRecord(path, f"{path}: {newer}") from None
+
+
+def tip_record(common_dir, segment: str, path=None) -> TipRecord:
+    """The tip record of `segment` as a story start, its check and the tip ruling take it, and the one place that says
+    whether it is lost and why. With `path`, the file there is read in its place: one a ruling moved aside.
+
+    It is lost where nothing stands at its path, where it does not read (a pipe, a device, a folder, a link to nothing, a
+    file this account cannot read, a line that is no whole entry before its last whole one), where it holds no entry or no
+    opening entry (opening_entry), and where a tip ruling wrote it anew and no step-log entry names it (attested), as after a
+    call that was stopped. A last line an append cut off is no entry and loses nothing. A record with a line a newer UCG
+    release wrote is not lost: ucg_records.UnreadRecord is raised, in the words that name that release. Where the step log
+    does not read, whether a record a ruling wrote counts is not told (`untold`), and it is not lost."""
+    own = record_path("tip-record", common_dir, segment_id=segment)
+    path = own if path is None else Path(path)
+    try:
+        entries = ucg_records._whole_log(path, ucg_records.TIP_SCHEMA)
+    except record_io.RecordError as refusal:
+        _refuse_a_newer_line(path)
+        # The first of its words: the rest are the way out of a log that is put back by hand.
+        return _lost_record(path, str(refusal).removeprefix(f"{path}: ").partition("; ")[0])
+    except OSError as error:
+        return _lost_record(path, f"it cannot be read ({error.strerror or error})")
+    if not entries:
+        return _lost_record(path, "it holds no entry" if os.path.lexists(path) else "it is gone")
+    opened = opening_entry(entries)
+    if opened is None:
+        return _lost_record(path, f"it holds no `{ucg_records.SEGMENT_OPEN_ENTRY}` entry as a segment launch writes one")
+    if TIP_RULING_KEY not in opened:
+        return TipRecord(path, entries, opened)
+    try:
+        pin_common.entry_hash(opened)
+    except ValueError:  # no line of a log can hold it, so no entry can name it
+        return _lost_record(path, _NOT_NAMED)
+    log = record_path("step-log", common_dir)
+    try:
+        refuse_special_file(log)
+        counts = attested(common_dir, own, [opened])
+    except record_io.RecordError as refusal:
+        return TipRecord(path, entries, opened, untold=str(refusal).removeprefix(f"{log}: "))
+    except OSError as error:
+        return TipRecord(path, entries, opened, untold=f"it cannot be read ({error.strerror or error}); {ucg_records.READABLE_WAY_OUT}")
+    return TipRecord(path, entries, opened) if counts else _lost_record(path, _NOT_NAMED)
 
 
 # The segment-record entries of a pin break: the first, which records its listing's digest, and the closing one, which

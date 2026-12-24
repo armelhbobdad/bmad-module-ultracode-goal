@@ -315,6 +315,35 @@ again first, which records where the branch stands, and show the operator the ne
 the line on stderr says that the segment holds no open incident, do not make the same call
 again: show the operator that line.
 
+The same step answers a story start whose reason starts with `lost-tip-record`: the segment's
+tip record, which holds where each branch stood and which stories started, is gone, does not
+read, or no longer opens with the entry the segment's launch wrote. Every story start is RED
+for that until a ruling writes the record anew. Make the same first call, with `accept:` alone.
+It records nothing, exits 2, and prints why the record is lost and one line for each ref, with
+the commit it stands at now: the Epic branch the segment was launched for, each protected
+branch, each other Epic branch that is there of a run launched in the segment, the branch
+checked out where it is an Epic branch, and the copy the last fetch left of each. Show the
+operator that text as printed, and tell them what this ruling does and does not do:
+
+- It accepts whatever those branches did while no record could tell. A branch they want put
+  back goes back first, by hand: then make the first call again, for the new list.
+- It takes a line for every ref, as printed. One left out, or a branch that moved since the
+  list was printed, has the answer refused, with the new list.
+- Nothing is taken over from the lost record. Its story starts count nothing, neither for a
+  story's failed rounds nor for the segment's gated stories, and the open incidents and the
+  remediation commits it held are told nowhere any more.
+- What stands in its place is moved aside in the same folder and never deleted: `kept`, in what
+  the call prints, is the name it has then.
+
+Ask them whether they accept the whole list, and for their own words on it. The answer file
+holds every line as printed, and their words below. Exit 0 prints the new record's entry beside
+the step-log entry, and the next story start goes on, with one line that says that the story
+starts of the lost record count nothing. While the record does not read, the guard refuses this
+call from a session whose own run is open, whatever story it is on: answer from a new Claude
+Code session then. Where the line on stderr says that the launch of the segment did not
+complete, do not make the same call again: show the operator that line, which names the launch
+that is due.
+
 ### A preflight RED's close: `red-close`
 
 This step records the `close` of a preflight RED (section 3): preflight drops a RED only
@@ -334,13 +363,14 @@ names the RED under `red_id`, and no other record, and changes no file under
 `red_ids.py --from-sidecar`: it drops the RED from `.preflight-reds.json`, and the next
 preflight's scan does not raise it again.
 
-No close drops an integrity RED, one of the kind `pin-mismatch`, `hook-silencer` or
-`unexplained-tip-move`. The call refuses a close of one, exit 2, and preflight ignores such
-a close all the same. Tell the operator its exits instead: restoring the input, a re-pin, a tip
-ruling or a readable code host. Exit 2 also names the form, where the first line names no
-RED id or no answer follows it: ask the operator for what is missing, write the answer in
-that form and call again. Where the line on stderr says that the step log closes that RED
-already, do not make the same call again: re-apply the override, which drops it.
+No close drops an integrity RED, one of the kind `pin-mismatch`, `hook-silencer`,
+`unexplained-tip-move` or `lost-tip-record`. The call refuses a close of one, exit 2, and
+preflight ignores such a close all the same. Tell the operator its exits instead: restoring
+the input, a re-pin, a tip ruling or a readable code host. Exit 2 also names the form, where
+the first line names no RED id or no answer follows it: ask the operator for what is
+missing, write the answer in that form and call again. Where the line on stderr says that
+the step log closes that RED already, do not make the same call again: re-apply the
+override, which drops it.
 
 On a repository no segment launch has pinned, UCG's guard writes no handoff slot for this
 call, so the script refuses it: a RED raised there, by a preflight whose segment launch a

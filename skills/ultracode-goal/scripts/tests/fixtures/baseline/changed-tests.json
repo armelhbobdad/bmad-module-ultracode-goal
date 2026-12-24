@@ -2047,6 +2047,22 @@
       ],
       "outside": "92c1ac39f84a1550011074a49205c19f581afc680aabe165a302ecbc0a4f7565",
       "words": "the table the writer check reads holds the skill's new sentence, that eight steps have a kind so far, the tip ruling among them, in the place of the one that said seven have; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_red_ids.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "7420d834699e73b38119a94d9559dd1c01d5c4f3ac9d6f2e48ac0190e751948b",
+      "words": "the vocabulary gains the integrity RED of a lost tip record, so the pinned list of the kinds no close can drop, which one test function runs over, holds it too"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "978047ac5affccab9efac887a0674a1ca7655b8761d4ad8b831cef7d3baac18d",
+      "words": "the table the writer check reads holds the skill's new list of the integrity REDs, a lost tip record among them, in the place of the one that ended with a tip move; no test function the record holds changes"
     }
   ]
 }

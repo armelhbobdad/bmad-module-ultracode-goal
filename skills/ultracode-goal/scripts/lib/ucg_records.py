@@ -1199,6 +1199,9 @@ STORY_START_ENTRY = "story-start"
 CLOSING_ENTRY = "closing"
 # The key under which a story-start or a closing entry holds a story's outcome: its `story` and its `outcome`.
 STORY_OUTCOME = "story_outcome"
+# The key under which a story-start entry holds the program-valued git configuration keys the start found, by name and null
+# where it could not read them.
+PROGRAM_KEYS = "program_valued_git_keys"
 # The outcomes a gate's verdict gives a story, and the one of a story whose outcome cannot be recomputed.
 GATED_OUTCOMES = ("advance", "defer", "reloop")
 UNREADABLE = "unreadable"
@@ -1529,18 +1532,21 @@ def passed_outcome(common_dir: str | os.PathLike, story: str, outcome: dict) -> 
         return outcome
 
 
-def _latest_start(common_dir: str | os.PathLike, segments: list[str], story: str) -> tuple[dict, list[dict]]:
+def _latest_start(
+    common_dir: str | os.PathLike, segments: list[str], story: str, known: dict[str, list[dict]]
+) -> tuple[dict, list[dict]]:
     """What the latest story-start entry of `story` holds of the count (_rounds_of), and every entry of the tip records of
     the segments `segments`, the latest first, that comes after it, in order. The records are read back to the one that
     holds that entry, no further: a record of an earlier segment refuses nothing. Two entries are passed over, as if their
     starts had not been made: that of a start a record that did not read stopped (_stopped_unread), and that of one that
     found fewer gate-start entries of the story than an earlier start had, on a gate-start record that lost some. What a
-    start that counted nothing and found nothing holds, and every entry, where the story has no other. Raises as
-    _counted_log and _rounds_of do."""
+    start that counted nothing and found nothing holds, and every entry, where the story has no other. `known` holds the
+    entries of each segment whose record the caller has read, which is not read again. Raises as _counted_log and _rounds_of
+    do."""
     after: list[dict] = []
     for name in segments:
         path = record_path("tip-record", common_dir, segment_id=name)
-        entries = _counted_log(path, TIP_SCHEMA)
+        entries = known[name] if name in known else _counted_log(path, TIP_SCHEMA)
         for index in range(len(entries) - 1, -1, -1):
             entry = entries[index]
             if entry.get("entry") != STORY_START_ENTRY or entry.get("story") != story or _stopped_unread(entry):
@@ -1599,13 +1605,15 @@ def failed_rounds(
     fix_round: str | None,
     route: str,
     epic_tip: str | None,
+    tip_record: list[dict] | None = None,
     step_entries: list[dict] | None = None,
 ) -> FailedRounds:
     """What a start of `story` in the segment `segment` finds of the story's count of failed rounds, the checks in a row
     that sent it back for a fix round. `fix_round` is the loop the start names (FIX_ROUND_LOOPS), None for a plain
     start; `route` the route preflight_check.py gives the start; `epic_tip` the commit the Epic branch points at, None
-    where there is none; `step_entries` the entries of the step log where the caller has read them, as the listing of the
-    pending stops has past a piece cut off at its end, None, a start's, where they are read here.
+    where there is none; `tip_record` the entries of the tip record of `segment` where the caller has read them, as a start
+    has, None where they are read here; `step_entries` the entries of the step log where the caller has read them, as the
+    listing of the pending stops has past a piece cut off at its end, None, a start's, where they are read here.
 
     It reads three kinds of record and no other file, and compares no clock, the `written_at` of an entry among them: the
     tip records, from the one of `segment` back to the one of the latest segment that holds a story-start entry of the
@@ -1657,7 +1665,7 @@ def failed_rounds(
     from lib import launch_steps, pin_common, vocab  # noqa: PLC0415
 
     segments = [name for name in pin_common.segments_latest_first(common_dir) if name <= segment]
-    before, after = _latest_start(common_dir, segments, story)
+    before, after = _latest_start(common_dir, segments, story, {} if tip_record is None else {segment: tip_record})
     gate_starts = _gate_start_count(common_dir, story)
     if step_entries is None:
         step_entries = _counted_log(record_path("step-log", common_dir), launch_steps.STEP_LOG_SCHEMA, operator=True)

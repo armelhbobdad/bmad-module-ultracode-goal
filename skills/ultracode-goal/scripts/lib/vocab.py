@@ -18,14 +18,17 @@ equal to this module, value for value. A change here is made there too.
   self-check) is no guard rule, and has no class.
 - ``RED_KINDS``: RED kinds with their overridable flag. The integrity REDs (a
   pin mismatch, a damaged pin, a hook silencer, an unexplained tip move, a
-  changed run record) cannot be overridden: their exits are restoring the input,
-  a re-pin, a tip ruling or a readable code host; those of a damaged pin, a pin
-  the pin library reads as broken, are the damaged file put back as it was, or a
-  broken-state ruling and the new segment its launch opens; that of a changed run
-  record, one that is not what its launch wrote, is the Claude Code session closed
-  and a run launched from a new one; and those of a hook silencer are the setting
-  removed, the session started again without the option, and, for a mod of the
-  session's own, its mods folder emptied by hand.
+  changed run record, a lost tip record) cannot be overridden: their exits are
+  restoring the input, a re-pin, a tip ruling or a readable code host; those of a
+  damaged pin, a pin the pin library reads as broken, are the damaged file put
+  back as it was, or a broken-state ruling and the new segment its launch opens;
+  that of a changed run record, one that is not what its launch wrote, is the
+  Claude Code session closed and a run launched from a new one; that of a lost tip
+  record, one that is gone, does not read or holds no opening entry, is the tip
+  ruling that writes it anew, or, where the launch of its segment did not
+  complete, the segment launch that is due; and those of a hook silencer are the
+  setting removed, the session started again without the option, and, for a mod of
+  the session's own, its mods folder emptied by hand.
 - ``KEYED_DEFAULTS``: what a per-story call of ``gate_eval.py``, one with neither
   ``--rollup`` nor ``--epic-level``, answers in place of the verdict its gate
   files give, a row for each state it answers so in. A row is keyed by a name of
@@ -108,6 +111,7 @@ RED_KINDS: dict[str, dict[str, bool]] = {
     "hook-silencer": {"overridable": False},
     "unexplained-tip-move": {"overridable": False},
     "changed-run-record": {"overridable": False},
+    "lost-tip-record": {"overridable": False},
 }
 
 KEYED_DEFAULTS: dict[str, dict[str, str]] = {

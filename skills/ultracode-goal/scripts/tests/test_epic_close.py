@@ -556,7 +556,6 @@ def test_epic_close_lists_remediation(case, launch_repository, tmp_path):
         expected += _commits(pinned.made(pinned.call(), pinned.remediate("one", "sample.txt", "sample-other.txt")))
         if case == "in-two-segments":
             pinned.re_pin(_LATER)
-            _append(pinned.state_root / "tip" / f"{_LATER}.jsonl", {"entry": "segment-open"})
         if case == "one-taken-back":
             pinned.revert(expected[0]["new_tip"])
         start = [] if case == "beside-a-refusal" else [pinned.start_of(_FIRST, **_ELSE)]

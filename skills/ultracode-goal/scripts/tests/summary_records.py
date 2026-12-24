@@ -240,7 +240,7 @@ class Records:
         lib.launch_steps.write_segment_record(self.common, segment, [writes])
         if stops == "pin":
             return pinned
-        self.append(self.tip(segment), {"entry": "segment-open", "segment": segment, "opened_at": at(second)})
+        self.append(self.tip(segment), self.opening(second))
         self._pin(pinned, version, entries, keeps=keeps)
         if stops == "launch":
             return pinned
@@ -249,6 +249,27 @@ class Records:
         done.update(permissions_allow=json.loads(self.settings().read_bytes())["permissions"]["allow"])
         lib.launch_steps.write_segment_record(self.common, segment, [done])
         return pinned
+
+    def opening(self, second: int) -> dict:
+        """The tip-record entry a launch opens the current segment with: a commit for its Epic branch and for one of the two
+        protected branches, and none for the remote's copies, of which there are none here."""
+        tips = {"epic_branch": {"name": "ultracode/epic-61", "tip": digest(80)[:40]}, "protected_branches": {"main": digest(81)[:40], "master": None}}
+        return {"entry": "segment-open", "segment": self.segment, "opened_at": at(second), **tips, "remote_tracking": {}}
+
+    def story_start(self, second: int, keys, story: str = "61-1-sample-story") -> None:
+        """The tip-record entry of a start of `story` in the current segment that found the program-valued git keys `keys`,
+        None where it could not read them, with what the summary reads of such an entry and no more."""
+        self.append(self.tip(), {"entry": "story-start", "segment": self.segment, "story": story, "written_at": at(second), "program_valued_git_keys": keys})
+
+    def tip_ruling(self, second: int) -> dict:
+        """The tip record of the current segment as a tip ruling writes it anew, in place of the one that stood there, and the
+        step-log entry that names it; that entry."""
+        lost = {"record": str(self.tip()), "why": "it is gone", "kept": None, "story_starts": "sample words"}
+        entry = {"schema": 1, **self.opening(second), "further_epic_branches": {}, "tip_ruling": lost}
+        self.tip().unlink(missing_ok=True)
+        self.append(self.tip(), entry)
+        named = library().launch_steps.named_record(self.common, self.tip(), entry)
+        return self.decision(second, entry="tip-ruling", segment=self.segment, lost_record=lost, records=[named])
 
     def pin_break(self, second: int, *, stops: str = "", version: str = "9.0.0", ruling: dict | None = None, **changed) -> tuple[str, str]:
         """The records of a pin break of the current segment; the digests it pins over and pins. It `stops` before its
@@ -319,6 +340,8 @@ def everything(records: Records) -> None:
     records.pin_break(6)
     records.rearm(7)
     records.decision(8, "After the re-arm.\n")
+    records.story_start(9, [])
+    records.story_start(10, ["core.pager"], story="61-2-sample-later")
 
 
 # ---------------------------------------------------------------------------

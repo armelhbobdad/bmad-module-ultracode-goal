@@ -1124,8 +1124,10 @@ _PLACES = {
     ("ultracode-goal/scripts/lib/pin_common.py", "operator_appends"),
     ("ultracode-goal/scripts/lib/launch_steps.py", "step_log_entries"),
     ("ultracode-goal/scripts/lib/launch_steps.py", "log_no_launch_reads"),
+    ("ultracode-goal/scripts/lib/launch_steps.py", "tip_record"),
     ("ultracode-goal/scripts/lib/metrics_sources.py", "the module"),
     ("ultracode-goal/scripts/lib/segment_summary.py", "the module"),
+    ("ultracode-goal/scripts/lib/segment_summary.py", "_told_by"),
     ("ultracode-goal/scripts/lib/segment_summary.py", "_empty_step_log"),
     ("ultracode-goal/scripts/lib/segment_summary.py", "_step_log_lines"),
     ("ultracode-goal/scripts/lib/segment_summary.py", "_boundary_pass_lines"),
@@ -1138,6 +1140,7 @@ _PLACES = {
     (f"ultracode-goal/scripts/{_WRITER}", "_step_entries"),
     (f"ultracode-goal/scripts/{_WRITER}", "_tip_ruling"),
     ("ultracode-goal/scripts/preflight_check.py", "_tip_rulings"),
+    ("ultracode-goal/scripts/preflight_check.py", "_untold_ruling"),
     _WRITER_PLACE,
 }
 # The kind of one of the logs, or its file's name or path, as a whole string: no sentence.

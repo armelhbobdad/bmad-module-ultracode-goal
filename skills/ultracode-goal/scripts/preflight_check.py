@@ -295,8 +295,8 @@ Exit 0 iff branch+hooks+env+skills are armed, the Claude Code version is
 not below a minimum, the pin check passes, the pin library does not read the pin as broken, the
 record of the session's run is the one its launch wrote, nothing is found that
 can keep UCG's hooks from running, a mod in the session's own mods folder among
-it, the tip record holds no open incident and what moved since can be told, and no
-story start below sets `armed` false (one the limit
+it, the segment's tip record is not lost and holds no open incident, what moved since
+can be told, and no story start below sets `armed` false (one the limit
 on failed rounds stops, or one at that limit with its escalation sidecar open);
 the latch, the tracked fact and
 the rest of the story block never move the exit code, because they inform model-owned actions rather
@@ -389,12 +389,27 @@ the silencers: each names the folder, or what keeps it or the run from being tol
 and says to empty it, or to move that away, by hand from a terminal.
 No close clears it while the folder holds a mod. The mods of another session fail
 nothing here: the story starts of that session's own run find them.
+The check of the tip record tells whether the current segment's tip record, which the
+check after it and the start below both read, is lost (lib/launch_steps.py,
+tip_record): nothing stands at its path, it does not read, it holds no opening entry
+as a segment launch writes one, or a tip ruling wrote it anew and no entry of the step
+log names it. `record` is its path, and `unread` why it is lost. Its reason starts
+with the RED kind `lost-tip-record`, stands right after those of the session's mods,
+says that what the branches did since the launch and which story starts the record held
+is not known, and gives the way out: the step `tip-ruling` of `/ucg-resolve`, by which
+the operator accepts the commits the branches stand at now and which writes the record
+anew; or, where the launch of the segment did not complete, the launch that is due. No
+close clears it. A last line an append cut off is left out and loses nothing. Nor is a
+record lost in which a newer UCG release wrote an entry: a call that starts no story
+passes then, and a start stops as `failed_round_stop` below says. A start that finds
+the record lost leaves no entry, so nothing counts how many did.
 The check of the branch tips compares where each branch stands with where the
 segment's tip record says it stood. It judges the protected branches the segment
 launch recorded, the branch checked out where the check of the branch passes, and
 every Epic branch that record gives a commit for, whatever is checked out: the one
-the launch named, one `run_launch.py` created, one that took a remediation commit
-and one an earlier story start was about. Of each it reads the local ref and the
+the launch named, one `run_launch.py` created, one that took a remediation commit,
+one an earlier story start was about and one a tip ruling that wrote the record anew
+found there. Of each it reads the local ref and the
 copy the last fetch left of the remote the segment's record names; `tips` holds
 what it read, from one listing. A ref is judged from the last commit that record
 gave for it, by the segment-open entry, a story start, the entry of a branch's
@@ -415,7 +430,9 @@ segment-open entry, a creation, a remediation commit, or the start of a story of
 that same Epic, which takes the Epic up again. The start of another Epic's story
 gives a commit to judge from, as a tip ruling does, and neither keeps an earlier
 close from explaining what comes after it; but where such a start is the first
-entry to give a commit for that ref, a close must come after it too. An Epic's
+entry to give a commit for that ref, a close must come after it too. A tip ruling that
+wrote a lost record anew opens it as a launch does, with a segment-open entry: a close
+explains what comes after that entry only where it comes after it too. An Epic's
 branch is the one the prefix the segment's record holds and the Epic's id name, and
 the Epic of a story is the number its key starts with. The log of the closes is
 read only where a move depends on it. A creation or a remediation entry in another
@@ -460,18 +477,22 @@ branch stands by then, until the operator accepts it by the step `tip-ruling` of
 `/ucg-resolve` (resolve_write.py); no other close clears it, and the ruling
 accepts no later move. It stays counted then too. Each gives a reason of its own,
 which starts with the RED kind `unexplained-tip-move`, names the branch, the ref,
-both commits and that way out, and stands right after those of the session's mods.
+both commits and that way out, and stands right after those of the session's mods and
+of the tip record.
 `unread` holds one line for each other thing that could not be told: refs git cannot
 list, two commits it cannot compare, the host's among them, an Epic-close log that
-does not read where a move depends on it, and, while the record holds an incident, a
+does not read where a move depends on it, while the record holds an incident, a
 log of the rulings or a step log that does not read, which leaves every incident
-open. Each fails the check with one reason that names no ruling, and adds no
-incident; what moved is judged by the next start that can, from the same commit, and
-so is what an entry written meanwhile leaves to judge.
-Two cases add no RED: where the check of the branch fails too, refs git cannot
-list, an open incident then told by the next start again; and a tip record that is
-absent, does not read or holds no segment-open entry, at which a start goes on, or
-stops, as it does without this check, an incident such a record holds staying open.
+open, and a step log that does not read where a tip ruling wrote the record anew,
+since only an entry there says that this ruling counts: no branch is judged then. Each
+fails the check with one reason that names no ruling, and adds no incident; what moved
+is judged by the next start that can, from the same commit, and so is what an entry
+written meanwhile leaves to judge.
+Three cases add no RED: where the check of the branch fails too, refs git cannot
+list, an open incident then told by the next start again; a tip record that is lost,
+which is the RED of the check before this one, so that `unread` says that no branch was
+judged; and a tip record in which a newer UCG release wrote an entry, or no segment
+record that reads, at which a start stops as it does without this check.
 The approvals saved in the segment are the entries of `permissions.allow` in the
 local settings file added since the launch of the current segment, with those
 removed, each as it stands (`added`, `removed`); no pin break and no re-arm after
@@ -500,9 +521,11 @@ their call too where there is one, so the guard lets the same call through
 again, and go on without one.
 With `--story`, on such a repository, the call is that story's start, unless
 `--no-start` is given, which prints the same and records nothing: once the
-checks are read, and whatever they read, it appends one story-start entry to
-the current segment's tip record, `tip/<segment id>.jsonl` under the state
-root. The entry holds:
+checks are read, and whatever they read but a tip record that is lost, it appends one
+story-start entry to the current segment's tip record, `tip/<segment id>.jsonl` under
+the state root. Where that record is lost, the start prints the manifest with the RED
+of that check, on the route the story's artifacts give, and appends nothing anywhere:
+it begins no record afresh, and counts no failed round. The entry holds:
   - the id of the run the session belongs to (lib/ucg_records.py, run_of), null
     where it belongs to none, and the story;
   - the pin digest, null where the pin cannot be read;
@@ -523,7 +546,8 @@ root. The entry holds:
     that incident, and one that holds the whole check where something could not be
     told;
   - the keys of the repository's own git configuration whose value is a program
-    (lib/vocab.py, GIT_PROGRAM_KEYS), null where git cannot read it;
+    (lib/vocab.py, GIT_PROGRAM_KEYS), null where git cannot read it. The boundary
+    summary (lib/segment_summary.py) lists the ones new since the start before;
   - the real path and the version of the interpreter the script runs on;
   - the outcome of the latest other story the run started, unless a closing
     entry of the run carries it: the verdict `gate_eval.py` gives now on that
@@ -568,8 +592,9 @@ A start that stops prints the manifest with `armed` false and the story block's
 `route` set to `failed-round-limit`, and exits 1: one line, on stderr and as the
 last of the `reasons`, names the story, what stopped it, the sha256 of the
 story-start entry it appended and its ways out. Where the record that does not
-read is the current segment's tip record itself, that line says no entry is
-recorded, and none is. An open escalation sidecar outranks every stop: that
+read is the current segment's tip record itself, which then holds an entry a newer
+release wrote, or one of the story's starts whose count this release does not read,
+that line says no entry is recorded, and none is. An open escalation sidecar outranks every stop: that
 start records none, and where its count stands at the limit or above it, it
 exits 1 with `armed` false and one line, on stderr and in `reasons`, naming the
 count, the limit and that open escalation as the decision to make; a record the
@@ -582,7 +607,8 @@ it records nothing, as no start is recorded there.
 A session in no run, a key of the git configuration and an unreadable outcome
 turn nothing RED, and the printed manifest shows none of the entry. Where the
 entry cannot be written (no segment record that reads, a record the count does
-not read that this account cannot read, one it cannot write, a record the count
+not read that this account cannot read, one it cannot write, a tip record lost since
+the check of it, a record the count
 reads that does not read while the story's escalation sidecar is open, a pin a
 newer release wrote), the script names the cause and the way out on stderr, with
 each reason the start would not be armed for on a line of its own below, and
@@ -590,7 +616,10 @@ exits 1, with nothing on stdout and no entry. A start that finds a new reset of 
 grant entry of the step log prints, on stderr, one line for each such entry: its
 time, its session, and the loop the story-start entry it names recorded, or that
 that entry recorded none, or that no story-start entry of the story has the
-sha256 it names. A call with no `--story` starts no story and appends nothing.
+sha256 it names. The first start recorded in a tip record that a tip ruling wrote anew
+prints one line on stderr, and in no `reasons`: when the ruling wrote it, and that the
+story starts of the lost record count nothing. A call with no `--story` starts no story
+and appends nothing.
 
   uv run preflight_check.py --assert-armed --project-root <path> \
       --impl-artifacts <path> [--story <id> [--no-start] [--fix-round gate|review]] \
@@ -3080,6 +3109,14 @@ def _mods_reasons(mods: dict) -> list[str]:
 [_TIP_MOVE] = [kind for kind in RED_KINDS if kind.endswith("-tip-move")]
 # The check that raises them, by its name among the manifest's `checks` and in the REDs of a story-start entry.
 _TIPS_CHECK = "branch_tips"
+# The kind of the RED of a segment's tip record that is lost, the one RED kind of lib/vocab.py's on it, and the check that
+# raises it, by its name among the manifest's `checks`.
+[_LOST_TIP_RECORD] = [kind for kind in RED_KINDS if kind.endswith("-tip-record")]
+_TIP_RECORD_CHECK = "tip_record"
+# The end of a way out that leads back to the call.
+_CALL_AGAIN = "then make the same call again"
+# What the check of the branch tips says beside that RED.
+_NOT_JUDGED = f"no branch was judged, since the tip record of the segment is lost, as the check `{_TIP_RECORD_CHECK}` tells"
 # Where git keeps a local branch, whose name comes after it, and what the last fetch of a remote left of a branch: the
 # remote's name and the branch's come after it.
 _LOCAL_BRANCH, _REMOTE_TRACKING = "refs/heads/", "refs/remotes/"
@@ -3234,19 +3271,9 @@ def _tip_rulings(common_dir: Path, segment: str) -> list[dict]:
     return [ruling for ruling in launch_steps.attested(common_dir, path, rulings) if _is_tip_ruling(ruling, segment)]
 
 
-def _segment_open(entries: list[dict]) -> dict | None:
-    """The segment-open entry of `entries`, which the segment's launch wrote of its branches; None where they hold none that
-    holds an Epic branch and protected branches as that launch writes them."""
-    for entry in entries:
-        if entry.get("entry") == ucg_records.SEGMENT_OPEN_ENTRY:
-            if all(isinstance(entry.get(key), dict) for key in ("epic_branch", "protected_branches")):
-                return entry
-    return None
-
-
 def _named_branches(opened: dict | None) -> tuple[str | None, list[str]]:
-    """The Epic branch and the protected branches the entry `opened` (_segment_open) names; None and none where there is no
-    such entry."""
+    """The Epic branch and the protected branches the entry `opened` (launch_steps.opening_entry) names; None and none where
+    there is no such entry."""
     if opened is None:
         return None, []
     name = opened["epic_branch"].get("name")
@@ -3254,12 +3281,14 @@ def _named_branches(opened: dict | None) -> tuple[str | None, list[str]]:
 
 
 def _opened_tips(opened: dict) -> dict:
-    """The commits the entry `opened` (_segment_open) holds, by the name a story-start entry holds each under. One an earlier
-    release wrote holds none of a remote's copies."""
+    """The commits the entry `opened` (launch_steps.opening_entry) holds, by the name a story-start entry holds each under,
+    those of the further Epic branches a tip ruling wrote among them. One an earlier release wrote holds none of a remote's
+    copies."""
     epic, _protected = _named_branches(opened)
-    copies = opened.get("remote_tracking")
+    further, copies = opened.get(launch_steps.FURTHER_BRANCHES_KEY), opened.get("remote_tracking")
     return {
         **({} if epic is None else {epic: opened["epic_branch"].get("tip")}),
+        **(further if isinstance(further, dict) else {}),
         **opened["protected_branches"],
         **(copies if isinstance(copies, dict) else {}),
     }
@@ -3336,7 +3365,7 @@ def _tip_stands(entries: list[dict], rulings: list[dict]) -> tuple[dict[str, _St
     entries a close must come after (_Step)."""
     stands: dict[str, _Stand] = {}
     known, closed = set(), set()
-    opened = _segment_open(entries)
+    opened = launch_steps.opening_entry(entries)
     _epic, protected = _named_branches(opened)
 
     def judged(ref: str, tip, source: dict | None = None) -> None:
@@ -3716,11 +3745,72 @@ def _new_moves(
     return [_moved(ref, step, why) for ref, step, why in moves if why is not None], open_there, [*untold, *uncompared]
 
 
-def _assert_branch_tips(project_root: Path, place: _Place, branch: dict) -> dict:
+class _TipRead(NamedTuple):
+    """What a call read of the tip record of the current segment, once for every check of it: the segment, None where no
+    segment record reads; what launch_steps.tip_record gives, None where a newer UCG release wrote an entry of that record,
+    whose words `unread` then holds; and no value at all where there is no pin to read a record of."""
+
+    segment: str | None = None
+    record: launch_steps.TipRecord | None = None
+    unread: str | None = None
+
+
+def _tip_read(place: _Place) -> _TipRead:
+    common_dir = place.common_dir
+    if common_dir is None:
+        return _TipRead()
+    segment = pin_common.current_segment(common_dir)
+    if segment is None:
+        return _TipRead(None, None, f"no segment record under {ucg_records.state_root(common_dir)} can be read")
+    try:
+        return _TipRead(segment, launch_steps.tip_record(common_dir, segment))
+    except ucg_records.UnreadRecord as newer:
+        return _TipRead(segment, None, str(newer))
+
+
+def _assert_tip_record(place: _Place, read: _TipRead) -> dict:
+    """The check of the current segment's tip record every call makes on a pinned repository, from `read`: whether it is lost
+    (launch_steps.tip_record), which alone turns `ok` false. It holds the `kind` of its RED; the `record`'s path, null where
+    there is no segment to read one of; and under `unread` why it is lost, null where it is not, as it is not where a newer
+    UCG release wrote an entry of it, or where the step log does not tell whether a tip ruling wrote it anew."""
+    path = None if read.segment is None else str(ucg_records.record_path("tip-record", place.common_dir, segment_id=read.segment))
+    lost = None if read.record is None else read.record.lost
+    return {"kind": _LOST_TIP_RECORD, "record": path, _UNREAD: lost, "ok": lost is None}
+
+
+def _tip_record_reasons(place: _Place, read: _TipRead, check: dict) -> list[str]:
+    """The named reason of the check of the tip record `check` (_assert_tip_record), the operator's to fix, with the way
+    out: the tip ruling that writes it anew, or, where the launch of the segment did not complete, the one that is due."""
+    if check["ok"]:
+        return []
+    if launch_steps.unfinished(place.common_dir, read.segment):
+        way = (
+            f"the launch of that segment did not complete, so there is nothing to rule on: {launch_steps.DUE_LAUNCH}, and opens "
+            f"a tip record of its own, {_CALL_AGAIN}"
+        )
+    else:
+        way = (
+            "a tip ruling in `/ucg-resolve`, by which the operator accepts the commits the branches stand at now and which "
+            f"writes that record anew, {_CALL_AGAIN}. Where UCG's guard refuses that step in this session, answer it from a new "
+            "Claude Code session"
+        )
+    return [
+        f"{check['kind']}: the tip record of the segment, {check['record']}, is lost: {check[_UNREAD]}. What the branches did "
+        "since the launch of the segment, and which story starts that record held, is not known. "
+        f"Way out: {way}. {_ESCALATE_FIRST}"
+    ]
+
+
+def _untold_ruling(common_dir: Path, record: launch_steps.TipRecord) -> str:
+    """The line of the tip record `record`, which a tip ruling wrote anew, where the step log does not tell whether it counts."""
+    return f"whether the tip ruling that wrote {record.path} anew counts: {ucg_records.record_path('step-log', common_dir)}: {record.untold}"
+
+
+def _assert_branch_tips(project_root: Path, place: _Place, branch: dict, read: _TipRead) -> dict:
     """The check of the branch tips every story start runs on a pinned repository: the commits the Epic branch, the
     protected branches, the branch checked out and each further Epic branch the segment's tip record tells of stand at,
     with the remote's copy of each, compared with those that record holds (_tip_stands). `branch` is the check of the
-    branch beside it.
+    branch beside it, and `read` what the call read of that record.
 
     It holds the `kind` of its REDs; whether it was `asked`, false on a repository with no pin witness and in no
     repository, where it is ok; the `tips` it read, by the name a story-start entry holds each under, of which that entry
@@ -3728,10 +3818,10 @@ def _assert_branch_tips(project_root: Path, place: _Place, branch: dict) -> dict
     then one for each move this call found that nothing explains; under `unread` one line for each thing that could not be
     told; and under `code_host` one for each thing the code host was asked, or was to be asked, of a protected branch that
     went forward and did not settle (_host_says), which is no incident.
-    An open incident turns `ok` false, and so does a line under `code_host`. So does one under `unread`, but for two cases,
-    in which a start goes on or stops as it would without this check: the tip record does not read, or holds no
-    segment-open entry to compare with; and git cannot list the refs while the check of the branch fails too, whose RED
-    then stands alone."""
+    An open incident turns `ok` false, and so does a line under `code_host`. So does one under `unread`, but for three cases,
+    in which no branch is judged: the tip record is lost, whose RED is the check's beside this one (_assert_tip_record) and
+    stands alone; a newer UCG release wrote an entry of it, or no segment record reads, and a start stops as it would without
+    this check; and git cannot list the refs while the check of the branch fails too, whose RED then stands alone."""
     check: dict = {
         "kind": _TIP_MOVE,
         "asked": place.common_dir is not None or place.untold is not None,
@@ -3741,46 +3831,41 @@ def _assert_branch_tips(project_root: Path, place: _Place, branch: dict) -> dict
         _CODE_HOST: [],
         "ok": place.untold is None,
     }
-    common_dir = place.common_dir
+    common_dir, segment, record = place.common_dir, read.segment, read.record
     if common_dir is None:
         return check
-    segment = pin_common.current_segment(common_dir)
-    if segment is None:
-        return {**check, _UNREAD: [f"no segment record under {ucg_records.state_root(common_dir)} can be read"]}
-    try:
-        entries = ucg_records.tip_entries(common_dir, segment, checked=True)
-    except (OSError, ValueError) as error:  # an UnreadRecord is a ValueError
-        return {**check, _UNREAD: [_unusable(error, project_root) if isinstance(error, OSError) else str(error)]}
-    opened, remote = _segment_open(entries), _remote_in_use(common_dir, segment)
-    epic, protected = _named_branches(opened)
-    # The rulings name no branch the entries do not, and with no segment-open entry nothing tells an Epic branch from another.
-    others = [] if opened is None else _branches_on_record(_tip_stands(entries, [])[0])
+    if record is None or record.lost is not None:
+        return {**check, _UNREAD: [read.unread if record is None else _NOT_JUDGED]}
+    entries, remote = record.entries, _remote_in_use(common_dir, segment)
+    epic, protected = _named_branches(record.opened)
+    # The rulings name no branch the entries do not.
+    others = _branches_on_record(_tip_stands(entries, [])[0])
     refs = _tip_refs(epic, protected, None if remote is None else remote.name, others, branch["current"], branch["ok"])
     tips, unread = _read_tips(project_root, refs), []
     open_there: list[str] = []
-    if opened is None:
-        record = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
-        unread.append(f"{record}: it holds no segment-open entry, so there is no tip to judge a branch from")
     if tips is None and not branch["ok"]:
-        return {**check, _UNREAD: [*unread, _NOT_LISTED_BESIDE]}
+        return {**check, _UNREAD: [_NOT_LISTED_BESIDE]}
     if tips is None:
         unread.append(_NOT_LISTED)
-    try:
-        stands, found = tips_on_record(common_dir, segment, entries)
-    except (OSError, ValueError) as error:
-        # Each incident on record stays open, and no step is judged: a ruling may say from which commit.
-        found = tip_incidents(entries)
-        unread.append(_unusable(error, project_root) if isinstance(error, OSError) else str(error))
+    # Where a ruling does not read, each incident on record stays open, and no step is judged: a ruling may say from which
+    # commit.
+    stands, found = None, tip_incidents(entries)
+    if record.untold is not None:
+        unread.append(_untold_ruling(common_dir, record))
     else:
-        if opened is not None and tips is not None:
-            made = _remediation_steps(entries, protected)
-            moves, open_there, untold = _new_moves(project_root, common_dir, segment, refs, tips, stands, found, remote, made)
-            held = set(map(_identity, found))
-            # A move the start before this one told of, but could not make the last word on its branch, is told once.
-            found += [move for move in moves if _identity(move) not in held]
-            unread += untold
+        try:
+            stands, found = tips_on_record(common_dir, segment, entries)
+        except (OSError, ValueError) as error:
+            unread.append(_unusable(error, project_root) if isinstance(error, OSError) else str(error))
+    if stands is not None and tips is not None:
+        made = _remediation_steps(entries, protected)
+        moves, open_there, untold = _new_moves(project_root, common_dir, segment, refs, tips, stands, found, remote, made)
+        held = set(map(_identity, found))
+        # A move the start before this one told of, but could not make the last word on its branch, is told once.
+        found += [move for move in moves if _identity(move) not in held]
+        unread += untold
     check.update({"tips": tips, "found": found, _UNREAD: unread, _CODE_HOST: open_there})
-    return {**check, "ok": not found and not check[_CODE_HOST] and (not unread or opened is None)}
+    return {**check, "ok": not found and not check[_CODE_HOST] and not unread}
 
 
 def _own_tips(entries: list[dict], branch: dict, check: dict) -> tuple[str | None, dict]:
@@ -3793,7 +3878,7 @@ def _own_tips(entries: list[dict], branch: dict, check: dict) -> tuple[str | Non
     that is there where the latest start to tell of it gave no commit to judge from, so that the next start judges from
     here. It holds no other tip of another Epic's branch, which that Epic's own run may still write again."""
     tips = check["tips"] or {}
-    epic, protected = _named_branches(_segment_open(entries))
+    epic, protected = _named_branches(launch_steps.opening_entry(entries))
     own = branch["current"] if branch["ok"] else epic
     told, stands = set(map(_identity, tip_incidents(entries))), _tip_stands(entries, [])[0]
 
@@ -4206,6 +4291,7 @@ _ARMING_CHECKS = (
     "run_record",
     "hook_silencers",
     "session_mods",
+    _TIP_RECORD_CHECK,
     _TIPS_CHECK,
 )
 
@@ -4244,7 +4330,8 @@ def build_assert_armed(
     pin, damage = _assert_pin(project_root, place), _assert_state(project_root, place)
     run_record = _assert_run_record(project_root, call)
     silencers, mods = _assert_hook_silencers(project_root), _assert_session_mods(call)
-    tips = _assert_branch_tips(project_root, place, branch)
+    read = _tip_read(place)
+    record, tips = _assert_tip_record(place, read), _assert_branch_tips(project_root, place, branch, read)
     checks: dict = {
         "branch": branch,
         "hooks": hooks,
@@ -4256,6 +4343,7 @@ def build_assert_armed(
         "run_record": run_record,
         "hook_silencers": silencers,
         "session_mods": mods,
+        _TIP_RECORD_CHECK: record,
         _TIPS_CHECK: tips,
         # Listed, never a reason to fail: the pin leaves this one list out,
         # since Claude Code writes an approval there in the middle of a story.
@@ -4283,6 +4371,7 @@ def build_assert_armed(
     reasons += _run_record_reasons(call, run_record)
     reasons += _silencer_reasons(silencers)
     reasons += _mods_reasons(mods)
+    reasons += _tip_record_reasons(place, read, record)
     reasons += _tips_reasons(place, tips)
     if place.untold is not None:
         reasons.append(
@@ -4503,6 +4592,21 @@ def _write_missing_end_record(project_root: Path, common_dir: Path, previous: st
     record_io.append(log, dict(record, written_at=record_io.utc_time()))
 
 
+def segment_open(segment: str, epic_branch: str, protected, refs: dict[str, _TipRef], tips: dict) -> dict:
+    """The segment-open entry of the tip record of `segment`, as its launch writes it and a tip ruling that writes the record
+    anew: the commits of `tips`, by the keys of `refs`, of the Epic branch and of every branch of `protected`, and, by the
+    full name of the ref, those of the remote's copies among `refs`."""
+    return {
+        "schema": ucg_records.TIP_SCHEMA,
+        "entry": ucg_records.SEGMENT_OPEN_ENTRY,
+        "segment": segment,
+        "opened_at": record_io.utc_time(),
+        "epic_branch": {"name": epic_branch, "tip": tips[epic_branch]},
+        "protected_branches": {name: tips[name] for name in protected},
+        "remote_tracking": {key: tips[key] for key, ref in refs.items() if ref.remote is not None},
+    }
+
+
 def _write_segment_open(project_root: Path, common_dir: Path, segment: str, epic_branch: str, protected: tuple, remote: str | None) -> None:
     """Launch step 8: the tip record's segment-open entry, with the commits the Epic branch and every protected branch
     stand at, and, by the full name of the ref, those of the copy of each that the last fetch of `remote`, the remote the
@@ -4511,16 +4615,7 @@ def _write_segment_open(project_root: Path, common_dir: Path, segment: str, epic
     path.parent.mkdir(parents=True, exist_ok=True)
     refs = _tip_refs(epic_branch, protected, remote)
     tips = _read_tips(project_root, refs) or dict.fromkeys(refs)
-    entry = {
-        "schema": 1,
-        "entry": ucg_records.SEGMENT_OPEN_ENTRY,
-        "segment": segment,
-        "opened_at": record_io.utc_time(),
-        "epic_branch": {"name": epic_branch, "tip": tips[epic_branch]},
-        "protected_branches": {name: tips[name] for name in protected},
-        "remote_tracking": {key: tips[key] for key, ref in refs.items() if ref.remote is not None},
-    }
-    record_io.append(path, entry)
+    record_io.append(path, segment_open(segment, epic_branch, protected, refs, tips))
 
 
 def _program_valued_git_keys(project_root: Path) -> list[str] | None:
@@ -4589,12 +4684,14 @@ def story_outcome(project_root: Path, common_dir: Path, segment: str, run: dict,
 
 class _Started(NamedTuple):
     """What a story start found and prints: what it found of its story's count of failed rounds, None where a record
-    the count reads does not read; whether it stops; and the one line it prints on stderr and in the manifest's
-    `reasons` where it stops, or stands at the limit with its escalation sidecar open, None where it does neither."""
+    the count reads does not read; whether it stops; the one line it prints on stderr and in the manifest's `reasons`
+    where it stops, or stands at the limit with its escalation sidecar open, None where it does neither; and the one it
+    prints on stderr alone where it is the first in a tip record a tip ruling wrote anew, None where it is not."""
 
     rounds: ucg_records.FailedRounds | None
     stopped: bool
     line: str | None
+    anew: str | None = None
 
 
 # The route a start the limit on failed rounds stops takes, in the manifest it prints: the escalation kind of
@@ -4619,7 +4716,6 @@ def _stop_of(rounds: ucg_records.FailedRounds, limit: int, route: str) -> str | 
 
 
 # The restore of a record a stop names, which only the operator can make.
-_CALL_AGAIN = "then make the same call again"
 _RESTORE = f"put it back as it was, from where you keep a copy of it (UCG keeps none), {_CALL_AGAIN}"
 
 
@@ -4666,14 +4762,33 @@ def _stop_line(
     return f"{head}: {said}; {recorded}. {ways}."
 
 
+def _tip_record_here(common_dir: Path, segment: str) -> launch_steps.TipRecord:
+    """The tip record of `segment` a story start reads and writes to, past a check that found it there. Raises where it is
+    lost by now, so that no start begins one afresh."""
+    record = launch_steps.tip_record(common_dir, segment)
+    if record.lost is not None:
+        raise record_io.RecordError(f"the tip record of the segment, {record.path}, is lost: {record.lost}")
+    return record
+
+
+def _anew_line(segment: str, opened: dict) -> str:
+    """The line the first start in the tip record of `segment` prints where a tip ruling wrote that record, `opened` its
+    first entry."""
+    return (
+        f"UltraCode-Goal: a tip ruling wrote the tip record of the segment {segment} anew at {opened.get('opened_at')}, the one "
+        "before it being lost: the story starts of the lost record count nothing."
+    )
+
+
 def _record_story_start(project_root: Path, call: _Call, story: str, checks: dict, fix_round: str | None) -> _Started:
     """Append the story-start entry of `story` to the current segment's tip record, from this call, the manifest's
     `checks` and `fix_round`, the loop --fix-round names (the module docstring says what it holds and when the start
-    stops), and return what the start found and prints. The current segment's tip record is read first, as the count
-    reads its records: where it does not read, or a story-start entry of the story there holds a count this release does
-    not read, the start stops and nothing is appended. Raises, with nothing appended, where a record it reads, or the
-    entry itself, cannot be read or written otherwise; and where a record the count reads does not read and the
-    story's escalation sidecar is open."""
+    stops), and return what the start found and prints. Where the check of the tip record found it lost, that RED is all
+    there is to say, and nothing is appended. That record is read first, once for all the start takes from it: where a
+    newer UCG release wrote an entry of it, or a story-start entry of the story there holds a count this release does not
+    read, the start stops and nothing is appended. Raises, with nothing appended, where the record is lost since the check
+    read it, up to the append; where a record the start reads, or the entry itself, cannot be read or written otherwise;
+    and where a record the count reads does not read and the story's escalation sidecar is open."""
     common_dir = call.common_dir
     segment, pin = pin_common.current_segment(common_dir), pin_common.read_pin(common_dir)
     if segment is None:
@@ -4681,8 +4796,9 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
             f"no segment record under {ucg_records.state_root(common_dir)} can be read: run preflight_check.py with the "
             "run's own options, whose segment launch writes one"
         )
+    if not checks[_TIP_RECORD_CHECK]["ok"]:
+        return _Started(None, False, None)
     route, limit = checks["story"]["route"], ucg_records.recorded_limit(common_dir, segment).value
-    path = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
 
     def unread_stop(unread: ucg_records.UnreadRecord) -> dict:
         if route == ucg_records.DECISION_PENDING:
@@ -4690,7 +4806,7 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
         return {"reason": ucg_records.UNREADABLE_STOP, "limit": limit, "record": str(unread.path)}
 
     try:
-        held = ucg_records.tip_entries(common_dir, segment, checked=True)
+        path, held, opened, *_told = _tip_record_here(common_dir, segment)
     except ucg_records.UnreadRecord as unread:
         return _Started(None, True, _stop_line(story, unread_stop(unread), None, None, unread))
     run = ucg_records.run_of(common_dir, {"session_id": call.handoff.session_id}, call.claude)
@@ -4698,7 +4814,7 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
     epic_branch, tips = _own_tips(held, checks["branch"], checks[_TIPS_CHECK])
     try:
         rounds = ucg_records.failed_rounds(
-            common_dir, segment, story, fix_round=fix_round, route=route, epic_tip=tips.get(epic_branch)
+            common_dir, segment, story, fix_round=fix_round, route=route, epic_tip=tips.get(epic_branch), tip_record=held
         )
     except ucg_records.UnreadRecord as error:
         stop, unread = unread_stop(error), error
@@ -4723,20 +4839,21 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
         pin_common.PIN_DIGEST_KEY: None if pin is None else pin.get(pin_common.PIN_DIGEST_KEY),
         "tips": tips,
         "reds": _reds(checks),
-        "program_valued_git_keys": _program_valued_git_keys(project_root),
+        ucg_records.PROGRAM_KEYS: _program_valued_git_keys(project_root),
         "interpreter": {"real_path": os.path.realpath(sys.executable), "version": platform.python_version()},
         ucg_records.STORY_OUTCOME: outcome,
         ucg_records.FAILED_ROUNDS: None if rounds is None else rounds.recorded(),
         ucg_records.FAILED_ROUNDS_CARRIED: None if rounds is None else rounds.carried(),
         ucg_records.FAILED_ROUND_STOP: stop,
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
+    _tip_record_here(common_dir, segment)
     record_io.append(path, entry)
     if stop is not None:
-        return _Started(rounds, True, _stop_line(story, stop, rounds, pin_common.entry_hash(entry), unread))
-    if route == ucg_records.DECISION_PENDING and rounds.count >= limit:
-        return _Started(rounds, False, _pending_line(story, rounds, limit))
-    return _Started(rounds, False, None)
+        line = _stop_line(story, stop, rounds, pin_common.entry_hash(entry), unread)
+    else:
+        line = _pending_line(story, rounds, limit) if route == ucg_records.DECISION_PENDING and rounds.count >= limit else None
+    first = launch_steps.TIP_RULING_KEY in (opened or {}) and all(one.get("entry") != ucg_records.STORY_START_ENTRY for one in held)
+    return _Started(rounds, stop is not None, line, _anew_line(segment, opened) if first else None)
 
 
 def _pending_line(story: str, rounds: ucg_records.FailedRounds, limit: int) -> str:
@@ -5422,7 +5539,8 @@ def main(argv: list[str] | None = None) -> int:
         "settings layer or in what --settings gives this session's claude "
         "process, that process started with --setting-sources without local, "
         "with --bare or with --safe-mode, and a mod in the mods folder of a "
-        "session whose run is open), whether an Epic branch or a protected "
+        "session whose run is open), whether the segment's tip record is "
+        "lost, whether an Epic branch or a protected "
         "branch, or the remote's copy of one, moved with nothing to explain "
         "it since the tip record's last word on it, or an earlier such move "
         "waits for a tip ruling, where a protected branch went forward the "
@@ -5433,12 +5551,13 @@ def main(argv: list[str] | None = None) -> int:
         "armed, the version is not below a minimum (one it cannot read "
         "fails nothing), the pin check passes, the pin does not read as "
         "broken, that run record is unchanged, nothing is found that can "
-        "keep UCG's hooks from running and no such move of a branch is open "
+        "keep UCG's hooks from running, the tip record is not lost and no "
+        "such move of a branch is open "
         "or could not be told. On a pinned repository it first takes the handoff "
         "slot UCG's guard wrote for this call, and exits 1, not armed, with "
         "the refusal as the first of the reasons, where there is none; with "
         "--story it then appends the story's start to the segment's tip "
-        "record, and exits 1 with nothing on stdout where it cannot, each "
+        "record, unless that record is lost, and exits 1 with nothing on stdout where it cannot, each "
         "reason it is not armed for on stderr; a start "
         "the limit on failed rounds stops (max_failed_rounds) exits 1, not "
         "armed, on the route failed-round-limit, with the stop as the last "
@@ -5580,6 +5699,8 @@ def main(argv: list[str] | None = None) -> int:
                 return 1
             for grant in () if started.rounds is None else started.rounds.grants:
                 print(_grant_line(args.story, grant), file=sys.stderr)
+            if started.anew is not None:
+                print(started.anew, file=sys.stderr)
             if started.line is not None:
                 print(started.line, file=sys.stderr)
                 manifest.update(armed=False, reasons=[*manifest["reasons"], started.line])

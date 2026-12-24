@@ -1440,7 +1440,7 @@ _RED_CLOSE_FORM = "```\nred: <the RED's id>\n<the operator's answer>\n```"
 _RED_CLOSE_STEP = (
     "make the call above with the kind `red-close`",
     "`red_ids.py --from-sidecar`",
-    "`pin-mismatch`, `hook-silencer` or `unexplained-tip-move`",
+    "`pin-mismatch`, `hook-silencer`, `unexplained-tip-move` or `lost-tip-record`",
     "restoring the input, a re-pin, a tip ruling or a readable code host",
     "On a repository no segment launch has pinned, UCG's guard writes no handoff slot for this call",
 )

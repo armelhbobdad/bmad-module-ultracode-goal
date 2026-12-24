@@ -32,6 +32,13 @@ branches it judges: every one the segment's tip record gives a commit for, whate
 - `test_entries_of_another_shape`, `test_a_creation_entry_of_a_protected_branch`, `test_the_tips_an_entry_holds`,
   `test_a_start_on_a_protected_branch_gives_the_commit_it_found` and `test_a_repeated_fix_round_of_the_second_run`: what
   the record holds, and what a start reads there.
+- `test_missing_record_red`: a tip record that is lost, each way it can be, is one RED at every start until a ruling writes
+  it anew, whatever the count of failed rounds, an open escalation or a close says; and what is not lost.
+  `test_missing_record_first_story_start_red`: the same at the first start of a segment. `test_missing_record_twin`: the same
+  on a kernel that takes such a record for an empty one. `test_missing_record_names_exit`: the words, and the way out taken.
+  `test_a_record_that_goes_while_a_start_runs` and `test_a_close_before_the_ruling_explains_no_later_move`: beside it.
+- `test_holds_every_story_start` and `test_program_keys_recorded_never_red`: the tips of each start, and the git keys whose
+  value is a program, in the entries of the starts.
 - `test_two_epics_from_end_to_end`: launch, remediation commit, stories, close and deletion, twice, with no RED.
 
 A case whose id starts with `seeded` runs the check of its test on a violation or on a changed copy of the kernel, and
@@ -56,8 +63,10 @@ from pathlib import Path
 
 import pytest
 
-from launched_run import _EPIC, _FIRST, _SCRIPTS, _SECOND, _THIRD, _append, _Driven, _git_helper
+from launched_run import _EPIC, _FIRST, _SCRIPTS, _SECOND, _THIRD, _append, _Driven, _git_helper, _records
 from test_epic_close import _Closable
+from test_pin_check import _ESCALATE_FIRST
+from test_resolve_write import _by_hand, _declaration, _launches, _write
 from test_tip_detector import (
     _APPEARED,
     _CHECK,
@@ -67,10 +76,13 @@ from test_tip_detector import (
     _EVERY_MOVE_EXPLAINED,
     _FIRST_SIGHT_IS_A_MOVE,
     _GONE,
+    _LOST,
+    _LOST_KIND,
     _MADE_AGAIN,
     _MAIN,
     _MERGED,
     _NO_MOVE_EXPLAINED,
+    _NO_OPENING,
     _NO_REMOTE,
     _REWRITTEN,
     _THERE_EPIC,
@@ -82,24 +94,30 @@ from test_tip_detector import (
     _check,
     _checked,
     _closed,
+    _damaged,
     _failing_git,
     _git_again,
+    _git_in_place,
     _incident,
     _incidents_of,
+    _is_lost,
     _is_red,
     _kernel,
+    _left_as_it_is,
     _line,
     _Moved,
     _of_a_newer_release,
     _quiet,
     _reason,
     _reason_untold,
+    _record_check,
+    _record_read,
     _ruling,
     _tips_kept,
     _tips_now,
     _told,
 )
-from test_tip_ruling import _RULING, _ruled
+from test_tip_ruling import _RULING, _WORDS, _first_start, _ruled, _written_anew
 
 _LATER_EPIC = "62"
 _LATER = f"ultracode/epic-{_LATER_EPIC}"
@@ -1789,6 +1807,335 @@ def test_a_repeated_fix_round_of_the_second_run(case, launch_repository, tmp_pat
         assert (again.code, rounds["counted"], rounds["repeat"], stop) == (0, False, True, None), again.err
     else:
         assert (again.code, rounds["repeat"], stop["reason"]) == (1, False, "no-gate-cycle"), again.err
+
+
+# ---------------------------------------------------------------------------
+# A tip record that is lost
+# ---------------------------------------------------------------------------
+
+
+def _red_that_changes_nothing(pinned: _Epics, why: str, *more: str, story: str | None = _FIRST, **told) -> None:
+    """A call that is RED for the lost record alone, `told` as _is_lost takes it, and changes no file."""
+    held = _left_as_it_is(pinned)
+    _is_lost(pinned.story_start(*more, story=story), pinned, why, **told)
+    left = _left_as_it_is(pinned)
+    assert left == held, sorted(path for path in left.keys() | held.keys() if left.get(path) != held.get(path))
+
+
+def _a_new_segment(pinned: _Epics) -> None:
+    """The segment ended by a declaration in the step log, and the next one launched."""
+    _by_hand(pinned, json.dumps(_declaration(5)) + "\n")
+    earlier, pinned.segment = pinned.segment, _launches(pinned)["segment"]
+    assert pinned.segment != earlier
+
+
+def _open_escalation(pinned: _Epics) -> None:
+    body = {"source": f"sample/{_FIRST}.md:1", "kind": "evidence-commit-rejected", "decision_needed": "Sample decision.", "evidence": "sample"}
+    (pinned.impl / f"escalation-{_FIRST}.json").write_text(json.dumps(body), encoding="utf-8")
+
+
+def _no_close_takes_it(pinned: _Epics, monkeypatch) -> None:
+    """A close in the step log that names a RED of the kind, as the step that closes a preflight RED writes one, is one no
+    reader takes, for what the table of RED kinds says of the kind; and that step refuses to write it."""
+    _records()
+    from lib import launch_steps, vocab
+
+    common = pinned.repo / ".git"
+    red = f"{_LOST_KIND}:tip/{pinned.segment}.jsonl:0123456789ab"
+    entry = {"schema": 1, "entry": "red-close", "red_id": red, "session_id": "sample-session", "written_at": "2026-01-02T03:04:05Z"}
+    _by_hand(pinned, json.dumps({**entry, "answer": f"red: {red}\n{_WORDS}", "records": []}) + "\n")
+    assert vocab.RED_KINDS.get(_LOST_KIND) == {"overridable": False}
+    assert launch_steps.red_overridable(red) is False and launch_steps.red_closes(common) == {}
+    with monkeypatch.context() as patched:
+        patched.delitem(vocab.RED_KINDS, _LOST_KIND)
+        assert list(launch_steps.red_closes(common)) == [red]
+    done = pinned.session(_write(pinned, f"red: {red}\n{_WORDS}", kind="red-close")).done
+    assert done.returncode == 2 and f"the RED {red} is an integrity RED, of a kind no close drops" in done.stderr, done.stderr
+
+
+_REVIEW = ("--fix-round", "review")
+_FAIL_CLOSED = (
+    "past-the-limit-on-failed-rounds",
+    "past-the-limit-in-a-fix-round",
+    "in-a-fix-round-that-reaches-the-limit",
+    "gone-under-an-open-escalation",
+    "not-read-under-an-open-escalation",
+    "a-close-in-the-step-log-that-names-it",
+    "a-call-that-starts-no-story",
+    "an-opening-entry-of-another-shape",
+    "an-entry-cut-off-and-nothing-else",
+)
+_NOT_LOST = ("of-a-newer-release", "a-last-line-cut-off")
+
+
+@pytest.mark.parametrize("case", [*_LOST, *_FAIL_CLOSED, *_NOT_LOST])
+def test_missing_record_red(case, launch_repository, tmp_path, monkeypatch):
+    limit = {"max_failed_rounds": 2 if case.startswith("past") else 1} if "limit" in case else None
+    pinned = _Epics(launch_repository, tmp_path, values=limit)
+    if case.startswith("past"):
+        # The count of the story stands at the limit in the segment before this one, whose record is there.
+        pinned.story_start(*_REVIEW)
+        stopped = pinned.story_start(*_REVIEW)
+        assert (stopped.code, stopped.out["checks"]["story"]["route"]) == (1, "failed-round-limit"), stopped.err
+        _a_new_segment(pinned)
+        assert pinned.story_start().out["checks"]["story"]["route"] == "failed-round-limit"
+    else:
+        _quiet(pinned.story_start(), pinned)
+    _quiet(pinned.story_start(story=_SECOND), pinned)
+    if case in _LOST:
+        why = _damaged(pinned, case)
+        for story in (_FIRST, _SECOND):
+            _red_that_changes_nothing(pinned, why, story=story)
+        return
+    if case == "of-a-newer-release":
+        # Its own refusal, as before: the release to install, in the words of the count of failed rounds, and no ruling.
+        with open(pinned.tip_file, "ab") as out:
+            out.write(b'{"schema": 2, "entry": "sample"}\n')
+        for _start in range(2):
+            held, seen = _left_as_it_is(pinned), pinned.story_start()
+            [said] = seen.out["reasons"]
+            assert (seen.code, seen.failing, seen.err, _record_check(seen)) == (1, [], f"{said}\n", _record_read(pinned))
+            assert seen.out["checks"]["story"]["route"] == "failed-round-limit" and "tip ruling" not in said
+            assert f"{pinned.tip_file}: a newer UCG release wrote this record" in said and "install that release or a later one" in said
+            [line] = _checked(seen)["unread"]
+            assert _checked(seen) == _check(None, unread=(line,), ok=True) and "install that release" in line
+            assert _left_as_it_is(pinned) == held
+        return
+    if case == "a-last-line-cut-off":
+        # It is no entry, and what stands before it is judged from.
+        given, held = pinned.sha256(), pinned.tip_file.read_bytes()
+        with open(pinned.tip_file, "ab") as out:
+            out.write(b'{"entry":"story-st')
+        incident = _incident(_MAIN, *pinned.rewrite(), given, _REWRITTEN)
+        seen = pinned.story_start()
+        assert _record_check(seen) == _record_read(pinned)
+        assert (seen.failing, _checked(seen)) == ([_CHECK], _check(_tips_now(pinned), incident))
+        assert seen.err.startswith(f"note: {pinned.tip_file}: ") and pinned.tip_file.read_bytes().startswith(held)
+        return
+    if case == "an-opening-entry-of-another-shape":
+        why = _NO_OPENING
+        pinned.edit(lambda entry: entry.update(protected_branches=["main"]))
+    elif case == "an-entry-cut-off-and-nothing-else":
+        why = "it holds no entry"
+        pinned.tip_file.write_bytes(pinned.tip_file.read_bytes()[:40])
+    else:
+        why = _damaged(pinned, "a-line-that-is-no-entry-first" if case.startswith("not-read") else "gone")
+    more = _REVIEW if "fix-round" in case else ()
+    route = "story-boundary"
+    if case.endswith("escalation"):
+        _open_escalation(pinned)
+        route = "decision-pending"
+    _red_that_changes_nothing(pinned, why, *more, route=route)
+    if case == "a-close-in-the-step-log-that-names-it":
+        _no_close_takes_it(pinned, monkeypatch)
+    if case == "a-call-that-starts-no-story":
+        _red_that_changes_nothing(pinned, why, "--no-start")
+        _red_that_changes_nothing(pinned, why, story=None, route=None)
+    _red_that_changes_nothing(pinned, why, *more, route=route)
+
+
+# The one function that says a record is lost, and what a twin holds in its place: no entry, and nothing said.
+_THE_LOSS = ("    return TipRecord(path, [], None, why)\n", "    return TipRecord(path, [], None)\n")
+_TAKEN_FOR_EMPTY = ("gone", "empty", "a-line-that-is-no-entry-first", "the-opening-entry-gone")
+
+
+@pytest.mark.parametrize("case", _TAKEN_FOR_EMPTY)
+def test_missing_record_twin(case, launch_repository, tmp_path):
+    scripts = _kernel(tmp_path, _THE_LOSS, script="lib/launch_steps.py")
+    pinned = _Epics(launch_repository, tmp_path, scripts)
+    _quiet(pinned.story_start(), pinned)
+    _quiet(pinned.story_start(story=_SECOND), pinned)
+    pinned.rewrite()
+    why = _damaged(pinned, case)
+    seen = pinned.story_start()
+    # The start passes with no RED of any kind, over a branch that was rewritten, and what the test above asks for fails.
+    assert (seen.code, seen.out["armed"], seen.failing, seen.out["reasons"], seen.err) == (0, True, [], [], "")
+    assert (_checked(seen)["found"], json.loads(pinned.tip_file.read_text(encoding="utf-8").splitlines()[-1])["reds"]) == ([], [])
+    with pytest.raises(AssertionError):
+        _is_lost(seen, pinned, why)
+    # The shipped kernel is RED on what is left, a record that another start has begun again among them.
+    (scripts / "lib" / "launch_steps.py").write_bytes((_SCRIPTS / "lib" / "launch_steps.py").read_bytes())
+    _is_lost(pinned.story_start(), pinned, why if case == "a-line-that-is-no-entry-first" else _NO_OPENING)
+
+
+@pytest.mark.parametrize("case", ["gone", "a-line-that-is-no-entry-first"])
+def test_missing_record_names_exit(case, launch_repository, tmp_path):
+    pinned = _Epics(launch_repository, tmp_path)
+    pinned.launch()
+    _quiet(pinned.story_start(), pinned)
+    why = _damaged(pinned, case)
+    pinned.amended()
+    seen = pinned.story_start()
+    _is_lost(seen, pinned, why)
+    # The words, apart from the ones the helper spells the whole reason with.
+    [said] = seen.out["reasons"]
+    assert str(pinned.tip_file) in said and f"is lost: {why}." in said and said.endswith(_ESCALATE_FIRST), said
+    way = "Way out: a tip ruling in `/ucg-resolve`, by which the operator accepts the commits the branches stand at now and which writes that record anew"
+    assert way in said and "then make the same call again" in said and "answer it from a new Claude Code session" in said, said
+    # The way out as it is printed, its first step in this session, whose run is open, and where the guard refuses it there,
+    # in a new one.
+    asked = _ruled(pinned, _WORDS)
+    if case == "gone":
+        printed = _written_anew(pinned, why)
+    else:
+        assert asked.returncode == 2 and "rule G-attended-step-03" in asked.stderr and "from a new Claude Code session" in asked.stderr, asked.stderr
+        assert "accept: " not in asked.stderr and not pinned.step_log.exists()
+        printed = _written_anew(pinned, why, session_id="sample-new-session")
+    assert printed["segment-open"] == pinned.entries()[0]
+    seen = _first_start(pinned, pinned.entries()[0])
+    _quiet(seen, pinned)
+
+
+def _hold(pinned: _Epics, tips: list[dict]) -> None:
+    """The check of the test: the record holds a story start for each of `tips`, in order, with the commits it found."""
+    assert [entry["tips"] for entry in pinned.starts()] == tips and pinned.entries()[0]["entry"] == "segment-open"
+
+
+_STARTS_OVER_IT = (
+    "    record_io.append(path, entry)\n    if stop is not None:\n",
+    "    path.write_bytes(record_io.encode_line(entry))\n    if stop is not None:\n",
+)
+
+
+@pytest.mark.parametrize("case", ["each-start", "a-record-lost-between-two-starts", "seeded-each-start-writes-the-record-over"])
+def test_holds_every_story_start(case, launch_repository, tmp_path):
+    scripts = _kernel(tmp_path, _STARTS_OVER_IT) if case.startswith("seeded") else _SCRIPTS
+    pinned, tips = _Epics(launch_repository, tmp_path, scripts, remote="origin"), []
+    for story in (_FIRST, _SECOND, _FIRST, _THIRD):
+        pinned.commit()
+        pinned.pushed_by_another(f"Sample work of another clone before {story}")
+        pinned.fetch()
+        pinned.story_start(story=story)
+        tips.append(_tips_kept(pinned, _tips_now(pinned)))
+    assert len({json.dumps(held) for held in tips}) == 4
+    if case.startswith("seeded"):
+        with pytest.raises(AssertionError):
+            _hold(pinned, tips)
+        return
+    _hold(pinned, tips)
+    if case == "each-start":
+        return
+    held = pinned.tip_file.read_bytes()
+    why = _damaged(pinned, "gone")
+    pinned.commit()
+    # No record holds this start alone: it is not recorded, and the starts before it are not taken for none.
+    _red_that_changes_nothing(pinned, why)
+    pinned.tip_file.write_bytes(held)
+    _quiet(pinned.story_start(), pinned)
+    _hold(pinned, [*tips, _tips_kept(pinned, _tips_now(pinned))])
+
+
+def _in_an_included_file(pinned: _Epics) -> None:
+    (pinned.repo / ".git" / "sample-included").write_text("[core]\n\teditor = sample-editor\n", encoding="utf-8")
+    pinned.git("config", "include.path", "sample-included")
+
+
+def _set_twice(pinned: _Epics) -> None:
+    for value in ("sample-one", "sample-other"):
+        pinned.git("config", "--add", "credential.helper", value)
+
+
+# Each key a configuration gains between two starts, how it comes there, and what a start then lists.
+_KEYS = {
+    "a-plain-key": (lambda pinned: pinned.git("config", "core.pager", "sample-pager"), ["core.pager"]),
+    "a-key-with-a-subsection": (lambda pinned: pinned.git("config", "diff.Sample.Driver.textconv", "sample-tool"), ["diff.Sample.Driver.textconv"]),
+    "a-key-in-other-letter-case": (lambda pinned: pinned.git("config", "Core.SSHCommand", "sample-ssh"), ["core.sshcommand"]),
+    # What the included file holds is not listed, and the key that names it is.
+    "a-key-in-a-file-the-configuration-includes": (_in_an_included_file, ["include.path"]),
+    "a-key-set-twice": (_set_twice, ["credential.helper"]),
+}
+_NO_KEY_LISTED = ("_program_valued_git_keys(project_root),", "[],")
+
+
+def _recorded(pinned: _Epics, keys: list[str], first: bool = False) -> None:
+    """The check of the test: two starts, each armed, with no RED and no word of the keys, whose entries hold `keys`; the
+    first of the two the first one in a record a ruling wrote where `first` is set."""
+    for story in (_SECOND, _THIRD):
+        seen = _first_start(pinned, pinned.entries()[0], story=story) if first and story == _SECOND else pinned.story_start(story=story)
+        _quiet(seen, pinned)
+        assert pinned.starts()[-1]["program_valued_git_keys"] == keys
+        assert not any(key in json.dumps(seen.out) for key in keys), keys
+
+
+@pytest.mark.parametrize("case", [*_KEYS, "a-key-removed", "a-record-a-ruling-wrote-anew", "seeded-no-key-listed"])
+def test_program_keys_recorded_never_red(case, launch_repository, tmp_path):
+    scripts = _kernel(tmp_path, _NO_KEY_LISTED) if case.startswith("seeded") else _SCRIPTS
+    pinned = _Epics(launch_repository, tmp_path, scripts)
+    _quiet(pinned.story_start(), pinned)
+    assert pinned.starts()[-1]["program_valued_git_keys"] == []
+    add, keys = _KEYS.get(case, _KEYS["a-plain-key"])
+    add(pinned)
+    # A key whose value is no program is none of them.
+    pinned.git("config", "sample.name", "sample-value")
+    if case.startswith("seeded"):
+        with pytest.raises(AssertionError):
+            _recorded(pinned, keys)
+        return
+    _recorded(pinned, keys)
+    if case == "a-key-removed":
+        pinned.git("config", "--unset", "core.pager")
+        _recorded(pinned, [])
+    elif case == "a-record-a-ruling-wrote-anew":
+        # The keys the lost record held are recorded again by the starts after the ruling, one added since among them.
+        pinned.git("config", "alias.sample", "!sample-tool")
+        _written_anew(pinned, _damaged(pinned, "gone"))
+        _recorded(pinned, ["alias.sample", *keys], first=True)
+        assert len(pinned.starts()) == 2
+
+
+@pytest.mark.parametrize("case", [*_LOST])
+def test_missing_record_first_story_start_red(case, launch_repository, tmp_path):
+    """Where the entry the segment's launch wrote should be: no start begins the record afresh."""
+    pinned = _Epics(launch_repository, tmp_path, branch=False)
+    pinned.launch()
+    assert [entry["entry"] for entry in pinned.entries()] == ["segment-open", "branch-creation"]
+    why = _damaged(pinned, case)
+    for story in (_FIRST, _SECOND):
+        _red_that_changes_nothing(pinned, why, story=story)
+
+
+# A git that takes the tip record away as it is asked for {word}, and else does as it is asked.
+_TAKES_IT_AWAY = """\
+#!/bin/sh
+for word in "$@"; do
+  if [ "$word" = {word} ]; then
+    /bin/rm -f '{record}'
+  fi
+done
+exec '{git}' "$@"
+"""
+
+
+@pytest.mark.parametrize("word", ["for-each-ref", "config"])
+def test_a_record_that_goes_while_a_start_runs(word, launch_repository, tmp_path):
+    """There for the check and gone for the entry: the start refuses, and begins none."""
+    pinned = _Epics(launch_repository, tmp_path)
+    _quiet(pinned.story_start(), pinned)
+    _git_in_place(pinned, _TAKES_IT_AWAY.replace("{word}", word).replace("{record}", str(pinned.tip_file)))
+    seen = pinned.story_start(story=_SECOND)
+    _git_again(pinned)
+    assert (seen.code, seen.out) == (1, None) and not pinned.tip_file.exists()
+    assert seen.err == (
+        f"UltraCode-Goal: preflight_check.py could not record the story start: the tip record of the segment, {pinned.tip_file}, is "
+        "lost: it is gone. Then make the same call again.\n"
+    )
+    _red_that_changes_nothing(pinned, "it is gone")
+
+
+def test_a_close_before_the_ruling_explains_no_later_move(launch_repository, tmp_path):
+    """As after a segment launch: the ruling accepts the commits the branches stand at, and a close explains what comes after
+    it. The close of the Epic taken after the ruling does."""
+    pinned = _Epics(launch_repository, tmp_path, branch=False)
+    pinned.launch()
+    for story in (_FIRST, _SECOND, _THIRD):
+        _quiet(pinned.story_start(story=story), pinned)
+    pinned.closed()
+    pinned.git("checkout", "-q", "main")
+    _after(pinned.closes()[-1]["written_at"])
+    opened = _written_anew(pinned, _damaged(pinned, "gone"))["segment-open"]
+    incident = pinned.delete(_EPIC_REF)
+    seen = _first_start(pinned, opened)
+    assert (seen.failing, _told(seen)) == (["branch", _CHECK], [_reason(incident)]), seen.out["reasons"]
 
 
 def test_two_epics_from_end_to_end(launch_repository, tmp_path):

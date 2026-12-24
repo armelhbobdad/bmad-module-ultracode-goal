@@ -660,6 +660,7 @@ RED_KINDS: dict[str, dict[str, bool]] = {
     "hook-silencer": {"overridable": False},
     "unexplained-tip-move": {"overridable": False},
     "changed-run-record": {"overridable": False},
+    "lost-tip-record": {"overridable": False},
 }
 
 KEYED_DEFAULTS: dict[str, dict[str, str]] = {

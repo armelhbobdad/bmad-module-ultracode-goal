@@ -55,6 +55,8 @@ under `failed_rounds`.
   start, and a start on a gate-start record that lost entries settles no outcome.
 - `test_the_segments_up_to_the_starts_are_read`: the tip record of a segment after
   the start's is not read, and a start of that segment reads both.
+- `test_the_entries_the_caller_has_read_are_not_read_again`: the start's own reading
+  of its segment's tip record is the one the count takes.
 - `test_the_kinds_that_restart_the_count` and `test_the_gate_start_entry_named_alike`:
   the vocabulary's kinds, which the code takes from there and spells nowhere else,
   and the gate-start entry as the gate's script writes it.
@@ -75,7 +77,8 @@ The limit on failed rounds, `max_failed_rounds`:
   limit, and a pin break in a segment whose launch recorded none prints 3 with the
   line.
 - `test_limit_stops_story_start`: one parameter per stop, at the limit and fail-closed,
-  and a repeat below the limit that stops nothing; `test_limit_stop_twin`: each of
+  a repeat below the limit that stops nothing, and the current tip record that is lost,
+  which is a RED of its own and no such stop; `test_limit_stop_twin`: each of
   the four checks removed in a copy of the scripts folder, where the start then
   exits 0; `test_limit_stop_names_ways_out`: the line of each stop;
   `test_three_failed_rounds_then_stop`: three failed gates and two fix rounds, then
@@ -86,8 +89,8 @@ The limit on failed rounds, `max_failed_rounds`:
   gate round with no gate cycle behind it for the record, and stops the start after
   such a stop again; two stops at once, the fail-closed one taken before the
   limit; an open sidecar over each fail-closed stop, and above a lowered limit; a
-  current tip record that is no regular file; an unreadable record under an open
-  sidecar; the outcome such a stop does not record, and the story before it, which
+  current tip record that is no regular file, which is lost; an unreadable record
+  under an open sidecar; the outcome such a stop does not record, and the story before it, which
   is still the run's last one at its end and at the next start; a grant after a
   limit stop; and the route, taken from the vocabulary.
 
@@ -1842,6 +1845,26 @@ def _back_to(segment: str):
     return lambda records: setattr(records, "segment", segment)
 
 
+def test_the_entries_the_caller_has_read_are_not_read_again(tmp_path, monkeypatch):
+    """A start hands on the entries of the segment's tip record as it read them, so the count is that of one reading, whatever
+    stands there by then. The record of an earlier segment is read as before."""
+    records = _Records(tmp_path, monkeypatch)
+    records.start("review")
+    records.launch(_LATER)
+    records.start("review")
+    path = records.path("tip-record", segment_id=_LATER)
+    held = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    path.write_bytes(b"sample\n\n" + path.read_bytes())
+
+    def count(entries: list[dict]) -> int:
+        words = {"fix_round": "review", "route": "mid-story", "epic_tip": _MOVED}
+        return records.library.failed_rounds(records.common_dir, _LATER, _STORY, **words, tip_record=entries).count
+
+    assert (count(held), count(held[:1])) == (3, 2)
+    with pytest.raises(records.library.UnreadRecord):
+        records.start("review")
+
+
 @pytest.mark.parametrize("case", ["a-segment-after-the-starts-is-not-read", "the-later-segments-own-start-reads-both"])
 def test_the_segments_up_to_the_starts_are_read(case, tmp_path, monkeypatch):
     # A later segment, its folder and its tip record there, holds a counted round of the story.
@@ -2132,17 +2155,24 @@ class _Stopped(NamedTuple):
     recorded: bool = True
 
 
+# The reason a start holds that finds the current segment's tip record lost: the kind of the RED it prints, for that start is
+# none of the stops of the count, whatever the count stands at.
+_LOST_RECORD = "lost-tip-record"
+
+
 def _stop_problems(p: _Pinned, stopped: _Stopped) -> list[str]:
     """What the start `stopped` did that it must not: none where it stopped as `stopped` says, or for nothing."""
-    done, problems = stopped.done, []
+    done, problems, of_the_count = stopped.done, [], stopped.reason not in (None, _LOST_RECORD)
     if done.returncode != (0 if stopped.reason is None else 1):
         problems.append(f"the call exited {done.returncode}")
     printed = _printed(done.stdout)
     manifest = printed[-1] if printed else {}
     if set(manifest) != _MANIFEST_KEYS:
         problems.append(f"the manifest holds {sorted(manifest)}")
-    elif (_route(manifest) == _LIMIT_ROUTE, manifest["armed"]) != (stopped.reason is not None, stopped.reason is None):
+    elif (_route(manifest) == _LIMIT_ROUTE, manifest["armed"]) != (of_the_count, stopped.reason is None):
         problems.append(f"the route is {_route(manifest)}, and armed {manifest['armed']}")
+    elif (stopped.reason == _LOST_RECORD) != any(reason.startswith(f"{_LOST_RECORD}: ") for reason in manifest["reasons"]):
+        problems.append(f"the reasons are {manifest['reasons']}")
     after = p.tip_file().read_bytes()
     if not stopped.recorded:
         return problems + (["an entry was recorded"] if after != stopped.held else [])
@@ -2204,6 +2234,12 @@ def _unreadable(damage):
     return case
 
 
+def _the_current_tip_record_lost(p: _Pinned) -> _Stopped:
+    """As _unreadable, with the current segment's tip record damaged: no stop of the count, but the RED of the lost record,
+    whose start records nothing."""
+    return _unreadable(_tip_prepended(b"sample\n"))(p)._replace(reason=_LOST_RECORD)
+
+
 def _damaged_behind_the_latest_start(p: _Pinned) -> _Stopped:
     """A counted round, a plain start in the next segment, then the tip record of the segment before it damaged: the
     review round after that counts on from the plain start."""
@@ -2262,7 +2298,7 @@ _STOPS = {
     "a-count-above-the-limit-after-a-run-drove-on": ({_LIMIT_KEY: 2}, _above_the_limit),
     "a-limit-a-later-segment-launch-lowered-below-a-standing-count": ({}, _lowered_below_the_count),
     "the-gate-start-record-unreadable": ({}, _unreadable(_write("gate-worktrees", b"sample\n"))),
-    "the-current-tip-record-unreadable": ({}, _unreadable(_tip_prepended(b"sample\n"))),
+    "the-current-tip-record-unreadable": ({}, _the_current_tip_record_lost),
     "an-earlier-segments-tip-record-unreadable": ({}, _unreadable(_an_earlier_segment(_prepended(b"sample\n")))),
     "a-tip-record-behind-the-storys-latest-start-unreadable-stops-nothing": ({}, _damaged_behind_the_latest_start),
     "an-earlier-start-of-another-shape": ({}, _unreadable(_earlier_start_holding({**_found("review", 1, True), "count": "1"}))),
@@ -2366,14 +2402,22 @@ _WAYS_OUT = {
             ),
         ],
     ),
+    # No stop of the count: the way out of the lost record, and no restore of a file nobody keeps a copy of.
     "the-current-tip-records-stop": (
         "the-current-tip-record-unreadable",
-        lambda stopped: ["does not read", "no story-start entry is recorded", _or_restored(stopped, _LINES_BACK)],
+        lambda stopped: [
+            f"the tip record of the segment, {stopped.record}, is lost: line 1 is not a whole entry",
+            ". Way out: a tip ruling in `/ucg-resolve`, by which the operator accepts the commits the branches stand at now",
+        ],
     ),
     "an-earlier-segments-tip-records-stop": ("an-earlier-segments-tip-record-unreadable", lambda stopped: [_or_restored(stopped, _LINES_BACK)]),
     "a-stop-for-an-entry-of-another-shape": (
         "an-earlier-start-of-another-shape",
-        lambda stopped: ["holds failed_rounds in a shape this release does not read", _or_restored(stopped, _LINES_BACK)],
+        lambda stopped: [
+            "holds failed_rounds in a shape this release does not read",
+            "no story-start entry is recorded",
+            _or_restored(stopped, _LINES_BACK),
+        ],
     ),
     # No line of the record is at fault: the restore is the one way out.
     "a-stop-for-a-record-a-newer-release-wrote": ("a-step-log-a-newer-release-wrote", lambda stopped: [f". Way out: {_restored(stopped)[0]}."]),
@@ -2411,11 +2455,15 @@ def test_limit_stop_names_ways_out(case, launch_repository, tmp_path):
     assert _stop_problems(pinned, stopped) == [], stopped.done.stderr
     said = [line for line in stopped.done.stderr.splitlines() if not line.startswith("note: ")]
     [manifest] = _printed(stopped.done.stdout)
+    if stopped.reason == _LOST_RECORD:
+        # A reason of the manifest alone, as every RED is.
+        assert said == [] and _RESTORE not in manifest["reasons"][0], stopped.done.stderr
+        said = manifest["reasons"]
     assert len(said) == 1 and manifest["reasons"][-1] == said[0], stopped.done.stderr
     # Each way out is given once.
     assert len(re.findall("Ways? out: ", said[0])) == 1 and said[0].count("outside the session") <= 1, said[0]
     [line] = said
-    assert line.startswith(f"UltraCode-Goal: the story {_STORY} "), line
+    assert line.startswith(f"{_LOST_RECORD}: " if stopped.reason == _LOST_RECORD else f"UltraCode-Goal: the story {_STORY} "), line
     if stopped.recorded:
         assert f"sha256 {_line_hash(pinned.lines()[-1])}" in line, line
     else:
@@ -2634,7 +2682,7 @@ def test_an_open_sidecar_outranks_each_fail_closed_stop(case, launch_repository,
 
 @pytest.mark.parametrize("case", ["a-pipe", "a-folder"])
 def test_the_current_tip_record_that_is_no_regular_file_stops_the_start(case, launch_repository, tmp_path):
-    """A pipe would hold the start's read for ever: the record is refused before anything reads it, and nothing is
+    """A pipe would hold the start's read for ever: the record is lost before anything reads it, and nothing is
     appended."""
     pinned = _Pinned(launch_repository, tmp_path)
     pinned.made(pinned.start(_STORY))
@@ -2646,8 +2694,10 @@ def test_the_current_tip_record_that_is_no_regular_file_stops_the_start(case, la
         path.mkdir()
     done = pinned.session(pinned.start(_STORY)).done
     said = [line for line in done.stderr.splitlines() if not line.startswith("note: ")]
-    assert done.returncode == 1 and len(said) == 1 and str(path) in said[0] and "no regular file" in said[0], done.stderr
-    assert _route(_printed(done.stdout)[-1]) == _LIMIT_ROUTE and "sha256" not in said[0]
+    [manifest] = _printed(done.stdout)
+    [reason] = manifest["reasons"]
+    assert (done.returncode, said) == (1, []) and reason.startswith(f"{_LOST_RECORD}: "), done.stderr
+    assert str(path) in reason and "no regular file" in reason and _route(manifest) == "story-boundary", manifest
     held = os.lstat(path).st_mode
     assert stat.S_ISFIFO(held) if case == "a-pipe" else (stat.S_ISDIR(held) and not any(path.iterdir()))
 
@@ -2656,13 +2706,14 @@ def test_the_current_tip_record_that_is_no_regular_file_stops_the_start(case, la
 _KEEPS_THE_REFUSAL = ("        if route == ucg_records.DECISION_PENDING:\n            raise unread\n", "        if False:\n            raise unread\n")
 
 
-@pytest.mark.parametrize("case", ["the-step-log", "the-current-tip-record", "seeded-the-step-log", "seeded-the-current-tip-record"])
+# The current segment's tip record is none of them: one that does not read is lost, which is a RED under an open sidecar too.
+@pytest.mark.parametrize("case", ["the-step-log", "an-earlier-tip-record", "seeded-the-step-log", "seeded-an-earlier-tip-record"])
 def test_an_unreadable_record_under_an_open_sidecar_keeps_the_refusal(case, launch_repository, tmp_path):
     scripts = _seeded_copy(tmp_path, "preflight_check.py", *_KEEPS_THE_REFUSAL) if case.startswith("seeded") else _SCRIPTS
     pinned = _Pinned(launch_repository, tmp_path, scripts=scripts)
     pinned.made(pinned.gate_cycle(), pinned.start(_STORY, "--fix-round", "review"))
     pinned.step(_PLANNING_CLOSE, story=_OTHER)
-    path = (_write("step-log", b"sample\n") if case.endswith("the-step-log") else _tip_prepended(b"sample\n"))(pinned)
+    path = (_write("step-log", b"sample\n") if case.endswith("the-step-log") else _an_earlier_segment(_prepended(b"sample\n")))(pinned)
     pinned.sidecar()
     done, held = pinned.stopped(_STORY, "--fix-round", "review")
     said = [line for line in done.stderr.splitlines() if not line.startswith("note: ")]

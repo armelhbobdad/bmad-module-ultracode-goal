@@ -30,6 +30,8 @@ session belongs to, and fails where the record is not the one the launch wrote.
 - `test_a_start_with_a_value_no_record_can_hold`: the start is recorded whatever
   the run record holds. `test_a_field_one_of_the_two_does_not_hold` and
   `test_a_changed_record_that_does_not_read_either`: the words for both.
+- `test_abort_then_retry_zero_reds`: sessions that each start a story and end with
+  no word, under the driver that spawns another one after each.
 - `test_every_refused_record_is_told`, `test_the_session_and_its_run`,
   `test_a_session_whose_only_record_is_lost` and `test_no_read_waits_on_a_pipe`:
   the two functions of `lib/ucg_records.py` the check is made of, against the
@@ -47,6 +49,7 @@ Stdlib + pytest only.
 from __future__ import annotations
 
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -656,6 +659,74 @@ def test_a_changed_record_that_does_not_read_either(pinned):
     words = "its schema, 2, is none this release reads"
     said = _is_red(_story_start(pinned), pinned, run, differences=[_difference("mode", "attended", "headless")], unread=words)
     assert f": {_HEADLESS}; {words}. {_WAY_OUT}. " in said, said
+
+
+# ---------------------------------------------------------------------------
+# A session that ends with no word, and the driver's retry
+# ---------------------------------------------------------------------------
+
+
+def _driven_over_aborts(pinned: _Pinned, monkeypatch, left=None) -> list[_Seen]:
+    """What each story start printed under `drive_epic.py`, the driver, itself: every session it spawns launches a headless
+    run, starts the story the sprint file has next, and ends with no word. `left` is called on the repository as the first
+    of them ends."""
+    monkeypatch.syspath_prepend(str(_SCRIPTS))
+    spec = importlib.util.spec_from_file_location("ucg_driver_over_aborts", _SCRIPTS / "drive_epic.py")
+    driver = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(driver)
+    artifacts = pinned.repo / "_bmad-output" / "implementation-artifacts"
+    artifacts.mkdir(parents=True, exist_ok=True)
+    (artifacts / "sprint-status.yaml").write_text(f"development_status:\n  epic-61: in-progress\n  {_FIRST}: ready-for-dev\n", encoding="utf-8")
+    named = ["--project-root", str(pinned.repo), "--impl-artifacts", str(artifacts)]
+    start = [str(pinned.script.with_name("preflight_check.py")), *named, "--assert-armed", "--story", _FIRST]
+    seen: list[_Seen] = []
+
+    def spawn(command, cwd, timeout=None) -> int:
+        session = {"session_id": f"sample-spawned-session-{len(seen)}"}
+        launch = pinned.call(pinned.words(mode="headless"), **session)
+        done = pinned.session(launch, f"{{ {pinned.call(start, **session)} || test $? = 1; }}").done
+        launched, manifest = _printed(done.stdout)
+        assert launched["run"]["mode"] == "headless" and "Traceback" not in done.stderr, done.stderr
+        seen.append(_Seen(0 if manifest["armed"] else 1, manifest, done.stderr))
+        if left is not None and len(seen) == 1:
+            left(pinned)
+        return 1
+
+    monkeypatch.setattr(driver, "spawn", spawn)
+    summary = driver.drive(epic="61", project_root=pinned.repo, impl_artifacts=artifacts, out=io.StringIO())
+    # Each retry is of the same story, over a tree nothing landed in, until the driver has none left.
+    assert (summary["stopped_because"], summary["driven"], len(seen)) == (driver.STOP_NO_TERMINAL, [_FIRST], 1 + driver.DEFAULT_MAX_ABORT_RETRIES)
+    return seen
+
+
+def _main_moved(pinned: _Pinned) -> None:
+    """A move of a protected branch that nothing explains, and that leaves the checkout as it was."""
+    git = _git_helper().git
+    another = git(pinned.repo, "commit-tree", "HEAD^{tree}", "-m", "Sample history written again").strip()
+    git(pinned.repo, "branch", "-f", "main", another)
+
+
+@pytest.mark.parametrize("case", ["the-session-gone-with-no-word", "seeded-a-protected-branch-moved-as-it-went"])
+def test_abort_then_retry_zero_reds(case, pinned, monkeypatch):
+    seen = _driven_over_aborts(pinned, monkeypatch, _main_moved if case.startswith("seeded") else None)
+    starts = [entry for entry in pinned.created() if entry["entry"] == "story-start"]
+    # Each session left its start on record, in a run of its own, which the launch after it found gone.
+    runs = [entry["run_id"] for entry in starts]
+    assert [entry["story"] for entry in starts] == [_FIRST] * len(seen) and len(set(runs)) == len(seen) > 1
+    assert _run_ends(pinned.chain()) == [(run_id, "session-gone") for run_id in runs[:-1]]
+
+    def zero_reds(at: int) -> None:
+        _passes(seen[at])
+        assert starts[at]["reds"] == []
+
+    zero_reds(0)
+    for retry in range(1, len(seen)):
+        if case.startswith("seeded"):
+            with pytest.raises(AssertionError):
+                zero_reds(retry)
+            assert seen[retry].failing == [red["check"] for red in starts[retry]["reds"]] == ["branch_tips"]
+        else:
+            zero_reds(retry)
 
 
 # ---------------------------------------------------------------------------

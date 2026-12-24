@@ -311,10 +311,15 @@ class _Driven(_Pinned):
         return [entry for entry in map(json.loads, lines) if entry["entry"] == "closing"]
 
     def re_pin(self, segment: str, **values) -> None:
-        """The records of a later segment, with `values` in place of the run values the one launched holds."""
-        segments = self.state_root / "segments"
+        """The records of a later segment, with `values` in place of the run values the one launched holds, and its tip record
+        opened with the commits the branches stand at now, as a launch opens one."""
+        segments, tips = self.state_root / "segments", self.tips()
         shutil.copytree(segments / self.segment, segments / segment)
         _append(segments / segment / "segment.jsonl", {"entry": "workflow-values", "workflow_values": values})
+        opened = json.loads((self.state_root / "tip" / f"{self.segment}.jsonl").read_text(encoding="utf-8").splitlines()[0])
+        name, protected = opened["epic_branch"]["name"], opened["protected_branches"]
+        now = {"epic_branch": {"name": name, "tip": tips.get(name)}, "protected_branches": {branch: tips.get(branch) for branch in protected}}
+        _append(self.state_root / "tip" / f"{segment}.jsonl", {**opened, "segment": segment, **now})
 
     def record_values(self, **values) -> None:
         """`values` in place of the run values the record of the segment launched holds."""

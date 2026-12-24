@@ -47,6 +47,8 @@ and the tests of the ruling and those of a repository with no remote use them to
 - `_incident`, `_reason`, `_check`, `_quiet` and `_is_red` say what a start holds
   and prints: the check, its reasons, and the REDs and the tips of its entry,
   each in full and in words of their own, not through the kernel's code.
+- `_LOST` holds each way the segment's tip record is lost, `_damaged` does one of them, `_is_lost` says what a start
+  prints then, and `_left_as_it_is` lists what is on disk, so that a call that writes nothing is seen to.
 - `_git_in_place`, `_failing_git` and `_git_again` put another program in the place of
   the git the launch recorded, one that fails at one subcommand among them.
   `_logging_git` puts one there that logs the words of each call, and
@@ -67,6 +69,7 @@ import importlib.util
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -441,6 +444,114 @@ def _is_red(
         entry = pinned.starts()[-1]
         assert entry["reds"] == [{"check": _CHECK, "inputs": incident} for incident in incidents]
         assert entry["tips"] == _tips_kept(pinned, tips, moved)
+
+
+# ---------------------------------------------------------------------------
+# What a start says of a tip record that is lost
+# ---------------------------------------------------------------------------
+
+_LOST_CHECK, _LOST_KIND = "tip_record", "lost-tip-record"
+_NOT_JUDGED = "no branch was judged, since the tip record of the segment is lost, as the check `tip_record` tells"
+_BY_A_RULING = (
+    "a tip ruling in `/ucg-resolve`, by which the operator accepts the commits the branches stand at now and which writes that "
+    "record anew, then make the same call again. Where UCG's guard refuses that step in this session, answer it from a new "
+    "Claude Code session"
+)
+_BY_THE_LAUNCH_DUE = (
+    "the launch of that segment did not complete, so there is nothing to rule on: run preflight_check.py with the run's own "
+    "options: the segment launch that is due writes a new pin, and opens a tip record of its own, then make the same call again"
+)
+_NO_ENTRY = b"no entry\n"
+_NOT_WHOLE = "line {} is not a whole entry, and no cut-line entry right after it names it"
+_NO_OPENING = "it holds no `segment-open` entry as a segment launch writes one"
+
+
+def _as_lines(change):
+    """What leaves the lines of a file as `change` gives them."""
+    return lambda path: path.write_bytes(b"".join(change(path.read_bytes().splitlines(keepends=True))))
+
+
+def _in_its_place(make):
+    """What puts another thing where the file stood."""
+
+    def put(path: Path) -> None:
+        path.unlink()
+        make(path)
+
+    return put
+
+
+# Each way a tip record of two entries or more is lost: what is done to it, and why it is, in the words of the kernel.
+_LOST = {
+    "gone": (Path.unlink, "it is gone"),
+    "its-folder-gone": (lambda path: shutil.rmtree(path.parent), "it is gone"),
+    "empty": (lambda path: path.write_bytes(b""), "it holds no entry"),
+    "a-line-that-is-no-entry-first": (_as_lines(lambda lines: [_NO_ENTRY, *lines]), _NOT_WHOLE.format(1)),
+    "a-line-that-is-no-entry-in-the-middle": (_as_lines(lambda lines: [lines[0], _NO_ENTRY, *lines[1:]]), _NOT_WHOLE.format(2)),
+    "closed-to-reads": (lambda path: path.chmod(0), "it cannot be read (Permission denied)"),
+    "a-pipe-in-its-place": (_in_its_place(os.mkfifo), "it is no regular file"),
+    "a-folder-in-its-place": (_in_its_place(Path.mkdir), "it is no regular file"),
+    "a-link-to-nothing-in-its-place": (_in_its_place(lambda path: path.symlink_to(path.with_name("sample-gone"))), "it links to nothing"),
+    "the-opening-entry-gone": (_as_lines(lambda lines: lines[1:]), _NO_OPENING),
+}
+
+
+def _damaged(pinned: _Moved, way: str) -> str:
+    """The segment's tip record lost in the way `way` of _LOST; why it is."""
+    damage, why = _LOST[way]
+    if way == "closed-to-reads" and os.geteuid() == 0:
+        pytest.skip("the superuser reads it all the same")
+    damage(pinned.tip_file)
+    return why
+
+
+def _lost_reason(path: Path, why: str, way_out: str = _BY_A_RULING) -> str:
+    return (
+        f"{_LOST_KIND}: the tip record of the segment, {path}, is lost: {why}. What the branches did since the launch of the "
+        f"segment, and which story starts that record held, is not known. Way out: {way_out}. {_ESCALATE_FIRST}"
+    )
+
+
+def _record_check(seen: _Seen) -> dict:
+    assert _LOST_CHECK in seen.out["checks"], "the manifest holds no check of the tip record"
+    return seen.out["checks"][_LOST_CHECK]
+
+
+def _record_read(pinned: _Moved) -> dict:
+    """The check of a tip record that is not lost."""
+    return {"kind": _LOST_KIND, "record": str(pinned.tip_file), "unread": None, "ok": True}
+
+
+def _without_notes(text: str) -> list[str]:
+    """The lines of a call's stderr, those left out that say of a log what an append left cut off in it."""
+    return [line for line in text.splitlines() if not line.startswith("note: ")]
+
+
+def _is_lost(seen: _Seen, pinned: _Moved, why: str, *, route: str | None = "story-boundary", way_out: str = _BY_A_RULING) -> None:
+    """The check that the call `seen` is RED for the tip record that is lost, for the reason `why`, and for nothing else, on
+    the route the story's artifacts give, None for a call that names no story."""
+    assert _record_check(seen) == {"kind": _LOST_KIND, "record": str(pinned.tip_file), "unread": why, "ok": False}
+    assert _checked(seen) == _check(None, unread=(_NOT_JUDGED,), ok=True)
+    assert (seen.code, seen.out["armed"], seen.failing) == (1, False, [_LOST_CHECK]), seen.out["reasons"]
+    assert seen.out["reasons"] == [_lost_reason(pinned.tip_file, why, way_out)]
+    assert (seen.out["checks"]["story"]["route"] if "story" in seen.out["checks"] else None) == route
+    assert _without_notes(seen.err) == [], seen.err
+
+
+def _left_as_it_is(pinned: _Moved) -> dict[str, tuple]:
+    """Every file, folder, pipe and link of the repository and under the base of its state root: its kind and its rights, and
+    what it holds, or its size and time where this account cannot read it. What the guard makes for its slots is left out."""
+    of_the_slots, found = {str(pinned.runs), str(pinned.slots), f"{pinned.slots}.lock"}, {}
+    for path in (path for root in (pinned.repo, pinned.fixture.state_base) for path in root.rglob("*")):
+        held = path.lstat()
+        what: object = None
+        if stat.S_ISLNK(held.st_mode):
+            what = os.readlink(path)
+        elif stat.S_ISREG(held.st_mode):
+            what = path.read_bytes() if os.access(path, os.R_OK) else (held.st_size, held.st_mtime_ns)
+        if str(path) not in of_the_slots:
+            found[str(path)] = (held.st_mode, what)
+    return found
 
 
 # ---------------------------------------------------------------------------
@@ -1615,6 +1726,8 @@ def test_no_segment_record_that_reads(launch_repository, tmp_path):
     line = f"no segment record under {pinned.state_root} can be read"
     assert seen.code == 1 and _CHECK not in seen.failing and _told(seen) == [], seen.out["reasons"]
     assert _checked(seen) == _check(None, unread=(line,), ok=True)
+    # Nor is any record lost: there is no segment to read one of.
+    assert _record_check(seen) == {**_record_read(pinned), "record": None}
 
 
 def test_two_things_that_cannot_be_told(launch_repository, tmp_path):
@@ -1631,42 +1744,32 @@ def test_two_things_that_cannot_be_told(launch_repository, tmp_path):
     assert seen.out["reasons"] == [_reason(incident), _reason_untold(_NO_LISTING, line)]
 
 
+# Each way a record keeps a start from telling where a branch stood, some of them with the starts of the segment still in it.
 _NOTHING_TO_COMPARE = {
-    "a-record-that-is-gone": lambda pinned: pinned.tip_file.unlink(),
-    "a-record-with-no-segment-open-entry": lambda pinned: pinned.tip_file.write_text(
-        "".join(_line(entry) for entry in pinned.starts()), encoding="utf-8"
+    "a-record-that-is-gone": (lambda pinned: pinned.tip_file.unlink(), "it is gone"),
+    "a-record-with-no-segment-open-entry": (
+        lambda pinned: pinned.tip_file.write_text("".join(_line(entry) for entry in pinned.starts()), encoding="utf-8"),
+        _NO_OPENING,
     ),
-    "a-record-with-that-entry-of-another-kind": lambda pinned: pinned.edit(lambda entry: entry.update(entry="sample")),
-    "a-record-that-does-not-read": lambda pinned: pinned.tip_file.write_text("no entry\n" + pinned.tip_file.read_text(encoding="utf-8"), encoding="utf-8"),
-    "a-pipe": lambda pinned: (pinned.tip_file.unlink(), os.mkfifo(pinned.tip_file)),
+    "a-record-with-that-entry-of-another-kind": (lambda pinned: pinned.edit(lambda entry: entry.update(entry="sample")), _NO_OPENING),
+    "a-record-that-does-not-read": (
+        lambda pinned: pinned.tip_file.write_text("no entry\n" + pinned.tip_file.read_text(encoding="utf-8"), encoding="utf-8"),
+        _NOT_WHOLE.format(1),
+    ),
+    "a-pipe": (lambda pinned: (pinned.tip_file.unlink(), os.mkfifo(pinned.tip_file)), "it is no regular file"),
 }
 
 
 @pytest.mark.parametrize("recorded", [True, False], ids=["a-start", "a-call-that-records-nothing"])
 @pytest.mark.parametrize("case", list(_NOTHING_TO_COMPARE))
 def test_a_tip_record_nothing_is_compared_with(case, recorded, launch_repository, tmp_path):
-    """The check says so and adds no RED: a start goes on, or stops at the record, as it does with no check of the tips."""
+    """The check judges no branch and adds no RED of its own beside the one of the lost record."""
     pinned = _Moved(launch_repository, tmp_path)
     _quiet(pinned.story_start(), pinned)
     pinned.rewrite()
-    _NOTHING_TO_COMPARE[case](pinned)
-    seen = pinned.story_start(*(() if recorded else ("--no-start",)))
-    check = _checked(seen)
-    [line] = check["unread"]
-    assert str(pinned.tip_file) in line, line
-    assert (check["ok"], check["found"], _told(seen), _CHECK in seen.failing) == (True, [], [], False)
-    if case in ("a-record-that-does-not-read", "a-pipe"):
-        assert check["tips"] is None
-        if recorded:
-            [said] = seen.out["reasons"]
-            assert (seen.code, seen.out["checks"]["story"]["route"]) == (1, "failed-round-limit") and "restore" in said
-        else:
-            assert (seen.code, seen.out["reasons"]) == (0, [])
-        return
-    assert line == f"{pinned.tip_file}: it holds no segment-open entry, so there is no tip to judge a branch from"
-    assert (seen.code, check["tips"]) == (0, {_EPIC_BRANCH: pinned.at(_EPIC_REF)})
-    if recorded:
-        assert (pinned.starts()[-1]["reds"], pinned.starts()[-1]["tips"]) == ([], check["tips"])
+    damage, why = _NOTHING_TO_COMPARE[case]
+    damage(pinned)
+    _is_lost(pinned.story_start(*(() if recorded else ("--no-start",))), pinned, why)
 
 
 def test_a_tip_record_this_account_cannot_read(launch_repository, tmp_path):
@@ -1677,21 +1780,17 @@ def test_a_tip_record_this_account_cannot_read(launch_repository, tmp_path):
     pinned.tip_file.chmod(0)
     seen = pinned.story_start("--no-start")
     pinned.tip_file.chmod(0o600)
-    line = f"{pinned.tip_file}: it cannot be read (Permission denied); make the file readable by this account"
-    assert (seen.code, seen.out["reasons"], _checked(seen)) == (0, [], _check(None, unread=(line,), ok=True))
+    _is_lost(seen, pinned, "it cannot be read (Permission denied)")
 
 
 def test_an_incident_in_a_record_with_no_segment_open_entry(launch_repository, tmp_path):
-    """Nothing new is judged there, and an incident it holds stays open."""
+    """Nothing is judged there, and an incident it holds is not told: the record that held it is lost."""
     pinned = _Moved(launch_repository, tmp_path)
     incident = _incident(_MAIN, *pinned.rewrite(), pinned.sha256(), _REWRITTEN)
     _is_red(pinned.story_start(), pinned, incident)
     pinned.tip_file.write_text("".join(_line(entry) for entry in pinned.starts()), encoding="utf-8")
     pinned.git("commit", "-q", "--amend", "--allow-empty", "-m", "Sample work, written again")
-    seen = pinned.story_start()
-    line = f"{pinned.tip_file}: it holds no segment-open entry, so there is no tip to judge a branch from"
-    assert _checked(seen) == _check({_EPIC_BRANCH: pinned.at(_EPIC_REF)}, incident, unread=(line,))
-    assert _told(seen) == [_reason(incident), _reason_untold(line)]
+    _is_lost(pinned.story_start(), pinned, _NO_OPENING)
 
 
 # Each field of an entry that a hand has given another shape, and what a start that reads it finds, a move of `main` made
@@ -1729,12 +1828,15 @@ _ILL_TYPED_AT_THE_LAUNCH = {
     "protected-branches-that-are-no-object": (lambda entry: entry.update(protected_branches=["main"]), False),
     "an-epic-branch-with-no-name": (lambda entry: entry["epic_branch"].update(name=["sample"]), True),
     "remote-tracking-refs-that-are-no-object": (lambda entry: entry.update(remote_tracking=["sample"]), True),
+    "further-epic-branches-that-are-no-object": (lambda entry: entry.update(further_epic_branches=["sample"]), True),
+    "an-entry-of-another-kind": (lambda entry: entry.update(entry="sample-open"), False),
 }
 
 
 @pytest.mark.parametrize("case", list(_ILL_TYPED_AT_THE_LAUNCH))
 def test_ill_typed_fields_of_the_segment_open_entry(case, launch_repository, tmp_path):
-    """One with no branches as the launch writes them is no such entry; a field that says less leaves the rest as it is."""
+    """One with no branches as the launch writes them is no such entry, so the record is lost; a field that says less leaves
+    the rest as it is."""
     pinned = _Moved(launch_repository, tmp_path, remote="origin")
     change, judged = _ILL_TYPED_AT_THE_LAUNCH[case]
     pinned.edit(change)
@@ -1750,10 +1852,7 @@ def test_ill_typed_fields_of_the_segment_open_entry(case, launch_repository, tmp
         # The first sight of a remote-tracking ref the entry does not tell of is no move.
         _is_red(seen, pinned, *([incident, there] if "remote-tracking" not in case else [incident]))
         return
-    line = f"{pinned.tip_file}: it holds no segment-open entry, so there is no tip to judge a branch from"
-    tips = {_EPIC_BRANCH: pinned.at(_EPIC_REF), f"refs/remotes/origin/{_EPIC_BRANCH}": None}
-    assert (seen.code, seen.out["reasons"], _checked(seen)) == (0, [], _check(tips, unread=(line,), ok=True))
-    assert (pinned.starts()[-1]["reds"], pinned.starts()[-1]["tips"]) == ([], tips)
+    _is_lost(seen, pinned, _NO_OPENING)
 
 
 # ---------------------------------------------------------------------------
@@ -1837,7 +1936,10 @@ def test_a_repository_no_launch_pinned(launch_repository, tmp_path):
     impl = "{project-root}/_bmad-output/implementation-artifacts"
     words = [str(_SCRIPTS / "preflight_check.py"), "--project-root", str(fixture.repo), "--impl-artifacts", impl, "--assert-armed"]
     done = subprocess.run([sys.executable, *_KERNEL_FLAGS, *words], cwd=fixture.repo, env=fixture.env, capture_output=True, text=True, timeout=120)
-    assert json.loads(done.stdout)["checks"].get(_CHECK) == _check(None, asked=False), done.stderr
+    checks = json.loads(done.stdout)["checks"]
+    assert checks.get(_CHECK) == _check(None, asked=False), done.stderr
+    # No segment has a tip record there, so none is lost.
+    assert checks[_LOST_CHECK] == {"kind": _LOST_KIND, "record": None, "unread": None, "ok": True}
     calls = log.read_text(encoding="utf-8")
     assert "rev-parse" in calls and "for-each-ref" not in calls and "merge-base" not in calls
 

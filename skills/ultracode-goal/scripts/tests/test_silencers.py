@@ -1186,6 +1186,14 @@ def test_the_reasons_stand_with_the_operators(launch_repository, tmp_path):
     assert pin.startswith("pin-mismatch: ") and record.startswith("changed-run-record: ") and form.startswith("UCG hook command")
     assert silenced == [*(_reason(_finding(pinned, name)) for name in _STANDING), _mods_reason(older, folder)]
     assert all(said.endswith(_ESCALATE_FIRST) for said in silenced)
+    # The one of a lost tip record comes right after them.
+    (pinned.state_root / "tip" / f"{pinned.segment}.jsonl").unlink()
+    seen = _start(pinned, **_put_together(pinned, _STANDING))
+    assert seen.failing == ["hooks", "pin", "run_record", _SILENCERS, _MODS, "tip_record"], seen.out["reasons"]
+    told = seen.out["reasons"]
+    assert told[:-2] == [pin, record, *silenced] and told[-2].startswith("lost-tip-record: ") and told[-1] == form
+    names = list(seen.out["checks"])
+    assert names[names.index(_MODS) :][:3] == [_MODS, "tip_record", "branch_tips"]
 
 
 # ---------------------------------------------------------------------------

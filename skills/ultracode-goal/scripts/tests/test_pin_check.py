@@ -37,7 +37,8 @@ fails the call with a reason that names the ways out.
   `test_each_fault_of_a_pin_has_its_own_reason` and
   `test_a_folder_elsewhere_fails_until_its_ruling`: the other faults of a pin.
   `test_what_a_stopped_or_a_later_write_leaves_passes`: a sound pin beside
-  records that say more than it.
+  records that say more than it, and
+  `test_a_launch_that_stopped_before_its_tip_record_is_no_fault_of_the_pin`.
 - `test_opt_in_differs_is_mismatch`: an opt-in entry removed, added or edited in
   one pin-history copy or in both; `test_a_recorded_opt_in_set_passes`: the ones
   the records carry;
@@ -872,10 +873,19 @@ def _of_no_text(pinned) -> None:
         _add(_segment_file(pinned), json.dumps({"schema": 1, "entry": "sample-later-entry", **fields}) + "\n")
 
 
-def _a_later_segment_cut_short(pinned) -> None:
-    """The record of a later segment whose launch stopped before it wrote the pin."""
+def _a_later_segment_just_begun(pinned) -> None:
+    """The record of a later segment whose launch stopped before it opened that segment's tip record."""
     record = pinned.state_root / "segments" / _LATER / "segment.jsonl"
     _add(record, json.dumps({"schema": 1, "entry": "interpreter", "start_path": pinned.start}) + "\n")
+
+
+def _a_later_segment_cut_short(pinned) -> None:
+    """The record of a later segment whose launch stopped before it wrote the pin, and the tip record a launch opens last
+    before that, with the commits the current segment's was opened with."""
+    _a_later_segment_just_begun(pinned)
+    tips = pinned.state_root / "tip"
+    opened = json.loads((tips / f"{pinned.segment}.jsonl").read_text(encoding="utf-8").splitlines()[0])
+    _add(tips / f"{_LATER}.jsonl", json.dumps({**opened, "segment": _LATER}) + "\n")
 
 
 def _a_later_segment_with_no_record(pinned) -> None:
@@ -899,6 +909,18 @@ _LEFT_SOUND = {
 def test_what_a_stopped_or_a_later_write_leaves_passes(case, pin):  # noqa: F811
     pinned = pin()
     _LEFT_SOUND[case](pinned)
+    _passes(_start(pinned))
+
+
+def test_a_launch_that_stopped_before_its_tip_record_is_no_fault_of_the_pin(pin):  # noqa: F811
+    """The pin check passes, and the tip record that segment has none of is the one reason, whose way out is that launch."""
+    pinned = pin()
+    _a_later_segment_just_begun(pinned)
+    seen = _start(pinned)
+    assert (seen.code, seen.failing, seen.said, seen.check["faults"]) == (1, ["tip_record"], [], []), seen.out["reasons"]
+    [reason] = seen.out["reasons"]
+    assert reason.startswith("lost-tip-record: ") and _DUE in reason, reason
+    _launches(pinned)
     _passes(_start(pinned))
 
 
