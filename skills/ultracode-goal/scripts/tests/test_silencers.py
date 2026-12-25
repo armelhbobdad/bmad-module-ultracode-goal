@@ -861,9 +861,10 @@ def test_session_mods_names_folder(launch_repository, tmp_path):
 
 
 def _another_sessions_mods(pinned: _Pinned) -> dict:
-    """An open run of another session beside this one's, with a mod in that session's folder."""
-    run = _run(pinned)
-    _run(pinned, session_id=_OTHER_SESSION)
+    """An open run of another session beside this one's, both launched by one process, so that neither closed the other,
+    with a mod in that session's folder."""
+    done = pinned.launched(pinned.call(), pinned.call(session_id=_OTHER_SESSION)).done
+    run, _others = (printed["run"] for printed in _printed(done.stdout))
     _add_a_mod(pinned, _OTHER_SESSION)
     # That run's own next start finds it.
     assert _checked(_start(pinned, session_id=_OTHER_SESSION), _MODS)["found"] == [str(_mods(pinned, _OTHER_SESSION))]
@@ -988,12 +989,16 @@ def test_mods_where_the_records_do_not_read(case, launch_repository, tmp_path):
         pinned.launched(pinned.call([str(pinned.script), "--end"]))
         assert _checked(_start(pinned), _MODS) == _mods_check()
     if case == "a-run-ended-as-gone-and-resumed":
-        # The launch of another session finds the first one's process gone, and its session goes on under its id.
+        # The launch of another session finds the first one's process gone and closes its run, whose session can still end it.
         _run(pinned, session_id=_OTHER_SESSION)
         assert [(entry["run_id"], entry["reason"]) for entry in pinned.chain() if entry["entry"] == "run-end"] == [
             (run["run_id"], "session-gone")
         ]
-        _is_mods_red(_start(pinned), pinned, run, folder)
+        seen = _start(pinned)
+        # Its story start is stopped, and tells of the mods beside that.
+        assert _checked(seen, _MODS) == _mods_check(run, folder) and seen.code == 1
+        [stopped] = [reason for reason in seen.out["reasons"] if reason != _mods_reason(run, folder)]
+        assert f"the run {run['run_id']} of this session was closed by a later launch" in stopped, stopped
         return
     _a_cut_line(pinned)
     seen = _start(pinned)

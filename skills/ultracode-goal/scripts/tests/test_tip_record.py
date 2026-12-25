@@ -158,13 +158,20 @@ class _Epics(_Moved):
                 self.swept(story)
         (self.impl / "sprint-status.yaml").write_text(f"development_status:\n{''.join(rows)}", encoding="utf-8")
         self.close_file = self.state_root / "logs" / "epic-close.jsonl"
+        self.running = "sample-session"
 
     # The calls of a run.
 
     def launch(self, epic: str = _EPIC, *more: str, session: str = "sample-session") -> dict:
         """A launch of the Epic `epic` in the session `session`; what it printed of the Epic's branch."""
         [printed] = self.made(self.call(self.of_epic(epic, *more), session_id=session))
+        self.running = session
         return printed["epic_branch"]
+
+    def story_start(self, *more: str, **changed) -> _Seen:
+        """A start in the session that launched last, where no other is given: its launch closed the run before it, whose
+        process is gone, and a closed run starts no story."""
+        return super().story_start(*more, **{"session_id": self.running, **changed})
 
     def remediated(self, text: str = "Sample setup", session: str = _IN_NO_RUN) -> tuple[str, str]:
         """A remediation commit of a file that holds `text` now, and of the merge in progress where there is one: the commit
