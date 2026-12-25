@@ -43,8 +43,8 @@ needs that is absent or does not read, and a live run of another session in the
 middle of a story, told live as a launch tells it: by the latest process the run
 recorded (``ucg_records.process_of_another``). It also refuses while an integrity
 incident of a branch is open, or while the segment's latest story start holds a
-move it could not judge: the launch after a declaration takes each branch where it
-stands, so nothing would tell of either any more.
+move it could not judge or judged no branch at all: the launch after a declaration
+takes each branch where it stands, so nothing would tell of either any more.
 
 ``mark_short(common_dir, segment)`` is what a launch asks of the segment it ends
 where no declaration counted its stories: one the operator declared by hand, or a
@@ -217,7 +217,7 @@ def _refuse_a_launch_that_is_due(common_dir, segment: str | None) -> None:
 
 def _refuse_an_open_move(common_dir, segment: str, entries: list[dict]) -> None:
     """Raise DeclarationRefused where the end of `segment`, whose tip record holds `entries`, would drop a move of a branch:
-    an open incident, or a move its latest story start could not judge."""
+    an open incident, or a move its latest story start could not judge, as one that judged no branch could not."""
     import preflight_check  # noqa: PLC0415  (a script of the folder above, on sys.path)
 
     incidents, story, lines = preflight_check.tips_left_open(common_dir, segment, entries)

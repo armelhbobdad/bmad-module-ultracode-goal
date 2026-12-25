@@ -22,7 +22,8 @@ it is asked, and what a start says where it cannot be asked or does not settle t
   the one on record any more, the same with the comparison turned off, and each way out taken.
   `test_a_change_of_the_user_alone_is_not_seen` is the change it does not see.
 - `test_a_declaration_drops_no_move_left_open`: the end of the segment, which the step refuses until a start has judged
-  the move.
+  the move. `test_a_start_that_judged_no_branch_settles_no_move`: the same after a start for which git listed no branch,
+  and a kernel that takes such a start for one that judged them.
 - `test_the_program_a_remote_names_answers_no_read`: and a kernel whose read lets it answer.
 - `test_a_partial_clone_fetches_no_commit_of_the_host`: and a kernel whose git fetches it.
 - `test_read_starts_no_gh`: and a kernel that starts it.
@@ -863,6 +864,15 @@ _LEFT_OPEN = {
 }
 
 
+def _open_since(pinned: _Moved, story: str, line: str) -> str:
+    """What the step says of a latest start, of `story`, that could not judge a move, where that start gave the line `line`."""
+    return (
+        f"the latest story start of the segment {pinned.segment}, of the story {story}, could not tell whether a move of a branch is "
+        "an integrity incident, and the launch after a declaration takes each branch where it stands, so nothing would tell of that "
+        f"move any more: {line}. Then have that story start made again, which judges the move"
+    )
+
+
 @pytest.mark.parametrize("explained", [False, True], ids=["a-commit-the-host-lacks", "a-commit-the-host-has"])
 @pytest.mark.parametrize("cause", list(_LEFT_OPEN))
 def test_a_declaration_drops_no_move_left_open(cause, explained, launch_repository, tmp_path):
@@ -876,15 +886,10 @@ def test_a_declaration_drops_no_move_left_open(cause, explained, launch_reposito
     line = comes_about(pinned, moves)
     seen = pinned.story_start(story=_SECOND)
     assert (seen.code, _checked(seen)["found"], [line in reason for reason in seen.out["reasons"]]) == (1, [], [True]), seen.out["reasons"]
-    open_since = (
-        f"the latest story start of the segment {pinned.segment}, of the story {_SECOND}, could not tell whether a move of a branch is "
-        "an integrity incident, and the launch after a declaration takes each branch where it stands, so nothing would tell of that "
-        f"move any more: {line}. Then have that story start made again, which judges the move"
-    )
-    _declaration_refused(pinned, open_since)
+    _declaration_refused(pinned, _open_since(pinned, _SECOND, line))
     way_out(pinned)
     # Until a start has judged it, whatever holds by then.
-    _declaration_refused(pinned, open_since)
+    _declaration_refused(pinned, _open_since(pinned, _SECOND, line))
     seen = pinned.story_start(story=_SECOND)
     if explained:
         _quiet(seen, pinned)
@@ -896,6 +901,48 @@ def test_a_declaration_drops_no_move_left_open(cause, explained, launch_reposito
     assert _declared(pinned)["entry"]["segment"] == pinned.segment
     pinned.segment = _launches(pinned)["segment"]
     _quiet(pinned.story_start(story=_THIRD), pinned)
+
+
+_NONE_JUDGED = (
+    "it judged no branch, as where git cannot list them (`git for-each-ref` fails, or does not end in time): while it still does, run "
+    "it in a terminal, outside the session, and mend what it names"
+)
+_TAKES_IT_FOR_A_JUDGE = ("        lines = [_NONE_JUDGED]\n", "        lines = []\n")
+
+
+@pytest.mark.parametrize("before", ["after-a-move-left-open", "after-a-sound-start", "seeded-after-a-move-left-open"])
+def test_a_start_that_judged_no_branch_settles_no_move(before, launch_repository, tmp_path):
+    """Where git reads no configuration of the repository, the check of the branch fails and its RED stands alone, so the
+    entry of that start holds no line on the branches: neither on a move an earlier start left open nor on one it would have
+    been the first to see."""
+    seeded = before.startswith("seeded-")
+    pinned = _Moved(launch_repository, tmp_path, _kernel(tmp_path, _TAKES_IT_FOR_A_JUDGE) if seeded else _SCRIPTS, remote="origin")
+    _sound(pinned.story_start())
+    given, there = pinned.sha256(), pinned.there()
+    moves = {_MAIN: pinned.forward()}
+    if not before.endswith("a-sound-start"):
+        line = _no_such_host(pinned, moves)
+        assert _checked(pinned.story_start(story=_SECOND))["code_host"] == [line]
+        _away(pinned).rename(pinned.hub)
+    config = pinned.repo / ".git" / "config"
+    sound = config.read_bytes()
+    config.write_bytes(sound + b"[sample\n")
+    seen = pinned.story_start(story=_THIRD)
+    config.write_bytes(sound)
+    entry = pinned.starts()[-1]
+    assert (seen.failing, [red["check"] for red in entry["reds"]], entry["tips"]) == (["branch"], ["branch"], {}), seen.out["reasons"]
+    if seeded:
+        _declared(pinned)
+        pinned.segment = _launches(pinned)["segment"]
+        # Nothing tells of the move any more.
+        _quiet(pinned.story_start(story=_THIRD), pinned)
+        return
+    _declaration_refused(pinned, _open_since(pinned, _THIRD, _NONE_JUDGED))
+    incident = _incident(_MAIN, *moves[_MAIN], given, _host_lacks(there))
+    _is_red(pinned.story_start(story=_THIRD), pinned, incident)
+    _declaration_refused(pinned, _open_incidents(pinned, incident))
+    _accepted(pinned, (_MAIN, incident["to"]))
+    assert _declared(pinned)["entry"]["segment"] == pinned.segment
 
 
 # ---------------------------------------------------------------------------

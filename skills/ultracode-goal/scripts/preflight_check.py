@@ -557,7 +557,8 @@ fails the check with one reason that names no ruling, and adds no incident; what
 is judged by the next start that can, from the same commit, and so is what an entry
 written meanwhile leaves to judge.
 Three cases add no RED: where the check of the branch fails too, refs git cannot
-list, an open incident then told by the next start again; a tip record that is lost,
+list, an open incident then told by the next start again, and a boundary declaration
+refused until a start has judged the branches; a tip record that is lost,
 which is the RED of the check before this one, so that `unread` says that no branch was
 judged; and a tip record in which a newer UCG release wrote an entry, or no segment
 record that reads, at which a start stops as it does without this check.
@@ -761,6 +762,7 @@ from lib.branch_tips import (  # noqa: E402, F401  (the scripts folder, set abov
     checked_out as _git_branch,
     identity as _identity,
     is_incident as _is_incident,
+    judged_tips as _judged_tips,
     list_tips as _list_tips,
     named_branches as _named_branches,
     names_the_remote as _names_the_remote,
@@ -3349,6 +3351,11 @@ _NOT_LISTED = (
     "session, and mend what it names"
 )
 _NOT_LISTED_BESIDE = "git cannot list the branches, so none was judged: the reason on the branch says what fails"
+# What the end of a segment says of a latest start in whose entry no branch was judged (tips_left_open).
+_NONE_JUDGED = (
+    "it judged no branch, as where git cannot list them (`git for-each-ref` fails, or does not end in time): while it still "
+    "does, run it in a terminal, outside the session, and mend what it names"
+)
 # Under which the check holds what the code host was asked and did not settle.
 _CODE_HOST = "code_host"
 # The read of the code host, up to the remote's name. The option has git's own program answer there, whatever the key
@@ -3410,13 +3417,18 @@ def _branches_on_record(stands: dict[str, _Stand]) -> list[str]:
 def tips_left_open(common_dir: Path, segment: str, entries: list[dict]) -> tuple[list[dict], str | None, list[str]]:
     """What the end of `segment` would leave untold of its branches, `entries` being its tip record: the open incidents
     (tips_on_record); the story of the latest story start, None where there is none; and what that start could not tell of
-    a move, which the next start judges again (_not_told). Raises as _tip_rulings does."""
+    a move, which the next start judges again (_not_told). A start that judged no branch at all holds no RED on them where
+    the one on the branch checked out stands alone (_assert_branch_tips), and no commit of any (judged_tips): it settles no
+    move an earlier start left open, nor one since, so that is what it could not tell. Raises as _tip_rulings does."""
     _stands, incidents = tips_on_record(common_dir, segment, entries)
     starts = [entry for entry in entries if entry.get("entry") == ucg_records.STORY_START_ENTRY]
     if not starts:
         return incidents, None, []
     checks = [held for held in _tip_reds(starts[-1]) or [] if isinstance(held, dict) and not _is_incident(held)]
-    return incidents, str(starts[-1].get("story")), [line for check in checks for line in _not_told(check)]
+    lines = [line for check in checks for line in _not_told(check)]
+    if not lines and not _judged_tips(starts[-1]):
+        lines = [_NONE_JUDGED]
+    return incidents, str(starts[-1].get("story")), lines
 
 
 def _holds(project_root: Path, commit: str, earlier: str) -> bool:
