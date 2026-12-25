@@ -13,6 +13,8 @@
   show the boundary summary say why there is none, none of them refused.
 - `test_a_start_in_a_folder_that_is_gone`: the same from a folder that was
   removed.
+- `test_a_pin_a_newer_release_wrote_keeps_no_script_from_starting`: that pin is
+  told from none, and each call that would go by it refuses, naming the release.
 
 Every name and value is invented.
 
@@ -27,10 +29,12 @@ import sys
 
 import pytest
 
-from launched_run import _KERNEL_FLAGS, _SCRIPTS
+from launched_run import _KERNEL_FLAGS, _SCRIPTS, _changed_files
 from test_damaged_pin import _IN_A_FOLDER_THAT_IS_GONE
-from test_pin_check import _NO_PIN_READ
+from test_epic_close import _Closable
+from test_pin_check import _NO_PIN_READ, _edit_pin, _places
 from test_rearm import _without_run_values
+from test_resolve_write import _write
 
 _REFUSED = "refuses to start: it cannot be told whether a segment launch pinned this repository"
 # Two scripts of the many the self-check refuses there.
@@ -92,3 +96,28 @@ def test_a_start_in_a_folder_that_is_gone(launch_repository, tmp_path):
     assert not gone.exists() and (done.returncode, done.stdout) == (1, ""), (done.stdout, done.stderr)
     [line] = done.stderr.splitlines()
     assert _REFUSED in line and "the folder this call was started in is gone or cannot be read" in line, line
+
+
+# Each call that would go by the pin.
+_GO_BY_THE_PIN = {
+    "a-run-launch": lambda pinned: pinned.call(),
+    "a-re-arm": lambda pinned: pinned.command([str(_SCRIPTS / "rearm.py")]),
+    "a-boundary-declaration": lambda pinned: _write(pinned, "End the segment here.\n", kind="boundary-declaration"),
+    "an-epic-close": lambda pinned: pinned.close(),
+}
+
+
+@pytest.mark.parametrize("copies", [["pin-copy-1"], ["pin-copy-1", "pin-copy-2"]], ids=["pin-copy-1", "both-copies"])
+def test_a_pin_a_newer_release_wrote_keeps_no_script_from_starting(copies, launch_repository, tmp_path):
+    pinned = _Closable(launch_repository, tmp_path)
+    for kind in copies:
+        _edit_pin(_places(pinned)[kind], schema=2)
+    for name in _NAMES:
+        done = _started(name, "--help", cwd=pinned.repo, env=_without_run_values(launch_repository.env))
+        assert (done.returncode, done.stderr) == (0, "") and done.stdout, done.stderr
+    for case, asks in _GO_BY_THE_PIN.items():
+        call, held = asks(pinned), pinned.files()
+        done = pinned.session(call).done
+        said = f"{_places(pinned)['pin-copy-1']}: a newer UCG release wrote this record (schema 2; this release reads schema 1 and lower): install that release"
+        assert done.returncode == 1 and said in done.stderr and "refuses to start" not in done.stderr, (case, done.stderr)
+        assert _changed_files(held, pinned.files(), pinned) == [], case
