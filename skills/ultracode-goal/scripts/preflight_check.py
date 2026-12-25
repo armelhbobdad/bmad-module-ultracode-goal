@@ -5386,7 +5386,7 @@ def _unusable(error: OSError, project_root: Path) -> str:
         return obstacle.replace("\n", " ")
     path = error.filename if error.filename is not None else "a file under the state root"
     reason = error.strerror or type(error).__name__
-    return f"{path} cannot be read or written ({reason}); {ucg_records.WRITABLE_WAY_OUT}".replace("\n", " ")
+    return f"{path} cannot be read or written ({reason}); make it readable and writable for this account again".replace("\n", " ")
 
 
 def json_object(text: str) -> dict:
