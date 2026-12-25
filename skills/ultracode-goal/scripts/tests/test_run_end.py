@@ -150,7 +150,9 @@ def _end_of(case: str, pinned: _Driven, tmp_path: Path) -> tuple[dict, dict]:
 @pytest.mark.parametrize("case", [*_OUTCOMES, *_WHICH])
 def test_end_recomputes_outcome(case, launch_repository, tmp_path, monkeypatch):
     relative = case == "from-a-linked-worktree" or "checkout" in case and case in _WHICH
-    values = {"trace_output_dir": "{project-root}/sample-kept"} if relative else None
+    # A segment launch records the folder resolved, so that of a project below the top is named as the project's own.
+    root = "{project-root}/sample-project" if case == "a-project-below-the-top-of-its-checkout" else "{project-root}"
+    values = {"trace_output_dir": f"{root}/sample-kept"} if relative else None
     pinned = _Driven(launch_repository, tmp_path, values)
     segment, before = pinned.segment, datetime.now(timezone.utc)
     if case in _WHICH:
