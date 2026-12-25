@@ -205,12 +205,14 @@ _SAID = {
     ),
     "the-summary-in-the-comparison": (
         "docs/comparison.md",
-        "to assemble all of it on demand, beside a summary of what UCG's own records hold of the current segment |",
+        "to assemble all of it on demand, beside a summary of what UCG's own records hold of the current segment and, from the local "
+        "settings file, of the approvals saved since its launch |",
         "to assemble all of it on demand |",
     ),
     "the-summary-among-the-files-of-the-view": (
         "docs/comparison.md",
-        "assembled from those same files and, for the boundary summary, from UCG's own records:",
+        "assembled from those same files and, for the boundary summary, from UCG's own records and, for the approvals saved since the "
+        "segment's launch, from the local settings file:",
         "assembled from those same files:",
     ),
     "the-summary-in-the-file-layout": (
@@ -220,12 +222,14 @@ _SAID = {
     ),
     "the-summary-in-the-help-catalog": (
         _SKILL + "assets/module-help.csv",
-        "an index of known run folders, and the boundary summary of what UCG's own records hold of the current segment.",
+        "an index of known run folders, and the boundary summary of what UCG's own records hold of the current segment and, from the local "
+        "settings file, of the approvals saved since its launch.",
         "and an index of known run folders.",
     ),
     "the-summary-in-the-briefing": (
         _SKILL + "references/preflight.md",
-        "beside the boundary summary of what UCG's own records hold of the current segment, and shows the run without touching it.",
+        "beside the boundary summary of what UCG's own records hold of the current segment and, from the local settings file, of the "
+        "approvals saved since its launch, and shows the run without touching it.",
         "and shows the run without touching it.",
     ),
     "what-the-summary-shows-last": (
