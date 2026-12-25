@@ -1048,6 +1048,10 @@ def workflow_values(entries: list[dict], checkout: object) -> dict:
     is written, and a folder given through a link that leads to the checkout lies in it too. The folders are told by their
     paths alone, there or not.
 
+    Two limits follow from that. A folder recorded in a third checkout that lies inside the armed one is moved by its
+    path, as any other folder there. And a folder given through a link that lies outside the armed checkout and leads to a
+    folder below its top stays as recorded, since no folder its path goes through is that top.
+
     A folder stays as recorded where `checkout` is no absolute path, as where a session belongs to no run; where no entry
     armed a checkout yet, or armed `checkout` itself; where it lies outside the armed checkout; where it is no absolute
     path or names `{project-root}`, which its reader resolves against the run's own project root; and where it lies in
@@ -1132,16 +1136,32 @@ def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | N
 
     A session belongs to a run when its session id is the one the run's record holds, or its process is the one the
     record holds. Of several such runs it is the latest launched, among those that hold its session id where one does.
-    A lost record (launched_record) names no session, and where the records cannot be listed each of them counts as
-    lost. Whether the run ended or its Epic was closed is not asked here.
+    Where the record of that one is lost (launched_record) it is None, never an older run of the session, and where the
+    records cannot be listed each of them counts as lost. Whether the run ended or its Epic was closed is not asked here.
     """
-    chain = _run_log("run-history", common_dir) or []
+    launches = _launches(_run_log("run-history", common_dir) or [])
     try:
-        runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+        runs = _runs_of(common_dir, launches, hook_input, process)
     except OSError:
         return None
-    by_id = [run for run in runs if run["session_id"] == hook_input.get("session_id")]
-    return (by_id or runs or [None])[-1]
+    for told in (None, process):
+        launched = [entry for entry in launches if _names_session(entry, hook_input, told)]
+        if launched:
+            return launched_record(common_dir, launched[-1])
+        unlisted = [run for run in runs if _names_session(run, hook_input, told)]
+        if unlisted:
+            return unlisted[-1]
+    return None
+
+
+def epic_checkout(common_dir: str | os.PathLike, epic: str) -> str | None:
+    """The checkout the latest run of the Epic `epic` was launched in, as its run record names it, there or not. None where
+    no run of that Epic is on record: the run-history chain does not read or holds no launch of it, or the record of the
+    latest is lost (launched_record) or names no checkout."""
+    launches = [entry for entry in _launches(_run_log("run-history", common_dir) or []) if entry.get("epic") == epic]
+    run = launched_record(common_dir, launches[-1]) if launches else None
+    checkout = None if run is None else run.get("checkout")
+    return checkout if _real_path(checkout) is not None else None
 
 
 def run_ended(chain: list[dict], run: dict, hook_input: dict) -> bool:
@@ -1206,9 +1226,9 @@ def session_run(common_dir: str | os.PathLike, chain: list[dict], hook_input: di
     `chain`; None for both where it belongs to none, and None for the entry of a run the chain does not hold. The hook
     input and the process are given as run_of takes them.
 
-    It is the run run_of gives where every record is the one its launch wrote. run_of passes over a lost record, and then
-    gives an older run of the session, or none: here the launch entries say whose run it is, which hold the session id and
-    the process too, and a record is read only where none of them names the session. The latest entry that holds the
+    It is the run run_of gives where every record is the one its launch wrote. run_of gives none where the record of the
+    session's latest run is lost: here the launch entries say whose run it is, which hold the session id and the process
+    too, and a record is read only where none of them names the session. The latest entry that holds the
     session id is asked for first, then the latest that holds the process, the order run_of has. Raises OSError where the
     records then have to be listed and cannot be (_run_ids)."""
     for told in (None, process):

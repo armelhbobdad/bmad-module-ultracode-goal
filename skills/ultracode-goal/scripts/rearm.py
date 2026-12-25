@@ -73,7 +73,9 @@ next step there, as below.
 Each entry of a segment record that arms the hooks (a launch's first entry,
 a pin break's, a re-arm's) records the real path of a checkout
 (``armed_checkout``), the one a launch or a pin break was made in, and the one whose
-local settings file a re-arm wrote, the main one where it wrote both; and the skill root its hook
+local settings file a re-arm wrote, the main one where it wrote both; the place of the
+project below the top of that checkout (``armed_place``), ``.`` at the top, by which the
+folders the record holds are found in another checkout; and the skill root its hook
 commands name (``skill_root``). An install holds two copies of the skill,
 under `.claude/skills/` and under `_bmad/ucg/`. The skill root a re-arm
 names is, in this order: the first copy UCG's armed hook commands name by an

@@ -14,9 +14,12 @@ outcome.
 - `test_commit_judged_by_own_story`: a commit in either checkout is judged by
   the story pointer, the tests-ran marker, the recorded baseline and the
   acceptance-test checklist of its own run, each of them deciding alone in a
-  case each way. The seeded case is a guard that leaves the run's checkout out.
+  case each way. The seeded cases are a guard that leaves the run's checkout
+  out, with the folders of either checkout recorded last.
   `test_the_run_a_commit_is_judged_for`: whose run that is, after a `/clear`,
-  after the run's end and with the run's checkout gone.
+  after the run's end, made in the other checkout, and with the run's checkout
+  gone, which the refusal then names. Its seeded case is a guard that takes the
+  checkout of the working folder.
 - `test_the_chain_is_read_once_in_a_call`: to know the run, the guard opens the
   run-history chain once for a commit, a kernel call, a file tool's call and a
   claude-mem call; its seeded case reads it anew at each question.
@@ -26,11 +29,19 @@ outcome.
   it, the guard never opens the chain.
 - `test_latch_of_own_checkout`: each session is held to the recall latch of its
   own run's checkout, on a claude-mem call and on a command that names the
-  store. The seeded case is the same guard.
+  store, wherever it works. The seeded cases are the same two guards.
+  `test_latch_of_the_other_checkout`: no session writes, removes or names in a
+  command the latch of a checkout a run of the segment was launched in, its own
+  latch there or not, and each may read it. Its seeded case is a guard that
+  holds a session to every rule of that latch.
 - `test_later_record_of_the_other_checkout`: the same outcomes for each run once
   the segment record names the other checkout's folders last, once that checkout
   is gone, after a segment launch in the worktree that was given no run values,
-  and with the project below the top of its checkout.
+  and with the project below the top of its checkout. Its seeded case is a guard
+  that reads every folder at another place.
+- `test_the_end_rows_of_each_run`: the end plan rows of the segment two runs were
+  launched in, from the sprint status of the checkout the Epic's own run was
+  launched in, whichever checkout was armed last.
 - `test_outcome_from_own_checkout`: the outcome of a worktree run's last story,
   from the files there, as each of its four readers takes it.
   `test_outcome_after_a_launch_with_no_values`,
@@ -329,13 +340,24 @@ def _kernel(tmp_path: Path, *changes: tuple[str, str], script: str = "hooks/guar
     return scripts
 
 
-@pytest.mark.parametrize("case", [*_JUDGED, "seeded-the-runs-checkout-left-out"])
+# The guard's own line that names the run's checkout, and one that takes the checkout of the call's working folder for it.
+_OF_THE_RUN = '    return None if run is None else run.get("checkout")\n'
+_OF_THE_WORKING_FOLDER = '    return None if run is None else str(checkout_top(_judged_events[-1].get("cwd"), None))\n'
+
+
+@pytest.mark.parametrize(
+    "case", [*_JUDGED, "seeded-the-runs-checkout-left-out", "seeded-the-runs-checkout-left-out-with-the-worktrees-folders-recorded-last"]
+)
 def test_commit_judged_by_own_story(case, launch_repository, tmp_path):
     if case.startswith("seeded"):
         world = _Beside(launch_repository, tmp_path, _kernel(tmp_path, (_WITH_THE_CHECKOUT, _WITHOUT_IT)))
         world.both_launched()
-        # The two outcomes of the worktree's run turn over; the main checkout's folders are the recorded ones.
-        for not_ready, outcome in ((world.worktree, "committed"), (world.main, "refused")):
+        recorded = world.main
+        if case.endswith("recorded-last"):
+            recorded = world.worktree
+            world.recorded_in(recorded)
+        # The two outcomes of the other checkout's run turn over, and those of the run of the recorded folders stay.
+        for not_ready, outcome in ((world.beside(recorded), "committed"), (recorded, "refused")):
             seen = _outcomes(world, "marker", not_ready)
             assert (seen["worktree"].outcome, seen["main"].outcome) == (outcome, outcome)
         return
@@ -349,10 +371,26 @@ def test_commit_judged_by_own_story(case, launch_repository, tmp_path):
     assert other.outcome == "committed", other
 
 
-@pytest.mark.parametrize("case", ["cleared-in-the-runs-process", "after-the-runs-end", "with-the-runs-checkout-gone"])
+_JUDGED_FOR = ["cleared-in-the-runs-process", "after-the-runs-end", "made-in-the-other-checkout", "with-the-runs-checkout-gone"]
+
+
+@pytest.mark.parametrize("case", [*_JUDGED_FOR, "seeded-the-checkout-of-the-working-folder"])
 def test_the_run_a_commit_is_judged_for(case, launch_repository, tmp_path):
-    world = _Beside(launch_repository, tmp_path)
+    seeded = case.startswith("seeded")
+    world = _Beside(launch_repository, tmp_path, _kernel(tmp_path, (_OF_THE_RUN, _OF_THE_WORKING_FOLDER)) if seeded else _SCRIPTS)
     side = world.worktree
+    if seeded or case == "made-in-the-other-checkout":
+        world.both_launched()
+        for own in (world.main, world.worktree):
+            other = world.beside(own)
+            for not_ready, outcome in ((own, "committed" if seeded else "refused"), (other, "refused" if seeded else "committed")):
+                _put(world, not_ready, "marker")
+                _put(world, world.beside(not_ready), None)
+                seen = world.commit(own.session, other.checkout)
+                assert seen.outcome == outcome, (not_ready.checkout, seen)
+                if outcome == "refused":
+                    _refused_for(seen, "marker", not_ready)
+        return
     if case == "cleared-in-the-runs-process":
         # Another session id in the process that launched the run: still its run, by the process.
         _put(world, side, None)
@@ -373,6 +411,8 @@ def test_the_run_a_commit_is_judged_for(case, launch_repository, tmp_path):
     _put(world, world.main, None)
     seen = world.commit(side.session, world.main.checkout)
     assert seen.outcome == "refused" and "no tests-ran marker for the current story (unknown)" in " ".join(seen.reason.split()), seen
+    [run_id] = [record["run_id"] for record in world.records().values() if record["session_id"] == side.session]
+    assert f"The checkout this session's run {run_id} was launched in, {side.checkout}, is gone" in " ".join(seen.reason.split()), seen
     assert not side.checkout.exists()
     assert world.commit(world.main.session, world.main.checkout).outcome == "committed"
 
@@ -439,8 +479,9 @@ def test_the_chain_is_read_once_in_a_call(kind, launch_repository, tmp_path):
     if not seeded:
         assert counts == {kind: 1}
         return
-    # A call that asks for the run once reads the chain once either way; an attended step asks for more than the run.
-    assert counts.pop("a-kernel-call-of-an-attended-step") > 1 and set(counts.values()) == {1}, counts
+    # A call that asks for the run alone reads the chain once either way; one that may change a latch asks whose runs' latches
+    # there are too, and an attended step for more than that.
+    assert counts.pop("a-call-of-claude-mem") == 1 and all(count > 1 for count in counts.values()), counts
 
 
 # The guard's own line that learns whose call it is, and one that reads the values before it does.
@@ -505,15 +546,16 @@ def _latched_in(world: _Beside, side: _Side) -> Path:
     return store / "sample.jsonl"
 
 
-def _held_to_a_latch(world: _Beside, side: _Side, held_in: _Side, *kinds: str) -> set[bool]:
-    """Whether the guard refuses each call of `kinds` that the session of the run of `side` makes while the checkout of
-    `held_in` alone holds a latch. A deny must name that latch."""
+def _held_to_a_latch(world: _Beside, side: _Side, held_in: _Side, *kinds: str, at: _Side | None = None) -> set[bool]:
+    """Whether the guard refuses each call of `kinds` that the session of the run of `side` makes, in the checkout of `at` or
+    its own when None, while the checkout of `held_in` alone holds a latch. A deny must name that latch."""
     kept, answers = _latched_in(world, held_in), set()
     calls = {
         "claude-mem": ("", {"tool_name": "mcp__plugin_claude-mem_mcp-search__search", "tool_input": {"query": "sample"}}),
         "store": (f"/bin/cat {shlex.quote(str(kept))}", {}),
     }
-    where = side.checkout if side.checkout.exists() else world.main.checkout
+    own = side if at is None else at
+    where = own.checkout if own.checkout.exists() else world.main.checkout
     for kind in kinds:
         command, changed = calls[kind]
         done = world.session(world.asked(command, where, side.session, **changed)).done
@@ -528,8 +570,19 @@ def _held_to_a_latch(world: _Beside, side: _Side, held_in: _Side, *kinds: str) -
 _LATCHED = {f"{kind}-with-the-latch-{where}": (kind, side) for kind in ("claude-mem", "store") for where, side in _IN.items()}
 
 
-@pytest.mark.parametrize("case", [*_LATCHED, "seeded-the-runs-checkout-left-out"])
+@pytest.mark.parametrize(
+    "case", [*_LATCHED, "seeded-the-runs-checkout-left-out", "made-in-the-other-checkout", "seeded-the-checkout-of-the-working-folder"]
+)
 def test_latch_of_own_checkout(case, launch_repository, tmp_path):
+    if case.endswith(("other-checkout", "working-folder")):
+        seeded = case.startswith("seeded")
+        world = _Beside(launch_repository, tmp_path, _kernel(tmp_path, (_OF_THE_RUN, _OF_THE_WORKING_FOLDER)) if seeded else _SCRIPTS)
+        world.both_launched()
+        for own in (world.main, world.worktree):
+            other = world.beside(own)
+            assert _held_to_a_latch(world, own, own, "claude-mem", "store", at=other) == {not seeded}
+            assert _held_to_a_latch(world, own, other, "claude-mem", "store", at=other) == {seeded}
+        return
     if case.startswith("seeded"):
         world = _Beside(launch_repository, tmp_path, _kernel(tmp_path, (_WITH_THE_CHECKOUT, _WITHOUT_IT)))
         world.both_launched()
@@ -543,6 +596,64 @@ def test_latch_of_own_checkout(case, launch_repository, tmp_path):
     held_in = getattr(world, where)
     assert _held_to_a_latch(world, held_in, held_in, kind) == {True}
     assert _held_to_a_latch(world, world.beside(held_in), held_in, kind) == {False}
+
+
+# Each call that names the latch `path` and may change it.
+_CHANGES = {
+    "a-write": lambda path: ("", {"tool_name": "Write", "tool_input": {"file_path": path, "content": "{}\n"}}),
+    "an-edit": lambda path: ("", {"tool_name": "Edit", "tool_input": {"file_path": path, "old_string": "on", "new_string": "off"}}),
+    "a-multi-edit": lambda path: (
+        "",
+        {"tool_name": "MultiEdit", "tool_input": {"file_path": path, "edits": [{"old_string": "on", "new_string": "off"}]}},
+    ),
+    "a-notebook-edit": lambda path: ("", {"tool_name": "NotebookEdit", "tool_input": {"notebook_path": path, "new_source": "sample"}}),
+    "a-command": lambda path: (f"rm -f {shlex.quote(path)}", {}),
+}
+# Whose session makes it: the run's of the other checkout, that one's once its run has ended, or one of no run.
+_CALLERS = ("the-other-run", "the-other-run-with-a-latch-of-its-own", "the-other-run-after-its-end", "no-run")
+_BOTH_WAYS = {f"{kind}-of-{caller}": (kind, caller) for kind in ("a-write", "a-command") for caller in _CALLERS}
+_BOTH_WAYS |= {f"{kind}-of-the-other-run": (kind, "the-other-run") for kind in ("an-edit", "a-multi-edit", "a-notebook-edit")}
+# A command that holds the file name alone names the latch of any checkout, the session's own first.
+del _BOTH_WAYS["a-command-of-the-other-run-with-a-latch-of-its-own"]
+_ONE_RULE = "            _held_to(event, latch, _latch_path_gate)\n"
+_EVERY_RULE = "            _held_to(event, latch, _latch_gate)\n"
+
+
+def _asks(world: _Beside, side: _Side, session: str, command: str, changed: dict) -> tuple[bool, str]:
+    """Whether the guard refuses the call that the session `session` makes in the checkout of `side`, and what it says."""
+    done = world.session(world.asked(command, side.checkout, session, **changed)).done
+    assert done.returncode in (0, 2) and "Traceback" not in done.stderr, done.stderr
+    return done.returncode == 2, _printed(done.stdout)[-1]["hookSpecificOutput"]["permissionDecisionReason"] if done.returncode else ""
+
+
+@pytest.mark.parametrize("case", [*_BOTH_WAYS, "seeded-every-rule-of-that-latch"])
+def test_latch_of_the_other_checkout(case, launch_repository, tmp_path):
+    if case.startswith("seeded"):
+        world = _Beside(launch_repository, tmp_path, _kernel(tmp_path, (_ONE_RULE, _EVERY_RULE)))
+        world.both_launched()
+        # The store that latch names is then kept from the other run too.
+        assert _held_to_a_latch(world, world.main, world.worktree, "store") == {True}
+        return
+    kind, caller = _BOTH_WAYS[case]
+    world = _Beside(launch_repository, tmp_path)
+    world.both_launched()
+    for held_in in (world.worktree, world.main):
+        side = world.beside(held_in)
+        _latched_in(world, held_in)
+        path, session = _latch(held_in), "sample-session-of-no-run" if caller == "no-run" else side.session
+        if caller.endswith("after-its-end"):
+            world.launched(world.end(side.checkout, session_id=session))
+        if caller.endswith("of-its-own"):
+            _latch(side).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy(path, _latch(side))
+        denied, reason = _asks(world, side, session, *_CHANGES[kind](str(path)))
+        assert denied and f"The run latch {path} is present" in reason and "Cross-Session Recall guard" in reason, reason
+        read = {"tool_name": "Read", "tool_input": {"file_path": str(path)}}
+        assert _asks(world, side, session, "", read) == (False, "")
+        # Once that checkout holds none, its place is a path like any other.
+        path.unlink()
+        if caller == "the-other-run":
+            assert _asks(world, side, session, *_CHANGES[kind](str(path))) == (False, "")
 
 
 # ---------------------------------------------------------------------------
@@ -614,11 +725,23 @@ _LATER = {
     "with-each-folder-recorded-from-another-checkout": _each_folder_from_another_checkout,
 }
 _RUNS = {"the-main-checkouts-run": "main", "the-worktrees-run": "worktree"}
+_AFTER = [pytest.param(run, later, id=f"{run}-{later}") for run in _RUNS for later in _LATER]
+# The guard's own line that takes a folder from the values, and one that moves each folder it takes.
+_TAKEN = "    return Path(folder) if isinstance(folder, str) and os.path.isabs(folder) else None\n"
+_MOVED = '    return Path(folder, "sample-moved") if isinstance(folder, str) and os.path.isabs(folder) else None\n'
 
 
-@pytest.mark.parametrize("later", list(_LATER))
-@pytest.mark.parametrize("run", list(_RUNS))
+@pytest.mark.parametrize("run, later", [*_AFTER, pytest.param("the-main-checkouts-run", "seeded", id="seeded-every-folder-moved")])
 def test_later_record_of_the_other_checkout(run, later, launch_repository, tmp_path):
+    if later == "seeded":
+        world = _Beside(launch_repository, tmp_path, _kernel(tmp_path, (_TAKEN, _MOVED)))
+        world.both_launched()
+        _re_arm_in_the_worktree(world, world.main, world.worktree)
+        _put(world, world.main, None)
+        _put(world, world.worktree, None)
+        assert world.commit(world.main.session, world.main.checkout).outcome == "refused"
+        assert _held_to_a_latch(world, world.main, world.main, "claude-mem", "store") == {False}
+        return
     world = _Beside(launch_repository, tmp_path, below="below-the-top" in later)
     world.both_launched()
     own = getattr(world, _RUNS[run])
@@ -640,6 +763,78 @@ def test_later_record_of_the_other_checkout(run, later, launch_repository, tmp_p
     if not gone:
         assert _held_to_a_latch(world, own, other, "claude-mem", "store") == {False}
     assert not gone or not other.impl.exists()
+
+
+# ---------------------------------------------------------------------------
+# The end plan rows of a segment two runs were launched in
+# ---------------------------------------------------------------------------
+
+
+def _rows_of_both(world: _Beside) -> None:
+    """The sprint status of each checkout: the first story of its own Epic done there, that of the other Epic not."""
+    for side in (world.main, world.worktree):
+        rows = "".join(f"  {of.stories[0]}: {'done' if of is side else 'backlog'}\n" for of in (world.main, world.worktree))
+        side.impl.mkdir(parents=True, exist_ok=True)
+        (side.impl / "sprint-status.yaml").write_text(f"development_status:\n{rows}", encoding="utf-8")
+
+
+def _armed_last(world: _Beside, side: _Side) -> None:
+    world.recorded_in(side)
+
+
+def _record_lost(world: _Beside, side: _Side) -> None:
+    """The record of the run of the Epic of `side` missing, with the other checkout armed last."""
+    world.recorded_in(world.beside(side))
+    [name] = [name for name, record in world.records().items() if record["epic"] == side.epic]
+    (world.runs / name).unlink()
+
+
+# Each case: what is done of the Epic whose rows are asked for, and whose checkout they then come from, its own or the
+# other's; "gone" for its own once that is gone.
+_ROWS = {
+    "its-own-checkout-armed-last": (_armed_last, "own"),
+    "the-other-checkout-armed-last": (lambda world, side: _armed_last(world, world.beside(side)), "own"),
+    "its-own-checkout-gone": (lambda world, side: (_armed_last(world, world.beside(side)), world.remove(side)), "gone"),
+    "its-run-record-lost": (_record_lost, "other"),
+}
+
+
+@pytest.mark.parametrize("epic", ["the-main-checkouts-epic", "the-worktrees-epic"])
+@pytest.mark.parametrize("case", [*_ROWS, "seeded-no-row-read"])
+def test_the_end_rows_of_each_run(case, epic, launch_repository, tmp_path, monkeypatch):
+    world = _Beside(launch_repository, tmp_path)
+    world.both_launched()
+    side = world.main if epic.startswith("the-main") else world.worktree
+    change, source = _ROWS["its-own-checkout-armed-last" if case.startswith("seeded") else case]
+    _rows_of_both(world)
+    change(world, side)
+    _records()
+    import preflight_check
+
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", world.env["ULTRACODE_STATE_ROOT"])
+    if case.startswith("seeded"):
+        monkeypatch.setattr(preflight_check, "_plan_rows", lambda *given: [])
+        assert preflight_check.end_plan_rows(world.common_dir, world.segment, side.epic, side.checkout)["rows"] == []
+        return
+    asked = [preflight_check.end_plan_rows(world.common_dir, world.segment, side.epic, of.checkout) for of in (world.main, world.worktree)]
+    assert asked[0] == asked[1]
+    if source == "gone":
+        assert asked[0]["rows"] == []
+        assert asked[0]["sprint_status_unread"] == {"path": str(side.impl / "sprint-status.yaml"), "reason": "it is absent"}
+        return
+    assert asked[0]["rows"] == [{"story": side.stories[0], "status": "done" if source == "own" else "backlog"}]
+
+
+def test_a_launch_records_the_end_rows_of_the_run(launch_repository, tmp_path):
+    """The segment launch in the main checkout ends the segment whose hooks were armed last in the worktree."""
+    world = _Beside(launch_repository, tmp_path)
+    world.both_launched()
+    _rows_of_both(world)
+    world.recorded_in(world.worktree)
+    ended = world.record().parent
+    world.segment_launch(world.main)
+    [rows] = [json.loads(line) for line in (ended / "plan-rows-end.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert (rows["epic"], rows["rows"]) == (_EPIC, [{"story": world.main.stories[0], "status": "done"}])
 
 
 # ---------------------------------------------------------------------------

@@ -60,6 +60,11 @@ Enforces invariants that must NOT live in memory (context, not enforcement):
      residual below); against a spelling built to get around them the rules
      are best effort, and a script the session writes and then runs is not
      seen at all: they are no sandbox.
+     The latch is that of the checkout the calling session's run was launched
+     in. The protection of the latch file covers more than that one: the latch
+     of every checkout a run of the current segment was launched in
+     (_latches_beside), whoever calls, so that no session writes or removes the
+     latch of another checkout's run. The store part stays with the own latch.
      - The latch file, whatever the latch holds: a Write, Edit, MultiEdit or
        NotebookEdit call that names the latch path is denied, and so is a Bash
        segment that names it, by path or by its file name on its own
@@ -1318,6 +1323,10 @@ def workflow_values(entries: list[dict], checkout: object) -> dict:
     is written, and a folder given through a link that leads to the checkout lies in it too. The folders are told by their
     paths alone, there or not.
 
+    Two limits follow from that. A folder recorded in a third checkout that lies inside the armed one is moved by its
+    path, as any other folder there. And a folder given through a link that lies outside the armed checkout and leads to a
+    folder below its top stays as recorded, since no folder its path goes through is that top.
+
     A folder stays as recorded where `checkout` is no absolute path, as where a session belongs to no run; where no entry
     armed a checkout yet, or armed `checkout` itself; where it lies outside the armed checkout; where it is no absolute
     path or names `{project-root}`, which its reader resolves against the run's own project root; and where it lies in
@@ -1402,16 +1411,22 @@ def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | N
 
     A session belongs to a run when its session id is the one the run's record holds, or its process is the one the
     record holds. Of several such runs it is the latest launched, among those that hold its session id where one does.
-    A lost record (launched_record) names no session, and where the records cannot be listed each of them counts as
-    lost. Whether the run ended or its Epic was closed is not asked here.
+    Where the record of that one is lost (launched_record) it is None, never an older run of the session, and where the
+    records cannot be listed each of them counts as lost. Whether the run ended or its Epic was closed is not asked here.
     """
-    chain = _run_log("run-history", common_dir) or []
+    launches = _launches(_run_log("run-history", common_dir) or [])
     try:
-        runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+        runs = _runs_of(common_dir, launches, hook_input, process)
     except OSError:
         return None
-    by_id = [run for run in runs if run["session_id"] == hook_input.get("session_id")]
-    return (by_id or runs or [None])[-1]
+    for told in (None, process):
+        launched = [entry for entry in launches if _names_session(entry, hook_input, told)]
+        if launched:
+            return launched_record(common_dir, launched[-1])
+        unlisted = [run for run in runs if _names_session(run, hook_input, told)]
+        if unlisted:
+            return unlisted[-1]
+    return None
 
 
 def run_rules_apply(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> bool:
@@ -1932,14 +1947,36 @@ def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:  # 
     return _read_run_log(kind, common_dir) if _armed_scalar() is None else _run_log_once(kind, str(common_dir))
 
 
-def _run_checkout() -> str | None:
-    """The checkout of the run the calling session belongs to (the fenced run_of), as its record names it; None where the
-    session belongs to none, or to one whose record is lost or names none. Raises where the hook input is not read yet:
-    no value may be read before it is known whose it is, and the call is refused (main)."""
+@functools.lru_cache(maxsize=1)
+def _calling_run() -> dict | None:
+    """The record of the run the calling session belongs to (the fenced run_of); None where it belongs to none, or to one
+    whose record is lost. Raises where the hook input is not read yet: no value may be read before it is known whose it
+    is, and the call is refused (main)."""
     if not _judged_events:
         raise RuntimeError("a value of the segment record was asked for before the hook input was read")
-    run = run_of(_pinned_common_dir(), _judged_events[-1], _session_process())
+    return run_of(_pinned_common_dir(), _judged_events[-1], _session_process())
+
+
+def _run_checkout() -> str | None:
+    """The checkout of the calling session's run (_calling_run), as its record names it; None where it has none, or one
+    that names none."""
+    run = _calling_run()
     return None if run is None else run.get("checkout")
+
+
+def _gone_checkout_note(impl: Path | None) -> str:
+    """What a refusal that finds no current story in the implementation-artifacts folder `impl` says where that folder lies
+    in the checkout of the calling session's run and that checkout is gone; empty anywhere else."""
+    if impl is None or _pinned_common_dir() is None:
+        return ""
+    checkout = _run_checkout()
+    if _real_path(checkout) is None or os.path.isdir(checkout) or _parts_below(str(impl), _real_path(checkout)) is None:
+        return ""
+    return (
+        f" The checkout this session's run {_calling_run()['run_id']} was launched in, {checkout}, is gone, and its stories "
+        "are read from the artifacts folder there: put that checkout back at its place, or launch a run from a checkout "
+        "that is there."
+    )
 
 
 @functools.lru_cache(maxsize=1)
@@ -7007,6 +7044,54 @@ _CLAUDE_MEM_REFUSED = (
 )
 
 
+def _latch_path_gate(event: dict, state_path: Path) -> None:
+    """The latch-path rule: the deny of a call that names the latch `state_path`, the own checkout's or another run's
+    (_latches_beside), and may change it; returns when it does not apply."""
+    # Decision 11, whatever the latch holds: a call that names the latch and
+    # may change it. Read, Grep and Glob only read, so they are not looked at;
+    # a Bash segment that names it is refused, a read included, but where no
+    # command bash runs names it, and a heredoc body that is only data to its
+    # command is not read.
+    tool_name, tool_input = event.get("tool_name"), event.get("tool_input")
+    if tool_name in _LATCH_CHANGING_TOOLS and isinstance(tool_input, dict):
+        cwd, homes = _event_cwd(event), _home_dirs()
+        latch_roots = _roots(str(state_path))
+        for key, value in _tool_inputs(tool_name, tool_input):
+            found = _input_names(
+                key,
+                value,
+                tool_input,
+                latch_roots,
+                cwd,
+                homes,
+                exempt=True,
+                unnamed=True,
+                name=state_path.name,
+                data=True,
+            )
+            if found is None:
+                continue
+            if key == "command":
+                if getattr(found, "unread", False):
+                    _latch_deny(
+                        state_path,
+                        f"refusing a Bash command, because {found.why}: whether it changes the run latch cannot be "
+                        f"told. The way out: run the text a shell is to run as a command of its own, with its quotes "
+                        f"closed. {_message_way('the run latch')} {_latch_rule_text()}",
+                    )
+                why = f" It is refused because {found.why}." if isinstance(found, _Segment) and found.why else ""
+                _latch_deny(
+                    state_path,
+                    f"refusing a Bash command whose segment {_shown(found)} names "
+                    f"the run latch and may change it.{why} {_latch_rule_text()} {_message_way('the run latch')}",
+                )
+            _latch_deny(
+                state_path,
+                f"refusing a {tool_name} call whose {key} names the run latch. "
+                f"{_latch_rule_text()}",
+            )
+
+
 def _latch_gate(event: dict, state_path: Path) -> None:
     """The denies a present latch causes; returns when none applies."""
     tool_name = event.get("tool_name")
@@ -7058,47 +7143,8 @@ def _latch_gate(event: dict, state_path: Path) -> None:
                 "writes claude-mem's files." + (f" {_message_way('`.claude-mem`')}" if key == "command" else ""),
             )
 
-    # 3) The latch-path rule (decision 11), whatever the latch holds: a call
-    # that names the latch and may change it. Read, Grep and Glob only read,
-    # so they are not looked at; a Bash segment that names it is refused, a
-    # read included, but where no command bash runs names it, and a heredoc
-    # body that is only data to its command is not read.
-    if tool_name in _LATCH_CHANGING_TOOLS:
-        latch_roots = _roots(str(state_path))
-        for key, value in inputs:
-            found = _input_names(
-                key,
-                value,
-                tool_input,
-                latch_roots,
-                cwd,
-                homes,
-                exempt=True,
-                unnamed=True,
-                name=state_path.name,
-                data=True,
-            )
-            if found is None:
-                continue
-            if key == "command":
-                if getattr(found, "unread", False):
-                    _latch_deny(
-                        state_path,
-                        f"refusing a Bash command, because {found.why}: whether it changes the run latch cannot be "
-                        f"told. The way out: run the text a shell is to run as a command of its own, with its quotes "
-                        f"closed. {_message_way('the run latch')} {_latch_rule_text()}",
-                    )
-                why = f" It is refused because {found.why}." if isinstance(found, _Segment) and found.why else ""
-                _latch_deny(
-                    state_path,
-                    f"refusing a Bash command whose segment {_shown(found)} names "
-                    f"the run latch and may change it.{why} {_latch_rule_text()} {_message_way('the run latch')}",
-                )
-            _latch_deny(
-                state_path,
-                f"refusing a {tool_name} call whose {key} names the run latch. "
-                f"{_latch_rule_text()}",
-            )
+    # 3) The latch-path rule.
+    _latch_path_gate(event, state_path)
 
     # 4) The store-path rule, for a latch that names a usable store. A latch
     # with none (a v1 latch, an unset store, an unreadable latch) has no path
@@ -7132,12 +7178,30 @@ def _latch_gate(event: dict, state_path: Path) -> None:
         )
 
 
+def _latches_beside(state_path: Path) -> list[Path]:
+    """The latch of each checkout a run of the current segment was launched in, as its launch entry in the run-history chain
+    names it, but for `state_path`, the latch the calling session is held to: each in the implementation-artifacts folder
+    the segment record holds, at its place there. None in 8.0.0's command form, on a repository no launch pinned, and
+    where the chain does not read."""
+    common_dir = _pinned_common_dir()
+    record = None if common_dir is None else _current_record(common_dir)
+    if record is None:
+        return []
+    chain = _run_log("run-history", common_dir) or []
+    checkouts = dict.fromkeys(str(entry.get("checkout")) for entry in _launches(chain) if entry.get("segment") == record.parent.name)
+    held = [workflow_values(_record_entries(common_dir), checkout) for checkout in checkouts]
+    latches = [_mem_state_path(_recorded_folder(values, "implementation_artifacts")) for values in held]
+    return [latch for latch in dict.fromkeys(latches) if latch is not None and latch != state_path]
+
+
 def _mem_gate(event: dict, impl: Path | None) -> None:
     """Apply the Cross-Session Recall gate for ALL tool names.
 
     Runs before any Bash-only git logic and re-reads the latch per call. With
     no latch (no active run) it returns: the user's own claude-mem usage
-    outside a run is never touched.
+    outside a run is never touched. The latch of another checkout that a run
+    of the segment was launched in (_latches_beside) is kept from a change
+    alone: it holds no session but its own run's to the rest.
     """
     state_path = _mem_state_path(impl)
     if state_path is None:
@@ -7167,11 +7231,19 @@ def _mem_gate(event: dict, impl: Path | None) -> None:
                 "resolution."
             )
         return
+    _held_to(event, state_path, _latch_gate)
+    if event.get("tool_name") in _LATCH_CHANGING_TOOLS:
+        for latch in _latches_beside(state_path):
+            _held_to(event, latch, _latch_path_gate)
+
+
+def _held_to(event: dict, state_path: Path, gate: Callable[[dict, Path], None]) -> None:
+    """Apply `gate`, the rules of the latch `state_path`, to the call `event`, failing closed."""
     # No latch -> no active UCG run -> nothing to gate.
     if not _latch_present(state_path):
         return
     try:
-        _latch_gate(event, state_path)
+        gate(event, state_path)
     except _TooManyLookups:
         _latch_deny(
             state_path,
@@ -10041,7 +10113,8 @@ def _git_write_gates(cwd: str | None, verbs: set[str], unknown: list[str]) -> No
                 "Tests-ran guard: refusing `git commit` \u2014 no tests-ran marker "
                 f"for the current story ({story or 'unknown'}). Run the story's "
                 f"test/lint/build to green and write {target} before committing. "
-                "Commit only at a verified-green story boundary.",
+                "Commit only at a verified-green story boundary."
+                + ("" if story else _gone_checkout_note(impl)),
                 hint,
             )
         _marker_freshness_gate(marker, baseline)

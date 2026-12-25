@@ -139,7 +139,7 @@ neither does `--rollup` or `--assert-armed`.
     segment's launch plan-row record, the story rows of `--epic` in `sprint-status.yaml`
     (step 5); hashes the manifest (step 6); writes the segment record (step
     7): the interpreter, the `git` and `gh` paths and the `--workflow-values`
-    object when given, else the run values the current segment's record holds
+    object when given, its folders resolved against the project root, else the run values the current segment's record holds
     (each key from the latest entry that holds it, as the guard reads them, a
     folder of the project at its place in the checkout this launch is made in),
     carried forward where it holds any, written first of all the new segment's folder holds
@@ -4657,16 +4657,24 @@ def _write_plan_rows(common_dir: Path, segment: str, name: str, point: str, epic
 
 def end_plan_rows(common_dir: Path, segment: str, epic: str, project_root: Path, impl_artifacts: Path | None = None) -> dict:
     """The end plan-row record of `segment` but for its time, which launch step 2 and a boundary declaration
-    (lib/boundary.py) both write: the rows of the Epic `epic` in the sprint status of the checkout the segment's hooks were
-    last armed in, looked for first under the `implementation_artifacts` folder its record holds (_locate_sprint_status).
-    Where that checkout is not recorded, or is no folder any more, the sprint status is the one of `project_root`; where no
-    folder is recorded, the one in `impl_artifacts`, or in the shipped default folder where that is None. Where it is
-    absent, cannot be read or holds no row of any kind, `sprint_status_unread` names its path and says which, so that `rows`
-    left empty never reads as an Epic with no stories."""
-    armed = [entry.get(launch_steps.ARMED_CHECKOUT_KEY) for entry in pin_common.segment_entries(common_dir, segment) or ()]
-    checkout = [folder for folder in armed if isinstance(folder, str)][-1:]
-    root = Path(checkout[0]) if checkout and os.path.isdir(checkout[0]) else project_root
-    folder = launch_steps.recorded_workflow_values(common_dir, segment).get("implementation_artifacts")
+    (lib/boundary.py) both write: the rows of the Epic `epic` in the sprint status of the checkout that Epic's latest run was
+    launched in, as its run record names it (ucg_records.epic_checkout), looked for first under the
+    `implementation_artifacts` folder the segment's record holds, at its place there (_locate_sprint_status). It is read
+    there alone: another checkout may hold other rows for the same Epic, so none is asked where that one is gone.
+
+    Where no run of the Epic is on record, it is the sprint status of the checkout the segment's hooks were last armed in,
+    and where that one is not recorded, or is no folder any more, the one of `project_root`. Where no folder is recorded, it
+    is the one in `impl_artifacts`, or in the shipped default folder where that is None. Where it is absent, cannot be read
+    or holds no row of any kind, `sprint_status_unread` names its path and says which, so that `rows` left empty never reads
+    as an Epic with no stories."""
+    launched_in = ucg_records.epic_checkout(common_dir, epic)
+    if launched_in is not None:
+        root = launch_steps.project_root_of(common_dir, segment, launched_in)
+    else:
+        armed = [entry.get(launch_steps.ARMED_CHECKOUT_KEY) for entry in pin_common.segment_entries(common_dir, segment) or ()]
+        checkout = [folder for folder in armed if isinstance(folder, str)][-1:]
+        root = Path(checkout[0]) if checkout and os.path.isdir(checkout[0]) else project_root
+    folder = launch_steps.recorded_workflow_values(common_dir, segment, launched_in).get("implementation_artifacts")
     if isinstance(folder, str) and folder.strip():
         impl_artifacts = _resolve(folder, root)
     elif impl_artifacts is None:
@@ -5062,12 +5070,19 @@ def _segment_record(common_dir: Path, segment: str) -> list[dict]:
     return launch_steps.read_log(path, pin_common.SEGMENT_SCHEMA)
 
 
-def _launch_options(epic: str, impl_artifacts: Path, prefix: str, workflow_values: dict | None) -> argparse.Namespace:
-    """The options of a segment launch for the Epic `epic`, the run values `workflow_values` (None for none). The Epic
-    branch's prefix: the one the workflow values carry, else `prefix` (--epic-branch-prefix). The protected branches the
-    launch records the tips of: the ones the guard protects, which it reads from the new segment's record, where these
-    workflow values are the only ones; --protected-branch, which only the report's check reads, never."""
+def _launch_options(epic: str, impl_artifacts: Path, prefix: str, workflow_values: dict | None, project_root: Path) -> argparse.Namespace:
+    """The options of a segment launch for the Epic `epic`, the run values `workflow_values` (None for none), each folder of
+    them (ucg_records.FOLDER_VALUES) resolved against `project_root` as a run's end reads it (launch_steps.resolved_path):
+    the guard and the Stop hook take a folder from the segment record as an absolute path alone. A folder left empty, and a
+    value of another kind, stays as it is. The Epic branch's prefix: the one the workflow values carry, else `prefix`
+    (--epic-branch-prefix). The protected branches the launch records the tips of: the ones the guard protects, which it
+    reads from the new segment's record, where these workflow values are the only ones; --protected-branch, which only the
+    report's check reads, never."""
     values = workflow_values or {}
+    folders = {name: values.get(name) for name in ucg_records.FOLDER_VALUES}
+    given = {name: folder for name, folder in folders.items() if isinstance(folder, str) and folder.strip()}
+    if given:
+        workflow_values = {**values, **{name: str(launch_steps.resolved_path(folder, project_root)) for name, folder in given.items()}}
     return argparse.Namespace(
         epic=epic,
         impl_artifacts=impl_artifacts,
@@ -5320,7 +5335,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         carried = launch_steps.recorded_workflow_values(common_dir, previous, launch_steps.top_level(project_root))
         source = "the run values of this segment launch, which was given no --workflow-values and found none to carry forward"
         if carried:
-            options = _launch_options(options.epic, options.impl_artifacts, options.epic_branch_prefix, carried)
+            options = _launch_options(options.epic, options.impl_artifacts, options.epic_branch_prefix, carried, project_root)
             source = f"the run values this segment launch carries forward from the record of {previous}"
     # The limit on failed rounds, read from the run values the launch records, carried ones included.
     limit = ucg_records.read_limit(options.workflow_values)
@@ -5941,7 +5956,7 @@ def main(argv: list[str] | None = None) -> int:
         profile=args.profile,
         live_run=_live_run_words(call, project_root, args.epic),
     )
-    options = _launch_options(args.epic, impl_artifacts, args.epic_branch_prefix, args.workflow_values)
+    options = _launch_options(args.epic, impl_artifacts, args.epic_branch_prefix, args.workflow_values, project_root)
     try:
         launch = _segment_launch(project_root, report, options)
     except (launch_steps.NoInterpreter, launch_steps.ArmingError, launch_steps.StateRootUnmade, LaunchRefused) as refusal:

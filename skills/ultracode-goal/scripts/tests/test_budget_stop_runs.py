@@ -21,7 +21,8 @@ launched in another checkout than the one whose folders the record holds.
   folder on record, and in no other. `_CHECKOUTS` holds the cases: whichever
   checkout UCG armed last, a folder outside it, a project below its top, a
   run's checkout that is not on record or gone, whose folder is never made
-  again.
+  again, while one outside it is still counted in. Its seeded case is a hook
+  that takes every folder from another place.
 - `test_a_clear_after_a_resume_books_nothing`: the run's session counts after a
   resume, and after a `/clear` in the process that resumed it no longer.
 - `test_a_run_another_launch_closed`: an end whose reason is `session-gone` is
@@ -46,6 +47,7 @@ from test_budget_stop import (
     _OTHER_SESSION,
     _RUN_SESSION,
     _STORY,
+    HOOK,
     _booked,
     _run_records,
     _state_folder,
@@ -154,7 +156,12 @@ _CHECKOUTS = {
     "a-segment-record-that-names-no-armed-checkout": ("no-checkout", "worktree", "main", ()),
     "a-worktree-that-is-gone": ("main", "worktree-gone-since", None, ("sample-worktree", "is gone")),
     "a-worktree-that-is-gone-and-a-story-the-environment-names": ("main", "worktree-gone-since", None, ("sample-worktree", "is gone")),
+    "a-worktree-that-is-gone-and-a-folder-outside": (
+        "a-folder-outside", "worktree-gone-since", "outside", ("sample-worktree", "is gone", "lies outside it and is read as recorded"),
+    ),
 }
+# The hook's own line that takes the folder from the run values, and one that moves it.
+_TAKEN, _MOVED = "        return Path(folder)\n", '        return Path(folder, "sample-moved")\n'
 
 
 def _arm_as(armed: str, repository, folders: dict[str, Path], worktree: Path) -> None:
@@ -188,10 +195,21 @@ def _arm_as(armed: str, repository, folders: dict[str, Path], worktree: Path) ->
         shutil.rmtree(worktree)
 
 
-@pytest.mark.parametrize("case", list(_CHECKOUTS))
+def _moving_hook(tmp_path: Path) -> Path:
+    """A copy of the Stop hook that takes the folder of the run values from another place."""
+    text = HOOK.read_text(encoding="utf-8")
+    assert text.count(_TAKEN) == 1
+    copy = tmp_path / "sample-hooks" / HOOK.name
+    shutil.copytree(HOOK.parent, copy.parent)
+    copy.write_text(text.replace(_TAKEN, _MOVED), encoding="utf-8")
+    return copy
+
+
+@pytest.mark.parametrize("case", [*_CHECKOUTS, "seeded-every-folder-moved"])
 def test_a_run_in_another_checkout_books_in_its_own_folder(case, launched, processes, tmp_path):  # noqa: F811
     repository, (own, _other) = _armed(launched, tmp_path), processes
-    armed, launched_in, booked_in, words = _CHECKOUTS[case]
+    seeded = case.startswith("seeded")
+    armed, launched_in, booked_in, words = _CHECKOUTS["the-main-checkouts-run-beside-it" if seeded else case]
     main = Path(repository.runs.checkout)
     worktree, project = main / "sample-worktree", "sample-project" if armed == "a-project-below-the-top" else "."
     _git(repository, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
@@ -214,14 +232,16 @@ def test_a_run_in_another_checkout_books_in_its_own_folder(case, launched, proce
         shutil.rmtree(worktree)
     event = {"hook_event_name": "Stop", "session_id": _RUN_SESSION, "cwd": str(repository.repo)}
     named = {"ULTRACODE_STORY_ID": _STORY} if case.endswith("the-environment-names") else {}
-    done = repository.stop(event, own[0], **named)
+    done = repository.stop(event, own[0], **named, **({"hook": _moving_hook(tmp_path)} if seeded else {}))
     assert (done.returncode, done.stdout) == (0, b"")
-    assert {name: _booked(folder) for name, folder in folders.items() if _booked(folder)} == ({} if booked_in is None else {booked_in: _ONE_TURN})
+    counted = {} if booked_in is None or seeded else {booked_in: _ONE_TURN}
+    assert {name: _booked(folder) for name, folder in folders.items() if _booked(folder)} == counted
     said = done.stderr.decode("utf-8")
-    if booked_in is not None:
+    if booked_in is not None and not words:
         assert said == ""
         return
-    assert run["run_id"] in said and "this turn is not counted" in said and "Traceback" not in said
+    assert run["run_id"] in said and ("this turn is not counted" in said) is (booked_in is None) and "Traceback" not in said
+    assert ("not made again" in said) is (booked_in is None and "is gone" in words)
     assert all(word in said for word in words), said
     assert worktree.exists() is not launched_in.endswith("gone-since"), "the hook made the folder of a checkout again that is gone"
 
