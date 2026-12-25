@@ -346,9 +346,10 @@ _SAID = {
     ),
     "which-approvals-no-start-lists-in-security": (
         "SECURITY.md",
+        "a rule you approved yourself is not listed where it reads `Bash(<entry>:*)` for an entry of `allowlist_commands` any segment on "
+        "record held, one you have dropped since included, or `Bash(<start path> -I -S -B:*)` for a start path on record.",
         "a rule you approved yourself is not listed where its text equals that of an entry of `allowlist_commands` any segment on record "
         "held, one you have dropped since included.",
-        "",
     ),
     "which-files-to-take-the-hooks-out-of": (
         "SECURITY.md",
