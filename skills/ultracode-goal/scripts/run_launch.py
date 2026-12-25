@@ -78,8 +78,9 @@ Then the launch writes, in this order:
    there, and else its launch entry (``latest_process`` in
    ``lib/ucg_records.py``); a reading that decides
    nothing leaves the run open. The reason is ``session-gone``, or
-   ``record-lost`` where the run's record is missing, cannot be read, is
-   malformed or differs from its launch entry. An open run whose record is lost
+   ``record-lost`` where the run's record is missing, cannot be read or is
+   malformed, or ``record-changed`` where it reads and differs from its launch
+   entry. An open run whose record is lost or changed
    and whose latest process is the one that launches now is closed too: a launch
    cut off before its record left it, or its record was lost since. The closing
    entry is the one
@@ -234,7 +235,7 @@ PROFILES = ("production", "light")
 _ROLLUP_PASSES = ("advance", "defer")
 _ROLLUP_TIMEOUT = 300  # seconds
 ATTENDED, HEADLESS = "attended", "headless"
-_, RECORD_LOST = RUN_END_REASONS
+_, RECORD_LOST, RECORD_CHANGED = RUN_END_REASONS
 
 _CHAIN_SCHEMA = 1
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
@@ -549,8 +550,20 @@ def _on_epic_branch(common_dir: Path, segment: str, epic: str, named_base: str |
 
 def _open_runs(chain: list[dict]) -> list[dict]:
     """The launch entry of each run `chain` holds no run-end entry of, in order."""
-    ended = {entry.get("run_id") for entry in chain if entry.get("entry") == ucg_records.RUN_END_ENTRY}
+    # A list: an id UCG wrote is a text, and one it did not write may be a value no set takes.
+    ended = [entry.get("run_id") for entry in chain if entry.get("entry") == ucg_records.RUN_END_ENTRY]
     return [entry for entry in chain if entry.get("entry") == ucg_records.RUN_LAUNCH_ENTRY and entry.get("run_id") not in ended]
+
+
+def _why_ended(common_dir: Path, launch: dict, record: dict | None) -> str:
+    """The reason of the end of the run the launch entry `launch` opened, whose record is `record` (None where it is lost):
+    a lost record that reads, and differs from that entry in a field the entry repeats, is a changed one. An entry an
+    earlier build wrote can lack such a field, and nothing says then what the launch wrote there."""
+    if record is not None:
+        return ucg_records.SESSION_GONE
+    fault = ucg_records.record_fault(common_dir, launch)
+    changed = fault is not None and fault.unread is None and any(each["launched"] is not None for each in fault.differences)
+    return RECORD_CHANGED if changed else RECORD_LOST
 
 
 def _recomputed(common_dir: Path, segment: str, record: dict | None, story: str) -> dict:
@@ -613,7 +626,7 @@ def _ending(common_dir: Path, launch: dict, record: dict | None) -> tuple[dict, 
         closing = _closing(common_dir, launch, record)
     except Exception as error:  # noqa: BLE001  (whatever an earlier run left, the launch goes on)
         problem = str(error)
-    return {"run_id": launch.get("run_id"), "reason": RECORD_LOST if record is None else ucg_records.SESSION_GONE}, closing, problem
+    return {"run_id": launch.get("run_id"), "reason": _why_ended(common_dir, launch, record)}, closing, problem
 
 
 def _gone_runs(common_dir: Path, chain: list[dict], claude: ucg_records.Process) -> list[tuple[dict, _Closing | None, str | None]]:
@@ -892,15 +905,47 @@ def _append_close(common_dir: Path, run: dict, gate_status: str) -> None:
     record_io.append(log, {"schema": _CHAIN_SCHEMA, "entry": "epic-close", **held, "written_at": record_io.utc_time(moment)})
 
 
-def _damaged_pin(common_dir: Path) -> str:
+def _damaged_pin(common_dir: Path, then: str = ". Then make this call again, in this session") -> str:
     """Why a pin the pin library reads as broken refuses the close, with the files at fault and the ways out
-    (launch_steps.damaged_pin); empty where it reads the pin otherwise."""
+    (launch_steps.damaged_pin), and the words `then` after them; empty where it reads the pin otherwise."""
     (state, _entries), faults = pin_common.read_state(common_dir)
     if state != pin_common.BROKEN:
         return ""
     here = os.getcwd()
     said = launch_steps.damaged_pin(common_dir, faults, launch_steps.folders_up(here, launch_steps.top_level(here)))
-    return f"{pin_common.DAMAGED_PIN}: {said}. Then make this call again, in this session"
+    return f"{pin_common.DAMAGED_PIN}: {said}{then}"
+
+
+# What `--end --epic-close` says first of a close it refuses in a session that has no run here.
+_NO_RUN_HERE = "no open run of this folder was found for this session, so no close of an Epic was recorded"
+
+
+def _no_close(common_dir: Path) -> dict | None:
+    """What `--end --epic-close` prints of the close in a session that has no run, over a pin the pin library reads as
+    broken, as in a moved or a copied folder, whose runs lie below the state root the folder left: refused, with the ways
+    out (_damaged_pin). Where the pin cannot be read, refused with why. None over any other pin, and where none is there:
+    the session then has nothing to close."""
+    try:
+        damaged = _damaged_pin(common_dir, ". A run launched here after that closes its Epic at its own end")
+    except (record_io.RecordError, ucg_records.StateRootError, OSError) as error:
+        damaged = f"the state of the pin cannot be read: {error}"
+    if not damaged:
+        return None
+    unread = dict.fromkeys(("rollup", "remediation_commits", "remediation_commits_not_known", "step_log_entries", "breaks_and_rearms"))
+    return {"epic": None, "closed": False, "refused": [_NO_RUN_HERE, damaged], **unread}
+
+
+def _damaged_too(epic_close: bool) -> str:
+    """The lines a call that could not end the run adds with `--epic-close` where the pin reads as broken: the close it did
+    not record, and why the pin would refuse it, since what broke the pin may be what kept the run open. Empty in any other
+    state, one that cannot be told among them, whose error the call has named."""
+    if not epic_close:
+        return ""
+    try:
+        damaged = _damaged_pin(ucg_records.find_common_dir())
+    except (ucg_records.GitLayoutError, ucg_records.StateRootError, record_io.RecordError, OSError):
+        return ""
+    return f"\nNo close of an Epic was recorded:\n- {damaged}" if damaged else ""
 
 
 def _close_epic(common_dir: Path, segment: str | None, run: dict) -> dict:
@@ -946,14 +991,18 @@ def _close_epic(common_dir: Path, segment: str | None, run: dict) -> dict:
 
 def _end(epic_close: bool = False) -> dict:
     """End the open run of the session this call comes from, under the launch lock, and with `epic_close` close the Epic
-    of that session's run, ended before or now; what `--end` prints. Nothing is written where the session has no run.
-    Raises HandoffMissing where the session cannot be told while a run is open, or an Epic is to be closed."""
+    of that session's run, ended before or now; what `--end` prints. Nothing is written where the session has no run, and
+    a close is then refused where the pin is damaged (_no_close); in a moved or a copied folder it is refused before the
+    session is asked for, since the records of its runs and its handoff slots lie where the folder was. Raises
+    HandoffMissing where the session cannot be told while a run is open, or an Epic is to be closed."""
     told = {"ended": None, ucg_records.STORY_OUTCOME: None, "way_out": WAY_OUT, **({"epic_close": None} if epic_close else {})}
     here = Path(os.path.realpath(os.getcwd()))
     if not any(os.path.lexists(folder / ".git") for folder in (here, *here.parents)):
         return told
     common_dir = ucg_records.find_common_dir()
     chain_file = ucg_records.record_path("run-history", common_dir)
+    if epic_close and ucg_records.old_place(common_dir) is not None:
+        return {**told, "epic_close": _no_close(common_dir)}
     walk = ucg_records.walk_to_claude()
     try:
         handoff = ucg_records.take_handoff(common_dir, walk)
@@ -961,13 +1010,13 @@ def _end(epic_close: bool = False) -> dict:
         chain = launch_steps.read_log(chain_file, _CHAIN_SCHEMA)
         if _open_runs(chain) or (epic_close and chain):
             raise
-        return told
+        return {**told, "epic_close": _no_close(common_dir)} if epic_close else told
     session = {"session_id": handoff.session_id}
     with launch_steps.launch_lock(common_dir):
         chain = launch_steps.read_log(chain_file, _CHAIN_SCHEMA)
         run = ucg_records.run_of(common_dir, session, walk.ancestor)
         if run is None:
-            return told
+            return {**told, "epic_close": _no_close(common_dir)} if epic_close else told
         segment = pin_common.current_segment(common_dir)
         if not ucg_records.run_ended(chain, run, session):
             closing = _closing(common_dir, run, run)
@@ -989,7 +1038,7 @@ def _run_end(epic_close: bool) -> int:
     try:
         ended = _end(epic_close)
     except ucg_records.HandoffMissing as missing:
-        print(f"UltraCode-Goal: run_launch.py could not end the run: {missing}\n{left}", file=sys.stderr)
+        print(f"UltraCode-Goal: run_launch.py could not end the run: {missing}\n{left}{_damaged_too(epic_close)}", file=sys.stderr)
         return 1
     except (
         ucg_records.GitLayoutError,
@@ -999,13 +1048,15 @@ def _run_end(epic_close: bool) -> int:
         OSError,
     ) as error:
         said = str(error).rstrip(".")
-        print(f"UltraCode-Goal: run_launch.py could not end the run: {said}. Then make the same call again. {left}", file=sys.stderr)
+        again = f"Then make the same call again. {left}{_damaged_too(epic_close)}"
+        print(f"UltraCode-Goal: run_launch.py could not end the run: {said}. {again}", file=sys.stderr)
         return 1
     print(json.dumps(ended, indent=2))
     close = ended.get("epic_close")
     if close is None or close["closed"]:
         return 0
-    print(f"UltraCode-Goal: the run has ended, and its Epic {close['epic']} is not closed:", file=sys.stderr)
+    ended_too = "no Epic is closed" if close["epic"] is None else f"the run has ended, and its Epic {close['epic']} is not closed"
+    print(f"UltraCode-Goal: {ended_too}:", file=sys.stderr)
     print("\n".join(f"- {reason}" for reason in close["refused"]), file=sys.stderr)
     return 1
 

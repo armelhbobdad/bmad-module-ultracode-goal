@@ -370,50 +370,70 @@ left in the run-history chain: the fields the launch entry repeats
 (LAUNCH_FIELDS). It fails where one differs, and where the record is gone or does
 not read: every reader of a run takes such a record as a lost one, so the session
 would go on in an older run of its own, or in none. It fails too where the chain
-holds no launch entry of that run, since nothing says then what its launch wrote.
+holds no launch entry of that run, since nothing says then what its launch wrote,
+and where the record and that entry are both gone while a story-start entry of this
+session, one that holds its session id or its `claude` process, names the run
+(started_run); an entry a build before this one wrote holds no session id.
 `differences` holds each field with the value the launch wrote and the one the
 record holds, and `unread` what else is wrong. Its reason starts with the RED
 kind `changed-run-record`, stands right after that of a damaged pin, and gives
 the way out of a lost record: the Claude Code session closed, and a run launched
-from a new one. No close clears it. A run of another session whose record was
+from a new one. A new launch from the same session ends the changed run too, which
+the chain then holds as `record-changed`, or as `record-lost` where the record did
+not read: the launch writes its own record from what it is given, so it is refused
+nothing. A run launch that was cut off after its launch entry and before its record
+leaves the session the same RED, its record gone, with the same way out. No close
+clears it. A run of another session whose record was
 changed fails nothing here: `others` holds one line for each such open run, and
 its own next story start fails. Where the chain does not read, whether the record
 changed cannot be told, and the check fails with the way out of the chain. It
-sees no change of a field the launch entry does not repeat, and none made alike
-in the record and in the chain.
+sees no change of a field the launch entry does not repeat, none made alike
+in the record and in the chain, and none of the `session_id` of the launch entry
+alone in a session that goes on in another process than the one that entry holds: no hash links the
+entries of the chain, so what stands against such an edit is that the guard denies
+every write to UCG's records. In a moved or a copied folder it is not asked: the run
+records lie where the folder was, which the checks of the pin say.
 The check of the hook silencers looks for what can keep UCG's hooks from running
 (lib/settings_layers.py, silencers): `disableAllHooks` or `allowManagedHooksOnly`
 as JSON true in the managed, the user, the project or the local settings, or in
 the file or the JSON text a `--settings` option gives this session's `claude`
-process; a `--setting-sources` list of that process that leaves out `local`; and
-bare mode and safe mode, by the option of that process that starts one (`--bare`,
-`--safe-mode`) or by the variable that stands for it in the environment of this
-call (CLAUDE_CODE_SIMPLE, CLAUDE_CODE_SAFE_MODE). It is asked at each call of this
+process; `strictPluginOnlyCustomization` in the managed settings, where it locks
+hooks; a `--setting-sources` list of that process that leaves out `local`; and
+bare mode, safe mode and restricted mode, by the option of that process that starts
+one (`--bare`, `--safe-mode`, `--restricted`) or by the variable that starts it too
+(CLAUDE_CODE_SIMPLE, CLAUDE_CODE_SAFE_MODE, CLAUDE_CODE_RESTRICTED), set in the
+environment of this call to a value Claude Code takes for on. It is asked at each call of this
 mode, on a repository with no pin witness, in no repository and with no handoff
 slot to take too, since a guard that does not run writes none. `found` holds each
 one, and each gives a reason of its own, which starts with the RED kind
 `hook-silencer`, says where it was found and gives its way out: the setting
 removed from that file, which for a managed one is an administrator's to do, or
-the session started again without the option. These reasons stand right after that
+the session started again without the option. The project's and the local settings
+file are in the pin: where one was pinned with the setting in it, the start after the
+setting is gone fails the pin check, and the reason says that a re-pin clears that.
+These reasons stand right after that
 of the run record. A setting is found in each layer that holds it, whatever a
 layer that comes before that one says, so a reason says that it can keep the hooks
 from running, not that it does. No close clears it while it stands. `unread` holds
 one line for each settings file that is there and was not read, and one on the
 options where they were not read; they fail nothing. The JSON text of a
 `--settings` option can hold a secret: no part of it is printed or recorded, nor is
-another word of that command line but the names of the four options and the path of
+another word of that command line but the names of the five options and the path of
 the file, and that only where it cannot be taken for such a text.
 The check of the session's mods looks into the folder Claude Code loads the mods of
 one session from, `dev-mods/<session id>` in `$CLAUDE_CONFIG_DIR`, else in
 `~/.claude` (lib/settings_layers.py, session_mods): for the session id the record
-of the open run the session belongs to holds, and for the one of this call, which
-differ once the session was cleared. Anything in it, a hidden file or an empty
+of the open run the session belongs to holds, for the one of this call, and for each
+one a story of that run was started under (lib/ucg_records.py, started_run): a
+session that is cleared goes on under another id. Anything in it, a hidden file or an empty
 folder too, fails the check, and so does a folder that is there and cannot be
 listed, and a run that cannot be told; an absent folder holds nothing. `run_id` is
 that run, null where the session belongs to none that is open, and then no folder
 is looked at. Its reasons start with the same kind and stand right after those of
 the silencers: each names the folder, or what keeps it or the run from being told,
-and says to empty it, or to move that away, by hand from a terminal.
+and says to empty it, or to move that away, by hand from a terminal; a session id
+that names no folder and an account with no home folder have a way out of their own,
+the session started another way.
 No close clears it while the folder holds a mod. The mods of another session fail
 nothing here: the story starts of that session's own run find them.
 The check of the tip record tells whether the current segment's tip record, which the
@@ -567,8 +587,9 @@ of that check, on the route the story's artifacts give, and appends nothing anyw
 it begins no record afresh, and counts no failed round. The starts of one segment
 take turns: each holds the segment's start lock (`launch_steps.start_lock`) from its
 reading of that record to its entry there. The entry holds:
-  - the id of the run the session belongs to (lib/ucg_records.py, run_of), null
-    where it belongs to none, and the story;
+  - the id of the run the session belongs to (lib/ucg_records.py, session_run), a
+    run whose record was changed or is gone too, null where it belongs to none,
+    the story, and the session id of the call;
   - the pid and the start time of the `claude` process that made the call, as a
     launch entry holds them, both null where it cannot be told: a session resumed
     in a new process goes on there, so its run is judged by the latest of them
@@ -2572,10 +2593,10 @@ def _assert_hooks(project_root: Path, place: _Place | None = None) -> dict:
     entries = _hook_entries(settings)
     guard = [(m, entry) for e, m, entry in entries if _GUARD_SCRIPT in entry["command"] and e == "PreToolUse"]
     budget = [entry for e, _, entry in entries if _BUDGET_SCRIPT in entry["command"] and e == "Stop"]
-    matcher_ok = bool(guard) and all(m is None or m == "*" for m, _ in guard)
+    matcher_ok = bool(guard) and all(launch_steps.every_tool(m) for m, _ in guard)
     # One value per guard item, in file order: None where the key is absent.
     on_failure = [entry.get("onFailure") for _, entry in guard]
-    on_failure_ok = bool(guard) and all(v == "block" for v in on_failure)
+    on_failure_ok = bool(guard) and all(launch_steps.refuses_when_it_fails(entry) for _, entry in guard)
     # One line per UCG item, in file order, whose command would not start its
     # script; empty when every one would (or when there is none to read).
     problems: list[str] = []
@@ -2808,8 +2829,11 @@ def _written_pin(common_dir: Path, item: dict, latest: set[str]) -> tuple[dict |
     None; what is wrong, None where nothing is; and the file that is wrong, the copy itself or the record of the segment it
     names, where that is there and does not read. That pin serves this repository, its digest is that of the manifest it
     holds, the record of the segment it names holds a pin of that digest, and no later pin was written (`latest`,
-    _latest_pins). The time and the UCG version a pin copy holds are on no record: a change of either alone, made alike in
-    both copies, is not told."""
+    _latest_pins).
+
+    What else a pin copy holds is on no record of UCG's, so a change made alike in both copies, which the guard refuses a
+    session, is not told of it: of its time, of its UCG version, of a key UCG does not know, or of its state root, where the
+    folder that names was copied with it, the records and pin copy 2 included."""
     path = Path(item["path"])
     if item["state"] == pin_common.ABSENT:
         return None, "it is absent", path
@@ -2843,7 +2867,9 @@ def _opt_in_faults(records: list[tuple[str, list[dict]]], lines: dict[str, list[
     for one it lacks that a segment record carries and the other copy holds; and, where both copies read, both are for an
     entry neither holds that a segment record says was written since the two were last started afresh, as the launch that
     consumes a broken-state ruling starts them. A record carries an entry's hash alone, so which class such an entry was of
-    cannot be told. Where neither copy holds an opt-in entry and one of them is absent or does not read, there is no
+    cannot be told. An entry both copies lost alike is not told either where only an entry a write appends before the pin
+    history carries its hash, the one of a pin write, of a pin break or of a re-arm: a write that stopped there never wrote
+    it. No command of UCG writes an opt-in entry yet, so the release that first does has to settle that. Where neither copy holds an opt-in entry and one of them is absent or does not read, there is no
     opt-in record to compare: that pair is the pin library's to read (pin_common.opt_in_state)."""
     on_record = {digest for _segment, entries in records for entry in entries for digest in _carried(entry)}
     opted = {
@@ -2917,7 +2943,9 @@ def _found_as(difference: dict, current: dict) -> str:
     """What the input of `difference` is in the manifest `current` (_FOUND)."""
     if difference["current"] is None:
         return _UNLISTED
-    kinds = [kind for relative, kind, _value in current["inputs"][difference["input"]]["entries"] if relative == "."]
+    # An input only the pin holds that has a hash now is one a folder of this checkout's own stands for (pin_common.differences).
+    listed = current["inputs"].get(difference["input"]) or current["inputs"][difference["input"].partition("/")[2]]
+    kinds = [kind for relative, kind, _value in listed["entries"] if relative == "."]
     return _FOLDER if "dir" in kinds else _GONE if "absent" in kinds else _FILE
 
 
@@ -3050,8 +3078,9 @@ def _assert_run_record(project_root: Path, call: _Call | None) -> dict:
     (ucg_records.record_fault).
 
     It holds the `kind` of its RED; whether it was `asked`, false where `call` is None, on a repository with no pin witness
-    and for a call with no handoff slot, whose session is not known; the `run_id` and the `path` of the record of that run,
-    null for a session that belongs to none, where it is ok; the `differences`, each `field` the launch entry repeats that
+    for a call with no handoff slot, whose session is not known, and in a moved or a copied folder, whose run records lie
+    where it was, as the checks of the pin say; the `run_id` and the `path` of the record of that run, null for a session
+    that belongs to none, where it is ok; the `differences`, each `field` the launch entry repeats that
     differs, with the value `launched` and the one `recorded` as JSON text; under `unread` the words of what else is wrong
     with the record, a record that is gone among them, or, with no `run_id`, of a chain nothing could be compared with; and
     under `others` one line for each other open run whose record is not the one its launch wrote, which fails nothing here.
@@ -3066,8 +3095,8 @@ def _assert_run_record(project_root: Path, call: _Call | None) -> dict:
         "others": [],
         "ok": True,
     }
-    if call is None:
-        return check
+    if call is None or ucg_records.old_place(call.common_dir) is not None:
+        return {**check, "asked": False}
     with _loading_scripts():
         import run_launch  # noqa: PLC0415  (sibling script, path set above; run_launch.py loads this one too)
 
@@ -3082,7 +3111,7 @@ def _assert_run_record(project_root: Path, call: _Call | None) -> dict:
         return {**check, _UNREAD: _unusable(error, project_root) if isinstance(error, OSError) else str(error), "ok": False}
     check["others"] = _other_runs(call.common_dir, [launch for launch in run_launch._open_runs(chain) if launch is not launched])
     if run_id is None and launched is None:
-        return check
+        return {**check, **_run_with_no_record(call, chain, session)}
     if launched is None:
         path = ucg_records.record_path("run-record", call.common_dir, run_id=run_id)
         fault = ucg_records.RecordFault(path, [], "the chain holds no launch entry of that run")
@@ -3093,6 +3122,21 @@ def _assert_run_record(project_root: Path, call: _Call | None) -> dict:
     if fault.path is None:
         return {**check, _UNREAD: f"{chain_file}: {fault.unread}; {launch_steps.LOG_WAY_OUT}", "ok": False}
     return {**check, "run_id": run_id, "path": str(fault.path), "differences": fault.differences, _UNREAD: fault.unread, "ok": False}
+
+
+def _run_with_no_record(call: _Call, chain: list[dict], session: dict) -> dict:
+    """What the run-record check holds for a session no record and no launch entry of the run-history chain `chain` names: a
+    run that a story start of the session names (ucg_records.started_run) and both of which are gone; nothing where there is
+    none, or where one of the two is there, so that it names another session."""
+    run_id, _sessions = ucg_records.started_run(call.common_dir, session, call.claude)
+    try:
+        path = None if run_id is None else ucg_records.record_path("run-record", call.common_dir, run_id=run_id)
+    except ValueError:  # no id a record is kept under
+        path = None
+    if path is None or os.path.lexists(path) or any(entry.get("run_id") == run_id for entry in chain):
+        return {}
+    gone = "it is gone, and so is its launch entry in the chain, though a story start of this session names that run"
+    return {"run_id": run_id, "path": str(path), _UNREAD: gone, "ok": False}
 
 
 def _run_record_reasons(call: _Call | None, record: dict) -> list[str]:
@@ -3156,8 +3200,9 @@ def _open_run_of(call: _Call) -> tuple[dict | None, str | None]:
 
 def _assert_session_mods(call: _Call | None) -> dict:
     """The mods of this session's own, which every story start of an open run looks for: what the mods folder of the
-    session holds, both under the session id the run's record holds and under the one of `call`, which differ once the
-    session was cleared (lib/settings_layers.py, session_mods).
+    session holds, under the session id the run's record holds, under the one of `call`, and under each one a story of the
+    run was started under (ucg_records.started_run), which differ once the session was cleared (lib/settings_layers.py,
+    session_mods).
 
     It holds the `kind` of its RED; whether it was `asked`, false where `call` is None, on a repository with no pin witness
     and for a call with no handoff slot, whose session is not known; the `run_id` of the open run the session belongs to,
@@ -3172,13 +3217,16 @@ def _assert_session_mods(call: _Call | None) -> dict:
         return {**check, _UNREAD: [untold], "ok": False}
     if run is None:
         return check
-    sessions = list(dict.fromkeys([run["session_id"], call.handoff.session_id]))
+    started, others = ucg_records.started_run(call.common_dir, {"session_id": call.handoff.session_id}, call.claude)
+    sessions = list(dict.fromkeys([run["session_id"], *(others if started == run["run_id"] else []), call.handoff.session_id]))
     found, unread = settings_layers.session_mods(sessions)
     return {**check, "run_id": run["run_id"], "found": found, _UNREAD: unread, "ok": not found and not unread}
 
 
 _BY_ITS_PROCESS = "of this session's `claude` process"
 _START_AGAIN = "close this Claude Code session and start it again without"
+# What removing a setting from one of the two settings files the pin hashes leads to.
+_IF_PINNED = f"where a segment launch pinned that file with it, the next story start fails with `{pin_common.PIN_MISMATCH}`, which a re-pin clears"
 
 
 def _setting_told(finding: dict) -> tuple[str, str]:
@@ -3191,7 +3239,10 @@ def _setting_told(finding: dict) -> tuple[str, str]:
         where = "whose path is not shown" if path is None else path
         what = f"{setting} is true in the file that the option `--settings` {_BY_ITS_PROCESS} names, {where}"
         return what, f"{_START_AGAIN} `--settings`, or with {setting} taken out of that file"
-    what = f"{setting} is true in the {layer} settings, {path}"
+    held = "locks hooks to plugins and managed settings" if finding["setting"] == settings_layers.PLUGINS_ONLY else "is true"
+    what = f"{setting} {held} in the {layer} settings, {path}"
+    if layer in (settings_layers.PROJECT_LAYER, settings_layers.LOCAL_LAYER):
+        return what, f"remove {setting} from that file ({_IF_PINNED})"
     if layer != settings_layers.MANAGED_LAYER:
         return what, f"remove {setting} from that file"
     held = "the managed settings of the server that file is a copy from" if settings_layers.is_server_copy(path) else "that file"
@@ -3223,6 +3274,19 @@ def _silencer_reasons(silencers: dict) -> list[str]:
     ]
 
 
+def _way_to_tell(line: str, hand: str) -> str:
+    """The way out of `line`, which says why it cannot be told whether the session has a mod: what stands in the way is moved
+    or made readable, `hand` saying how, and where nothing does, the session is started another way."""
+    if line == settings_layers.NO_HOME:
+        return (
+            "close this Claude Code session, and start it again with `HOME`, or `CLAUDE_CONFIG_DIR`, set to the path of a folder "
+            "in its environment"
+        )
+    if line.endswith(settings_layers.NO_FOLDER_OF_ITS_OWN):
+        return "close this Claude Code session, and launch a run from a new one, which Claude Code gives an id of its own"
+    return f"move what stands there away, or make it readable and empty it, {hand}"
+
+
 def _mods_reasons(mods: dict) -> list[str]:
     """One named reason for each folder and each line of the check `mods` (_assert_session_mods), with its way out and the
     operator's to fix."""
@@ -3235,8 +3299,7 @@ def _mods_reasons(mods: dict) -> list[str]:
             for folder in mods["found"]
         ),
         *(
-            f"{mods['kind']}: whether {whose} has a session mod cannot be told: {line}. {can}. Way out: move what stands there "
-            f"away, or make it readable and empty it, {hand}, {again}"
+            f"{mods['kind']}: whether {whose} has a session mod cannot be told: {line}. {can}. Way out: {_way_to_tell(line, hand)}, {again}"
             for line in mods[_UNREAD]
         ),
     ]
@@ -3864,11 +3927,11 @@ def _fault_ways(project_root: Path, common_dir: Path, faults: list[dict], broken
         except boundary.DeclarationRefused:
             # The pin names a segment whose record is gone, which no declaration ends.
             return f"{put_back}, or {pin_common.PIN_BREAK_RE_PIN}"
-        return f"{put_back}, or {pin_common.RE_PIN}"
+        return f"{put_back}, or {launch_steps.re_pin(common_dir)}"
     if len(faults) == 1:
         # The one copy lacks the last entry the other holds, which the next launch or pin break adds to it.
         due = launch_steps.unfinished(common_dir, pin_common.current_segment(common_dir))
-        return launch_steps.DUE_LAUNCH if due else f"{put_back}, or {pin_common.RE_PIN}"
+        return launch_steps.DUE_LAUNCH if due else f"{put_back}, or {launch_steps.re_pin(common_dir)}"
     return (
         f"{put_back}; no re-pin clears this, since a launch adds to the two copies and changes no entry of them. Where no "
         "copy of them is kept, move one of the two aside, outside the session, so that the pin reads as broken, and make "
@@ -3911,7 +3974,11 @@ def _pin_reasons(project_root: Path, place: _Place, pin: dict, broken: bool) -> 
         listed = ", ".join(f"{difference['path']}{_FOUND[difference['found']]}" for difference in pin["differences"])
         folders = any(difference["found"] == _FOLDER for difference in pin["differences"])
         # No re-pin writes over a pair the pin library reads as broken: the launch that clears that one pins the inputs too.
-        re_pin = "let the segment launch that the reason on the pin leads to pin them as they then stand" if broken else pin_common.RE_PIN
+        re_pin = (
+            "let the segment launch that the reason on the pin leads to pin them as they then stand"
+            if broken
+            else launch_steps.re_pin(place.common_dir)
+        )
         reasons.append(
             f"{pin_common.PIN_MISMATCH}: what the pin of the segment {pin['segment']} holds has changed since: {listed}. "
             + ("The pin holds one hash for each folder, so which file below it changed cannot be told. " if folders else "")
@@ -4665,6 +4732,22 @@ def _anew_line(segment: str, opened: dict) -> str:
     )
 
 
+def _run_to_record(call: _Call) -> dict | None:
+    """The run a story start of `call` belongs to, as its entry names it: the launch entry of the one the run-record check
+    judges (ucg_records.session_run), which holds what the launch wrote where the record was changed or is gone; the record
+    where the chain holds no entry of that run, and where the chain does not read; None where the session is in none."""
+    with _loading_scripts():
+        import run_launch  # noqa: PLC0415  (sibling script, path set above; run_launch.py loads this one too)
+
+    session = {"session_id": call.handoff.session_id}
+    try:
+        chain = launch_steps.read_log(ucg_records.record_path("run-history", call.common_dir), run_launch._CHAIN_SCHEMA)
+        _run_id, launched = ucg_records.session_run(call.common_dir, chain, session, call.claude)
+    except (OSError, ValueError):  # a RecordError is a ValueError
+        launched = None
+    return ucg_records.run_of(call.common_dir, session, call.claude) if launched is None else launched
+
+
 def _record_story_start(project_root: Path, call: _Call, story: str, checks: dict, fix_round: str | None) -> _Started:
     """Append the story-start entry of `story` to the current segment's tip record, from this call, the manifest's
     `checks` and `fix_round`, the loop --fix-round names (the module docstring says what it holds and when the start
@@ -4694,7 +4777,7 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
         path, held, opened, *_told = _tip_record_here(common_dir, segment)
     except ucg_records.UnreadRecord as unread:
         return _Started(None, True, _stop_line(story, unread_stop(unread), None, None, unread))
-    run = ucg_records.run_of(common_dir, {"session_id": call.handoff.session_id}, call.claude)
+    run = _run_to_record(call)
     # The tips the check judged, and no second reading: a move between the two would be recorded as one that was judged.
     epic_branch, tips = _own_tips(held, checks["branch"], checks[_TIPS_CHECK])
     try:
@@ -4720,6 +4803,7 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
         "segment": segment,
         "run_id": None if run is None else run["run_id"],
         "story": story,
+        "session_id": call.handoff.session_id,
         "pid": None if call.claude is None else call.claude.pid,
         "start_time": None if call.claude is None else call.claude.start_time,
         "written_at": record_io.utc_time(),
@@ -4883,9 +4967,7 @@ def _refuse_what_cannot_be_kept(common_dir: Path) -> None:
     """Before a launch that consumes a broken-state ruling writes anything: raise record_io.RecordError where what stands at
     the place of a pin-history copy is no regular file, which it can neither hash nor keep under a dated name, or a folder
     stands at the place of a pin copy, which it cannot write over."""
-    kept = [*_old_histories(common_dir).values(), *(ucg_records.record_path(kind, common_dir) for kind, _dated in _HISTORY_COPIES)]
-    written = [ucg_records.record_path(kind, common_dir) for kind in ("pin-copy-1", "pin-copy-2")]
-    for path in [*(path for path in kept if os.path.lexists(path) and not path.is_file()), *(path for path in written if path.is_dir())]:
+    for path in [path for path, kept in launch_steps.pin_places(common_dir) if launch_steps.in_a_launchs_place(path, kept)]:
         raise record_io.RecordError(
             f"{path}: it is no regular file, so the launch can neither keep what stands there nor write a new file in its "
             "place; move it away, outside the session"
@@ -5005,7 +5087,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     that ruling's step-log entry; its `pin-write` entry holds the same hashes and the ruling's hash, which a launch of
     the same ruling that stopped after it reads back (_old_history_hashes)."""
     settings = launch_steps.read_settings(project_root)
-    pin_common.read_inputs(project_root)
+    pin_common.read_inputs(project_root, launch_steps.SKILL_ROOT)
     previous = pin_common.current_segment(common_dir)
     source = "the --workflow-values object of this segment launch"
     if options.workflow_values is None:
@@ -5140,7 +5222,7 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
     there: its option's where that holds the key, else the recorded ones, so that no record names commands whose rules were
     not written. Where they give none it prints the line that says why (_allowlist_shown)."""
     settings = launch_steps.read_settings(project_root)
-    pin_common.read_inputs(project_root, segment)
+    pin_common.read_inputs(project_root, launch_steps.SKILL_ROOT, segment)
     given, key = options.workflow_values, launch_steps.ALLOWLIST_KEY
     values = {**launch_steps.recorded_workflow_values(common_dir, segment), **(given or {})}
     option, record = "the --workflow-values object of this pin break", f"the record of {segment}"
@@ -5449,7 +5531,7 @@ def main(argv: list[str] | None = None) -> int:
         "hooks from running (a setting that switches hooks off in any "
         "settings layer or in what --settings gives this session's claude "
         "process, that process started with --setting-sources without local, "
-        "with --bare or with --safe-mode, and a mod in the mods folder of a "
+        "with --bare, --safe-mode or --restricted, and a mod in the mods folder of a "
         "session whose run is open), whether the segment's tip record is "
         "lost, whether an Epic branch or a protected "
         "branch, or the remote's copy of one, moved with nothing to explain "

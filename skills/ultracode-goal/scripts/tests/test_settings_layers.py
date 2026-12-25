@@ -55,7 +55,6 @@ from pathlib import Path
 
 import pytest
 
-import source_names
 import summary_records
 from launched_run import _copy_of_scripts, _SCRIPTS, _records
 
@@ -102,6 +101,7 @@ _BASELINE = "the segment launch's reading of permissions.allow, which the segmen
 _SPELLED = "the line a launch prints on the skill root UCG's hook commands name, which the arming writer reads for it"
 _APPROVALS = "the file whose permissions.allow the one reader is asked for"
 _HASH = "the hash of the pinned inputs, and the names of the two settings files among them"
+_GUARDS = "the pin library's reading of the skill copy UCG's guard runs from, by its command in the file the pin hashes"
 _NAMED = "the file's path in the words of a refusal"
 _GIT_KEY = "a key of the git configuration, listed or switched off, whose folder is not opened"
 _OWN_HOOK = "the folder UCG's own hook scripts lie in"
@@ -126,6 +126,7 @@ _KNOWN = {
     ("lib/launch_steps.py", "read_settings"): _WRITES,
     ("lib/pin_common.py", "LOCAL_SETTINGS"): _HASH,
     ("lib/pin_common.py", "PROJECT_SETTINGS"): _HASH,
+    ("lib/pin_common.py", "_guard_root"): _GUARDS,
     ("lib/pin_common.py", "_inputs"): _HASH,
     ("lib/pin_common.py", "_local_settings_path"): _HASH,
     ("lib/pin_common.py", "_project_inputs"): _HASH,
@@ -153,12 +154,14 @@ _KNOWN = {
     ("preflight_check.py", "build_assert_armed"): _ITS_CHECK,
     ("rearm.py", "_chosen_folder"): _REARM,
     ("rearm.py", "_commands"): _REARM,
+    ("rearm.py", "_entry_faults"): _REARM,
     ("rearm.py", "_hook_scripts"): _REARM,
     ("rearm.py", "_hooked_folder"): _REARM,
     ("rearm.py", "_names_ucg_hooks"): _REARM,
     ("rearm.py", "_no_witness"): _REARM,
     ("rearm.py", "_rearm_left_behind"): _REARM,
     ("rearm.py", "_shown"): _REARM,
+    ("rearm.py", "_three_steps"): _REARM,
     ("rearm.py", "rearm"): _REARM,
     ("run_launch.py", "_hooks_not_armed"): _NAMED,
 }
@@ -166,7 +169,13 @@ _KNOWN = {
 
 def _places(scripts: Path, names: set[str] = _NAMES | _SWITCHES, handed: set[str] = _HANDED) -> set[tuple[str, str]]:
     """Each place of the sources under `scripts` that names one of `names` or uses one of `handed`, the module that reads
-    them all aside: its file, and the function or the constant it stands in."""
+    them all aside: its file, and the function or the constant it stands in.
+
+    It reads the texts a place spells out, and follows no value further: it does not see a name written in bytes, one put
+    together in another function or from character codes, or a glob that matches the folder or the file without naming it.
+    So it holds the readers there are to one module, and proves of new code only that it spells none of these names."""
+    import source_names
+
     sources, found = source_names.Sources(scripts), set()
     for node, place in sources.expressions():
         if place.file == _READER:
@@ -187,6 +196,8 @@ def _switched(scripts: Path) -> set[tuple[str, str]]:
 def _below_a_folder(scripts: Path) -> set[tuple[str, str]]:
     """Each place of the sources under `scripts` that puts the name of the local settings file below a folder, however it
     spells the two, and so chooses a checkout's file by itself."""
+    import source_names
+
     sources, name = source_names.Sources(scripts), ".claude/settings.local.json"
     return {
         (place.file, place.name)
@@ -202,6 +213,8 @@ _READING_CALLS = {"open", "read", "read_text", "read_bytes", "file_bytes", "load
 
 def _opened(scripts: Path) -> set[tuple[str, str]]:
     """Each place of the known list that is there to name a file alone, and calls what would read one."""
+    import source_names
+
     trees = source_names.Sources(scripts).trees
     named = [place for place, why in _KNOWN.items() if why in _OPENS_NONE]
     return {
@@ -315,7 +328,7 @@ class _Layers:
         monkeypatch.setattr(self.records, "_PROC", str(self.proc))
         monkeypatch.setattr(sys, "platform", "linux")
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(self.config))
-        for variable in ("CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"):
+        for variable in ("CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_RESTRICTED"):
             monkeypatch.delenv(variable, raising=False)
         self.entry = self.proc / str(_PID)
         for made in (self.managed / "managed-settings.d", self.config, self.root / ".claude", self.entry, self.start):
@@ -703,11 +716,13 @@ def test_no_other_word_is_told(by, layers, by_ps, monkeypatch):
 # The variables
 # ---------------------------------------------------------------------------
 
-_OFF = ["", "0", "false", "no", "off", "FALSE", "No", " Off ", "  "]
-_ON = ["1", "true", "yes", "on", "2", "sample", "00", "none"]
+# A value turns a mode on only where it is one of the four Claude Code takes for on, in any case; no other does.
+_OFF = ["", "0", "false", "no", "off", "FALSE", "No", " Off ", "  ", "disabled", "2", "sample", "00", "none"]
+_ON = ["1", "true", "yes", "on", "TRUE", "Yes", " On "]
+_VARIABLES = [("--bare", "CLAUDE_CODE_SIMPLE"), ("--safe-mode", "CLAUDE_CODE_SAFE_MODE"), ("--restricted", "CLAUDE_CODE_RESTRICTED")]
 
 
-@pytest.mark.parametrize(("option", "variable"), [("--bare", "CLAUDE_CODE_SIMPLE"), ("--safe-mode", "CLAUDE_CODE_SAFE_MODE")])
+@pytest.mark.parametrize(("option", "variable"), _VARIABLES)
 def test_the_variables_of_the_modes(option, variable, layers, monkeypatch):
     for value in _OFF:
         monkeypatch.setenv(variable, value)

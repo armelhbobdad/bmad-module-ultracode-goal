@@ -48,7 +48,8 @@ equal to this module, value for value. A change here is made there too.
 - ``RUN_END_REASONS``: the reasons of a run-end entry of the run-history chain a
   later launch writes for a run whose ``claude`` process is gone, or, where that
   launch consumes a boundary declaration, cannot be told live from gone: its
-  record stood as it was written, or was missing, unreadable or changed.
+  record stood as it was written, or was missing or unreadable, or reads and
+  holds another value than the launch wrote.
 - ``HANDOFF_FRESH_SECONDS``: how long a handoff slot counts after the guard wrote
   it: past that it stops no call, and no kernel script takes it.
 - ``GIT_PROGRAM_KEYS``: the keys of a git configuration whose value is a program, as
@@ -143,7 +144,7 @@ PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
     "ruling": ("pin-break", "interpreter-gone", "hooks-rearmed"),
 }
 
-RUN_END_REASONS = ("session-gone", "record-lost")
+RUN_END_REASONS = ("session-gone", "record-lost", "record-changed")
 
 # How long a handoff slot counts after the guard wrote it, in seconds.
 HANDOFF_FRESH_SECONDS = 120

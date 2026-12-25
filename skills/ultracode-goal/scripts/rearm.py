@@ -55,7 +55,9 @@ from sound hooks by three readings:
   locale. A probe that does not end within ``_TIMEOUT`` seconds is stopped
   and read as one that does not pass;
 - the guard entries of the local settings file are that command, once, byte
-  for byte;
+  for byte, on a matcher that selects every tool and with
+  ``"onFailure": "block"``, as the hooks check of every story start reads
+  them (``_entry_faults``);
 - the Stop hook entries are the Stop hook command it would arm, once, byte
   for byte, and the script it names is there: judged by its written form, the
   Stop hook is never started, since it books a turn while a story is current.
@@ -351,8 +353,9 @@ def _not_typed() -> str | None:
 def _sound(settings_file: str, start: str, named: str) -> str:
     return (
         f"the hooks are sound: UCG's guard and Stop hook commands in {settings_file} are the kernel start form on "
-        f"{named} {start}, once each, the Stop hook's script is there, and the guard, started through the shell on a "
-        "probe call, starts and passes its own check. It re-arms nothing and writes nothing."
+        f"{named} {start}, once each, the guard's on every tool with `\"onFailure\": \"block\"`, the Stop hook's script is "
+        "there, and the guard, started through the shell on a probe call, starts and passes its own check. It re-arms "
+        "nothing and writes nothing."
     )
 
 
@@ -555,7 +558,7 @@ def _broken_pin(common_dir, folder: str) -> str:
     else:
         what = (
             f"the two pin copies agree, but pin copy 1 serves another repository's common dir, or the two pin-history "
-            f"copies, {histories[0]} and {histories[1]}, do not agree"
+            f"copies, {histories[0]} and {histories[1]}, do not agree or hold no entry"
         )
     return (
         f"the pin library reads this repository's pin as broken, since {what}. A re-arm would write both pin copies "
@@ -877,11 +880,29 @@ def _guard_commands(settings: dict) -> list:
     return _commands(settings, "PreToolUse", launch_steps.GUARD_HOOK)
 
 
+def _entry_faults(settings: dict) -> list[str]:
+    """What keeps an entry of UCG's guard in `settings` from refusing every call it has to, whatever its command is, each
+    said once, as the hooks check of every story start reads it (launch_steps.every_tool, refuses_when_it_fails)."""
+    held = [
+        (group.get("matcher"), item)
+        for group in settings.get("hooks", {}).get("PreToolUse", [])
+        for item in group.get("hooks", [])
+        if launch_steps.GUARD_HOOK in str(item.get("command"))
+    ]
+    faults = []
+    if not all(launch_steps.every_tool(matcher) for matcher, _item in held):
+        faults.append("the guard there stands on a matcher that leaves tools out, so their calls go unchecked")
+    if not all(launch_steps.refuses_when_it_fails(item) for _matcher, item in held):
+        faults.append('the guard there is not armed with `"onFailure": "block"`, so a call it fails on goes through')
+    return faults
+
+
 def _faults(
-    armed: list, expected: str | None, started: subprocess.CompletedProcess | None, stops: list, expected_stop: str | None, named: str
+    armed: list, expected: str | None, started: subprocess.CompletedProcess | None, stops: list, expected_stop: str | None, named: str, entries: list[str]
 ) -> list[str]:
     """What keeps UCG's hooks from being sound, each said once: the guard entries not the kernel start form on the
     start path the probe takes, `named` (the recorded start path, else the one the armed guard command names), once;
+    what else is wrong with them, `entries` (_entry_faults);
     that command not starting and passing its own check on the probe call; the Stop hook entries not that form, once;
     or the Stop hook script that command names not there. With no start path (`expected` None) there is nothing to
     probe. The Stop hook is judged by its written form and never started, since it books a turn while a story is
@@ -894,6 +915,7 @@ def _faults(
     faults = []
     if armed != [expected]:
         faults.append(f"the guard command there is not the kernel start form on {named}, once")
+    faults += entries
     if started.returncode is None:
         faults.append(f"the guard command on {named}, started on a probe call, did not end within {_TIMEOUT} s")
     elif started.returncode != 0:
@@ -1192,6 +1214,20 @@ def _next_there(common_dir, folder: str) -> str:
     )
 
 
+def _three_steps(others: list[str], settings_file: str) -> str:
+    """The steps that clear the pin check after a re-arm that wrote no pin since the inputs `others` differ too, in words
+    that follow "until": those inputs put back alone leave the local settings file as this re-arm wrote it, with hook
+    commands the pin does not hold, and another re-arm would find them sound. Where that file is one of `others`, it held
+    another change before this re-arm too, which has to be undone as well."""
+    rest = " and ".join(f"`{name}`" for name in others if name != pin_common.LOCAL_SETTINGS)
+    first = f"put {rest} back as the pin holds it, " if rest else ""
+    undone = ", but with every other change made in it since the pin undone" if pin_common.LOCAL_SETTINGS in others else ""
+    return (
+        f"you take these steps, in this order: {first}put {settings_file} back as it was before this re-arm, UCG's hook commands "
+        f"included{undone}, and type rearm.py again, which then writes a new pin"
+    )
+
+
 def rearm(here: str) -> int:
     """Re-arm UCG's hooks in the folder a re-arm works on at or above the folder `here` (_chosen_folder), or refuse;
     the exit status. Raises the errors `main` turns into a refusal."""
@@ -1251,7 +1287,7 @@ def rearm(here: str) -> int:
         expected_stop = launch_steps.hook_command(probed, launch_steps.STOP_HOOK, common_dir, chosen)
         started = _probe(expected, folder, settings_file)
     armed = _guard_commands(settings)
-    faults = _faults(armed, expected, started, _commands(settings, "Stop", launch_steps.STOP_HOOK), expected_stop, named)
+    faults = _faults(armed, expected, started, _commands(settings, "Stop", launch_steps.STOP_HOOK), expected_stop, named, _entry_faults(settings))
     pin_file = ucg_records.record_path("pin-copy-1", common_dir)
     # The plan-row record the pin hashed: the current segment's, else, where no segment folder holds a record that
     # reads, the one of the segment pin copy 1 names.
@@ -1368,6 +1404,11 @@ def rearm(here: str) -> int:
             pin_common.write_pin(common_dir, new, segment_id=segment, ucg_version=pin.get("ucg_version"))
             pin_common.append_history(common_dir, ruling)
         rearmed = found["interpreter"]["start_path"]
+        until = f"what differs from the pin is put back as it was or you {launch_steps.re_pin(common_dir)}"
+        if others and pinned_elsewhere is None:
+            armed_now = launch_steps.armed_settings(settings, rearmed, common_dir, chosen, entries=commands)
+            if pin_common.local_settings_hash(json.dumps(armed_now).encode()) != pin["manifest"].get(pin_common.LOCAL_SETTINGS):
+                until = f"{_three_steps(others, settings_file)}; or until you {launch_steps.re_pin(common_dir)}"
         if segment is None:
             appended = ", appended no segment-record entry, since no segment folder under the state root holds a record that reads,"
         else:
@@ -1383,10 +1424,7 @@ def rearm(here: str) -> int:
         if segment is None:
             closing += " " + _launch_next(common_dir, folder, others)
         elif ruling is None:
-            closing += (
-                f" The next story start shows this as a failed check, {pin_common.PIN_MISMATCH}, until what differs from the pin "
-                f"is put back as it was or you {pin_common.RE_PIN}."
-            )
+            closing += f" The next story start shows this as a failed check, {pin_common.PIN_MISMATCH}, until {until}."
         closing += f" {guards}" if guards else ""
         shown = {
             "found": {

@@ -235,7 +235,7 @@ _REVIEWED = {
         "(surface the line and stop:",
         "it ended in the segment launch's one-line refusal, so show that line and stop.",
     ),
-    "a launch that stopped part-way, not the run": ("as a launch stopped part-way leaves it", "broken by anything but stopped launches"),
+    "a launch that stopped part-way, not the run": ("as a launch stopped part-way leaves it",),
     "a sub-skill that halts, which step 4 turns into a stop": (
         "ATDD in Stage 3 hard-halts without a configured framework",
         "`bmad-testarch-ci` halts if the framework is absent",

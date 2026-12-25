@@ -1,5 +1,5 @@
 {
-  "description": "What can keep UCG's hooks from running, as a story start looks for it, each case with a row for each way it is seen: two settings of Claude Code, each with a row for each place a settings file of it lies in, the file and the JSON text its `--settings` option gives among them; three options of the session's `claude` process, two of them with the environment variable that stands for the option too; and a mod in the session's own mods folder. The names of the settings, the options, the variables and the folder are Claude Code's own; the case, row and place names are UCG's, and what a test writes for a row is invented. Read by tests only.",
+  "description": "What can keep UCG's hooks from running, as a story start looks for it, each case with a row for each way it is seen: two settings of Claude Code, each with a row for each place a settings file of it lies in, the file and the JSON text its `--settings` option gives among them, and a third, which counts in the managed settings alone, with a row for each managed file and each kind of value that locks hooks; four options of the session's `claude` process, three of them with the environment variable that stands for the option too; and a mod in the session's own mods folder. The names of the settings, the options, the variables and the folder are Claude Code's own; the case, row and place names are UCG's, and what a test writes for a row is invented. Read by tests only.",
   "cases": [
     {
       "case": "every-hook-off",
@@ -86,6 +86,27 @@
       ]
     },
     {
+      "case": "customization-from-plugins-alone",
+      "setting": "strictPluginOnlyCustomization",
+      "rows": [
+        {
+          "row": "customization-from-plugins-alone-in-managed-file",
+          "place": "managed-file",
+          "value": true
+        },
+        {
+          "row": "customization-from-plugins-alone-in-managed-drop-in",
+          "place": "managed-drop-in",
+          "value": ["skills", "hooks"]
+        },
+        {
+          "row": "customization-from-plugins-alone-in-managed-server-cache",
+          "place": "managed-server-cache",
+          "value": "sample"
+        }
+      ]
+    },
+    {
       "case": "sources-without-local",
       "option": "--setting-sources",
       "rows": [
@@ -141,6 +162,29 @@
           "words": ["--safe-mode"],
           "variables": {
             "CLAUDE_CODE_SAFE_MODE": "1"
+          }
+        }
+      ]
+    },
+    {
+      "case": "restricted-mode",
+      "option": "--restricted",
+      "rows": [
+        {
+          "row": "restricted-mode-by-its-option",
+          "words": ["--restricted"]
+        },
+        {
+          "row": "restricted-mode-by-its-variable",
+          "variables": {
+            "CLAUDE_CODE_RESTRICTED": "1"
+          }
+        },
+        {
+          "row": "restricted-mode-by-both",
+          "words": ["--restricted"],
+          "variables": {
+            "CLAUDE_CODE_RESTRICTED": "1"
           }
         }
       ]

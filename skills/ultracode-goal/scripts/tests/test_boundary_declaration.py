@@ -567,7 +567,7 @@ def test_short_mark(case, launch_repository, tmp_path):
 _UNDECIDABLE = {
     "a-run-in-a-story": (True, {"pid": 0}, "session-gone"),
     "a-run-with-no-story": (False, {"pid": 0}, "session-gone"),
-    "a-run-whose-record-is-lost": (True, {"pid": None, "record": False}, "record-lost"),
+    "a-run-whose-record-differs": (True, {"pid": None, "record": False}, "record-changed"),
 }
 
 

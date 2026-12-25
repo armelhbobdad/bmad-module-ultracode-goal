@@ -2079,6 +2079,41 @@
       ],
       "outside": "b9aed98969cb8f49dd01cdbd2cdb364beb44a18fc69c6dc4a0d2934b877b6f36",
       "words": "two preflight sentences changed, so the reviewed list follows: the one on the resolved values gains the commands the launch writes an allow rule for, and the one on a refused settings write says that step 5 writes the allowlist, as the hooks, only where no launch pinned the repository; neither names the evidence commit or a hook's rejection of a commit"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_eval.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "b1a3e427da69983ee3ed5d1acac579541852cc6da1263825757893c276f71f79",
+      "words": "the per-story call over a broken pin gains two cases, one in a moved folder and one in a copied one, and one test function is added on a sound repository inside a broken one; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_red_ids.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "cf68529cc1c015ae265e87c8cf2d201b1fa056543db33cf7fb81737236f02048",
+      "words": "the pinned list of the kinds no close can drop is held to what a story start prints: a new helper reads the kinds from the checks of the script, and a test function added beside the list compares the two; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "56b44329a1b6ad48383c5d884eb050c3113c3ff7ec306298b274f59cec84a77c",
+      "words": "the table of the close step's sentences pins the start of the list of the kinds no close can drop, and no longer the list with its four exits: test_integrity_kinds_in_texts.py holds the whole list, each kind with what ends it, against the table in launch_steps.py; no test function changed"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed",
+        "reviewed list extended"
+      ],
+      "outside": "565a5d055f3f68819bca6efc178b67d7c8b2cf2aac00dc5269dc588b2c74957e",
+      "words": "the list of reviewed sentences holds the new text of two of them: the preflight one on a launch due on an unfinished segment, which no longer says what a launch may do over a damaged pin, and the troubleshooting one on a setting that keeps the hooks from running, which names more of them; neither speaks of the evidence commit"
     }
   ]
 }

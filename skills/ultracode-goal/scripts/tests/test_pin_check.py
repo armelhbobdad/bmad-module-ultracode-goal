@@ -98,7 +98,7 @@ from test_broken_state import (
     _ruled,
     pin,  # noqa: F401  (a fixture)
 )
-from test_pin_break import _broken, _digest, _histories, _recorded, _segment_file
+from test_pin_break import _ASKED, _broken, _digest, _histories, _recorded, _segment_file
 from test_rearm import _TYPED, _eight_x_command, _kernel_form, _quoted, _rearm, _with_found, _without_run_values
 from test_resolve_write import _by_hand, _declaration, _entries, _launches, _log, _write
 
@@ -120,6 +120,8 @@ _ESCALATE_FIRST = (
     "re-assertion sweep says: a hooks re-merge waits for the resume after the operator's fix"
 )
 _RE_PIN = "re-pin at a story boundary, through the pin break or the boundary declaration in `/ucg-resolve`"
+# The same where the segment had its one pin break.
+_DECLARATION_ALONE = "re-pin at a story boundary, through the boundary declaration in `/ucg-resolve`, the segment {segment} having had its one pin break"
 # The one left where the pin names a segment whose record is gone, which no boundary declaration ends.
 _PIN_BREAK_ALONE = "re-pin at a story boundary, through the pin break in `/ucg-resolve`"
 _ONE_PIN_BREAK = "(a segment takes one pin break)"
@@ -242,6 +244,8 @@ _CHANGES = {
     ),
 }
 _RELOCATED = "a-personal-skill-under-the-claude-config-dir"
+# The case about the folder a start looks in where CLAUDE_CONFIG_DIR is not set.
+_AT_HOME = "a-personal-skill-under-the-home-folder"
 
 
 def _change(pinned, case: str) -> None:
@@ -251,8 +255,11 @@ def _change(pinned, case: str) -> None:
 
 
 def _environment(pinned, case: str) -> dict:
-    """The environment of a start of `case`: the relocated personal skills folder's where the case is about that one."""
+    """The environment of a start of `case`: the relocated personal skills folder's where the case is about that one, and
+    no CLAUDE_CONFIG_DIR where it is about the one below the home folder, a stand-in."""
     env = _without_run_values(pinned.fixture.env)
+    if case == _AT_HOME:
+        env.pop("CLAUDE_CONFIG_DIR", None)
     return dict(env, CLAUDE_CONFIG_DIR=str(_config_dir(pinned))) if case == _RELOCATED else env
 
 
@@ -290,6 +297,7 @@ def test_mismatch_names_file(case, launch_repository, tmp_path):
     if case == _RELOCATED:
         fixture.env = dict(fixture.env, CLAUDE_CONFIG_DIR=str(tmp_path / "sample-claude-config"))
     pinned = _Pinned(fixture, tmp_path)
+    assert ("CLAUDE_CONFIG_DIR" in _environment(pinned, case)) is (case != _AT_HOME)
     _passes(_start(pinned, env=_environment(pinned, case)))
     _change(pinned, case)
     seen = _start(pinned, story=_SECOND, env=_environment(pinned, case))
@@ -580,9 +588,13 @@ def test_a_re_pin_clears_what_both_pin_copies_hold_alike(case, pin):  # noqa: F8
     damage, re_pin = _ALIKE[case]
     _DAMAGED[damage][0](pinned)
     [said] = _start(pinned).said
-    named = _PIN_BREAK_ALONE if damage == "both-naming-another-segment" else _RE_PIN
-    assert "put the files back as they were" in said and f"{named} {_ONE_PIN_BREAK}" in said, said
-    assert (_RE_PIN in said) is (named == _RE_PIN), said
+    # The one of the two re-pins that is open where the other is not: a segment has one pin break, and one with no record ends by none.
+    alone = {
+        "both-naming-another-segment": f"{_PIN_BREAK_ALONE} {_ONE_PIN_BREAK}",
+        "both-put-back-to-an-earlier-pin": f"through the boundary declaration in `/ucg-resolve`, the segment {pinned.segment} having had its one pin break",
+    }.get(damage)
+    assert "put the files back as they were" in said and (alone or f"{_RE_PIN} {_ONE_PIN_BREAK}") in said, said
+    assert (_RE_PIN in said) is (alone is None), said
     re_pin(pinned)
     _launches(pinned)
     _passes(_start(pinned, story=_SECOND))
@@ -1143,7 +1155,24 @@ preflight_check.main([])
 """
 # The options the start already gives, or that ask for something else than an assertion on this repository.
 _NOT_TRIED = {"--help", "--project-root", "--impl-artifacts", "--assert-armed", "--story"}
-_VALUES = {"--epic-branch-prefix": "ultracode/epic-", "--workflow-values": "{}"}
+
+
+def _every_run_value() -> str:
+    """A `--workflow-values` object that holds another value for each key of the shipped configuration, and for the run
+    values the skill adds to them."""
+    held = tomllib.loads((_SCRIPTS.parent / "customize.toml").read_text(encoding="utf-8"))["workflow"]
+    folders = ("trace_output_dir", "test_artifacts", "implementation_artifacts")
+    return json.dumps({**{name: _another(value) for name, value in held.items()}, **dict.fromkeys(folders, "/sample/folder")})
+
+
+def _another(value):
+    """Another value of the kind of `value`, one a key of the configuration holds."""
+    if isinstance(value, bool):
+        return not value
+    return 0 if isinstance(value, int) else [] if isinstance(value, list) else "on" if value == "off" else "off"
+
+
+_VALUES = {"--epic-branch-prefix": "ultracode/epic-", "--workflow-values": _every_run_value()}
 
 
 def _every_option(pinned) -> list[list[str]]:
@@ -1198,10 +1227,7 @@ def _every_key_of_the_configuration() -> str:
     """A configuration layer that gives each key the shipped configuration holds another value of its kind."""
     held = tomllib.loads((_SCRIPTS.parent / "customize.toml").read_text(encoding="utf-8"))["workflow"]
     assert {type(value) for value in held.values()} <= {bool, int, str, list}, held
-    other = {
-        name: not value if isinstance(value, bool) else 0 if isinstance(value, int) else [] if isinstance(value, list) else "on" if value == "off" else "off"
-        for name, value in held.items()
-    }
+    other = {name: _another(value) for name, value in held.items()}
     # A value JSON writes for one of these kinds is the one TOML reads.
     return "[workflow]\n" + "".join(f"{name} = {json.dumps(value)}\n" for name, value in other.items())
 
@@ -1216,11 +1242,23 @@ def _in_the_step_log(pinned) -> None:
     _by_hand(pinned, json.dumps({**entry, "answer": f"red: {_RED_ID}\nSample ruling.\n", "records": []}) + "\n")
 
 
+def _an_open_escalation(pinned) -> None:
+    """The sidecar of a story that waits for the operator, as an escalation writes it."""
+    sidecar = pinned.repo / "_bmad-output" / "implementation-artifacts" / f"escalation-{_FIRST}.json"
+    _add(sidecar, json.dumps({"kind": "undecided-product", "source": "prd.md:5", "decision_needed": "Pick a sample name."}))
+
+
 _DOES_NOT_CLEAR = {
+    "an-open-escalation-sidecar": _an_open_escalation,
     "a-close-of-its-id-among-the-decisions": _in_decisions,
     "a-close-of-its-id-in-the-step-log": _in_the_step_log,
     "a-pin-break-ruling-no-launch-has-consumed": _recorded,
     "a-boundary-declaration-no-launch-has-consumed": _declare,
+}
+# What those that put an entry in the step log which a launch consumes leave waiting, in words.
+_WAITS = {
+    "a-pin-break-ruling-no-launch-has-consumed": "pin-break ruling",
+    "a-boundary-declaration-no-launch-has-consumed": "boundary declaration",
 }
 _CLEARS = {
     "the-input-restored": lambda p, undo: undo(),
@@ -1268,9 +1306,51 @@ def test_nothing_clears_but_restore_or_repin(case, launch_repository, tmp_path):
         tried = [((), dict(_without_run_values(pinned.fixture.env), **{name: _VARIABLES[name](pinned)}))]
     elif case in _DOES_NOT_CLEAR:
         _DOES_NOT_CLEAR[case](pinned)
+    # An entry that waits is the re-pin the reason then names, in the words of the launch that is due.
+    said = first.said
+    if case in _WAITS:
+        re_pin = f"run preflight_check.py with the run's own options: {_DUE} writes a new pin, since the step log already holds a {_WAITS[case]} no launch has consumed"
+        said = [reason.replace(f"{_RE_PIN} {_ONE_PIN_BREAK}", re_pin) for reason in said]
+        assert said != first.said, said
     for more, given in tried:
         seen = _start(pinned, *more, env=given if isinstance(given, dict) else None, story=given if isinstance(given, str) else _FIRST)
-        assert (seen.code, seen.out["armed"], seen.check, seen.said) == (1, False, first.check, first.said), more
+        assert (seen.code, seen.out["armed"], seen.check, seen.said) == (1, False, first.check, said), more
+
+
+def _pin_break_made(pinned) -> None:
+    """The one pin break of the segment, made and consumed."""
+    _broken(pinned)
+
+
+def _a_history_copy_without_its_last_entry(pinned) -> None:
+    """A pin break whose launch left one pin-history copy a line short."""
+    _broken(pinned)
+    path = _histories(pinned)[1]
+    path.write_bytes(b"".join(path.read_bytes().splitlines(keepends=True)[:-1]))
+
+
+# Each state of the records a re-pin is made in, and the ways out that work there, none of them one /ucg-resolve refuses.
+_OPEN_RE_PINS = {
+    "both-steps-open": (lambda p: None, f"{_RE_PIN} {_ONE_PIN_BREAK}"),
+    "the-pin-break-of-the-segment-made": (_pin_break_made, _DECLARATION_ALONE),
+    "that-pin-break-in-one-history-copy-alone": (_a_history_copy_without_its_last_entry, _DECLARATION_ALONE),
+}
+
+
+@pytest.mark.parametrize("case", list(_OPEN_RE_PINS))
+def test_the_reason_names_no_step_that_is_refused(case, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    arrange, named = _OPEN_RE_PINS[case]
+    arrange(pinned)
+    _change(pinned, "a-tea-rule")
+    [said] = _start(pinned).said
+    assert named.format(segment=pinned.segment) in said and said.count("re-pin at a story boundary") == 1, said
+    # What the reason leaves out is what the step refuses, and what it names is recorded.
+    done = pinned.session(_write(pinned, _ASKED, kind="pin-break-ruling")).done
+    assert (done.returncode == 0) is (case == "both-steps-open"), done.stderr
+    if case != "both-steps-open":
+        assert "pin break" in done.stderr, done.stderr
+        _declare(pinned)
 
 
 def test_no_close_takes_the_kind_of_the_check(launch_repository, tmp_path):

@@ -586,6 +586,32 @@ def test_integrity_reds_not_closable(kind, tmp_path, monkeypatch):
     assert [tombstone["id"] for tombstone in out["resolved"]] == [other], "the same close of another kind does"
 
 
+def _kinds_of_the_checks(text):
+    """The kind each check of a story start gives its RED, as the source `text` of preflight_check.py writes it: the value
+    of each `kind` key that is a name of the module's. A text written in place, a finding's, is no RED's kind."""
+    import functools
+
+    import preflight_check
+
+    named = [
+        value
+        for node in ast.walk(ast.parse(text))
+        if isinstance(node, ast.Dict)
+        for key, value in zip(node.keys, node.values)
+        if isinstance(key, ast.Constant) and key.value == "kind" and isinstance(value, (ast.Name, ast.Attribute))
+    ]
+    return {functools.reduce(getattr, ast.unparse(value).split("."), preflight_check) for value in named}
+
+
+@pytest.mark.parametrize("case", ["the-shipped-script", "seeded-a-check-of-a-kind-outside-the-list"])
+def test_the_integrity_kinds_are_those_a_start_prints(case):
+    text = (Path(red_ids.__file__).parent / "preflight_check.py").read_text(encoding="utf-8")
+    if case.startswith("seeded"):
+        # A check whose kind is another name of the module's: the one its hooks check looks for.
+        text += '\n\ndef _sample_check() -> dict:\n    return {"kind": _GUARD_SCRIPT, "ok": False}\n'
+    assert (_kinds_of_the_checks(text) == set(_INTEGRITY_KINDS)) is not case.startswith("seeded")
+
+
 def _ids_built_in(text):
     """The lines of the Python source `text` that build a string of three parts joined by colons, the form of a RED
     id: an f-string, a `%` or `.format` template, a join on a colon or a concatenation."""

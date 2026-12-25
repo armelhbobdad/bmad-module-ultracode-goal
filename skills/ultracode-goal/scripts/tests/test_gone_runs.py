@@ -12,9 +12,9 @@ own end would have left, and leaves every other run as it is.
   runs goes through, both records stand, and no run is closed.
 - `test_gone_run_closed`: an open run whose process is gone, its pid used again
   by another process included, gets one run-end entry, reason `session-gone`.
-- `test_record_lost_closed`: the same for a run whose record is missing, cannot
-  be read or differs from its launch entry, reason `record-lost`, and the
-  launch goes on.
+- `test_record_lost_closed`: the same for a run whose record is missing or cannot
+  be read, reason `record-lost`, or reads and differs from its launch entry,
+  reason `record-changed`, and the launch goes on.
 - `test_nothing_else_is_closed`: a lost record whose process runs, a process
   that cannot be decided, and an entry that is no launch entry.
 - `test_gone_run_outcome_recomputed`: the launch that finds a run's process gone
@@ -132,9 +132,10 @@ def test_record_lost_closed(lost, launch_repository, tmp_path):
         (pinned.runs / name).write_text(content, encoding="utf-8")
     seen = pinned.launched(pinned.call(session_id="later-sample-session"))
     assert [entry["entry"] for entry in pinned.chain()] == ["run-launch", "run-end", "run-launch"]
-    assert _run_ends(pinned.chain()) == [(record["run_id"], "record-lost")]
+    reason = "record-changed" if lost.startswith("naming-") else "record-lost"
+    assert _run_ends(pinned.chain()) == [(record["run_id"], reason)]
     output = json.loads(seen.done.stdout)
-    assert output["closed"] == [{"run_id": record["run_id"], "reason": "record-lost"}]
+    assert output["closed"] == [{"run_id": record["run_id"], "reason": reason}]
     written = json.loads((pinned.runs / f"{output['run']['run_id']}.json").read_text(encoding="utf-8"))
     assert written["session_id"] == "later-sample-session"
 
@@ -236,7 +237,7 @@ def test_gone_run_outcome_recomputed(case, launch_repository, tmp_path):
         expected = (_SECOND, outcome, named)
     before = datetime.now(timezone.utc)
     [printed] = pinned.made(pinned.call(words, session_id="later-sample-session"))
-    reason = "record-lost" if case == "its-record-lost" or case in _LOST_RECORDS else "session-gone"
+    reason = "record-changed" if case in _LOST_RECORDS else "record-lost" if case == "its-record-lost" else "session-gone"
     assert printed["closed"] == [{"run_id": run["run_id"], "reason": reason}]
     assert _run_ends(pinned.chain()) == [(run["run_id"], reason)]
     if case == "its-files-on-its-own-branch":  # the launch took the files with the branch it left

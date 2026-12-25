@@ -102,7 +102,9 @@ asks it under the launch lock before it writes anything.
   each read by the log rule (``record_io.log_lines``: a piece an append cut off
   part-way, and the cut-line entry the next append writes to name it, left
   out), they hold the same lines, or one holds the other's lines plus one final
-  line whose hash the current segment's record carries.
+  line whose hash the current segment's record carries. Once a segment launch
+  completed, a copy that holds no entry reads as broken, whatever the other
+  holds: that launch wrote its entries into both before it completed.
 - ``manifest(project_root, segment_id)`` hashes, input by input, both installed
   UCG copies (each UCG skill folder under ``.claude/skills/``, and the whole
   ``_bmad/ucg/``), each TEA skill folder a run profile can delegate to,
@@ -119,7 +121,9 @@ asks it under the launch lock before it writes anything.
   place of the project's), each named ``personal-skills/<skill>`` and recorded
   as absent where there is none, also where the personal skills folder is a
   file, a dangling link or a folder this account cannot search, from which
-  Claude Code loads nothing, and the segment's launch plan-row record. Every file of an installed folder is hashed but what a
+  Claude Code loads nothing, and the segment's launch plan-row record. Where UCG's guard runs from the skill copy of
+  another checkout, as in a linked worktree whose hooks are the main checkout's, and that copy does not hold what this
+  checkout's own does, it hashes that copy too, named ``guard-copy/`` with the input it is there. Every file of an installed folder is hashed but what a
   ``__pycache__`` folder below it holds: the walk leaves out each name
   ``__pycache__``, a link or a file of that name too, with all it holds.
   Each line of an input names its path below the input (``.`` for the input
@@ -182,7 +186,17 @@ from typing import NamedTuple
 from lib import record_io
 from lib.ids import SEGMENT_ID
 from lib.record_io import RecordError, log_lines
-from lib.ucg_records import find_common_dir, old_root, path_below, read_regular, record_path, same_common_dir, state_root
+from lib.ucg_records import (
+    GitLayoutError,
+    can_be_a_path,
+    find_common_dir,
+    old_root,
+    path_below,
+    read_regular,
+    record_path,
+    same_common_dir,
+    state_root,
+)
 from lib.vocab import RED_KINDS
 
 # --- has_pin copy begin: the standard library and the resolver's bare names only, so the guard can hold this block line for line ---
@@ -333,7 +347,8 @@ def histories_agree(first: bytes, second: bytes, carried) -> bool:
 
 def pin_held(data: bytes, common_dir) -> dict | None:
     """The pin the bytes `data` of a pin copy hold, when a reader takes it: a JSON object of a schema from 1 to
-    PIN_SCHEMA, serving the common dir `common_dir`, with an absolute state root; None otherwise."""
+    PIN_SCHEMA, serving the common dir `common_dir`, with an absolute state root, each a path a file can have; None
+    otherwise."""
     try:
         record = json.loads(data)
     except (ValueError, RecursionError):
@@ -345,6 +360,8 @@ def pin_held(data: bytes, common_dir) -> dict | None:
         return None
     root, served = record.get("state_root"), record.get("common_dir")
     if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
+        return None
+    if not can_be_a_path(root) or not can_be_a_path(served):
         return None
     return record if same_common_dir(served, common_dir) else None
 
@@ -379,6 +396,17 @@ SEGMENT_SCHEMA = 1
 _IN_THE_RESOLVE_SKILL = "in `/ucg-resolve` (a segment takes one pin break)"
 RE_PIN = f"re-pin at a story boundary, through the pin break or the boundary declaration {_IN_THE_RESOLVE_SKILL}"
 PIN_BREAK_RE_PIN = f"re-pin at a story boundary, through the pin break {_IN_THE_RESOLVE_SKILL}"
+# The same where it cannot be told whether the segment has had its pin break.
+UNTOLD_RE_PIN = f"{RE_PIN}, which refuses the pin break where the segment has had one or a ruling for one waits"
+
+
+def boundary_re_pin(segment: str | None) -> str:
+    """RE_PIN where the segment `segment` has had its one pin break: `/ucg-resolve` refuses a second one."""
+    return (
+        "re-pin at a story boundary, through the boundary declaration in `/ucg-resolve`, the segment "
+        f"{segment} having had its one pin break"
+    )
+
 
 # The launch plan-row record's name in its segment's folder.
 LAUNCH_PLAN_ROWS = "plan-rows-launch"
@@ -431,6 +459,9 @@ LOCAL_SETTINGS = ".claude/settings.local.json"
 PLAN_ROW_INPUT = "plan-row-record"
 # What the name of each input from the personal skills folder starts with, the skill's name following.
 PERSONAL_SKILLS_INPUT = "personal-skills"
+# What the name of the input for the copy the guard runs from in another checkout starts with, the input that copy is there
+# following.
+GUARD_COPY_INPUT = "guard-copy"
 # The folder CPython writes compiled files in: a name below an input the walk leaves out, with all it holds.
 _COMPILED_FOLDER = "__pycache__"
 # The name of a special file's type, by its mode.
@@ -513,12 +544,12 @@ def current_segment(common_dir, root: Path | None = None) -> str | None:
     return None
 
 
-def last_launch_segment(common_dir) -> str | None:
+def last_launch_segment(common_dir, root: Path | None = None) -> str | None:
     """The segment of the last completed launch: the latest segment whose record reads and holds a `launch` entry;
     None when no record holds one, as before a first launch completes. A half-made segment, cut or refused before
-    its launch entry, is skipped."""
-    for segment in segments_latest_first(common_dir):
-        if any(entry.get("entry") == LAUNCH_ENTRY for entry in segment_entries(common_dir, segment) or ()):
+    its launch entry, is skipped. The records are those below the state root `root`, the current one where it is None."""
+    for segment in segments_latest_first(common_dir, root):
+        if any(entry.get("entry") == LAUNCH_ENTRY for entry in segment_entries(common_dir, segment, root) or ()):
             return segment
     return None
 
@@ -574,7 +605,8 @@ def _read_bytes(path: Path) -> bytes:
 
 
 def _pin_record(path: Path, data: bytes) -> dict:
-    """The pin a copy holds, when it can be read: a record carrying the common dir it serves and an absolute state root."""
+    """The pin a copy holds, when it can be read: a record carrying the common dir it serves and an absolute state root,
+    each a path a file can have."""
     try:
         record = json.loads(data)
         record_io.check(record, schema=PIN_SCHEMA)
@@ -583,9 +615,22 @@ def _pin_record(path: Path, data: bytes) -> dict:
     except (ValueError, RecursionError):  # RecursionError: JSON nested too deep
         raise _Broken from None
     root, served = record.get("state_root"), record.get("common_dir")
-    if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
+    if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str) or not (can_be_a_path(root) and can_be_a_path(served)):
         raise _Broken
     return record
+
+
+def _emptied(common_dir, first: bytes, second: bytes, root: Path | None = None) -> bool:
+    """Whether one of the two pin-history copies, holding `first` and `second`, or each of them holds no entry though a
+    segment launch completed (last_launch_segment). A launch writes its entries into both copies before the `launch` entry
+    that completes it, so a write that was cut off leaves an empty copy only where none has completed yet, or while the
+    launch that consumes a broken-state ruling starts the two afresh, over a pin that read as broken before it. A copy
+    that does not read is the pair's to judge."""
+    try:
+        whole = all(map(log_lines, (first, second)))
+    except RecordError:
+        return False
+    return not whole and last_launch_segment(common_dir, root) is not None
 
 
 def _pinned_entries(common_dir) -> tuple[str, ...]:
@@ -596,6 +641,8 @@ def _pinned_entries(common_dir) -> tuple[str, ...]:
         raise _Broken
     copies = (record_path("pin-history-copy", common_dir), record_path("pin-history", common_dir))
     first, second = _read_bytes(copies[0]), _read_bytes(copies[1])
+    if _emptied(common_dir, first, second):
+        raise _Broken
     longer = copies[0] if len(first) >= len(second) else copies[1]
     try:
         return fold(record_io.read_lines(longer, schema=HISTORY_SCHEMA))
@@ -653,7 +700,7 @@ def _witness_names(kind: str, path: Path, data: bytes) -> dict:
         try:
             record = _pin_record(path, data)
         except _Broken:
-            raise ValueError("it holds no pin UCG reads: a JSON object with a schema, a common dir and an absolute state root") from None
+            raise ValueError("it holds no pin UCG reads: a JSON object with a schema, a common dir and an absolute state root, two paths a file can have") from None
         return {name: record.get(name) for name in _PIN_NAMES}
     try:
         history = record_io.log_entries(data, lambda entry: record_io.check(entry, schema=HISTORY_SCHEMA), lambda text: None)
@@ -689,8 +736,9 @@ def witnesses(common_dir) -> list[dict]:
     broken: its `witness`, the name of its kind; its `path`; its `state`, READ, ABSENT or UNREADABLE, with the `reason` of
     the last; the `sha256` of its bytes and what it `names` (_witness_names), None for each where there is none; and
     `differs_from_pair`, whether it differs from the other copy of its pair: bytes for a pin copy, the agreement rule
-    (histories_agree) for a history, one that is there beside one that is not differing, and None where that cannot be
-    told, the bytes of one that is there not read.
+    (histories_agree) for a history, but that a copy emptied after a completed launch agrees with none that holds an entry,
+    one that is there beside one that is not differing, and None where that cannot be told, the bytes of one that is there
+    not read.
 
     In a moved or a copied folder the two files a state root holds are the ones below the root pin copy 1 records
     (ucg_records.old_root), read there and left as they are. A file a newer release wrote raises
@@ -701,9 +749,13 @@ def witnesses(common_dir) -> list[dict]:
         for kind in WITNESS_KINDS
     ]
     found = []
+
+    def one_history(first: bytes, second: bytes) -> bool:
+        return histories_agree(first, second, carried_hashes(common_dir, root)) and not _emptied(common_dir, first, second, root)
+
     for pair, agree in (
         (held[:2], lambda first, second: first == second),
-        (held[2:], lambda first, second: first == second or histories_agree(first, second, carried_hashes(common_dir, root))),
+        (held[2:], lambda first, second: first == second or one_history(first, second)),
     ):
         absent = [item["state"] == ABSENT for item, _data in pair]
         if any(absent):
@@ -724,14 +776,20 @@ def serves_elsewhere(served: str, common_dir) -> str:
 def read_state(common_dir) -> tuple[OptInState, list[dict]]:
     """The opt-in state (opt_in_state), and, where it reads broken, the files of the pin at fault: the `witness` of each
     (WITNESS_KINDS), its `path` and the `fault`, in words. A file is at fault that is absent or cannot be read; pin copy 1
-    is where it serves another common dir; and both of a pair are where each reads and the two differ. None is where the
-    state is another. A file of the four a newer release wrote raises record_io.NewerSchemaError, naming it, also where
-    the pair reads as broken whatever that file holds."""
+    is where it serves another common dir; a pin-history copy is where it holds no entry though a launch completed; and
+    both of a pair are where each reads otherwise and the two differ. None is where the state is another. A file of the
+    four a newer release wrote raises record_io.NewerSchemaError, naming it, also where the pair reads as broken whatever
+    that file holds."""
     held = witnesses(common_dir)
     state = opt_in_state(common_dir)
     if state.state != BROKEN:
         return state, []
     faults = []
+    launched = last_launch_segment(common_dir, old_root(common_dir))
+
+    def empty(item: dict) -> bool:
+        return launched is not None and item["names"] is not None and item["names"].get("count") == 0
+
     for item, other in zip(held, (held[1], held[0], held[3], held[2])):
         if item["state"] == ABSENT:
             fault = "it is absent"
@@ -739,7 +797,9 @@ def read_state(common_dir) -> tuple[OptInState, list[dict]]:
             fault = f"it cannot be read: {item['reason']}"
         elif item["witness"] == WITNESS_KINDS[0] and not same_common_dir(item["names"]["common_dir"], common_dir):
             fault = serves_elsewhere(item["names"]["common_dir"], common_dir)
-        elif item["differs_from_pair"] and other["state"] == READ:
+        elif empty(item):
+            fault = f"it holds no entry, though the launch of the segment {launched} completed, which wrote one there"
+        elif item["differs_from_pair"] and other["state"] == READ and not empty(other):
             fault = "it differs from the other copy"
         else:
             continue
@@ -985,7 +1045,8 @@ def append_history(common_dir, entry: dict) -> str:
     Each copy lies in the folder of its pin copy, which `write_pin` makes: no entry is appended before the pin.
     Before the first entry of a pair the state-root copy is made to exist empty, and a pair an earlier append left
     one line apart, by a line the current segment's record carries, is brought level first, so a stop after any
-    entry's write leaves copies that agree."""
+    entry's write leaves copies that agree. After a launch completed, a pair started afresh over a broken pin reads as
+    broken still until its first entry stands in both (_emptied)."""
     copies = _history_copies(common_dir)
     _ready_for_append(copies, common_dir)
     for path in copies:
@@ -1162,24 +1223,80 @@ def _local_settings_path(root: Path) -> Path:
     return settings_layers.local_files(root).read
 
 
-def _project_inputs(root: Path) -> dict:
+def _guard_root(root: Path, segment_id: str | None, state: Path | None) -> str | None:
+    """The skill copy UCG's guard runs from for a session in the checkout of `root`: the one the first of UCG's hook commands
+    in the file the pin reads names by an absolute path (launch_steps.hook_roots), else the one the record of the segment
+    `segment_id`, below the state root `state` where one is given, says the hooks were last armed from; None where neither
+    names one."""
+    from lib import launch_steps  # noqa: PLC0415  (launch_steps imports this module)
+
+    try:
+        named = launch_steps.hook_roots(json.loads(file_bytes(_local_settings_path(root))))
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError):
+        named = []
+    if not named and segment_id is not None:
+        entries = segment_entries(find_common_dir(root), segment_id, state) or []
+        named = [entry[launch_steps.SKILL_ROOT_KEY] for entry in reversed(entries) if isinstance(entry.get(launch_steps.SKILL_ROOT_KEY), str)]
+    return named[0] if named else None
+
+
+def _guard_copy(root: Path, copy: str | None) -> tuple[str, Path] | None:
+    """Where the skill copy at `copy`, the one the guard runs from, lies in a checkout of this repository other than that of
+    `root`: the input that copy is there, a UCG skill folder or the module's, and its folder; None everywhere else. A copy
+    in this checkout is an input of its own, and so is a personal one; one that is no input in the checkout it lies in, and
+    one in no checkout of this repository, as a plugin's, are in no pin, whichever checkout wrote it."""
+    if copy is None or not os.path.isabs(copy) or "\0" in copy:
+        return None
+    # As its path is spelled: a skill folder linked into a checkout lies in that checkout.
+    for folder in (Path(copy), *Path(copy).parents):
+        for name in (f"{_SKILLS_FOLDER}/{UCG_SKILL}", _UCG_COPY):
+            parts = Path(name).parts
+            if folder.parts[-len(parts) :] != parts:
+                continue
+            project = folder.parents[len(parts) - 1]
+            try:
+                if os.path.realpath(project) == os.path.realpath(root) or not same_common_dir(find_common_dir(project), find_common_dir(root)):
+                    return None
+            except (GitLayoutError, OSError, ValueError):
+                return None
+            return name, folder
+    return None
+
+
+def _guard_copy_input(root: Path, inputs: dict, copy: str | None) -> dict:
+    """The input for the skill copy at `copy` where that one lies in another checkout of this repository (_guard_copy) and
+    does not hold what this checkout's own does, by its name; none else. The scripts every kernel call and both hooks run
+    are that copy's, and Claude Code loads the `SKILL.md` of this checkout's, so the pin holds both. Where the two hold the
+    same, the input of this checkout's own says so for both, and a pin reads alike in every checkout."""
+    found = _guard_copy(root, copy)
+    if found is None:
+        return {}
+    name, folder = found
+    value = _input(folder, _file_hash)
+    return {} if value["sha256"] == inputs[name]["sha256"] else {f"{GUARD_COPY_INPUT}/{name}": value}
+
+
+def _project_inputs(root: Path, skill_root: str | None = None) -> dict:
     """Each manifest input but the launch plan-row record, which the launch writes itself, by its name. The local settings
-    file is the one that settings_layers.local_files gives as the file the pin reads."""
+    file is the one that settings_layers.local_files gives as the file the pin reads; `skill_root` is the skill copy the
+    guard runs from (_guard_root)."""
     inputs = {}
     for name in _inputs():
         local = name == LOCAL_SETTINGS
         inputs[name] = _input(_local_settings_path(root) if local else root / name, _local_settings_hash if local else _file_hash)
     inputs.update(_personal_inputs())
+    inputs.update(_guard_copy_input(root, inputs, skill_root))
     return inputs
 
 
-def read_inputs(project_root, segment_id: str | None = None) -> None:
+def read_inputs(project_root, skill_root: str, segment_id: str | None = None) -> None:
     """Read every manifest input of the project at `project_root` but the launch plan-row record, and, with
     `segment_id`, the launch plan-row record of that segment too, raising ManifestError where one cannot be read: a
     launch runs this before it writes anything, so an input it cannot read refuses it with nothing written. A launch
-    that opens a new segment writes that segment's record itself; a pin break reads the current one's."""
+    that opens a new segment writes that segment's record itself; a pin break reads the current one's. `skill_root` is
+    the skill copy the launch arms the hooks from, which the guard runs from once it has."""
     root = Path(project_root)
-    _project_inputs(root)
+    _project_inputs(root, skill_root)
     if segment_id is not None:
         _input(record_path("segment-record", find_common_dir(root), segment_id=segment_id, name=LAUNCH_PLAN_ROWS), _file_hash)
 
@@ -1189,7 +1306,7 @@ def manifest(project_root, segment_id: str, state: Path | None = None) -> dict:
     its name, and the digest over every input's hash. With `state`, the segment's launch plan-row record is the one below
     that state root (ucg_records.old_root)."""
     root = Path(project_root)
-    inputs = _project_inputs(root)
+    inputs = _project_inputs(root, _guard_root(root, segment_id, state))
     plan_rows = path_below(state, "segment-record", find_common_dir(root), segment_id=segment_id, name=LAUNCH_PLAN_ROWS)
     inputs[PLAN_ROW_INPUT] = _input(plan_rows, _file_hash)
     return {
@@ -1201,8 +1318,9 @@ def manifest(project_root, segment_id: str, state: Path | None = None) -> dict:
 def input_path(project_root, name: str, segment_id: str) -> Path:
     """Where the manifest input `name` of the project at `project_root` lies, as a path a person can open: the launch
     plan-row record of the segment `segment_id`; the folder of a skill in the personal skills folder, never the name the
-    manifest gives it; the local settings file that was hashed, which in a linked worktree can be the main checkout's; else
-    the path below the project root that its name is."""
+    manifest gives it; the local settings file that was hashed, which in a linked worktree can be the main checkout's; the
+    folder of the skill copy the guard runs from in another checkout; else the path below the project root that its name
+    is."""
     if name == PLAN_ROW_INPUT:
         return record_path("segment-record", find_common_dir(project_root), segment_id=segment_id, name=LAUNCH_PLAN_ROWS)
     home, _slash, skill = name.partition("/")
@@ -1212,6 +1330,10 @@ def input_path(project_root, name: str, segment_id: str) -> Path:
         return Path("~/.claude/skills" if folder is None else os.path.abspath(folder), skill)
     if name == LOCAL_SETTINGS:
         return _local_settings_path(Path(project_root))
+    if home == GUARD_COPY_INPUT:
+        found = _guard_copy(Path(project_root), _guard_root(Path(project_root), segment_id, None))
+        # A pin may hold the copy of another checkout where the guard now runs from this one's.
+        return Path(project_root, skill) if found is None else found[1]
     return Path(project_root, name)
 
 
@@ -1235,10 +1357,19 @@ def differences(pinned: dict, current: dict) -> list[dict]:
     """Each input of the manifest `current` whose hash differs from the one the pin's manifest `pinned` (the hash of
     each input by its name) holds for it, in the manifest's order: its name, the hash pinned (None where the pin
     holds none) and its hash now. After them, each input the pin holds that the manifest no longer lists, as one another
-    release pinned may: its hash now is None."""
-    changed = [
-        {"input": name, "pinned": pinned.get(name), "current": value["sha256"]}
-        for name, value in current["inputs"].items()
-        if value["sha256"] != pinned.get(name)
+    release pinned may: its hash now is None.
+
+    The input for the copy the guard runs from in another checkout stands in one of the two alone where that copy held
+    what the checkout's own does as the other was made (_guard_copy_input): the hash of that one is then its hash there."""
+    inputs = {name: value["sha256"] for name, value in current["inputs"].items()}
+
+    def held(hashes: dict, name: str) -> str | None:
+        home, _slash, own = name.partition("/")
+        return hashes.get(name, hashes.get(own) if home == GUARD_COPY_INPUT else None)
+
+    names = [*inputs, *(name for name in pinned if name not in inputs)]
+    return [
+        {"input": name, "pinned": held(pinned, name), "current": held(inputs, name)}
+        for name in names
+        if held(pinned, name) != held(inputs, name)
     ]
-    return changed + [{"input": name, "pinned": sha256, "current": None} for name, sha256 in pinned.items() if name not in current["inputs"]]

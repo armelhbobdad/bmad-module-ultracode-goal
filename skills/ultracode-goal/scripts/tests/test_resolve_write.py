@@ -1239,7 +1239,7 @@ _REDS_FOUND = [
 ]
 _SAMPLE_RULING = "Sample ruling on the invented finding.\n"
 _INTEGRITY_ID = "pin-mismatch:docs/sample-pin.md:0123456789ab"
-_INTEGRITY_EXITS = "restoring the input, a re-pin, a tip ruling or a readable code host"
+_INTEGRITY_EXITS = "what ends it is the input restored as it was, or a re-pin, so record no close for it"
 _CLOSE_FORM = "`red: <RED id>`"
 # Each close refused: the answer ({id} the first RED's id), what the step log holds first, the exit code and what the
 # refusal says. The last ones hold two reasons at once, the one the script meets first told.

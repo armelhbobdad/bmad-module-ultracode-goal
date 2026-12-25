@@ -330,7 +330,8 @@ def test_end_refused_in_a_repository_it_cannot_read(case, tmp_path):
         variables, said = {"ULTRACODE_STATE_ROOT": "sample-folder"}, "not an absolute path"
     done = _plain_start(["--end"], folder, **variables)
     assert (done.returncode, done.stdout) == (1, "")
-    assert said in done.stderr and "could not end the run" in done.stderr and "Traceback" not in done.stderr
+    # The start check refuses it, before the script reads which run to end.
+    assert said in done.stderr and "run_launch.py refuses to start" in done.stderr and "Traceback" not in done.stderr
 
 
 def test_end_cut_off_is_made_again(launch_repository, tmp_path):

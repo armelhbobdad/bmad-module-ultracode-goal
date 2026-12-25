@@ -925,8 +925,11 @@ _DIFFERENCE = re.compile(r"^  (\S+): pinned (\S+), now (\S+?)(, only in UCG's ho
 _HASH = re.compile(r"[0-9a-f]{64}")
 # The first words of the line rearm.py ends on once it wrote.
 _CLOSING = "UltraCode-Goal: rearm.py re-armed"
-# What that line adds where it wrote no new pin and a story start can come next, and the ways out it ends on.
-_NEXT_START = " The next story start shows this as a failed check, pin-mismatch, until what differs from the pin is put back as it was or you "
+# What that line adds where it wrote no new pin and a story start can come next, and the ways out it ends on. Where another
+# input differs too, the steps that put back what differs come first.
+_SHOWN_NEXT = " The next story start shows this as a failed check, pin-mismatch, until "
+_NEXT_START = _SHOWN_NEXT + "what differs from the pin is put back as it was or you "
+_STEPS_FIRST, _OR_UNTIL = _SHOWN_NEXT + "you take these steps, in this order: ", "; or until you "
 _WAYS_OUT = "re-pin at a story boundary, through the pin break or the boundary declaration in `/ucg-resolve` (a segment takes one pin break)."
 # The kernel script a kernel call in the tests starts, and the rule id of the guard's kernel-form rule.
 _KERNEL_SCRIPT = _SCRIPTS / "gate_eval.py"
@@ -1170,7 +1173,7 @@ def test_new_pin_same_segment(case, launch_repository, tmp_path):
     assert carrier["segment"] == old_pin["segment"] and carrier["pin_digest"] == new_pin["pin_digest"], carrier
     assert carrier["pin_history_hashes"] == [hashlib.sha256(added[0]).hexdigest()], carrier
     assert carrier["start_path"] == (start if _TRIGGERS[trigger] == "recorded" else str(found)), carrier
-    assert "wrote a new pin" in _closing(done.stderr) and _NEXT_START.strip() not in _closing(done.stderr), done.stderr
+    assert "wrote a new pin" in _closing(done.stderr) and _SHOWN_NEXT.strip() not in _closing(done.stderr), done.stderr
 
 
 # ---------------------------------------------------------------------------
@@ -1278,9 +1281,14 @@ def test_other_difference_no_pin(case, launch_repository, tmp_path):
     closing = _closing(done.stderr)
     assert "wrote no new pin" in closing, closing
     # Then that the next story start shows them, with the re-pin that takes them as pinned.
-    before, after = closing.split(_NEXT_START)
+    before, after = closing.split(_STEPS_FIRST)
     assert sorted(re.findall(r"`([^`]+)`", before)) == sorted(inputs), closing
-    assert after == _WAYS_OUT, closing
+    steps, re_pin = after.split(_OR_UNTIL)
+    # The steps name each of the inputs, the local settings file by its path, since the re-arm wrote it.
+    assert sorted(re.findall(r"`([^`]+)`", steps)) == sorted(set(inputs) - {_LOCAL}), closing
+    assert f"put {_settings_file(fixture)} back as it was before this re-arm" in steps, closing
+    assert ("every other change made in it since the pin undone" in steps) is (_LOCAL in inputs), closing
+    assert re_pin == _WAYS_OUT, closing
 
 
 # ---------------------------------------------------------------------------
@@ -1597,7 +1605,7 @@ def test_no_pin_where_the_pin_or_segment_cannot_be_read(case, launch_repository,
         assert closing.endswith(_NEXT_START + _WAYS_OUT), closing
         return
     # No story starts before a launch writes a segment record: the line says nothing of the next one.
-    assert _NEXT_START.strip() not in closing, closing
+    assert _SHOWN_NEXT.strip() not in closing, closing
     # No segment's folder to append to: none is made, and it says so before and after it writes. The plan-row record the
     # pin hashed went with its segment's folder, so it names the step that works: a pin-break ruling, then preflight's
     # segment launch.

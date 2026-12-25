@@ -460,8 +460,15 @@ def same_common_dir(first: str | os.PathLike, second: str | os.PathLike) -> bool
     return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
 
 
+def can_be_a_path(name: str) -> bool:
+    """Whether `name` can be the path of a file: it holds no NUL, and no character UTF-8 cannot write (a lone surrogate),
+    which no record UCG writes holds."""
+    return "\0" not in name and not any("\ud800" <= letter <= "\udfff" for letter in name)
+
+
 def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
-    """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read."""
+    """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read, or where
+    either can be no path."""
     path = common_dir_home(common_dir) / RECORD_KINDS["pin-copy-1"][1]
     try:
         record = json.loads(read_regular(path))
@@ -472,7 +479,7 @@ def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
     root, served = record.get("state_root"), record.get("common_dir")
     if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
         return None
-    return Path(root), served
+    return (Path(root), served) if can_be_a_path(root) and can_be_a_path(served) else None
 
 
 def state_root(common_dir: str | os.PathLike) -> Path:
@@ -1491,6 +1498,34 @@ def run_entries(common_dir: str | os.PathLike, run: dict) -> list[dict]:
 
 def _starts(entries: list[dict]) -> list[dict]:
     return [entry for entry in entries if entry.get("entry") == STORY_START_ENTRY]
+
+
+def started_run(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> tuple[str | None, list[str]]:
+    """What the story-start entries of the tip records say of the run of the session of `hook_input`, `hook_input` and
+    `process` given as run_of takes them: the id of the run that the latest entry of the session (_names_session) that names
+    one names, None where none does; and every session id a story of that run was started under, in order, since a session
+    that was cleared goes on under another id. They tell of a run whose record and launch entry are both gone. An entry an
+    earlier build wrote holds no session id. A tip record that does not read tells nothing here, nor does a folder of them
+    that cannot be listed: a story start asks the current segment's record for itself."""
+    from lib.ids import SEGMENT_ID  # noqa: PLC0415
+    from lib.record_io import RecordError  # noqa: PLC0415
+
+    try:
+        names = os.listdir(record_path("tip-record", common_dir, segment_id="any").parent)
+    except OSError:
+        return None, []
+    starts = []
+    for segment in sorted(name.removesuffix(".jsonl") for name in names if name.endswith(".jsonl")):
+        if SEGMENT_ID.fullmatch(segment):
+            try:
+                starts += _starts(tip_entries(common_dir, segment))
+            except (RecordError, OSError):
+                continue
+    named = [entry["run_id"] for entry in starts if isinstance(entry.get("run_id"), str) and _names_session(entry, hook_input, process)]
+    if not named:
+        return None, []
+    ids = [entry.get("session_id") for entry in starts if entry.get("run_id") == named[-1]]
+    return named[-1], list(dict.fromkeys(session_id for session_id in ids if isinstance(session_id, str)))
 
 
 def current_story(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> str | None:

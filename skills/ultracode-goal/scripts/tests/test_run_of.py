@@ -65,7 +65,6 @@ from pathlib import Path
 
 import pytest
 
-import source_names
 from launched_run import _copy_of_scripts, _Pinned, _printed
 
 _TESTS = Path(__file__).resolve().parent
@@ -449,6 +448,7 @@ _USED = {
     (_LIB, "current_story", "run_of"),
     (_LIB, "session_run", "_names_session"),
     (_LIB, "session_run", "run_of"),
+    (_LIB, "started_run", "_names_session"),
     (_GUARD_FILE, "run_rules_apply", "_runs_of"),
     (_GUARD_FILE, "_headless_run", "_names_session"),
     (_GUARD_FILE, "_open_run", "run_of"),
@@ -458,16 +458,18 @@ _USED = {
     ("lib/boundary.py", "_refuse_another_run_in_mid_story", "_names_session"),
     ("preflight_check.py", "_assert_run_record", "session_run"),
     ("preflight_check.py", "_open_run_of", "run_of"),
-    ("preflight_check.py", "_record_story_start", "run_of"),
+    ("preflight_check.py", "_run_to_record", "run_of"),
+    ("preflight_check.py", "_run_to_record", "session_run"),
     ("remediation_commit.py", "_story_started", "_names_session"),
     ("run_launch.py", "_end", "run_of"),
     ("run_launch.py", "_named_headless", "_names_session"),
 }
 
 
-def _takes_out(sources: source_names.Sources, node: ast.AST, place: source_names.Place) -> bool:
+def _takes_out(sources, node: ast.AST, place) -> bool:
     """Whether `node` takes what a run says whose it is out of it: a subscript, a call given one of the three keys, or the
-    call that gives the run's latest process."""
+    call that gives the run's latest process. A key taken from another function, or written another way than as a text, is
+    not seen."""
     if isinstance(node, ast.Subscript):
         return bool(sources.texts(node.slice, place) & _WHOSE)
     if not isinstance(node, ast.Call):
@@ -476,7 +478,7 @@ def _takes_out(sources: source_names.Sources, node: ast.AST, place: source_names
     return called == _LATEST or any(sources.texts(argument, place) & _WHOSE for argument in node.args)
 
 
-def _of_a_run(sources: source_names.Sources, side: ast.AST, place: source_names.Place) -> bool:
+def _of_a_run(sources, side: ast.AST, place) -> bool:
     """Whether a side of a comparison holds such a value, or a name bound to one."""
     for part in ast.walk(side):
         if _takes_out(sources, part, place):
@@ -491,7 +493,13 @@ def _of_a_run(sources: source_names.Sources, side: ast.AST, place: source_names.
 
 def _membership_problems(scripts: Path) -> list[str]:
     """Each place of the sources under `scripts` that compares a run's session or process, or uses the rule, and is on
-    neither list, and each one on a list that does so no more."""
+    neither list, and each one on a list that does so no more.
+
+    It sees a comparison written with an operator, `==`, `!=`, `in` or `not in`, of a value taken as `_takes_out` says. It
+    does not see one made another way: by a function such as `operator.eq`, a look-up in a dict or a set keyed by the
+    session, a set operation, or a `match` statement."""
+    import source_names
+
     sources, compared, used = source_names.Sources(scripts), set(), set()
     for node, place in sources.expressions():
         name = getattr(node, "attr", getattr(node, "id", None))

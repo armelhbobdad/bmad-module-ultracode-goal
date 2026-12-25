@@ -138,6 +138,7 @@ _ENTRY_KEYS = {
     "segment",
     "run_id",
     "story",
+    "session_id",
     "pid",
     "start_time",
     "written_at",

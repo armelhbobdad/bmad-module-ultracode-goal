@@ -75,6 +75,7 @@ from launched_run import (
     _FIRST,
     _KERNEL_FLAGS,
     _LATER,
+    _OTHER_SESSION,
     _SCRIPTS,
     _SECOND,
     _THIRD,
@@ -98,6 +99,7 @@ from test_broken_state import (
     _launched,
     _launched_by_hand,
     _names_the_step,
+    _opts_in,
     _places,
     _preflight_words,
     _rearm_refuses,
@@ -105,7 +107,7 @@ from test_broken_state import (
     _state,
     pin,  # noqa: F401  (a fixture)
 )
-from test_epic_close import _Closable, _close_told
+from test_epic_close import _CLOSE_KEYS, _Closable, _close_told
 from test_pin_break import _broken, _change_a_pinned_input, _digest, _histories, _recorded, _segment_file
 from test_pin_check import (
     _ESCALATE_FIRST,
@@ -133,6 +135,7 @@ _RED_ID = f"{_KIND}:_bmad-output/implementation-artifacts/{_FIRST}.md:0123456789
 _STEP = "the broken-state ruling in `/ucg-resolve`"
 _MOVED = "A moved or a copied repository folder reads as a damaged pin"
 _DUE = "the segment launch that is due writes a new pin"
+_DUE_WORDS = f"run preflight_check.py with the run's own options: {_DUE}"
 # A time the operator's line holds, which is that of the call.
 _TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")
 
@@ -155,11 +158,36 @@ def _edited_alone(pinned) -> None:
     _swap(_histories(pinned)[1], '"reason":"first-launch"', '"reason":"boundary-re-pin"')
 
 
+def _emptied(*places: int):
+    """The damage that leaves the pin-history copies `places` with no entry, 0 for the common dir's, 1 for the state root's."""
+    return lambda pinned: [_histories(pinned)[place].write_bytes(b"") for place in places]
+
+
+def _three_entries(pinned) -> None:
+    """A later segment and a pin break of it, so that each pin-history copy holds three entries."""
+    _second_launch(pinned)
+    _broken(pinned)
+    assert [path.read_bytes().count(b"\n") for path in _histories(pinned)] == [3, 3]
+
+
+def _cut_short(place: int, left: int):
+    """The damage that leaves the pin-history copy `place` with the first `left` of its three entries."""
+
+    def damage(pinned) -> None:
+        _three_entries(pinned)
+        path = _histories(pinned)[place]
+        path.write_bytes(b"".join(path.read_bytes().splitlines(keepends=True)[:left]))
+
+    return damage
+
+
 def _opt_in_edited_alone(pinned) -> None:
     _with_opt_in(pinned)
     _swap(_histories(pinned)[1], "sample-one", "sample-two")
 
 
+# Words of the fault of a pin-history copy that lost every entry a completed launch wrote there.
+_EMPTY = "it holds no entry, though the launch of the segment"
 # Each damage: what is done, the files at fault with words of each fault, and whether the pin check fails beside it.
 _DAMAGES = {
     "the-state-roots-history-copy-gone": (lambda p: _histories(p)[1].unlink(), {_HISTORY: "it is absent"}, False),
@@ -186,6 +214,10 @@ _DAMAGES = {
         {"pin-copy-1": "it cannot be read: it holds no pin UCG reads"},
         True,
     ),
+    "the-state-roots-history-copy-emptied": (_emptied(1), {_HISTORY: _EMPTY}, False),
+    "the-common-dirs-history-copy-emptied": (_emptied(0), {_COPY: _EMPTY}, False),
+    "both-history-copies-emptied": (_emptied(0, 1), dict.fromkeys((_COPY, _HISTORY), _EMPTY), True),
+    "a-history-copy-cut-short-by-two-entries": (_cut_short(1, 1), dict.fromkeys((_COPY, _HISTORY), "it differs from the other copy"), False),
 }
 _ELSEWHERE = {"a-moved-folder": "moved", "a-copied-folder": "copied"}
 
@@ -212,6 +244,12 @@ def _reasons(seen) -> list[str]:
 def _told(seen) -> list[str]:
     """The reasons of the damaged-pin check among those of the start `seen`."""
     return [reason for reason in _reasons(seen) if reason.startswith(f"{_KIND}: ")]
+
+
+def _the_one(reasons: list[str]) -> str:
+    """The one reason of `reasons`, which must hold one."""
+    assert len(reasons) == 1, reasons
+    return reasons[0]
 
 
 def _checked(seen) -> dict:
@@ -243,7 +281,7 @@ def test_red_every_story_start(case, pin):  # noqa: F811
     for more, story in (((), _FIRST), ((), _FIRST), ((), _FIRST), ((), _SECOND), (("--no-start",), _FIRST)):
         seen = _start(pinned, *more, story=story)
         assert seen.code == 1, seen
-        [reason] = _told(seen)
+        reason = _the_one(_told(seen))
         said.append(_TIME.sub("", reason))
         if case in _ELSEWHERE and not more:
             # No segment record is there to start a story under, and the start says why it is not armed all the same.
@@ -281,7 +319,7 @@ def test_red_twin(pin, tmp_path):  # noqa: F811
 @pytest.mark.parametrize("case", ["the-state-roots-history-copy-gone", "an-entry-edited-in-one-history-copy", *_ELSEWHERE])
 def test_red_names_ruling(case, pin):  # noqa: F811
     pinned, files = _damaged(pin(), case)
-    [said] = _told(_start(pinned, "--no-start"))
+    said = _the_one(_told(_start(pinned, "--no-start")))
     assert all(str(_places(pinned)[kind]) in said for kind in files), said
     # One ruling, the new segment its launch opens, and that a folder that moved or was copied reads so too.
     assert said.count(_STEP) == 1 and f"{_WAY_OUT}, opening a new segment" in said, said
@@ -361,11 +399,64 @@ def test_the_reason_stands_ahead_of_the_branch(pin):  # noqa: F811
     assert first.startswith(f"{_KIND}: ") and second.startswith("branch 'main'"), seen.out["reasons"]
 
 
-@pytest.mark.parametrize("case", ["pin-copy-1-names-a-state-root-with-no-record", "no-segment-record-that-reads"])
+@pytest.mark.parametrize("place", [None, 0, 1], ids=["both-whole", "the-common-dirs-copy", "the-state-roots-copy"])
+def test_a_history_copy_that_lacks_its_last_entry_alone_is_sound(place, pin):  # noqa: F811
+    """What a write cut off between the two copies leaves: the start, the gate and the reading they share all pass it."""
+    pinned = pin()
+    _cut_short(place or 0, 3 if place is None else 2)(pinned)
+    assert _state(pinned) == ("entries", [])
+    _passes(_start(pinned))
+    assert _gated(pinned)["verdict"] == "advance"
+
+
+@pytest.mark.parametrize("case", ["the-state-roots-history-copy-emptied", "both-history-copies-emptied", "a-history-copy-cut-short-by-two-entries"])
+def test_an_emptied_history_ends_every_call(case, closable):
+    """The gate and the close refuse where the start does, and name the files it names."""
+    pinned, run = closable()
+    files = _DAMAGES[case][1]
+    if case.endswith("two-entries"):
+        # The run is of the first segment, so the entries the other copy lacks are written into the common dir's by hand.
+        for name in ("sample-one", "sample-two"):
+            _add(_histories(pinned)[0], json.dumps({"schema": 1, "class": "ruling", "reason": name}) + "\n")
+    else:
+        _DAMAGES[case][0](pinned)
+    assert len(_told(_start(pinned))) == 1
+    assert _gated(pinned)["gate_status"] == "NOT_EVALUATED"
+    [told], done = pinned.tried(pinned.close())
+    [refused] = _close_told(told, done, False)["refused"]
+    assert refused.startswith(f"{_KIND}: ") and all(str(_places(pinned)[kind]) in refused for kind in files), refused
+    assert told["ended"] == run["run_id"] and pinned.closes() == []
+
+
+def test_a_first_launch_that_stopped_empties_no_history(launch_repository, tmp_path, monkeypatch):
+    """The first launch makes the state root's copy empty before it writes the common dir's first entry. Stopped there, no
+    launch has completed, so the pin is as sound to the gate as to the start, and the launch that is due goes on."""
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(launch_repository.state_base))
+    scripts = _copy_of_scripts(tmp_path / "sample-stoppable")
+    _swap(scripts / "preflight_check.py", _MAIN, _STOPS + _MAIN)
+    env = dict(launch_repository.env, SAMPLE_STOPS_AFTER=_WRITES["the-common-dirs-history-entry"])
+    done = launch_repository.run(script=scripts / "preflight_check.py", env=env)
+    assert (done.returncode, done.stdout) == (75, ""), done.stderr
+    _records()
+    from lib import pin_common, ucg_records
+
+    common = Path(os.path.realpath(launch_repository.repo / ".git"))
+    copies = [ucg_records.record_path(kind, common) for kind in (_COPY, _HISTORY)]
+    assert [path.read_bytes().count(b"\n") for path in copies] == [1, 0]
+    assert pin_common.last_launch_segment(common) is None and pin_common.opt_in_state(common).state == "entries"
+    assert json.loads(launch_repository.run().stdout)["launch"]["reason"] == "first-launch"
+    assert [path.read_bytes().count(b"\n") for path in copies] == [2, 2]
+
+
+@pytest.mark.parametrize(
+    "case", ["pin-copy-1-names-a-state-root-with-no-record", "pin-copy-1-alone-names-another-state-root", "no-segment-record-that-reads"]
+)
 def test_a_start_that_cannot_be_recorded_prints_its_reasons(case, pin):  # noqa: F811
     pinned = pin()
-    if case.startswith("pin-copy-1"):
+    if case.endswith("with-no-record"):
         pinned = _elsewhere(pinned, "moved")
+    elif case.startswith("pin-copy-1"):
+        _edit_pin(_places(pinned)["pin-copy-1"], state_root=str(pinned.tmp_path / "sample-other-state-root"))
     else:
         _DAMAGES["the-state-roots-history-copy-gone"][0](pinned)
         _segment_file(pinned).write_text("{a damaged sample\n" + _segment_file(pinned).read_text(encoding="utf-8"), encoding="utf-8")
@@ -376,6 +467,27 @@ def test_a_start_that_cannot_be_recorded_prints_its_reasons(case, pin):  # noqa:
     assert "could not record the story start" in first and first.endswith("Then make the same call again."), first
     assert [_TIME.sub("", line) for line in rest] == [_TIME.sub("", reason) for reason in held]
     assert len(held) >= 2 and len(_told(seen)) == 1, held
+    if case.startswith("pin-copy-1"):
+        # The pin check's own reason is among them, naming the file.
+        assert any(reason.startswith("pin-mismatch: ") and str(pinned.copies / "pin.json") in reason for reason in rest), rest
+
+
+@pytest.mark.parametrize("field", ["state_root", "common_dir"])
+@pytest.mark.parametrize("letter", ["\0", "\udc80", "\ud800"], ids=["a-nul", "an-escaped-byte", "a-lone-surrogate"])
+def test_a_path_no_file_can_have_in_pin_copy_1(field, letter, closable, monkeypatch):
+    """Each call reads such a pin copy as one that does not read, and its reason names the file."""
+    pinned, _run = closable()
+    slots, copy_1 = pinned.slots, _places(pinned)["pin-copy-1"]
+    monkeypatch.setattr("stand_in_claude.slots_folder", lambda repo: slots)
+    _edit_pin(copy_1, **{field: json.loads(copy_1.read_bytes())[field] + letter})
+    named = f"pin-copy-1, {copy_1}: it cannot be read: it holds no pin UCG reads"
+    seen = _start(pinned)
+    [mismatch], [damaged] = seen.said, _told(seen)
+    assert (seen.code, seen.failing) == (1, ["pin", _CHECK]) and named in mismatch and named in damaged, seen.out["reasons"]
+    [reason] = _gated(pinned)["reasons"]
+    [told], done = pinned.tried(pinned.close())
+    [refused] = _close_told(told, done, False)["refused"]
+    assert named in reason and named in refused, (reason, refused)
 
 
 # Each record a newer release wrote, among the four files of the pin.
@@ -545,6 +657,62 @@ def test_epic_close_refused_on_a_pin_a_newer_release_wrote(closable):
     assert str(_places(pinned)["pin-copy-2"]) in refused and "a newer UCG release wrote" in refused and pinned.closes() == []
 
 
+@pytest.mark.parametrize("case", list(_ELSEWHERE))
+def test_epic_close_in_another_folder_says_why(case, closable, monkeypatch):
+    """The runs of a moved or a copied folder lie where it was, so none is found: the call says so, and says that the pin
+    reads as damaged, with what ends that."""
+    pinned, _run = closable()
+    slots = pinned.slots
+    monkeypatch.setattr("stand_in_claude.slots_folder", lambda repo: slots)
+    pinned, files = _damaged(pinned, case)
+    [told], done = pinned.tried(pinned.close())
+    assert (done.returncode, told["ended"], told["story_outcome"]) == (1, None, None), (told, done.stderr)
+    close = told["epic_close"]
+    assert set(close) == _CLOSE_KEYS and (close["epic"], close["closed"]) == (None, False), close
+    none_found, damaged = close["refused"]
+    assert "no open run of this folder was found" in none_found and "no close of an Epic was recorded" in none_found, none_found
+    assert damaged.startswith(f"{_KIND}: ") and files["pin-copy-1"] in damaged and damaged.count(_STEP) == 1, damaged
+    assert "A run launched here after that closes its Epic at its own end" in damaged and "make this call again" not in damaged, damaged
+    assert done.stderr.startswith("UltraCode-Goal: no Epic is closed:\n") and all(reason in done.stderr for reason in close["refused"]), done.stderr
+    assert pinned.closes() == []
+
+
+@pytest.mark.parametrize("case", ["the-end-alone", "over-a-sound-pin", "over-a-damaged-pin"])
+def test_a_session_with_no_run(case, closable):
+    """`--end --epic-close` in a session that opened no run closes nothing, and fails only where the pin is damaged."""
+    pinned, _run = closable()
+    if case == "over-a-damaged-pin":
+        _histories(pinned)[1].unlink()
+    asked = pinned.end if case == "the-end-alone" else pinned.close
+    [told], done = pinned.tried(asked(session_id=_OTHER_SESSION))
+    if case == "over-a-damaged-pin":
+        assert done.returncode == 1 and len(told["epic_close"]["refused"]) == 2, (told, done.stderr)
+        return
+    assert (done.returncode, done.stderr, told["ended"], told.get("epic_close")) == (0, "", None, None), (told, done.stderr)
+
+
+@pytest.mark.parametrize("case", ["the-common-dirs-folder-gone", "the-common-dirs-folder-closed"])
+def test_epic_close_where_the_run_cannot_end(case, closable, monkeypatch):
+    """The run stays open there, and the call says why, beside the reason on the pin."""
+    if case.endswith("closed") and os.geteuid() == 0:
+        pytest.skip("an account that bypasses permissions searches every folder")
+    pinned, _run = closable()
+    slots = pinned.slots
+    monkeypatch.setattr("stand_in_claude.slots_folder", lambda repo: slots)
+    pinned.copies.rename(pinned.tmp_path / "sample-kept") if case.endswith("gone") else pinned.copies.chmod(0)
+    try:
+        printed, done = pinned.tried(pinned.close())
+    finally:
+        if case.endswith("closed"):
+            pinned.copies.chmod(0o755)
+    assert (printed, done.returncode) == ([], 1), (printed, done.stderr)
+    first, *rest = done.stderr.splitlines()
+    assert "could not end the run: " in first and str(pinned.copies) in first and "A run left open stays so" in first, first
+    said, damaged = rest
+    assert said == "No close of an Epic was recorded:" and damaged.startswith(f"- {_KIND}: "), rest
+    assert str(pinned.copies / "pin.json") in damaged and damaged.count(_STEP) == 1, damaged
+
+
 _THE_CLOSES_READ = "    (state, _entries), faults = pin_common.read_state(common_dir)\n"
 
 
@@ -641,6 +809,9 @@ def test_close_does_not_clear(pin, monkeypatch):  # noqa: F811
     # The step that writes a close refuses this one.
     done = pinned.session(_write(pinned, f"red: {_RED_ID}\nSample ruling.\n", kind="red-close")).done
     assert done.returncode == 2 and "is an integrity RED, of a kind no close drops" in done.stderr, done.stderr
+    # It names what ends this very RED, and no other kind's way out.
+    ends = "what ends it is the pin's files restored as they were, or a broken-state ruling and the launch after it, so record"
+    assert ends in done.stderr, done.stderr
     # The ruling clears it, beside that entry.
     _ruled(pinned, _COPY)
     _launched(pinned)
@@ -746,6 +917,29 @@ def test_the_next_launch_completes_a_launch_that_stopped(stoppable):
     _passes(_start(pinned, story=_SECOND))
 
 
+@pytest.mark.parametrize("write", ["pin-copy-1", "pin-copy-2", "the-common-dirs-history-entry", "the-state-roots-history-entry"])
+def test_the_next_launch_completes_the_launch_of_a_ruling_that_stopped(write, stoppable):
+    """The launch of a broken-state ruling starts both history copies afresh, over a pin that read as broken. Stopped
+    before its first entry stands in both, it leaves the pin broken still, one copy with no entry; the start then names
+    the launch that is due, which goes through and takes the set the operator ruled."""
+    pinned = stoppable
+    _opts_in(_histories(pinned)[0], ["sample-ruled-on"])
+    ruling = _ruled(pinned, _COPY)
+    _stopped(pinned, _WRITES[write])
+    if write == "the-common-dirs-history-entry":
+        assert [len(path.read_bytes().splitlines()) for path in _histories(pinned)] == [1, 0]
+    if write == "the-state-roots-history-entry":
+        assert _state(pinned) == ("entries", ["sample-ruled-on"])
+    else:
+        assert _state(pinned) == ("broken", [])
+        said = _the_one(_told(_start(pinned)))
+        assert _DUE in said and _STEP not in said, said
+    launch = _launches(pinned)
+    assert launch["consumed"] == [_digest(ruling)], launch
+    assert _state(pinned) == ("entries", ["sample-ruled-on"])
+    _passes(_start(pinned, story=_SECOND))
+
+
 @pytest.mark.parametrize("later", ["a-second-pin-break", "a-launch-of-a-declaration"])
 def test_a_later_stop_leaves_the_pin_break_to_complete(later, stoppable):
     pinned = stoppable
@@ -811,6 +1005,42 @@ def test_what_no_stop_leaves_needs_the_ruling(case, stoppable):
     _ruled(pinned, held[0] if held else "none")
     _launched(pinned)
     _passes(_start(pinned, story=_SECOND))
+
+
+@pytest.mark.parametrize("stopped", ["pin break", "segment launch"])
+def test_no_ruling_is_taken_over_a_pin_a_stopped_write_left(stopped, stoppable):
+    """The launch that is due completes that pin, so the step of the ruling refuses and names that launch, as a start does."""
+    pinned = stoppable
+    segment = pinned.segment
+    if stopped == "pin break":
+        _stopped_pin_break(pinned)
+    else:
+        _declare(pinned)
+        _stopped(pinned, _PIN_COPY_1)
+        _records()
+        from lib import pin_common
+
+        segment = pin_common.current_segment(_common(pinned))
+    held = _entries(_log(pinned))
+    done = pinned.session(_write(pinned, f"stands: {_COPY}\nSample ruling.\n", kind="broken-state-ruling")).done
+    assert (done.returncode, _entries(_log(pinned))) == (1, held), done.stderr
+    assert f"a {stopped} that stopped while it wrote the pin left it so, the one of the segment {segment}" in done.stderr, done.stderr
+    assert "The way out: run preflight, whose segment launch is due" in done.stderr, done.stderr
+    _launches(pinned)
+    _passes(_start(pinned, story=_SECOND))
+
+
+def test_an_entry_recorded_after_the_ruling(pin):  # noqa: F811
+    """Whatever the step log holds after the ruling, the launch that is due writes the pin, and consumes both."""
+    pinned = pin()
+    _DAMAGES["the-state-roots-history-copy-gone"][0](pinned)
+    ruling = _ruled(pinned, _COPY)
+    later = {"schema": 1, "entry": "pin-break-ruling", "written_at": "2026-01-02T03:04:05Z"}
+    _by_hand(pinned, json.dumps(later) + "\n")
+    said = _the_one(_told(_start(pinned, "--no-start")))
+    assert f"{_DUE}, since the step log already holds a broken-state ruling no launch has consumed" in said, said
+    assert _launched(pinned)["consumed"] == [_digest(ruling), _digest(later)]
+    _passes(_start(pinned))
 
 
 def test_a_stopped_pin_break_whose_ruling_is_gone(stoppable):
@@ -906,13 +1136,93 @@ def test_a_re_arm_names_the_one_entry_that_lets_a_launch_over_the_pin(arrange, a
 # ---------------------------------------------------------------------------
 
 
-def test_a_pin_copy_nested_past_what_a_reader_takes(pin):  # noqa: F811
-    pinned = pin()
-    _places(pinned)["pin-copy-2"].write_text(_NESTED, encoding="utf-8")
-    assert len(_told(_start(pinned))) == 1
+@pytest.mark.parametrize("copy", ["pin-copy-1", "pin-copy-2"])
+def test_a_pin_copy_nested_past_what_a_reader_takes(copy, closable, monkeypatch):
+    """The start, the gate and the close each say that this file does not read, with the way out; the ruling ends it."""
+    pinned, _run = closable()
+    slots, path = pinned.slots, _places(pinned)[copy]
+    monkeypatch.setattr("stand_in_claude.slots_folder", lambda repo: slots)
+    path.write_text(_NESTED, encoding="utf-8")
+    seen = _start(pinned)
+    said = [*seen.said, *_told(seen), *_gated(pinned)["reasons"]]
+    [told], done = pinned.tried(pinned.close())
+    said += _close_told(told, done, False)["refused"]
+    assert len(said) == 4, said
+    assert all(f"{copy}, {path}: it cannot be read" in reason and reason.count(_STEP) == 1 for reason in said), said
     _ruled(pinned, _COPY)
     _launched(pinned)
     _passes(_start(pinned))
+
+
+def _folder_at(kind: str):
+    """The damage that puts a folder at the place of the pin file `kind`."""
+
+    def damage(pinned) -> None:
+        path = _places(pinned)[kind]
+        path.unlink()
+        path.mkdir()
+
+    return damage
+
+
+# What stands at a pin file's place that the launch can neither keep nor write over: the damage, the file, the step before.
+_IN_THE_WAY = {
+    "a-folder-at-pin-copy-1": (_folder_at("pin-copy-1"), "pin-copy-1", "move {path} away"),
+    "a-folder-at-pin-copy-2": (_folder_at("pin-copy-2"), "pin-copy-2", "move {path} away"),
+    "a-folder-at-a-history-copy": (_folder_at(_HISTORY), _HISTORY, "move {path} away"),
+    "a-pipe-at-a-history-copy": (lambda p: _is_a_pipe(_histories(p)[1]), _HISTORY, "move {path} away"),
+    "a-history-copy-closed-to-reads": (lambda p: _histories(p)[1].chmod(0), _HISTORY, "make {path} readable"),
+}
+
+
+@pytest.mark.parametrize("case", list(_IN_THE_WAY))
+def test_a_pin_file_no_launch_can_replace(case, pin):  # noqa: F811
+    """The reason names what the launch asks for first, before the ruling and after it; done, that launch goes through."""
+    if case.endswith("closed-to-reads") and os.geteuid() == 0:
+        pytest.skip("an account that bypasses permissions reads every file")
+    pinned = pin()
+    damage, kind, step = _IN_THE_WAY[case]
+    damage(pinned)
+    path = _places(pinned)[kind]
+    first = f"first {step.format(path=path)}, in a terminal outside the session, since the launch refuses until then; then "
+    [said] = _told(_start(pinned, "--no-start"))
+    assert f"outside the session, or {first}make {_WAY_OUT}" in said and said.count(_STEP) == 1, said
+    _ruled(pinned, _COPY)
+    [said] = _told(_start(pinned, "--no-start"))
+    assert f"{first}{_DUE_WORDS}" in said, said
+    # As it stands the launch refuses, and names the file. The helper reads every file, the closed one too.
+    if "readable" in step:
+        done = pinned.session(pinned.call(_preflight_words(pinned))).done
+        assert done.returncode == 1 and str(path) in done.stderr, done.stderr
+    else:
+        assert str(path) in _launch_refused(pinned)
+    path.chmod(0o644) if "readable" in step else path.rename(pinned.tmp_path / "sample-moved-away")
+    _launched(pinned)
+    _passes(_start(pinned))
+
+
+# Each state a gone start path meets the pin in, what is done, and whether preflight's launch is the step to name.
+_GONE_STARTS = {
+    "a-pin-break-ruling-over-a-broken-pin": (lambda p: (_histories(p)[1].unlink(), _pin_break_ruled(p)), False),
+    "a-broken-state-ruling-over-a-broken-pin": (lambda p: (_histories(p)[1].unlink(), _ruled(p, _COPY)), True),
+    "a-pin-break-that-stopped": (_stopped_pin_break, True),
+    "nothing-waits-over-a-broken-pin": (lambda p: _histories(p)[1].unlink(), False),
+    "a-pin-break-ruling-over-a-sound-pin": (_pin_break_ruled, False),
+}
+
+
+@pytest.mark.parametrize("case", list(_GONE_STARTS))
+def test_a_gone_start_path_names_the_launch_that_goes_through(case, stoppable):
+    """Where the launch that is due would refuse the broken pin, rearm.py is named, which names the ruling it waits for."""
+    pinned = stoppable
+    arrange, launch = _GONE_STARTS[case]
+    arrange(pinned)
+    kept, recorded = pinned.tmp_path / "sample-interpreter", Path(pinned.start)
+    recorded.rename(kept)
+    argv = [str(pinned.fixture.interpreter), *_KERNEL_FLAGS, str(_SCRIPTS / "gate_eval.py"), "--rollup"]
+    done = subprocess.run(argv, cwd=pinned.repo, env=pinned.fixture.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=_LIMIT)
+    assert (done.returncode, done.stdout) == (1, "") and "is gone, so no kernel script starts" in done.stderr, done.stderr
+    assert ("preflight's segment launch, which is due" in done.stderr, "/scripts/rearm.py" in done.stderr) == (launch, not launch), done.stderr
 
 
 def test_a_changed_input_beside_it_names_no_re_pin(pin):  # noqa: F811

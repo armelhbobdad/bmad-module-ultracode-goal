@@ -1670,6 +1670,8 @@ _BROKEN_PIN_CALLS = {
     ),
     "started-in-a-subfolder": ("PASS", "advance", {"where": "a-subfolder"}),
     "started-in-a-linked-worktree": ("PASS", "advance", {"where": "a-linked-worktree"}),
+    "in-a-moved-folder": ("PASS", "advance", {}),
+    "in-a-copied-folder": ("PASS", "advance", {}),
 }
 _STEP_OF_THE_RULING = "the broken-state ruling in `/ucg-resolve`"
 
@@ -1741,6 +1743,18 @@ def test_broken_pin_not_evaluated(case, launch_repository, tmp_path):
     pinned = _pinned_repository(launch_repository, tmp_path)
     sound = _per_story_call(pinned, status, **changed)
     assert (sound["gate_status"], sound["verdict"]) == (status or "NOT_EVALUATED", verdict), sound
+    if case.startswith("in-a-"):
+        # The folder in another place, where each file of its pin is as UCG wrote it.
+        from test_broken_state import _elsewhere
+
+        was = pinned.repo / ".git"
+        there = _elsewhere(pinned, "moved" if case == "in-a-moved-folder" else "copied")
+        answer = _per_story_call(there, status, **changed)
+        assert _not_the_default(answer, sound) == [], answer
+        assert str(there.copies / "pin.json") in answer["reasons"][0] and f"it serves the git common dir {was}, not" in answer["reasons"][0], answer
+        if case == "in-a-copied-folder":
+            assert _per_story_call(pinned, status, **changed) == sound
+        return
     _history_copy(pinned).unlink()
     answer = _per_story_call(pinned, status, **changed)
     assert _not_the_default(answer, sound) == [], answer
@@ -1835,6 +1849,27 @@ def test_broken_pin_reason_names_ruling(case, launch_repository, tmp_path, monke
     _ruled(pinned, "pin-history-copy")
     _launched(pinned)
     assert _per_story_call(pinned, "PASS") == sound
+
+
+@pytest.mark.parametrize("case", ["the-nearest-repository", "seeded-the-outermost-one"])
+def test_the_nearest_repository_is_read(case, launch_repository, tmp_path):
+    """A call in a repository that lies in the folder of a broken one is on its own pin, of which it holds none here."""
+    import ucg_git
+
+    pinned = _pinned_repository(launch_repository, tmp_path)
+    _history_copy(pinned).unlink()
+    inner = ucg_git.init(pinned.repo / "sample-inner")
+    script = SCRIPT
+    if case.startswith("seeded"):
+        nearest, outermost = "ucg_records.find_common_dir(here)", "ucg_records.find_common_dir([each for each in (here, *here.parents) if (each / '.git').exists()][-1])"
+        script = _write_mutant(tmp_path / "sample-mutant", "reads_the_outermost_repository", (nearest, outermost))
+    trace = tmp_path / "sample-inner-trace"
+    trace.mkdir()
+    write_slim(trace, "PASS")
+    problems = _outside_problems(script, inner, trace, dict(pinned.fixture.env))
+    assert (problems == []) is not case.startswith("seeded"), problems
+    if case.startswith("seeded"):
+        assert any("NOT_EVALUATED" in problem for problem in problems), problems
 
 
 # The test of gate_eval.py that finds no `.git` at the working folder or above it, and one that never does.
