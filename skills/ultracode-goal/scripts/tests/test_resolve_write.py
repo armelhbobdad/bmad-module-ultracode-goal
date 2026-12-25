@@ -552,10 +552,12 @@ def test_a_decision_that_cannot_be_printed_stands(kind, launch_repository, tmp_p
 # ---------------------------------------------------------------------------
 
 
-def _launches(pinned: _Pinned) -> dict:
-    """What the next segment launch printed, made with nothing on its standard input to answer a question with. It has no
-    word of its own beside that: not on stderr, and no request to confirm an entry in what it printed."""
-    done = pinned.fixture.run(script=pinned.script.with_name("preflight_check.py"), kernel_form=True, stdin=subprocess.DEVNULL)
+def _launches(pinned: _Pinned, *more: str) -> dict:
+    """What the next segment launch, with the options `more`, printed, made with nothing on its standard input to answer a
+    question with. It has no word of its own beside that: not on stderr, and no request to confirm an entry in what it
+    printed."""
+    script = pinned.script.with_name("preflight_check.py")
+    done = pinned.fixture.run(script=script, kernel_form=True, stdin=subprocess.DEVNULL, args=more)
     assert (done.returncode, done.stderr) == (0, "") and _asks_to_confirm(done.stdout) == []
     return json.loads(done.stdout)["launch"]
 

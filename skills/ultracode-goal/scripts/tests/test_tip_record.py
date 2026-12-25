@@ -516,20 +516,6 @@ def _after_a_remediation_commit_that_follows_the_close(pinned: _Epics) -> dict:
     return pinned.delete(_EPIC_REF)
 
 
-def _after_a_close_from_before_the_first_entry(pinned: _Epics) -> dict:
-    """A start of another Epic's story is the first entry to give a commit of the branch, after the close of its own Epic:
-    with nothing before it that a close could come after, it counts as a start of that Epic would."""
-    _quiet(pinned.story_start(), pinned)
-    _on_the_later_branch(pinned)
-    assert pinned.launch(_LATER_EPIC, session=_LATER_RUN)["created"] is False
-    close = pinned.closed(_LATER_RUN)
-    assert close["epic"] == _LATER_EPIC
-    _after(close["written_at"])
-    _quiet(pinned.story_start(), pinned, _LATER)
-    pinned.git("checkout", "-q", _EPIC_BRANCH)
-    return pinned.delete(_LATER_REF)
-
-
 # Each deletion made from the branch of another Epic, whose own check passes.
 _DELETIONS = {
     "the-segments-epic-branch": _the_segments_epic,
@@ -542,7 +528,6 @@ _DELETIONS = {
     "after-a-start-that-follows-the-close": _after_a_start_that_follows_the_close,
     "after-a-second-creation-that-follows-the-close": _after_a_second_creation_that_follows_the_close,
     "after-a-remediation-commit-that-follows-the-close": _after_a_remediation_commit_that_follows_the_close,
-    "after-a-close-from-before-the-first-entry": _after_a_close_from_before_the_first_entry,
 }
 
 
@@ -829,7 +814,48 @@ def _closed_with_no_start_of_its_own(pinned: _Epics, *, story: str = _LATER_FIRS
     return [], _deleted(pinned)
 
 
+def _closed_before_the_first_entry(pinned: _Epics) -> tuple[list[dict], tuple[str, ...]]:
+    """A start of another Epic's story is the first entry to give a commit of the branch, after the close of its own Epic."""
+    pinned.git("checkout", "-q", "-b", _EPIC_BRANCH)
+    _quiet(pinned.story_start(), pinned)
+    _on_the_later_branch(pinned)
+    assert pinned.launch(_LATER_EPIC, session=_LATER_RUN)["created"] is False
+    close = pinned.closed(_LATER_RUN)
+    assert close["epic"] == _LATER_EPIC
+    _after(close["written_at"])
+    _quiet(pinned.story_start(), pinned, _LATER)
+    pinned.git("checkout", "-q", _EPIC_BRANCH)
+    pinned.git("branch", "-D", _LATER)
+    return [], (_LATER,)
+
+
+def _first_pushed_after_the_last_start(pinned: _Epics) -> tuple[list[dict], tuple[str, ...]]:
+    """No start of the run saw the remote's copy: the branch is pushed once the last one is made, and the next Epic's start,
+    after the close, is the first entry to give a commit of that copy."""
+    pinned.launch()
+    pinned.commit()
+    _quiet(pinned.story_start(), pinned)
+    pinned.git("push", "-q", "origin", _EPIC_BRANCH)
+    pinned.closed()
+    assert all(entry.get("tips", {}).get(_THERE_EPIC) is None for entry in pinned.entries())
+    _started_for_the_later_epic(pinned)
+    return [], _deleted_there_too(pinned)
+
+
+def _closed_in_the_segment_before(pinned: _Epics) -> tuple[list[dict], tuple[str, ...]]:
+    """The next segment is launched for the next Epic, whose first story is started with the closed one's branch still
+    checked out."""
+    _run_to_its_close(pinned)
+    _a_new_segment(pinned, _LATER_EPIC)
+    assert _EPIC_BRANCH not in json.dumps(pinned.entries())
+    _started_for_the_later_epic(pinned)
+    return [], _deleted_there_too(pinned)
+
+
 _OTHER_CLOSES = {
+    "deleted-after-a-close-from-before-the-first-entry": _closed_before_the_first_entry,
+    "deleted-there-too-where-first-pushed-after-the-last-start": _first_pushed_after_the_last_start,
+    "deleted-in-the-segment-after-the-close": _closed_in_the_segment_before,
     "deleted-after-a-ruling-given-after-the-close": _ruled_after_the_close,
     "deleted-after-a-ruling-given-after-a-start-of-the-next-run": lambda pinned: _ruled_after_the_close(pinned, between=True),
     "deleted-where-another-epics-start-alone-gave-the-commit": _closed_after_another_epics_start_alone,
@@ -1818,10 +1844,10 @@ def _red_that_changes_nothing(pinned: _Epics, why: str, *more: str, story: str |
     assert left == held, sorted(path for path in left.keys() | held.keys() if left.get(path) != held.get(path))
 
 
-def _a_new_segment(pinned: _Epics) -> None:
-    """The segment ended by a declaration in the step log, and the next one launched."""
+def _a_new_segment(pinned: _Epics, epic: str = _EPIC) -> None:
+    """The segment ended by a declaration in the step log, and the next one launched for the Epic `epic`."""
     _by_hand(pinned, json.dumps(_declaration(5)) + "\n")
-    earlier, pinned.segment = pinned.segment, _launches(pinned)["segment"]
+    earlier, pinned.segment = pinned.segment, _launches(pinned, "--epic", epic)["segment"]
     assert pinned.segment != earlier
 
 

@@ -454,9 +454,8 @@ second than the latest entry of four kinds that gave a commit for that ref: the
 segment-open entry, a creation, a remediation commit, or the start of a story of
 that same Epic, which takes the Epic up again. The start of another Epic's story
 gives a commit to judge from, as a tip ruling does, and neither keeps an earlier
-close from explaining what comes after it; but where such a start is the first
-entry to give a commit for that ref, a close must come after it too. A tip ruling that
-wrote a lost record anew opens it as a launch does, with a segment-open entry: a close
+close from explaining what comes after it, also where such a start is the first
+entry to give a commit for that ref. A tip ruling that wrote a lost record anew opens it as a launch does, with a segment-open entry: a close
 explains what comes after that entry only where it comes after it too. An Epic's
 branch is the one the prefix the segment's record holds and the Epic's id name, and
 the Epic of a story is the number its key starts with. The log of the closes is
@@ -3285,7 +3284,7 @@ class _Step(NamedTuple):
     """A move of a ref from the commit `base` to the commit `to`, each None where there is none: the `source` that gave
     `base`, an entry of the tip record or a ruling; `since`, the entries a close of the branch's Epic must come after to
     explain the move, each of which gave a commit for the ref: under the id of an Epic the latest start of one of its
-    stories, and under _ANY_EPIC the latest entry of a creation or a remediation commit, else the first entry of all; and
+    stories, and under _ANY_EPIC the latest entry of a creation or a remediation commit, else the segment-open entry; and
     `recreated`, whether an entry shows that the branch was deleted and created again between the two."""
 
     base: str | None
@@ -3490,9 +3489,9 @@ def _tip_stands(entries: list[dict], rulings: list[dict]) -> tuple[dict[str, _St
         seen = tip if _is_commit(tip) else None
         held = stands.get(ref, _Stand())._replace(seen=seen, there=seen is not None, later=None)
         if seen is not None and source is not None:
-            # The first entry to give a commit counts for whichever Epic the branch is of. No close asks for the start of a
-            # story whose key names none.
-            epic = _epic_id_of(str(source.get("story"))) if held.since else _ANY_EPIC
+            # The segment-open entry counts for whichever Epic the branch is of, and a start for the Epic of its story alone:
+            # no close asks for the start of another Epic's story, or of one whose key names none.
+            epic = _ANY_EPIC if source is opened else _epic_id_of(str(source.get("story")))
             held = held._replace(base=seen, source=source, since={**(held.since or {}), epic: source}, given=True)
         stands[ref] = held
 
@@ -3668,12 +3667,16 @@ def _closed_since(closes: list[tuple[str, str, datetime]], branch: str, since: d
     """Whether one of `closes` (_epic_closes) is of the Epic of `branch` and was written after the entry of `since`, as a step
     holds them, that it must come after: the latest start of a story of that Epic, or where there is none the one every
     close must come after. One of that entry's own second is not known to come after it, and none is where the entry holds
-    no time that reads, or where there is no such entry."""
-    held = since or {}
-    for epic, name, closed in closes:
-        entry = held.get(epic, held.get(_ANY_EPIC, {}))
+    no time that reads. Where `since` holds starts of other Epics' stories alone, there is none it must come after, and any
+    close of that Epic explains the move; none does where `since` holds no entry."""
+    for epic, name, closed in closes if since else ():
+        if name != branch:
+            continue
+        entry = since.get(epic, since.get(_ANY_EPIC))
+        if entry is None:
+            return True
         given = ucg_records._written_at({"written_at": entry.get("written_at", entry.get("opened_at"))})
-        if name == branch and given is not None and closed > given:
+        if given is not None and closed > given:
             return True
     return False
 
