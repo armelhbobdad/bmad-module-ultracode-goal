@@ -2105,6 +2105,15 @@
       ],
       "outside": "56b44329a1b6ad48383c5d884eb050c3113c3ff7ec306298b274f59cec84a77c",
       "words": "the table of the close step's sentences pins the start of the list of the kinds no close can drop, and no longer the list with its four exits: test_integrity_kinds_in_texts.py holds the whole list, each kind with what ends it, against the table in launch_steps.py; no test function changed"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed",
+        "reviewed list extended"
+      ],
+      "outside": "565a5d055f3f68819bca6efc178b67d7c8b2cf2aac00dc5269dc588b2c74957e",
+      "words": "the list of reviewed sentences holds the new text of two of them: the preflight one on a launch due on an unfinished segment, which no longer says what a launch may do over a damaged pin, and the troubleshooting one on a setting that keeps the hooks from running, which names more of them; neither speaks of the evidence commit"
     }
   ]
 }

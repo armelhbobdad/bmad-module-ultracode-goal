@@ -2861,8 +2861,9 @@ _HOOK_REJECTION_SENTENCES = {
         # segment, which reads the local settings file with UCG's own hook
         # commands left out and refuses the launch where another pinned file
         # changed; it refuses a launch, not a commit, and says nothing of the
-        # evidence commit or of a hook's rejection of one.
-        ("A launch due on a latest segment with no completed launch and no step-lo", "b4ec8815afc6"),
+        # evidence commit or of a hook's rejection of one. Reviewed again: what
+        # a launch may do over a damaged pin is a sentence of its own now.
+        ("A launch due on a latest segment with no completed launch and no step-lo", "6f2fed6470dc"),
     ),
     "SKILL.md": (
         ("An Epic whose stories all read `done` while a story's `.evidence-owed-<s", "a5bb6b9a9f94"),
@@ -2890,8 +2891,9 @@ _HOOK_REJECTION_SENTENCES = {
         # Reviewed (#211): what keeps a session from running the hooks once
         # preflight's probe was not refused, and what another reason from the
         # guard on that probe means; each is cleared by the operator before a
-        # new invocation, and neither names the evidence commit.
-        ("- **A setting that keeps the file's hooks from running.** When a resumed", "50d3dce3619b"),
+        # new invocation, and neither names the evidence commit. Reviewed again
+        # when it gained more of what keeps the hooks from running.
+        ("- **A setting that keeps the file's hooks from running.** When a resumed", "99d7fb2766b5"),
         ("- **The probe refused for another reason.** Any guard reason other than ", "a12f53e23685"),
         # Reviewed (#211 review 2): a probe result that names another hook's
         # command in brackets and holds no guard reason is that hook's

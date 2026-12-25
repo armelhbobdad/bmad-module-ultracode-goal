@@ -11,7 +11,7 @@ The script resolves the gate artifact from the trace output directory:
 
 1. It looks for a trace-report markdown whose frontmatter records the slim gate file (keys `gateDecisionFile` / `gateDecisionPath` / `gate_decision_path`), defaulting to `<trace-output>/gate-decision.json`.
 2. If that slim file is absent, it falls back to the always-written `e2e-trace-summary.json` and lifts the gate fields from it. **The slim file's absence is normal, not a failure**: TEA only writes it when the run is gate-eligible and the decision is PASS/CONCERNS/FAIL/WAIVED.
-3. If neither file is present, or the run carries no gate fields, `gate_status` is `NOT_EVALUATED`.
+3. If neither file is present, or the run carries no gate fields, `gate_status` is `NOT_EVALUATED`. So it is, whatever the two files hold, on a per-story call while the repository's pin is damaged or cannot be read: the reason says so and names the way out.
 
 **`--story` scopes that resolution, and fails closed when it matches nothing.** Because one run gates many stories, the trace directory usually names its artifacts per story (`trace-2-1.md`, `gate-decision-4.json`). Passing `--story <id>` selects that story's artifacts. If the directory is named per story and the id matches none of them, the script does **not** fall back to an unscoped read: it returns `NOT_EVALUATED` with a reason naming the absent story, which routes to `escalate`. That matters because the fallback used to fire, so a story that produced no trace artifacts at all silently resolved a *neighbouring* story's decision and could report `PASS` / `advance` having been evaluated by nothing. The documented single-story fallback is untouched: a directory whose candidates are all generically named (`trace.md`, `gate-decision.json`) still resolves unscoped, so a single-story trace directory behaves as it always did. One exception: a `gate-decision.json` whose `target` names another story is that story's decision, so for the story asked about it counts as none, and the result is `NOT_EVALUATED`. The same holds for the Epic-level gate, which passes the epic's own id via `--story`: a `gate-decision.json` whose `target` names a story of the epic is not the epic's decision. That id is matched against trailing name components, so epic `4` resolves `gate-decision-4.json` and never its child story `4-1`, and an epic with no artifact of its own escalates rather than borrowing one.
 
@@ -50,7 +50,7 @@ The gate status maps to a verdict (`GATE_VERDICT` in the script):
 | `WAIVED` | `advance` | story passes; move to the next story |
 | `CONCERNS` | `defer` | append non-blocking items to the ledger, then advance anyway |
 | `FAIL` | `reloop` | hand the findings to `ucg-dev-story` as a fix round, re-run the story within the limit on failed rounds |
-| `NOT_EVALUATED` | `escalate` | stop: the gate could not be read |
+| `NOT_EVALUATED` | `escalate` | stop: the gate could not be read, or the repository's pin is damaged |
 
 Any unrecognized status escalates (the script's `GATE_VERDICT.get(gate_status, "escalate")` default), with a `reasons` entry noting it.
 

@@ -56,7 +56,7 @@ skills/ultracode-goal/
 ├── scripts/                       # Deterministic truth (kernel start form once pinned; `uv run` in 8.0.0's form)
 │   ├── preflight_check.py         #   mechanical preflight facts + blocker budget
 │   ├── rearm.py                   #   the one recovery command, typed in a terminal when UCG's armed hooks cannot start or refuse their own start: re-arms them in the kernel start form, else refuses
-│   ├── run_launch.py              #   launches a run: creates the Epic branch where it is absent, records the run's session and its `claude` process from the guard's handoff slot, and closes each run whose process is gone; with `--end`, ends the session's run and records its last story's outcome, and with `--end --epic-close` also closes its Epic once the roll-up passes
+│   ├── run_launch.py              #   launches a run: creates the Epic branch where it is absent, records the run's session and its `claude` process from the guard's handoff slot, and closes each run whose process is gone; with `--end`, ends the session's run and records its last story's outcome, and with `--end --epic-close` also closes its Epic once the roll-up passes, unless the pin is damaged
 │   ├── remediation_commit.py      #   commits the tracked changes there are before a run's first story, on the Epic branch, and records the branch's move
 │   ├── resolve_write.py           #   the one writer of an operator's decisions: a step's records, then the step-log entry that names them, its answer read from a file; the guard refuses its call from an agent, a headless run's session and a session in the middle of a story
 │   ├── gate_eval.py               #   gate status -> verdict (the completion authority)
@@ -91,7 +91,7 @@ skills/ultracode-goal/
 │   ├── lib/mem_common.py          #   shared Cross-Session Recall primitives and the run store
 │   ├── lib/metrics_sources.py     #   the release that first ships the source of each line of the boundary summary, and how many gated stories a release asks of a segment
 │   ├── lib/native_windows.py      #   the refusal on native Windows every kernel script calls first, and the hooks' warning
-│   ├── lib/pin_common.py          #   the pin library: has_pin, opt_in_state, the manifest, the pin and pin-history writer
+│   ├── lib/pin_common.py          #   the pin library: has_pin, opt_in_state, which files of a damaged pin are at fault and why (read_state, witnesses), the manifest and what differs from the pinned one (read_pin, differences), the pin and pin-history writer
 │   ├── lib/record_io.py           #   atomic record writes, locked log appends, canonical hashes, schema-aware reads
 │   ├── lib/segment_summary.py     #   computes the boundary summary from UCG's records, read-only, and renders it, for boundary_summary.py, /ucg-status and the boundary declaration, which stores it; also lists the pin breaks and re-arms a segment launch and the close of an Epic print
 │   ├── lib/settings_layers.py     #   reads Claude Code's settings layers, the options of a session's claude process and its mods folder: what can keep UCG's hooks from running
