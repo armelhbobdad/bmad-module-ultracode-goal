@@ -13,6 +13,7 @@ elsewhere.
 - A run id is ``epic-<Epic id>-<UTC>``: one run of one Epic, named by the
   Epic's id and the time the run started. The Epic id is letters, digits, dots,
   underscores and hyphens, with no two dots in a row, so the id names a file.
+- ``epic_id_of`` reads the id of its Epic from a story's key.
 - A segment id is ``seg-<UTC>``: one segment of a run, named by the time it
   started.
 - ``<UTC>`` is ISO 8601's basic form in UTC to the second,
@@ -65,6 +66,16 @@ def run_id(epic: str, moment: datetime | None = None) -> str:
     if not RUN_ID.fullmatch(minted):
         raise ValueError(f"{epic!r} is not an Epic id a run id takes")
     return minted
+
+
+def epic_id_of(story_key: str) -> str | None:
+    """Epic id = the number prefix before the first separator (`-` or `.`).
+
+    `1-1-user-authentication` -> "1", `2.3` -> "2". Non-story rows that carry no
+    leading number (none in practice) map to None and are skipped by the caller.
+    """
+    match = re.match(r"^(\d+)", story_key)
+    return match.group(1) if match else None
 
 
 def segment_id(moment: datetime | None = None) -> str:

@@ -1320,6 +1320,9 @@ def attested(common_dir, path, entries: list[dict]) -> list[dict]:
 TIP_RULING_KEY = "tip_ruling"
 FURTHER_BRANCHES_KEY = "further_epic_branches"
 LOST_RECORD_KEY = "lost_record"
+# Where git keeps a local branch, whose name comes after it, and what the last fetch of a remote left of a branch: the
+# remote's name and the branch's come after it.
+LOCAL_BRANCH, REMOTE_TRACKING = "refs/heads/", "refs/remotes/"
 # Why a record that a ruling wrote anew is lost all the same.
 _NOT_NAMED = "a tip ruling wrote it anew, and no entry of the step log names it, as after a call that was stopped"
 
@@ -1348,6 +1351,25 @@ def opening_entry(entries: list[dict]) -> dict | None:
             if all(isinstance(entry.get(key), dict) for key in ("epic_branch", "protected_branches")):
                 return entry
     return None
+
+
+def ref_of(key: str) -> str:
+    """The full name of the ref whose commit an entry of a tip record holds under `key`."""
+    return key if key.startswith(REMOTE_TRACKING) else f"{LOCAL_BRANCH}{key}"
+
+
+def opened_tips(opened: dict) -> dict:
+    """The commits the entry `opened` (opening_entry) holds, by the full name of the ref, those of the further Epic branches
+    a tip ruling wrote among them. One an earlier release wrote holds none of a remote's copies."""
+    epic = opened["epic_branch"]
+    further, copies = opened.get(FURTHER_BRANCHES_KEY), opened.get("remote_tracking")
+    held = {
+        **({epic["name"]: epic.get("tip")} if isinstance(epic.get("name"), str) else {}),
+        **(further if isinstance(further, dict) else {}),
+        **opened["protected_branches"],
+        **(copies if isinstance(copies, dict) else {}),
+    }
+    return {ref_of(key): tip for key, tip in held.items()}
 
 
 def _refuse_a_newer_line(path: Path) -> None:

@@ -1182,15 +1182,14 @@ def _plain(held):
 def _readings(pinned: _Pinned, run: dict, guard) -> dict:
     """What each reader of the tip record makes of it, the process of each entry aside."""
     records = _records()
-    import preflight_check
     import remediation_commit
     import resolve_write
     import run_launch
-    from lib import boundary, launch_steps, segment_summary
+    from lib import boundary, branch_tips, launch_steps, segment_summary
 
     common, segment = Path(os.path.realpath(pinned.common_dir)), pinned.segment
     entries, whole = records.run_entries(common, run), launch_steps.tip_record(common, segment)
-    stands, open_incidents = preflight_check._tip_stands(whole.entries, [])
+    stands, open_incidents = branch_tips.tip_stands(whole.entries, [])
     [launch] = [json.loads(line) for line in (common / "ucg" / "run-history.jsonl").read_text(encoding="utf-8").splitlines()]
     seen = {
         "tip-entries": records.tip_entries(common, segment),
@@ -1205,9 +1204,9 @@ def _readings(pinned: _Pinned, run: dict, guard) -> dict:
         ],
         "the-guards-open-story": guard._unclosed_story(guard._run_entries(str(common), run)),
         "tip-record": [whole.entries, whole.lost, whole.untold],
-        "tip-incidents": [preflight_check.tip_incidents(whole.entries), open_incidents],
+        "tip-incidents": [branch_tips.tip_incidents(whole.entries), open_incidents],
         "tip-stands": {ref: [stand.base, stand.seen, stand.there] for ref, stand in stands.items()},
-        "judged-tips": [preflight_check._judged_tips(entry) for entry in whole.entries],
+        "judged-tips": [branch_tips.judged_tips(entry) for entry in whole.entries],
         "starts-of-the-listing": [[start.segment, start.entry, start.rounds] for start in resolve_write._starts_in(common, segment)],
         "closing-of-the-run": run_launch._closing(common, launch, run),
         "starts-of-the-epic": [run_launch._starts_a_story_of("61", entry) for entry in whole.entries],

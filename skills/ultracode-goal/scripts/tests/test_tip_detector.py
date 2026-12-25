@@ -120,16 +120,20 @@ def _row(name: str) -> dict:
     return rows[name]
 
 
-def _kernel(tmp_path: Path, *changes: tuple[str, str], script: str = "preflight_check.py") -> Path:
+# The scripts a story start judges the branches by.
+_DETECTOR = ("preflight_check.py", "lib/branch_tips.py")
+
+
+def _kernel(tmp_path: Path, *changes: tuple[str, str], script: str | None = None) -> Path:
     """The scripts folder of a copy of the kernel with each of `changes`, a text and what stands in its place, made in its
-    `script`."""
+    `script`, or where none is named in the one of _DETECTOR that holds the text."""
     scripts = _copy_of_scripts(tmp_path / f"sample-kernel-{len(list(tmp_path.glob('sample-kernel-*')))}")
-    source = scripts / script
-    text = source.read_text(encoding="utf-8")
     for old, new in changes:
-        assert text.count(old) == 1, f"{script} holds {old!r} {text.count(old)} times, not once"
-        text = text.replace(old, new)
-    source.write_text(text, encoding="utf-8")
+        sources = [scripts / name for name in (_DETECTOR if script is None else (script,))]
+        held = {source: source.read_text(encoding="utf-8").count(old) for source in sources}
+        assert sum(held.values()) == 1, f"{[source.name for source in sources]} hold {old!r} {list(held.values())} times, not once"
+        [source] = [source for source, count in held.items() if count]
+        source.write_text(source.read_text(encoding="utf-8").replace(old, new), encoding="utf-8")
     return scripts
 
 

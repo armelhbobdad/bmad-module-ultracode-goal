@@ -1141,7 +1141,7 @@ _PLACES = {
     (f"ultracode-goal/scripts/{_WRITER}", "_pin_break"),
     (f"ultracode-goal/scripts/{_WRITER}", "_step_entries"),
     (f"ultracode-goal/scripts/{_WRITER}", "_tip_ruling"),
-    ("ultracode-goal/scripts/preflight_check.py", "_tip_rulings"),
+    ("ultracode-goal/scripts/lib/branch_tips.py", "_tip_rulings"),
     ("ultracode-goal/scripts/preflight_check.py", "_untold_ruling"),
     _WRITER_PLACE,
 }

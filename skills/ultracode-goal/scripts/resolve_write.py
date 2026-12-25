@@ -107,7 +107,7 @@ step takes one commit alone, the one the latest story start that judged it found
 there, since a commit no start recorded has no incident on record that the ruling
 could accept. The ruling accepts every open incident of a ref it names, and none
 of another. What is open is told from the current segment's tip record as a story
-start tells it (``preflight_check.tips_on_record``). An answer it does not take is
+start tells it (``branch_tips.tips_on_record``). An answer it does not take is
 refused, exit 2, with the open incidents, the line it takes for each ref and what
 the answer lacks; that refusal is also how the operator gets the list. With no
 open incident it refuses, exit 1, whatever the answer says. The step writes one
@@ -312,7 +312,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from lib import boundary, escalations, git_call, ids, launch_steps, pin_common, record_io, ucg_records, vocab
+from lib import boundary, branch_tips, escalations, git_call, ids, launch_steps, pin_common, record_io, ucg_records, vocab
 
 _NOTHING = "resolve_write.py recorded no decision"
 # What the refusal of a call with no handoff slot says where no segment launch has pinned the repository: the launch that
@@ -662,11 +662,9 @@ def _tip_ruling(call: Call) -> Step:
     """The operator's ruling on branches that moved with nothing to explain it: for each ref the answer names, the commit
     the latest story start that judged it found there is accepted, with every open incident of that ref; one of a ref it
     does not name stays open. What stands open is told from the tip record as a story start tells it
-    (preflight_check.tips_on_record), and before the answer is read: with nothing open there is nothing to accept,
+    (branch_tips.tips_on_record), and before the answer is read: with nothing open there is nothing to accept,
     whatever the answer says. The record names the last entry of the tip record, after which it takes its place. Where the
     tip record is lost, as a story start tells that too (launch_steps.tip_record), the ruling writes it anew (_write_over)."""
-    import preflight_check  # noqa: PLC0415  (sibling script, path set above)
-
     common_dir = call.common_dir
     segment, log = _segment_in_use(common_dir), ucg_records.record_path("step-log", common_dir)
     launch_steps.refuse_special_file(log)
@@ -678,7 +676,7 @@ def _tip_ruling(call: Call) -> Step:
     if found.lost is not None:
         return _write_over(call, segment, found)
     entries = found.entries
-    stands, incidents = preflight_check.tips_on_record(common_dir, segment, entries)
+    stands, incidents = branch_tips.tips_on_record(common_dir, segment, entries)
     if not incidents:
         raise CallSpent(
             f"the tip record of the segment {segment} holds no open incident, so there is nothing to accept. A branch that "
@@ -782,8 +780,6 @@ def _write_over(call: Call, segment: str, found: launch_steps.TipRecord) -> Step
     writes the record anew from those: the entry a launch opens it with, which says that a ruling wrote it, and what was lost.
     One that a stopped call wrote so, of the same commits, is named as it stands. Nothing is taken over from the lost record,
     which is kept beside the new one. Where the launch of the segment did not complete there is nothing to rule on."""
-    import preflight_check  # noqa: PLC0415  (sibling script, path set above)
-
     common_dir, path = call.common_dir, found.path
     lost = f"the tip record of the segment {segment}, {path}, is lost: {found.lost}"
     if launch_steps.unfinished(common_dir, segment):
@@ -795,19 +791,19 @@ def _write_over(call: Call, segment: str, found: launch_steps.TipRecord) -> Step
     root = launch_steps.project_root_of(common_dir, segment, launch_steps.top_level(os.getcwd()))
     launched, of_runs = _launched_epics(common_dir, segment)
     epic, protected = launch_steps.epic_branch(values, launched), pin_common.recorded_protected_branches(values)
-    out, remote = preflight_check._assert_branch(root, launch_steps.epic_branch(values, ""), tuple(protected)), None
-    if in_use := preflight_check._remote_in_use(common_dir, segment):
+    out, remote = branch_tips.branch_check(root, launch_steps.epic_branch(values, ""), tuple(protected)), None
+    if in_use := branch_tips.remote_in_use(common_dir, segment):
         remote = in_use.name
     others = dict.fromkeys([*(launch_steps.epic_branch(values, one) for one in of_runs), *([out["current"]] if out["ok"] else [])])
     others = [name for name in others if name != epic]
-    tips = preflight_check._read_tips(root, preflight_check._tip_refs(epic, protected, remote, others))
+    tips = branch_tips.read_tips(root, branch_tips.tip_refs(epic, protected, remote, others))
     if tips is None:
         raise WriteRefused(
             f"{lost}, and git could not list the branches (`git for-each-ref` fails, or does not end in time), so where they "
             "stand now is not known. The way out: run it in a terminal, outside the session, and mend what it names"
         )
     others = [name for name in others if tips[name] is not None]
-    refs = preflight_check._tip_refs(epic, protected, remote, others)
+    refs = branch_tips.tip_refs(epic, protected, remote, others)
     takes = {ref.ref: tips[key] for key, ref in refs.items()}
     named, lacks = _accepted(call.answer, takes, every=True)
     if lacks is not None:
@@ -821,7 +817,7 @@ def _write_over(call: Call, segment: str, found: launch_steps.TipRecord) -> Step
         raise AnswerRefused("\n".join([form, *lines, f"What this answer lacks: {lacks}"]))
     was, aside = _what_was_lost(common_dir, segment, found)
     opened = {
-        **preflight_check.segment_open(segment, epic, protected, refs, tips),
+        **branch_tips.segment_open(segment, epic, protected, refs, tips),
         launch_steps.FURTHER_BRANCHES_KEY: {name: tips[name] for name in others},
         launch_steps.TIP_RULING_KEY: was,
     }

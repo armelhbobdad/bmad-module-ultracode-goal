@@ -312,7 +312,7 @@ exec '{git}' "$@"
 """
 # The limit of a kernel copy, so that no test waits for the shipped one.
 _SECONDS = 3
-_A_SHORT_LIMIT = ("_GIT_SECONDS = 30", f"_GIT_SECONDS = {_SECONDS}")
+_A_SHORT_LIMIT = ("GIT_SECONDS = 30", f"GIT_SECONDS = {_SECONDS}")
 
 
 def _over_ssh(pinned: _Moved, address: str = "sample-user@code.invalid:sample-hub.git") -> None:
