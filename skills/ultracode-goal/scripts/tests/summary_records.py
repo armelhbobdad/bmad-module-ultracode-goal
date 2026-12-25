@@ -268,8 +268,8 @@ class Records:
         entry = {"schema": 1, **self.opening(second), "further_epic_branches": {}, "tip_ruling": lost}
         self.tip().unlink(missing_ok=True)
         self.append(self.tip(), entry)
-        named = library().launch_steps.named_record(self.common, self.tip(), entry)
-        return self.decision(second, entry="tip-ruling", segment=self.segment, lost_record=lost, records=[named])
+        named, tips = library().launch_steps.named_record(self.common, self.tip(), entry), library().launch_steps.opened_tips(entry)
+        return self.decision(second, entry="tip-ruling", segment=self.segment, tips=tips, lost_record=lost, records=[named])
 
     def pin_break(self, second: int, *, stops: str = "", version: str = "9.0.0", ruling: dict | None = None, **changed) -> tuple[str, str]:
         """The records of a pin break of the current segment; the digests it pins over and pins. It `stops` before its

@@ -65,8 +65,9 @@ Then the launch writes, in this order:
    hooks.
    Where one fails after git made the branch, the branch keeps its entry, and
    the launch refuses with what the hook said: made again, it finds the branch.
-   Where the tip record is gone or closed to writes, the launch refuses before
-   git makes the branch; where the entry then cannot be written all the same,
+   Where the tip record is lost (``tip_record`` in ``lib/launch_steps.py``) or
+   closed to writes, the launch refuses before git makes the branch, and names
+   the tip ruling in ``/ucg-resolve`` or the file's rights; where the entry then cannot be written all the same,
    the branch stands with none, and the refusal names the branch and its tip.
 2. The closing entry and the run-end entry of each open run whose process is
    gone. The run-end entry goes into the run-history chain, ``<git common
@@ -175,6 +176,8 @@ one of these holds:
 It prints a fourth key, ``epic_close``: the ``epic``, whether it is ``closed``, each
 reason it is ``refused`` for, the ``rollup`` (its verdict, the gate status it read and
 its reasons), all the ``remediation_commits`` of the Epic branch with their paths,
+under ``remediation_commits_not_known`` one line for each segment of the Epic whose tip
+record a tip ruling wrote anew, since which of them the lost record held is not known,
 the ``step_log_entries`` since the last pin, and the ``breaks_and_rearms``: every pin
 break and re-arm (``break_and_rearm_listing`` in ``lib/segment_summary.py``) of each
 segment a run of the Epic was launched in or a story of the Epic was started in, and
@@ -516,8 +519,8 @@ def _on_epic_branch(common_dir: Path, segment: str, epic: str, named_base: str |
     else:
         base = _base(branch, current, pin_common.recorded_protected_branches(values), named_base)
         record = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
-        if closed := launch_steps.unwritable_tip_record(record, "the Epic branch's"):
-            raise LaunchRefused(f"git was not asked to make the Epic branch {branch}: {closed}. Make it one this account can write")
+        if closed := launch_steps.tip_record_takes_no_entry(common_dir, segment, "the Epic branch's"):
+            raise LaunchRefused(f"git was not asked to make the Epic branch {branch}: {closed}")
         moving = _submodules_to_move(top, branch, left, base)
         created, done = True, _create(branch, base)
         # A hook that fails after git made the branch leaves the branch there.
@@ -778,6 +781,14 @@ def _starts_a_story_of(epic: str, entry: dict) -> bool:
     return entry.get("entry") == ucg_records.STORY_START_ENTRY and preflight_check._epic_id_of(str(entry.get("story"))) == epic
 
 
+def _remediation_not_known(common_dir: Path, segment: str | None, epic: str) -> list[str]:
+    """One line for each segment of the Epic (_segments_of) whose tip record a tip ruling wrote anew: which remediation
+    commits the lost record held is not known (launch_steps.written_anew)."""
+    named = [(name, ucg_records.tip_entries(common_dir, name)) for name in _segments_of(common_dir, segment, epic)]
+    said = [(name, launch_steps.written_anew(entries)) for name, entries in named]
+    return [f"{ucg_records.record_path('tip-record', common_dir, segment_id=name)}: {line}" for name, line in said if line]
+
+
 def _remediation(common_dir: Path, segment: str | None, epic: str) -> tuple[list[dict], str]:
     """Every remediation commit of the branch of the Epic `epic`, in the order they were made, in any segment; and why
     they refuse the close of the Epic, empty where they do not."""
@@ -811,10 +822,9 @@ def _steps_since_the_pin(common_dir: Path, segment: str | None) -> list[dict]:
     return entries[start:]
 
 
-def _breaks_and_rearms(common_dir: Path, segment: str | None, epic: str) -> list[dict]:
-    """The pin breaks and re-arms (segment_summary.break_and_rearm_listing) of each segment a run of the Epic `epic` was
-    launched in, as its launch entry's run id names the Epic, or a story of it was started in, and of the current one,
-    `segment`: each segment once, in order."""
+def _segments_of(common_dir: Path, segment: str | None, epic: str) -> list[str]:
+    """Each segment a run of the Epic `epic` was launched in, as its launch entry's run id names the Epic, or a story of it
+    was started in, and the current one, `segment`: each once, in order."""
     chain = launch_steps.read_log(ucg_records.record_path("run-history", common_dir), _CHAIN_SCHEMA)
     named = {segment}
     for entry in chain:
@@ -823,8 +833,12 @@ def _breaks_and_rearms(common_dir: Path, segment: str | None, epic: str) -> list
     for name in _tip_segments(common_dir):
         if any(_starts_a_story_of(epic, entry) for entry in ucg_records.tip_entries(common_dir, name)):
             named.add(name)
-    of_the_epic = sorted(name for name in named if isinstance(name, str) and ids.SEGMENT_ID.fullmatch(name))
-    return segment_summary.break_and_rearm_listing(common_dir, of_the_epic)
+    return sorted(name for name in named if isinstance(name, str) and ids.SEGMENT_ID.fullmatch(name))
+
+
+def _breaks_and_rearms(common_dir: Path, segment: str | None, epic: str) -> list[dict]:
+    """The pin breaks and re-arms (segment_summary.break_and_rearm_listing) of each segment of the Epic (_segments_of)."""
+    return segment_summary.break_and_rearm_listing(common_dir, _segments_of(common_dir, segment, epic))
 
 
 def _rollup(common_dir: Path, segment: str | None, run: dict) -> tuple[dict | None, str]:
@@ -902,6 +916,11 @@ def _close_epic(common_dir: Path, segment: str | None, run: dict) -> dict:
 
     closed, rollup = ucg_records._epic_closed(common_dir, run), None
     commits, standing = attempt("the remediation commits of the Epic branch cannot be read", _remediation, segment, run["epic"]) or (None, "")
+    # What keeps that listing from being read has refused the close under one of the two beside it.
+    try:
+        not_known = _remediation_not_known(common_dir, segment, run["epic"])
+    except (record_io.RecordError, OSError):
+        not_known = None
     steps = attempt("the step-log entries since the last pin cannot be read", _steps_since_the_pin, segment)
     breaks = attempt("the pin breaks and re-arms of the Epic's segments cannot be read", _breaks_and_rearms, segment, run["epic"])
     if not closed:
@@ -917,6 +936,7 @@ def _close_epic(common_dir: Path, segment: str | None, run: dict) -> dict:
         "refused": [] if closed else refused,
         "rollup": rollup,
         "remediation_commits": commits,
+        "remediation_commits_not_known": not_known,
         "step_log_entries": steps,
         "breaks_and_rearms": breaks,
     }

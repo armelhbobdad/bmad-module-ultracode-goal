@@ -253,7 +253,6 @@ import re
 import shlex
 import stat
 import subprocess
-import sys
 import tempfile
 from pathlib import Path
 from typing import NamedTuple
@@ -1132,13 +1131,40 @@ def in_the_way(error: OSError, where) -> str | None:
 # ---------------------------------------------------------------------------
 
 
-def unwritable_tip_record(record, whose: str) -> str:
-    """Why the tip record `record`, which the segment's launch made, takes no entry: it is gone or closed to writes;
-    empty where it takes one. A script that has git move a branch asks first, so that no move is left without the entry
-    that says so; `whose` names what the entry is of."""
-    if os.access(record, os.W_OK):
+def lost_tip_record(common_dir, segment: str, record: TipRecord) -> str:
+    """What every refusal says of the tip record `record` of `segment`, which is lost (tip_record), with the way out, the tip
+    ruling first; empty where it is not lost."""
+    if record.lost is None:
         return ""
-    return f"the record {whose} entry goes into is gone or cannot be written: {record}"
+    return f"the tip record of the segment, {record.path}, is lost: {record.lost}. Way out: {way_out_of_a_lost_record(common_dir, segment, record.lost)}"
+
+
+def way_out_of_a_lost_record(common_dir, segment: str, lost: str) -> str:
+    """The way out of a tip record of `segment` that is lost for the reason `lost`, which leads back to the call: the tip
+    ruling that writes it anew, and beside it the file's own rights where this account may not read it; or, where the launch
+    of the segment did not complete, the launch that is due."""
+    again = "then make the same call again"
+    if unfinished(common_dir, segment):
+        return f"the launch of that segment did not complete, so there is nothing to rule on: {DUE_LAUNCH}, and opens a tip record of its own, {again}"
+    ruling = (
+        "a tip ruling in `/ucg-resolve`, by which the operator accepts the commits the branches stand at now and which writes that "
+        f"record anew, {again}. Where UCG's guard refuses that step in this session, answer it from a new Claude Code session"
+    )
+    # A start appends to that record, so its rights are to be put back for writes as well.
+    return f"{ruling}. Or {ucg_records.WRITABLE_WAY_OUT}, {again}" if lost.startswith(_CANNOT_BE_READ) else ruling
+
+
+def tip_record_takes_no_entry(common_dir, segment: str, whose: str) -> str:
+    """Why the tip record of `segment`, which its launch made, takes no entry, with the way out: it is lost (tip_record), a
+    newer UCG release wrote in it, or it is closed to writes; empty where it takes one. A script that has git move a branch
+    asks first, so that no move is left without the entry that says so; `whose` names what the entry is of."""
+    try:
+        record = tip_record(common_dir, segment)
+    except ucg_records.UnreadRecord as newer:
+        return str(newer)
+    if record.lost is not None or os.access(record.path, os.W_OK):
+        return lost_tip_record(common_dir, segment, record)
+    return f"the record {whose} entry goes into cannot be written: {record.path}. Way out: {ucg_records.WRITABLE_WAY_OUT}, then make the same call again"
 
 
 def write_segment_record(common_dir, segment_id: str, entries: list[dict]) -> None:
@@ -1329,6 +1355,8 @@ LOST_RECORD_KEY = "lost_record"
 # Where git keeps a local branch, whose name comes after it, and what the last fetch of a remote left of a branch: the
 # remote's name and the branch's come after it.
 LOCAL_BRANCH, REMOTE_TRACKING = "refs/heads/", "refs/remotes/"
+# How the reason of a record starts that the system refuses this account.
+_CANNOT_BE_READ = "it cannot be read"
 # Why a record that a ruling wrote anew is lost all the same.
 _NOT_NAMED = "a tip ruling wrote it anew, and no entry of the step log names it, as after a call that was stopped"
 
@@ -1378,6 +1406,18 @@ def opened_tips(opened: dict) -> dict:
     return {ref_of(key): tip for key, tip in held.items()}
 
 
+def written_anew(entries: list[dict]) -> str:
+    """What a listing of the remediation commits says where a tip ruling wrote the tip record of `entries` anew; empty where
+    none did."""
+    opened = opening_entry(entries)
+    if opened is None or TIP_RULING_KEY not in opened:
+        return ""
+    return (
+        f"a tip ruling wrote the tip record of {opened['segment']} anew at {opened.get('opened_at')}: which remediation commits the "
+        "lost record held is not known"
+    )
+
+
 def _refuse_a_newer_line(path: Path) -> None:
     """Raise ucg_records.UnreadRecord where a whole line of the tip record at `path` carries a schema a newer UCG release
     wrote, whatever else is wrong with that record."""
@@ -1413,7 +1453,7 @@ def tip_record(common_dir, segment: str, path=None) -> TipRecord:
         # The first of its words: the rest are the way out of a log that is put back by hand.
         return _lost_record(path, str(refusal).removeprefix(f"{path}: ").partition("; ")[0])
     except OSError as error:
-        return _lost_record(path, f"it cannot be read ({error.strerror or error})")
+        return _lost_record(path, f"{_CANNOT_BE_READ} ({error.strerror or error})")
     if not entries:
         return _lost_record(path, "it holds no entry" if os.path.lexists(path) else "it is gone")
     opened = opening_entry(entries)
@@ -1434,7 +1474,7 @@ def tip_record(common_dir, segment: str, path=None) -> TipRecord:
     except record_io.RecordError as refusal:
         return TipRecord(path, entries, opened, untold=str(refusal).removeprefix(f"{log}: "))
     except OSError as error:
-        return TipRecord(path, entries, opened, untold=f"it cannot be read ({error.strerror or error}); {ucg_records.READABLE_WAY_OUT}")
+        return TipRecord(path, entries, opened, untold=f"{_CANNOT_BE_READ} ({error.strerror or error}); {ucg_records.READABLE_WAY_OUT}")
     return TipRecord(path, entries, opened) if counts else _lost_record(path, _NOT_NAMED)
 
 

@@ -42,7 +42,8 @@ It exits 1 and commits nothing:
   commands;
 - where a path holds a conflict, where the branch holds no commit yet, where the
   segment, its tip record or the run-history chain does not read, and where the
-  tip record is gone or closed to writes;
+  tip record is lost (``tip_record`` in ``lib/launch_steps.py``) or closed to
+  writes. The way out of a lost one is the tip ruling in ``/ucg-resolve``;
 - where git refuses, a hook of the repository's among the reasons. What was
   staged before stays staged then.
 
@@ -264,13 +265,6 @@ def _commit(message: str) -> subprocess.CompletedProcess:
     return git_call(["git", *identity, "commit", "--all", "--file=-"], cwd=None, write=True, input=os.fsencode(message))
 
 
-def _writable(record: Path) -> None:
-    """Refuse, before git makes the commit, where the tip record `record`, which the segment's launch made, is gone or
-    closed to writes."""
-    if closed := launch_steps.unwritable_tip_record(record, "the commit's"):
-        raise RemediationRefused(f"{_NOTHING}: {closed}. Once it can, make the same call again.")
-
-
 def _record(record: Path, branch: str, old: str, new: str) -> list[str]:
     """Append the entry of the move of `branch` from `old` to `new` to the tip record `record`; the paths it names."""
     try:
@@ -301,15 +295,20 @@ def _remediate(message: str, common_dir: Path, session_id: str, claude: ucg_reco
         protected = pin_common.recorded_protected_branches(launch_steps.recorded_workflow_values(common_dir, segment))
         changes, conflicts = _changes()
         in_the_way = _in_the_way(branch, protected, conflicts)
-        # Asked first: its ways out hold whatever else is in the way, and those of the others do not hold after a start.
-        if _story_started(common_dir, segment, session_id, claude):
+        # The story starts are read from the tip record, so one that is lost is told before them.
+        lost = launch_steps.lost_tip_record(common_dir, segment, launch_steps.tip_record(common_dir, segment))
+        if lost and _to_commit(changes):
+            raise RemediationRefused(f"{_NOTHING}: {lost}.")
+        # Asked next: its ways out hold whatever else is in the way, and those of the others do not hold after a start.
+        if not lost and _story_started(common_dir, segment, session_id, claude):
             raise RemediationRefused(_after_a_start(in_the_way, changes, message))
         if in_the_way:
             raise RemediationRefused(f"{_NOTHING}: {in_the_way}")
         if not _to_commit(changes):
             return {"committed": False, "branch": branch, "old_tip": old, "new_tip": old, "paths": []}
         record = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
-        _writable(record)
+        if closed := launch_steps.tip_record_takes_no_entry(common_dir, segment, "the commit's"):
+            raise RemediationRefused(f"{_NOTHING}: {closed}.")
         done = _commit(message)
         new = _head()
         paths = _record(record, branch, old, new) if new != old else []
@@ -346,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
         ucg_records.StateRootError,
         launch_steps.StateRootUnmade,
         record_io.RecordError,
+        ucg_records.UnreadRecord,
         OSError,
     ) as error:
         said = str(error).rstrip(".")

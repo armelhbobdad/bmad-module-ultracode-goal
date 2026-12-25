@@ -27,6 +27,9 @@ absent, with a creation entry in the tip record, and switches to it.
   launch exits 1, names `--base` and writes nothing.
 - `test_refused_where_git_cannot_switch`: so does one whose checkout git cannot
   move, with git's own words.
+- `test_no_branch_is_made_where_the_tip_record_takes_no_entry`: nor does git
+  make the branch where that record is lost or closed to writes; the launch
+  names the tip ruling, or the file's rights.
 - `test_branch_made_beside_a_failing_hook_keeps_its_entry`: where the
   repository's own hook fails after git made the branch, the branch has its
   entry and no run is recorded, and the same launch made again goes through.
@@ -204,6 +207,35 @@ def test_refused_where_git_cannot_switch(launch_repository, tmp_path):
     assert changed == []
     assert "sample.txt" in said
     assert pinned.on() == ("main", before["main"])
+
+
+_RULING = "Way out: a tip ruling in `/ucg-resolve`, by which"
+# What stands at the path of the segment's tip record, None for nothing, and what the refusal says of it.
+_NO_RECORD = {
+    "gone": (None, ["is lost: it is gone", _RULING]),
+    "empty": (b"", ["is lost: it holds no entry", _RULING]),
+    "with-a-line-that-is-no-entry": (b"sample\n", ["is lost: line 1", _RULING]),
+    "closed-to-writes": (b"", ["cannot be written", "Way out: make it readable and writable for this account again"]),
+}
+
+
+@pytest.mark.parametrize("case", list(_NO_RECORD))
+def test_no_branch_is_made_where_the_tip_record_takes_no_entry(case, launch_repository, tmp_path):
+    if case == "closed-to-writes" and os.geteuid() == 0:
+        pytest.skip("root writes to a file that refuses writes")
+    pinned = _Pinned(launch_repository, tmp_path, branch=False, values=_VALUES)
+    before, tip = pinned.tips(), pinned.state_root / "tip" / f"{pinned.segment}.jsonl"
+    left, says = _NO_RECORD[case]
+    if case == "closed-to-writes":
+        tip.chmod(0o444)
+    elif left is None:
+        tip.unlink()
+    else:
+        tip.write_bytes(left + (tip.read_bytes() if left else b""))
+    changed, said = _changed_by_a_refused_launch(pinned)
+    assert (changed, pinned.tips()) == ([], before)
+    assert f"git was not asked to make the Epic branch {_BRANCH}: " in said and str(tip) in said
+    assert [text for text in says if text not in said] == []
 
 
 def test_branch_made_beside_a_failing_hook_keeps_its_entry(launch_repository, tmp_path):

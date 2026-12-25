@@ -3673,17 +3673,7 @@ def _tip_record_reasons(place: _Place, read: _TipRead, check: dict) -> list[str]
     out: the tip ruling that writes it anew, or, where the launch of the segment did not complete, the one that is due."""
     if check["ok"]:
         return []
-    if launch_steps.unfinished(place.common_dir, read.segment):
-        way = (
-            f"the launch of that segment did not complete, so there is nothing to rule on: {launch_steps.DUE_LAUNCH}, and opens "
-            f"a tip record of its own, {_CALL_AGAIN}"
-        )
-    else:
-        way = (
-            "a tip ruling in `/ucg-resolve`, by which the operator accepts the commits the branches stand at now and which "
-            f"writes that record anew, {_CALL_AGAIN}. Where UCG's guard refuses that step in this session, answer it from a new "
-            "Claude Code session"
-        )
+    way = launch_steps.way_out_of_a_lost_record(place.common_dir, read.segment, check[_UNREAD])
     return [
         f"{check['kind']}: the tip record of the segment, {check['record']}, is lost: {check[_UNREAD]}. What the branches did "
         "since the launch of the segment, and which story starts that record held, is not known. "

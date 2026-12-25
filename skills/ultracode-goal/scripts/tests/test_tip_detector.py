@@ -527,6 +527,8 @@ def _damaged(pinned: _Moved, way: str) -> str:
 
 
 def _lost_reason(path: Path, why: str, way_out: str = _BY_A_RULING) -> str:
+    if way_out == _BY_A_RULING and why.startswith("it cannot be read"):
+        way_out += ". Or make it readable and writable for this account again, then make the same call again"
     return (
         f"{_LOST_KIND}: the tip record of the segment, {path}, is lost: {why}. What the branches did since the launch of the "
         f"segment, and which story starts that record held, is not known. Way out: {way_out}. {_ESCALATE_FIRST}"

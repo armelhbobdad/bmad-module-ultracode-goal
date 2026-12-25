@@ -778,6 +778,10 @@ def _spoilt(path: Path) -> None:
     path.write_text("sample\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
 
 
+def _with_no_opening(path: Path) -> None:
+    path.write_text('{"schema": 1, "entry": "sample-entry"}\n' + path.read_text(encoding="utf-8"), encoding="utf-8")
+
+
 def _with_no_epic(path: Path) -> None:
     [entry] = _entries(path)
     path.write_text(json.dumps({key: value for key, value in entry.items() if key != "epic"}) + "\n", encoding="utf-8")
@@ -835,14 +839,17 @@ _STATES = {
     "a-declaration-added-by-hand": (_declared_by_hand, "a boundary declaration made at 2026-01-02T03:04:05Z stands in the step log"),
     "a-launch-that-did-not-complete": (_half_made, f"the launch of the segment {_LATER} did not complete, so there is none to end"),
     "another-run-in-a-story": (_another_in_mid_story, f"is in the middle of the story {_SECOND}, and the declaration would end the segment under it"),
-    "no-tip-record": (lambda p: _put_back(_tip_log(p), Path.unlink), "{tip}: it is absent"),
-    "an-empty-tip-record": (lambda p: _put_back(_tip_log(p), lambda path: path.write_bytes(b"")), "{tip}: it holds no entry"),
-    "a-tip-record-that-does-not-read": (lambda p: _put_back(_tip_log(p), _spoilt), "{tip}: line 1"),
+    "no-tip-record": (lambda p: _put_back(_tip_log(p), Path.unlink), "{tip}, is lost: it is gone"),
+    "an-empty-tip-record": (lambda p: _put_back(_tip_log(p), lambda path: path.write_bytes(b"")), "{tip}, is lost: it holds no entry"),
+    "a-tip-record-that-does-not-read": (lambda p: _put_back(_tip_log(p), _spoilt), "{tip}, is lost: line 1"),
+    "a-tip-record-with-no-opening-entry": (lambda p: _put_back(_tip_log(p), _with_no_opening), "{tip}, is lost: it does not open with"),
     "no-launch-plan-rows": (lambda p: _put_back(_segment_log(p, "plan-rows-launch"), Path.unlink), "{rows}: it is absent"),
     "launch-plan-rows-that-do-not-read": (lambda p: _put_back(_segment_log(p, "plan-rows-launch"), _spoilt), "{rows}: line 1"),
     "launch-plan-rows-of-no-epic": (lambda p: _put_back(_segment_log(p, "plan-rows-launch"), _with_no_epic), "{rows}: its last entry names no Epic"),
 }
 _WAITS = ("a-declaration-that-waits", "a-declaration-added-by-hand", "a-launch-that-did-not-complete")
+_ROWS = [state for state, (_brings, said) in _STATES.items() if said.startswith("{rows}")]
+_TIPS = [state for state, (_brings, said) in _STATES.items() if said.startswith("{tip}")]
 
 
 @pytest.mark.parametrize("state", list(_STATES))
@@ -853,7 +860,10 @@ def test_a_declaration_refused_and_its_way_out(state, launch_repository, tmp_pat
     line = _refused(pinned)
     assert said.format(tip=_tip_log(pinned), rows=_segment_log(pinned, "plan-rows-launch")) in line
     assert (_SPENT in line) is ("The way out: run the segment launch, preflight_check.py" in line) is (state in _WAITS)
-    if state not in (*_WAITS, "another-run-in-a-story"):
+    if state in _TIPS:
+        # The step of the tip ruling writes that record anew, so nothing is added by hand.
+        assert ". The way out: a tip ruling in `/ucg-resolve`, by which" in line and "the operator appends" not in line
+    if state in _ROWS:
         # Where the lines are lost, the line the operator adds ends the segment in place of the call.
         assert "put its lines back as UCG wrote them, outside the session, or, where they are lost, this step cannot write the entry" in line
         assert "so in place of this call the operator appends" in line
@@ -890,7 +900,7 @@ def test_a_refused_declaration_names_the_piece_the_step_log_ended_in(launch_repo
     mend = _put_back(_tip_log(pinned), Path.unlink)
     _by_hand(pinned, '{"schema": 1, "entry": "pin-br')
     done = pinned.session(_write(pinned, _ANSWER, kind=_KIND, **_ELSE)).done
-    assert (done.returncode, done.stdout) == (1, "") and f"{_tip_log(pinned)}: it is absent" in done.stderr
+    assert (done.returncode, done.stdout) == (1, "") and f"{_tip_log(pinned)}, is lost: it is gone" in done.stderr
     held = _log(pinned).read_bytes()
     assert set(json.loads(held.splitlines()[-1])) == {"schema", "cut_line"} and _written_boundaries(pinned) == []
     mend(pinned)
@@ -1056,7 +1066,9 @@ def test_a_declaration_waits_on_no_pipe(which, launch_repository, tmp_path, monk
     if held is not None:
         path.unlink()
     os.mkfifo(path)
-    with pytest.raises(ValueError, match="it is no regular file; move it aside") as refused:
+    # A pipe in the place of the tip record is a record that is lost, whose way out is the tip ruling.
+    said = "is lost: it is no regular file. The way out: a tip ruling" if which == "the-tip-record" else "it is no regular file; move it aside"
+    with pytest.raises(Exception, match=said) as refused:
         _asked_directly(pinned, monkeypatch, by_the_step=True)
     assert str(path) in str(refused.value)
     # The twin: a file in the place of the pipe, and the same call gives the records.

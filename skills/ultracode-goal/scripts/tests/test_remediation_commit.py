@@ -126,7 +126,7 @@ _UTC = "%Y-%m-%dT%H:%M:%SZ"
 _MESSAGE = "chore: commit the tracked changes made before the first story"
 # The script's two tests a twin takes out.
 _PROTECTED_TEST = "    if branch in protected:\n"
-_STARTED_TEST = "        if _story_started(common_dir, segment, session_id, claude):\n"
+_STARTED_TEST = "        if not lost and _story_started(common_dir, segment, session_id, claude):\n"
 _STILL_REFUSED = "the copy with that test taken out refuses as the script does, so something else refuses too"
 
 
@@ -944,6 +944,15 @@ def _unreadable_tip_record(pinned: _Pinned) -> None:
     pinned.tip_file.write_text("sample\n" + pinned.tip_file.read_text(encoding="utf-8"), encoding="utf-8")
 
 
+def _empty_tip_record(pinned: _Pinned) -> None:
+    pinned.tip_file.write_bytes(b"")
+
+
+def _tip_record_of_a_newer_release(pinned: _Pinned) -> None:
+    with open(pinned.tip_file, "a", encoding="utf-8") as log:
+        log.write('{"schema": 99, "entry": "sample-entry"}\n')
+
+
 def _unreadable_run_history(pinned: _Pinned) -> None:
     (pinned.copies / "run-history.jsonl").write_text('sample\n{"schema": 1}\n', encoding="utf-8")
 
@@ -954,6 +963,8 @@ def _closed_tip_record(pinned: _Pinned) -> None:
     pinned.tip_file.chmod(0o444)
 
 
+# What the refusal says of a tip record that is lost, after why it is.
+_RULING = ". Way out: a tip ruling in `/ucg-resolve`, by which"
 _UNEXPLAINED = {
     "on-no-branch": (_detached, "HEAD is on no branch"),
     "no-commit-yet": (_unborn, "sample-orphan holds no commit"),
@@ -961,10 +972,12 @@ _UNEXPLAINED = {
     "a-path-both-sides-added": (_stages(2, 3), "kept.txt"),
     "a-path-both-sides-deleted": (_stages(1), "kept.txt"),
     "no-segment": (_no_segment, "preflight_check.py"),
-    "a-tip-record-that-does-not-read": (_unreadable_tip_record, "line 1"),
+    "a-tip-record-that-does-not-read": (_unreadable_tip_record, "is lost: line 1"),
+    "an-empty-tip-record": (_empty_tip_record, f"is lost: it holds no entry{_RULING}"),
+    "a-tip-record-a-newer-release-wrote": (_tip_record_of_a_newer_release, "newer"),
     "a-run-history-that-does-not-read": (_unreadable_run_history, "run-history.jsonl"),
-    "a-tip-record-closed-to-writes": (_closed_tip_record, "cannot be written"),
-    "a-tip-record-that-is-gone": (_gone_tip_record, "is gone"),
+    "a-tip-record-closed-to-writes": (_closed_tip_record, "Way out: make it readable and writable for this account again"),
+    "a-tip-record-that-is-gone": (_gone_tip_record, f"is lost: it is gone{_RULING}"),
 }
 
 
@@ -981,6 +994,24 @@ def test_refused_where_no_commit_can_be_explained(case, launch_repository, tmp_p
     problems, done = _refusal_problems(pinned, guard, *gone, call)
     assert problems == []
     assert says in " ".join(done.stderr.split())
+
+
+def test_refused_where_this_account_cannot_read_the_tip_record(launch_repository, tmp_path):
+    """The rights of the file are a way out there, beside the tip ruling, which stands first."""
+    if os.geteuid() == 0:
+        pytest.skip("root reads a file that refuses reads")
+    pinned = _Pinned(launch_repository, tmp_path)
+    _dirty(pinned)
+    tip = pinned.head()
+    pinned.tip_file.chmod(0o000)
+    done = pinned.session(pinned.remediate())
+    pinned.tip_file.chmod(0o600)
+    assert (done.returncode, done.stdout, pinned.head(), pinned.entries("remediation")) == (1, "", tip, [])
+    said = " ".join(done.stderr.split())
+    ruling, _, rights = said.partition(". Or make it readable and writable for this account again, then make the same call again.")
+    assert f"is lost: it cannot be read (Permission denied){_RULING}" in ruling and rights == "", said
+    # And there it is, once the file reads again.
+    pinned.made(pinned.remediate())
 
 
 def test_refused_where_git_cannot_read_the_tree(launch_repository, tmp_path):

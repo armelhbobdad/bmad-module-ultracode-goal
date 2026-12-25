@@ -37,8 +37,9 @@ the one left is of the same second, since the time in it is the one a boundary
 pass is measured from.
 
 It refuses a segment whose launch did not complete, a second declaration before a
-launch consumed the first, a record it needs that is absent or does not read, and
-a live run of another session in the middle of a story. It also refuses while an
+launch consumed the first, a tip record that is lost (``tip_record`` in
+``lib/launch_steps.py``), whose way out is the tip ruling, any other record it
+needs that is absent or does not read, and a live run of another session in the middle of a story. It also refuses while an
 integrity incident of a branch is open, or while the segment's latest story start
 holds a move it could not judge: the launch after a declaration takes each branch
 where it stands, so nothing would tell of either any more.
@@ -106,8 +107,10 @@ def declaration(common_dir, session_id: str) -> tuple[str, list[Written]]:
 
     segment = _current(common_dir)
     _refuse_a_launch_that_is_due(common_dir, segment)
-    tip = record_path("tip-record", common_dir, segment_id=segment)
-    held = _lines(common_dir, tip, ucg_records.TIP_SCHEMA)
+    found = launch_steps.tip_record(common_dir, segment)
+    if found.lost is not None:
+        raise DeclarationRefused(launch_steps.lost_tip_record(common_dir, segment, found).replace(". Way out: ", ". The way out: ", 1))
+    tip, held = found.path, found.entries
     launched = _lines(common_dir, _segment_log(common_dir, segment, pin_common.LAUNCH_PLAN_ROWS), 1)
     epic = launched[-1].get("epic")
     if not isinstance(epic, str) or not epic:

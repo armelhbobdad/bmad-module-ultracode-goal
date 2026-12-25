@@ -1808,6 +1808,20 @@ def test_no_remediation_commit(records):
     assert _section(records, "remediation-commits") == [_line(f"none: no remediation commit of {SECOND}", records.tip())]
 
 
+@pytest.mark.parametrize("since", [False, True], ids=["with-no-commit-since", "with-a-commit-since"])
+def test_remediation_commits_a_lost_record_held(since, records):
+    """Where a tip ruling wrote the record anew, the section says that the ones before it are not known, and never `none`."""
+    records.launch(FIRST, 1, reason="first-launch")
+    records.remediation(2, ["sample.txt"])
+    records.tip_ruling(3)
+    if since:
+        records.remediation(4, ["sample-other.txt"])
+    first, *more = _section(records, "remediation-commits")
+    said = f"a tip ruling wrote the tip record of {FIRST} anew at {at(3)}: which remediation commits the lost record held is not known"
+    assert first == _line(said, records.tip())
+    assert len(more) == since and all("sample-other.txt" in json.dumps(line) for line in more)
+
+
 def test_a_tip_record_with_no_entry_reads_unreadable(records):
     """A launch writes its first entry."""
     records.launch(FIRST, 1, reason="first-launch")

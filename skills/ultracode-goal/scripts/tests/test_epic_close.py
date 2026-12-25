@@ -28,6 +28,8 @@
   refusal after a remediation commit stand the closing and run-end entries.
 - `test_epic_close_lists_remediation`: every remediation commit of the branch,
   with its paths, in each segment, and none of another Epic's branch.
+- `test_epic_close_says_which_remediation_is_not_known`: where a tip ruling wrote
+  the tip record of a segment of the Epic anew, the close names that record.
 - `test_epic_close_record_single_writer`: `--end` alone appends no record, and no
   other code of the module does. Each seeded case adds a second writer.
 - `test_epic_close_of_a_closed_epic_writes_nothing`,
@@ -56,6 +58,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
+import summary_records
 from launched_run import (
     _Driven,
     _EPIC,
@@ -87,7 +90,8 @@ from launched_run import (
 _OTHER_EPIC = "62"
 # The calls of a second session, which a run whose story started keeps no remediation commit from.
 _ELSE = {"session_id": _OTHER_SESSION}
-_CLOSE_KEYS = {"epic", "closed", "refused", "rollup", "remediation_commits", "step_log_entries", "breaks_and_rearms"}
+_NOT_KNOWN = "remediation_commits_not_known"
+_CLOSE_KEYS = {"epic", "closed", "refused", "rollup", "remediation_commits", _NOT_KNOWN, "step_log_entries", "breaks_and_rearms"}
 
 
 class _Closable(_Driven):
@@ -563,12 +567,47 @@ def test_epic_close_lists_remediation(case, launch_repository, tmp_path):
         expected += _commits(pinned.made(pinned.call(**_ELSE), pinned.remediate("two", **_ELSE), *start))
     [_, told], done = pinned.tried(pinned.call(), pinned.close())
     listed = _close_told(told, done, case != "beside-a-refusal")["remediation_commits"]
+    assert told["epic_close"][_NOT_KNOWN] == []
     names = ("branch", "old_tip", "new_tip", "paths")
     assert [{name: commit[name] for name in names} for commit in listed] == [{name: commit[name] for name in names} for commit in expected]
     assert all(set(commit) == {*names, "written_at"} for commit in listed)
     if case != "none":
         assert [commit["paths"] for commit in listed] == [["sample-other.txt", "sample.txt"], ["sample.txt"]]
         assert {commit["branch"] for commit in listed} == {f"ultracode/epic-{_EPIC}"}
+
+
+def _write_anew(pinned: _Closable, tip: Path) -> None:
+    """The tip record `tip` as a tip ruling writes it anew: its opening entry alone, with what was lost, and the step-log
+    entry that names it."""
+    launch_steps = summary_records.library().launch_steps
+    opened = json.loads(tip.read_text(encoding="utf-8").splitlines()[0])
+    lost = {"record": str(tip), "why": "it is gone", "kept": None, "story_starts": "sample words"}
+    written = {**opened, "opened_at": "2026-01-02T03:04:05Z", "further_epic_branches": {}, "tip_ruling": lost}
+    tip.write_text(json.dumps(written) + "\n", encoding="utf-8")
+    told = {"segment": opened["segment"], "tips": launch_steps.opened_tips(written), "lost_record": lost}
+    named = launch_steps.named_record(pinned.repo / ".git", tip, written)
+    of_the_step = {"written_at": "2026-01-02T03:04:05Z", "session_id": "sample-session", "records": [named], "answer": "Sample.\n"}
+    (pinned.state_root / "resolve").mkdir(exist_ok=True)
+    _append(pinned.state_root / "resolve" / "step-log.jsonl", {"entry": "tip-ruling", **told, **of_the_step})
+
+
+@pytest.mark.parametrize("commit_since", [False, True], ids=["with-no-commit-since", "with-a-commit-since"])
+@pytest.mark.parametrize("where", ["in-the-current-segment", "in-an-earlier-segment-of-the-epic", "in-a-segment-of-another-epic"])
+def test_epic_close_says_which_remediation_is_not_known(where, commit_since, launch_repository, tmp_path):
+    """The commit the lost record held is on no list, so the close names the record in place of `none`."""
+    pinned = _Closable(launch_repository, tmp_path)
+    epic = pinned.of_epic(_OTHER_EPIC) if where == "in-a-segment-of-another-epic" else None
+    pinned.made(pinned.call(*filter(None, [epic]), **_ELSE), pinned.remediate("one", **_ELSE))
+    tip = pinned.state_root / "tip" / f"{pinned.segment}.jsonl"
+    if where != "in-the-current-segment":
+        pinned.re_pin(_LATER)
+    _write_anew(pinned, tip)
+    more = _commits(pinned.made(pinned.call(**_ELSE), pinned.remediate("two", **_ELSE), pinned.start_of(_FIRST, **_ELSE))) if commit_since else []
+    printed, done = pinned.tried(pinned.call(), pinned.close())
+    close = _close_told(printed[-1], done, True)
+    assert [commit["new_tip"] for commit in close["remediation_commits"]] == [commit["new_tip"] for commit in more]
+    said = f"a tip ruling wrote the tip record of {tip.stem} anew at 2026-01-02T03:04:05Z: which remediation commits the lost record held is not known"
+    assert close[_NOT_KNOWN] == ([] if where == "in-a-segment-of-another-epic" else [f"{tip}: {said}"])
 
 
 # Where the shipped code names the Epic-close log: the record library and its copies in the two hooks, which place the
@@ -774,6 +813,7 @@ def test_epic_close_refused_where_a_record_does_not_read(case, launch_repository
     assert (path.read_bytes() if path.is_file() else None) == held
     assert pinned.close_file.is_file() is (path == pinned.close_file and held is not None)
     assert [name for name in _LISTS if close[name] is None] == _BROKEN[case]
+    assert close[_NOT_KNOWN] == (None if case == "an-earlier-tip-record-that-does-not-read" else [])
 
 
 def test_epic_close_names_each_reason_it_is_refused_for(launch_repository, tmp_path):

@@ -61,7 +61,8 @@ The sections, in order:
   launch is looked for in each earlier segment whose folder is there or that a
   pin-history copy names, a copy a launch kept under its dated name included.
 - ``remediation-commits``: the commits made before a run's first story, as the
-  segment's tip record holds them.
+  segment's tip record holds them. Where a tip ruling wrote that record anew, the
+  first line says so, and that which ones the lost record held is not known.
 - ``boundary-pass``: how long the pass over the boundary before the segment took:
   from the time of the declaration, in the ``boundary`` entry a step-log entry
   names in the record of the last completed launch's segment before it, to the
@@ -1019,6 +1020,8 @@ def _remediation_lines(common_dir, segment: str | None) -> list[dict]:
     except (OSError, record_io.RecordError) as error:
         return [_unreadable(name, path, error)]
     commits = [_item(name, entry, [path]) for entry in entries if entry.get("entry") == ucg_records.REMEDIATION_ENTRY]
+    if said := launch_steps.written_anew(entries):
+        return [_line(name, READ, [path], text=said), *commits]
     return commits or [_line(name, NONE, [path], text=f"none: no remediation commit of {segment}")]
 
 
