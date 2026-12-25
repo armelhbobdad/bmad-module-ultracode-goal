@@ -379,9 +379,6 @@ PIN_BREAK_CLASSES = {
     ),
     "stops-every-story": "a defect that stops every story of the segment",
 }
-# The reasons of the `ruling` entries a re-arm writes in the pin history (rearm.py). An entry of any other reason, or of
-# none, is a pin break.
-_REARMED = ("interpreter-gone", "hooks-rearmed")
 
 
 def _blank(text: str) -> bool:
@@ -407,24 +404,9 @@ def _pin_break_answer(answer: str) -> tuple[str, str, str]:
 
 
 def _pin_breaks(common_dir: Path, segment: str) -> list[dict]:
-    """The pin breaks the pin history holds of `segment`: its entries of class `ruling`, a re-arm's left out, each taken
-    from either copy, since a launch that stopped between its two appends leaves one copy a line short. Where either copy
-    is absent or does not read, an earlier break may be missing from what is left, and they cannot be counted."""
-    entries, unread = [], []
-    for kind in ("pin-history-copy", "pin-history"):
-        history = ucg_records.record_path(kind, common_dir)
-        try:
-            if not history.is_dir():  # a folder's own read says so; a pipe's may never end
-                launch_steps.refuse_special_file(history)
-            held = record_io.read_lines(history, schema=pin_common.HISTORY_SCHEMA)
-        except record_io.NewerSchemaError:
-            raise
-        except record_io.RecordError as error:
-            unread.append(str(error))
-        except OSError as error:
-            unread.append(f"{history}: {error.strerror}")
-        else:
-            entries += [entry for entry in held if entry not in entries]
+    """The pin breaks the pin history holds of `segment` (launch_steps.pin_breaks); the call refused where a copy of the
+    history is absent or does not read, since they cannot be counted then."""
+    breaks, unread = launch_steps.pin_breaks(common_dir, segment)
     if unread:
         # The guard wrote the slot of this very call, so it can write that step's too.
         way_out = pin_common.resolve_step(launch_steps.BROKEN_STATE_RULING, common_dir, True)
@@ -433,11 +415,7 @@ def _pin_breaks(common_dir: Path, segment: str) -> list[dict]:
             f"{pin_common.BROKEN_PIN_WAY_OUT}: {way_out}. Do not make the same call again: that pin takes the pinned files "
             "as they stand at that launch"
         )
-    return [
-        entry
-        for entry in entries
-        if entry.get("segment") == segment and entry.get("class") == "ruling" and entry.get("reason") not in _REARMED
-    ]
+    return breaks
 
 
 def _refuse_special_logs(common_dir: Path) -> None:
@@ -578,8 +556,8 @@ def _standing(common_dir: Path, answer: str, held: list[dict], root: Path | None
 def _broken_state(call: Call) -> Step:
     """The ruling on a pin the pin library reads as broken: the operator names the pin-history copy whose opt-in set stands,
     and the next launch opens a segment whose pin and whose two history copies start from that set. The state is read
-    before the answer: a record a newer release wrote, a pin that is not broken, one a stopped launch left half-written
-    and a ruling that waits each refuse it, whatever the answer says."""
+    before the answer: a record a newer release wrote, a pin that is not broken, one a stopped launch or a stopped pin
+    break left half-written and a ruling that waits each refuse it, whatever the answer says."""
     common_dir = call.common_dir
     # A file of the four a newer release wrote ends the step here (pin_common.witnesses).
     held = pin_common.witnesses(common_dir)
@@ -587,11 +565,12 @@ def _broken_state(call: Call) -> Step:
     spent = "Do not make the same call again"
     if pin_common.opt_in_state(common_dir).state != pin_common.BROKEN:
         raise CallSpent(f"the pin library reads this repository's pin as sound, so there is nothing to clear. {spent}")
-    stopped = [segment for segment in pin_common.half_made_since_launch(common_dir) if pin_common.half_written_by(common_dir, segment)]
-    if stopped:
+    stopped = launch_steps.half_written(common_dir)
+    if stopped is not None:
+        what, segment = stopped
         raise CallSpent(
-            f"the pin reads as broken, but a segment launch that stopped while it wrote the pin left it so, the one of the "
-            f"segment {stopped[0]}, and the launch that is due completes the pin with no ruling. The way out: run preflight, "
+            f"the pin reads as broken, but a {what} that stopped while it wrote the pin left it so, the one of the "
+            f"segment {segment}, and the launch that is due completes the pin with no ruling. The way out: run preflight, "
             f"whose segment launch is due. {spent}"
         )
     waiting = _unconsumed(common_dir, launch_steps.BROKEN_STATE_RULING)
@@ -868,7 +847,7 @@ def _red_close(call: Call) -> Step:
     if not launch_steps.red_overridable(red):
         raise AnswerRefused(
             f"the RED {red} is an integrity RED, of a kind no close drops: its exits are restoring the input, a re-pin, a "
-            "tip ruling or a readable code host, so record no close for it"
+            "broken-state ruling, a tip ruling or a readable code host, so record no close for it"
         )
     launch_steps.refuse_special_file(ucg_records.record_path("step-log", call.common_dir))
     closed = launch_steps.red_closes(call.common_dir).get(red)

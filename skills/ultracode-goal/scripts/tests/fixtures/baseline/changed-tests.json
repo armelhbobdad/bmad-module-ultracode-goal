@@ -2079,6 +2079,24 @@
       ],
       "outside": "b9aed98969cb8f49dd01cdbd2cdb364beb44a18fc69c6dc4a0d2934b877b6f36",
       "words": "two preflight sentences changed, so the reviewed list follows: the one on the resolved values gains the commands the launch writes an allow rule for, and the one on a refused settings write says that step 5 writes the allowlist, as the hooks, only where no launch pinned the repository; neither names the evidence commit or a hook's rejection of a commit"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_eval.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "b1a3e427da69983ee3ed5d1acac579541852cc6da1263825757893c276f71f79",
+      "words": "the per-story call over a broken pin gains two cases, one in a moved folder and one in a copied one, and one test function is added on a sound repository inside a broken one; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_red_ids.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "cf68529cc1c015ae265e87c8cf2d201b1fa056543db33cf7fb81737236f02048",
+      "words": "the pinned list of the kinds no close can drop is held to what a story start prints: a new helper reads the kinds from the checks of the script, and a test function added beside the list compares the two; no test function the record holds changes"
     }
   ]
 }

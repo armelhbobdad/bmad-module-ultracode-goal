@@ -399,8 +399,15 @@ def same_common_dir(first: str | os.PathLike, second: str | os.PathLike) -> bool
     return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
 
 
+def can_be_a_path(name: str) -> bool:
+    """Whether `name` can be the path of a file: it holds no NUL, and no character UTF-8 cannot write (a lone surrogate),
+    which no record UCG writes holds."""
+    return "\0" not in name and not any("\ud800" <= letter <= "\udfff" for letter in name)
+
+
 def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
-    """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read."""
+    """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read, or where
+    either can be no path."""
     path = common_dir_home(common_dir) / RECORD_KINDS["pin-copy-1"][1]
     try:
         record = json.loads(read_regular(path))
@@ -411,7 +418,7 @@ def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
     root, served = record.get("state_root"), record.get("common_dir")
     if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
         return None
-    return Path(root), served
+    return (Path(root), served) if can_be_a_path(root) and can_be_a_path(served) else None
 
 
 def state_root(common_dir: str | os.PathLike) -> Path:

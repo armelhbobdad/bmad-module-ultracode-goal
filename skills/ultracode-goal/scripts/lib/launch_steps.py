@@ -752,6 +752,17 @@ def hook_roots(settings: dict) -> list[str]:
     return roots
 
 
+def every_tool(matcher) -> bool:
+    """Whether the matcher `matcher` of the group UCG's guard stands in selects every tool call, as the guard's has to: `*`,
+    or none given. Anything narrower lets the calls of the other tools through unchecked."""
+    return matcher is None or matcher == "*"
+
+
+def refuses_when_it_fails(item: dict) -> bool:
+    """Whether Claude Code refuses a tool call where the guard of the hook item `item` crashes, cannot start or times out."""
+    return item.get("onFailure") == "block"
+
+
 def rearmed_hashes(settings: dict, common_dir, scalar=None) -> frozenset[str]:
     """The hashes the manifest gives the local settings file that holds `settings`, as `read_settings` read it, armed
     again (armed_settings) on each start path and from each skill copy an arming of the repository whose git common
@@ -1538,6 +1549,59 @@ def due_launch_over(common_dir) -> str | None:
     return None
 
 
+# The reasons of the `ruling` entries a re-arm writes in the pin history (rearm.py). An entry of any other reason, or of
+# none, is a pin break.
+_REARMED = ("interpreter-gone", "hooks-rearmed")
+
+
+def pin_breaks(common_dir, segment: str | None) -> tuple[list[dict], list[str]]:
+    """The pin breaks the pin history holds of `segment`: its entries of class `ruling`, a re-arm's left out, each taken
+    from either copy, since a launch that stopped between its two appends leaves one copy a line short; and why a copy was
+    not read, one line for each. Where either is absent or does not read, an earlier break may be missing from what is
+    left, and they cannot be counted. Raises record_io.NewerSchemaError where a newer release wrote one."""
+    entries: list[dict] = []
+    unread: list[str] = []
+    for kind in ("pin-history-copy", "pin-history"):
+        history = record_path(kind, common_dir)
+        try:
+            if not history.is_dir():  # a folder's own read says so; a pipe's may never end
+                refuse_special_file(history)
+            held = record_io.read_lines(history, schema=pin_common.HISTORY_SCHEMA)
+        except record_io.NewerSchemaError:
+            raise
+        except record_io.RecordError as error:
+            unread.append(str(error))
+        except OSError as error:
+            unread.append(f"{history}: {error.strerror}")
+        else:
+            entries += [entry for entry in held if entry not in entries]
+    return [
+        entry
+        for entry in entries
+        if entry.get("segment") == segment and entry.get("class") == "ruling" and entry.get("reason") not in _REARMED
+    ], unread
+
+
+def re_pin(common_dir) -> str:
+    """The re-pin that takes changed inputs as the pinned ones, as a way out names it, over a pin that reads as sound: the
+    segment launch that is due alone where an entry it consumes waits in the step log (pending_entries), whatever its kind,
+    since it writes a new pin and `/ucg-resolve` may refuse a second entry; else the boundary declaration alone where the
+    current segment has had its one pin break, which that step refuses then; else either of the two. Where that cannot be
+    told, both, with the refusal that can meet one of them."""
+    try:
+        waiting = [entry["entry"] for entry, _digest in pending_entries(common_dir)]
+        segment = pin_common.current_segment(common_dir)
+        breaks, unread = pin_breaks(common_dir, segment)
+    except (OSError, record_io.RecordError):
+        return pin_common.UNTOLD_RE_PIN
+    if waiting:
+        kind = {PIN_BREAK_RULING: "pin-break ruling", BROKEN_STATE_RULING: "broken-state ruling"}.get(waiting[-1], "boundary declaration")
+        return f"{DUE_LAUNCH}, since the step log already holds a {kind} no launch has consumed"
+    if breaks:
+        return pin_common.boundary_re_pin(segment)
+    return pin_common.UNTOLD_RE_PIN if unread else pin_common.RE_PIN
+
+
 # The next step where the segment launch that is due writes a sound pin, with nothing more to decide.
 DUE_LAUNCH = "run preflight_check.py with the run's own options: the segment launch that is due writes a new pin"
 
@@ -1566,13 +1630,44 @@ def put_back(files: int) -> str:
     return f"put the file{'' if files == 1 else 's'} back as {'it was' if files == 1 else 'they were'}, outside the session"
 
 
+def pin_places(common_dir) -> list[tuple[Path, bool]]:
+    """Each path of a pin file that a launch which consumes a broken-state ruling writes, with whether it keeps the file
+    that stands there: the two pin-history copies, which it keeps, in a moved or a copied folder the one below the state
+    root pin copy 1 still names too (ucg_records.old_root), and the two pin copies, which it writes over."""
+    old = ucg_records.path_below(ucg_records.old_root(common_dir), "pin-history", common_dir)
+    kept = dict.fromkeys([record_path("pin-history-copy", common_dir), old, record_path("pin-history", common_dir)])
+    return [*((path, True) for path in kept), *((record_path(kind, common_dir), False) for kind in ("pin-copy-1", "pin-copy-2"))]
+
+
+def in_a_launchs_place(path: Path, kept: bool) -> bool:
+    """Whether what stands at the path `path` of a pin file keeps a launch from writing there (pin_places): a folder, and,
+    where the launch keeps the file, anything that is no regular file."""
+    return os.path.isdir(path) or kept and os.path.lexists(path) and not os.path.isfile(path)
+
+
+def _before_the_launch(common_dir) -> str:
+    """The step before a launch can write a new pin over a broken one, in words that lead into it, where a pin file cannot
+    be kept or written over as it stands (pin_places); empty where each one can."""
+    steps = []
+    for path, kept in pin_places(common_dir):
+        if in_a_launchs_place(path, kept):
+            steps.append(f"move {path} away")
+        elif kept and os.path.isfile(path) and not os.access(path, os.R_OK):
+            steps.append(f"make {path} readable")
+    if not steps:
+        return ""
+    return f"first {' and '.join(steps)}, in a terminal outside the session, since the launch refuses until then; then "
+
+
 def broken_pin_ways(common_dir, folders, files: int) -> str:
     """The ways out of a pin the pin library reads as broken, each one that works as things stand, for a call given in one
     of `folders` (way_to_entry): `files` files at fault put back, or the broken-state ruling and the launch that consumes
-    it; the launch that is due alone where it writes a new pin over the pair (due_launch_over). In a moved or a copied
+    it; the launch that is due alone where it writes a new pin over the pair (due_launch_over). Before either launch comes
+    what it asks for where a pin file cannot be kept or written over (_before_the_launch). In a moved or a copied
     folder the files are as UCG wrote them, and with `files` 0 none is named, so there is nothing to put back. While a log
     a launch reads does not read, none launches, and the step of the ruling refuses."""
-    ruling = f"make {pin_common.BROKEN_PIN_WAY_OUT}: {way_to_entry(BROKEN_STATE_RULING, common_dir, folders)}"
+    first = _before_the_launch(common_dir)
+    ruling = f"{first}make {pin_common.BROKEN_PIN_WAY_OUT}: {way_to_entry(BROKEN_STATE_RULING, common_dir, folders)}"
     ruling = f"{ruling}; then run preflight_check.py with the run's own options"
     alone = files == 0 or old_root(common_dir) is not None
     closed = log_no_launch_reads(common_dir)
@@ -1580,7 +1675,7 @@ def broken_pin_ways(common_dir, folders, files: int) -> str:
         return f"{closed}; once it reads, {ruling}" if alone else f"{put_back(files)}; {closed}"
     due = due_launch_over(common_dir)
     if due is not None:
-        return f"{DUE_LAUNCH}, since {due}"
+        return f"{first}{DUE_LAUNCH}, since {due}"
     return ruling if alone else f"{put_back(files)}, or {ruling}"
 
 

@@ -102,7 +102,9 @@ asks it under the launch lock before it writes anything.
   each read by the log rule (``record_io.log_lines``: a piece an append cut off
   part-way, and the cut-line entry the next append writes to name it, left
   out), they hold the same lines, or one holds the other's lines plus one final
-  line whose hash the current segment's record carries.
+  line whose hash the current segment's record carries. Once a segment launch
+  completed, a copy that holds no entry reads as broken, whatever the other
+  holds: that launch wrote its entries into both before it completed.
 - ``manifest(project_root, segment_id)`` hashes, input by input, both installed
   UCG copies (each UCG skill folder under ``.claude/skills/``, and the whole
   ``_bmad/ucg/``), each TEA skill folder a run profile can delegate to,
@@ -184,7 +186,17 @@ from typing import NamedTuple
 from lib import record_io
 from lib.ids import SEGMENT_ID
 from lib.record_io import RecordError, log_lines
-from lib.ucg_records import GitLayoutError, find_common_dir, old_root, path_below, read_regular, record_path, same_common_dir, state_root
+from lib.ucg_records import (
+    GitLayoutError,
+    can_be_a_path,
+    find_common_dir,
+    old_root,
+    path_below,
+    read_regular,
+    record_path,
+    same_common_dir,
+    state_root,
+)
 from lib.vocab import RED_KINDS
 
 # --- has_pin copy begin: the standard library and the resolver's bare names only, so the guard can hold this block line for line ---
@@ -335,7 +347,8 @@ def histories_agree(first: bytes, second: bytes, carried) -> bool:
 
 def pin_held(data: bytes, common_dir) -> dict | None:
     """The pin the bytes `data` of a pin copy hold, when a reader takes it: a JSON object of a schema from 1 to
-    PIN_SCHEMA, serving the common dir `common_dir`, with an absolute state root; None otherwise."""
+    PIN_SCHEMA, serving the common dir `common_dir`, with an absolute state root, each a path a file can have; None
+    otherwise."""
     try:
         record = json.loads(data)
     except (ValueError, RecursionError):
@@ -347,6 +360,8 @@ def pin_held(data: bytes, common_dir) -> dict | None:
         return None
     root, served = record.get("state_root"), record.get("common_dir")
     if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
+        return None
+    if not can_be_a_path(root) or not can_be_a_path(served):
         return None
     return record if same_common_dir(served, common_dir) else None
 
@@ -381,6 +396,17 @@ SEGMENT_SCHEMA = 1
 _IN_THE_RESOLVE_SKILL = "in `/ucg-resolve` (a segment takes one pin break)"
 RE_PIN = f"re-pin at a story boundary, through the pin break or the boundary declaration {_IN_THE_RESOLVE_SKILL}"
 PIN_BREAK_RE_PIN = f"re-pin at a story boundary, through the pin break {_IN_THE_RESOLVE_SKILL}"
+# The same where it cannot be told whether the segment has had its pin break.
+UNTOLD_RE_PIN = f"{RE_PIN}, which refuses the pin break where the segment has had one or a ruling for one waits"
+
+
+def boundary_re_pin(segment: str | None) -> str:
+    """RE_PIN where the segment `segment` has had its one pin break: `/ucg-resolve` refuses a second one."""
+    return (
+        "re-pin at a story boundary, through the boundary declaration in `/ucg-resolve`, the segment "
+        f"{segment} having had its one pin break"
+    )
+
 
 # The launch plan-row record's name in its segment's folder.
 LAUNCH_PLAN_ROWS = "plan-rows-launch"
@@ -518,12 +544,12 @@ def current_segment(common_dir, root: Path | None = None) -> str | None:
     return None
 
 
-def last_launch_segment(common_dir) -> str | None:
+def last_launch_segment(common_dir, root: Path | None = None) -> str | None:
     """The segment of the last completed launch: the latest segment whose record reads and holds a `launch` entry;
     None when no record holds one, as before a first launch completes. A half-made segment, cut or refused before
-    its launch entry, is skipped."""
-    for segment in segments_latest_first(common_dir):
-        if any(entry.get("entry") == LAUNCH_ENTRY for entry in segment_entries(common_dir, segment) or ()):
+    its launch entry, is skipped. The records are those below the state root `root`, the current one where it is None."""
+    for segment in segments_latest_first(common_dir, root):
+        if any(entry.get("entry") == LAUNCH_ENTRY for entry in segment_entries(common_dir, segment, root) or ()):
             return segment
     return None
 
@@ -579,7 +605,8 @@ def _read_bytes(path: Path) -> bytes:
 
 
 def _pin_record(path: Path, data: bytes) -> dict:
-    """The pin a copy holds, when it can be read: a record carrying the common dir it serves and an absolute state root."""
+    """The pin a copy holds, when it can be read: a record carrying the common dir it serves and an absolute state root,
+    each a path a file can have."""
     try:
         record = json.loads(data)
         record_io.check(record, schema=PIN_SCHEMA)
@@ -588,9 +615,22 @@ def _pin_record(path: Path, data: bytes) -> dict:
     except (ValueError, RecursionError):  # RecursionError: JSON nested too deep
         raise _Broken from None
     root, served = record.get("state_root"), record.get("common_dir")
-    if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
+    if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str) or not (can_be_a_path(root) and can_be_a_path(served)):
         raise _Broken
     return record
+
+
+def _emptied(common_dir, first: bytes, second: bytes, root: Path | None = None) -> bool:
+    """Whether one of the two pin-history copies, holding `first` and `second`, or each of them holds no entry though a
+    segment launch completed (last_launch_segment). A launch writes its entries into both copies before the `launch` entry
+    that completes it, so a write that was cut off leaves an empty copy only where none has completed yet, or while the
+    launch that consumes a broken-state ruling starts the two afresh, over a pin that read as broken before it. A copy
+    that does not read is the pair's to judge."""
+    try:
+        whole = all(map(log_lines, (first, second)))
+    except RecordError:
+        return False
+    return not whole and last_launch_segment(common_dir, root) is not None
 
 
 def _pinned_entries(common_dir) -> tuple[str, ...]:
@@ -601,6 +641,8 @@ def _pinned_entries(common_dir) -> tuple[str, ...]:
         raise _Broken
     copies = (record_path("pin-history-copy", common_dir), record_path("pin-history", common_dir))
     first, second = _read_bytes(copies[0]), _read_bytes(copies[1])
+    if _emptied(common_dir, first, second):
+        raise _Broken
     longer = copies[0] if len(first) >= len(second) else copies[1]
     try:
         return fold(record_io.read_lines(longer, schema=HISTORY_SCHEMA))
@@ -658,7 +700,7 @@ def _witness_names(kind: str, path: Path, data: bytes) -> dict:
         try:
             record = _pin_record(path, data)
         except _Broken:
-            raise ValueError("it holds no pin UCG reads: a JSON object with a schema, a common dir and an absolute state root") from None
+            raise ValueError("it holds no pin UCG reads: a JSON object with a schema, a common dir and an absolute state root, two paths a file can have") from None
         return {name: record.get(name) for name in _PIN_NAMES}
     try:
         history = record_io.log_entries(data, lambda entry: record_io.check(entry, schema=HISTORY_SCHEMA), lambda text: None)
@@ -694,8 +736,9 @@ def witnesses(common_dir) -> list[dict]:
     broken: its `witness`, the name of its kind; its `path`; its `state`, READ, ABSENT or UNREADABLE, with the `reason` of
     the last; the `sha256` of its bytes and what it `names` (_witness_names), None for each where there is none; and
     `differs_from_pair`, whether it differs from the other copy of its pair: bytes for a pin copy, the agreement rule
-    (histories_agree) for a history, one that is there beside one that is not differing, and None where that cannot be
-    told, the bytes of one that is there not read.
+    (histories_agree) for a history, but that a copy emptied after a completed launch agrees with none that holds an entry,
+    one that is there beside one that is not differing, and None where that cannot be told, the bytes of one that is there
+    not read.
 
     In a moved or a copied folder the two files a state root holds are the ones below the root pin copy 1 records
     (ucg_records.old_root), read there and left as they are. A file a newer release wrote raises
@@ -706,9 +749,13 @@ def witnesses(common_dir) -> list[dict]:
         for kind in WITNESS_KINDS
     ]
     found = []
+
+    def one_history(first: bytes, second: bytes) -> bool:
+        return histories_agree(first, second, carried_hashes(common_dir, root)) and not _emptied(common_dir, first, second, root)
+
     for pair, agree in (
         (held[:2], lambda first, second: first == second),
-        (held[2:], lambda first, second: first == second or histories_agree(first, second, carried_hashes(common_dir, root))),
+        (held[2:], lambda first, second: first == second or one_history(first, second)),
     ):
         absent = [item["state"] == ABSENT for item, _data in pair]
         if any(absent):
@@ -729,14 +776,20 @@ def serves_elsewhere(served: str, common_dir) -> str:
 def read_state(common_dir) -> tuple[OptInState, list[dict]]:
     """The opt-in state (opt_in_state), and, where it reads broken, the files of the pin at fault: the `witness` of each
     (WITNESS_KINDS), its `path` and the `fault`, in words. A file is at fault that is absent or cannot be read; pin copy 1
-    is where it serves another common dir; and both of a pair are where each reads and the two differ. None is where the
-    state is another. A file of the four a newer release wrote raises record_io.NewerSchemaError, naming it, also where
-    the pair reads as broken whatever that file holds."""
+    is where it serves another common dir; a pin-history copy is where it holds no entry though a launch completed; and
+    both of a pair are where each reads otherwise and the two differ. None is where the state is another. A file of the
+    four a newer release wrote raises record_io.NewerSchemaError, naming it, also where the pair reads as broken whatever
+    that file holds."""
     held = witnesses(common_dir)
     state = opt_in_state(common_dir)
     if state.state != BROKEN:
         return state, []
     faults = []
+    launched = last_launch_segment(common_dir, old_root(common_dir))
+
+    def empty(item: dict) -> bool:
+        return launched is not None and item["names"] is not None and item["names"].get("count") == 0
+
     for item, other in zip(held, (held[1], held[0], held[3], held[2])):
         if item["state"] == ABSENT:
             fault = "it is absent"
@@ -744,7 +797,9 @@ def read_state(common_dir) -> tuple[OptInState, list[dict]]:
             fault = f"it cannot be read: {item['reason']}"
         elif item["witness"] == WITNESS_KINDS[0] and not same_common_dir(item["names"]["common_dir"], common_dir):
             fault = serves_elsewhere(item["names"]["common_dir"], common_dir)
-        elif item["differs_from_pair"] and other["state"] == READ:
+        elif empty(item):
+            fault = f"it holds no entry, though the launch of the segment {launched} completed, which wrote one there"
+        elif item["differs_from_pair"] and other["state"] == READ and not empty(other):
             fault = "it differs from the other copy"
         else:
             continue

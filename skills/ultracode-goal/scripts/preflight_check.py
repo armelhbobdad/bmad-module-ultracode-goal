@@ -2551,10 +2551,10 @@ def _assert_hooks(project_root: Path, place: _Place | None = None) -> dict:
     entries = _hook_entries(settings)
     guard = [(m, entry) for e, m, entry in entries if _GUARD_SCRIPT in entry["command"] and e == "PreToolUse"]
     budget = [entry for e, _, entry in entries if _BUDGET_SCRIPT in entry["command"] and e == "Stop"]
-    matcher_ok = bool(guard) and all(m is None or m == "*" for m, _ in guard)
+    matcher_ok = bool(guard) and all(launch_steps.every_tool(m) for m, _ in guard)
     # One value per guard item, in file order: None where the key is absent.
     on_failure = [entry.get("onFailure") for _, entry in guard]
-    on_failure_ok = bool(guard) and all(v == "block" for v in on_failure)
+    on_failure_ok = bool(guard) and all(launch_steps.refuses_when_it_fails(entry) for _, entry in guard)
     # One line per UCG item, in file order, whose command would not start its
     # script; empty when every one would (or when there is none to read).
     problems: list[str] = []
@@ -2787,8 +2787,11 @@ def _written_pin(common_dir: Path, item: dict, latest: set[str]) -> tuple[dict |
     None; what is wrong, None where nothing is; and the file that is wrong, the copy itself or the record of the segment it
     names, where that is there and does not read. That pin serves this repository, its digest is that of the manifest it
     holds, the record of the segment it names holds a pin of that digest, and no later pin was written (`latest`,
-    _latest_pins). The time and the UCG version a pin copy holds are on no record: a change of either alone, made alike in
-    both copies, is not told."""
+    _latest_pins).
+
+    What else a pin copy holds is on no record of UCG's, so a change made alike in both copies, which the guard refuses a
+    session, is not told of it: of its time, of its UCG version, of a key UCG does not know, or of its state root, where the
+    folder that names was copied with it, the records and pin copy 2 included."""
     path = Path(item["path"])
     if item["state"] == pin_common.ABSENT:
         return None, "it is absent", path
@@ -2822,7 +2825,9 @@ def _opt_in_faults(records: list[tuple[str, list[dict]]], lines: dict[str, list[
     for one it lacks that a segment record carries and the other copy holds; and, where both copies read, both are for an
     entry neither holds that a segment record says was written since the two were last started afresh, as the launch that
     consumes a broken-state ruling starts them. A record carries an entry's hash alone, so which class such an entry was of
-    cannot be told. Where neither copy holds an opt-in entry and one of them is absent or does not read, there is no
+    cannot be told. An entry both copies lost alike is not told either where only an entry a write appends before the pin
+    history carries its hash, the one of a pin write, of a pin break or of a re-arm: a write that stopped there never wrote
+    it. No command of UCG writes an opt-in entry yet, so the release that first does has to settle that. Where neither copy holds an opt-in entry and one of them is absent or does not read, there is no
     opt-in record to compare: that pair is the pin library's to read (pin_common.opt_in_state)."""
     on_record = {digest for _segment, entries in records for entry in entries for digest in _carried(entry)}
     opted = {
@@ -4079,11 +4084,11 @@ def _fault_ways(project_root: Path, common_dir: Path, faults: list[dict], broken
         except boundary.DeclarationRefused:
             # The pin names a segment whose record is gone, which no declaration ends.
             return f"{put_back}, or {pin_common.PIN_BREAK_RE_PIN}"
-        return f"{put_back}, or {pin_common.RE_PIN}"
+        return f"{put_back}, or {launch_steps.re_pin(common_dir)}"
     if len(faults) == 1:
         # The one copy lacks the last entry the other holds, which the next launch or pin break adds to it.
         due = launch_steps.unfinished(common_dir, pin_common.current_segment(common_dir))
-        return launch_steps.DUE_LAUNCH if due else f"{put_back}, or {pin_common.RE_PIN}"
+        return launch_steps.DUE_LAUNCH if due else f"{put_back}, or {launch_steps.re_pin(common_dir)}"
     return (
         f"{put_back}; no re-pin clears this, since a launch adds to the two copies and changes no entry of them. Where no "
         "copy of them is kept, move one of the two aside, outside the session, so that the pin reads as broken, and make "
@@ -4126,7 +4131,11 @@ def _pin_reasons(project_root: Path, place: _Place, pin: dict, broken: bool) -> 
         listed = ", ".join(f"{difference['path']}{_FOUND[difference['found']]}" for difference in pin["differences"])
         folders = any(difference["found"] == _FOLDER for difference in pin["differences"])
         # No re-pin writes over a pair the pin library reads as broken: the launch that clears that one pins the inputs too.
-        re_pin = "let the segment launch that the reason on the pin leads to pin them as they then stand" if broken else pin_common.RE_PIN
+        re_pin = (
+            "let the segment launch that the reason on the pin leads to pin them as they then stand"
+            if broken
+            else launch_steps.re_pin(place.common_dir)
+        )
         reasons.append(
             f"{pin_common.PIN_MISMATCH}: what the pin of the segment {pin['segment']} holds has changed since: {listed}. "
             + ("The pin holds one hash for each folder, so which file below it changed cannot be told. " if folders else "")
@@ -5125,9 +5134,7 @@ def _refuse_what_cannot_be_kept(common_dir: Path) -> None:
     """Before a launch that consumes a broken-state ruling writes anything: raise record_io.RecordError where what stands at
     the place of a pin-history copy is no regular file, which it can neither hash nor keep under a dated name, or a folder
     stands at the place of a pin copy, which it cannot write over."""
-    kept = [*_old_histories(common_dir).values(), *(ucg_records.record_path(kind, common_dir) for kind, _dated in _HISTORY_COPIES)]
-    written = [ucg_records.record_path(kind, common_dir) for kind in ("pin-copy-1", "pin-copy-2")]
-    for path in [*(path for path in kept if os.path.lexists(path) and not path.is_file()), *(path for path in written if path.is_dir())]:
+    for path in [path for path, kept in launch_steps.pin_places(common_dir) if launch_steps.in_a_launchs_place(path, kept)]:
         raise record_io.RecordError(
             f"{path}: it is no regular file, so the launch can neither keep what stands there nor write a new file in its "
             "place; move it away, outside the session"

@@ -50,6 +50,10 @@ for an authority script and 0 for a reporter::
   repository, or in one with no pin witness, and where no record of the
   repository holds a start path (so there is nothing to compare with, and the
   launch that records one must still run), it returns and changes nothing.
+  Where it cannot be told whether the repository holds a pin witness (a
+  working folder that is gone, a ``.git`` UCG does not know, a state root it
+  cannot place), it refuses in one line that says why, but for the
+  scripts that answer that themselves (``ANSWER_UNTOLD``).
   Where no file stands at the recorded start path any more, nothing can
   start on it: preflight alone (``PREFLIGHT``) then starts in the kernel
   form, isolated with no site, on the interpreter it runs on, and its
@@ -163,6 +167,10 @@ PREFLIGHT = "preflight_check.py"
 # The two kernel scripts that clear a moved or a copied repository folder, and so read the start path, the `git` path and
 # their handoff slot below the state root pin copy 1 still names there (ucg_records.old_root).
 OLD_ROOT_SCRIPTS = (PREFLIGHT, "resolve_write.py")
+# The kernel scripts that answer where it cannot be told whether the repository is pinned, and so are not refused there:
+# gate_eval.py gives NOT_EVALUATED, preflight_check.py fails its checks, or refuses its launch, red_ids.py honours no RED
+# close, and the boundary summary of the last two holds one line, each with the reason.
+ANSWER_UNTOLD = (PREFLIGHT, "gate_eval.py", "red_ids.py", "boundary_summary.py", "status_render.py")
 # The recovery command, which the operator types under `uv run --no-config` and which records a new start path where
 # no segment launch is due.
 REARM = "rearm.py"
@@ -300,18 +308,35 @@ def start_in_use(common_dir, old: bool = False) -> str | None:
     return _one_of(compared_starts(common_dir, old))
 
 
-def _starts(where=None, old: bool = False) -> list[str]:
-    """compared_starts on the repository of `where`, the working folder when it is None, found as every kernel
-    script finds its common dir; none where that folder lies in no repository or in one with no pin witness."""
+def _told_starts(where=None, old: bool = False) -> tuple[list[str], str | None]:
+    """compared_starts on the repository of `where`, the working folder when it is None, found as every kernel script
+    finds its common dir, none where that folder lies in no repository, one with no `.git` at or above it, or in one with
+    no pin witness; and why it cannot be told which of them it is, None where it can."""
+    import os
+
     from lib import pin_common, ucg_records
 
     try:
-        common_dir = ucg_records.find_common_dir() if where is None else ucg_records.find_common_dir(where)
-        if not pin_common.has_pin(common_dir):
-            return []
-        return compared_starts(common_dir, old)
-    except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError, ValueError):
-        return []
+        here = os.path.realpath(os.getcwd() if where is None else where)
+    except OSError as error:
+        return [], f"the folder this call was started in is gone or cannot be read ({error.strerror})"
+    folder = here
+    while not os.path.lexists(os.path.join(folder, ".git")):
+        if folder == os.path.dirname(folder):
+            return [], None
+        folder = os.path.dirname(folder)
+    try:
+        common_dir = ucg_records.find_common_dir(here)
+        return (compared_starts(common_dir, old) if pin_common.has_pin(common_dir) else []), None
+    except (ucg_records.GitLayoutError, ucg_records.StateRootError, ValueError) as error:
+        return [], str(error).rstrip(".")
+    except OSError as error:
+        return [], f"{error.filename or here} cannot be read ({error.strerror}); make it readable for this account again"
+
+
+def _starts(where=None, old: bool = False) -> list[str]:
+    """The start paths of _told_starts alone, none where they cannot be told."""
+    return _told_starts(where, old)[0]
 
 
 def pinned_start_path(where=None, old: bool = False) -> str | None:
@@ -346,19 +371,21 @@ def printed_command(script: str, name: str) -> str:
 def _launch_named() -> bool:
     """Whether the step that records a new start path on the working folder's repository is preflight's segment
     launch rather than rearm.py: a launch is due (launch_steps.launch_due) that a re-arm does not stand in for, since
-    the latest segment holds no completed launch, or the pin pair reads as broken. Where a launch is due only for a
-    step-log entry no launch has consumed, over a sound pin pair and a completed launch, rearm.py records the start
-    path in the current segment's record, which keeps the run values, and the session's own preflight then launches
-    with them. True where the records cannot be read, so the launch reads them and names what it cannot."""
+    the latest segment holds no completed launch, or the pin pair reads as broken and that launch may write a new pin
+    over it (launch_steps.due_launch_over). Where it may not, it would be refused, and rearm.py names the ruling it
+    waits for. Where a launch is due only for a step-log entry no launch has consumed, over a sound pin pair and a
+    completed launch, rearm.py records the start path in the current segment's record, which keeps the run values, and
+    the session's own preflight then launches with them. True where the records cannot be read, so the launch reads them
+    and names what it cannot."""
     from lib import launch_steps, pin_common, record_io, ucg_records
 
     try:
         common_dir = ucg_records.find_common_dir()
         if not launch_steps.launch_due(common_dir):
             return False
-        if not pin_common.has_pin(common_dir) or launch_steps.unfinished(common_dir, pin_common.current_segment(common_dir)):
-            return True
-        return pin_common.opt_in_state(common_dir).state == pin_common.BROKEN
+        if pin_common.opt_in_state(common_dir).state == pin_common.BROKEN:
+            return launch_steps.due_launch_over(common_dir) is not None
+        return not pin_common.has_pin(common_dir) or launch_steps.unfinished(common_dir, pin_common.current_segment(common_dir))
     except (ucg_records.GitLayoutError, ucg_records.StateRootError, record_io.RecordError, OSError):
         return True
 
@@ -389,17 +416,33 @@ def _gone(gone: str, script: str) -> str:
     )
 
 
+def _answers_untold(script: str) -> bool:
+    """Whether a start where it cannot be told whether the repository is pinned is left to the script to answer: `script`
+    is one of ANSWER_UNTOLD, or a kernel script one of them loads as a module, which runs its own start-time checks then."""
+    started = getattr(sys.modules.get("__main__"), "__file__", None) or ""
+    return _name(script) in ANSWER_UNTOLD or _name(started) in ANSWER_UNTOLD
+
+
 def self_check(status: int, script: str) -> None:
     """On a pinned repository, refuse a start other than the kernel start form: print the failed comparisons and the
-    accepted command on stderr, and exit with ``status``. Anywhere else, return and change nothing. Before that, on
-    any repository, refuse a filesystem encoding other than UTF-8 (encoding_problem) in one line."""
+    accepted command on stderr, and exit with ``status``. Where it cannot be told whether the repository is pinned, refuse
+    in one line that says why, but for the scripts that answer that themselves (ANSWER_UNTOLD). Anywhere else, return and
+    change nothing. Before that, on any repository, refuse a filesystem encoding other than UTF-8 (encoding_problem) in
+    one line."""
     import os
 
     problem = encoding_problem()
     if problem is not None:
         print(f"UltraCode-Goal: {_name(script)} refuses to start: {problem}.", file=sys.stderr)
         sys.exit(status)
-    starts = _starts(old=_name(script) in OLD_ROOT_SCRIPTS)
+    starts, untold = _told_starts(old=_name(script) in OLD_ROOT_SCRIPTS)
+    if untold is not None and not _answers_untold(script):
+        print(
+            f"UltraCode-Goal: {_name(script)} refuses to start: it cannot be told whether a segment launch pinned this "
+            f"repository, and so in which form its kernel scripts start: {untold}.",
+            file=sys.stderr,
+        )
+        sys.exit(status)
     start = _one_of(starts)
     if start is None or not all(map(comparisons, starts)):
         return
