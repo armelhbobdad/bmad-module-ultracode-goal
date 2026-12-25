@@ -64,6 +64,15 @@ _IN_STEP_5 = (
     "This holds for any call a guard refuses this way, ",
 )
 _WHOLE, _ONE_MORE = "every-sentence-of-step-5", "seeded-one-more-sentence-of-step-5"
+# The whole bullet, word for word.
+_THE_BULLET = (
+    "- **Allowlist.** Pre-populate the tool allowlist with `{workflow.allowlist_commands}` so the unattended run can run "
+    "tests/lint/build/commit without a permission prompt that no one is there to approve. Write one `Bash(<entry>:*)` allow rule "
+    "per entry, with the entry exactly as it stands (`Bash(git check-ignore:*)` for `git check-ignore`). That rule matches the "
+    "entry alone, or the entry, a space and anything after it, which is how `git check-ignore` covers `git check-ignore <path>`. A "
+    "rule without `:*` matches one exact command, so the stage's own calls would stop for approval. "
+    f"{_LAST_BEFORE} {_NOT_WRITTEN} {_CHECKED} {_LOGGED} {_WAY_OUT}"
+)
 _SEEDED = {f"seeded-{name}-{how}": (name, how) for name in _PLACES for how in ("left-out", "changed")}
 
 
@@ -94,6 +103,14 @@ def _spoken(text: str) -> list[str]:
     # The stop that ends a list item's name in bold is followed by its two stars, so the name stays with its sentence.
     sentences = [sentence for block in _blocks(step) for sentence in re.split(r"(?<=[.!?]) (?=[A-Z`*])", block)]
     return [sentence for sentence in sentences if _SPEAKS.search(sentence)]
+
+
+@pytest.mark.parametrize("case", ["as-it-stands", "seeded-a-word-more"])
+def test_the_whole_bullet_of_step_5(case):
+    text = _text()
+    if case == "seeded-a-word-more":
+        text = text.replace("Write one `Bash(<entry>:*)` allow rule per entry", "Write one wide `Bash(<entry>:*)` allow rule per entry")
+    assert (_paragraph(text, _OF_THE_ALLOWLIST) == _THE_BULLET) is (case == "as-it-stands")
 
 
 @pytest.mark.parametrize("case", [*_PLACES, _WHOLE, _ONE_MORE, *_SEEDED])

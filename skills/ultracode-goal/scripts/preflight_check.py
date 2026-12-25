@@ -211,6 +211,15 @@ neither does `--rollup` or `--assert-armed`.
     segment prints the same keys at the top of its report, from the current
     segment's record, where the repository has one. A new value takes effect
     at the next segment launch.
+  - A run value that holds a lone surrogate, and an entry of
+    `allowlist_commands` that is empty or blank or holds a `*`, is refused in
+    one line with exit 1 before anything is written, launch due or not
+    (launch_steps.refused_value); so is a segment launch over a local
+    settings file whose `permissions.allow` list, which its record repeats,
+    holds a lone surrogate, in a line that names the file.
+  - Each launch prints under `entry_rules` the allow rule of each entry of
+    `allowlist_commands`, which its arming wrote into each file that did not
+    hold it.
   - Each launch whose run values give no commands to write an allow rule for
     (no `allowlist_commands`, or one that is no list of texts) writes the
     kernel's own allow rule alone, and prints one line under
@@ -1361,17 +1370,27 @@ def _tea_skills_detail(
 _LEFTOVER_GH_RULE = re.compile(r"Bash\((?:gh auth status|gh issue list|gh label create|gh issue create)(?:[\s:*].*)?\)", re.DOTALL)
 
 
+def _arming_rules_here(project_root: Path) -> frozenset[str]:
+    """The allow rules UCG's arming wrote for the repository of `project_root` (launch_steps.arming_rules); none where no
+    repository or no state root is found, whose records nothing tells then."""
+    try:
+        return launch_steps.arming_rules(ucg_records.find_common_dir(project_root))
+    except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError):
+        return frozenset()
+
+
 def _leftover_gh_rules(project_root: Path) -> list[dict]:
     """The gh allow rules of release 8.0.0 the local settings files of `project_root` still hold, one member for each file
     Claude Code reads there (settings_layers.local_files), since each rule is taken out of its own by hand: the `path` of
     the file; under `rules` each entry of its `permissions.allow` that lets one of the four commands run, as it stands and
-    in its order, none where the file is absent; and, under `unread`, the path and why that list does not read, `rules`
+    in its order, but for those UCG's own arming wrote for the allowlist (launch_steps.arming_rules), which the next one
+    would write again, none where the file is absent; and, under `unread`, the path and why that list does not read, `rules`
     null then."""
-    listed = []
+    listed, own = [], _arming_rules_here(project_root)
     for path in settings_layers.local_files(project_root).files:
         found: dict = {"path": str(path), "rules": [], "unread": None}
         try:
-            found["rules"] = [rule for rule in settings_layers.allow_list(path) if _LEFTOVER_GH_RULE.fullmatch(rule)]
+            found["rules"] = [rule for rule in settings_layers.allow_list(path) if _LEFTOVER_GH_RULE.fullmatch(rule) and rule not in own]
         except FileNotFoundError:
             pass
         except (OSError, record_io.RecordError) as error:
@@ -4592,6 +4611,19 @@ def _permissions_allow(project_root: Path) -> list[str]:
     return list(dict.fromkeys(entries))
 
 
+def _refuse_a_rule_no_record_can_hold(project_root: Path) -> None:
+    """Refuse a segment launch where a rule of the lists _permissions_allow gives holds a lone surrogate, before anything is
+    written: its launch entry repeats them."""
+    for path in settings_layers.local_files(project_root).files:
+        with contextlib.suppress(OSError, record_io.RecordError):
+            for rule in filter(launch_steps.lone_surrogate_in, settings_layers.allow_list(path)):
+                raise LaunchRefused(
+                    f"UCG could not launch the segment and wrote nothing: the permissions.allow list of {path} holds the rule "
+                    f"{json.dumps(rule)}, with {launch_steps.LONE_SURROGATE}, and the launch's record, which repeats that list, "
+                    "can hold none. The way on: take that rule out of the file by hand, outside the session, then run preflight again."
+                )
+
+
 def without_userinfo(address: str) -> str:
     """`address` without its userinfo part, the user name, password or token before the host, in the URL form and in
     the scp-like form `[user@]host:path`; a local path, which holds a slash before any colon, as it is."""
@@ -5070,14 +5102,26 @@ def _segment_record(common_dir: Path, segment: str) -> list[dict]:
     return launch_steps.read_log(path, pin_common.SEGMENT_SCHEMA)
 
 
-def _launch_options(epic: str, impl_artifacts: Path, prefix: str, workflow_values: dict | None, project_root: Path) -> argparse.Namespace:
-    """The options of a segment launch for the Epic `epic`, the run values `workflow_values` (None for none), each folder of
-    them (ucg_records.FOLDER_VALUES) resolved against `project_root` as a run's end reads it (launch_steps.resolved_path):
-    the guard and the Stop hook take a folder from the segment record as an absolute path alone. A folder left empty, and a
-    value of another kind, stays as it is. The Epic branch's prefix: the one the workflow values carry, else `prefix`
+def _refuse_a_value(values: dict | None, source: str) -> None:
+    """Refuse the run values `values` (None for none), read from `source`, where one of them may not be recorded or armed
+    with (launch_steps.refused_value), before anything is written and whether or not a launch is due."""
+    found = launch_steps.refused_value(values or {}, source)
+    if found is not None:
+        raise LaunchRefused(f"UCG refuses the run values and wrote nothing: {found}, then run preflight again.")
+
+
+def _launch_options(
+    epic: str, impl_artifacts: Path, prefix: str, workflow_values: dict | None, project_root: Path, source: str
+) -> argparse.Namespace:
+    """The options of a segment launch for the Epic `epic`, the run values `workflow_values` (None for none), read from
+    `source`, each folder of them (ucg_records.FOLDER_VALUES) resolved against `project_root` as a run's end reads it
+    (launch_steps.resolved_path): the guard and the Stop hook take a folder from the segment record as an absolute path
+    alone. A folder left empty, and a value of another kind, stays as it is. Raises LaunchRefused for a value that may not
+    be recorded (_refuse_a_value). The Epic branch's prefix: the one the workflow values carry, else `prefix`
     (--epic-branch-prefix). The protected branches the launch records the tips of: the ones the guard protects, which it
     reads from the new segment's record, where these workflow values are the only ones; --protected-branch, which only the
     report's check reads, never."""
+    _refuse_a_value(workflow_values, source)
     values = workflow_values or {}
     folders = {name: values.get(name) for name in ucg_records.FOLDER_VALUES}
     given = {name: folder for name, folder in folders.items() if isinstance(folder, str) and folder.strip()}
@@ -5124,12 +5168,13 @@ def _recorded_limit_shown(project_root: Path) -> dict:
     return _limit_shown(ucg_records.recorded_limit(common_dir, segment), f"the record of {segment}")
 
 
-def _allowlist_shown(values: dict | None, source: str) -> dict:
-    """What a launch or a pin break prints of the commands its arming wrote an allow rule for, where the run values
-    `values` (None for none), read from `source`, give none: the line that says why, under launch_steps.ALLOWLIST_FALLBACK,
-    in the report's JSON and never on stderr; nothing where they give a list of texts."""
+def _allowlist_shown(values: dict | None, source: str, armed: dict) -> dict:
+    """What a launch or a pin break prints of the commands its arming, which gave `armed` (launch_steps.arm), wrote an allow
+    rule for: each rule under `entry_rules`, as `rearm.py` prints them; and, where the run values `values` (None for none),
+    read from `source`, give no list of texts, the line that says why there are none, under launch_steps.ALLOWLIST_FALLBACK.
+    Both stand in the report's JSON and never on stderr."""
     line = launch_steps.no_allowlist(values or {}, source)
-    return {} if line is None else {launch_steps.ALLOWLIST_FALLBACK: line}
+    return {"entry_rules": armed["entry_rules"], **({} if line is None else {launch_steps.ALLOWLIST_FALLBACK: line})}
 
 
 def _segment_fields(project_root: Path, found: dict, workflow_values: dict | None, skill_root: str) -> list[dict]:
@@ -5325,6 +5370,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     that ruling's step-log entry; its `pin-write` entry holds the same hashes and the ruling's hash, which a launch of
     the same ruling that stopped after it reads back (_old_history_hashes)."""
     settings = launch_steps.read_settings(project_root)
+    _refuse_a_rule_no_record_can_hold(project_root)
     pin_common.read_inputs(project_root)
     previous = pin_common.current_segment(common_dir)
     source = "the --workflow-values object of this segment launch"
@@ -5335,8 +5381,8 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         carried = launch_steps.recorded_workflow_values(common_dir, previous, launch_steps.top_level(project_root))
         source = "the run values of this segment launch, which was given no --workflow-values and found none to carry forward"
         if carried:
-            options = _launch_options(options.epic, options.impl_artifacts, options.epic_branch_prefix, carried, project_root)
             source = f"the run values this segment launch carries forward from the record of {previous}"
+            options = _launch_options(options.epic, options.impl_artifacts, options.epic_branch_prefix, carried, project_root, source)
     # The limit on failed rounds, read from the run values the launch records, carried ones included.
     limit = ucg_records.read_limit(options.workflow_values)
     rulings = [(entry, digest) for entry, digest in pending if entry["entry"] == launch_steps.BROKEN_STATE_RULING]
@@ -5356,7 +5402,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     last = {} if launched is None else launch_steps.recorded_fields(common_dir, launched, nulls=True)
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
     entries = launch_steps.allowlist_entries(options.workflow_values)
-    launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings, skill_root, entries=entries)
+    armed = launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings, skill_root, entries=entries)
     pin_common.level_histories(common_dir)
     breaks_and_rearms = _end_segment(common_dir, launched, undecidable)
     # Past every segment folder, not only the current segment: a folder a stopped launch left, whose record does not
@@ -5432,7 +5478,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         "step_log_listing": listing,
         "breaks_and_rearms": breaks_and_rearms,
         **_limit_shown(limit, source),
-        **_allowlist_shown(options.workflow_values, source),
+        **_allowlist_shown(options.workflow_values, source, armed),
     }
 
 
@@ -5468,12 +5514,13 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
     values = {**launch_steps.recorded_workflow_values(common_dir, segment), **(given or {})}
     option, record = "the --workflow-values object of this pin break", f"the record of {segment}"
     source = option if key in (given or {}) else record if given is None or key in values else f"{option} or in {record}"
+    _refuse_a_value(values, source)
     recorded = launch_steps.recorded_fields(common_dir, segment)
     # What the last launch recorded, a null included, read before this one's entry: the changes are told against it.
     last = launch_steps.recorded_fields(common_dir, segment, nulls=True)
     found, remote = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded), _remote(project_root)
     entries = launch_steps.allowlist_entries(values)
-    launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings, entries=entries)
+    armed = launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings, entries=entries)
     manifest = pin_common.manifest(project_root, segment)
     listing, listing_digest = launch_steps.list_step_log(common_dir, segment, since=segment)
     pinned = _completed_pins(_segment_record(common_dir, segment))
@@ -5519,7 +5566,7 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
         "step_log_listing": listing,
         # The limit the segment's launch recorded, which a pin break keeps: it reads none from its option.
         **_limit_shown(ucg_records.recorded_limit(common_dir, segment), record),
-        **_allowlist_shown(values, source),
+        **_allowlist_shown(values, source, armed),
     }
 
 
@@ -5956,8 +6003,9 @@ def main(argv: list[str] | None = None) -> int:
         profile=args.profile,
         live_run=_live_run_words(call, project_root, args.epic),
     )
-    options = _launch_options(args.epic, impl_artifacts, args.epic_branch_prefix, args.workflow_values, project_root)
     try:
+        given = "the --workflow-values object"
+        options = _launch_options(args.epic, impl_artifacts, args.epic_branch_prefix, args.workflow_values, project_root, given)
         launch = _segment_launch(project_root, report, options)
     except (launch_steps.NoInterpreter, launch_steps.ArmingError, launch_steps.StateRootUnmade, LaunchRefused) as refusal:
         print(refusal, file=sys.stderr)
@@ -5971,6 +6019,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if launch is not None:
         report["launch"] = launch
+        # The rules the arming wrote are UCG's own from here on.
+        report["checks"]["leftover_gh_rules"] = _leftover_gh_rules(project_root)
     if launch is None or "segment" not in launch:
         report.update(_recorded_limit_shown(project_root))
     start = start_check.pinned_start_path(project_root, old=True)

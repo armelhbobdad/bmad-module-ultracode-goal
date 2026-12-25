@@ -566,13 +566,14 @@ _START, _LATER_START = "/opt/sample-tools/bin/python3.11", "/opt/sample later/py
 _KERNEL_RULE, _LATER_KERNEL_RULE = "Bash(/opt/sample-tools/bin/python3.11 -I -S -B:*)", "Bash('/opt/sample later/python3.12' -I -S -B:*)"
 _TWO, _ONE, _THREE = "Bash(sample-two --all:*)", "Bash(sample-one:*)", "Bash(sample-three:*)"
 # What a person approves beside them: a command of their own; a rule in the form of UCG's for an entry no record holds, and
-# for one a record holds in a value that is no list of texts; one that differs from a rule of UCG's by a blank; and one of
-# the kernel start form for an interpreter no launch recorded.
+# for one a record holds in a value that is no list of texts; one that differs from a rule of UCG's by a blank, and one by
+# letter case; and one of the kernel start form for an interpreter no launch recorded.
 _PERSONS = [
     summary_records.SAVED,
     "Bash(sample-of-no-entry:*)",
     "Bash(sample-listed:*)",
     "Bash(sample-one :*)",
+    "Bash(Sample-One:*)",
     "Bash('/sample/operator python/python3' -I -S -B:*)",
 ]
 

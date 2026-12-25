@@ -146,6 +146,7 @@ _KNOWN = {
     ("preflight_check.py", "_pin_break"): _WRITES,
     ("preflight_check.py", "_rearmed_hashes"): _WRITES,
     ("preflight_check.py", "_reds"): _ITS_CHECK,
+    ("preflight_check.py", "_refuse_a_rule_no_record_can_hold"): _BASELINE,
     ("preflight_check.py", "_refuse_a_worktrees_copy"): _WRITES,
     ("preflight_check.py", "_renamed_tea_skills"): _SKILL_THERE,
     ("preflight_check.py", "_settings_files_reason"): _CHECKS,

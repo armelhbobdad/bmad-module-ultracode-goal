@@ -180,13 +180,14 @@ _OTHERS, _OTHER_RULE = ["sample-three", "sample-one"], "Bash(sample-three:*)"
 # What the launch before it was given: no list of texts, so UCG wrote no rule for the text it holds.
 _NO_TEXTS = ["sample-listed", 61]
 # What a person approves beside them: a command of their own; a rule in the form of UCG's for an entry no record holds, and
-# for one a record holds in a value that is no list of texts; one that differs from a rule of UCG's by a blank; and one of
-# the kernel start form for an interpreter no launch recorded.
+# for one a record holds in a value that is no list of texts; one that differs from a rule of UCG's by a blank, and one by
+# letter case; and one of the kernel start form for an interpreter no launch recorded.
 _PERSONS = [
     _SAVED,
     "Bash(sample-of-no-entry:*)",
     "Bash(sample-listed:*)",
     "Bash(sample-one :*)",
+    "Bash(Sample-One:*)",
     "Bash('/sample/operator python/python3' -I -S -B:*)",
 ]
 
