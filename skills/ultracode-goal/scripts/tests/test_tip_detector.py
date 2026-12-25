@@ -491,6 +491,30 @@ def _as_lines(change):
     return lambda path: path.write_bytes(b"".join(change(path.read_bytes().splitlines(keepends=True))))
 
 
+# Each pipe a case put in the place of a file.
+_PIPES: list[Path] = []
+
+
+def _pipe(path: Path) -> None:
+    os.mkfifo(path)
+    _PIPES.append(path)
+
+
+@pytest.fixture(autouse=True)
+def _no_script_waits_at_a_pipe():
+    """A script that opens such a pipe to read it waits there for good, also once its case failed and the session it ran in
+    was stopped. So each pipe gets a writer for a moment and is taken away, which ends that read, and with it the script."""
+    try:
+        yield
+    finally:
+        while _PIPES:
+            path = _PIPES.pop()
+            if path.is_fifo():
+                writer = os.open(path, os.O_RDWR | os.O_NONBLOCK)
+                path.unlink()
+                os.close(writer)
+
+
 def _in_its_place(make):
     """What puts another thing where the file stood."""
 
@@ -509,7 +533,7 @@ _LOST = {
     "a-line-that-is-no-entry-first": (_as_lines(lambda lines: [_NO_ENTRY, *lines]), _NOT_WHOLE.format(1)),
     "a-line-that-is-no-entry-in-the-middle": (_as_lines(lambda lines: [lines[0], _NO_ENTRY, *lines[1:]]), _NOT_WHOLE.format(2)),
     "closed-to-reads": (lambda path: path.chmod(0), "it cannot be read (Permission denied)"),
-    "a-pipe-in-its-place": (_in_its_place(os.mkfifo), "it is no regular file"),
+    "a-pipe-in-its-place": (_in_its_place(_pipe), "it is no regular file"),
     "a-folder-in-its-place": (_in_its_place(Path.mkdir), "it is no regular file"),
     "a-link-to-nothing-in-its-place": (_in_its_place(lambda path: path.symlink_to(path.with_name("sample-gone"))), "it links to nothing"),
     "the-opening-entry-gone": (_as_lines(lambda lines: lines[1:]), _NO_OPENING),
@@ -1843,7 +1867,7 @@ def test_a_branch_file_git_cannot_read(ref, damage, launch_repository, tmp_path)
 
 def _a_pipe(path: Path) -> None:
     path.parent.mkdir(exist_ok=True)
-    os.mkfifo(path)
+    _pipe(path)
 
 
 def _a_folder(path: Path) -> None:
@@ -1969,7 +1993,7 @@ _NOTHING_TO_COMPARE = {
         lambda pinned: pinned.tip_file.write_text("no entry\n" + pinned.tip_file.read_text(encoding="utf-8"), encoding="utf-8"),
         _NOT_WHOLE.format(1),
     ),
-    "a-pipe": (lambda pinned: (pinned.tip_file.unlink(), os.mkfifo(pinned.tip_file)), "it is no regular file"),
+    "a-pipe": (lambda pinned: (pinned.tip_file.unlink(), _pipe(pinned.tip_file)), "it is no regular file"),
 }
 
 

@@ -106,6 +106,8 @@ from test_tip_detector import (
     _made,
     _module,
     _Moved,
+    _no_script_waits_at_a_pipe,  # noqa: F401  (the fixture of that file, for each case here too)
+    _pipe,
     _quiet,
     _reason_untold,
     _record_check,
@@ -631,7 +633,7 @@ def _no_log(path: Path) -> None:
 def _is_a_pipe(path: Path) -> None:
     path.parent.mkdir(exist_ok=True)
     path.unlink(missing_ok=True)
-    os.mkfifo(path)
+    _pipe(path)
 
 
 def _newer(path: Path) -> None:
@@ -990,7 +992,40 @@ _MORE_RULINGS = (
     "with-no-remote",
     "lost-again-after-a-ruling",
     "gone-after-a-ruling-that-kept-one",
+    "after-an-answer-with-a-ref-left-out",
+    "after-an-answer-with-a-ref-at-another-commit",
 )
+# What keeps each of those two answers from being taken, and the kernel's line for it that a twin does without.
+_TAKES_LESS = {
+    "after-an-answer-with-a-ref-left-out": ("    if every and left_out:\n", "    if False:\n"),
+    "after-an-answer-with-a-ref-at-another-commit": ("        if given != found and every:\n", "        if False:\n"),
+}
+
+
+def _is_not_taken(pinned: _Moved, case: str) -> None:
+    """The check that the ruling `case` names is refused, with exit 2, and that nothing is written of it."""
+    lines, held = {ref: f"accept: {ref} {commit or 'none'}" for ref, commit in _takes(pinned).items()}, _left_as_it_is(pinned)
+    if case.endswith("left-out"):
+        del lines[_MAIN]
+    else:
+        lines[_MAIN] = f"accept: {_MAIN} {pinned.at(_EPIC_REF)}"
+    done = _ruled(pinned, "\n".join([*lines.values(), _WORDS]))
+    assert (done.returncode, done.stdout) == (2, ""), done.stderr
+    changed = {path for path, what in _left_as_it_is(pinned).items() if held.get(path) != what}
+    assert [path for path in changed if path.startswith(str(pinned.state_root))] == []
+
+
+@pytest.mark.parametrize("case", list(_TAKES_LESS))
+def test_ruling_writes_record_anew_twin(case, launch_repository, tmp_path):
+    """A step that takes such an answer writes a record of it, and the check of the test says so."""
+    old, new = _TAKES_LESS[case]
+    more = [("        if given != found:\n", "        if False:\n")] if case.endswith("another-commit") else []
+    pinned = _Moved(launch_repository, tmp_path, _kernel(tmp_path, (old, new), *more, script="resolve_write.py"))
+    pinned.commit()
+    _quiet(pinned.story_start(), pinned)
+    _damaged(pinned, "gone")
+    with pytest.raises(AssertionError):
+        _is_not_taken(pinned, case)
 
 
 @pytest.mark.parametrize("case", [*_LOST, *_MORE_RULINGS])
@@ -1063,6 +1098,8 @@ def test_ruling_writes_record_anew(case, launch_repository, tmp_path):
         assert _written_anew(pinned, _damaged(pinned, "a-line-that-is-no-entry-first"))["entry"]["lost_record"]["kept"]
         _by_hand(pinned, json.dumps({**_declaration(5), "entry": "sample-entry", "lost_record": "sample"}) + "\n")
     why = _damaged(pinned, "gone")
+    if case in _TAKES_LESS:
+        _is_not_taken(pinned, case)
     opened = _is_the_new_record(pinned, _written_anew(pinned, why, *more), why, None, *more, before=before)
     if case == "a-branch-checked-out-that-is-no-epic-branch":
         pinned.git("checkout", "-q", _EPIC_BRANCH)

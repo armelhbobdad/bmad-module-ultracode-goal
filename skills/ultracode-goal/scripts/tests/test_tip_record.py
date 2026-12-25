@@ -112,6 +112,7 @@ from test_tip_detector import (
     _reason_untold,
     _record_check,
     _record_read,
+    _no_script_waits_at_a_pipe,  # noqa: F401  (the fixture of that file, for each case here too)
     _ruling,
     _tips_kept,
     _tips_now,
@@ -2124,9 +2125,19 @@ _STARTS_OVER_IT = (
 )
 
 
-@pytest.mark.parametrize("case", ["each-start", "a-record-lost-between-two-starts", "seeded-each-start-writes-the-record-over"])
+_NO_RED_START = (_STARTS_OVER_IT[0], _STARTS_OVER_IT[0].replace("    record_io.append(path, entry)", '    if not entry["reds"]:\n        record_io.append(path, entry)', 1))
+_HOLDS = {
+    "each-start": None,
+    "a-red-start": None,
+    "a-record-lost-between-two-starts": None,
+    "seeded-each-start-writes-the-record-over": _STARTS_OVER_IT,
+    "seeded-a-red-start-is-not-recorded": _NO_RED_START,
+}
+
+
+@pytest.mark.parametrize("case", list(_HOLDS))
 def test_holds_every_story_start(case, launch_repository, tmp_path):
-    scripts = _kernel(tmp_path, _STARTS_OVER_IT) if case.startswith("seeded") else _SCRIPTS
+    scripts = _kernel(tmp_path, _HOLDS[case]) if case.startswith("seeded") else _SCRIPTS
     pinned, tips = _Epics(launch_repository, tmp_path, scripts, remote="origin"), []
     for story in (_FIRST, _SECOND, _FIRST, _THIRD):
         pinned.commit()
@@ -2135,12 +2146,20 @@ def test_holds_every_story_start(case, launch_repository, tmp_path):
         pinned.story_start(story=story)
         tips.append(_tips_kept(pinned, _tips_now(pinned)))
     assert len({json.dumps(held) for held in tips}) == 4
+    if "red-start" in case:
+        # A start that is RED is a start all the same: its entry holds what it found, the branch that moved too.
+        _hold(pinned, tips)
+        pinned.amended()
+        seen = pinned.story_start()
+        assert (seen.code, seen.failing) == (1, [_CHECK]), seen.out["reasons"]
+        tips.append(_tips_kept(pinned, _tips_now(pinned)))
+        assert tips[-1][_EPIC_BRANCH] == pinned.at(_EPIC_REF) != tips[-2][_EPIC_BRANCH]
     if case.startswith("seeded"):
         with pytest.raises(AssertionError):
             _hold(pinned, tips)
         return
     _hold(pinned, tips)
-    if case == "each-start":
+    if case != "a-record-lost-between-two-starts":
         return
     held = pinned.tip_file.read_bytes()
     why = _damaged(pinned, "gone")
