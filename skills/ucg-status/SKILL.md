@@ -1,6 +1,6 @@
 ---
 name: ucg-status
-description: Read-only status view over an ultracode-goal run, rendered from the files that run already wrote - the heartbeat snapshot, the decision-log tail, the deferred-work ledger, the escalation sidecars, and an index of known run folders - and the boundary summary, which lists what UCG's own records hold of the repository's current segment. Launches nothing, attaches to nothing, writes nothing. Use when an operator asks "what is this run doing", wants to check on a long or headless run, asks which runs exist or whether one is still live, or runs `/ucg-status`.
+description: Read-only status view over an ultracode-goal run, rendered from the files that run already wrote - the heartbeat snapshot, the decision-log tail, the deferred-work ledger, the escalation sidecars, and an index of known run folders - and the boundary summary, which lists what UCG's own records hold of the repository's current segment and which allow rules changed in the local settings file since its launch. Launches nothing, attaches to nothing, writes nothing. Use when an operator asks "what is this run doing", wants to check on a long or headless run, asks which runs exist or whether one is still live, or runs `/ucg-status`.
 ---
 
 # UCG Status
@@ -11,7 +11,8 @@ description: Read-only status view over an ultracode-goal run, rendered from the
 side over what the spine already produces: it starts no run, attaches to no session,
 resumes nothing, and writes nothing. Everything it shows was on disk before it ran.
 Beside the run it shows the **boundary summary**: what UCG's own records hold of the
-repository's current segment, whether a run has started or not.
+repository's current segment, and which allow rules changed in the local settings file
+since its launch, whether a run has started or not.
 
 That read-only property is the whole point, not a limitation. A status view is most
 useful against a run that is currently going, and a reader that touched the run's
@@ -173,6 +174,8 @@ Three things are worth saying out loud alongside it:
   renderer derives from the files on disk, not from anything a model maintained. The lines
   of the boundary summary come from no such artifact: each names, in brackets, the record
   it was read from, which UCG's scripts write, and the operator too where it is the step log.
+  Those on the approvals saved since the launch name the local settings file beside it, which
+  Claude Code writes.
 - **`no run:` means no heartbeat file, not a broken read.** The boundary summary and the
   runs index still render below it, so a reader who is simply pointed at the wrong artifacts
   directory can see which runs do exist.
@@ -198,7 +201,7 @@ Three things are worth saying out loud alongside it:
 | escalations | one block per escalation on disk (see below) |
 | deferred work | every row of the ledger, across every run it has accumulated |
 | decision log tail | the run's own account of itself, last lines - only when `--run-dir` was passed (§1) |
-| boundary summary | what UCG's records hold of the current segment of the repository `--repo` names: the pin, the launch, the pin history, the step log since the last pin, the pin breaks and re-arms, the changed interpreter, `git` and `gh`, the remediation commits, and how long the pass over the boundary before the segment took (see below) |
+| boundary summary | what UCG's records hold of the current segment of the repository `--repo` names: the pin, the launch, the pin history, the step log since the last pin, the pin breaks and re-arms, the changed interpreter, `git` and `gh`, the approvals saved since the launch (told against the local settings files, which Claude Code writes), the remediation commits, and how long the pass over the boundary before the segment took (see below) |
 | runs index | every known run folder, `terminal` once it holds a run report, else `live` |
 
 **The boundary summary describes the repository, not the run.** The view reads it from the

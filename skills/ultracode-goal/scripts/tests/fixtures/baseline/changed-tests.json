@@ -2123,6 +2123,22 @@
       },
       "outside": "c28da76278a095c1557d82c9ffb841be76647e67be02eada95ef94ba69cf4fc3",
       "words": "a hooks reason of the assertion, and the module docstring beside it, point to the one list of the reasons that are the operator's to fix, where each named two of them, so the pinned words follow"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "8a7c8f26a3477ef7c2758b19942824c62385ffd78a7762efac2890bbce7b08e6",
+      "words": "the status skill's table of rows now says that the approvals saved since the launch are told against the local settings files, and the reviewed sentence before the table takes the rows in, so its digest follows; it says nothing of a hook's rejection"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/fixtures/ucg_status/status_render_writes.py.txt",
+      "done": [
+        "regenerated"
+      ],
+      "sha256": "1f8a4a9e54ab578fc562ea41155ce6fad423e4b7cdf1dd3e82845ffccb1ea90d",
+      "words": "the shipped renderer plus its one added write, made again after the renderer's texts on the boundary summary changed: they name the local settings files the approvals saved since the launch are told against"
     }
   ]
 }
