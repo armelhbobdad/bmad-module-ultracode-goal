@@ -150,7 +150,9 @@ as it does where a record it needs cannot be read, with nothing written.
 
 ``--end --epic-close`` ends the run so, and then closes its Epic: it appends the
 Epic-close record to ``logs/epic-close.jsonl`` under the state root, which lifts
-the run rules from the sessions of the Epic's runs launched before it. No other
+the run rules from the sessions of the Epic's runs launched before it. The record
+also explains, to every later story start, a move of the Epic's branch or that it is
+gone, until the Epic is taken up again (``preflight_check.py``). No other
 code writes that record. The close is refused, the run ended all the same, where
 one of these holds:
 

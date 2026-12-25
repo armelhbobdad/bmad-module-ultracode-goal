@@ -1441,7 +1441,8 @@ def tip_record(common_dir, segment: str, path=None) -> TipRecord:
     its first one is no opening entry (opening_entry) or that of another segment, as in a record copied from there, and
     where a tip ruling wrote it anew and no step-log entry of that segment and those commits names it (attested), as after a
     call that was stopped. A last
-    line an append cut off is no entry and loses nothing. A record with a line a newer UCG release wrote is not lost:
+    line an append cut off is no entry and loses nothing, and whole lines taken out by hand behind the opening entry leave
+    nothing to see. A record with a line a newer UCG release wrote is not lost:
     ucg_records.UnreadRecord is raised, in the words that name that release. Where the step log does not read, whether a
     record a ruling wrote counts is not told (`untold`), and it is not lost."""
     own = record_path("tip-record", common_dir, segment_id=segment)

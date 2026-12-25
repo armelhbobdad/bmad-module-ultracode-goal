@@ -425,8 +425,10 @@ with the RED kind `lost-tip-record`, stands right after those of the session's m
 says that what the branches did since the launch and which story starts the record held
 is not known, and gives the way out: the step `tip-ruling` of `/ucg-resolve`, by which
 the operator accepts the commits the branches stand at now and which writes the record
-anew; or, where the launch of the segment did not complete, the launch that is due. No
-close clears it. A last line an append cut off is left out and loses nothing. Nor is a
+anew, beside the file's own rights where this account cannot read it; or, where the launch of the segment did not complete, the launch that is due. No
+close clears it. A last line an append cut off is left out and loses nothing, and whole
+lines taken out by hand behind the opening entry are not seen: the record then reads as
+if they had never been written. Nor is a
 record lost in which a newer UCG release wrote an entry: a call that starts no story
 passes then, and a start stops as `failed_round_stop` below says. A start that finds
 the record lost leaves no entry, so nothing counts how many did.
@@ -590,7 +592,9 @@ reading of that record to its entry there. The entry holds:
     told;
   - the keys of the repository's own git configuration whose value is a program
     (lib/vocab.py, GIT_PROGRAM_KEYS), null where git cannot read it. The boundary
-    summary (lib/segment_summary.py) lists the ones new since the start before;
+    summary (lib/segment_summary.py) lists the ones new since the start before.
+    Neither tells of a key in a file that configuration includes, in the user's or
+    the system's configuration or in a worktree's own, nor of a new value of a key;
   - the real path and the version of the interpreter the script runs on;
   - the outcome of the latest other story the run started, unless a closing
     entry of the run carries it: the verdict `gate_eval.py` gives now on that

@@ -36,6 +36,30 @@ On a repository a 9.0.0 launch pinned and whose hooks start in the kernel start 
 
 What bounds a runaway story is the **limit on failed rounds**, which reads no turn count: at `max_failed_rounds` failed checks in a row (3 by default), from the gate or from the review step, `preflight_check.py` stops the story before its next fix round is planned, and the run asks the operator. Turns bound nothing: the **Stop hook** is the recorder described above, and its count cannot see re-loops inside one response. Two bounds end a session, not a story: the **in-condition** "…or stop after N turns" clause inside a `/goal` condition (only an operator's own `/goal` condition; the conductor cannot start one itself) and, for `drive_epic.py` spawns, the `--session-timeout` wall clock, their backstop. In a single attended or `-H` session with no operator `/goal`, neither stands, and the limit on failed rounds alone bounds re-loops spent inside one response. Rollback is git, not `/rewind` (an Epic branch off a protected branch, one implementation commit per green story plus its gate's commits: a test backfill when automate makes one, then the evidence) because `/rewind` checkpoints miss the Bash-driven changes that make up the run.
 
+## Where a story start compares the branches
+
+At every story start on a repository a 9.0.0 launch pinned, `preflight_check.py --assert-armed` compares where each branch stands with where the segment's tip record, one file under the state root, says it stood: each Epic branch that record names, each protected branch, and the copy the last fetch left of each on the remote the launch recorded (`origin`, or the first remote git lists where there is no `origin`). An Epic branch may gain plain commits, and the script that makes a remediation commit records its own. A protected branch may go forward to what the code host has on that branch: the start reads that one remote with `git ls-remote`, and only where a protected branch went forward. After the close of its Epic, an Epic branch may move or go. Any other move is a RED (`unexplained-tip-move`) and one integrity incident of the segment, and it stays until the operator accepts where the branch stands with the tip ruling of `/ucg-resolve`. A tip record that is lost is a RED of its own (`lost-tip-record`), with the same way out. What git or the code host cannot settle stops the start too and counts no incident. [Troubleshooting](./troubleshooting.md#a-story-start-stops-on-a-branch-that-moved) has what you do for each.
+
+The check compares commits at two moments, so it has limits, and it does not check git's objects.
+
+Moves it does not see:
+
+- a branch moved and put back between two story starts;
+- an Epic branch deleted and made again by hand between two starts, at the commit it stood at or on plain commits on top of it;
+- an Epic branch deleted after the last start and before the close of its Epic, where the close is recorded before the next start;
+- a rewrite of the remote that was fetched to other refs than the remote's copies;
+- a merge commit whose loose object file was overwritten by hand to show one parent;
+- an incident whose RED was taken out of its entry in the record by hand, in the shape UCG writes, and whole lines taken out behind the record's first entry;
+- after a remote was renamed, what its copies under the new name do, until the next launch records them;
+- after the launch of a new segment, the Epic branches of other Epics than the one it was launched for, until a launch creates one, or a remediation commit or a story start of its Epic names it.
+
+Moves it stops on though nothing is wrong:
+
+- the first fetch of a remote that had no copies here at the launch, since each copy of a protected branch then appears with nothing to compare it with: an incident;
+- a merge commit made on the Epic branch, or recorded as a remediation commit, before a launch and pushed after it: an incident on the remote's copy, since the record of the segment before holds what explained it;
+- plain commits in a shallow clone whose cut lies between the two commits: no incident, and `git fetch --unshallow` brings what is missing;
+- a pull from another remote than the recorded one, such as the canonical repository's in a fork whose `origin` is the fork: an incident, where the recorded remote does not have those commits.
+
 ## File layout
 
 The skill routes from a thin entry point down to just-in-time stage files, deterministic scripts, and an experimental asset:
@@ -56,7 +80,7 @@ skills/ultracode-goal/
 ├── scripts/                       # Deterministic truth (kernel start form once pinned; `uv run` in 8.0.0's form)
 │   ├── preflight_check.py         #   mechanical preflight facts + blocker budget
 │   ├── rearm.py                   #   the one recovery command, typed in a terminal when UCG's armed hooks cannot start or refuse their own start: re-arms them in the kernel start form, else refuses
-│   ├── run_launch.py              #   launches a run: creates the Epic branch where it is absent, records the run's session and its `claude` process from the guard's handoff slot, and closes each run whose process is gone; with `--end`, ends the session's run and records its last story's outcome, and with `--end --epic-close` also closes its Epic once the roll-up passes
+│   ├── run_launch.py              #   launches a run: creates the Epic branch where it is absent, records the run's session and its `claude` process from the guard's handoff slot, and closes each run whose process is gone; with `--end`, ends the session's run and records its last story's outcome, and with `--end --epic-close` also closes its Epic once the roll-up passes, a close that lifts the run rules from the Epic's sessions and lets its branch move or go without a RED from then on
 │   ├── remediation_commit.py      #   commits the tracked changes there are before a run's first story, on the Epic branch, and records the branch's move
 │   ├── resolve_write.py           #   the one writer of an operator's decisions: a step's records, then the step-log entry that names them, its answer read from a file; the guard refuses its call from an agent, a headless run's session and a session in the middle of a story
 │   ├── gate_eval.py               #   gate status -> verdict (the completion authority)

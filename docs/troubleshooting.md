@@ -171,6 +171,28 @@ Then copy in what the project keeps out of git and install the dependencies, as 
 - **`drive_epic.py` has no live process between two stories.** Each story runs in a session of its own, so another Epic can take the folder in that gap, and the driver's next session is then refused. Start no other Epic in a folder a driver works in. Where it happened, end the other run, commit or stash what it left, and start the driver again.
 - **An artifacts folder outside the checkout is shared by every run.** Where `implementation_artifacts` names a folder that is not below `{project-root}`, two runs write the same latch, the same current story and the same sprint status there, whichever folder each one works in. Name a folder below `{project-root}`, or run the two Epics one after the other.
 
+## A story start stops on a branch that moved
+
+**Symptom.** A story does not start, and the reason starts with `unexplained-tip-move` or with `lost-tip-record`.
+
+**What happened.** From its launch to its end, a segment keeps a record of where the Epic branches, the protected branches and the remote's copies of both stood. A story start found one of them somewhere the record, the code host and the close of the Epic do not explain, or found that record lost. Read the reason first: it names the branch, both commits and the way out. The likeliest causes:
+
+- **A fetch or a pull while the segment runs, where the code host's branch has moved on again since.** The start then finds the host at a commit this repository does not hold. That is no integrity incident: run the `git fetch` the reason prints and have the story start made again.
+- **A fetch or a pull from another remote than the one the launch recorded.** The recorded one is `origin`, or the first remote git lists where there is no `origin`. In a fork `origin` is the fork, so a pull of the canonical repository's `main` brings commits the fork does not have, and that is an incident.
+- **An amend, a rebase, a reset or a merge on the Epic branch**, or its deletion, by hand or by a code host that deletes a branch when its pull request is merged. Deleting the branch does not stop a run: Ctrl-C does.
+- **A merge of the finished Epic into `main` on this machine alone**, with another Epic going on in the same segment.
+
+**What you do.**
+
+- **Where the reason says that it is no integrity incident**, take the way out it names (fetch, push, put the address back, log in to the code host), then have the story start made again. It needs no ruling.
+- **Where it is an incident**, find out who moved the branch. Where the move was wrong, put the branch back by hand, in a terminal, and have the story start made again, which records that way back. Then run `/ucg-resolve` and take the tip ruling: you accept each branch at the commit the latest start found there. The incident stays counted, and a later move is a new one.
+- **Where the record is lost**, look at your branches first, since the ruling accepts whatever they did meanwhile. Then take the same ruling in `/ucg-resolve` and accept every ref it lists.
+- **Where the stopped story has an escalation on disk**, answer that in `/ucg-resolve` too. The ruling closes no escalation, and the resume stops at an open one.
+
+**How to keep it from happening.** In the middle of a segment, fetch or pull a protected branch from the recorded remote alone. In a fork, sync the fork's branch on the code host first and pull that, or make the canonical repository's remote `origin` before the launch. In an unattended run fetch a protected branch only right before a story start, or leave it alone. Leave the Epic branch to the run, and delete it only after its Epic is closed.
+
+The check has limits, moves it does not see and harmless ones it stops on: [architecture](./architecture.md#where-a-story-start-compares-the-branches) lists them.
+
 ## Budget exhausted mid-story
 
 **Symptom.** A story stops before its next fix round and the run asks you (an escalation of kind `failed-round-limit`). Or the Stop hook's message says that a story's turns have reached `max_turns_per_story`, or a `budget-overrun` escalation of an earlier release is still open.

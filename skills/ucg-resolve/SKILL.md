@@ -195,7 +195,9 @@ boundary (the guard refuses the call in mid-story), and for two classes only:
 - `integrity-defect`: a defect that lets an unchecked tree reach the Epic branch, lets a
   judge input be forged or skipped, moves the Epic branch or a protected branch outside a
   guarded commit or a landing, or lets a P0 criterion defer.
-- `stops-every-story`: a defect that stops every story of the segment.
+- `stops-every-story`: a defect that stops every story of the segment. A changed address of the
+  remote the launch recorded is of this class: every story start after a protected branch went
+  forward stops on it until a re-pin records the new address.
 
 Ask the operator for three things, and choose or word none of them yourself: the class, the
 story boundary (the key of the story the break stands after, or their own words where no
@@ -285,17 +287,25 @@ where it holds one: `{ucg-root}` is the original's until then, as Conventions sa
 ### A branch that moved with nothing to explain it: `tip-ruling`
 
 This step is for an operator a story start sent here for it, with a reason that starts with
-`unexplained-tip-move`: the Epic branch, a protected branch, or the copy the last fetch left
-of one of them on the remote, moved in a way nothing explains. The start recorded that move as
-one integrity incident of the segment, and every later start is RED for it until the operator
-accepts where the branch stands. First write `accept:` alone to the answer file and make the
-call above with the kind `tip-ruling`. It records nothing, exits 2, and prints each open
-incident (the ref, the commit it moved from and the one it moved to, and why nothing explains
-the move) and the one line the call takes for each ref.
+`unexplained-tip-move`: an Epic branch the segment's records name, whichever is checked out, a
+protected branch, or the copy the last fetch left of one of them on the remote, moved in a way
+nothing explains. The start recorded that move as one integrity incident of the segment, and
+every later start is RED for it until the operator accepts where the branch stands. First write
+`accept:` alone to the answer file and make the call above with the kind `tip-ruling`. It
+records nothing, exits 2, and prints each open incident (the ref, the commit it moved from and
+the one it moved to, and why nothing explains the move) and the one line the call takes for each
+ref.
+
+A reason with that start which says itself that it is no integrity incident is not for this
+step: it names its own way out (a `git fetch`, a login, an address put back or a re-pin), and no
+ruling clears it. Show the operator that way out, and have the story start made again after it.
 
 Show the operator that text as printed, and tell them what a ruling does and does not do:
 
 - The incident stays counted in the segment's record, whatever they answer.
+- The ruling closes no escalation. Where the stopped story has an escalation sidecar, it stays
+  open after the ruling, and the next resume still stops at `decision-pending`: that sidecar is
+  an item of its own in this pass (section 1), closed as section 3 says.
 - The ruling accepts each ref they name at the commit printed for it, the one the latest story
   start found there, and accepts no later move: a branch that moves again is a new incident.
 - A ref they do not name keeps its RED.
@@ -504,8 +514,16 @@ limit stops are not known: that is never an empty list. On a repository no segme
 pinned, the script refuses this call too, and no stop is pending there, since a story start
 records none before that launch.
 
+**A branch that moved, or a lost tip record, is pending too** where a story start stopped on
+one: the decision log, or the stopped story's sidecar, holds a reason that starts with
+`unexplained-tip-move` or `lost-tip-record`. No artifact of the three above lists the open
+incidents. The first call of the step `tip-ruling` above does, with `accept:` alone in the
+answer file: it records nothing and prints each one, or says that the segment holds none. Make
+it wherever a story start stopped on such a reason, and present what it prints as one item, with
+the ruling as its answer. A sidecar of that story is an item beside it.
+
 **Every pending item is keyed by a stable `id`**, but a limit stop with no sidecar, which its
-`stop_sha256` names.
+`stop_sha256` names, and a branch that moved, which its ref and its two commits name.
 
 **For a preflight RED, read the `id` off the sidecar entry, never re-derive it.** Each
 entry in `.preflight-reds.json` carries its own minted `id`, written there by the preflight

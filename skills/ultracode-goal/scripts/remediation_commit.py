@@ -34,7 +34,9 @@ It exits 1 and commits nothing:
   session id or by its process, in its run record or in its launch entry. A
   start in another session's run, in no run or in another segment is not asked
   about, nor is one in a run whose Epic was closed after the run's launch, since
-  the run rules no longer apply to the session for that run. The ways out are a
+  the run rules no longer apply to the session for that run. Nor is a start that
+  went with a lost tip record: once a tip ruling wrote that record anew, a run
+  that had started a story can make this commit until its next start. The ways out are a
   new Claude Code session in the repository, where the run itself goes on, and
   the commands it prints for a terminal, which save the changes alone: they stage
   the paths by name and commit what this script would have. Where another of

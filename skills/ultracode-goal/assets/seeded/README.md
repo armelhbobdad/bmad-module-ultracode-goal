@@ -9,6 +9,8 @@ Two lists sit beside the data:
 
 A test of the suite reads every file here and every test fixture the baseline record does not hold. A value of one of the kinds above that is in neither list fails it, and so does an id-shaped or time-shaped value, a number among them, that matches no pattern of the invented list. The values of Claude Code's own list count only in the two capture folders, `hook-inputs/` and `transcript-shapes/`, and the outcome words only outside them: an id of a capture is never one of those words. A story that adds such a value extends the list in its own commit.
 
+Two files hold data itself, beside the folders: `silencers.json`, the ways to keep hooks from running that a story start is tested with; and `tip-moves.json`, the four moves of a branch between two story starts that nothing explains, one row each, which a test makes with git in a repository of its own.
+
 ## Capturing in an attended round
 
 A round that records what Claude Code does follows these rules:

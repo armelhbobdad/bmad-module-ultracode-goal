@@ -215,6 +215,11 @@ with nothing to show, and they mean different things:
   `none` only where every place a record that would show it held an entry could stand
   reads.
 
+Where the segment's tip record was lost and a tip ruling wrote it anew, a line of the segment
+and one of the remediation commits say so, with the time: which git keys the story starts
+before it found, and which commits the lost record held, is not known, and neither line
+reads `none` for it.
+
 Print a value as it stands: a text an operator typed is shown as JSON, its line ends
 escaped, so it cannot pass for a line of the render. Where no segment launch has pinned the
 repository, or `--repo` lies in no git repository or is not there, one line says so.

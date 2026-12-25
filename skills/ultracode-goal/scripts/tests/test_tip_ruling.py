@@ -1578,6 +1578,9 @@ def test_a_lost_record_of_a_launch_that_did_not_complete(launch_repository, tmp_
 
 _SAID = (
     "The incident stays counted in the segment's record, whatever they answer.",
+    "The ruling closes no escalation. Where the stopped story has an escalation sidecar, it stays open after the ruling, and the "
+    "next resume still stops at `decision-pending`: that sidecar is an item of its own in this pass (section 1), closed as "
+    "section 3 says.",
     "The ruling accepts each ref they name at the commit printed for it, the one the latest story start found there, and "
     "accepts no later move: a branch that moves again is a new incident.",
     "A ref they do not name keeps its RED.",
@@ -1615,7 +1618,7 @@ def _points(part: str) -> tuple[str, ...]:
 def test_the_skill_says_what_the_step_does(launch_repository, tmp_path):
     section, _of_a_lost_record = _step_in_the_skill()
     assert _points(section) == _SAID
-    assert set(re.findall(r"`([a-z]+(?:-[a-z]+)+)`", section)) == {_RULING, _KIND}
+    assert set(re.findall(r"`([a-z]+(?:-[a-z]+)+)`", section)) == {_RULING, _KIND, "decision-pending"}
     said = " ".join(section.split())
     [kind] = re.findall(r"with the kind `([a-z-]+)`", said)
     [first] = re.findall(r"First write `([^`]+)` alone to the answer file", said)
@@ -1661,6 +1664,15 @@ def test_the_skill_says_what_the_step_does(launch_repository, tmp_path):
     later = _incident(_EPIC_REF, old, pinned.at(_EPIC_REF), given, _REWRITTEN)
     _is_red(pinned.story_start(), pinned, gone, later)
     assert _incidents_of(pinned) == [epic, gone, back, later]
+    # A ruling on both leaves the escalation of the stopped story open, and the next start stops at it.
+    sidecar = pinned.repo / "_bmad-output" / "implementation-artifacts" / f"escalation-{_FIRST}.json"
+    sidecar.parent.mkdir(parents=True, exist_ok=True)
+    held = {"source": "sample-source", "kind": "failed-round-limit", "decision_needed": "Sample question.", "evidence": "sample"}
+    sidecar.write_text(json.dumps(held), encoding="utf-8")
+    _accepted(pinned, (_EPIC_REF, later["to"]), (_MAIN, None))
+    seen = pinned.story_start()
+    assert (json.loads(sidecar.read_text(encoding="utf-8")), _checked(seen)["found"]) == (held, [])
+    assert seen.out["checks"]["story"]["route"] == "decision-pending"
 
 
 def test_the_skill_says_what_the_step_does_for_a_lost_record(launch_repository, tmp_path):
