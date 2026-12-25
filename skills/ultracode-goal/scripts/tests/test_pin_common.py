@@ -711,17 +711,24 @@ def _append_stopped(monkeypatch, common_dir: Path, entry: dict, stop: int | None
     return made
 
 
+@pytest.mark.parametrize("launch", ["first", "over-a-broken-pin"])
 @pytest.mark.parametrize("stop", [*_FIRST_WRITES, "never"])
-def test_first_append_stopped_after_each_write(stop, tmp_path, monkeypatch):
+def test_first_append_stopped_after_each_write(stop, launch, tmp_path, monkeypatch):
     """From no history copies, as a first launch and a broken-state launch append: the carrier, the pin, then the
-    first entry, stopped right after each write. Stopped before the entry's first line, the copies read as before the
-    append began (a pin with no pin history: broken); after it, they agree."""
+    first entry, stopped right after each write, before the `launch` entry that completes the launch. Stopped before the
+    entry's first line, the copies read as before the append began (a pin with no pin history: broken); after it, they
+    agree. Where an earlier launch completed, as before every broken-state launch, a copy with no entry is no state its
+    write left: the pin reads as broken until the entry stands in both."""
     pin = _pin()
     common_dir = _repository(tmp_path / "repository")
     paths = _paths(common_dir)
     entry = _opt_in(["sample-entry-on"])
-    _carry(common_dir, _SEGMENT, [pin.entry_hash(entry)])
-    pin.write_pin(common_dir, _MANIFEST, segment_id=_SEGMENT, ucg_version="9.0.0")
+    segment = _SEGMENT
+    if launch == "over-a-broken-pin":
+        _carry(common_dir, _SEGMENT, [])
+        segment = _LATER_SEGMENT
+    _carry(common_dir, segment, [pin.entry_hash(entry)], entry=pin.PIN_WRITE_ENTRY)
+    pin.write_pin(common_dir, _MANIFEST, segment_id=segment, ucg_version="9.0.0")
     before = _state(common_dir)
     assert before == ("broken", ())
     number = None if stop == "never" else _FIRST_WRITES.index(stop) + 1
@@ -734,7 +741,8 @@ def test_first_append_stopped_after_each_write(stop, tmp_path, monkeypatch):
         return
     assert held["pin-history-copy"] == _line(entry)
     assert held["pin-history"] == (b"" if stop == "common-dir-copy" else _line(entry))
-    assert _state(common_dir) == ("entries", ("sample-entry-on",))
+    cut = stop == "common-dir-copy" and launch == "over-a-broken-pin"
+    assert _state(common_dir) == (before if cut else ("entries", ("sample-entry-on",)))
 
 
 # What runs after an append stopped between its two writes, and the entries the copies then fold.

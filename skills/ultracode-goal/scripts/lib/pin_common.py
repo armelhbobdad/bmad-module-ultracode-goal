@@ -1045,7 +1045,8 @@ def append_history(common_dir, entry: dict) -> str:
     Each copy lies in the folder of its pin copy, which `write_pin` makes: no entry is appended before the pin.
     Before the first entry of a pair the state-root copy is made to exist empty, and a pair an earlier append left
     one line apart, by a line the current segment's record carries, is brought level first, so a stop after any
-    entry's write leaves copies that agree."""
+    entry's write leaves copies that agree. After a launch completed, a pair started afresh over a broken pin reads as
+    broken still until its first entry stands in both (_emptied)."""
     copies = _history_copies(common_dir)
     _ready_for_append(copies, common_dir)
     for path in copies:

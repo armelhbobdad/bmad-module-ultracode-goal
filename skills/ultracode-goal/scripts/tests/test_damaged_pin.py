@@ -99,6 +99,7 @@ from test_broken_state import (
     _launched,
     _launched_by_hand,
     _names_the_step,
+    _opts_in,
     _places,
     _preflight_words,
     _rearm_refuses,
@@ -913,6 +914,29 @@ def test_the_next_launch_completes_a_launch_that_stopped(stoppable):
     _names_the_launch(pinned, "segment launch", segment)
     launch = _launches(pinned)
     assert launch["reason"] == "boundary-re-pin" and launch["segment"] not in (segment, pinned.segment)
+    _passes(_start(pinned, story=_SECOND))
+
+
+@pytest.mark.parametrize("write", ["pin-copy-1", "pin-copy-2", "the-common-dirs-history-entry", "the-state-roots-history-entry"])
+def test_the_next_launch_completes_the_launch_of_a_ruling_that_stopped(write, stoppable):
+    """The launch of a broken-state ruling starts both history copies afresh, over a pin that read as broken. Stopped
+    before its first entry stands in both, it leaves the pin broken still, one copy with no entry; the start then names
+    the launch that is due, which goes through and takes the set the operator ruled."""
+    pinned = stoppable
+    _opts_in(_histories(pinned)[0], ["sample-ruled-on"])
+    ruling = _ruled(pinned, _COPY)
+    _stopped(pinned, _WRITES[write])
+    if write == "the-common-dirs-history-entry":
+        assert [len(path.read_bytes().splitlines()) for path in _histories(pinned)] == [1, 0]
+    if write == "the-state-roots-history-entry":
+        assert _state(pinned) == ("entries", ["sample-ruled-on"])
+    else:
+        assert _state(pinned) == ("broken", [])
+        said = _the_one(_told(_start(pinned)))
+        assert _DUE in said and _STEP not in said, said
+    launch = _launches(pinned)
+    assert launch["consumed"] == [_digest(ruling)], launch
+    assert _state(pinned) == ("entries", ["sample-ruled-on"])
     _passes(_start(pinned, story=_SECOND))
 
 
