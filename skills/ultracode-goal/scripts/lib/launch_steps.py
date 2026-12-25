@@ -192,8 +192,9 @@ sha256 under ``records``, whatever that entry's kind, and for nothing where none
 does.
 ``start_lock(common_dir)`` has the story starts of one segment take turns.
 ``tip_record(common_dir, segment)`` reads the tip record of a segment and is the
-one place that says whether it is lost, and why: gone, not readable, with no
-opening entry (``opening_entry``), or written anew by a tip ruling that no
+one place that says whether it is lost, and why: gone, not readable, opening
+with no entry a segment launch writes (``opening_entry``) or with that of another
+segment, or written anew by a tip ruling that no
 step-log entry names. The check of a story start, the start itself, the tip ruling
 and the boundary summary each ask it, so none of them takes a lost record for one
 that holds no entry.
@@ -1340,10 +1341,10 @@ def _lost_record(path: Path, why: str) -> TipRecord:
 
 
 def opening_entry(entries: list[dict]) -> dict | None:
-    """The first segment-open entry of `entries` that holds an Epic branch and protected branches as a segment launch writes
-    them, which a tip ruling writes too; None where they hold none."""
-    for entry in entries:
-        if entry.get("entry") == ucg_records.SEGMENT_OPEN_ENTRY:
+    """The first of `entries` where it is a segment-open entry that holds a segment, an Epic branch and protected branches as
+    a segment launch writes them, which a tip ruling writes too; None where it is not, whatever stands after it."""
+    for entry in entries[:1]:
+        if entry.get("entry") == ucg_records.SEGMENT_OPEN_ENTRY and isinstance(entry.get("segment"), str):
             if all(isinstance(entry.get(key), dict) for key in ("epic_branch", "protected_branches")):
                 return entry
     return None
@@ -1368,11 +1369,12 @@ def tip_record(common_dir, segment: str, path=None) -> TipRecord:
     whether it is lost and why. With `path`, the file there is read in its place: one a ruling moved aside.
 
     It is lost where nothing stands at its path, where it does not read (a pipe, a device, a folder, a link to nothing, a
-    file this account cannot read, a line that is no whole entry before its last whole one), where it holds no entry or no
-    opening entry (opening_entry), and where a tip ruling wrote it anew and no step-log entry names it (attested), as after a
-    call that was stopped. A last line an append cut off is no entry and loses nothing. A record with a line a newer UCG
-    release wrote is not lost: ucg_records.UnreadRecord is raised, in the words that name that release. Where the step log
-    does not read, whether a record a ruling wrote counts is not told (`untold`), and it is not lost."""
+    file this account cannot read, a line that is no whole entry before its last whole one), where it holds no entry, where
+    its first one is no opening entry (opening_entry) or that of another segment, as in a record copied from there, and
+    where a tip ruling wrote it anew and no step-log entry names it (attested), as after a call that was stopped. A last
+    line an append cut off is no entry and loses nothing. A record with a line a newer UCG release wrote is not lost:
+    ucg_records.UnreadRecord is raised, in the words that name that release. Where the step log does not read, whether a
+    record a ruling wrote counts is not told (`untold`), and it is not lost."""
     own = record_path("tip-record", common_dir, segment_id=segment)
     path = own if path is None else Path(path)
     try:
@@ -1387,7 +1389,9 @@ def tip_record(common_dir, segment: str, path=None) -> TipRecord:
         return _lost_record(path, "it holds no entry" if os.path.lexists(path) else "it is gone")
     opened = opening_entry(entries)
     if opened is None:
-        return _lost_record(path, f"it holds no `{ucg_records.SEGMENT_OPEN_ENTRY}` entry as a segment launch writes one")
+        return _lost_record(path, f"it does not open with a `{ucg_records.SEGMENT_OPEN_ENTRY}` entry as a segment launch writes one")
+    if opened["segment"] != segment:
+        return _lost_record(path, f"it opens with the `{ucg_records.SEGMENT_OPEN_ENTRY}` entry of another segment, {opened['segment']}")
     if TIP_RULING_KEY not in opened:
         return TipRecord(path, entries, opened)
     try:

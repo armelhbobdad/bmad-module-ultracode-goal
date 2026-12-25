@@ -966,6 +966,8 @@ def test_ruling_writes_record_anew(case, launch_repository, tmp_path):
             assert kept[0].read_bytes().replace(b"no entry\n", b"") == held != kept[0].read_bytes()
         elif case == "the-opening-entry-gone":
             assert kept[0].read_bytes() == b"".join(held.splitlines(keepends=True)[1:])
+        elif case == "another-entry-before-the-opening-one":
+            assert kept[0].read_bytes() == held.splitlines(keepends=True)[1] + held
         elif kept:
             kinds = {"empty": stat.S_ISREG, "a-pipe-in-its-place": stat.S_ISFIFO, "a-folder-in-its-place": stat.S_ISDIR}
             assert kinds.get(case, stat.S_ISLNK)(kept[0].lstat().st_mode)

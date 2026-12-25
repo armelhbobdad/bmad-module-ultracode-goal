@@ -416,9 +416,9 @@ No close clears it while the folder holds a mod. The mods of another session fai
 nothing here: the story starts of that session's own run find them.
 The check of the tip record tells whether the current segment's tip record, which the
 check after it and the start below both read, is lost (lib/launch_steps.py,
-tip_record): nothing stands at its path, it does not read, it holds no opening entry
-as a segment launch writes one, or a tip ruling wrote it anew and no entry of the step
-log names it. `record` is its path, and `unread` why it is lost. Its reason starts
+tip_record): nothing stands at its path, it does not read, it does not open with the
+entry a segment launch writes, for this very segment, or a tip ruling wrote it anew and
+no entry of the step log names it. `record` is its path, and `unread` why it is lost. Its reason starts
 with the RED kind `lost-tip-record`, stands right after those of the session's mods,
 says that what the branches did since the launch and which story starts the record held
 is not known, and gives the way out: the step `tip-ruling` of `/ucg-resolve`, by which

@@ -1111,7 +1111,7 @@ _KEY_LINES = {
     "a-pipe-in-its-place": _lost(_damaged_as("pipe"), "it is no regular file"),
     "a-link-to-nothing-in-its-place": _lost(lambda path: (path.unlink(), path.symlink_to("sample-nowhere")), _A_LINK),
     "the-record-empty": _lost(lambda path: path.write_bytes(b""), "it holds no entry"),
-    "the-opening-entry-gone": _lost(_no_opening_entry, "it holds no `segment-open` entry as a segment launch writes one"),
+    "the-opening-entry-gone": _lost(_no_opening_entry, "it does not open with a `segment-open` entry as a segment launch writes one"),
     "the-record-of-a-newer-release": _lost(_damaged_as("of-a-newer-schema"), _NEWER),
     "a-record-a-ruling-wrote-anew": _a_record_a_ruling_wrote_anew,
     "a-record-a-ruling-wrote-anew-and-no-start": _a_record_a_ruling_wrote_anew_and_no_start,

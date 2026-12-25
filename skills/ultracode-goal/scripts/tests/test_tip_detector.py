@@ -463,7 +463,7 @@ _BY_THE_LAUNCH_DUE = (
 )
 _NO_ENTRY = b"no entry\n"
 _NOT_WHOLE = "line {} is not a whole entry, and no cut-line entry right after it names it"
-_NO_OPENING = "it holds no `segment-open` entry as a segment launch writes one"
+_NO_OPENING = "it does not open with a `segment-open` entry as a segment launch writes one"
 
 
 def _as_lines(change):
@@ -493,6 +493,7 @@ _LOST = {
     "a-folder-in-its-place": (_in_its_place(Path.mkdir), "it is no regular file"),
     "a-link-to-nothing-in-its-place": (_in_its_place(lambda path: path.symlink_to(path.with_name("sample-gone"))), "it links to nothing"),
     "the-opening-entry-gone": (_as_lines(lambda lines: lines[1:]), _NO_OPENING),
+    "another-entry-before-the-opening-one": (_as_lines(lambda lines: [lines[1], *lines]), _NO_OPENING),
 }
 
 

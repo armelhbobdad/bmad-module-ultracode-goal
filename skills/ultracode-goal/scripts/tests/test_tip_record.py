@@ -1851,6 +1851,14 @@ def _a_new_segment(pinned: _Epics, epic: str = _EPIC) -> None:
     assert pinned.segment != earlier
 
 
+def _the_record_of_the_segment_before(pinned: _Epics) -> str:
+    """The next segment is launched, and the record of the one before copied over its own; why that one is lost."""
+    before, earlier = pinned.tip_file.read_bytes(), pinned.segment
+    _a_new_segment(pinned)
+    pinned.tip_file.write_bytes(before)
+    return f"it opens with the `segment-open` entry of another segment, {earlier}"
+
+
 def _open_escalation(pinned: _Epics) -> None:
     body = {"source": f"sample/{_FIRST}.md:1", "kind": "evidence-commit-rejected", "decision_needed": "Sample decision.", "evidence": "sample"}
     (pinned.impl / f"escalation-{_FIRST}.json").write_text(json.dumps(body), encoding="utf-8")
@@ -1886,6 +1894,7 @@ _FAIL_CLOSED = (
     "a-call-that-starts-no-story",
     "an-opening-entry-of-another-shape",
     "an-entry-cut-off-and-nothing-else",
+    "the-record-of-the-segment-before",
 )
 _NOT_LOST = ("of-a-newer-release", "a-last-line-cut-off")
 
@@ -1934,7 +1943,9 @@ def test_missing_record_red(case, launch_repository, tmp_path, monkeypatch):
         assert (seen.failing, _checked(seen)) == ([_CHECK], _check(_tips_now(pinned), incident))
         assert seen.err.startswith(f"note: {pinned.tip_file}: ") and pinned.tip_file.read_bytes().startswith(held)
         return
-    if case == "an-opening-entry-of-another-shape":
+    if case == "the-record-of-the-segment-before":
+        why = _the_record_of_the_segment_before(pinned)
+    elif case == "an-opening-entry-of-another-shape":
         why = _NO_OPENING
         pinned.edit(lambda entry: entry.update(protected_branches=["main"]))
     elif case == "an-entry-cut-off-and-nothing-else":
@@ -1978,6 +1989,28 @@ def test_missing_record_twin(case, launch_repository, tmp_path):
     # The shipped kernel is RED on what is left, a record that another start has begun again among them.
     (scripts / "lib" / "launch_steps.py").write_bytes((_SCRIPTS / "lib" / "launch_steps.py").read_bytes())
     _is_lost(pinned.story_start(), pinned, why if case == "a-line-that-is-no-entry-first" else _NO_OPENING)
+
+
+# What says that a record opens with the entry of its own segment, and what each twin holds in its place.
+_OPENS = {
+    "another-entry-before-the-opening-one": ("for entry in entries[:1]:", "for entry in entries:"),
+    "the-record-of-the-segment-before": ('if opened["segment"] != segment:', "if False:"),
+}
+
+
+@pytest.mark.parametrize("case", list(_OPENS))
+def test_missing_record_opening_twin(case, launch_repository, tmp_path):
+    """On a kernel that does not ask that, a start goes on."""
+    pinned = _Epics(launch_repository, tmp_path, _kernel(tmp_path, _OPENS[case], script="lib/launch_steps.py"))
+    _quiet(pinned.story_start(), pinned)
+    if case in _LOST:
+        why = _damaged(pinned, case)
+    else:
+        why = _the_record_of_the_segment_before(pinned)
+    seen = pinned.story_start()
+    _quiet(seen, pinned)
+    with pytest.raises(AssertionError):
+        _is_lost(seen, pinned, why)
 
 
 @pytest.mark.parametrize("case", ["gone", "a-line-that-is-no-entry-first"])
