@@ -21,6 +21,8 @@ it is asked, and what a start says where it cannot be asked or does not settle t
 - `test_rewrite_changed_red`, `test_rewrite_changed_twin` and `test_rewrite_changed_names_exits`: an address that is not
   the one on record any more, the same with the comparison turned off, and each way out taken.
   `test_a_change_of_the_user_alone_is_not_seen` is the change it does not see.
+- `test_a_declaration_drops_no_move_left_open`: the end of the segment, which the step refuses until a start has judged
+  the move.
 - `test_read_starts_no_gh`: and a kernel that starts it.
 - Which line says what: `test_what_one_line_names`, `test_beside_an_incident`, `test_a_ruling_beside_a_host_that_cannot_be_read`,
   `test_an_open_incident_is_not_asked_again` and `test_a_ruling_on_a_commit_the_host_lacks`.
@@ -90,7 +92,7 @@ from test_tip_detector import (
     _tips_now,
     _with_two_protected_branches,
 )
-from test_tip_ruling import _accepted, _ruled, _ruling
+from test_tip_ruling import _accepted, _declaration_refused, _declared, _open_incidents, _ruled, _ruling
 
 
 def _goes_forward(pinned: _Moved, given: str) -> dict:
@@ -163,8 +165,8 @@ def test_no_remote_twin(case, remote, launch_repository, tmp_path):
 # What a start says of a move the host does not settle
 # ---------------------------------------------------------------------------
 
-# The two forms in which a re-pin is named, as `test_pin_check.py` has the first.
-_RE_PIN = "re-pin at a story boundary, through the pin break or the boundary declaration in `/ucg-resolve` (a segment takes one pin break)"
+# The re-pin a way out names, as `test_pin_check.py` has it: no declaration, which the step refuses while such a line stands.
+_RE_PIN = "re-pin at a story boundary, through the pin break in `/ucg-resolve` (a segment takes one pin break)"
 _RULE = "`url.<base>.insteadOf` rewrite rule"
 
 
@@ -821,6 +823,72 @@ def test_rewrite_changed_names_exits(change, way, launch_repository, tmp_path):
     assert _asked_the_host(log) == _BOTH_CALLS
     incident = _goes_forward(pinned, pinned.sha256())
     _is_red(pinned.story_start(story=_SECOND), pinned, incident)
+
+
+# ---------------------------------------------------------------------------
+# The end of the segment beside a move left open
+# ---------------------------------------------------------------------------
+
+
+def _address_gone_elsewhere(pinned: _Moved, moves: dict) -> str:
+    """`origin` is at another hub since, which holds what the first one does."""
+    recorded, pinned.hub = str(pinned.hub), pinned.hub.with_name("sample-other-hub.git")
+    _git_helper().git(pinned.hub.parent, "clone", "-q", "--bare", recorded, str(pinned.hub))
+    pinned.git("remote", "set-url", "origin", str(pinned.hub))
+    return _another_address(moves, recorded, str(pinned.hub))
+
+
+def _git_fails(pinned: _Moved, moves: dict) -> str:
+    _failing_git(pinned, "merge-base", 127)
+    [(ref, (old, new))] = moves.items()
+    return (
+        f"whether a branch moved with nothing to explain it cannot be told: git cannot compare the commit {old}, at which {_named(ref)}, "
+        f"stood, with {new}, at which it stands now (`git merge-base` or `git rev-list` fails, or does not end in time): make git run "
+        "to its end on this repository again"
+    )
+
+
+# Each thing that leaves a move open: how it comes about, which gives the line on it, and the way out that line names.
+_LEFT_OPEN = {
+    "another-address": (_address_gone_elsewhere, lambda pinned: _pinned_again(pinned)),
+    "a-host-that-is-away": (_no_such_host, lambda pinned: _away(pinned).rename(pinned.hub)),
+    "a-git-that-fails": (_git_fails, _git_again),
+}
+
+
+@pytest.mark.parametrize("explained", [False, True], ids=["a-commit-the-host-lacks", "a-commit-the-host-has"])
+@pytest.mark.parametrize("cause", list(_LEFT_OPEN))
+def test_a_declaration_drops_no_move_left_open(cause, explained, launch_repository, tmp_path):
+    """The launch after a declaration takes each branch where it stands, so the step refuses until a start has judged the
+    move: it is an incident then, which a ruling accepts, or the host explains it."""
+    pinned = _Moved(launch_repository, tmp_path, remote="origin")
+    _sound(pinned.story_start())
+    given, there = pinned.sha256(), pinned.there()
+    moves = _went(pinned, _MAIN) if explained else {_MAIN: pinned.forward()}
+    comes_about, way_out = _LEFT_OPEN[cause]
+    line = comes_about(pinned, moves)
+    seen = pinned.story_start(story=_SECOND)
+    assert (seen.code, _checked(seen)["found"], [line in reason for reason in seen.out["reasons"]]) == (1, [], [True]), seen.out["reasons"]
+    open_since = (
+        f"the latest story start of the segment {pinned.segment}, of the story {_SECOND}, could not tell whether a move of a branch is "
+        "an integrity incident, and the launch after a declaration takes each branch where it stands, so nothing would tell of that "
+        f"move any more: {line}. Then have that story start made again, which judges the move"
+    )
+    _declaration_refused(pinned, open_since)
+    way_out(pinned)
+    # Until a start has judged it, whatever holds by then.
+    _declaration_refused(pinned, open_since)
+    seen = pinned.story_start(story=_SECOND)
+    if explained:
+        _quiet(seen, pinned)
+    else:
+        incident = _incident(_MAIN, *moves[_MAIN], given, _host_lacks(there))
+        _is_red(seen, pinned, incident)
+        _declaration_refused(pinned, _open_incidents(pinned, incident))
+        _accepted(pinned, (_MAIN, incident["to"]))
+    assert _declared(pinned)["entry"]["segment"] == pinned.segment
+    pinned.segment = _launches(pinned)["segment"]
+    _quiet(pinned.story_start(story=_THIRD), pinned)
 
 
 # ---------------------------------------------------------------------------

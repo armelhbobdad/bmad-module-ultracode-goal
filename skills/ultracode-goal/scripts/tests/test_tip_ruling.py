@@ -17,8 +17,9 @@ move nothing explains, and what the story starts after it make of its record.
   is. `test_each_form_of_an_answer_it_takes`: the white space and the lines it
   reads past.
 - `test_nothing_to_accept` and `test_records_that_do_not_read`: a state of the
-  repository that keeps the ruling from being recorded. `test_a_later_segment`: the
-  incidents and the rulings of one segment are its own.
+  repository that keeps the ruling from being recorded. `test_a_later_segment`: a
+  segment does not end under an open incident, and the incidents and the rulings of
+  one segment are its own.
 - `test_a_record_a_stopped_call_left`, `test_a_step_log_cut_off_at_its_end` and
   `test_the_entry_a_ruling_stands_after`: the record, and where it stands.
 - `test_what_a_reader_takes`: a record of another shape, segment or place, each
@@ -561,19 +562,62 @@ def test_nothing_to_accept(case, launch_repository, tmp_path):
     assert _changed_files(held, pinned.files(), pinned) == []
 
 
-def test_a_later_segment(launch_repository, tmp_path):
-    """Its launch records where each branch stands, so a move of the segment before is none of its own: that one stays
-    counted where it was found, and no ruling is asked for it here."""
+def _ends_the_segment(pinned: _Moved) -> str:
+    """One call of the step that ends the segment, its answer file made first."""
+    return _write(pinned, "End the segment here.\n", kind="boundary-declaration")
+
+
+def _declared(pinned: _Moved) -> dict:
+    """What a declaration printed, which must be recorded."""
+    done = pinned.session(_ends_the_segment(pinned)).done
+    assert done.returncode == 0, done.stderr
+    return json.loads(done.stdout)
+
+
+def _declaration_refused(pinned: _Moved, *said: str) -> None:
+    """The check that the step refuses a declaration for `said`, names no other cause and changes no file."""
+    call, held = _ends_the_segment(pinned), pinned.files()
+    done = pinned.session(call).done
+    assert (done.returncode, done.stdout) == (1, ""), (done.stdout, done.stderr)
+    assert done.stderr == f"{_REFUSED}{'; '.join(said)}. Once that is cleared, make the same call again.\n"
+    assert _changed_files(held, pinned.files(), pinned) == []
+
+
+def _open_incidents(pinned: _Moved, *incidents: dict) -> str:
+    """What the refusal of a declaration says of the open `incidents`."""
+    told = "; ".join(f"{held['ref']} moved from {held['from'] or 'none'} to {held['to'] or 'none'}: {held['why']}" for held in incidents)
+    return (
+        f"a declaration drops no integrity incident of a branch, and the segment {pinned.segment} holds {len(incidents)} open: {told}. The "
+        "way out: a tip ruling in `/ucg-resolve`, by which the operator accepts the commit the latest story start found there"
+    )
+
+
+@pytest.mark.parametrize("how", ["one-incident", "two-of-which-one-is-accepted-first"])
+def test_a_later_segment(how, launch_repository, tmp_path):
+    """No declaration ends the segment while an incident is open, so the next one starts with none. Its launch records where
+    each branch stands: what moves after it is its own, and the ruling of the segment before accepts none of that."""
     pinned = _Moved(launch_repository, tmp_path)
-    left, record = _rewritten(pinned), pinned.tip_file
-    held = record.read_bytes()
-    _by_hand(pinned, json.dumps(_declaration(5)) + "\n")
-    earlier, pinned.segment = pinned.segment, _launches(pinned)["segment"]
+    pinned.commit()
+    _quiet(pinned.story_start(), pinned)
+    given, old = pinned.sha256(), pinned.at(_EPIC_REF)
+    left = [_incident(_MAIN, *pinned.rewrite(), given, _REWRITTEN)]
+    if how != "one-incident":
+        merge = pinned.merge()
+        left.insert(0, _incident(_EPIC_REF, old, merge, given, _MERGED.format(merge)))
+    _is_red(pinned.story_start(), pinned, *left)
+    for number, incident in enumerate(left):
+        _declaration_refused(pinned, _open_incidents(pinned, *left[number:]))
+        _accepted(pinned, (incident["ref"], incident["to"]))
+    # The ruling is the way out as it stands, with no story start after it.
+    assert _declared(pinned)["entry"]["segment"] == pinned.segment
+    earlier, record, held = pinned.segment, pinned.tip_file, pinned.tip_file.read_bytes()
+    pinned.segment = _launches(pinned)["segment"]
     assert pinned.segment != earlier and pinned.tip_file != record
-    done = _ruled(pinned, _ruling((_MAIN, left["to"])))
+    done = _ruled(pinned, _ruling((_MAIN, left[-1]["to"])))
     assert done.returncode == 1 and f"the tip record of the segment {pinned.segment} holds no open incident" in done.stderr, done.stderr
+    _quiet(pinned.story_start(), pinned)
     incident = _rewritten(pinned)
-    assert _incidents_of(pinned) == [incident] and incident["from"] == left["to"]
+    assert _incidents_of(pinned) == [incident] and incident["from"] == left[-1]["to"]
     assert _accepted(pinned, (_MAIN, incident["to"]))["segment"] == pinned.segment
     _quiet(pinned.story_start(), pinned)
     assert record.read_bytes() == held

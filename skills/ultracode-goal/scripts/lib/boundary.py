@@ -38,7 +38,10 @@ pass is measured from.
 
 It refuses a segment whose launch did not complete, a second declaration before a
 launch consumed the first, a record it needs that is absent or does not read, and
-a live run of another session in the middle of a story.
+a live run of another session in the middle of a story. It also refuses while an
+integrity incident of a branch is open, or while the segment's latest story start
+holds a move it could not judge: the launch after a declaration takes each branch
+where it stands, so nothing would tell of either any more.
 
 ``mark_short(common_dir, segment)`` is what a launch asks of the segment it ends
 where no declaration counted its stories: one the operator declared by hand, or a
@@ -97,17 +100,19 @@ class Written(NamedTuple):
 
 def declaration(common_dir, session_id: str) -> tuple[str, list[Written]]:
     """The segment a boundary declaration of the session `session_id` ends, and the records it writes, in order. Raises
-    DeclarationRefused, DeclarationSpent, record_io.RecordError or OSError before anything is written."""
+    DeclarationRefused, DeclarationSpent, record_io.RecordError, ucg_records.UnreadRecord or OSError before anything is
+    written."""
     import preflight_check  # noqa: PLC0415  (a script of the folder above, on sys.path)
 
     segment = _current(common_dir)
     _refuse_a_launch_that_is_due(common_dir, segment)
     tip = record_path("tip-record", common_dir, segment_id=segment)
-    _lines(common_dir, tip, ucg_records.TIP_SCHEMA)
+    held = _lines(common_dir, tip, ucg_records.TIP_SCHEMA)
     launched = _lines(common_dir, _segment_log(common_dir, segment, pin_common.LAUNCH_PLAN_ROWS), 1)
     epic = launched[-1].get("epic")
     if not isinstance(epic, str) or not epic:
         raise _lost(common_dir, f"{_segment_log(common_dir, segment, pin_common.LAUNCH_PLAN_ROWS)}: its last entry names no Epic")
+    _refuse_an_open_move(common_dir, segment, held)
     _refuse_another_run_in_mid_story(common_dir, session_id)
     now, shared = record_io.utc_time(), {record_io.SCHEMA_KEY: 1, "segment": segment}
     rows = preflight_check.end_plan_rows(common_dir, segment, epic, Path(launch_steps.top_level(os.getcwd())))
@@ -203,6 +208,30 @@ def _refuse_a_launch_that_is_due(common_dir, segment: str | None) -> None:
             f"a boundary declaration made at {launch_steps.time_of(declared[-1])} stands in the step log, and no launch has consumed it. The way out: run "
             f"{launch}, which consumes it and opens the next segment. {spent}"
         )
+
+
+def _refuse_an_open_move(common_dir, segment: str, entries: list[dict]) -> None:
+    """Raise DeclarationRefused where the end of `segment`, whose tip record holds `entries`, would drop a move of a branch:
+    an open incident, or a move its latest story start could not judge."""
+    import preflight_check  # noqa: PLC0415  (a script of the folder above, on sys.path)
+
+    incidents, story, lines = preflight_check.tips_left_open(common_dir, segment, entries)
+    said = []
+    if incidents:
+        moves = (f"{held['ref']} moved from {held['from'] or 'none'} to {held['to'] or 'none'}: {held['why']}" for held in incidents)
+        said.append(
+            f"a declaration drops no integrity incident of a branch, and the segment {segment} holds {len(incidents)} open: "
+            f"{'; '.join(moves)}. The way out: a tip ruling in `/ucg-resolve`, by which the operator accepts the commit the latest "
+            "story start found there"
+        )
+    if lines:
+        said.append(
+            f"the latest story start of the segment {segment}, of the story {story}, could not tell whether a move of a branch is an "
+            "integrity incident, and the launch after a declaration takes each branch where it stands, so nothing would tell of that "
+            f"move any more: {'; '.join(lines)}. Then have that story start made again, which judges the move"
+        )
+    if said:
+        raise DeclarationRefused("; ".join(said))
 
 
 def _open_launches(common_dir) -> list[dict]:

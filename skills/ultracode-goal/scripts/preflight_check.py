@@ -3543,6 +3543,18 @@ def tips_on_record(common_dir: Path, segment: str, entries: list[dict]) -> tuple
     return _tip_stands(entries, _tip_rulings(common_dir, segment) if tip_incidents(entries) else [])
 
 
+def tips_left_open(common_dir: Path, segment: str, entries: list[dict]) -> tuple[list[dict], str | None, list[str]]:
+    """What the end of `segment` would leave untold of its branches, `entries` being its tip record: the open incidents
+    (tips_on_record); the story of the latest story start, None where there is none; and what that start could not tell of
+    a move, which the next start judges again (_not_told). Raises as _tip_rulings does."""
+    _stands, incidents = tips_on_record(common_dir, segment, entries)
+    starts = [entry for entry in entries if entry.get("entry") == ucg_records.STORY_START_ENTRY]
+    if not starts:
+        return incidents, None, []
+    checks = [held for held in _tip_reds(starts[-1]) or [] if isinstance(held, dict) and not _is_incident(held)]
+    return incidents, str(starts[-1].get("story")), [line for check in checks for line in _not_told(check)]
+
+
 def _remote_in_use(common_dir: Path, segment: str) -> _Remote | None:
     """The remote that the latest entry of the record of `segment` that names one holds, the launch's or a pin break's, its
     name and its address both from that entry; None where that one found none, or where no entry names one. An address that
@@ -3709,19 +3721,19 @@ def _address_differs(remote: _Remote, name: str, now: str | None) -> tuple[str, 
         return (
             f"the segment's record holds no address of the remote {remote.name}, so what git gives for it now has none to compare with, "
             "and the host was not asked",
-            f"with an address set for that remote, {pin_common.RE_PIN}, which records it",
+            f"with an address set for that remote, {pin_common.PIN_BREAK_RE_PIN}, which records it",
         )
     if now is None or now == remote.name:
         return (
             f"{asked} no address, and the segment's record holds {remote.address}, so the host was not asked: the remote has "
             "another name now, is gone or lost its address, or git does not read it",
-            f"restore the remote and its address as they were, or, where it has another name now, {pin_common.RE_PIN}, which "
-            "records the remote the launch then finds: `origin`, else the first `git remote` lists",
+            f"restore the remote and its address as they were, or, where it has another name now, {pin_common.PIN_BREAK_RE_PIN}, "
+            "which records the remote the launch then finds: `origin`, else the first `git remote` lists",
         )
     return (
         f"{asked} {now}, and the segment's record holds {remote.address}, so the host was not asked: a "
         "`url.<base>.insteadOf` rewrite rule, or the address of the remote itself, was added, changed or taken away",
-        f"restore the rewrite rule or the address as it was, or {pin_common.RE_PIN}, which records the address as it then stands",
+        f"restore the rewrite rule or the address as it was, or {pin_common.PIN_BREAK_RE_PIN}, which records the address as it then stands",
     )
 
 
@@ -3741,7 +3753,7 @@ def _host_says(project_root: Path, remote: _Remote, forward: dict[_TipRef, _Step
 
     if remote.name.startswith("-"):
         cause = f"git reads the name of the remote, {remote.name}, as an option, so the host was not asked"
-        way = f"give the remote a name that starts with no `-`, by `git remote rename -- {name} <new-name>`, and {pin_common.RE_PIN}"
+        way = f"give the remote a name that starts with no `-`, by `git remote rename -- {name} <new-name>`, and {pin_common.PIN_BREAK_RE_PIN}"
         return {}, [not_settled(forward, cause, f"{way}, which records the new name")], []
     now = _get_url(project_root, remote.name)
     if remote.address is None or now != remote.address:
@@ -4008,6 +4020,13 @@ def _own_tips(entries: list[dict], branch: dict, check: dict) -> tuple[str | Non
     return own, {key: tip for key, tip in tips.items() if _branch_of(key, tips) in kept or _ref_of(key) in moved}
 
 
+def _not_told(check: dict) -> list[str]:
+    """What the check of the branch tips `check`, this call's or one a story-start entry holds, could not tell: a line for
+    each thing the code host did not settle, and one for what else could not be told."""
+    unread = "; ".join(check.get(_UNREAD) or [])
+    return [*(check.get(_CODE_HOST) or []), *([f"whether a branch moved with nothing to explain it cannot be told: {unread}"] if unread else [])]
+
+
 def _tips_reasons(place: _Place, check: dict) -> list[str]:
     """The named reasons of the check of the branch tips `check` (_assert_branch_tips), the operator's to fix: one for each
     open incident, with its way out, then one for each thing the code host did not settle, and one for what else could not
@@ -4022,13 +4041,7 @@ def _tips_reasons(place: _Place, check: dict) -> list[str]:
         f"found there, and no later move, then make the same call again. {_ESCALATE_FIRST}"
         for incident in check["found"]
     ]
-    reasons += [f"{check['kind']}: {line}. Then make the same call again. {_ESCALATE_FIRST}" for line in check[_CODE_HOST]]
-    if check[_UNREAD]:
-        reasons.append(
-            f"{check['kind']}: whether a branch moved with nothing to explain it cannot be told: {'; '.join(check[_UNREAD])}. "
-            f"Then make the same call again. {_ESCALATE_FIRST}"
-        )
-    return reasons
+    return reasons + [f"{check['kind']}: {line}. Then make the same call again. {_ESCALATE_FIRST}" for line in _not_told(check)]
 
 
 def _assert_saved_approvals(project_root: Path, place: _Place) -> dict:

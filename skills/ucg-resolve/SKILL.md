@@ -242,8 +242,11 @@ the operator the two counts it holds, and whether it is marked `short`.
 
 The script refuses the declaration while the run of another open session is in the middle of
 a story, the session you left for a new one included, and its line on stderr names that run.
-Where the line says that a declaration stands already, or that a launch is due, do not make
-the same call again: show the operator that line, which names the way out.
+It refuses too while an integrity incident of a branch is open, which the operator accepts
+through the tip ruling below first, and while the latest story start could not judge a move of
+a branch: its line names the way out, and the run makes that story start again before the
+declaration. Where the line says that a declaration stands already, or that a launch is due,
+do not make the same call again: show the operator that line, which names the way out.
 
 ### A broken pin: `broken-state-ruling`
 
