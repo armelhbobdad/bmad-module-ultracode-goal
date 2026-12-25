@@ -1416,20 +1416,22 @@ class Limit(NamedTuple):
 
 # The way out of a record the system refuses to read to the account that runs UCG.
 READABLE_WAY_OUT = "make the file readable by this account"
+# And of one that the caller writes too.
+WRITABLE_WAY_OUT = "make it readable and writable for this account again"
 
 
 class UnreadRecord(ValueError):
     """A record a story start reads that does not read (failed_rounds, tip_entries with `checked`): `path`, the record;
     its words, those of `refusal`, what refused it, which name the file, the fault and a way out; and those words apart:
     `fault`, and `way_out`, the way out of a fault in one line of the record, which is that line put right, or of a read
-    the system refused (READABLE_WAY_OUT). `way_out` is None, and `fault` holds every word, where neither is at fault."""
+    the system refused (READABLE_WAY_OUT, WRITABLE_WAY_OUT). `way_out` is None, and `fault` holds every word, where neither is at fault."""
 
     def __init__(self, path: Path, refusal: Exception | str):
         from lib import launch_steps  # noqa: PLC0415
 
         super().__init__(str(refusal))
         self.path, self.fault, self.way_out = path, str(refusal), None
-        ways_out = (launch_steps.LOG_WAY_OUT, launch_steps.PIECE_WAY_OUT, launch_steps.STEP_LOG_WAY_OUT, READABLE_WAY_OUT)
+        ways_out = (launch_steps.LOG_WAY_OUT, launch_steps.PIECE_WAY_OUT, launch_steps.STEP_LOG_WAY_OUT, READABLE_WAY_OUT, WRITABLE_WAY_OUT)
         for way_out in ways_out:
             if self.fault.endswith(f"; {way_out}"):
                 self.fault, self.way_out = self.fault.removesuffix(f"; {way_out}"), way_out
@@ -1570,9 +1572,10 @@ def _whole_log(path: Path, schema: int, *, operator: bool = False) -> list[dict]
     return launch_steps.read_log(path, schema, operator=operator)
 
 
-def _counted_log(path: Path, schema: int, *, operator: bool = False) -> list[dict]:
+def _counted_log(path: Path, schema: int, *, operator: bool = False, way_out: str = READABLE_WAY_OUT) -> list[dict]:
     """Every entry of the log at `path`, read as _whole_log reads it; where _whole_log refuses it, or the system refuses
-    the read, UnreadRecord is raised, naming `path`, and the log never reads as holding no entry."""
+    the read, UnreadRecord is raised, naming `path`, and the log never reads as holding no entry. A caller that goes on to
+    write to the log gives WRITABLE_WAY_OUT as the `way_out` of a read the system refuses."""
     from lib import record_io  # noqa: PLC0415
 
     try:
@@ -1580,7 +1583,7 @@ def _counted_log(path: Path, schema: int, *, operator: bool = False) -> list[dic
     except record_io.RecordError as refusal:
         raise UnreadRecord(path, refusal) from None
     except OSError as error:
-        raise UnreadRecord(path, f"{path}: it cannot be read ({error.strerror or error}); {READABLE_WAY_OUT}") from None
+        raise UnreadRecord(path, f"{path}: it cannot be read ({error.strerror or error}); {way_out}") from None
 
 
 def _rounds_of(path: Path, entry: dict, story: str) -> dict:

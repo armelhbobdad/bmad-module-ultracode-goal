@@ -189,7 +189,7 @@ the refusal names that write too, as the second way out (``PIECE_WAY_OUT``).
 ``attested(common_dir, path, entries)`` is the one rule for a record only an
 attended step writes: it counts where a step-log entry names its log and its
 sha256 under ``records``, whatever that entry's kind, and for nothing where none
-does.
+does. For a tip ruling that entry must give the record's segment and commits too.
 ``start_lock(common_dir)`` has the story starts of one segment take turns.
 ``tip_record(common_dir, segment)`` reads the tip record of a segment and is the
 one place that says whether it is lost, and why: gone, not readable, opening
@@ -1297,17 +1297,23 @@ def named_record(common_dir, path, entry: dict) -> dict:
     return {"record": Path(path).relative_to(state_root(common_dir)).as_posix(), "sha256": pin_common.entry_hash(entry)}
 
 
-def attested(common_dir, path, entries: list[dict]) -> list[dict]:
+def attested(common_dir, path, entries: list[dict], says=None) -> list[dict]:
     """Those of `entries`, records the log at `path` holds that only an attended step writes, that count: each one a
     step-log entry names by its log and its sha256 (named_record). The entry's kind is not read: an entry of any kind that
-    names the record counts. One that no entry names counts for nothing: it was written by other means than a step, or by
-    a step stopped before its entry. Every reader of such a record asks here, and raises as read_log does where the step
-    log does not read."""
-    held = [entry.get(RECORDS_KEY) for entry in step_log_entries(common_dir)]
-    records = [record for named in held if isinstance(named, list) for record in named if isinstance(record, dict)]
+    names the record counts. Where the step writes what a record says into its entry as well, `says` gives those fields of a
+    record, and an entry that holds another value under one of them names nothing. A record that no entry names counts for
+    nothing: it was written by other means than a step, or by a step stopped before its entry. Every reader of such a record
+    asks here, and raises as read_log does where the step log does not read."""
+    steps = [entry for entry in step_log_entries(common_dir) if isinstance(entry.get(RECORDS_KEY), list)]
     # A key a named record carries beyond these two is one a later release added: it is not read.
-    pairs = [(record.get("record"), record.get("sha256")) for record in records]
-    return [entry for entry in entries if tuple(named_record(common_dir, path, entry).values()) in pairs]
+    named = [(step, {(record.get("record"), record.get("sha256")) for record in step[RECORDS_KEY] if isinstance(record, dict)}) for step in steps]
+
+    def counts(entry: dict) -> bool:
+        pair = tuple(named_record(common_dir, path, entry).values())
+        fields = {} if says is None else says(entry)
+        return any(pair in pairs and all(step.get(key) == value for key, value in fields.items()) for step, pairs in named)
+
+    return list(filter(counts, entries))
 
 
 # ---------------------------------------------------------------------------
@@ -1393,7 +1399,8 @@ def tip_record(common_dir, segment: str, path=None) -> TipRecord:
     It is lost where nothing stands at its path, where it does not read (a pipe, a device, a folder, a link to nothing, a
     file this account cannot read, a line that is no whole entry before its last whole one), where it holds no entry, where
     its first one is no opening entry (opening_entry) or that of another segment, as in a record copied from there, and
-    where a tip ruling wrote it anew and no step-log entry names it (attested), as after a call that was stopped. A last
+    where a tip ruling wrote it anew and no step-log entry of that segment and those commits names it (attested), as after a
+    call that was stopped. A last
     line an append cut off is no entry and loses nothing. A record with a line a newer UCG release wrote is not lost:
     ucg_records.UnreadRecord is raised, in the words that name that release. Where the step log does not read, whether a
     record a ruling wrote counts is not told (`untold`), and it is not lost."""
@@ -1423,7 +1430,7 @@ def tip_record(common_dir, segment: str, path=None) -> TipRecord:
     log = record_path("step-log", common_dir)
     try:
         refuse_special_file(log)
-        counts = attested(common_dir, own, [opened])
+        counts = attested(common_dir, own, [opened], lambda held: {"segment": held["segment"], "tips": opened_tips(held)})
     except record_io.RecordError as refusal:
         return TipRecord(path, entries, opened, untold=str(refusal).removeprefix(f"{log}: "))
     except OSError as error:

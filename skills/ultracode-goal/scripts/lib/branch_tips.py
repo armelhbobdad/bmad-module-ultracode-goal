@@ -173,14 +173,16 @@ def _is_tip_ruling(record: dict, segment: str) -> bool:
     )
 
 
-def _tip_rulings(common_dir: Path, segment: str) -> list[dict]:
-    """The tip rulings of `segment` that count, in order: each one a step-log entry names (launch_steps.attested), in the
-    shape the step writes. Any other accepts nothing, and stops nothing. Raises, naming the file, where the log of the
-    rulings or the step log does not read, a pipe in the place of either among them."""
+def _tip_rulings(common_dir: Path, segment: str, way_out: str) -> list[dict]:
+    """The tip rulings of `segment` that count, in order: each one a step-log entry of its own segment and its own commits
+    names (launch_steps.attested), in the shape the step writes. Any other accepts nothing, and stops nothing. Raises, naming
+    the file, where the log of the rulings or the step log does not read, a pipe in the place of either among them; `way_out`
+    is that of a log of the rulings the system refuses to read (ucg_records._counted_log)."""
     path = ucg_records.record_path("tip-rulings", common_dir)
-    rulings = ucg_records._counted_log(path, ucg_records.TIP_SCHEMA)
+    rulings = ucg_records._counted_log(path, ucg_records.TIP_SCHEMA, way_out=way_out)
     launch_steps.refuse_special_file(ucg_records.record_path("step-log", common_dir))
-    return [ruling for ruling in launch_steps.attested(common_dir, path, rulings) if _is_tip_ruling(ruling, segment)]
+    ours = [ruling for ruling in rulings if _is_tip_ruling(ruling, segment)]
+    return launch_steps.attested(common_dir, path, ours, lambda ruling: {key: ruling[key] for key in ("segment", "tips")})
 
 
 def named_branches(opened: dict | None) -> tuple[str | None, list[str]]:
@@ -291,11 +293,13 @@ def tip_stands(entries: list[dict], rulings: list[dict]) -> tuple[dict[str, Stan
     return stands, [incident for incident in tip_incidents(entries) if identity(incident) not in closed]
 
 
-def tips_on_record(common_dir: Path, segment: str, entries: list[dict]) -> tuple[dict[str, Stand], list[dict]]:
+def tips_on_record(
+    common_dir: Path, segment: str, entries: list[dict], way_out: str = ucg_records.READABLE_WAY_OUT
+) -> tuple[dict[str, Stand], list[dict]]:
     """tip_stands over `entries`, the tip record of `segment`, with its rulings, which are read only where the record holds
     an incident: with none there is nothing a ruling could have accepted. The check and the step of the ruling both ask
     here, so that neither reads the record in a way of its own. Raises as _tip_rulings does."""
-    return tip_stands(entries, _tip_rulings(common_dir, segment) if tip_incidents(entries) else [])
+    return tip_stands(entries, _tip_rulings(common_dir, segment, way_out) if tip_incidents(entries) else [])
 
 
 def names_the_remote(common_dir: Path, segment: str) -> dict:

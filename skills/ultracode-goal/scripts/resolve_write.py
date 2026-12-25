@@ -676,7 +676,7 @@ def _tip_ruling(call: Call) -> Step:
     if found.lost is not None:
         return _write_over(call, segment, found)
     entries = found.entries
-    stands, incidents = branch_tips.tips_on_record(common_dir, segment, entries)
+    stands, incidents = branch_tips.tips_on_record(common_dir, segment, entries, ucg_records.WRITABLE_WAY_OUT)
     if not incidents:
         raise CallSpent(
             f"the tip record of the segment {segment} holds no open incident, so there is nothing to accept. A branch that "

@@ -669,6 +669,59 @@ def test_records_that_do_not_read(name, how, launch_repository, tmp_path):
     _quiet(pinned.story_start(), pinned)
 
 
+def test_a_log_of_rulings_this_account_cannot_read(launch_repository, tmp_path):
+    """The step writes to that log, so its way out names writing too; a start only reads it."""
+    if os.geteuid() == 0:
+        pytest.skip("the superuser reads it all the same")
+    pinned = _Moved(launch_repository, tmp_path)
+    incident = _rewritten(pinned)
+    pinned.rulings_file.write_text("", encoding="utf-8")
+    pinned.rulings_file.chmod(0)
+    fault = f"{pinned.rulings_file}: it cannot be read (Permission denied); "
+    done = _ruled(pinned, _ruling((_MAIN, incident["to"])))
+    assert (done.returncode, done.stdout) == (1, "")
+    assert f"{fault}make it readable and writable for this account again. Once that is cleared" in done.stderr, done.stderr
+    [line] = _checked(pinned.story_start())["unread"]
+    assert line == f"{fault}make the file readable by this account"
+    pinned.rulings_file.chmod(0o600)
+    _accepted(pinned, (_MAIN, incident["to"]))
+    _quiet(pinned.story_start(), pinned)
+
+
+# What the step-log entry of a ruling says beside the record it names, and what a hand has put there in the place of it.
+_SAYS_ANOTHER = {
+    "another-segment": lambda entry: entry.update(segment="seg-20260102T030405Z"),
+    "another-commit": lambda entry: entry["tips"].update({_MAIN: "1" * 40}),
+    "one-ref-less": lambda entry: entry["tips"].pop(_MAIN),
+    "one-ref-more": lambda entry: entry["tips"].update({"refs/heads/sample-side": None}),
+    "no-segment": lambda entry: entry.pop("segment"),
+    "no-tips": lambda entry: entry.pop("tips"),
+}
+
+
+@pytest.mark.parametrize("anew", [False, True], ids=["a-ruling-on-a-move", "a-record-written-anew"])
+@pytest.mark.parametrize("case", list(_SAYS_ANOTHER))
+def test_an_entry_that_says_another_thing_than_its_record(case, anew, launch_repository, tmp_path):
+    """An entry of another segment, or of other commits, names no ruling, though it holds the sha256 of the line."""
+    pinned = _Moved(launch_repository, tmp_path)
+    if anew:
+        _written_anew(pinned, _damaged(pinned, "gone"))
+    else:
+        incident = _rewritten(pinned)
+        _accepted(pinned, (_MAIN, incident["to"]))
+    held = pinned.step_log.read_bytes()
+    [entry] = _lines(pinned.step_log)
+    _SAYS_ANOTHER[case](entry)
+    pinned.step_log.write_text(_line(entry), encoding="utf-8")
+    seen = pinned.story_start("--no-start")
+    if anew:
+        assert (seen.code, _record_check(seen)["unread"]) == (1, _NO_ENTRY_NAMES_IT), seen.out["reasons"]
+    else:
+        assert (seen.code, _checked(seen)["found"]) == (1, [incident]), seen.out["reasons"]
+    pinned.step_log.write_bytes(held)
+    assert pinned.story_start("--no-start").code == 0
+
+
 def test_no_segment_record_that_reads(launch_repository, tmp_path):
     pinned = _Moved(launch_repository, tmp_path)
     call = _write(pinned, _ruling((_MAIN, None)), kind=_RULING)
