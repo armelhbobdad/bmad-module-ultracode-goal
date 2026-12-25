@@ -3471,8 +3471,8 @@ def _tip_stands(entries: list[dict], rulings: list[dict]) -> tuple[dict[str, _St
     """Where each ref stood, by its full name, over `entries`, the whole tip record of a segment in its order, each of
     `rulings` (_tip_rulings) right after the entry it was given at; and the incidents still open, those no ruling names.
     The latest entry that gives a commit for a ref gives the one its next step is judged from: the segment-open entry, a
-    story start that judged every branch, the creation of an Epic branch or a remediation commit. An entry's null gives
-    none.
+    story start that judged every branch or first told of a move of that ref, the creation of an Epic branch or a
+    remediation commit. An entry's null gives none.
 
     The entry of a move UCG's own script made leaves a step for the next start to judge: for a remediation commit the one to
     where that move begins, and for a creation, where the record last shows the branch there, the one to where it was
@@ -3520,8 +3520,8 @@ def _tip_stands(entries: list[dict], rulings: list[dict]) -> tuple[dict[str, _St
         elif entry.get("entry") == ucg_records.STORY_START_ENTRY:
             for incident in tip_incidents([entry]):
                 if _identity(incident) not in known and isinstance(entry.get("tips"), dict):
-                    # It judged this ref, even where it gives no commit because it could not judge another.
-                    judged(incident["ref"], entry["tips"].get(incident["ref"].removeprefix(_LOCAL_BRANCH)))
+                    # It judged this ref, which is judged from here, even where it could not judge another.
+                    judged(incident["ref"], entry["tips"].get(incident["ref"].removeprefix(_LOCAL_BRANCH)), entry)
                 known.add(_identity(incident))
             for key, tip in _judged_tips(entry, _branches_on_record(stands)).items():
                 judged(_ref_of(key), tip, entry)
@@ -3989,7 +3989,7 @@ def _assert_branch_tips(project_root: Path, place: _Place, branch: dict, read: _
         made = _remediation_steps(entries, protected)
         moves, open_there, untold = _new_moves(project_root, common_dir, segment, refs, tips, stands, found, remote, made)
         held = set(map(_identity, found))
-        # A move the start before this one told of, but could not make the last word on its branch, is told once.
+        # A deletion an earlier start told of is found again while the branch is gone, and is told once.
         found += [move for move in moves if _identity(move) not in held]
         unread += untold
     check.update({"tips": tips, "found": found, _UNREAD: unread, _CODE_HOST: open_there})
@@ -4003,15 +4003,15 @@ def _own_tips(entries: list[dict], branch: dict, check: dict) -> tuple[str | Non
     That Epic branch is the one checked out where the check of the branch passes, else the one the segment's launch named.
     The entry holds the tips of it, of each protected branch and of the branch checked out, each with its remote's copy;
     and of another Epic's branch each ref with a move this start is the first to tell of, and each with an open incident
-    that is there where the latest start to tell of it gave no commit to judge from, so that the next start judges from
-    here. It holds no other tip of another Epic's branch, which that Epic's own run may still write again."""
+    that is there where the latest start to tell of it found it gone, so that the next start judges from here. It holds no
+    other tip of another Epic's branch, which that Epic's own run may still write again."""
     tips = check["tips"] or {}
     epic, protected = _named_branches(launch_steps.opening_entry(entries))
     own = branch["current"] if branch["ok"] else epic
     told, stands = set(map(_identity, tip_incidents(entries))), _tip_stands(entries, [])[0]
 
     def first_here(incident: dict) -> bool:
-        # A start that found the ref gone, or could not judge another one, saw it where the record gives no commit for it.
+        # A start that found the ref gone saw it where the record gives no commit for it.
         held, there = stands.get(incident["ref"], _Stand()), tips.get(incident["ref"].removeprefix(_LOCAL_BRANCH))
         return _identity(incident) not in told or (there is not None and held.seen != held.base)
 

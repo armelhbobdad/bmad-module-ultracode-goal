@@ -166,7 +166,7 @@ def _branch_moved_twice(pinned: _Moved) -> list[dict]:
 
 def _branch_gone_twice(pinned: _Moved) -> list[dict]:
     """Gone, there again at another commit, and gone again, with a start between that could not compare two commits of another
-    branch, so that each of the three is judged from the same commit: two moves, and the latest start finds no branch."""
+    branch: three moves, of which the last begins where that start found the branch, and the latest start finds none."""
     given = pinned.sha256()
     [gone] = _branch_gone(pinned)
     _is_red(pinned.story_start(), pinned, gone)
@@ -177,8 +177,7 @@ def _branch_gone_twice(pinned: _Moved) -> list[dict]:
     seen = pinned.story_start()
     assert (seen.failing, _checked(seen)["found"], len(_checked(seen)["unread"])) == ([_CHECK], [gone, there], 1)
     _git_again(pinned)
-    pinned.git("branch", "-D", "main")
-    return [gone, there]
+    return [gone, there, *_branch_gone(pinned)]
 
 
 # Each move the operator accepts, beside those of the seeded file.

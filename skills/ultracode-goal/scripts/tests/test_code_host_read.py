@@ -926,7 +926,7 @@ def test_read_starts_no_gh(kernel, launch_repository, tmp_path):
 # Which line says what
 # ---------------------------------------------------------------------------
 
-_MASTER = "refs/heads/master"
+_MASTER, _THERE_MASTER = "refs/heads/master", "refs/remotes/origin/master"
 
 
 @pytest.mark.parametrize("cause", ["a-host-that-cannot-be-read", "branches-it-does-not-list", "commits-that-are-not-here", "one-branch-of-two"])
@@ -969,26 +969,65 @@ def _a_protected_branch(pinned: _Moved, given: str) -> dict:
     return _incident(_THERE_MAIN, old, pinned.at(_THERE_MAIN), given, _REWRITTEN)
 
 
-def _beside(pinned: _Moved, move) -> tuple[dict, str]:
+def _another_branch_there(pinned: _Moved, given: str) -> dict:
+    """Another clone writes `master` of the remote again, which a fetch brings."""
+    old, new = pinned.at(_THERE_MASTER), pinned.pushed_by_another("Sample history written again", rewrite=True, branch="master")
+    pinned.git("fetch", "-q", "origin", "+refs/heads/master:refs/remotes/origin/master")
+    return _incident(_THERE_MASTER, old, new, given, _REWRITTEN)
+
+
+def _with_work_on_both(pinned: _Moved) -> None:
+    """Two protected branches, the second with a commit of another clone on the remote, so that there is one to take away."""
+    _with_two_protected_branches(pinned)
+    pinned.pushed_by_another("Sample work of another clone", branch="master")
+    pinned.fetch()
+
+
+def _a_plain_commit(pinned: _Moved) -> dict:
+    pinned.commit()
+    return {}
+
+
+def _a_plain_commit_there(pinned: _Moved) -> dict:
+    """A plain commit of another clone on `master`, fetched before the host is away again: a move of its own, which the host
+    has to explain."""
+    _away(pinned).rename(pinned.hub)
+    moves = _went(pinned, _THERE_MASTER)
+    pinned.hub.rename(_away(pinned))
+    return moves
+
+
+def _beside(pinned: _Moved, move) -> tuple[dict, dict]:
     """`main` went forward to a commit of a host that is away since, and `move` made a move nothing explains; its incident,
-    and the line on the other."""
+    and the two commits of `main`."""
     pinned.commit()
     _sound(pinned.story_start())
     given, moves = pinned.sha256(), _went(pinned, _MAIN)
     incident = move(pinned, given)
     pinned.hub.rename(_away(pinned))
-    return incident, _not_read(moves)
+    return incident, moves
 
 
-@pytest.mark.parametrize("move", [_the_epic_branch, _a_protected_branch], ids=["an-epic-branch", "a-protected-branch-rewritten"])
-def test_beside_an_incident(move, launch_repository, tmp_path):
+# Each move nothing explains, and what the ref that moved does between the two starts that tell of it.
+_BESIDE = {
+    "an-epic-branch": (_the_epic_branch, lambda pinned: {}),
+    "a-protected-branch-rewritten": (_a_protected_branch, lambda pinned: {}),
+    "an-epic-branch-and-then-a-plain-commit": (_the_epic_branch, _a_plain_commit),
+    "a-remote-tracking-ref-and-then-a-plain-commit": (_another_branch_there, _a_plain_commit_there),
+}
+
+
+@pytest.mark.parametrize("case", list(_BESIDE))
+def test_beside_an_incident(case, launch_repository, tmp_path):
     """Both are told in one start, the incident is counted once, and what the host did not settle is judged from the same
-    commit once it is back."""
-    pinned = _Moved(launch_repository, tmp_path, remote="origin")
-    incident, line = _beside(pinned, move)
-    for story in (_SECOND, _THIRD):
-        _untold(pinned.story_start(story=story), pinned, line, found=(incident,))
-        assert _incidents_of(pinned) == [incident]
+    commit once it is back, while the ref with the incident is judged from where that start found it."""
+    move, goes_on = _BESIDE[case]
+    pinned = _Moved(launch_repository, tmp_path, remote="origin", before=_with_work_on_both)
+    incident, moves = _beside(pinned, move)
+    _untold(pinned.story_start(story=_SECOND), pinned, _not_read(moves), found=(incident,))
+    moves.update(goes_on(pinned))
+    _untold(pinned.story_start(story=_THIRD), pinned, _not_read(moves), found=(incident,))
+    assert _incidents_of(pinned) == [incident]
     _away(pinned).rename(pinned.hub)
     log = _logging_git(pinned)
     _is_red(pinned.story_start(story=_SECOND), pinned, incident)
@@ -998,7 +1037,8 @@ def test_beside_an_incident(move, launch_repository, tmp_path):
 def test_a_ruling_beside_a_host_that_cannot_be_read(launch_repository, tmp_path):
     """It accepts the incident, and takes no line for what the host did not settle, which stays open."""
     pinned = _Moved(launch_repository, tmp_path, remote="origin")
-    incident, line = _beside(pinned, _the_epic_branch)
+    incident, moves = _beside(pinned, _the_epic_branch)
+    line = _not_read(moves)
     _untold(pinned.story_start(story=_SECOND), pinned, line, found=(incident,))
     done = _ruled(pinned, _ruling((_MAIN, pinned.at(_MAIN))))
     assert done.returncode == 2 and [said for said in done.stderr.splitlines() if said.startswith("accept: ")] == [f"accept: {_EPIC_REF} {incident['to']}"]
@@ -1010,8 +1050,8 @@ def test_a_ruling_beside_a_host_that_cannot_be_read(launch_repository, tmp_path)
 
 
 def test_an_open_incident_is_not_asked_again(launch_repository, tmp_path):
-    """A start that told of it gave no commit to judge from, since it could not judge another branch: the next one finds
-    the same step, whose incident is open already, and neither asks the host nor tells of it twice."""
+    """A start that could not judge another branch told of it: the next one judges the branch from there, and neither asks
+    the host nor tells of it twice."""
     pinned = _Moved(launch_repository, tmp_path, remote="origin")
     incident = _moved(pinned, _FAST_FORWARD)
     pinned.commit()

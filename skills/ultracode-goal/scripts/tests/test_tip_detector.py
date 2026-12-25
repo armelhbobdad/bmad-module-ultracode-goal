@@ -806,6 +806,39 @@ def test_what_makes_two_incidents_one():
     assert count([entry(others[0], kind="sample"), entry()]) == []
 
 
+def _amended_beside_a_push(pinned: _Moved, given: str) -> dict:
+    """The Epic branch is written again, while the remote's copy of it, which a start found, goes a plain commit further;
+    the incident."""
+    pinned.git("push", "-q", "origin", _EPIC_BRANCH)
+    _quiet(pinned.story_start(), pinned)
+    given, old = pinned.sha256(), pinned.at(_EPIC_REF)
+    pinned.git("push", "-q", "origin", f"{pinned.commit_on(old)}:{_EPIC_REF}")
+    pinned.git("commit", "-q", "--amend", "--allow-empty", "-m", "Sample work, written again")
+    return _incident(_EPIC_REF, old, pinned.at(_EPIC_REF), given, _REWRITTEN)
+
+
+def _rewritten_there_beside_a_commit(pinned: _Moved, given: str) -> dict:
+    """Another clone writes `main` of the remote again, which a fetch brings, while the Epic branch goes a plain commit
+    further; the incident."""
+    old, new = pinned.at(_THERE_MAIN), pinned.pushed_by_another("Sample history written again", rewrite=True)
+    pinned.fetch()
+    pinned.commit()
+    return _incident(_THERE_MAIN, old, new, given, _REWRITTEN)
+
+
+def _fetched_after_a_plain_commit(pinned: _Moved) -> None:
+    pinned.pushed_by_another("Sample work of another clone")
+    pinned.fetch()
+
+
+# Each move a start tells of beside a ref it cannot judge, for which a git that fails at `rev-list` is asked; and the plain
+# commit the ref that moved goes on by before each start after it.
+_TOLD_BESIDE_ONE_NOT_JUDGED = {
+    "a-story-commit-after-a-start-that-could-not-judge-another-ref": (_amended_beside_a_push, lambda pinned: pinned.commit()),
+    "a-fetch-after-a-start-that-could-not-judge-another-ref": (_rewritten_there_beside_a_commit, _fetched_after_a_plain_commit),
+}
+
+
 @pytest.mark.parametrize(
     "case",
     [
@@ -815,15 +848,28 @@ def test_what_makes_two_incidents_one():
         "a-story-commit-while-the-red-of-the-epic-branch-stands",
         "two-starts-that-judge-the-same-record",
         "gone-over-three-starts-and-there-again-where-it-stood",
+        *_TOLD_BESIDE_ONE_NOT_JUDGED,
     ],
 )
 def test_one_incident_per_move(case, launch_repository, tmp_path):
-    remote = "origin" if case == "a-local-branch-and-its-remote-tracking-ref" else None
-    pinned = _Moved(launch_repository, tmp_path, remote=remote)
+    remote = "origin" if case in ("a-local-branch-and-its-remote-tracking-ref", *_TOLD_BESIDE_ONE_NOT_JUDGED) else None
+    pinned = _Moved(launch_repository, tmp_path, remote=remote, ahead=case in _TOLD_BESIDE_ONE_NOT_JUDGED)
     pinned.commit()
     _quiet(pinned.story_start(), pinned)
     assert _incidents_of(pinned) == []
     given = pinned.sha256()
+    if case in _TOLD_BESIDE_ONE_NOT_JUDGED:
+        moves, goes_on = _TOLD_BESIDE_ONE_NOT_JUDGED[case]
+        incident = moves(pinned, given)
+        _failing_git(pinned, "rev-list", 128)
+        seen = pinned.story_start()
+        _git_again(pinned)
+        assert (seen.failing, _checked(seen)["found"], len(_checked(seen)["unread"])) == ([_CHECK], [incident], 1), seen.out["reasons"]
+        for story in (_SECOND, _THIRD):
+            goes_on(pinned)
+            _is_red(pinned.story_start(story=story), pinned, incident)
+        assert _incidents_of(pinned) == [incident]
+        return
     if case == "a-story-commit-while-the-red-of-the-epic-branch-stands":
         old, merge = pinned.at(_EPIC_REF), pinned.merge()
         incidents = [_incident(_EPIC_REF, old, merge, given, _MERGED.format(merge))]

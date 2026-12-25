@@ -1592,8 +1592,8 @@ def test_a_step_waits_for_a_start_that_can_judge_it(case, launch_repository, tmp
 @pytest.mark.parametrize("ruled", [True, False], ids=["then-a-ruling", "with-no-ruling"])
 @pytest.mark.parametrize("case", ["a-remediation-commit", "a-remediation-commit-after-a-rewrite", "the-branch-deleted-and-made-again"])
 def test_a_step_told_beside_one_that_could_not_be_judged(case, ruled, launch_repository, tmp_path):
-    """A start that tells of a move of one branch and cannot judge another gives neither a commit to judge from. An entry
-    comes after it, then a ruling or none: the move is told once, and accepted once."""
+    """A start that tells of a move of one branch and cannot judge another gives the commit to judge the first from. An
+    entry comes after it, then a ruling or none: the move is told once, and accepted once."""
     pinned = _Epics(launch_repository, tmp_path)
     _on_the_later_branch(pinned)
     pinned.commit()
@@ -1609,14 +1609,10 @@ def test_a_step_told_beside_one_that_could_not_be_judged(case, ruled, launch_rep
     left = _ENTRIES[case](pinned, first["to"])
     if ruled:
         _accepted(pinned, (_EPIC_REF, first["to"]))
-        # The step is judged from the commit the ruling accepts, which the record of the ruling gave.
-        left = [{**incident, "from_sha256": pinned.sha256(path=pinned.rulings_file)} for incident in left]
         seen = pinned.story_start()
         _is_red(seen, pinned, *left, more=(_LATER,)) if left else _quiet(seen, pinned, _LATER)
         assert _incidents_of(pinned) == [first, *left]
         return
-    # With no ruling each step is judged from the last commit an entry gave, which is where the first start stood.
-    left = [{**incident, "from": old, "from_sha256": given} for incident in left]
     _is_red(pinned.story_start(), pinned, first, *left, more=(_LATER,))
     assert _incidents_of(pinned) == [first, *left]
     # That start judged each step: with no branch moved since, the next one has nothing to ask git.
@@ -1625,8 +1621,8 @@ def test_a_step_told_beside_one_that_could_not_be_judged(case, ruled, launch_rep
 
 
 def test_a_move_of_another_epics_branch_told_beside_one_that_could_not_be_judged(launch_repository, tmp_path):
-    """The start that tells of it gives no commit to judge from. The next one does, so work that goes on from there is not
-    told as a second move."""
+    """The start that tells of it gives the commit to judge from, so work that goes on from there is not told as a second
+    move."""
     pinned = _Epics(launch_repository, tmp_path)
     _on_the_later_branch(pinned)
     pinned.commit()
@@ -1639,7 +1635,7 @@ def test_a_move_of_another_epics_branch_told_beside_one_that_could_not_be_judged
     stood, further = pinned.at(_EPIC_REF), pinned.commit()
     seen = _uncompared_start(pinned, "rev-list", 128)
     assert (_checked(seen)["found"], _checked(seen)["unread"]) == ([incident], [_cannot_compare(_EPIC_REF, stood, further)])
-    _is_red(pinned.story_start(), pinned, incident, more=(_LATER,), moved=(_LATER_REF,))
+    assert pinned.starts()[-1]["tips"][_LATER] == incident["to"]
     pinned.forward(_LATER)
     _is_red(pinned.story_start(), pinned, incident, more=(_LATER,))
     assert _incidents_of(pinned) == [incident]
@@ -1647,8 +1643,8 @@ def test_a_move_of_another_epics_branch_told_beside_one_that_could_not_be_judged
 
 @pytest.mark.parametrize("case", ["a-step-an-entry-left", "the-branch-gone"])
 def test_what_a_start_told_beside_what_it_could_not_judge(case, launch_repository, tmp_path):
-    """The start that tells of a move of one branch judged that one, though it gives no commit to judge from: a ruling settles
-    the step an entry before that start left, and a creation after it adds nothing to the deletion it told of."""
+    """The start that tells of a move of one branch judged that one, whatever it could not judge: a ruling settles the step an
+    entry before that start left, and a creation after it adds nothing to the deletion it told of."""
     pinned = _Epics(launch_repository, tmp_path)
     _on_the_later_branch(pinned)
     pinned.commit()
