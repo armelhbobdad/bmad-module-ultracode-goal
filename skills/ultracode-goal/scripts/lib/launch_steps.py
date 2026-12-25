@@ -190,6 +190,7 @@ the refusal names that write too, as the second way out (``PIECE_WAY_OUT``).
 attended step writes: it counts where a step-log entry names its log and its
 sha256 under ``records``, whatever that entry's kind, and for nothing where none
 does.
+``start_lock(common_dir)`` has the story starts of one segment take turns.
 ``tip_record(common_dir, segment)`` reads the tip record of a segment and is the
 one place that says whether it is lost, and why: gone, not readable, with no
 opening entry (``opening_entry``), or written anew by a tip ruling that no
@@ -1402,6 +1403,29 @@ def tip_record(common_dir, segment: str, path=None) -> TipRecord:
     except OSError as error:
         return TipRecord(path, entries, opened, untold=f"it cannot be read ({error.strerror or error}); {ucg_records.READABLE_WAY_OUT}")
     return TipRecord(path, entries, opened) if counts else _lost_record(path, _NOT_NAMED)
+
+
+@contextlib.contextmanager
+def start_lock(common_dir):
+    """Hold the start lock of the current segment for the body of a `with`: an exclusive lock on its tip record itself
+    (record_io.held_lock), so that a story start reads that record, judges the branches and appends its entry before
+    another start of the segment does any of it. A start that waits for the code host keeps the next one waiting as long.
+    An append in the body locks the file beside the record, another one. The lock is taken anew where the wait ends on a
+    record a tip ruling wrote over, or past the launch of another segment.
+    Nothing is held, and no file is made, where no file this account can write stands there: no start appends an entry
+    then."""
+    with contextlib.ExitStack() as held:
+        while segment := pin_common.current_segment(common_dir):
+            record = record_path("tip-record", common_dir, segment_id=segment)
+            try:
+                lock = held.enter_context(record_io.held_lock(record, create=False))
+                taken = os.path.samestat(os.fstat(lock), os.stat(record))
+            except OSError:
+                break
+            if taken and segment == pin_common.current_segment(common_dir):
+                break
+            held.close()
+        yield
 
 
 # The segment-record entries of a pin break: the first, which records its listing's digest, and the closing one, which

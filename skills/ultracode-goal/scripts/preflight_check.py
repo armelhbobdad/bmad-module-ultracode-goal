@@ -553,7 +553,9 @@ checks are read, and whatever they read but a tip record that is lost, it append
 story-start entry to the current segment's tip record, `tip/<segment id>.jsonl` under
 the state root. Where that record is lost, the start prints the manifest with the RED
 of that check, on the route the story's artifacts give, and appends nothing anywhere:
-it begins no record afresh, and counts no failed round. The entry holds:
+it begins no record afresh, and counts no failed round. The starts of one segment
+take turns: each holds the segment's start lock (`launch_steps.start_lock`) from its
+reading of that record to its entry there. The entry holds:
   - the id of the run the session belongs to (lib/ucg_records.py, run_of), null
     where it belongs to none, and the story;
   - the pid and the start time of the `claude` process that made the call, as a
@@ -568,10 +570,9 @@ it begins no record afresh, and counts no failed round. The entry holds:
     that does not exist. The start's own Epic branch is the one checked out where
     the check of the branch passes, else the one the segment launch named. Of
     another Epic's branch the entry holds a ref only where this start is the first
-    to tell of a move of it, or finds it there after a start that told of one and
-    gave no commit to judge from, since it was gone or another ref could not be
-    judged: the next start then judges from here. The entry leaves any other out,
-    since the run of that Epic may still write its latest commit again. It holds
+    to tell of a move of it, or finds it there after a start that found it gone:
+    the next start then judges from here. The entry leaves any other out, since the
+    run of that Epic may still write its latest commit again. It holds
     nothing where the check could not list the refs;
   - under `reds`, each RED, a check that keeps `armed` false, with what that check
     read; the check of the branch tips has one for each open incident, which holds
@@ -5833,35 +5834,39 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if args.assert_armed:
-        manifest = build_assert_armed(
-            project_root=project_root,
-            impl_artifacts=impl_artifacts,
-            epic_branch_prefix=args.epic_branch_prefix,
-            protected=tuple(args.protected_branch)
-            if args.protected_branch
-            else DEFAULT_PROTECTED,
-            story=args.story,
-            run_id=args.run_id,
-            trace_output=_resolve(args.trace_output, project_root)
-            if args.trace_output
-            else None,
-            call=call,
-        )
-        if no_slot is not None:
-            manifest.update(armed=False, reasons=[no_slot, *manifest["reasons"]])
-            print(no_slot, file=sys.stderr)
-        if call is not None:
-            manifest["handoff"] = call.handoff._asdict()
-        if call is not None and args.story and not args.no_start:
-            try:
-                started = _record_story_start(project_root, call, args.story, manifest["checks"], args.fix_round)
-            except (OSError, ValueError) as error:  # a RecordError, and a text no UTF-8 record can hold, are ValueErrors
-                said = _unusable(error, project_root) if isinstance(error, OSError) else error
-                print(f"UltraCode-Goal: preflight_check.py could not record the story start: {said}. Then make the same call again.", file=sys.stderr)
-                # Nothing goes on stdout, so what keeps the start from being armed whatever is recorded is said here.
-                for reason in manifest["reasons"]:
-                    print(reason, file=sys.stderr)
-                return 1
+        recorded = call is not None and args.story and not args.no_start
+        # One start of a segment at a time, from its reading of the tip record to its entry there.
+        with launch_steps.start_lock(call.common_dir) if recorded else contextlib.nullcontext():
+            manifest = build_assert_armed(
+                project_root=project_root,
+                impl_artifacts=impl_artifacts,
+                epic_branch_prefix=args.epic_branch_prefix,
+                protected=tuple(args.protected_branch)
+                if args.protected_branch
+                else DEFAULT_PROTECTED,
+                story=args.story,
+                run_id=args.run_id,
+                trace_output=_resolve(args.trace_output, project_root)
+                if args.trace_output
+                else None,
+                call=call,
+            )
+            if no_slot is not None:
+                manifest.update(armed=False, reasons=[no_slot, *manifest["reasons"]])
+                print(no_slot, file=sys.stderr)
+            if call is not None:
+                manifest["handoff"] = call.handoff._asdict()
+            if recorded:
+                try:
+                    started = _record_story_start(project_root, call, args.story, manifest["checks"], args.fix_round)
+                except (OSError, ValueError) as error:  # a RecordError, and a text no UTF-8 record can hold, are ValueErrors
+                    said = _unusable(error, project_root) if isinstance(error, OSError) else error
+                    print(f"UltraCode-Goal: preflight_check.py could not record the story start: {said}. Then make the same call again.", file=sys.stderr)
+                    # Nothing goes on stdout, so what keeps the start from being armed whatever is recorded is said here.
+                    for reason in manifest["reasons"]:
+                        print(reason, file=sys.stderr)
+                    return 1
+        if recorded:
             for grant in () if started.rounds is None else started.rounds.grants:
                 print(_grant_line(args.story, grant), file=sys.stderr)
             if started.anew is not None:
