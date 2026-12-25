@@ -2690,14 +2690,14 @@ _HOOK_REJECTION_SENTENCES = {
         # Reviewed (#186 review, 4.1.0): the hooks re-merge a resume makes now
         # waits behind an operator's reason, which escalates first; a settings
         # write, and nothing of a hook's rejection of the evidence commit.
-        ("**A hooks reason is fixed in place, not by a return to Stage 2.** When t", "a178c4791343"),
+        ("**A hooks reason is fixed in place, not by a return to Stage 2.** When t", "9bc0d7ec4862"),
         ("**Commit at green** (one implementation commit per green story; the gate", "50b2448580e8"),
         # Reviewed (#206): step 0's scratch folder is removed on the advance
         # route once the evidence commit is made, its `evidence-commit-rejected`
         # escalation is written or nothing is staged; it says when scratch goes,
         # and nothing of how a hook's rejection of that commit is answered.
         ("**Remove the directory on the gate's advance route, once its evidence co", "6e293defec56"),
-        ("A fix that writes `.claude/settings.local.json` (a hook, its env, the al", "9df5f7b5d3f4"),
+        ("A fix that writes `.claude/settings.local.json` (a hook or its env, on a", "4b6dad604c44"),
         ("A rejection whose fix needs a file changed, or whose output does not sho", "8232f495e53c"),
         ("Before the next story's step 0, also check whether the last advanced sto", "93aab562edd7"),
         # Reviewed (#206): the resume rule removes the scratch folder of each
@@ -2715,7 +2715,7 @@ _HOOK_REJECTION_SENTENCES = {
         # beside 8.0.0's hook commands; nothing of the evidence commit's bound.
         # Reviewed again: the list of a start's routes gained the one of the
         # limit on failed rounds, which stops the start; still nothing of it.
-        ("Exit 0 asserts the branch, both hooks with the all-tools matcher and the", "cbcba4570348"),
+        ("Exit 0 asserts the branch, both hooks with the all-tools matcher and the", "2a9e4a7a2bec"),
         # Reviewed (#196): the story's evidence folder stays untracked on a
         # tracked artifact tree, so the evidence commit's list of paths is
         # unchanged; it answers no hook and widens nothing.
@@ -2853,7 +2853,7 @@ _HOOK_REJECTION_SENTENCES = {
         # Reviewed: the way out of a guard that cannot start on a repository a
         # launch pinned, `rearm.py` typed in a terminal; a hook that cannot
         # start, and nothing of a hook's rejection of the evidence commit.
-        ("Where the guard hook command cannot start, refuses its own start or is n", "81df328433cd"),
+        ("Where the guard hook command cannot start, refuses its own start or is n", "cd1e64a22fcf"),
         # Reviewed: the recall latch's exemption, now naming the kernel start
         # form beside `uv run` and python; nothing of the evidence commit.
         ("While a latch is present, whatever its version or colour, it denies ever", "cb79a7656221"),

@@ -308,7 +308,7 @@ def _turn_sentences(text: str) -> set[tuple[str, str]]:
 _RECORD_ONLY = {
     "execute.md": {
         # Who is armed, which story a stop is booked to, and what a resume keeps.
-        ("Preconditions (asserted, not assumed): you are on the Epic branch (`{wor", "79d5bcc7fc01"),
+        ("Preconditions (asserted, not assumed): you are on the Epic branch (`{wor", "b9133f64edda"),
         ("The run is the child's own work: it comes after the child's step 0 (stor", "239f94227f44"),
         ("A resume never reuses an id an earlier invocation logged: the run's reco", "d02f657737f4"),
         ("Purge nothing: step 5's marker purge and its `.current-story` delete bel", "042a3e6056f6"),

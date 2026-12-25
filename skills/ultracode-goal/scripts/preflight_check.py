@@ -290,7 +290,7 @@ branch, both hooks with the all-tools PreToolUse matcher, `"onFailure":
 "block"` on every guard item (an arming made by UCG 3.x or earlier has none,
 and its resume re-arms the hooks through the launch it owes, before this call,
 unless a reason that is the operator's to fix holds that launch and stands
-beside that one here (the story skills, or the Claude Code version):
+beside that one here (references/execute.md, the re-assertion sweep, lists them):
 the resume escalates it first, and those reasons come first in `reasons`;
 references/execute.md), each UCG hook command splitting, the way the shell
 splits it, into `<env> uv run <script>` (an unquoted path with a space, or an
@@ -2621,8 +2621,8 @@ _ESCALATE_FIRST = (
     "waits for the resume after the operator's fix"
 )
 _RE_MERGE_WAITS = (
-    "unless a reason that is the operator's to fix (story skills not installed, "
-    "or a Claude Code below the minimum) stands beside this one: that one is "
+    "unless a reason that is the operator's to fix (execute.md's re-assertion "
+    "sweep lists them) stands beside this one: that one is "
     "escalated first, and the resume after the operator's fix re-arms the hooks "
     "through the launch it owes"
 )

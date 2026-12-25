@@ -2079,6 +2079,50 @@
       ],
       "outside": "b9aed98969cb8f49dd01cdbd2cdb364beb44a18fc69c6dc4a0d2934b877b6f36",
       "words": "two preflight sentences changed, so the reviewed list follows: the one on the resolved values gains the commands the launch writes an allow rule for, and the one on a refused settings write says that step 5 writes the allowlist, as the hooks, only where no launch pinned the repository; neither names the evidence commit or a hook's rejection of a commit"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "4d9483651af1d30f25a2df0867fb2d34cf74cd88c473ac8f900a396c3e06e29c",
+      "words": "four reviewed sentences hold their new digests: what exit 0 of the re-assertion sweep asserts names the pin, the run record, what can silence the hooks and the tip record too; a fix that writes the settings file is one of a repository no launch pinned; the hooks route names the file a merge goes to in a linked worktree; and the hooks bullet says what an edit by hand leaves red. None names the evidence commit"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "301796dff24a10340854322d9482cfd7cf7a18b8f39bb242c9e6dd7748d97967",
+      "words": "execute.md's precondition says where a missing allow rule sends the run, so its digest on the reviewed list follows; what it says of the turns the Stop hook books is as it was"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "4338631c2510dc190294ccaf3d9d78a6b2ef1c4fab5293bcebe6d1ef342efaa6",
+      "words": "the hooks route's sentence beside the resume rule points to the one list of the reasons that are the operator's to fix, where it named two of them, so the pinned sentence follows; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_hook_onfailure_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "46de2cff8d6e986734eb8b2fe2cad7d835046494f7aac1bf18569793bc95ba9d",
+      "words": "the hooks route of execute.md points to the one list of the reasons that are the operator's to fix, and the troubleshooting page names each kind, where both named two of them, so two sentences of the table that test_a_resume_re_arms_only_once_no_operators_reason_stands_beside_it reads follow"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_assert_armed.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_module_docstring_says_an_operator_s_reason_goes_first": "2993d94a6e8823d62d87adc9622036709e66fd824e41b00f42f7d116ee5fb34c"
+      },
+      "outside": "c28da76278a095c1557d82c9ffb841be76647e67be02eada95ef94ba69cf4fc3",
+      "words": "a hooks reason of the assertion, and the module docstring beside it, point to the one list of the reasons that are the operator's to fix, where each named two of them, so the pinned words follow"
     }
   ]
 }

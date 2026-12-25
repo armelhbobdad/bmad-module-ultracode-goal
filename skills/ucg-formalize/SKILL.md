@@ -43,7 +43,8 @@ scripts hold the stop.
   then `-I -S -B`), `{ucg-root}` is the folder whose `scripts/hooks/guard_pretooluse.py`
   that command names, its single quotes removed as a shell splits words: the armed guard
   lets a kernel call run from that copy alone, and an installed project holds two.
-  Elsewhere it is `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
+  In a linked worktree whose own file holds no such command, that is the command in the
+  main checkout's file. Where neither file holds one in that form, it is `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
   `{project-root}/skills/ultracode-goal` in a source checkout of the module itself, the
   first of those two that exists. Resolve it once and qualify every script path with
   it, so `{ucg-root}/scripts/…` and `{ucg-root}/customize.toml` resolve from any cwd.

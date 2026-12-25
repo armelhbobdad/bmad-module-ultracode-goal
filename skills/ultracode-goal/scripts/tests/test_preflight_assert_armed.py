@@ -1620,9 +1620,8 @@ _ESCALATE_FIRST = (
     "re-assertion sweep says: a hooks re-merge waits for the resume after the operator's fix"
 )
 _RE_MERGE_WAITS = (
-    "unless a reason that is the operator's to fix (story skills not installed, or a Claude Code below the minimum) "
-    "stands beside this one: that one is escalated first, and the resume after the operator's fix re-arms the hooks through "
-    "the launch it owes"
+    "unless a reason that is the operator's to fix (execute.md's re-assertion sweep lists them) stands beside this one: "
+    "that one is escalated first, and the resume after the operator's fix re-arms the hooks through the launch it owes"
 )
 
 
@@ -1650,8 +1649,9 @@ def test_the_module_docstring_says_an_operator_s_reason_goes_first() -> None:
         "this call" in doc
     )
     assert (
-        "unless a reason that is the operator's to fix holds that launch and stands beside that one here (the story skills, "
-        "or the Claude Code version): the resume escalates it first, and those reasons come first in `reasons`" in doc
+        "unless a reason that is the operator's to fix holds that launch and stands beside that one here "
+        "(references/execute.md, the re-assertion sweep, lists them): the resume escalates it first, and those reasons come "
+        "first in `reasons`" in doc
     )
 
 

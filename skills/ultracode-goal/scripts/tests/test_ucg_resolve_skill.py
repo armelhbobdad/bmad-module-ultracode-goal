@@ -1376,9 +1376,9 @@ _BESIDE_THE_RULE = (
     "A guard item without `\"onFailure\": \"block\"` is the one every run armed by UCG 3.x or earlier carries, so the first resume "
     "after an update re-arms through the launch it owes, which the resume rule makes before the sweep above where the check lets "
     "it (where the check holds that launch, the resume rule stops the run and this paragraph re-merges nothing), and the sweep "
-    "then does not meet this reason, unless a reason that is the operator's to fix (a skills failure, or a Claude Code below the "
-    "minimum) stands beside it: the paragraph above takes the escalation route first, and the resume after the operator's fix "
-    "re-arms through the launch it owes, where the check lets it.",
+    "then does not meet this reason, unless a reason that is the operator's to fix (the paragraph above lists them) stands beside "
+    "it: that paragraph takes the escalation route first, and the resume after the operator's fix re-arms through the launch it "
+    "owes, where the check lets it.",
     "Run none of preflight's checks, remediation or launch gate beyond the check the resume rule runs first, and rebuild "
     "nothing else:",
 )

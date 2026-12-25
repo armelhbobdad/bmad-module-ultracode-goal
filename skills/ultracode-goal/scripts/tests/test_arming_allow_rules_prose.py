@@ -31,8 +31,9 @@ _OF_THE_VALUES, _OF_A_REFUSED_WRITE, _OF_THE_ALLOWLIST = "Pass `--workflow-value
 _LAST_BEFORE = "The entries land in the same `settings.local.json`, so a refused write here follows the same rule."
 _NOT_WRITTEN = "On a repository a 9.0.0 launch has pinned, write nothing here: the launch wrote these rules with the hooks."
 _CHECKED = "Check that the rule of each entry stands in the file, in a linked worktree in either of the two;"
-_LOGGED = "log each one that is missing and go on, since a missing rule only makes Claude Code ask."
-_WAY_OUT = "The way out is to add it under `/permissions`, or in the file by hand."
+_LOGGED = "log each one that is missing and go on, since a missing rule leaves the call to Claude Code, which asks."
+_REFUSED_UNATTENDED = "In an unattended run nobody answers, so the call is refused there."
+_WAY_OUT = "The way out is the operator's: to add it under `/permissions`, or in the file by hand."
 _ON_NO_PIN = "On a repository no 9.0.0 launch has pinned, step 5 writes the allowlist and the hooks to `{project-root}/.claude/settings.local.json`,"
 # Each place: its paragraph, the words that stand right before the sentence, the sentence, and one that says another thing.
 _PLACES = {
@@ -51,7 +52,13 @@ _PLACES = {
     "no-write-on-a-pinned-repository": (_OF_THE_ALLOWLIST, _LAST_BEFORE, _NOT_WRITTEN, _NOT_WRITTEN.replace("write nothing here", "write them here too")),
     "the-check-in-its-place": (_OF_THE_ALLOWLIST, _NOT_WRITTEN, _CHECKED, _CHECKED.replace("in either of the two", "in the worktree's own")),
     "a-missing-rule-logged": (_OF_THE_ALLOWLIST, _CHECKED, _LOGGED, _LOGGED.replace("go on", "stop")),
-    "the-way-out": (_OF_THE_ALLOWLIST, _LOGGED, _WAY_OUT, _WAY_OUT.replace("add it under `/permissions`, or in the file by hand", "write it yourself")),
+    "nobody-to-answer-in-an-unattended-run": (_OF_THE_ALLOWLIST, _LOGGED, _REFUSED_UNATTENDED, _REFUSED_UNATTENDED.replace("refused", "allowed")),
+    "the-way-out": (
+        _OF_THE_ALLOWLIST,
+        _REFUSED_UNATTENDED,
+        _WAY_OUT,
+        _WAY_OUT.replace("add it under `/permissions`, or in the file by hand", "write it yourself"),
+    ),
 }
 # What each sentence of step 5 that speaks of these rules starts with, in the order they stand.
 _SPEAKS = re.compile(r"allowlist|allow rule|rule of each entry|these rules")
@@ -71,7 +78,7 @@ _THE_BULLET = (
     "per entry, with the entry exactly as it stands (`Bash(git check-ignore:*)` for `git check-ignore`). That rule matches the "
     "entry alone, or the entry, a space and anything after it, which is how `git check-ignore` covers `git check-ignore <path>`. A "
     "rule without `:*` matches one exact command, so the stage's own calls would stop for approval. "
-    f"{_LAST_BEFORE} {_NOT_WRITTEN} {_CHECKED} {_LOGGED} {_WAY_OUT}"
+    f"{_LAST_BEFORE} {_NOT_WRITTEN} {_CHECKED} {_LOGGED} {_REFUSED_UNATTENDED} {_WAY_OUT}"
 )
 _SEEDED = {f"seeded-{name}-{how}": (name, how) for name in _PLACES for how in ("left-out", "changed")}
 
