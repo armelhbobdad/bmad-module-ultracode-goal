@@ -83,8 +83,9 @@ Then the launch writes, in this order:
    cut off before its record left it, or its record was lost since. The closing
    entry is the one
    ``--end`` writes (below), with the reason of the end beside the outcome: the
-   run's session, resumed in another process, may still be going on, and its
-   next story start and its own ``--end`` then take the closing entry as none.
+   run's session, resumed in another process, may still be going on, and its own
+   ``--end`` then takes the closing entry as none. No story start opens such a run
+   again: it stops, and has that session launch again (``preflight_check.py``).
    Its outcome is read before step 1, which can move
    the checkout off the branch that holds the story's gate files. No run whose
    process is gone refuses a launch: where its entries cannot be read, the launch

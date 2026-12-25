@@ -225,11 +225,13 @@ and the way out:
 Whether another session's run of another Epic is live in a checkout is asked in one
 place too, and no hook holds a copy of it. ``latest_process`` is the process a run is
 judged by: the one its latest story start records, since a session resumed in a new
-process goes on there, else the one of its launch. ``find_live_run`` finds the live
-run by the run-history chain, the Epic-close log and one reading of the process table
-for each run it comes to, and gives a line for each run that reading does not decide,
-which stops nothing. ``live_run_words`` says why no launch is made beside it, and the
-two ways on, for ``run_launch.py``, which refuses that launch, and for
+process goes on there, else the one of its launch. ``process_of_another`` is that
+process where the run goes on in it beside the one that asks: the launch and the
+boundary declaration (``lib/boundary.py``) both go by it. ``find_live_run`` finds the
+live run by the run-history chain, the Epic-close log and one reading of the process
+table for each run it comes to, and gives a line for each run that reading does not
+decide, which stops nothing. ``live_run_words`` says why no launch is made beside it,
+and the two ways on, for ``run_launch.py``, which refuses that launch, and for
 ``preflight_check.py``, whose blocker holds the same words: a folder of its own for the
 second Epic, or this one once the first run has ended. Where a linked worktree is no
 way on, ``separate_clone`` is the first of them. The words name no address of a remote.
@@ -1832,18 +1834,48 @@ class _Worktree(NamedTuple):
     locked: bool
 
 
+def _run_starts(common_dir: str | os.PathLike, launch: dict) -> list[dict]:
+    """The story-start entries of the run of the launch entry `launch`, the latest last; none where a tip record of the run
+    does not read, whatever keeps it from being read: such a run is judged by its launch."""
+    try:
+        return _starts(run_entries(common_dir, launch))
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def latest_process(common_dir: str | os.PathLike, launch: dict) -> tuple[object, object]:
     """The pid and the start time, as they were recorded, of the latest `claude` process the run of the launch entry `launch`
     is known to have: those of its latest story-start entry that names a process, since a session resumed in a new one
     starts its stories there, else those of the launch entry. Those are the ones too where a tip record of the run does not
-    read, whatever keeps it from being read. An entry with no `pid`, as an earlier build wrote it, or null there names none."""
-    try:
-        for entry in reversed(_starts(run_entries(common_dir, launch))):
-            if entry.get("pid") is not None:
-                return entry["pid"], entry.get("start_time")
-    except Exception:  # noqa: BLE001  (a run whose tip records do not read is judged by its launch)
-        pass
+    read (_run_starts). An entry with no `pid`, as an earlier build wrote it, or null there names none."""
+    for entry in reversed(_run_starts(common_dir, launch)):
+        if entry.get("pid") is not None:
+            return entry["pid"], entry.get("start_time")
     return launch.get("pid"), launch.get("start_time")
+
+
+def process_of_another(
+    common_dir: str | os.PathLike, launch: dict, later: list[dict], claude: Process | None
+) -> tuple[object, object] | None:
+    """The latest process (latest_process) of the run of the launch entry `launch`, where the run is another one than those of
+    the process `claude` (None where that is not known) and goes on in it as far as the records tell; None where that process
+    is `claude`, and where it went on to a run of its own: one of the launch entries `later`, those after `launch` in the
+    chain, holds it and came after the latest story start of the run. A run that started no story recorded nothing after its
+    launch, so each of them came after it. A launch of the same second as that story start, or one of the two whose time does
+    not read, is not known to come after it: the session of the run can have been resumed in a process that had launched
+    another run before."""
+    process = latest_process(common_dir, launch)
+    if claude is not None and process == (claude.pid, claude.start_time):
+        return None
+    again = [one for one in later if process[0] is not None and (one.get("pid"), one.get("start_time")) == process]
+    if not again:
+        return process
+    starts = _run_starts(common_dir, launch)
+    if not starts:
+        return None
+    since = _written_at(starts[-1])
+    after = since is not None and any(time is not None and time > since for time in map(_written_at, again))
+    return None if after else process
 
 
 def find_live_run(
@@ -1854,11 +1886,11 @@ def find_live_run(
     `chain` is the run-history chain, and `claude` the process that launches or asks, None where it is not known.
 
     A run with a run-end entry in the chain is none, nor is one that one of these settles, asked in this order: its Epic is
-    `epic`; its checkout is known, and is another one; its latest process (latest_process) is `claude`; a later launch entry
-    of the chain holds that process, which so went on to that run; an Epic-close record of its Epic was written after its
-    launch, where the time of that launch reads; its process is gone. What is left is live, or not decided: one reading of the
-    process table does not tell whether the process runs, or the launch entry names no Epic or no checkout. The run record is
-    not read, so one that is lost or was changed hides no run."""
+    `epic`; its checkout is known, and is another one; its latest process is `claude`, or launched another run after the
+    latest story start of this one (process_of_another); an Epic-close record of its Epic was written after its launch, where
+    the time of that launch reads; its process is gone. What is left is live, or not decided: one reading of the process table
+    does not tell whether the process runs, or the launch entry names no Epic or no checkout. The run record is not read, so
+    one that is lost or was changed hides no run."""
     ended = {entry.get("run_id") for entry in chain if entry.get("entry") == RUN_END_ENTRY}
     launches = _launches(chain)
     live, undecided = None, []
@@ -1870,11 +1902,8 @@ def find_live_run(
             continue
         if checkout is not None and checkout != Path(top):
             continue
-        process = latest_process(common_dir, launch)
-        if claude is not None and process == (claude.pid, claude.start_time):
-            continue
-        later = [(one.get("pid"), one.get("start_time")) for one in launches[index + 1 :]]
-        if process[0] is not None and process in later:
+        process = process_of_another(common_dir, launch, launches[index + 1 :], claude)
+        if process is None:
             continue
         known = isinstance(named, str) and bool(named)
         if known and _written_at(launch) is not None and _epic_closed(common_dir, launch):

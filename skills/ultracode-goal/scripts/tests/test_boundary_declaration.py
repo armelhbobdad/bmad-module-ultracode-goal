@@ -828,6 +828,13 @@ def _another_in_mid_story(pinned: _Closable):
     return lambda _pinned: _changed(pinned, pid=run["pid"], start_time=run["start_time"])
 
 
+def _another_resumed_in_mid_story(pinned: _Closable):
+    """The same, the session having started the story in a new process once the one that launched the run was gone."""
+    leads_out = _another_in_mid_story(pinned)
+    pinned.change(pid=2**31 - 1, start_time=1)
+    return leads_out
+
+
 # Each state the step refuses a declaration in: what brings it about, which returns the act that leads out of it, and what
 # the refusal says of it.
 _STATES = {
@@ -835,6 +842,7 @@ _STATES = {
     "a-declaration-added-by-hand": (_declared_by_hand, "a boundary declaration made at 2026-01-02T03:04:05Z stands in the step log"),
     "a-launch-that-did-not-complete": (_half_made, f"the launch of the segment {_LATER} did not complete, so there is none to end"),
     "another-run-in-a-story": (_another_in_mid_story, f"is in the middle of the story {_SECOND}, and the declaration would end the segment under it"),
+    "a-resumed-run-in-a-story": (_another_resumed_in_mid_story, f"is in the middle of the story {_SECOND}, and the declaration would end the segment under it"),
     "no-tip-record": (lambda p: _put_back(_tip_log(p), Path.unlink), "{tip}: it is absent"),
     "an-empty-tip-record": (lambda p: _put_back(_tip_log(p), lambda path: path.write_bytes(b"")), "{tip}: it holds no entry"),
     "a-tip-record-that-does-not-read": (lambda p: _put_back(_tip_log(p), _spoilt), "{tip}: line 1"),
@@ -843,6 +851,7 @@ _STATES = {
     "launch-plan-rows-of-no-epic": (lambda p: _put_back(_segment_log(p, "plan-rows-launch"), _with_no_epic), "{rows}: its last entry names no Epic"),
 }
 _WAITS = ("a-declaration-that-waits", "a-declaration-added-by-hand", "a-launch-that-did-not-complete")
+_BUSY = ("another-run-in-a-story", "a-resumed-run-in-a-story")
 
 
 @pytest.mark.parametrize("state", list(_STATES))
@@ -853,12 +862,12 @@ def test_a_declaration_refused_and_its_way_out(state, launch_repository, tmp_pat
     line = _refused(pinned)
     assert said.format(tip=_tip_log(pinned), rows=_segment_log(pinned, "plan-rows-launch")) in line
     assert (_SPENT in line) is ("The way out: run the segment launch, preflight_check.py" in line) is (state in _WAITS)
-    if state not in (*_WAITS, "another-run-in-a-story"):
+    if state not in (*_WAITS, *_BUSY):
         # Where the lines are lost, the line the operator adds ends the segment in place of the call.
         assert "put its lines back as UCG wrote them, outside the session, or, where they are lost, this step cannot write the entry" in line
         assert "so in place of this call the operator appends" in line
         assert '"entry": "boundary-declaration"' in line and str(_log(pinned)) in line
-    if state == "another-run-in-a-story":
+    if state in _BUSY:
         [run] = pinned.records().values()
         assert f"the run {run['run_id']} of the session {run['session_id']} " in line
         ends = shlex.join([pinned.start, "-I", "-S", "-B", str(pinned.script.with_name("run_launch.py")), "--end"])
@@ -904,7 +913,7 @@ def _of_two_files(first: str, second: str) -> bool:
 
 
 # Each two of those states that can hold at once, the declaration of each kind taken once.
-_PAIRS = [pair for pair in itertools.combinations(list(_STATES)[1:], 2) if _of_two_files(*pair)]
+_PAIRS = [pair for pair in itertools.combinations([state for state in list(_STATES)[1:] if state != _BUSY[1]], 2) if _of_two_files(*pair)]
 
 
 @pytest.mark.parametrize("first, second", _PAIRS)
@@ -948,6 +957,8 @@ _BESIDE_A_RUN = {
     "a-run-in-a-story-whose-process-cannot-be-told": (True, {"pid": 0}),
     "a-live-run-the-caller-is-the-session-of": (True, {"session_id": _OTHER_SESSION}),
     "a-live-run-whose-story-has-its-outcome": (True, {}),
+    "a-run-in-a-story-whose-latest-process-is-gone": (True, {}),
+    "a-run-in-a-story-whose-process-launched-another-since": (True, {}),
 }
 
 
@@ -959,6 +970,14 @@ def test_a_declaration_goes_through_beside_a_run(case, launch_repository, tmp_pa
     [run] = pinned.records().values()
     if changed is not None:
         _changed(pinned, **{**_live_process(), **changed})
+    if case == "a-run-in-a-story-whose-latest-process-is-gone":
+        # The process that launched the run lives on; the one its session was resumed in, and started the story in, does not.
+        _changed(pinned, pid=2**31 - 1, start_time=1)
+        pinned.change(**_live_process())
+    if case == "a-run-in-a-story-whose-process-launched-another-since":
+        later = {"run_id": "epic-61-29990101T000000Z", "written_at": "2999-01-01T00:00:00Z"}
+        (pinned.runs / f"{later['run_id']}.json").write_text(json.dumps({**next(iter(pinned.records().values())), **later}), encoding="utf-8")
+        _append(pinned.chain_file, {**pinned.chain()[0], **later})
     if case == "a-live-run-whose-story-has-its-outcome":
         _append(_tip_log(pinned), {"entry": "closing", "run_id": run["run_id"], "story_outcome": {"story": _SECOND, "outcome": "advance"}})
     chain = pinned.chain()
@@ -984,7 +1003,7 @@ def _more_runs(pinned: _Closable, stories: dict[str, str | None]) -> list[str]:
         (pinned.runs / f"{runs[-1]}.json").write_text(json.dumps({**ended, **own}), encoding="utf-8")
         _append(pinned.chain_file, {**opened, **own})
         if story is not None:
-            _append(_tip_log(pinned), {**started, "run_id": runs[-1], "story": story})
+            _append(_tip_log(pinned), {**started, "run_id": runs[-1], "story": story, **_live_process()})
     return runs
 
 

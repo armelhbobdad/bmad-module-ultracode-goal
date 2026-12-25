@@ -35,9 +35,14 @@ the first run has ended.
 - `test_lost_record_still_refuses`: no lost, changed or unreadable record opens a
   way past the refusal.
 - `test_resumed_run_is_live`: a run resumed in another process is judged by that
-  process from its next story start on, and no launch closes it as gone.
-  `test_which_process_judges_a_run` and `test_which_process_ends_a_run`: which of
-  the recorded processes that is, and what each launch that ends runs does by it.
+  process from its next story start on, also one that had launched another run
+  before, and no launch closes it as gone.
+  `test_a_launch_takes_a_process_on_once_it_comes_after_the_story_start`: when a
+  process went on to another run. `test_which_process_judges_a_run` and
+  `test_which_process_ends_a_run`: which of the recorded processes that is, and
+  what each launch that ends runs does by it.
+- `test_a_closed_run_starts_no_story`: a run a launch closed as gone starts none in
+  its resumed session until that session launches again.
 
 The sessions are stand-in `claude` processes (`stand_in_claude.py`), the first one
 alive while the second makes its calls (`_Open`); each call goes through the guard
@@ -832,6 +837,15 @@ def _an_earlier_launch_of_a_process(world: _World, first: _Open) -> _Beside:
     return _Beside()
 
 
+def _an_earlier_launch_of_a_process_that_started_a_story(world: _World, first: _Open) -> _Beside:
+    """The same, once the first run started a story there: the second launch came after that start."""
+    first.made(world.call(), world.start_of(_FIRST))
+    world.starts_retold(written_at="2026-01-01T00:00:00Z")
+    first.made(world.launch(epic=_THIRD_EPIC, session_id="sample-session"), world.end())
+    assert [entry["pid"] for entry in world.chain() if entry["entry"] == "run-launch"] == [first.pid] * 2
+    return _Beside()
+
+
 def _ended(world: _World) -> list[str]:
     return [entry["run_id"] for entry in world.chain() if entry["entry"] == "run-end"]
 
@@ -846,7 +860,11 @@ _GOES_THROUGH = {
         "        if checkout is not None and checkout != Path(top):\n",
         _NEVER,
     ),
-    "by-the-same-process": (_the_same_process, "        if claude is not None and process == (claude.pid, claude.start_time):\n", _NEVER),
+    "by-the-same-process": (
+        _the_same_process,
+        "    if claude is not None and process == (claude.pid, claude.start_time):\n",
+        "    if False:\n",
+    ),
     "beside-a-run-that-has-ended": (_an_ended_run, '        if launch.get("run_id") in ended:\n', _NEVER),
     "beside-a-run-whose-process-is-gone": (_a_gone_run, "        if running is False:\n", _NEVER),
     "beside-a-process-id-used-again": (
@@ -859,7 +877,12 @@ _GOES_THROUGH = {
         "        if known and _written_at(launch) is not None and _epic_closed(common_dir, launch):\n",
         _NEVER,
     ),
-    "beside-an-earlier-launch-of-a-process": (_an_earlier_launch_of_a_process, "        if process[0] is not None and process in later:\n", _NEVER),
+    "beside-an-earlier-launch-of-a-process": (_an_earlier_launch_of_a_process, "    if not starts:\n        return None\n", "    if not starts:\n        return process\n"),
+    "beside-an-earlier-launch-of-a-process-that-started-a-story": (
+        _an_earlier_launch_of_a_process_that_started_a_story,
+        "    return None if after else process\n",
+        "    return process\n",
+    ),
 }
 
 
@@ -1122,8 +1145,33 @@ _TELLS_OF_NONE_GONE = """\
 """
 
 
+def _launches_and_ends_one_of_the_same_epic(world: _World, resumed: _Open) -> None:
+    own = {"session_id": "second-sample-session"}
+    resumed.made(world.call(**own), world.end(**own))
+
+
+def _launches_and_ends_one_elsewhere(world: _World, resumed: _Open) -> None:
+    where, own = _launches_one_elsewhere(world, resumed), {"session_id": "second-sample-session"}
+    resumed.made(world.end(cwd=where, **own))
+
+
+def _launches_one_elsewhere(world: _World, resumed: _Open) -> Path:
+    where = world.worktree("sample-worktree")
+    resumed.made(world.launch(epic=_THIRD_EPIC, cwd=where, session_id="second-sample-session"))
+    return where
+
+
+# What the process the session is resumed in did before: it launched another run, by another session, after the first one.
+_LAUNCHED_BEFORE = {
+    "in-a-process-that-launched-the-same-epic-and-ended-it": _launches_and_ends_one_of_the_same_epic,
+    "in-a-process-that-launched-one-elsewhere-and-ended-it": _launches_and_ends_one_elsewhere,
+    "in-a-process-that-launched-one-elsewhere": _launches_one_elsewhere,
+}
+
+
 @pytest.mark.parametrize(
-    "case", ["another-epic", "the-same-epic", "after-a-declared-segment-launch", "before-its-story-start", "seeded-before-its-story-start"]
+    "case",
+    ["another-epic", "the-same-epic", "after-a-declared-segment-launch", *_LAUNCHED_BEFORE, "before-its-story-start", "seeded-before-its-story-start"],
 )
 def test_resumed_run_is_live(case, launch_repository, tmp_path):
     scripts = _kernel(tmp_path, (_READS_ALL, _TELLS_OF_NONE_GONE), script=_LIBRARY) if case.startswith("seeded-") else _SCRIPTS
@@ -1131,6 +1179,9 @@ def test_resumed_run_is_live(case, launch_repository, tmp_path):
     with _open(world) as first, _open(world) as resumed, _open(world) as third:
         first.made(world.call())
         [run] = world.chain()
+        if case in _LAUNCHED_BEFORE:
+            _LAUNCHED_BEFORE[case](world, resumed)
+        ended = _ended(world)
         if not case.endswith("before-its-story-start"):
             # The session keeps its id: `claude --resume` in a new process.
             resumed.made(world.start_of(_FIRST))
@@ -1152,12 +1203,75 @@ def test_resumed_run_is_live(case, launch_repository, tmp_path):
         assert _refused(done) == _words(world, run, _command_way(f"{world.top}-{_OTHER}"), pid=resumed.pid)
         # A launch for the same Epic goes through beside it, and closes nothing.
         [printed] = third.made(world.launch(epic=_EPIC))
-        assert printed["closed"] == [] and _ended(world) == []
+        assert printed["closed"] == [] and _ended(world) == ended
         if case == "another-epic":
             # The process the session was resumed in is the run's own: its launch of the next Epic is refused by no run of its own.
             third.made(world.end(session_id=_OTHER_SESSION))
             [printed] = resumed.made(world.launch(epic=_OTHER, session_id="sample-session"))
             assert printed["closed"] == [] and printed["epic_branch"]["name"] == f"ultracode/epic-{_OTHER}"
+
+
+# The time of the run's story start and that of a later launch of the same process, and whether that process went on to
+# the launched run.
+_STARTED = "2026-01-01T00:00:01Z"
+_LAUNCHED_AT = {
+    "a-launch-after-it": (_STARTED, "2026-01-01T00:00:02Z", True),
+    "a-launch-in-its-second": (_STARTED, _STARTED, False),
+    "a-launch-before-it": (_STARTED, "2026-01-01T00:00:00Z", False),
+    "a-launch-of-no-time": (_STARTED, None, False),
+    "a-start-of-no-time": (None, "2026-01-01T00:00:02Z", False),
+    "a-run-that-started-no-story": (..., "2026-01-01T00:00:00Z", True),
+}
+
+
+@pytest.mark.parametrize("case", list(_LAUNCHED_AT))
+def test_a_launch_takes_a_process_on_once_it_comes_after_the_story_start(case, launch_repository, tmp_path):
+    started, launched, went_on = _LAUNCHED_AT[case]
+    world = _World(launch_repository, tmp_path)
+    run = {"run_id": f"epic-{_EPIC}-20260101T000000Z", "segment": world.segment, **_LAUNCH}
+    if started is not ...:
+        _tip_of(world, [{**_START, "written_at": started}], run["run_id"])
+    judged = _LAUNCH if started is ... else _START
+    other = {"run_id": f"epic-{_THIRD_EPIC}-20260101T000000Z", "written_at": launched}
+    asks = functools.partial(_records().process_of_another, world.common, run)
+    process = (judged["pid"], judged["start_time"])
+    assert asks([{**other, **judged}], None) == (None if went_on else process)
+    # A launch of another process takes nothing on, and the process that asks is no other one.
+    assert asks([{**other, **_LATER_START}], None) == process
+    assert asks([], types.SimpleNamespace(**judged)) is None
+
+
+@pytest.mark.parametrize("case", ["closed-by-a-launch", "seeded-closed-by-a-launch"])
+def test_a_closed_run_starts_no_story(case, launch_repository, tmp_path):
+    """Its session goes on in another process after a launch closed the run as gone: the start says so and records nothing,
+    and once that session launched again its stories go on in the new run."""
+    scripts = _kernel(tmp_path, ("    if run_closed is not None:\n", "    if False:\n"), script="preflight_check.py") if case.startswith("seeded-") else _SCRIPTS
+    world = _World(launch_repository, tmp_path, scripts)
+    with _open(world) as first, _open(world) as resumed, _open(world) as third:
+        first.made(world.call())
+        [run] = world.chain()
+        first.leave()
+        [printed] = third.made(world.launch())
+        assert printed["closed"] == [{"run_id": run["run_id"], "reason": "session-gone"}]
+        third.made(world.end(session_id=_OTHER_SESSION))
+        world.git(world.repo, "switch", "-q", f"ultracode/epic-{_EPIC}")
+        tip, chain = world.tip_file().read_bytes(), world.chain()
+        done = resumed.does(world.start_of(_FIRST))
+        [manifest] = _printed(done.stdout)
+        if case.startswith("seeded-"):
+            assert manifest["armed"] and world.tip_file().read_bytes() != tip
+            return
+        [line] = done.stderr.splitlines()
+        assert manifest["armed"] is False and manifest["reasons"] == [line]
+        assert f"the run {run['run_id']} of this session was closed by a later launch" in line and f"the story {_FIRST} is not started" in line
+        again = shlex.join([world.start, *_KERNEL_FLAGS, str(world.script), "--epic", _EPIC, "--profile", "light", "--mode", "attended"])
+        assert f"`{again}`" in line and "\u2014" not in line
+        assert (world.tip_file().read_bytes(), world.chain()) == (tip, chain)
+        # The way out: the session launches again, and starts the story in the run that opens.
+        [opened, started] = resumed.made(world.call(), world.start_of(_FIRST))
+        assert started["armed"] and started["reasons"] == []
+        entry = json.loads(world.tip_file().read_text(encoding="utf-8").splitlines()[-1])
+        assert (entry["entry"], entry["run_id"], entry["pid"]) == ("story-start", opened["run"]["run_id"], resumed.pid) and entry["run_id"] != run["run_id"]
 
 
 _LAUNCH, _START, _LATER_START = {"pid": 11, "start_time": 12}, {"pid": 21, "start_time": 22}, {"pid": 31, "start_time": 32}

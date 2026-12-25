@@ -627,7 +627,11 @@ last of the `reasons`, names the story, what stopped it, the sha256 of the
 story-start entry it appended and its ways out. Where the record that does not
 read is the current segment's tip record itself, which then holds an entry a newer
 release wrote, or one of the story's starts whose count this release does not read,
-that line says no entry is recorded, and none is. An open escalation sidecar outranks every stop: that
+that line says no entry is recorded, and none is. Where another session's launch
+closed the run of this one as gone (`session-gone`), the start stops before any of
+these and records nothing: it opens no run again, and exits 1 with `armed` false and
+one line, on stderr and in `reasons`, that names the run and the launch to make again
+in this session. An open escalation sidecar outranks every other stop: that
 start records none, and where its count stands at the limit or above it, it
 exits 1 with `armed` false and one line, on stderr and in `reasons`, naming the
 count, the limit and that open escalation as the decision to make; a record the
@@ -4887,6 +4891,10 @@ def _stop_line(
     return f"{head}: {said}; {recorded}. {ways}."
 
 
+# The options of the launch that opens a run in place of a closed one, each with the field of the run record it repeats.
+_LAUNCH_OPTIONS = (("--epic", "epic"), ("--profile", "gate_profile"), ("--mode", "mode"))
+
+
 def _tip_record_here(common_dir: Path, segment: str) -> launch_steps.TipRecord:
     """The tip record of `segment` a story start reads and writes to, past a check that found it there. Raises where it is
     lost by now, so that no start begins one afresh."""
@@ -4905,10 +4913,30 @@ def _anew_line(segment: str, opened: dict) -> str:
     )
 
 
+def _closed_run_line(call: _Call, story: str) -> str | None:
+    """The line a start of `story` prints where another session's launch closed the run of this session as one whose process
+    was gone or could not be told (ucg_records.SESSION_GONE); None where none did, and where the run-history chain does not
+    read, which the check of the run record tells. A start opens no run again: the run stays ended in the chain, and beside
+    a run read as ended a launch of another Epic goes through."""
+    run = ucg_records.run_of(call.common_dir, {"session_id": call.handoff.session_id}, call.claude)
+    chain = ucg_records._run_log("run-history", call.common_dir) or []
+    ends = [entry for entry in chain if entry.get("entry") == ucg_records.RUN_END_ENTRY and entry.get("reason") == ucg_records.SESSION_GONE]
+    if run is None or run["run_id"] not in [entry.get("run_id") for entry in ends]:
+        return None
+    launch = start_check.printed_command(str(Path(__file__).with_name("run_launch.py")), "run_launch.py")
+    options = " ".join(f"{option} {start_check.quoted(str(run.get(name)))}" for option, name in _LAUNCH_OPTIONS)
+    return (
+        f"UltraCode-Goal: the run {run['run_id']} of this session was closed by a later launch, which found its process gone or "
+        f"could not tell whether it runs, so the story {story} is not started in it, and no start is recorded. The way out: launch "
+        f"the run again in this session, `{launch} {options}`, then make the same call again: its stories go on in the new run."
+    )
+
+
 def _record_story_start(project_root: Path, call: _Call, story: str, checks: dict, fix_round: str | None) -> _Started:
     """Append the story-start entry of `story` to the current segment's tip record, from this call, the manifest's
     `checks` and `fix_round`, the loop --fix-round names (the module docstring says what it holds and when the start
-    stops), and return what the start found and prints. Where the check of the tip record found it lost, that RED is all
+    stops), and return what the start found and prints. Where another session's launch closed the run of this session, the
+    start stops and nothing is appended (_closed_run_line). Where the check of the tip record found it lost, that RED is all
     there is to say, and nothing is appended. That record is read first, once for all the start takes from it: where a
     newer UCG release wrote an entry of it, or a story-start entry of the story there holds a count this release does not
     read, the start stops and nothing is appended. Raises, with nothing appended, where the record is lost since the check
@@ -4921,6 +4949,9 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
             f"no segment record under {ucg_records.state_root(common_dir)} can be read: run preflight_check.py with the "
             "run's own options, whose segment launch writes one"
         )
+    run_closed = _closed_run_line(call, story)
+    if run_closed is not None:
+        return _Started(None, False, run_closed)
     if not checks[_TIP_RECORD_CHECK]["ok"]:
         return _Started(None, False, None)
     route, limit = checks["story"]["route"], ucg_records.recorded_limit(common_dir, segment).value

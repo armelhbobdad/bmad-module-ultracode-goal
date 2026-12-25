@@ -420,7 +420,7 @@ def test_stop_hook_copy_parity(case, tmp_path):
 # What a run record and a launch entry say whose run it is by.
 _WHOSE = {"session_id", "pid", "start_time"}
 # What gives the pid and the start time of a run's latest process, from its story starts or its launch entry.
-_LATEST = "latest_process"
+_LATEST = {"latest_process", "process_of_another"}
 # The rule, and what gives the runs it names: each use of one is told by its name.
 _RULE = {"_names_session", "_runs_of", "run_of", "session_run"}
 _LIB, _GUARD_FILE, _STOP_FILE = "lib/ucg_records.py", "hooks/guard_pretooluse.py", "hooks/budget_stop.py"
@@ -429,7 +429,7 @@ _ITSELF = "the rule itself"
 _BY_ID = "which of the runs the rule names holds the session's id"
 _GOES_ON = "whether a run the rule named goes on for a session that resumed it"
 _THE_ENTRYS = "whether a record is the one its launch entry says, which asks nothing of a caller"
-_LAUNCHING = "whether an open run's process is the one that launches now, which asks for no session's run"
+_LAUNCHING = "whether an open run's process is the one that launches or declares now, which asks for no session's run"
 # Each place that compares what a run says whose it is, with what it does there.
 _COMPARED = {
     **{(file, "_names_session"): _ITSELF for file in (_LIB, _GUARD_FILE, _STOP_FILE)},
@@ -439,7 +439,7 @@ _COMPARED = {
     (_GUARD_FILE, "_open_run"): _GOES_ON,
     (_LIB, "_differences"): _THE_ENTRYS,
     ("run_launch.py", "_gone_runs"): _LAUNCHING,
-    (_LIB, "find_live_run"): _LAUNCHING,
+    (_LIB, "process_of_another"): _LAUNCHING,
 }
 # Each place that uses the rule, and what it uses.
 _USED = {
@@ -457,6 +457,7 @@ _USED = {
     (_STOP_FILE, "_in_open_run", "run_of"),
     ("lib/boundary.py", "_refuse_another_run_in_mid_story", "_names_session"),
     ("preflight_check.py", "_assert_run_record", "session_run"),
+    ("preflight_check.py", "_closed_run_line", "run_of"),
     ("preflight_check.py", "_open_run_of", "run_of"),
     ("preflight_check.py", "_record_story_start", "run_of"),
     ("remediation_commit.py", "_story_started", "_names_session"),
@@ -473,7 +474,7 @@ def _takes_out(sources: source_names.Sources, node: ast.AST, place: source_names
     if not isinstance(node, ast.Call):
         return False
     called = getattr(node.func, "attr", getattr(node.func, "id", None))
-    return called == _LATEST or any(sources.texts(argument, place) & _WHOSE for argument in node.args)
+    return called in _LATEST or any(sources.texts(argument, place) & _WHOSE for argument in node.args)
 
 
 def _of_a_run(sources: source_names.Sources, side: ast.AST, place: source_names.Place) -> bool:

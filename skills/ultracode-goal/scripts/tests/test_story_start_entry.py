@@ -334,14 +334,16 @@ def test_entry_fields(case, launch_repository, tmp_path):
         run, manifest = pinned.made(pinned.launch(session_id="sample-session-before-clear"), pinned.start(_FIRST))
         run_id = run["run"]["run_id"]
     elif case == "beside-a-later-run":
-        run_id = pinned.launched()["run_id"]
-        assert pinned.launched(session_id=_OTHER_SESSION)["run_id"] != run_id
-        [manifest] = pinned.made(pinned.start(_FIRST))
+        # One process launched the two, so the later launch closed neither: the session id tells whose start this is.
+        run, later, manifest = pinned.made(pinned.launch(), pinned.launch(session_id=_OTHER_SESSION), pinned.start(_FIRST))
+        run_id = run["run"]["run_id"]
+        assert later["run"]["run_id"] != run_id and later["closed"] == []
     elif case.endswith("-named-elsewhere"):
         # The session of the call alone says which run the start is in: its own, or none.
-        if case.startswith("in-a-run"):
-            run_id = pinned.launched()["run_id"]
-        options = pinned.named_elsewhere(pinned.launched(session_id=_OTHER_SESSION), _OTHER_SESSION, _THIRD)
+        own = [pinned.launch()] if case.startswith("in-a-run") else []
+        *mine, other = (printed["run"] for printed in pinned.made(*own, pinned.launch(session_id=_OTHER_SESSION)))
+        run_id = mine[0]["run_id"] if mine else None
+        options = pinned.named_elsewhere(other, _OTHER_SESSION, _THIRD)
         [manifest] = pinned.made(pinned.start(_FIRST, *options))
     elif case == "in-no-run":
         pinned.launched(session_id=_OTHER_SESSION)
@@ -618,8 +620,7 @@ _CLOSINGS = {
     ),
     "a-closing-entry-in-a-later-segment": (lambda pinned, run: pinned.close(run, _FIRST, "advance", _LATER), None),
     "another-runs-later-story": (
-        # Its launch finds this run's process gone and leaves a closing entry, which this run, resumed, takes as none.
-        lambda pinned, run: pinned.made(*(call(session_id=_OTHER_SESSION) for call in (pinned.launch, _starting(pinned, _THIRD)))),
+        lambda pinned, run: _append(pinned.tip_file(), {**pinned.starts()[-1], "run_id": "epic-61-29990101T000000Z", "story": _THIRD}),
         _AFTER_FIRST,
     ),
     "a-later-story-started-in-no-run": (
@@ -627,10 +628,6 @@ _CLOSINGS = {
         _AFTER_FIRST,
     ),
 }
-
-
-def _starting(pinned: _Pinned, story: str):
-    return lambda **changed: pinned.start(story, **changed)
 
 
 def _without(*names: str):
@@ -738,18 +735,17 @@ def _start_beside_other_sources(case: str, pinned: _Pinned) -> dict:
     """The entry of the second story's start in the run of `case`, after the first story's."""
     segment, between = pinned.segment, case == "light-between-two-production-runs"
     pinned.assess(_FIRST, nfr="FAIL")
-    if between:
-        pinned.launched(profile="production", session_id=_OTHER_SESSION)
-    else:
+    if not between:
         away = _away(pinned.repo)
         pinned.gate(_FIRST, "FAIL")
         pinned.swept(_FIRST, "scope=scoped")
         pinned.swept(_FIRST, folder=Path(away[_IMPL]))
         pinned.gate(_FIRST, folder=Path(away["trace_output_dir"]))
         pinned.assess(_FIRST, folder=Path(away["test_artifacts"]))
-    pinned.launched(profile=_OTHER_SOURCES[case])
-    if between:
-        pinned.launched(profile="production", session_id="third-sample-session")
+    own = pinned.launch(profile=_OTHER_SOURCES[case])
+    # One process launches the three, so no launch closes another's run.
+    others = [pinned.launch(profile="production", session_id=session) for session in (_OTHER_SESSION, "third-sample-session")] if between else []
+    pinned.made(*others[:1], own, *others[1:])
     pinned.made(pinned.start(_FIRST))
     if case == "production-after-a-segment-that-recorded-other-folders":
         # A re-pin inside the run opens the next segment, whose record names folders of its own.

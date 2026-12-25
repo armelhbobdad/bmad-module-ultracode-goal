@@ -38,7 +38,8 @@ pass is measured from.
 
 It refuses a segment whose launch did not complete, a second declaration before a
 launch consumed the first, a record it needs that is absent or does not read, and
-a live run of another session in the middle of a story.
+a live run of another session in the middle of a story, told live as a launch tells
+it: by the latest process the run recorded (``ucg_records.process_of_another``).
 
 ``mark_short(common_dir, segment)`` is what a launch asks of the segment it ends
 where no declaration counted its stories: one the operator declared by hand, or a
@@ -232,20 +233,24 @@ def _open_story(common_dir, launch: dict) -> str | None:
 
 
 def _refuse_another_run_in_mid_story(common_dir, session_id: str) -> None:
-    """Raise DeclarationRefused where a run whose process is live, and is not the caller's own, is in the middle of a
-    story. The guard refuses the caller of its own run there, before this script starts."""
+    """Raise DeclarationRefused where a run that is not the caller's own goes on in a live process, the one a launch judges
+    it by (ucg_records.process_of_another), and is in the middle of a story. The guard refuses the caller of its own run
+    there, before this script starts."""
+    import run_launch  # noqa: PLC0415  (a script of the folder above, on sys.path)
+
     caller = ucg_records.walk_to_claude().ancestor
-    busy = []
-    for launch in _open_launches(common_dir):
-        if ucg_records._names_session(launch, {"session_id": session_id}, caller):
+    busy, still_open = [], _open_launches(common_dir)
+    launches = ucg_records._launches(launch_steps.read_log(record_path("run-history", common_dir), run_launch._CHAIN_SCHEMA))
+    for launch in still_open:
+        # The session alone tells the caller's own run here: which process a run goes on in is asked next.
+        if ucg_records._names_session(launch, {"session_id": session_id}, None):
             continue
+        process = ucg_records.process_of_another(common_dir, launch, launches[launches.index(launch) + 1 :], caller)
         # A process that is gone, or that cannot be told, holds nothing open.
-        story = _open_story(common_dir, launch) if ucg_records.process_liveness(launch.get("pid"), launch.get("start_time")) else None
+        story = _open_story(common_dir, launch) if process is not None and ucg_records.process_liveness(*process) else None
         if story is not None:
             busy.append(f"the run {launch['run_id']} of the session {launch.get('session_id')} is in the middle of the story {story}")
     if busy:
-        import run_launch  # noqa: PLC0415  (a script of the folder above, on sys.path)
-
         ends = start_check.printed_command(run_launch.__file__, "run_launch.py")
         raise DeclarationRefused(
             f"{'; '.join(busy)}, and the declaration would end the segment under it. The way out: let that session finish the "
