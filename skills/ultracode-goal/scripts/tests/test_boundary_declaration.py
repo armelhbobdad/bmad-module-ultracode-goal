@@ -128,13 +128,15 @@ def _tip_log(pinned: _Pinned, segment: str | None = None) -> Path:
 
 def _changed(pinned: _Closable, **fields) -> None:
     """Set `fields` in every launch entry and run record, as `_Closable.change` does, and those that tell the run's process
-    in every story-start entry of the segment too, since a run is judged by the latest process it recorded."""
+    in every story-start entry of each segment too, since a run is judged by the latest process it recorded, in whichever
+    segment."""
     pinned.change(**fields)
     process = {name: fields[name] for name in ("pid", "start_time") if name in fields}
-    held = _entries(_tip_log(pinned))
-    entries = [{**entry, **process} if entry["entry"] == "story-start" else entry for entry in held]
-    if entries != held:
-        _tip_log(pinned).write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+    for log in sorted(_tip_log(pinned).parent.glob("*.jsonl")):
+        held = _entries(log)
+        entries = [{**entry, **process} if entry["entry"] == "story-start" else entry for entry in held]
+        if entries != held:
+            log.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
 
 
 def _as_it_stands(path: Path) -> tuple[bytes, int, int]:
