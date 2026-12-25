@@ -27,6 +27,7 @@ variable that stands for it; and a mod in the session's own mods folder.
   `test_session_mods_names_folder`: the same of the mods folder.
   `test_mods_that_fail_nothing`, `test_what_counts_as_a_mod`,
   `test_mods_where_the_records_do_not_read`,
+  `test_mods_where_the_record_of_the_latest_run_is_lost`,
   `test_mods_where_the_run_records_cannot_be_listed` and
   `test_no_read_of_a_run_waits_on_a_pipe`: whose folder, in which run, and what
   in it.
@@ -1007,6 +1008,23 @@ def test_mods_where_the_records_do_not_read(case, launch_repository, tmp_path):
     assert seen.failing == ["run_record", _MODS]
 
 
+def test_mods_where_the_record_of_the_latest_run_is_lost(launch_repository, tmp_path):
+    """The session is in no run then, an older one of its own included, so no folder is looked at: the lost record is a RED
+    of its own at each start, and the session that launches after it is asked for its mods."""
+    pinned = _launch(launch_repository, tmp_path)
+    run = _run(pinned)
+    older = {**run, "run_id": "epic-61-20260101T000000Z", "written_at": "2026-01-01T00:00:00Z"}
+    (pinned.runs / f"{older['run_id']}.json").write_text(json.dumps(older), encoding="utf-8")
+    _add_a_mod(pinned, run["session_id"])
+    _rewrite(pinned, run, mode="headless")
+    for story in (_FIRST, _SECOND):
+        seen = _start(pinned, story=story)
+        assert seen.failing == ["run_record"] and seen.code == 1
+        assert _checked(seen, _MODS) == _mods_check() and _told(seen) == []
+    later, others = _run(pinned, session_id=_OTHER_SESSION), _add_a_mod(pinned, _OTHER_SESSION)
+    assert _checked(_start(pinned, session_id=_OTHER_SESSION), _MODS) == _mods_check(later, others)
+
+
 def test_mods_where_the_run_records_cannot_be_listed(launch_repository, tmp_path):
     """No run is found there, whichever is open: a mod is never told as absent for it."""
     if os.geteuid() == 0:
@@ -1179,10 +1197,8 @@ def test_the_reasons_stand_with_the_operators(launch_repository, tmp_path):
     the mods in this order."""
     pinned = _launch(launch_repository, tmp_path)
     run = _run(pinned)
-    _rewrite(pinned, run, mode="headless")
-    # The changed record names no session any more, and an older run of its own does.
-    older = {**run, "run_id": "epic-61-20260101T000000Z", "written_at": "2026-01-01T00:00:00Z"}
-    (pinned.runs / f"{older['run_id']}.json").write_text(json.dumps(older), encoding="utf-8")
+    # The record of the run cannot be compared with this chain, and still says whose run it is.
+    _a_cut_line(pinned)
     folder = _add_a_mod(pinned, run["session_id"])
     settings = json.loads((pinned.repo / _LOCAL).read_text(encoding="utf-8"))
     settings["hooks"]["Stop"][0]["hooks"][0]["command"] = _eight_x_command("budget_stop.py")
@@ -1191,7 +1207,7 @@ def test_the_reasons_stand_with_the_operators(launch_repository, tmp_path):
     assert seen.failing == ["hooks", "pin", "run_record", _SILENCERS, _MODS], seen.out["reasons"]
     pin, record, *silenced, form = seen.out["reasons"]
     assert pin.startswith("pin-mismatch: ") and record.startswith("changed-run-record: ") and form.startswith("UCG hook command")
-    assert silenced == [*(_reason(_finding(pinned, name)) for name in _STANDING), _mods_reason(older, folder)]
+    assert silenced == [*(_reason(_finding(pinned, name)) for name in _STANDING), _mods_reason(run, folder)]
     assert all(said.endswith(_ESCALATE_FIRST) for said in silenced)
     # The one of a lost tip record comes right after them.
     (pinned.state_root / "tip" / f"{pinned.segment}.jsonl").unlink()
