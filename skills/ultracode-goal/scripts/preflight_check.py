@@ -395,35 +395,43 @@ The check of the hook silencers looks for what can keep UCG's hooks from running
 (lib/settings_layers.py, silencers): `disableAllHooks` or `allowManagedHooksOnly`
 as JSON true in the managed, the user, the project or the local settings, or in
 the file or the JSON text a `--settings` option gives this session's `claude`
-process; a `--setting-sources` list of that process that leaves out `local`; and
-bare mode and safe mode, by the option of that process that starts one (`--bare`,
-`--safe-mode`) or by the variable that stands for it in the environment of this
-call (CLAUDE_CODE_SIMPLE, CLAUDE_CODE_SAFE_MODE). It is asked at each call of this
+process; `strictPluginOnlyCustomization` in the managed settings, where it locks
+hooks; a `--setting-sources` list of that process that leaves out `local`; and
+bare mode, safe mode and restricted mode, by the option of that process that starts
+one (`--bare`, `--safe-mode`, `--restricted`) or by the variable that starts it too
+(CLAUDE_CODE_SIMPLE, CLAUDE_CODE_SAFE_MODE, CLAUDE_CODE_RESTRICTED), set in the
+environment of this call to a value Claude Code takes for on. It is asked at each call of this
 mode, on a repository with no pin witness, in no repository and with no handoff
 slot to take too, since a guard that does not run writes none. `found` holds each
 one, and each gives a reason of its own, which starts with the RED kind
 `hook-silencer`, says where it was found and gives its way out: the setting
 removed from that file, which for a managed one is an administrator's to do, or
-the session started again without the option. These reasons stand right after that
+the session started again without the option. The project's and the local settings
+file are in the pin: where one was pinned with the setting in it, the start after the
+setting is gone fails the pin check, and the reason says that a re-pin clears that.
+These reasons stand right after that
 of the run record. A setting is found in each layer that holds it, whatever a
 layer that comes before that one says, so a reason says that it can keep the hooks
 from running, not that it does. No close clears it while it stands. `unread` holds
 one line for each settings file that is there and was not read, and one on the
 options where they were not read; they fail nothing. The JSON text of a
 `--settings` option can hold a secret: no part of it is printed or recorded, nor is
-another word of that command line but the names of the four options and the path of
+another word of that command line but the names of the five options and the path of
 the file, and that only where it cannot be taken for such a text.
 The check of the session's mods looks into the folder Claude Code loads the mods of
 one session from, `dev-mods/<session id>` in `$CLAUDE_CONFIG_DIR`, else in
 `~/.claude` (lib/settings_layers.py, session_mods): for the session id the record
-of the open run the session belongs to holds, and for the one of this call, which
-differ once the session was cleared. Anything in it, a hidden file or an empty
+of the open run the session belongs to holds, for the one of this call, and for each
+one a story of that run was started under (lib/ucg_records.py, started_run): a
+session that is cleared goes on under another id. Anything in it, a hidden file or an empty
 folder too, fails the check, and so does a folder that is there and cannot be
 listed, and a run that cannot be told; an absent folder holds nothing. `run_id` is
 that run, null where the session belongs to none that is open, and then no folder
 is looked at. Its reasons start with the same kind and stand right after those of
 the silencers: each names the folder, or what keeps it or the run from being told,
-and says to empty it, or to move that away, by hand from a terminal.
+and says to empty it, or to move that away, by hand from a terminal; a session id
+that names no folder and an account with no home folder have a way out of their own,
+the session started another way.
 No close clears it while the folder holds a mod. The mods of another session fail
 nothing here: the story starts of that session's own run find them.
 The check of the tip record tells whether the current segment's tip record, which the
@@ -3171,8 +3179,9 @@ def _open_run_of(call: _Call) -> tuple[dict | None, str | None]:
 
 def _assert_session_mods(call: _Call | None) -> dict:
     """The mods of this session's own, which every story start of an open run looks for: what the mods folder of the
-    session holds, both under the session id the run's record holds and under the one of `call`, which differ once the
-    session was cleared (lib/settings_layers.py, session_mods).
+    session holds, under the session id the run's record holds, under the one of `call`, and under each one a story of the
+    run was started under (ucg_records.started_run), which differ once the session was cleared (lib/settings_layers.py,
+    session_mods).
 
     It holds the `kind` of its RED; whether it was `asked`, false where `call` is None, on a repository with no pin witness
     and for a call with no handoff slot, whose session is not known; the `run_id` of the open run the session belongs to,
@@ -3187,13 +3196,16 @@ def _assert_session_mods(call: _Call | None) -> dict:
         return {**check, _UNREAD: [untold], "ok": False}
     if run is None:
         return check
-    sessions = list(dict.fromkeys([run["session_id"], call.handoff.session_id]))
+    started, others = ucg_records.started_run(call.common_dir, {"session_id": call.handoff.session_id}, call.claude)
+    sessions = list(dict.fromkeys([run["session_id"], *(others if started == run["run_id"] else []), call.handoff.session_id]))
     found, unread = settings_layers.session_mods(sessions)
     return {**check, "run_id": run["run_id"], "found": found, _UNREAD: unread, "ok": not found and not unread}
 
 
 _BY_ITS_PROCESS = "of this session's `claude` process"
 _START_AGAIN = "close this Claude Code session and start it again without"
+# What removing a setting from one of the two settings files the pin hashes leads to.
+_IF_PINNED = f"where a segment launch pinned that file with it, the next story start fails with `{pin_common.PIN_MISMATCH}`, which a re-pin clears"
 
 
 def _setting_told(finding: dict) -> tuple[str, str]:
@@ -3206,7 +3218,10 @@ def _setting_told(finding: dict) -> tuple[str, str]:
         where = "whose path is not shown" if path is None else path
         what = f"{setting} is true in the file that the option `--settings` {_BY_ITS_PROCESS} names, {where}"
         return what, f"{_START_AGAIN} `--settings`, or with {setting} taken out of that file"
-    what = f"{setting} is true in the {layer} settings, {path}"
+    held = "locks hooks to plugins and managed settings" if finding["setting"] == settings_layers.PLUGINS_ONLY else "is true"
+    what = f"{setting} {held} in the {layer} settings, {path}"
+    if layer in (settings_layers.PROJECT_LAYER, settings_layers.LOCAL_LAYER):
+        return what, f"remove {setting} from that file ({_IF_PINNED})"
     if layer != settings_layers.MANAGED_LAYER:
         return what, f"remove {setting} from that file"
     held = "the managed settings of the server that file is a copy from" if settings_layers.is_server_copy(path) else "that file"
@@ -3238,6 +3253,19 @@ def _silencer_reasons(silencers: dict) -> list[str]:
     ]
 
 
+def _way_to_tell(line: str, hand: str) -> str:
+    """The way out of `line`, which says why it cannot be told whether the session has a mod: what stands in the way is moved
+    or made readable, `hand` saying how, and where nothing does, the session is started another way."""
+    if line == settings_layers.NO_HOME:
+        return (
+            "close this Claude Code session, and start it again with `HOME`, or `CLAUDE_CONFIG_DIR`, set to the path of a folder "
+            "in its environment"
+        )
+    if line.endswith(settings_layers.NO_FOLDER_OF_ITS_OWN):
+        return "close this Claude Code session, and launch a run from a new one, which Claude Code gives an id of its own"
+    return f"move what stands there away, or make it readable and empty it, {hand}"
+
+
 def _mods_reasons(mods: dict) -> list[str]:
     """One named reason for each folder and each line of the check `mods` (_assert_session_mods), with its way out and the
     operator's to fix."""
@@ -3250,8 +3278,7 @@ def _mods_reasons(mods: dict) -> list[str]:
             for folder in mods["found"]
         ),
         *(
-            f"{mods['kind']}: whether {whose} has a session mod cannot be told: {line}. {can}. Way out: move what stands there "
-            f"away, or make it readable and empty it, {hand}, {again}"
+            f"{mods['kind']}: whether {whose} has a session mod cannot be told: {line}. {can}. Way out: {_way_to_tell(line, hand)}, {again}"
             for line in mods[_UNREAD]
         ),
     ]
@@ -5744,7 +5771,7 @@ def main(argv: list[str] | None = None) -> int:
         "hooks from running (a setting that switches hooks off in any "
         "settings layer or in what --settings gives this session's claude "
         "process, that process started with --setting-sources without local, "
-        "with --bare or with --safe-mode, and a mod in the mods folder of a "
+        "with --bare, --safe-mode or --restricted, and a mod in the mods folder of a "
         "session whose run is open), whether the segment's tip record is "
         "lost, whether an Epic branch or a protected "
         "branch, or the remote's copy of one, moved with nothing to explain "

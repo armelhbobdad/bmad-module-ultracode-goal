@@ -169,7 +169,11 @@ _KNOWN = {
 
 def _places(scripts: Path, names: set[str] = _NAMES | _SWITCHES, handed: set[str] = _HANDED) -> set[tuple[str, str]]:
     """Each place of the sources under `scripts` that names one of `names` or uses one of `handed`, the module that reads
-    them all aside: its file, and the function or the constant it stands in."""
+    them all aside: its file, and the function or the constant it stands in.
+
+    It reads the texts a place spells out, and follows no value further: it does not see a name written in bytes, one put
+    together in another function or from character codes, or a glob that matches the folder or the file without naming it.
+    So it holds the readers there are to one module, and proves of new code only that it spells none of these names."""
     import source_names
 
     sources, found = source_names.Sources(scripts), set()
@@ -324,7 +328,7 @@ class _Layers:
         monkeypatch.setattr(self.records, "_PROC", str(self.proc))
         monkeypatch.setattr(sys, "platform", "linux")
         monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(self.config))
-        for variable in ("CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE"):
+        for variable in ("CLAUDE_CODE_SIMPLE", "CLAUDE_CODE_SAFE_MODE", "CLAUDE_CODE_RESTRICTED"):
             monkeypatch.delenv(variable, raising=False)
         self.entry = self.proc / str(_PID)
         for made in (self.managed / "managed-settings.d", self.config, self.root / ".claude", self.entry, self.start):
@@ -712,11 +716,13 @@ def test_no_other_word_is_told(by, layers, by_ps, monkeypatch):
 # The variables
 # ---------------------------------------------------------------------------
 
-_OFF = ["", "0", "false", "no", "off", "FALSE", "No", " Off ", "  "]
-_ON = ["1", "true", "yes", "on", "2", "sample", "00", "none"]
+# A value turns a mode on only where it is one of the four Claude Code takes for on, in any case; no other does.
+_OFF = ["", "0", "false", "no", "off", "FALSE", "No", " Off ", "  ", "disabled", "2", "sample", "00", "none"]
+_ON = ["1", "true", "yes", "on", "TRUE", "Yes", " On "]
+_VARIABLES = [("--bare", "CLAUDE_CODE_SIMPLE"), ("--safe-mode", "CLAUDE_CODE_SAFE_MODE"), ("--restricted", "CLAUDE_CODE_RESTRICTED")]
 
 
-@pytest.mark.parametrize(("option", "variable"), [("--bare", "CLAUDE_CODE_SIMPLE"), ("--safe-mode", "CLAUDE_CODE_SAFE_MODE")])
+@pytest.mark.parametrize(("option", "variable"), _VARIABLES)
 def test_the_variables_of_the_modes(option, variable, layers, monkeypatch):
     for value in _OFF:
         monkeypatch.setenv(variable, value)

@@ -30,14 +30,18 @@ says what that comes to and the way out. It starts no git.
 
 ``silencers(project_root, claude)`` is what can switch every hook off, or every
 one but a managed one, in the session whose `claude` process is ``claude``: the
-settings ``disableAllHooks`` and ``allowManagedHooksOnly``, and the options
-``--setting-sources``, ``--bare`` and ``--safe-mode``. It gives two lists: what it
+settings ``disableAllHooks``, ``allowManagedHooksOnly`` and
+``strictPluginOnlyCustomization``, and the options ``--setting-sources``,
+``--bare``, ``--safe-mode`` and ``--restricted``. It gives two lists: what it
 found, and a line for what it could not read. What it could not read is no
 finding.
 
-A setting is found where a layer holds it as the JSON value ``true``, whatever
-another layer holds and whatever Claude Code makes of it there. The layers, in
-the order they are told:
+The first two settings are found where a layer holds them as the JSON value
+``true``, whatever another layer holds and whatever Claude Code makes of it there.
+The third is a managed setting alone, and is found in the managed layer where it
+locks hooks to plugins and managed settings: as ``true``, as a list that names
+``hooks``, and as a value that is neither a list nor ``false``, which Claude Code
+takes for ``true``. The layers, in the order they are told:
 
 - managed: ``managed-settings.json`` in the system's folder of managed settings,
   each file beside it in ``managed-settings.d`` whose name ends with ``.json`` and
@@ -57,11 +61,12 @@ why. A file that starts with a byte order mark is read.
 
 The options are those of the process alone, not of one above it. ``--settings``
 and ``--setting-sources`` take the word after them, or what follows ``=``;
-``--bare`` and ``--safe-mode`` are whole words; nothing after a lone ``--`` is an
-option. ``--setting-sources`` is found where one of its lists leaves out
+``--bare``, ``--safe-mode`` and ``--restricted`` are whole words; nothing after a
+lone ``--`` is an option. ``--setting-sources`` is found where one of its lists leaves out
 ``local``, the settings UCG's hooks stand in. A mode is found by its option, and by
-the variable of this call's own environment that Claude Code sets for it, unless
-its value is empty, ``0``, ``false``, ``no`` or ``off``.
+the variable of this call's own environment that stands for it, where its value is
+one Claude Code takes for on: ``1``, ``true``, ``yes`` or ``on``, in any casing. Any
+other value starts no mode.
 
 On Linux the words are those ``/proc`` holds, each as it was given. Elsewhere they
 come from ``ps``, which prints them with a blank between and no mark of where one
@@ -72,7 +77,7 @@ the folder the session started in is not read, since ``ps`` does not tell that
 folder.
 
 A command line can hold a secret, in the JSON text of ``--settings`` above all.
-Nothing here gives a word of it back, but the names of the four options and the
+Nothing here gives a word of it back, but the names of the five options and the
 path of a settings file, and that path only where it holds no brace, no quotation
 mark and no line break: a finding holds None in its place, and a line says that it
 is not shown. The words of a JSON reader's error are given back nowhere.
@@ -117,11 +122,14 @@ OPTION_FILE, OPTION_TEXT = "--settings file", "--settings text"
 
 _EVERY_HOOK_OFF = "disableAllHooks"
 _SILENCING_SETTINGS = (_EVERY_HOOK_OFF, "allowManagedHooksOnly")
+# The managed setting that locks the customizations it names to plugins and managed settings, and its name for hooks.
+PLUGINS_ONLY, _HOOKS = "strictPluginOnlyCustomization", "hooks"
 
 _SETTINGS_OPTION, SOURCES_OPTION = "--settings", "--setting-sources"
-# Each option that starts a mode in which no hook of UCG's runs, and the variable Claude Code sets for it.
-_MODES = {"--bare": "CLAUDE_CODE_SIMPLE", "--safe-mode": "CLAUDE_CODE_SAFE_MODE"}
-_OFF = ("", "0", "false", "no", "off")
+# Each option that starts a mode in which no hook of UCG's runs, and the variable that starts it too.
+_MODES = {"--bare": "CLAUDE_CODE_SIMPLE", "--safe-mode": "CLAUDE_CODE_SAFE_MODE", "--restricted": "CLAUDE_CODE_RESTRICTED"}
+# The values Claude Code takes for on in a variable that turns something on, in lower case.
+_ON = ("1", "true", "yes", "on")
 
 # The list Claude Code saves an approval in, by its place in a settings file.
 ALLOW = "permissions.allow"
@@ -339,7 +347,15 @@ def is_server_copy(path) -> bool:
 def _held_silencers(settings: dict, layer: str, path: Path | None) -> list[dict]:
     """A finding for each setting of `settings` that silences hooks, held in `layer` by the file at `path`."""
     shown = None if path is None else str(path)
-    return [{"setting": name, "layer": layer, "path": shown} for name in _SILENCING_SETTINGS if settings.get(name) is True]
+    names = [name for name in _SILENCING_SETTINGS if settings.get(name) is True]
+    names += [PLUGINS_ONLY] if layer == MANAGED_LAYER and _locks_hooks(settings.get(PLUGINS_ONLY, False)) else []
+    return [{"setting": name, "layer": layer, "path": shown} for name in names]
+
+
+def _locks_hooks(value: object) -> bool:
+    """Whether `value`, held under PLUGINS_ONLY in a managed file, keeps the hooks of a settings file from running. One that
+    is no list and no boolean is taken for true, as Claude Code takes it."""
+    return _HOOKS in value if isinstance(value, list) else value is not False
 
 
 def hooks_disabled(folder) -> bool:
@@ -509,7 +525,7 @@ def _without_local(sources: str) -> bool:
 
 
 def _session_options(claude: ucg_records.Process | None) -> tuple[list[dict], str | None]:
-    """What the options of the process `claude`, and the variables of this call's environment that stand for two of them,
+    """What the options of the process `claude`, and the variables of this call's environment that stand for three of them,
     can keep hooks from running with; and the one line on what of the options was not read, None where all of it was."""
     found: list[dict] = []
     unread: list[str] = []
@@ -525,7 +541,7 @@ def _session_options(claude: ucg_records.Process | None) -> tuple[list[dict], st
     if any(_without_local(sources) for sources in values.get(SOURCES_OPTION, [])):
         found.append({"option": SOURCES_OPTION, "seen": [SOURCES_OPTION]})
     for option, variable in _MODES.items():
-        on = os.environ.get(variable, "").strip().lower() not in _OFF
+        on = os.environ.get(variable, "").strip().lower() in _ON
         seen = [*([option] if option in modes else []), *([variable] if on else [])]
         found += [{"option": option, "seen": seen}] if seen else []
     if unread:
@@ -558,6 +574,11 @@ def silencers(project_root, claude: ucg_records.Process | None) -> tuple[list[di
 # ---------------------------------------------------------------------------
 
 
+# Why no folder can be looked at, where nothing stands there to be moved away: no home folder, and an odd session id.
+NO_HOME = "no home folder can be told, so neither can the folder the session's mods lie in"
+NO_FOLDER_OF_ITS_OWN = "names no folder of its own"
+
+
 def _names_a_folder(session_id: str) -> bool:
     """Whether `session_id` is the name of one folder: a part of a path, that a record can hold."""
     try:
@@ -573,11 +594,11 @@ def session_mods(session_ids) -> tuple[list[str], list[str]]:
     nothing."""
     folder = _claude_folder()
     if folder is None:
-        return [], ["no home folder can be told, so neither can the folder the session's mods lie in"]
+        return [], [NO_HOME]
     found, unread = [], []
     for session_id in session_ids:
         if not _names_a_folder(session_id):
-            unread.append(f"the session id {json.dumps(session_id)} names no folder of its own")
+            unread.append(f"the session id {json.dumps(session_id)} {NO_FOLDER_OF_ITS_OWN}")
             continue
         mods = folder / _MODS / session_id
         try:

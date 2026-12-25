@@ -468,7 +468,8 @@ _USED = {
 
 def _takes_out(sources, node: ast.AST, place) -> bool:
     """Whether `node` takes what a run says whose it is out of it: a subscript, a call given one of the three keys, or the
-    call that gives the run's latest process."""
+    call that gives the run's latest process. A key taken from another function, or written another way than as a text, is
+    not seen."""
     if isinstance(node, ast.Subscript):
         return bool(sources.texts(node.slice, place) & _WHOSE)
     if not isinstance(node, ast.Call):
@@ -492,7 +493,11 @@ def _of_a_run(sources, side: ast.AST, place) -> bool:
 
 def _membership_problems(scripts: Path) -> list[str]:
     """Each place of the sources under `scripts` that compares a run's session or process, or uses the rule, and is on
-    neither list, and each one on a list that does so no more."""
+    neither list, and each one on a list that does so no more.
+
+    It sees a comparison written with an operator, `==`, `!=`, `in` or `not in`, of a value taken as `_takes_out` says. It
+    does not see one made another way: by a function such as `operator.eq`, a look-up in a dict or a set keyed by the
+    session, a set operation, or a `match` statement."""
     import source_names
 
     sources, compared, used = source_names.Sources(scripts), set(), set()

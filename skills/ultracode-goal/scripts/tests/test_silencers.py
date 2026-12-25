@@ -29,7 +29,12 @@ variable that stands for it; and a mod in the session's own mods folder.
   `test_mods_where_the_records_do_not_read`,
   `test_mods_where_the_run_records_cannot_be_listed` and
   `test_no_read_of_a_run_waits_on_a_pipe`: whose folder, in which run, and what
-  in it.
+  in it. `test_a_mod_under_the_middle_id_of_two_clears` and
+  `test_a_way_out_where_nothing_stands_in_the_way`: every id of a session that was
+  cleared, and the ways out of a session with no such folder.
+- `test_a_lock_that_silences_nothing` and
+  `test_a_variable_counts_by_the_value_claude_code_reads`: the values that count.
+  `test_a_silencer_that_was_pinned`: what taking out a pinned setting leads to.
 - `test_checks_at_every_start`: three starts with a RED in the second alone, and
   options that cannot be read.
 - `test_a_start_with_no_run_known`, `test_a_repository_no_launch_pinned` and
@@ -124,8 +129,10 @@ _LAYERS = {
     "settings-option-file": "--settings file",
     "settings-option-text": "--settings text",
 }
-_VARIABLES = {"--bare": "CLAUDE_CODE_SIMPLE", "--safe-mode": "CLAUDE_CODE_SAFE_MODE"}
-_MODES = {"--bare": "bare mode", "--safe-mode": "safe mode"}
+_VARIABLES = {"--bare": "CLAUDE_CODE_SIMPLE", "--safe-mode": "CLAUDE_CODE_SAFE_MODE", "--restricted": "CLAUDE_CODE_RESTRICTED"}
+_MODES = {"--bare": "bare mode", "--safe-mode": "safe mode", "--restricted": "restricted mode"}
+# The setting that counts in the managed layer alone, and by more than one value.
+_PLUGINS_ONLY = "strictPluginOnlyCustomization"
 
 
 # ---------------------------------------------------------------------------
@@ -216,7 +223,7 @@ def _put(pinned: _Pinned, name: str) -> dict:
     """What the row `name` says, put in its place; what a session has to be started with for it."""
     row = _ROWS[name]
     if "setting" in row:
-        return _set(pinned, row["place"], **{row["setting"]: True})
+        return _set(pinned, row["place"], **{row["setting"]: row.get("value", True)})
     return {"options": tuple(row.get("words", ())), "variables": row.get("variables", {})}
 
 
@@ -289,6 +296,8 @@ def _what(finding: dict) -> str:
             return f"{held} {_THE_TEXT}, which is not shown"
         if finding["layer"] == "--settings file":
             return f"{held} {_THE_FILE}, " + ("whose path is not shown" if finding["path"] is None else finding["path"])
+        if finding["setting"] == _PLUGINS_ONLY:
+            held = f"`{_PLUGINS_ONLY}` locks hooks to plugins and managed settings in"
         return f"{held} the {finding['layer']} settings, {finding['path']}"
     option, seen = finding["option"], finding["seen"]
     if option == "--setting-sources":
@@ -300,6 +309,10 @@ def _what(finding: dict) -> str:
     return f"{_MODES[option]}, which the option `{option}` starts, is on for this session: {' and '.join(ways)}"
 
 
+# What the reason says of a file the pin hashes, which the setting may have stood in when a launch pinned it.
+_AFTER_IT_IS_GONE = "where a segment launch pinned that file with it, the next story start fails with `pin-mismatch`, which a re-pin clears"
+
+
 def _way(finding: dict) -> str:
     """The way out the reason of `finding` names."""
     if "setting" in finding:
@@ -308,6 +321,8 @@ def _way(finding: dict) -> str:
             return f"{_AGAIN} `--settings`, or with {setting} taken out of that text"
         if finding["layer"] == "--settings file":
             return f"{_AGAIN} `--settings`, or with {setting} taken out of that file"
+        if finding["layer"] in ("project", "local"):
+            return f"remove {setting} from that file ({_AFTER_IT_IS_GONE})"
         if finding["layer"] != "managed":
             return f"remove {setting} from that file"
         if finding["path"].endswith("remote-settings.json"):
@@ -391,11 +406,14 @@ _WITHOUT_ONE = {
     "managed-hooks-alone": (_LAYERS_FILE, _SETTINGS_LINE, '_SILENCING_SETTINGS = (_EVERY_HOOK_OFF,)'),
     "sources-without-local": (_LAYERS_FILE, "if any(_without_local(sources)", "if False and any(_without_local(sources)"),
     "bare-mode": (_LAYERS_FILE, '{"--bare": "CLAUDE_CODE_SIMPLE", ', "{"),
-    "safe-mode": (_LAYERS_FILE, ', "--safe-mode": "CLAUDE_CODE_SAFE_MODE"}', "}"),
+    "safe-mode": (_LAYERS_FILE, ', "--safe-mode": "CLAUDE_CODE_SAFE_MODE"', ""),
+    "restricted-mode": (_LAYERS_FILE, ', "--restricted": "CLAUDE_CODE_RESTRICTED"}', "}"),
+    "customization-from-plugins-alone": (_LAYERS_FILE, "if layer == MANAGED_LAYER and _locks_hooks(", "if False and _locks_hooks("),
 }
 # Every silencer a session can have at once, the options after the settings.
-_AT_ONCE = ["every-hook-off-in-user-by-the-variable", "managed-hooks-alone-in-user-by-the-variable"]
-_AT_ONCE += ["sources-without-local-after-an-equals-sign", "bare-mode-by-both", "safe-mode-by-both"]
+_AT_ONCE = ["customization-from-plugins-alone-in-managed-file"]
+_AT_ONCE += ["every-hook-off-in-user-by-the-variable", "managed-hooks-alone-in-user-by-the-variable"]
+_AT_ONCE += ["sources-without-local-after-an-equals-sign", "bare-mode-by-both", "safe-mode-by-both", "restricted-mode-by-both"]
 
 
 def _put_together(pinned: _Pinned, names: list[str]) -> dict:
@@ -437,7 +455,7 @@ def _ways_taken(pinned: _Pinned, name: str) -> list[dict]:
 
     def taken_out() -> dict:
         settings = json.loads(path.read_bytes())
-        assert settings.pop(row["setting"]) is True
+        assert settings.pop(row["setting"]) == row.get("value", True)
         path.write_text(json.dumps(settings), encoding="utf-8")
         return {"options": ("--settings", str(path))} if row["place"] == "settings-option-file" else {}
 
@@ -633,6 +651,62 @@ def test_a_value_that_silences_nothing(case, launch_repository, tmp_path):
     assert _told(seen) == [_reason(finding) for finding in found] and seen.failing == ["pin", *([_SILENCERS] if found else [])]
 
 
+# Each value of the setting that locks customizations to plugins which leaves UCG's hooks alone, in every managed file; and
+# one that locks them, in each layer but the managed one, which alone decides it.
+_NO_LOCK = {"false": False, "a-list-with-no-hooks": ["skills", "agents", "mcp"], "an-empty-list": [], "outside-the-managed-layer": True}
+
+
+@pytest.mark.parametrize("case", list(_NO_LOCK))
+def test_a_lock_that_silences_nothing(case, launch_repository, tmp_path):
+    fixture, managed = _prepared(launch_repository, tmp_path), ("managed-file", "managed-drop-in", "managed-server-cache")
+    pinned = _Pinned(fixture, tmp_path, _kernel(tmp_path))
+    places = ("user-by-the-variable", "settings-option-file") if case == "outside-the-managed-layer" else managed
+    words: tuple = ()
+    for place in places:
+        words += _set(pinned, place, **{_PLUGINS_ONLY: _NO_LOCK[case]}).get("options", ())
+    _finds_nothing(_start(pinned, options=words))
+
+
+# Each value of the variable of bare mode, and whether Claude Code takes it for on.
+_VARIABLE_VALUES = {"1": True, "true": True, "YES": True, " On ": True, "0": False, "false": False, "": False, "disabled": False, "2": False, "sample": False}
+
+
+@pytest.mark.parametrize("value", list(_VARIABLE_VALUES))
+def test_a_variable_counts_by_the_value_claude_code_reads(value, launch_repository, tmp_path):
+    pinned = _launch(launch_repository, tmp_path)
+    seen = _start(pinned, variables={"CLAUDE_CODE_SIMPLE": value})
+    if not _VARIABLE_VALUES[value]:
+        _finds_nothing(seen)
+        return
+    finding = {"option": "--bare", "seen": ["CLAUDE_CODE_SIMPLE"]}
+    assert _checked(seen) == _silencer_check(finding) and _told(seen) == [_reason(finding)]
+
+
+@pytest.mark.parametrize("place", ["project", "local"])
+def test_a_silencer_that_was_pinned(place, launch_repository, tmp_path):
+    """The way out the reason names is followed by the one it announces: the file is no longer the pinned one, and the pin
+    break clears that."""
+    from test_pin_break import _ASKED
+    from test_resolve_write import _launches, _write
+
+    fixture = _prepared(launch_repository, tmp_path)
+    file = fixture.repo / {"project": _PROJECT, "local": _LOCAL}[place]
+    file.write_text(json.dumps({"disableAllHooks": True}), encoding="utf-8")
+    pinned = _Pinned(fixture, tmp_path, _kernel(tmp_path))
+    seen = _start(pinned)
+    [said] = _told(seen)
+    assert seen.failing == [_SILENCERS] and f"remove `disableAllHooks` from that file ({_AFTER_IT_IS_GONE}), then" in said, said
+    settings = json.loads(file.read_bytes())
+    del settings["disableAllHooks"]
+    file.write_text(json.dumps(settings), encoding="utf-8")
+    after = _start(pinned)
+    [said] = after.out["reasons"]
+    assert after.failing == ["pin"] and said.startswith("pin-mismatch: ") and str(file) in said, said
+    pinned.launched(_write(pinned, _ASKED, kind="pin-break-ruling"))
+    _launches(pinned)
+    _finds_nothing(_start(pinned, story=_SECOND))
+
+
 # Each command line, with the options found in it, none where it holds none.
 _FORMS = {
     "local-last-in-the-list": (("--setting-sources", "user,project,local"), []),
@@ -644,12 +718,12 @@ _FORMS = {
     "a-list-that-is-not-given": (("--setting-sources",), ["--setting-sources"]),
     "a-word-that-only-starts-with-local": (("--setting-sources", "locale,user"), ["--setting-sources"]),
     "two-lists-one-without-local": (("--setting-sources", "user", "--setting-sources", "local"), ["--setting-sources"]),
-    "every-option-after-a-lone-double-dash": (("--", "--bare", "--safe-mode", "--setting-sources", "user", "--settings", "sample"), []),
+    "every-option-after-a-lone-double-dash": (("--", "--bare", "--safe-mode", "--restricted", "--setting-sources", "user", "--settings", "sample"), []),
     "a-mode-as-the-value-of-the-list": (("--setting-sources", "--bare"), ["--setting-sources"]),
     "a-mode-after-the-value-of-the-list": (("--setting-sources", "local", "--bare"), ["--bare"]),
     "a-mode-with-a-value": (("--bare=true", "--safe-mode=true"), []),
     "a-word-that-only-starts-with-a-mode": (("--bare-sample", "--safe-modes", "bare"), []),
-    "both-modes": (("--safe-mode", "--bare"), ["--bare", "--safe-mode"]),
+    "every-mode": (("--restricted", "--safe-mode", "--bare"), ["--bare", "--safe-mode", "--restricted"]),
 }
 
 
@@ -788,11 +862,14 @@ def _mods_reason(run: dict, folder: Path) -> str:
     )
 
 
-def _untold_reason(run: dict | None, line: str) -> str:
+_MOVED_AWAY = f"move what stands there away, or make it readable and empty it, {_HAND}"
+
+
+def _untold_reason(run: dict | None, line: str, way: str = _MOVED_AWAY) -> str:
     whose = "this session" if run is None else f"this session's open run {run['run_id']}"
     return (
         f"{_KIND}: whether {whose} has a session mod cannot be told: {line}. A session mod can keep UCG's hooks from running. Way "
-        f"out: move what stands there away, or make it readable and empty it, {_HAND}, then make the same call again. {_ESCALATE_FIRST}"
+        f"out: {way}, then make the same call again. {_ESCALATE_FIRST}"
     )
 
 
@@ -838,6 +915,51 @@ def test_session_mods_red(case, launch_repository, tmp_path, monkeypatch):
         _closed_by_hand(pinned, monkeypatch)
     # And so at the next story's start, while the folder holds it.
     _is_mods_red(_start(pinned, story=_SECOND), pinned, run, folder)
+
+
+@pytest.mark.parametrize("case", ["the-kernel", "seeded-the-story-starts-not-asked"])
+def test_a_mod_under_the_middle_id_of_two_clears(case, launch_repository, tmp_path):
+    """One process: a run launched under the first id, a story started under the second, and another under the third. The
+    record of the run holds the first and the call the third; the start of the story in between tells the second."""
+    unasked = [("preflight_check.py", "*(others if started == run[\"run_id\"] else [])", "*[]")] if case.startswith("seeded") else []
+    pinned = _launch(launch_repository, tmp_path, *unasked)
+    middle = _add_a_mod(pinned, "sample-session-in-between")
+    between = f"{{ {_start_call(pinned, session_id='sample-session-in-between')} || test $? = 1; }}"
+    done = pinned.session(pinned.call(), between, _start_call(pinned, _SECOND, session_id=_OTHER_SESSION)).done
+    launched, first, manifest = _printed(done.stdout)
+    assert first["checks"][_MODS]["found"] == [str(middle)] and _start_entry(pinned)["session_id"] == _OTHER_SESSION
+    seen = _Seen(done.returncode, manifest, "")
+    if case.startswith("seeded"):
+        _finds_nothing(seen)
+        return
+    _is_mods_red(seen, pinned, launched["run"], middle)
+
+
+_NEW_SESSION = "close this Claude Code session, and launch a run from a new one, which Claude Code gives an id of its own"
+_A_HOME = "close this Claude Code session, and start it again with `HOME`, or `CLAUDE_CONFIG_DIR`, set to the path of a folder in its environment"
+
+
+@pytest.mark.parametrize("case", ["a-session-id-that-names-no-folder", "no-home-folder"])
+def test_a_way_out_where_nothing_stands_in_the_way(case, launch_repository, tmp_path, monkeypatch):
+    """No guard hands a script either, so the check is asked in this process."""
+    pinned = _launch(launch_repository, tmp_path)
+    run = _run(pinned)
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(launch_repository.state_base))
+    monkeypatch.setenv(_CONFIG_DIR, str(_config(pinned)))
+    preflight, records = _module("preflight_check"), _records()
+    odd = case.startswith("a-session-id")
+    if not odd:
+        monkeypatch.setattr("lib.pin_common.personal_skills_folder", lambda: None)
+    process = records.Process(run["pid"], 1, "claude", run["start_time"])
+    call = preflight._Call(_common(pinned), records.Handoff("sample/session" if odd else run["session_id"], None, None), process)
+    line = (
+        'the session id "sample/session" names no folder of its own'
+        if odd
+        else "no home folder can be told, so neither can the folder the session's mods lie in"
+    )
+    check = preflight._assert_session_mods(call)
+    assert check == _mods_check(run, unread=(line,))
+    assert preflight._mods_reasons(check) == [_untold_reason(run, line, _NEW_SESSION if odd else _A_HOME)]
 
 
 # The line of the kernel that asks for the mods, and what a twin holds in its place.
