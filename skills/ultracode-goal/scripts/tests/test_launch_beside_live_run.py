@@ -45,6 +45,8 @@ the first run has ended.
   process went on to another run. `test_which_process_judges_a_run` and
   `test_which_process_ends_a_run`: which of the recorded processes that is, and
   what each launch that ends runs does by it.
+- `test_a_lost_tip_record_hides_a_resumed_run`: the one lost record that opens a way,
+  with the words the documentation says so in, until the run starts its next story.
 - `test_a_closed_run_starts_no_story`: a run a launch closed as gone starts none in
   its resumed session until that session launches again.
 
@@ -94,6 +96,7 @@ from launched_run import (
     _run_ends,
     _stand_in,
 )
+from test_resolve_write import _write
 from test_run_beside_run import _BELOW, _LOCAL_SETTINGS, _kernel
 
 _OTHER, _THIRD_EPIC = "62", "55"
@@ -1282,6 +1285,39 @@ def test_resumed_run_is_live(case, launch_repository, tmp_path):
             third.made(world.end(session_id=_OTHER_SESSION))
             [printed] = resumed.made(world.launch(epic=_OTHER, session_id="sample-session"))
             assert printed["closed"] == [] and printed["epic_branch"]["name"] == f"ultracode/epic-{_OTHER}"
+
+
+_HIDDEN = (
+    "A tip record that is lost does, for a run whose session you resumed: only the story starts in that record name the session's new "
+    "process, so UCG judges the run by the process that launched it, which is gone, and a launch of another Epic closes the run as ended."
+)
+
+
+@pytest.mark.parametrize("case", ["while-it-is-lost", "after-a-ruling", "after-a-ruling-and-a-story-start"])
+def test_a_lost_tip_record_hides_a_resumed_run(case, launch_repository, tmp_path):
+    assert _DOCS.read_text(encoding="utf-8").count(_HIDDEN) == 1
+    world = _World(launch_repository, tmp_path)
+    # A launch makes no branch while the record is lost, and switches to one that is there.
+    world.git(world.repo, "branch", f"ultracode/epic-{_OTHER}", "main")
+    with _open(world) as first, _open(world) as resumed, _open(world) as third:
+        first.made(world.call())
+        [run] = world.chain()
+        resumed.made(world.start_of(_FIRST))
+        first.leave()
+        world.tip_file().write_text("sample\n" + world.tip_file().read_text(encoding="utf-8"), encoding="utf-8")
+        if case != "while-it-is-lost":
+            asked = third.does(_write(world, "Sample words.\n", kind="tip-ruling", session_id=_OTHER_SESSION))
+            lines = [line for line in asked.stderr.splitlines() if line.startswith("accept: ")]
+            assert asked.returncode == 2 and lines, asked.stderr
+            third.made(_write(world, "\n".join([*lines, "Sample words.\n"]), kind="tip-ruling", session_id=_OTHER_SESSION))
+        if case == "after-a-ruling-and-a-story-start":
+            resumed.made(world.start_of(_SECOND))
+            problems, done = _refusal_problems(world, third, world.launch())
+            assert problems == [] and f"(process {resumed.pid}, run {run['run_id']})" in done.stderr, done.stderr
+            return
+        [printed] = third.made(world.launch())
+        assert printed["closed"] == [{"run_id": run["run_id"], "reason": "session-gone"}] and resumed.process.poll() is None
+        assert world.head() == f"ultracode/epic-{_OTHER}"
 
 
 # The time of the run's story start and that of a later launch of the same process, and whether that process went on to
