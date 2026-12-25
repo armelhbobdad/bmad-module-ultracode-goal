@@ -1217,12 +1217,14 @@ def _next_there(common_dir, folder: str) -> str:
 def _three_steps(others: list[str], settings_file: str) -> str:
     """The steps that clear the pin check after a re-arm that wrote no pin since the inputs `others` differ too, in words
     that follow "until": those inputs put back alone leave the local settings file as this re-arm wrote it, with hook
-    commands the pin does not hold, and another re-arm would find them sound."""
+    commands the pin does not hold, and another re-arm would find them sound. Where that file is one of `others`, it held
+    another change before this re-arm too, which has to be undone as well."""
     rest = " and ".join(f"`{name}`" for name in others if name != pin_common.LOCAL_SETTINGS)
     first = f"put {rest} back as the pin holds it, " if rest else ""
+    undone = ", but with every other change made in it since the pin undone" if pin_common.LOCAL_SETTINGS in others else ""
     return (
         f"you take these steps, in this order: {first}put {settings_file} back as it was before this re-arm, UCG's hook commands "
-        "included, and type rearm.py again, which then writes a new pin"
+        f"included{undone}, and type rearm.py again, which then writes a new pin"
     )
 
 

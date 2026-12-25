@@ -135,6 +135,31 @@ def test_the_steps_after_a_re_arm_beside_another_change(left_out, launch_reposit
         assert (seen.code, seen.failing) == (1, [failing]), seen.out["reasons"]
 
 
+@pytest.mark.parametrize("change", ["undone", "kept"])
+def test_the_steps_where_the_settings_file_itself_was_changed_too(change, launch_repository, tmp_path):
+    """The file as it was before the re-arm still holds the other change, so that alone brings no new pin."""
+    pinned = _Pinned(launch_repository, tmp_path)
+    file = _settings_file(launch_repository)
+    armed = file.read_bytes()
+    settings = json.loads(armed)
+    settings.setdefault("permissions", {})["deny"] = ["Bash(sample-tool:*)"]
+    file.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    before = file.read_bytes()
+    _start_path_gone(pinned)
+    said = _closing(_rearm(pinned.fixture, answer=_TYPED))
+    steps = (
+        f"you take these steps, in this order: put {file} back as it was before this re-arm, UCG's hook commands included, but "
+        "with every other change made in it since the pin undone, and type rearm.py again, which then writes a new pin"
+    )
+    assert steps in said and said.count(_RE_PIN) == 1, said
+    file.write_bytes(armed if change == "undone" else before)
+    again = _closing(_rearm(pinned.fixture, answer=_TYPED))
+    assert ("wrote a new pin" in again) is (change == "undone") and ("wrote no new pin" in again) is (change == "kept"), again
+    if change == "undone":
+        pinned.start = json.loads((pinned.state_root / "segments" / pinned.segment / "segment.jsonl").read_text(encoding="utf-8").splitlines()[-1])["start_path"]
+        _passes(_start(pinned))
+
+
 def test_a_re_arm_that_writes_the_pinned_file_again_names_no_step_for_it(launch_repository, tmp_path):
     """The hook commands it wrote are the pinned ones, so the other input put back is all that is left."""
     pinned = _Pinned(launch_repository, tmp_path)
