@@ -1980,7 +1980,7 @@ def test_checkout_the_records_name(case, launch_repository, tmp_path):
     assert _snapshot(fixture) == before and (worktree_settings.read_bytes() if worktree_settings.exists() else None) == worktree_before
     assert typed_in == worktree or not (typed_in / _SETTINGS).exists()
     assert f"it was typed in {os.path.realpath(typed_in)}, and no folder from there up to the top of its checkout" in said, said
-    assert f"UCG's hooks run from the local settings file of {os.path.realpath(armed)}, the checkout a segment launch armed" in said, said
+    assert f"UCG's hooks run in {os.path.realpath(armed)}, the checkout a segment launch armed" in said, said
 
 
 # A step-log entry a refusal names as its way out: the line, and the step log it goes to, as the operator reads them.
@@ -2068,7 +2068,7 @@ def test_main_checkout_after_a_later_launch_in_a_worktree(case, launch_repositor
     refused = _rearm(fixture, env=env, cwd=other, answer=_TYPED)
     said = _words(refused.stderr)
     assert refused.returncode == 1 and "Traceback" not in refused.stderr, refused.stderr
-    assert f"UCG's hooks run from the local settings file of {os.path.realpath(fixture.repo)}, the checkout" in said, said
+    assert f"A segment launch armed UCG's hooks in {os.path.realpath(fixture.repo)}, as the segment records name it" in said, said
     assert str(worktree) not in said and os.path.realpath(worktree) not in said, said
     assert not (other / _SETTINGS).exists()
 
@@ -2159,7 +2159,7 @@ def test_project_root_below_the_checkout_top(typed_in, launch_repository, tmp_pa
         return
     said = _words(done.stderr)
     assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stderr)
-    assert f"UCG's hooks run from the local settings file of {os.path.realpath(project)}, the checkout" in said, said
+    assert f"UCG's hooks run in {os.path.realpath(project)}, the checkout" in said, said
     assert _snapshot(fixture) == before
 
 

@@ -1485,6 +1485,7 @@ _WORKED_ON = (
     "in-the-form-of-the-8.x-releases-in-a-checkout-no-entry-names",
     "a-main-checkouts-file-that-does-not-read",
     "no-hook-in-either-file",
+    "a-checkout-on-record-that-runs-no-hook",
 )
 
 
@@ -1504,6 +1505,11 @@ def test_the_folder_rearm_works_on(case, linked, tmp_path):
             os.unlink(linked.start)
         else:
             linked.broken()
+    elif case == "a-checkout-on-record-that-runs-no-hook":
+        # The records name the main checkout and the worktree, and the worktree's own file alone holds the hooks.
+        _append(linked.record(), {"entry": "rearm", "armed_checkout": str(typed_in), "armed_place": ".", "skill_root": str(linked.scripts.parent)})
+        linked.put("the-worktrees-own-alone")
+        typed_in, armed_checkout = _worktree_of(linked.main.checkout, "sample-other-worktree"), linked.worktree.checkout
     elif case == "in-the-form-of-the-8.x-releases":
         linked.broken()
     elif case == "a-main-checkouts-file-that-does-not-read":
@@ -1517,14 +1523,20 @@ def test_the_folder_rearm_works_on(case, linked, tmp_path):
     env, _found = _with_found(linked.fixture, tmp_path, _without_run_values(linked.fixture.env))
     done = _rearm(linked.fixture, script=linked.scripts / "rearm.py", cwd=typed_in, answer=_TYPED, env=env)
     said = _words(done.stderr)
-    elsewhere = f"UCG's hooks run from the local settings file of {armed_checkout}, the checkout a segment launch armed"
+    elsewhere = f"UCG's hooks run in {armed_checkout}, the checkout a segment launch armed"
     refusals = {
         "in-the-form-of-the-8.x-releases-in-a-checkout-no-entry-names": elsewhere,
         "a-main-checkouts-file-that-does-not-read": f"UCG cannot arm its hooks in {linked.mains}: it is no JSON",
-        "no-hook-in-either-file": elsewhere,
+        "no-hook-in-either-file": (
+            f"A segment launch armed UCG's hooks in {armed_checkout}, as the segment records name it, and no local settings file "
+            "Claude Code reads there holds them now, or one does not read. The way out: type rearm.py again from that folder"
+        ),
+        "a-checkout-on-record-that-runs-no-hook": elsewhere,
     }
     if case in refusals:
         assert (done.returncode, done.stdout, linked.held()) == (1, "", before) and refusals[case] in said, done
+        # It says that UCG's hooks run in a checkout only where they do.
+        assert ("UCG's hooks run in" in said) is (refusals[case] == elsewhere), said
         return
     assert done.returncode == 0 and json.loads(done.stdout)["rearmed"]["written"] == written, done.stderr
 

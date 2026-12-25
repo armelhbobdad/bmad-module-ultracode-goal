@@ -383,6 +383,12 @@ def _armed_checkouts(common_dir, root: Path | None = None) -> list[str]:
     return named
 
 
+def _runs_ucg_hooks(checkout: str) -> bool:
+    """Whether Claude Code runs a hook command of UCG's in `checkout`, in any form: whether the local settings files it reads
+    there, the main checkout's in a linked worktree among them, read and hold one."""
+    return settings_layers.local_files(checkout).state not in (settings_layers.NEITHER, settings_layers.UNTOLD)
+
+
 def _holds_ucg_hooks(settings_file: Path, common_dir) -> bool:
     """Whether the local settings file at `settings_file` holds a hook command of UCG's that names this repository's git
     common dir as one of its words, as each command an arming writes does."""
@@ -454,8 +460,9 @@ def _entry_then_launch(common_dir, folders, kind: str, named: str) -> str:
 
 
 def _no_armed_folder(here: str, top: str, armed: list[str], common_dir) -> str:
-    """The refusal where no folder from `here` up to its checkout's top is one a re-arm works on, naming each checkout
-    the segment records name as armed that still exists, never one that is gone. Where none still exists, the way out
+    """The refusal where no folder from `here` up to its checkout's top is one a re-arm works on. Of the checkouts the
+    segment records name as armed that still exist, it names those UCG's hooks still run in, and all of them, as records
+    alone, where they run in none; never one that is gone. Where none still exists, the way out
     is preflight's segment launch from the project root, which arms UCG's hooks there: with the way out for a broken
     pin before it where the pin library reads the pin pair as broken and no stopped launch or pin break left it
     half-written (_needs_ruling), and, where no launch is due
@@ -468,10 +475,16 @@ def _no_armed_folder(here: str, top: str, armed: list[str], common_dir) -> str:
     )
     existing = [checkout for checkout in armed if os.path.isdir(checkout)]
     if existing:
+        again = "The way out: type rearm.py again from that folder, or from a folder below it that lies in no other checkout."
+        holding = [checkout for checkout in existing if _runs_ucg_hooks(checkout)]
+        if holding:
+            return (
+                f"{said} UCG's hooks run in {', or in '.join(holding)}, the checkout a segment launch armed, as the segment "
+                f"records name it. {again}"
+            )
         return (
-            f"{said} UCG's hooks run from the local settings file of {', or of '.join(existing)}, the checkout a "
-            "segment launch armed, as the segment records name it. The way out: type rearm.py again from that folder, "
-            "or from a folder below it that lies in no other checkout."
+            f"{said} A segment launch armed UCG's hooks in {', or in '.join(existing)}, as the segment records name it, and "
+            f"no local settings file Claude Code reads there holds them now, or one does not read. {again}"
         )
     gone = said + _none_left(common_dir)
     if _needs_ruling(common_dir):
