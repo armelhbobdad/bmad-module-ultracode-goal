@@ -153,7 +153,7 @@ the implementation artifacts, and ``/ucg-resolve`` re-applies the override with
 ``red_ids.py --from-sidecar`` after it. ``red_ids.py`` drops a RED only where
 a close in the step log names it (``launch_steps.red_closes``). The step refuses,
 exit 2, a RED whose kind ``lib/vocab.py`` marks not overridable, an integrity
-RED, naming its exits, whatever the step log holds, and, exit 1, a RED the step
+RED, naming what ends it, whatever the step log holds, and, exit 1, a RED the step
 log closes already, naming the time of that close.
 
 ``failed-round-grant`` grants a story more rounds after a stop at the limit on
@@ -846,8 +846,8 @@ def _red_close(call: Call) -> Step:
     red = _red_close_answer(call.answer)
     if not launch_steps.red_overridable(red):
         raise AnswerRefused(
-            f"the RED {red} is an integrity RED, of a kind no close drops: its exits are restoring the input, a re-pin, a "
-            "broken-state ruling, a tip ruling or a readable code host, so record no close for it"
+            f"the RED {red} is an integrity RED, of a kind no close drops: what ends it is "
+            f"{launch_steps.INTEGRITY_EXITS[red.partition(':')[0]]}, so record no close for it"
         )
     launch_steps.refuse_special_file(ucg_records.record_path("step-log", call.common_dir))
     closed = launch_steps.red_closes(call.common_dir).get(red)

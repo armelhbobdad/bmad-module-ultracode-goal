@@ -366,14 +366,18 @@ names the RED under `red_id`, and no other record, and changes no file under
 `red_ids.py --from-sidecar`: it drops the RED from `.preflight-reds.json`, and the next
 preflight's scan does not raise it again.
 
-No close drops an integrity RED, one of the kind `pin-mismatch`, `hook-silencer`,
-`unexplained-tip-move` or `lost-tip-record`. The call refuses a close of one, exit 2, and
-preflight ignores such a close all the same. Tell the operator its exits instead: restoring
-the input, a re-pin, a tip ruling or a readable code host. Exit 2 also names the form, where
-the first line names no RED id or no answer follows it: ask the operator for what is
-missing, write the answer in that form and call again. Where the line on stderr says that
-the step log closes that RED already, do not make the same call again: re-apply the
-override, which drops it.
+No close drops an integrity RED, a finding of a story start of one of these kinds, each with
+what ends it: `pin-mismatch` (the input restored as it was, or a re-pin), `damaged-pin` (the
+pin's files restored as they were, or a broken-state ruling and the launch after it),
+`hook-silencer` (what keeps UCG's hooks from running taken away), `unexplained-tip-move` (a
+tip ruling, or a readable code host), `changed-run-record` (a run launched from a new Claude
+Code session) and `lost-tip-record` (a tip ruling, or the segment launch that is due). The
+call refuses a close of one, exit 2, and names what ends it, which you tell the operator;
+preflight ignores such a close all the same. Exit 2 also names the form, where the first
+line names no RED id or no answer follows it: ask the operator for what is missing, write
+the answer in that form and call again. Where the line on stderr says that the step log
+closes that RED already, do not make the same call again: re-apply the override, which drops
+it.
 
 On a repository no segment launch has pinned, UCG's guard writes no handoff slot for this
 call, so the script refuses it: a RED raised there, by a preflight whose segment launch a

@@ -1269,13 +1269,27 @@ def step_log_entries(common_dir) -> list[dict]:
     return read_log(record_path("step-log", common_dir), STEP_LOG_SCHEMA, operator=True)
 
 
+# What ends each integrity RED, one row for each kind lib/vocab.py's RED_KINDS marks not overridable. The refusal of a close
+# names the row of its own kind, and every text that lists those kinds holds each of them with its row (integrity_exits).
+INTEGRITY_EXITS = {
+    "pin-mismatch": "the input restored as it was, or a re-pin",
+    "damaged-pin": "the pin's files restored as they were, or a broken-state ruling and the launch after it",
+    "hook-silencer": "what keeps UCG's hooks from running taken away",
+    "unexplained-tip-move": "a tip ruling, or a readable code host",
+    "changed-run-record": "a run launched from a new Claude Code session",
+    "lost-tip-record": "a tip ruling, or the segment launch that is due",
+}
+
+
+def integrity_exits() -> str:
+    """The rows of INTEGRITY_EXITS in one line, as a text lists them."""
+    rows = [f"`{kind}` ({exits})" for kind, exits in INTEGRITY_EXITS.items()]
+    return f"{', '.join(rows[:-1])} and {rows[-1]}"
+
+
 def red_overridable(red_id: str) -> bool:
     """Whether a close can drop the RED whose id is `red_id`: not where lib/vocab.py's RED_KINDS marks its kind, the part
-    of the id before its first colon, not overridable. Such an integrity RED's exits are restoring the input or the pin
-    file, a re-pin, a broken-state ruling and its launch, a tip ruling, which writes a lost tip record anew too, a readable
-    code host, for a changed run record the Claude Code session closed and a run launched from a new one, for a lost tip
-    record whose segment's launch did not complete that launch, or, for what can keep UCG's hooks from running, the setting
-    removed, the session started again without the option, and the session's mods folder emptied."""
+    of the id before its first colon, not overridable. INTEGRITY_EXITS says what ends such an integrity RED."""
     return vocab.RED_KINDS.get(red_id.partition(":")[0], {"overridable": True})["overridable"]
 
 

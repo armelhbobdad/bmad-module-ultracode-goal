@@ -808,8 +808,9 @@ def test_close_does_not_clear(pin, monkeypatch):  # noqa: F811
     # The step that writes a close refuses this one.
     done = pinned.session(_write(pinned, f"red: {_RED_ID}\nSample ruling.\n", kind="red-close")).done
     assert done.returncode == 2 and "is an integrity RED, of a kind no close drops" in done.stderr, done.stderr
-    # It names the way out of this very RED among the others.
-    assert "its exits are restoring the input, a re-pin, a broken-state ruling, " in done.stderr, done.stderr
+    # It names what ends this very RED, and no other kind's way out.
+    ends = "what ends it is the pin's files restored as they were, or a broken-state ruling and the launch after it, so record"
+    assert ends in done.stderr, done.stderr
     # The ruling clears it, beside that entry.
     _ruled(pinned, _COPY)
     _launched(pinned)
