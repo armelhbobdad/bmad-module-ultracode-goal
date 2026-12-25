@@ -1754,7 +1754,7 @@ def test_two_commits_git_cannot_compare(case, launch_repository, tmp_path):
 
 
 # What tells a commit that is not here from a git that fails, and what the twin holds in its place: every error was a no.
-_ASKS_FOR_THE_COMMITS = ('if code not in (0, 1) and all(_git(["cat-file", "-e", one]', 'if code == 127 and all(_git(["cat-file", "-e", one]')
+_ASKS_FOR_THE_COMMITS = ("if code not in (0, 1) and len(commit) == len(earlier) and all(", "if code == 127 and len(commit) == len(earlier) and all(")
 
 
 @pytest.mark.parametrize("kernel", ["as-it-is", "seeded-with-every-error-a-no"])

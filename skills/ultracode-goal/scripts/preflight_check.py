@@ -3337,8 +3337,9 @@ def _holds(project_root: Path, commit: str, earlier: str) -> bool:
     where git does not run to its end on two commits that are."""
     with no_lazy_fetch():
         code, _said = _git(["merge-base", "--is-ancestor", earlier, commit], project_root)
-        # A question about a commit that is not here ends in an error too, which `cat-file -e` tells from a git that fails.
-        if code not in (0, 1) and all(_git(["cat-file", "-e", one], project_root)[0] != 1 for one in (earlier, commit)):
+        # A question about a commit that is not here ends in an error too, which `cat-file -e` tells from a git that fails. An
+        # id of another length than this repository's names no commit here, and to that one it gives an error as well.
+        if code not in (0, 1) and len(commit) == len(earlier) and all(_git(["cat-file", "-e", one], project_root)[0] != 1 for one in (earlier, commit)):
             raise _NotCompared
     return code == 0
 
