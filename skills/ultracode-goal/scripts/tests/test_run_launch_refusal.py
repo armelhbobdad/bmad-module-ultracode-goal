@@ -399,7 +399,7 @@ def test_hooks_not_armed_names_no_checkout_of_a_live_run(case, launch_repository
             line = _said_first(by.does(_unguarded(world, where, *options, epic=epic)))
         if case in _CLONE_NAMED or case.startswith("uncompared-"):
             _names_a_clone(line, world, world.repo, *([world.repo / "sample-project"] if case == "an-armed-project-below-the-top" else []))
-            assert f"start the Epic there{' with main as its base' if case == 'with-a-base' else ''}." in line
+            assert f"start the Epic there{' with `--base main` again' if case == 'with-a-base' else ''}." in line
             return
         as_before = line.endswith(f"start Claude Code and the run in {world.top}, the checkout a segment launch armed.")
         assert as_before is not case.startswith("seeded-"), line

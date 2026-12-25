@@ -366,9 +366,7 @@ def _base(branch: str, current: str, protected: list[str], named: str | None) ->
     none): the one `named` names, else the tip of the protected branch `current`, else of the one branch of `protected`
     the repository holds."""
     if named is not None:
-        if commit := _commit(named):
-            return commit
-        raise LaunchRefused(f"--base {named} names no commit of this repository, so the Epic branch {branch} cannot start there")
+        return _named_base(branch, named)
     tips = {name: tip for name in protected if (tip := _commit(f"refs/heads/{name}"))}
     if current in tips:
         return tips[current]
@@ -380,6 +378,13 @@ def _base(branch: str, current: str, protected: list[str], named: str | None) ->
         f"the Epic branch {branch} does not exist, HEAD is {where}, and this repository holds {found}, so where the branch "
         "starts is not known: add --base with the branch this Epic starts from"
     )
+
+
+def _named_base(branch: str, named: str) -> str:
+    """The commit `named`, what `--base` holds, names for the Epic branch `branch`."""
+    if commit := _commit(named):
+        return commit
+    raise LaunchRefused(f"--base {named} names no commit of this repository, so the Epic branch {branch} cannot start there")
 
 
 def _create(branch: str, base: str) -> subprocess.CompletedProcess:
@@ -717,6 +722,8 @@ def _launch(args: argparse.Namespace, common_dir: Path, session_id: str, claude:
         chain = launch_steps.read_log(chain_file, _CHAIN_SCHEMA)
         live, undecided = ucg_records.find_live_run(common_dir, chain, args.epic, launch_steps.top_level(os.getcwd()), claude)
         if live is not None:
+            if args.base is not None:  # the words repeat it in a command git would refuse
+                _named_base(launch_steps.epic_branch(launch_steps.recorded_workflow_values(common_dir, segment), args.epic), args.base)
             raise LaunchRefused(ucg_records.live_run_words(common_dir, live, args.epic, args.base))
         gone = _gone_runs(common_dir, chain, claude)
         epic_branch = _on_epic_branch(common_dir, segment, args.epic, args.base)

@@ -1975,8 +1975,14 @@ def separate_clone(why: str, base: str | None) -> str:
     )
 
 
-def _with_base(base: str | None) -> str:
-    return "" if base is None else f" with {base} as its base"
+def _with_base(base: str | None, *, to_fill: bool = False) -> str:
+    """What the start of the Epic in its own folder is given: the base `base` this launch was given, since that folder's own
+    knows nothing of it, or with `to_fill` the branch the operator put in the command."""
+    from lib.start_check import quoted  # noqa: PLC0415
+
+    if base is None:
+        return " with that branch as its `--base`" if to_fill else ""
+    return f" with `--base {quoted(base)}` again"
 
 
 def _why_no_worktree(common_dir: str | os.PathLike, segment: str | None, top: str) -> str | None:
@@ -1998,8 +2004,8 @@ def _folder_of_its_own(top: str, epic: str, branch: str, base: str | None, prote
     """The way on by a linked worktree beside the checkout `top` for the Epic `epic`, whose branch is `branch`, as the words
     after `Run Epic <id>`. A checkout that is there comes first: the one the branch is checked out in, since git checks no
     branch out twice, then the one at the place the command would make. Else it is the command, on the next free name where
-    something else stands at that place, after the commands that take from git's list each worktree in its way whose folder
-    is gone."""
+    something else stands at that place. Before either stand the commands that take from git's list each worktree in its way
+    whose folder is gone, one the branch is still checked out in for git among them. Each is typed in the checkout `top`."""
     from lib.start_check import quoted  # noqa: PLC0415
 
     def stands(path: str) -> bool:
@@ -2009,23 +2015,33 @@ def _folder_of_its_own(top: str, epic: str, branch: str, base: str | None, prote
     listed.pop(top, None)
     holders = [one for one in listed.values() if one.branch == f"refs/heads/{branch}"]
     folder = f"{top}-{epic}"
-    there = [one.path for one in holders if stands(one.path)] or [folder] * (os.path.realpath(folder) in listed and stands(folder))
-    then = f"then start Claude Code in that folder and start the Epic there{_with_base(base)}."
+    held = [one.path for one in holders if stands(one.path)]
+    there = held or [folder] * (os.path.realpath(folder) in listed and stands(folder))
     if there:
+        # No holder stands where `held` is empty, and git counts the branch as checked out in each all the same.
+        first = f"In a terminal, inside this checkout, run {_clearing(holders)}. " if holders and not held else ""
         return (
-            f"in a folder of its own: {quoted(there[0])} is a checkout of this repository. Copy in what this project keeps out of "
-            f"git and that folder does not hold yet, {then}"
+            f"in a folder of its own: {quoted(there[0])} is a checkout of this repository. {first}Copy in what this project keeps "
+            f"out of git and that folder does not hold yet, then start Claude Code in that folder and start the Epic there{_with_base(base)}."
         )
     place, count = folder, 2
     while os.path.lexists(place) or (place != folder and os.path.realpath(place) in listed):
         place, count = f"{folder}-{count}", count + 1
     gone = [one for path, one in listed.items() if one in holders or path == os.path.realpath(place)]
-    clearing = [*(f"`git worktree unlock {quoted(one.path)}`" for one in gone if one.locked), "`git worktree prune`"]
-    first = f"{', then '.join(clearing)}, since git still lists a worktree whose folder is gone, then " if gone else ""
+    first, named = f"{_clearing(gone)}, then " if gone else "", _base_word(top, base, protected)
     return (
-        f"in a folder of its own: in a terminal, {first}`git worktree add --detach {quoted(place)} {_base_word(top, base, protected)}`, "
-        f"copy in what this project keeps out of git, {then}"
+        f"in a folder of its own: in a terminal, inside this checkout, {first}`git worktree add --detach {quoted(place)} {named}`, copy "
+        "in what this project keeps out of git, then start Claude Code in that folder and start the Epic "
+        f"there{_with_base(base, to_fill=named == _NO_BASE)}."
     )
+
+
+def _clearing(gone: list[_Worktree]) -> str:
+    """The commands that take from git's list the worktrees `gone`, whose folders are gone, and why."""
+    from lib.start_check import quoted  # noqa: PLC0415
+
+    commands = [*(f"`git worktree unlock {quoted(one.path)}`" for one in gone if one.locked), "`git worktree prune`"]
+    return f"{', then '.join(commands)}, since git still lists a worktree whose folder is gone"
 
 
 def _base_word(top: str, base: str | None, protected: list[str]) -> str:

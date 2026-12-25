@@ -23,9 +23,13 @@ the first run has ended.
   the first checkout stays as it is; and this folder takes the launch once the
   first run has ended, and once its process is gone.
   `test_names_the_folder_that_is_there`: the folder in place of a command, where
-  it is a checkout of this repository already.
+  it is a checkout of this repository already, with the commands that clear a
+  gone worktree git still counts the Epic's branch as checked out in.
+  `test_a_base_that_names_no_commit_is_refused_first`: no words hold such a base.
   `test_names_a_clone_where_a_worktree_is_no_way_out`: a separate clone, made
-  with the commands of the documentation's own section.
+  with the commands of the documentation's own section;
+  `test_a_clone_takes_the_commits_of_an_epic_already_begun`: with the section's
+  command for that Epic's branch, and without it a branch with none of them.
 - `test_not_refused`: each launch that goes through beside another run, and, for
   each, a kernel without that comparison, which refuses it.
   `test_a_run_passed_over_hides_no_other`: such a run hides no live one, launched
@@ -105,11 +109,14 @@ _WORDS = (
     "session is closed: first commit or stash, in a terminal, whatever `git status` still shows here."
 )
 _COMMAND_WAY = (
-    "Run Epic 62 in a folder of its own: in a terminal, `git worktree add --detach {folder} {base}`, copy in what this project "
-    "keeps out of git, then start Claude Code in that folder and start the Epic there{with_base}."
+    "Run Epic 62 in a folder of its own: in a terminal, inside this checkout, `git worktree add --detach {folder} {base}`, copy in "
+    "what this project keeps out of git, then start Claude Code in that folder and start the Epic there{with_base}."
 )
 _REFUSED = "UltraCode-Goal: run_launch.py could not launch the run: {words}. Then run the launch again."
 _NO_BASE_KNOWN = "<branch the Epic starts from>"
+# What the start in the new folder is given: the branch that took the place of those words, and the base of this launch.
+_THAT_BRANCH, _THE_BASE = " with that branch as its `--base`", " with `--base {}` again"
+_LISTED = "since git still lists a worktree whose folder is gone"
 
 
 # ---------------------------------------------------------------------------
@@ -520,16 +527,16 @@ def test_each_way_on_holds(case, launch_repository, tmp_path):
         _set_up(case, world)
         words = _refused(second.does(world.launch(*way.options)))
         folder = f"{world.top}-{_OTHER}{way.after}"
-        shown, said = way.base if way.base == _NO_BASE_KNOWN else shlex.quote(way.base), way.options[1] if way.options else ""
+        shown = way.base if way.base == _NO_BASE_KNOWN else shlex.quote(way.base)
+        with_base = _THE_BASE.format(shown) if way.options else _THAT_BRANCH if way.base == _NO_BASE_KNOWN else ""
         given = {"folder": shlex.quote(f"{world.top}-{_OTHER}"), "beside": Path(world.top).parent}
         before = [command.format(**given) for command in way.before]
         commands = [*before, f"git worktree add --detach {shlex.quote(folder)} {shown}"]
         assert _commands(words) == commands and world.remote not in words
-        ending = f"start the Epic there{f' with {said} as its base' if said else ''}. Or use this folder"
-        assert ending in words
+        assert f"start the Epic there{with_base}. Or use this folder" in words and (_LISTED in words) == bool(before)
         if not before:
             branch = f"{way.values.get('epic_branch_prefix', 'ultracode/epic-')}{_OTHER}"
-            assert words == _words(world, run, _command_way(folder, shown, f" with {said} as its base" if said else ""), branch=branch)
+            assert words == _words(world, run, _command_way(folder, shown, with_base), branch=branch)
         if case == "a-prefix-of-the-projects-own":
             return
         # Run as printed; the operator puts the branch in the place of the words that stand for it.
@@ -573,8 +580,34 @@ def _the_folder_a_link_to_a_worktree(world: _World) -> Path:
     return folder
 
 
+def _the_folder_and_the_branch_in_a_gone_worktree(world: _World) -> Path:
+    shutil.rmtree(_the_branch_in_a_worktree(world))
+    return _the_folder_a_worktree(world)
+
+
+def _the_folder_and_the_branch_in_a_gone_locked_worktree(world: _World) -> Path:
+    gone = _the_branch_in_a_worktree(world)
+    world.git(world.repo, "worktree", "lock", str(gone))
+    shutil.rmtree(gone)
+    return _the_folder_a_worktree(world)
+
+
+def _the_folder_and_another_gone_worktree(world: _World) -> Path:
+    shutil.rmtree(world.worktree(_AWAY, "-b", "sample-branch"))
+    return _the_folder_a_worktree(world)
+
+
+# The commands the refusal gives beside the folder it names, where git lists the Epic's branch in a worktree that is gone: git
+# would let no other checkout switch to it. One of another branch is in nobody's way.
+_CLEARED = {
+    "the-folder-is-a-worktree-and-the-branch-in-a-gone-one": ("git worktree prune",),
+    "the-folder-is-a-worktree-and-the-branch-in-a-gone-locked-one": (f"git worktree unlock {{beside}}/{_AWAY}", "git worktree prune"),
+}
 # What is there for the second Epic, and the folder the refusal names.
 _THERE = {
+    "the-folder-is-a-worktree-and-the-branch-in-a-gone-one": _the_folder_and_the_branch_in_a_gone_worktree,
+    "the-folder-is-a-worktree-and-the-branch-in-a-gone-locked-one": _the_folder_and_the_branch_in_a_gone_locked_worktree,
+    "the-folder-is-a-worktree-beside-a-gone-one-on-another-branch": _the_folder_and_another_gone_worktree,
     "the-folder-is-a-worktree": _the_folder_a_worktree,
     "the-epics-branch-is-in-a-worktree": _the_branch_in_a_worktree,
     "the-folder-is-a-worktree-and-the-branch-in-another": _both,
@@ -594,11 +627,14 @@ def test_names_the_folder_that_is_there(case, base, launch_repository, tmp_path)
         first.made(world.call())
         folder = _THERE[case](world)
         words = _refused(second.does(world.launch(*options)))
-        assert _commands(words) == [] and "git clone" not in words and world.remote not in words
-        assert f"{shlex.quote(str(folder))} is a checkout of this repository" in words
+        commands = [command.format(beside=Path(world.top).parent) for command in _CLEARED.get(case, ())]
+        assert _commands(words) == commands and "git clone" not in words and world.remote not in words
+        assert f"{shlex.quote(str(folder))} is a checkout of this repository" in words and (_LISTED in words) == bool(commands)
+        assert ("In a terminal, inside this checkout, run `git worktree" in words) == bool(commands)
         named = Path(f"{world.top}-{_OTHER}")
         assert (shlex.quote(str(named)) in words) == (folder == named), "the refusal names another folder too"
-        assert f"start the Epic there{' with main as its base' if options else ''}. Or use this folder once" in words
+        assert f"start the Epic there{_THE_BASE.format('main') if options else ''}. Or use this folder once" in words
+        _typed(world, commands)
         _launches_in(world, folder, *options)
 
 
@@ -643,8 +679,25 @@ def test_goes_by_this_checkout_alone_where_git_lists_none(case, launch_repositor
         first.made(world.call())
         _the_branch_in_a_worktree(world)
         words = _refused(second.does(world.launch()))
-        base = "main" if case == "a-list-git-does-not-give" else _NO_BASE_KNOWN
-        assert words == _words(world, world.chain()[0], _command_way(f"{world.top}-{_OTHER}", base))
+        base, with_base = ("main", "") if case == "a-list-git-does-not-give" else (_NO_BASE_KNOWN, _THAT_BRANCH)
+        assert words == _words(world, world.chain()[0], _command_way(f"{world.top}-{_OTHER}", base, with_base))
+
+
+@pytest.mark.parametrize("case", ["beside-the-live-run", "with-the-epics-branch-there-already", "in-a-separate-clone"])
+def test_a_base_that_names_no_commit_is_refused_first(case, launch_repository, tmp_path, monkeypatch):
+    """The words would hold it in a command git refuses."""
+    if case == "in-a-separate-clone":
+        world, checkout = _hooks_in_the_worktree_alone(launch_repository, tmp_path, monkeypatch)
+    else:
+        world, checkout = _World(launch_repository, tmp_path), None
+    if case == "with-the-epics-branch-there-already":
+        world.git(world.repo, "branch", f"ultracode/epic-{_OTHER}")
+    with _open(world, checkout) as first, _open(world, checkout) as second:
+        first.made(world.call(cwd=checkout))
+        before = world.files()
+        words = _refused(second.does(world.launch("--base", "sample-nowhere", cwd=checkout)))
+        assert words == f"--base sample-nowhere names no commit of this repository, so the Epic branch ultracode/epic-{_OTHER} cannot start there."
+        assert _changed_files(before, world.files(), world) == []
 
 
 # ---------------------------------------------------------------------------
@@ -723,6 +776,46 @@ def _clone_commands(**given: str) -> list[str]:
     return lines
 
 
+def _launched_in_a_clone(world: _World, checkout: Path, tmp_path: Path, *more: str) -> tuple[Path, dict]:
+    """The clone made as the section says, on the machine's own git, with the commands `more` of the section typed after, each
+    of the placeholders in them replaced; and what the launch of the second Epic prints there."""
+    clone, remote = tmp_path / "sample-clone", str(tmp_path / world.remote)
+    commands, printed = _clone_commands(**{"protected branch": "main", "this folder": str(checkout), "clone": str(clone), "address": remote}), []
+    named = {"<clone>": shlex.quote(str(clone)), "<Epic branch>": f"ultracode/epic-{_OTHER}"}
+    commands += [functools.reduce(lambda command, name: command.replace(name, named[name]), named, command) for command in more]
+    for command in commands:
+        done = subprocess.run(command, shell=True, cwd=tmp_path, env=world.env, capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, (command, done.stderr)
+        printed.append(done.stdout.strip())
+    # The section has the operator read the address there, and point the clone at it.
+    assert remote in printed and world.git(clone, "remote", "get-url", "origin").strip() == remote
+    assert not (clone / _LOCAL_SETTINGS).exists() and world.git(clone, "symbolic-ref", "--short", "HEAD").strip() == "main"
+    _git_helper().set_author(clone)
+    calls = tmp_path / "sample-calls-of-the-clone"
+    calls.mkdir()
+    # Preflight launches a segment there and arms the clone's own hooks; the Epic launches through them.
+    there = _Pinned(_on(world.fixture, clone), calls, branch=False)
+    assert there.state_root != world.state_root and str(clone) in there.hook and world.top not in there.hook.replace(str(clone), "")
+    with _open(there) as third:
+        [printed] = third.made(there.call([_OTHER if word == _EPIC else word for word in there.words()]))
+    assert printed["run"]["checkout"] == os.path.realpath(clone) and printed["epic_branch"]["name"] == f"ultracode/epic-{_OTHER}"
+    return clone, printed
+
+
+@pytest.mark.parametrize("case", ["with-its-branch-as-the-section-says", "seeded-with-no-branch-of-its-own"])
+def test_a_clone_takes_the_commits_of_an_epic_already_begun(case, launch_repository, tmp_path, monkeypatch):
+    world, checkout = _hooks_in_the_worktree_alone(launch_repository, tmp_path, monkeypatch)
+    branch = f"ultracode/epic-{_OTHER}"
+    begun = world.worktree(_AWAY, "-b", branch)
+    world.git(begun, "commit", "-q", "--allow-empty", "-m", "Sample work of the second Epic")
+    world.git(world.repo, "worktree", "remove", "--force", str(begun))
+    [command] = re.findall(r"`(git -C <clone> branch <Epic branch> [^`]*)`", _section())
+    clone, printed = _launched_in_a_clone(world, checkout, tmp_path, *([] if case.startswith("seeded-") else [command]))
+    tips = [world.git(folder, "rev-parse", f"refs/heads/{name}").strip() for folder, name in ((world.repo, branch), (world.repo, "main"), (clone, branch))]
+    assert tips[0] != tips[1] and tips[2] == printed["epic_branch"]["tip"] == tips[1 if case.startswith("seeded-") else 0]
+    assert printed["epic_branch"]["created"] is case.startswith("seeded-")
+
+
 @pytest.mark.parametrize("beside", ["with-nothing-beside-it", "with-the-epics-branch-in-a-worktree"])
 @pytest.mark.parametrize("case", list(_NO_WORKTREE))
 def test_names_a_clone_where_a_worktree_is_no_way_out(case, beside, launch_repository, tmp_path, monkeypatch):
@@ -737,31 +830,11 @@ def test_names_a_clone_where_a_worktree_is_no_way_out(case, beside, launch_repos
         assert why in words and "a separate clone" in words and f'"{_SECTION}"' in words and _SECTION_ADDRESS in words
         # No command and no remote's address.
         assert _commands(words) == [] and "git clone" not in words and "git remote" not in words and world.remote not in words
-        assert f"start the Epic there{' with main as its base' if options else ''}. Or use this folder once" in words
+        assert f"start the Epic there{_THE_BASE.format('main') if options else ''}. Or use this folder once" in words
         assert _refused(second.does(world.launch(*options, cwd=checkout))) == words
         if options:
             return
-
-        # The clone, made as the section says, on the machine's own git.
-        clone, remote = tmp_path / "sample-clone", str(tmp_path / world.remote)
-        commands = _clone_commands(**{"protected branch": "main", "this folder": str(checkout), "clone": str(clone), "address": remote})
-        printed = []
-        for command in commands:
-            done = subprocess.run(command, shell=True, cwd=tmp_path, env=world.env, capture_output=True, text=True, timeout=120)
-            assert done.returncode == 0, (command, done.stderr)
-            printed.append(done.stdout.strip())
-        # The section has the operator read the address there, and point the clone at it.
-        assert remote in printed and world.git(clone, "remote", "get-url", "origin").strip() == remote
-        assert not (clone / _LOCAL_SETTINGS).exists() and world.git(clone, "symbolic-ref", "--short", "HEAD").strip() == "main"
-        _git_helper().set_author(clone)
-        calls = tmp_path / "sample-calls-of-the-clone"
-        calls.mkdir()
-        # Preflight launches a segment there and arms the clone's own hooks; the Epic launches through them.
-        there = _Pinned(_on(world.fixture, clone), calls, branch=False)
-        assert there.state_root != world.state_root and str(clone) in there.hook and world.top not in there.hook.replace(str(clone), "")
-        with _open(there) as third:
-            [printed] = third.made(there.call([_OTHER if word == _EPIC else word for word in there.words()]))
-        assert printed["run"]["checkout"] == os.path.realpath(clone) and printed["epic_branch"]["name"] == f"ultracode/epic-{_OTHER}"
+        _launched_in_a_clone(world, checkout, tmp_path)
         assert world.head(checkout) == f"ultracode/epic-{_EPIC}" and len(world.chain()) == 1
 
 

@@ -22,8 +22,11 @@ What counts as a mechanical blocker (each adds 1 to `budget`):
     are that run's, and not this one's to clear. It is asked only where this
     call took its handoff slot and knows its `claude` process; elsewhere
     nothing is said of it, and the launch decides. One line on stderr names
-    each open run no reading decides, and one says so where the run-history
-    chain does not read; neither adds a blocker,
+    each open run no reading decides, which adds no blocker,
+  - the run-history chain does not read (`run_history`), so whether such a
+    session is there is not known: the detail names the chain and the way
+    out, and the two blockers of the tree and the branch are left out as
+    above. A chain that is absent or empty reads as one that names no run,
   - the Claude Code primitives needed for an unattended run are below the
     minimum versions the run depends on (`/goal`, dynamic workflows, auto memory,
     and the hook setting `"onFailure": "block"` that makes a guard which cannot
@@ -1407,9 +1410,11 @@ def build_report(
     protected_branches: tuple[str, ...],
     profile: str = "production",
     live_run: str | None = None,
+    unread_history: str | None = None,
 ) -> dict:
     """The report of the default mode, but for what its launch step adds. `live_run` is what the launch would say of a live
-    run of another Epic in this checkout (_live_run_words), None for none."""
+    run of another Epic in this checkout, and `unread_history` why that cannot be told (_live_run_words), each None for
+    none."""
     cc_raw, cc_ver = _cc_version()
     goal_ok = _meets(cc_ver, MIN_GOAL)
     workflows_ok = _meets(cc_ver, MIN_WORKFLOWS)
@@ -1459,19 +1464,13 @@ def build_report(
 
     # --- Mechanical blockers (each counts toward the budget) ---
 
-    # It heads the list: nothing below is this run's to clear in a tree another run works in.
-    if live_run is not None:
-        blockers.append(
-            {
-                "id": "live_run",
-                "kind": "git",
-                "severity": "high",
-                "detail": live_run,
-                # The other session ends its run, or this Epic goes to a folder
-                # of its own: both are the operator's.
-                "remediable": False,
-            }
-        )
+    # They head the list: nothing below is this run's to clear in a tree another run works in, or may.
+    anothers = live_run is not None or unread_history is not None
+    for found, detail in (("live_run", live_run), ("run_history", unread_history)):
+        if detail is not None:
+            # The other session ends its run, or this Epic goes to a folder of its own, or the chain is mended: each is the
+            # operator's.
+            blockers.append({"id": found, "kind": "git", "severity": "high", "detail": detail, "remediable": False})
 
     # Primitive versions: any one being below minimum blocks the unattended run.
     if not (goal_ok and workflows_ok and automemory_ok and hook_onfailure_ok):
@@ -1565,7 +1564,7 @@ def build_report(
             }
         )
 
-    if git_clean is False and live_run is None:
+    if git_clean is False and not anothers:
         blockers.append(
             {
                 "id": "git_clean",
@@ -1586,7 +1585,7 @@ def build_report(
             }
         )
 
-    if git_branch is not None and git_branch in protected_branches and live_run is None:
+    if git_branch is not None and git_branch in protected_branches and not anothers:
         blockers.append(
             {
                 "id": "git_branch",
@@ -2449,30 +2448,32 @@ def _this_call(project_root: Path) -> _Call | None:
     return _Call(common_dir, ucg_records.take_handoff(common_dir, walk, old=True), walk.ancestor)
 
 
-def _live_run_words(call: _Call | None, project_root: Path, epic: str) -> str | None:
+def _live_run_words(call: _Call | None, project_root: Path, epic: str) -> tuple[str | None, str | None]:
     """What the launch of `epic` would say of a live run of another Epic in the checkout of `project_root`
     (ucg_records.find_live_run), None where there is none, and where this call has no handoff slot or no `claude` process to
-    tell its own run from another: the launch asks again, and decides. Where there is none, one line on stderr names each
-    open run the reading does not decide; where the run-history chain does not read, one says so."""
-    if call is None or call.claude is None:
-        return None
+    tell its own run from another: the launch asks again, and decides. And why that is not known where the run-history chain
+    does not read, else None. Where the chain reads and no such run is live, one line on stderr names each open run the
+    reading does not decide."""
+    if call is None:
+        return None, None
     chain_file = ucg_records.record_path("run-history", call.common_dir)
     try:
         chain = launch_steps.read_log(chain_file, ucg_records._RUN_SCHEMA)
     except (OSError, ValueError) as error:  # a RecordError is a ValueError
         said = _unusable(error, project_root) if isinstance(error, OSError) else error
-        print(
-            f"UltraCode-Goal: preflight cannot tell whether another Epic is being run in this checkout: {said}. It adds no "
-            "blocker for that, and the launch decides.",
-            file=sys.stderr,
+        return None, (
+            f"Preflight cannot tell whether another Epic is being run in this checkout, since the run-history chain does not "
+            f"read: {said}. What the working tree holds may be that run's work, so nothing in it is this pass's to commit or "
+            "to move to another branch, and the launch of a run refuses until the chain reads again."
         )
-        return None
+    if call.claude is None:
+        return None, None
     live, undecided = ucg_records.find_live_run(call.common_dir, chain, epic, launch_steps.top_level(project_root), call.claude)
     if live is not None:
-        return ucg_records.live_run_words(call.common_dir, live, epic, None)
+        return ucg_records.live_run_words(call.common_dir, live, epic, None), None
     for line in undecided:
         print(line, file=sys.stderr)
-    return None
+    return None, None
 
 
 def _kernel_command_problem(command: str, script: str, start: str | None, common_dir: Path) -> str | None:
@@ -5994,6 +5995,7 @@ def main(argv: list[str] | None = None) -> int:
     tea_config = _resolve(args.tea_config, project_root)
     protected = tuple(args.protected_branch) if args.protected_branch else DEFAULT_PROTECTED
 
+    live_run, unread_history = _live_run_words(call, project_root, args.epic)
     report = build_report(
         project_root=project_root,
         epic=args.epic,
@@ -6001,7 +6003,8 @@ def main(argv: list[str] | None = None) -> int:
         impl_artifacts=impl_artifacts,
         protected_branches=protected,
         profile=args.profile,
-        live_run=_live_run_words(call, project_root, args.epic),
+        live_run=live_run,
+        unread_history=unread_history,
     )
     try:
         given = "the --workflow-values object"

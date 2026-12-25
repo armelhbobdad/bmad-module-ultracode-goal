@@ -19,8 +19,12 @@
   chain alone does. `test_no_blocker_beside`: nor does any run that refuses no
   launch, each with a copy of the kernel that adds the blocker always and one
   without that comparison.
-- `test_undecided_run_is_named` and `test_a_history_that_does_not_read`: what
-  cannot be told adds no blocker, and preflight says so in one line.
+- `test_undecided_run_is_named`: what cannot be told adds no blocker, and
+  preflight says so in one line.
+- `test_a_history_that_does_not_read`: the blocker `run_history` stands first,
+  names the chain and leaves out `git_clean` and `git_branch`, since no reading
+  says whose work the tree holds; `test_a_history_that_is_not_there`: an absent
+  or empty chain names no run and adds none.
 - `test_the_other_modes_hold_no_blocker` and `test_it_stands_before_every_other`:
   the modes with no blockers, and the blockers that stay beside it.
 - `test_headless_reason_names_the_live_run`: the envelope a headless run writes
@@ -133,7 +137,7 @@ def test_blocker_and_waiting_launch(branch, tree, launch, launch_repository, tmp
 
 
 # The line that hands the report the words, and a report that never gets them.
-_HANDED, _NOT_HANDED = "        live_run=_live_run_words(call, project_root, args.epic),\n", "        live_run=None,\n"
+_HANDED, _NOT_HANDED = "        live_run=live_run,\n", "        live_run=None,\n"
 
 
 @pytest.mark.parametrize("kernel", ["the-kernel-as-it-is", "the-blocker-removed"])
@@ -154,8 +158,9 @@ def test_blocker_twin(kernel, launch_repository, tmp_path):
         assert segments == [world.segment, report["launch"]["segment"]]
 
 
+@pytest.mark.parametrize("blocker", ["live_run", "run_history"])
 @pytest.mark.parametrize("case", ["its-own-blockers-beside-it", "head-with-no-commit", "in-no-repository"])
-def test_it_stands_before_every_other(case, tmp_path, monkeypatch):
+def test_it_stands_before_every_other(case, blocker, tmp_path, monkeypatch):
     """What the report is given stands first and counts; of the other blockers `git_clean` and `git_branch` alone are left out."""
     _records()
     import preflight_check
@@ -172,12 +177,13 @@ def test_it_stands_before_every_other(case, tmp_path, monkeypatch):
         (project / "sample.txt").write_text("changed\n", encoding="utf-8")
     given = {"project_root": project, "epic": _OTHER, "tea_config": project / "none.yaml", "impl_artifacts": project / "none"}
     plain, held = (
-        preflight_check.build_report(**given, protected_branches=("main",), **words) for words in ({}, {"live_run": "sample words"})
+        preflight_check.build_report(**given, protected_branches=("main",), **words)
+        for words in ({}, {{"run_history": "unread_history"}.get(blocker, blocker): "sample words"})
     )
-    assert held["blockers"][0] == {**_BLOCKER, "detail": "sample words"} and held["budget"] == len(held["blockers"])
+    assert held["blockers"][0] == {**_BLOCKER, "id": blocker, "detail": "sample words"} and held["budget"] == len(held["blockers"])
     left_out = [name for name in ("git_clean", "git_branch") if name in _ids(plain)]
     assert left_out == {"its-own-blockers-beside-it": ["git_clean", "git_branch"], "head-with-no-commit": ["git_clean", "git_branch"]}.get(case, [])
-    assert _ids(held) == ["live_run", *(name for name in _ids(plain) if name not in left_out)]
+    assert _ids(held) == [blocker, *(name for name in _ids(plain) if name not in left_out)]
     assert {"head-with-no-commit": "git_unborn", "in-no-repository": "git_repo"}.get(case, "framework_present") in _ids(held)
     assert held["checks"] == plain["checks"]
 
@@ -244,10 +250,11 @@ def test_blocker_names_ways_on(case, launch_repository, tmp_path, monkeypatch):
 # ---------------------------------------------------------------------------
 
 # Preflight's own test for a call it can tell the process of, and a copy that takes the chain of the repository alone.
-_KNOWS_ITS_CALL = "    if call is None or call.claude is None:\n        return None\n"
+_KNOWS_ITS_CALL = "    if call is None:\n        return None, None\n"
 _FROM_THE_CHAIN_ALONE = (
-    "    if not (common_dir := _place(project_root).common_dir):\n        return None\n    call = _Call(common_dir, None, None)\n"
+    "    if not (common_dir := _place(project_root).common_dir):\n        return None, None\n    call = _Call(common_dir, None, None)\n"
 )
+_KNOWS_ITS_PROCESS = "    if call.claude is None:\n        return None, None\n"
 # A walk that finds no `claude` process where the environment says so, and a call that has a slot and no such process.
 _WALKS = "            if len(chain) > 1 and entry.name == _CLAUDE:\n"
 _WALKS_PAST = '            if len(chain) > 1 and entry.name == _CLAUDE and "SAMPLE_NO_CLAUDE" not in os.environ:\n'
@@ -259,7 +266,7 @@ _WITHOUT_PROCESS = ("no-handoff-slot", "no-claude-process-above", "a-slot-and-no
 @pytest.mark.parametrize("case", [*_WITHOUT_PROCESS, *(f"seeded-{case}" for case in _WITHOUT_PROCESS)])
 def test_no_blocker_without_own_process(case, launch_repository, tmp_path):
     kind, seeded = case.removeprefix("seeded-"), case.startswith("seeded-")
-    changes = [(_KNOWS_ITS_CALL, _FROM_THE_CHAIN_ALONE)] if seeded else []
+    changes = [(_KNOWS_ITS_CALL, _FROM_THE_CHAIN_ALONE), (_KNOWS_ITS_PROCESS, "")] if seeded else []
     changes += [(_TELLS, _TELLS_NONE)] if kind == "a-slot-and-no-claude-process" else []
     scripts = _kernel(tmp_path, *changes, script=_PREFLIGHT)
     if kind == "no-claude-process-above":
@@ -331,12 +338,17 @@ def test_a_blocker_names_no_undecided_run(launch_repository, tmp_path):
         assert _ids(_reported(done)) == ["live_run"] and done.stderr == ""
 
 
+@pytest.mark.parametrize("branch", ["on-the-epic-branch", "on-a-protected-branch"])
 @pytest.mark.parametrize("case", ["a-damaged-line", "a-folder-in-its-place", "a-newer-release-wrote-it"])
-def test_a_history_that_does_not_read(case, launch_repository, tmp_path):
-    """No blocker, and one line that leaves it to the launch, which such a history refuses."""
+def test_a_history_that_does_not_read(case, branch, launch_repository, tmp_path):
+    """The live run's work is in the tree, and nothing says so but the chain; the launch refuses there too."""
     world = _World(launch_repository, tmp_path)
     with _open(world) as first, _open(world) as second:
         first.made(world.call(), world.start_of(_FIRST))
+        _work_in_progress(world)
+        if branch == "on-a-protected-branch":
+            world.git(world.repo, "switch", "-q", "main")
+        _declare(world)
         if case == "a-damaged-line":
             world.chain_file.write_text("sample\n" + world.chain_file.read_text(encoding="utf-8"), encoding="utf-8")
         elif case == "a-newer-release-wrote-it":
@@ -344,12 +356,32 @@ def test_a_history_that_does_not_read(case, launch_repository, tmp_path):
         else:
             world.chain_file.unlink()
             world.chain_file.mkdir()
+        before = world.files()
         done = second.does(_check(world))
-        assert "live_run" not in _ids(_reported(done))
-        [line] = done.stderr.splitlines()
-        assert "the launch decides" in line and world.chain_file.name in line
+        report = _reported(done)
+        assert _ids(report) == ["run_history"] and done.stderr == ""
+        [blocker] = report["blockers"]
+        assert blocker == {**_BLOCKER, "id": "run_history", "detail": blocker["detail"]} and "\n" not in blocker["detail"]
+        assert blocker["detail"].startswith("Preflight cannot tell whether another Epic is being run in this checkout") and str(world.chain_file) in blocker["detail"]
+        on = "main" if branch == "on-a-protected-branch" else f"ultracode/epic-{_EPIC}"
+        assert (report["checks"]["git_clean"], report["checks"]["git_branch"], report["launch"]) == (False, on, {"waits_on": ["run_history"]})
+        assert _changed_files(before, world.files(), world) == []
         refused = second.does(world.launch())
         assert refused.returncode == 1 and world.chain_file.name in refused.stderr
+
+
+@pytest.mark.parametrize("case", ["absent", "empty"])
+def test_a_history_that_is_not_there(case, launch_repository, tmp_path):
+    """It reads as one that names no run, so the tree is this pass's to clear: the limit the documentation states."""
+    world = _World(launch_repository, tmp_path)
+    with _open(world) as first, _open(world) as second:
+        first.made(world.call())
+        _work_in_progress(world)
+        if case == "absent":
+            world.chain_file.unlink()
+        else:
+            world.chain_file.write_text("", encoding="utf-8")
+        assert _ids(_reported(second.does(_check(world)))) == ["git_clean"]
 
 
 @pytest.mark.parametrize("case", ["a-repository-no-launch-pinned", "a-project-in-no-repository"])
@@ -366,7 +398,7 @@ def test_says_nothing_where_no_launch_pinned(case, launch_repository, tmp_path):
     _records()
     import preflight_check
 
-    assert preflight_check._live_run_words(None, project, _OTHER) is None
+    assert preflight_check._live_run_words(None, project, _OTHER) == (None, None)
 
 
 # ---------------------------------------------------------------------------
