@@ -194,7 +194,9 @@ a copy as broken, which refuses the close as above.
 the close is refused, each reason on stderr too. Made again in the same session,
 the call judges an Epic that is not closed yet once more, whether or not its run
 has ended, and writes nothing where the Epic is closed. In a session with no run
-``epic_close`` is null and the exit code 0. Stdlib only.
+``epic_close`` is null and the exit code 0, but where the pin library reads the pin as
+broken, or cannot read it: the close is refused there, its ``epic`` null, no run is
+ended, and the exit code is 1. Stdlib only.
 """
 
 from __future__ import annotations
@@ -1101,7 +1103,7 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="With --end, close the Epic of the session's run too, where the pin library does not read the "
         "repository's pin as broken, its roll-up passes and its branch's latest remediation commit has a story start "
-        "after it. A refused close exits 1, the run ended all the same.",
+        "after it. A refused close exits 1, the run ended all the same where the session has one.",
     )
     args = parser.parse_args(argv)
     needed = {"--epic": args.epic, "--profile": args.profile, "--mode": args.mode}

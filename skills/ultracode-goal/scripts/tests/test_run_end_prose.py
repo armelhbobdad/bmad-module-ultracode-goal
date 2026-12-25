@@ -511,6 +511,10 @@ _CLOSE_SITES = {
         _refusal_reported("exits 1", "the run has ended all the same, so do not make it again for that"),
         (_FINALIZE, "so do not make it again for that", "so make it again"),
     ),
+    "a-refusal-that-ended-no-run": (
+        _refusal_reported("Only where the `epic` of `epic_close` is null has the call ended no run", "one it could not find stays open"),
+        (_FINALIZE, "Only where the `epic` of `epic_close` is null has the call ended no run", "The call has then ended the run"),
+    ),
     "no-other-stage-closes-the-epic": (_made_nowhere_else, (_PREFLIGHT, "with `--end` as its only argument", "with `--end --epic-close`")),
 }
 
