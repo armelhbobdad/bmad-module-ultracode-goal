@@ -274,7 +274,9 @@ false, epics: []), not an error — rollup still exits 0.
 Resume-manifest mode (`--assert-armed`): the one deterministic read a resumed
 run makes in place of the tool-action-per-fact environment sweep the resume
 rule otherwise costs (references/execute.md, resume). It asserts the epic
-branch, both hooks with the all-tools PreToolUse matcher, `"onFailure":
+branch (with --story the one of that story's own Epic, whose number its key
+starts with, which `checks.branch.expected` names; else any under the prefix),
+both hooks with the all-tools PreToolUse matcher, `"onFailure":
 "block"` on every guard item (an arming made by UCG 3.x or earlier has none,
 and its resume re-arms the hooks through the launch it owes, before this call,
 unless a reason that is the operator's to fix holds that launch and stands
@@ -430,11 +432,11 @@ passes then, and a start stops as `failed_round_stop` below says. A start that f
 the record lost leaves no entry, so nothing counts how many did.
 The check of the branch tips compares where each branch stands with where the
 segment's tip record says it stood. It judges the protected branches the segment
-launch recorded, the branch checked out where the check of the branch passes, and
-every Epic branch that record gives a commit for, whatever is checked out: the one
-the launch named, one `run_launch.py` created, one that took a remediation commit,
-one an earlier story start was about and one a tip ruling that wrote the record anew
-found there. Of each it reads the local ref and the
+launch recorded and every Epic branch that record gives a commit for, whatever is
+checked out: the one the launch named, one `run_launch.py` created, one that took a
+remediation commit, one an earlier story start was about and one a tip ruling that
+wrote the record anew found there. It reads the branch of the story's own Epic too. Of
+each it reads the local ref and the
 copy the last fetch left of the remote the segment's record names; `tips` holds
 what it read, from one listing. A ref is judged from the last commit that record
 gave for it, by the segment-open entry, a story start, the entry of a branch's
@@ -450,9 +452,11 @@ that it was deleted since, which is a move, even where it was made again at the
 same commit; where a story start had found it gone, the creation adds nothing to
 that. And a close of its Epic explains any move of an Epic branch or of its copy,
 a deletion among them: a close the Epic-close log holds with a time in a later
-second than the latest entry of four kinds that gave a commit for that ref: the
-segment-open entry, a creation, a remediation commit, or the start of a story of
-that same Epic, which takes the Epic up again. The start of another Epic's story
+second than the latest entry of four kinds: the
+segment-open entry, a creation or a remediation commit that gave a commit for that
+ref, or a start of a story of that same Epic, which takes the Epic up again whether or
+not it could judge. The start of another story, one of another Epic that first tells of
+a move of that ref or one whose key names no Epic,
 gives a commit to judge from, as a tip ruling does, and neither keeps an earlier
 close from explaining what comes after it, also where such a start is the first
 entry to give a commit for that ref. A tip ruling that wrote a lost record anew opens it as a launch does, with a segment-open entry: a close
@@ -565,11 +569,12 @@ reading of that record to its entry there. The entry holds:
     (lib/ucg_records.py, latest_process);
   - the pin digest, null where the pin cannot be read;
   - under `tips`, a part of what the check of the branch tips read, and no second
-    reading: the commit each protected branch, the branch checked out and the
+    reading: the commit each protected branch and the
     start's own Epic branch points at, by its name, and each one's copy of the
     remote the segment's record names, by the full name of the ref, null for one
-    that does not exist. The start's own Epic branch is the one checked out where
-    the check of the branch passes, else the one the segment launch named. Of
+    that does not exist. The start's own Epic branch is the one of its story's Epic,
+    whatever is checked out. A story whose key names no Epic has the one checked out
+    where the check of the branch passes, else the one the segment launch named. Of
     another Epic's branch the entry holds a ref only where this start is the first
     to tell of a move of it, or finds it there after a start that found it gone:
     the next start then judges from here. The entry leaves any other out, since the
@@ -3271,12 +3276,11 @@ _ASK_THE_HOST = "it went forward, and only the code host can explain that"
 
 class _TipRef(NamedTuple):
     """A ref a story start reads: the plain name of its branch; the remote it is the copy of, None for the local branch;
-    whether that branch is a protected one, which an Epic branch is not; and whether its moves are judged."""
+    and whether that branch is a protected one, which an Epic branch is not."""
 
     branch: str
     remote: str | None
     protected: bool
-    judged: bool
 
     @property
     def ref(self) -> str:
@@ -3291,9 +3295,10 @@ class _TipRef(NamedTuple):
 class _Step(NamedTuple):
     """A move of a ref from the commit `base` to the commit `to`, each None where there is none: the `source` that gave
     `base`, an entry of the tip record or a ruling; `since`, the entries a close of the branch's Epic must come after to
-    explain the move, each of which gave a commit for the ref: under the id of an Epic the latest start of one of its
-    stories, and under _ANY_EPIC the latest entry of a creation or a remediation commit, else the segment-open entry; and
-    `recreated`, whether an entry shows that the branch was deleted and created again between the two."""
+    explain the move, None where no entry gave a commit for the ref: under the id of an Epic the latest start of one of its
+    stories, and under _ANY_EPIC the latest entry of a creation or a remediation commit, else the segment-open entry where
+    that one gave a commit; and `recreated`, whether an entry shows that the branch was deleted and created again between
+    the two."""
 
     base: str | None
     to: str | None
@@ -3430,18 +3435,12 @@ def _branch_of(key: str, names) -> str:
     return max(beside or [key], key=len)
 
 
-def _judged_tips(entry: dict, names: list[str]) -> dict:
+def _judged_tips(entry: dict) -> dict:
     """The commits the story-start entry `entry` gives a later start to judge from, by the name it holds each under. None
     of an entry whose REDs or whose tips do not read, or in which the check of the tips says that something could not be
-    told: that start did not judge every branch, and what it left out would pass unjudged. Of a start whose check of the
-    branch failed, those of the branches `names` alone, the protected ones and the Epic branches the record told of by
-    then: any other branch checked out was not judged."""
+    told: that start did not judge every branch, and what it left out would pass unjudged."""
     held, tips = _tip_reds(entry), entry.get("tips")
-    if held is None or not all(map(_is_incident, held)) or not isinstance(tips, dict):
-        return {}
-    if all(red.get("check") != "branch" for red in entry["reds"]):
-        return tips
-    return {key: tip for key, tip in tips.items() if _branch_of(key, (*tips, *names)) in names}
+    return tips if held is not None and all(map(_is_incident, held)) and isinstance(tips, dict) else {}
 
 
 def _own_move(entry: dict, protected: list[str]) -> tuple[str, str | None, str] | None:
@@ -3486,7 +3485,8 @@ def _tip_stands(entries: list[dict], rulings: list[dict]) -> tuple[dict[str, _St
     where that move begins, and for a creation, where the record last shows the branch there, the one to where it was
     created. A ruling closes an incident only where it says at which commit it accepts that ref. It accepts what the latest
     start that judged the ref found, so it takes back nothing an entry after that start says; and it changes none of the
-    entries a close must come after (_Step)."""
+    entries a close must come after (_Step). A start of a story takes its Epic up again: a close of that Epic must come after
+    it, whether or not that start could judge, and gave a commit."""
     stands: dict[str, _Stand] = {}
     known, closed = set(), set()
     opened = launch_steps.opening_entry(entries)
@@ -3497,10 +3497,10 @@ def _tip_stands(entries: list[dict], rulings: list[dict]) -> tuple[dict[str, _St
         seen = tip if _is_commit(tip) else None
         held = stands.get(ref, _Stand())._replace(seen=seen, there=seen is not None, later=None)
         if seen is not None and source is not None:
-            # The segment-open entry counts for whichever Epic the branch is of, and a start for the Epic of its story alone:
-            # no close asks for the start of another Epic's story, or of one whose key names none.
-            epic = _ANY_EPIC if source is opened else _epic_id_of(str(source.get("story")))
-            held = held._replace(base=seen, source=source, since={**(held.since or {}), epic: source}, given=True)
+            # The segment-open entry counts for whichever Epic the branch is of. A start counts for the Epic of its story
+            # alone, and is added below.
+            since = {_ANY_EPIC: source} if source is opened else held.since or {}
+            held = held._replace(base=seen, source=source, since=since, given=True)
         stands[ref] = held
 
     def moved(branch: str, old: str | None, new: str, source: dict) -> None:
@@ -3531,8 +3531,11 @@ def _tip_stands(entries: list[dict], rulings: list[dict]) -> tuple[dict[str, _St
                     # It judged this ref, which is judged from here, even where it could not judge another.
                     judged(incident["ref"], entry["tips"].get(incident["ref"].removeprefix(_LOCAL_BRANCH)), entry)
                 known.add(_identity(incident))
-            for key, tip in _judged_tips(entry, _branches_on_record(stands)).items():
+            for key, tip in _judged_tips(entry).items():
                 judged(_ref_of(key), tip, entry)
+            if epic := _epic_id_of(str(entry.get("story"))):
+                again = {ref: {**held.since, epic: entry} for ref, held in stands.items() if held.since is not None}
+                stands.update({ref: stands[ref]._replace(since=since) for ref, since in again.items()})
         elif move := _own_move(entry, protected):
             moved(*move, entry)
         sha256 = pin_common.entry_hash(entry) if rulings else None
@@ -3574,22 +3577,16 @@ def _remote_in_use(common_dir: Path, segment: str) -> _Remote | None:
     return _Remote(name, address if isinstance(address, str) and address != name else None)
 
 
-def _tip_refs(
-    epic: str | None, protected, remote: str | None, others=(), current: str | None = None, sound: bool = True
-) -> dict[str, _TipRef]:
+def _tip_refs(epic: str | None, protected, remote: str | None, others=()) -> dict[str, _TipRef]:
     """The refs a story start reads, by the name an entry holds each under: of the Epic branch `epic`, of the branches
-    `protected`, of `others`, the branches the record tells of, and of `current`, the branch checked out, which git names
-    HEAD where there is none, the local ref and the copy of `remote`. A name that is protected and another too is
-    protected. The moves of each are judged, whatever is checked out, but for a `current` that is none of the others: it
-    counts as an Epic branch, whose moves are judged only where `sound`, the check of the branch, passes."""
-    branches = {} if epic is None else {epic: (False, True)}
-    branches.update({name: (True, True) for name in protected})
+    `protected` and of `others`, further Epic branches, the local ref and the copy of `remote`. A name that is protected and
+    another too is protected. The moves of each are judged, whatever is checked out."""
+    branches = {} if epic is None else {epic: False}
+    branches.update({name: True for name in protected})
     for name in others:
-        branches.setdefault(name, (False, True))
-    if current and current != "HEAD":
-        branches.setdefault(current, (False, sound))
+        branches.setdefault(name, False)
     places = (None,) if remote is None else (None, remote)
-    refs = [_TipRef(branch, place, *kept) for branch, kept in branches.items() for place in places]
+    refs = [_TipRef(branch, place, kept) for branch, kept in branches.items() for place in places]
     return {ref.key: ref for ref in refs}
 
 
@@ -3675,9 +3672,9 @@ def _closed_since(closes: list[tuple[str, str, datetime]], branch: str, since: d
     """Whether one of `closes` (_epic_closes) is of the Epic of `branch` and was written after the entry of `since`, as a step
     holds them, that it must come after: the latest start of a story of that Epic, or where there is none the one every
     close must come after. One of that entry's own second is not known to come after it, and none is where the entry holds
-    no time that reads. Where `since` holds starts of other Epics' stories alone, there is none it must come after, and any
-    close of that Epic explains the move; none does where `since` holds no entry."""
-    for epic, name, closed in closes if since else ():
+    no time that reads. Where starts of other Epics' stories alone gave a commit for the ref, `since` holds no entry it must
+    come after, and any close of that Epic explains the move; none does where `since` is None."""
+    for epic, name, closed in closes if since is not None else ():
         if name != branch:
             continue
         entry = since.get(epic, since.get(_ANY_EPIC))
@@ -3846,7 +3843,7 @@ def _new_moves(
     moves, untold = [], []
     for key, ref in refs.items():
         now, held = tips[key], stands.get(ref.ref)
-        if not ref.judged or held is None:
+        if held is None:
             continue
         if not ref.protected and not held.given:
             continue
@@ -3948,10 +3945,10 @@ def _untold_ruling(common_dir: Path, record: launch_steps.TipRecord) -> str:
 
 
 def _assert_branch_tips(project_root: Path, place: _Place, branch: dict, read: _TipRead) -> dict:
-    """The check of the branch tips every story start runs on a pinned repository: the commits the Epic branch, the
-    protected branches, the branch checked out and each further Epic branch the segment's tip record tells of stand at,
-    with the remote's copy of each, compared with those that record holds (_tip_stands). `branch` is the check of the
-    branch beside it, and `read` what the call read of that record.
+    """The check of the branch tips every story start runs on a pinned repository: the commits the Epic branch the launch
+    named, the protected branches, the start's own Epic branch (_own_branch) and each further Epic branch the segment's tip
+    record tells of stand at, with the remote's copy of each, compared with those that record holds (_tip_stands). `branch`
+    is the check of the branch beside it, and `read` what the call read of that record.
 
     It holds the `kind` of its REDs; whether it was `asked`, false on a repository with no pin witness and in no
     repository, where it is ok; the `tips` it read, by the name a story-start entry holds each under, of which that entry
@@ -3980,8 +3977,8 @@ def _assert_branch_tips(project_root: Path, place: _Place, branch: dict, read: _
     entries, remote = record.entries, _remote_in_use(common_dir, segment)
     epic, protected = _named_branches(record.opened)
     # The rulings name no branch the entries do not.
-    others = _branches_on_record(_tip_stands(entries, [])[0])
-    refs = _tip_refs(epic, protected, None if remote is None else remote.name, others, branch["current"], branch["ok"])
+    others = [name for name in (*_branches_on_record(_tip_stands(entries, [])[0]), _own_branch(entries, branch)) if name is not None]
+    refs = _tip_refs(epic, protected, None if remote is None else remote.name, others)
     tips, unread = _read_tips(project_root, refs), []
     open_there: list[str] = []
     if tips is None and not branch["ok"]:
@@ -4009,18 +4006,25 @@ def _assert_branch_tips(project_root: Path, place: _Place, branch: dict, read: _
     return {**check, "ok": not found and not check[_CODE_HOST] and not unread}
 
 
-def _own_tips(entries: list[dict], branch: dict, check: dict) -> tuple[str | None, dict]:
-    """The Epic branch a story start is about, and the part of the tips of `check`, its check of the branch tips, that its
-    entry holds, `entries` being the tip record before it and `branch` its check of the branch.
+def _own_branch(entries: list[dict], branch: dict) -> str | None:
+    """The Epic branch a call is about, `entries` being the tip record before it and `branch` its check of the branch: the
+    one of the Epic of its story, whatever is checked out. A call with no story, and one whose key names no Epic, is about
+    the branch checked out where the check of the branch passes, else about the one the segment's launch named."""
+    if branch["expected"] is not None:
+        return branch["expected"]
+    return branch["current"] if branch["ok"] else _named_branches(launch_steps.opening_entry(entries))[0]
 
-    That Epic branch is the one checked out where the check of the branch passes, else the one the segment's launch named.
-    The entry holds the tips of it, of each protected branch and of the branch checked out, each with its remote's copy;
-    and of another Epic's branch each ref with a move this start is the first to tell of, and each with an open incident
-    that is there where the latest start to tell of it found it gone, so that the next start judges from here. It holds no
-    other tip of another Epic's branch, which that Epic's own run may still write again."""
+
+def _own_tips(entries: list[dict], branch: dict, check: dict) -> tuple[str | None, dict]:
+    """The Epic branch a story start is about (_own_branch), and the part of the tips of `check`, its check of the branch
+    tips, that its entry holds, `entries` being the tip record before it and `branch` its check of the branch.
+
+    The entry holds the tips of that branch and of each protected one, each with its remote's copy; and of another Epic's
+    branch each ref with a move this start is the first to tell of, and each with an open incident that is there where the
+    latest start to tell of it found it gone, so that the next start judges from here. It holds no other tip of another
+    Epic's branch, checked out or not, which that Epic's own run may still write again."""
     tips = check["tips"] or {}
-    epic, protected = _named_branches(launch_steps.opening_entry(entries))
-    own = branch["current"] if branch["ok"] else epic
+    protected, own = _named_branches(launch_steps.opening_entry(entries))[1], _own_branch(entries, branch)
     told, stands = set(map(_identity, tip_incidents(entries))), _tip_stands(entries, [])[0]
 
     def first_here(incident: dict) -> bool:
@@ -4029,7 +4033,7 @@ def _own_tips(entries: list[dict], branch: dict, check: dict) -> tuple[str | Non
         return _identity(incident) not in told or (there is not None and held.seen != held.base)
 
     moved = {incident["ref"] for incident in check["found"] if first_here(incident)}
-    kept = {own, branch["current"], *protected}
+    kept = {own, *protected}
     return own, {key: tip for key, tip in tips.items() if _branch_of(key, tips) in kept or _ref_of(key) in moved}
 
 
@@ -4160,13 +4164,18 @@ def _pin_reasons(project_root: Path, place: _Place, pin: dict, broken: bool) -> 
 
 
 def _assert_branch(
-    project_root: Path, epic_branch_prefix: str, protected: tuple[str, ...]
+    project_root: Path, epic_branch_prefix: str, protected: tuple[str, ...], story: str | None = None
 ) -> dict:
+    """The check of the branch checked out: an Epic branch, under `epic_branch_prefix` and none of `protected`, and for a
+    call that names a `story` whose key names its Epic, the branch of that very Epic, which `expected` holds."""
     branch = _git_branch(project_root)
-    ok = bool(branch) and branch.startswith(epic_branch_prefix) and branch not in protected
+    epic = None if story is None else _epic_id_of(story)
+    own = None if epic is None else f"{epic_branch_prefix}{epic}"
+    ok = bool(branch) and branch.startswith(epic_branch_prefix) and branch not in protected and own in (None, branch)
     return {
         "current": branch,
         "expected_prefix": epic_branch_prefix,
+        "expected": own,
         "protected": list(protected),
         "ok": ok,
     }
@@ -4465,7 +4474,7 @@ def build_assert_armed(
     trace_output: Path | None,
     call: _Call | None = None,
 ) -> dict:
-    branch = _assert_branch(project_root, epic_branch_prefix, protected)
+    branch = _assert_branch(project_root, epic_branch_prefix, protected, story)
     place = _place(project_root)
     hooks = _assert_hooks(project_root, place)
     hook_env = _assert_hook_env(project_root, asked=place == _Place(None))
@@ -4528,10 +4537,11 @@ def build_assert_armed(
     if guards is not None:
         reasons.append(guards)
     if not branch["ok"]:
-        reasons.append(
-            "branch %r is not an epic branch under prefix %r (or is protected)"
-            % (branch["current"], epic_branch_prefix)
-        )
+        current, own = branch["current"], branch["expected"]
+        if own is not None and current and current.startswith(epic_branch_prefix) and current not in protected:
+            reasons.append("branch %r is not the branch of the Epic of the story %s, which is %r" % (current, story, own))
+        else:
+            reasons.append("branch %r is not an epic branch under prefix %r (or is protected)" % (current, epic_branch_prefix))
     if not hooks["ok"]:
         if not hooks["settings_readable"]:
             reasons.append("settings.local.json is missing or unreadable; hooks NOT armed")

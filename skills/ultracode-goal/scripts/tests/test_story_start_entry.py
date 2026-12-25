@@ -405,15 +405,18 @@ def test_tips_of_each_branch(launch_repository, tmp_path):
     second = helper.commit(_touched(pinned.repo, "sample-second.txt"), "Sample second")
     # A tag may bear a branch's name: the tip is the branch's.
     pinned.git("tag", "main")
-    pinned.made(pinned.start(_FIRST))
+    pinned.made(pinned.start("62-1-sample-story"))
     protected = {"main": main, "sample-release": None}
     assert len({main, first, second}) == 3
     # The branch of the other Epic, which the launch named, is another run's: this start holds no tip of it.
     assert pinned.starts()[-1]["tips"] == {**protected, "ultracode/epic-62": second}
-    # A detached HEAD is on no branch: its name stands for none, and the start's own Epic branch is the one the launch named.
-    pinned.git("checkout", "-q", "--detach")
-    assert pinned.session(pinned.start(_FIRST)).done.returncode == 1
-    assert pinned.starts()[-1]["tips"] == {**protected, _EPIC_BRANCH: first}
+    # Nor does a start of each Epic hold a tip of the other's from another branch, or from a detached HEAD, whose name
+    # stands for no branch.
+    for where in (("main", "--"), ("--detach", "ultracode/epic-62")):
+        pinned.git("checkout", "-q", *where)
+        for story, own in ((_FIRST, {_EPIC_BRANCH: first}), ("62-1-sample-story", {"ultracode/epic-62": second})):
+            assert pinned.session(pinned.start(story)).done.returncode == 1
+            assert pinned.starts()[-1]["tips"] == {**protected, **own}
 
 
 def _touched(repo: Path, name: str) -> Path:
@@ -1204,7 +1207,7 @@ def _readings(pinned: _Pinned, run: dict, guard) -> dict:
         "tip-record": [whole.entries, whole.lost, whole.untold],
         "tip-incidents": [preflight_check.tip_incidents(whole.entries), open_incidents],
         "tip-stands": {ref: [stand.base, stand.seen, stand.there] for ref, stand in stands.items()},
-        "judged-tips": [preflight_check._judged_tips(entry, ["main"]) for entry in whole.entries],
+        "judged-tips": [preflight_check._judged_tips(entry) for entry in whole.entries],
         "starts-of-the-listing": [[start.segment, start.entry, start.rounds] for start in resolve_write._starts_in(common, segment)],
         "closing-of-the-run": run_launch._closing(common, launch, run),
         "starts-of-the-epic": [run_launch._starts_a_story_of("61", entry) for entry in whole.entries],

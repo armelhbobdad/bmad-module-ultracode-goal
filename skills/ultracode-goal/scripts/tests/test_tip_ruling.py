@@ -1030,7 +1030,7 @@ def test_ruling_writes_record_anew(case, launch_repository, tmp_path):
         opened = _is_the_new_record(pinned, printed, why, kept.name, before=before)
         assert [entry["entry"] for entry in _lines(pinned.step_log)] == [_RULING, _RULING]
     _quiet(_first_start(pinned, opened), pinned, *more)
-    _quiet(pinned.story_start(story=_SECOND), pinned, *more)
+    _quiet(pinned.story_start(story=pinned.story_here(2)), pinned, *more)
     given = pinned.sha256()
     moved = _incident(_MAIN, *pinned.rewrite(), given, _REWRITTEN)
     _is_red(pinned.story_start(), pinned, moved, more=more)

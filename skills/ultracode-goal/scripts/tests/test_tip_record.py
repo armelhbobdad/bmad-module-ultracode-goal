@@ -123,6 +123,8 @@ _LATER_EPIC = "62"
 _LATER = f"ultracode/epic-{_LATER_EPIC}"
 _LATER_REF, _THERE_LATER = f"refs/heads/{_LATER}", f"refs/remotes/origin/{_LATER}"
 _LATER_FIRST, _LATER_SECOND = "62-1-sample-story", "62-2-sample-story"
+# One whose key names no Epic: it is started on whichever Epic branch is checked out.
+_NO_EPICS = "sample-story"
 # The sessions of a run beside the one each call has of itself: of the later Epic's run, of a second run of an Epic, and
 # one that belongs to no run, which no story start keeps from a remediation commit.
 _LATER_RUN, _NEXT_RUN, _IN_NO_RUN = "sample-later-run", "sample-next-run", "sample-session-of-no-run"
@@ -334,8 +336,8 @@ def _deleted_and_made_again(pinned: _Epics, how: str, where: str, between: bool,
 
 def _told_of(pinned: _Epics, incidents: list[dict], more: tuple[str, ...]) -> None:
     """The check of the test: each start tells of `incidents`, and the segment counts those and no other."""
-    for story in (_SECOND, _THIRD):
-        _is_red(pinned.story_start(story=story), pinned, *incidents, more=more)
+    for number in (2, 3):
+        _is_red(pinned.story_start(story=pinned.story_here(number)), pinned, *incidents, more=more)
         assert _incidents_of(pinned) == incidents
 
 
@@ -543,7 +545,7 @@ def test_epic_branch_deleted_red(case, launch_repository, tmp_path):
     incident = _DELETIONS[case](pinned)
     _the_deletion_is_told(pinned.story_start(), pinned, incident)
     # And the start after it, which finds no second one.
-    _is_red(pinned.story_start(story=_SECOND), pinned, incident, more=(_LATER,))
+    _is_red(pinned.story_start(story=pinned.story_here(2)), pinned, incident, more=(_LATER,))
     assert _incidents_of(pinned) == [incident]
 
 
@@ -589,8 +591,8 @@ def test_epic_branch_deleted_names_exit(case, launch_repository, tmp_path):
     assert "Way out: a tip ruling in `/ucg-resolve`, " in said and "It counts as one integrity incident of the segment, and stays counted." in said
     # The way out, taken.
     _accepted(pinned, (_EPIC_REF, pinned.at(_EPIC_REF)))
-    for story in (_SECOND, _THIRD):
-        _quiet(pinned.story_start(story=story), pinned, *more)
+    for number in (2, 3):
+        _quiet(pinned.story_start(story=pinned.story_here(number)), pinned, *more)
         assert _incidents_of(pinned) == [incident]
 
 
@@ -625,8 +627,8 @@ def test_auto_delete_on_merge_red(case, launch_repository, tmp_path):
     assert _incidents_of(pinned) == incidents
     _accepted(pinned, *((incident["ref"], pinned.at(incident["ref"])) for incident in incidents))
     assert _incidents_of(pinned) == incidents
-    for story in (_SECOND, _THIRD):
-        _quiet(pinned.story_start(story=story), pinned, *more)
+    for number in (2, 3):
+        _quiet(pinned.story_start(story=pinned.story_here(number)), pinned, *more)
         assert _incidents_of(pinned) == incidents
 
 
@@ -645,7 +647,7 @@ def test_deleted_seen_from_another_checkout(where, launch_repository, tmp_path):
     else:
         pinned.git("checkout", "-q", *(("main",) if where == "a-protected-branch" else ("--detach", "main")))
         incident = pinned.delete(_LATER_REF)
-    seen = pinned.story_start()
+    seen = pinned.story_start(story=_FIRST)
     assert (seen.failing, _checked(seen)["found"], _told(seen)) == (["branch", _CHECK], [incident], [_reason(incident)]), seen.out["reasons"]
     assert pinned.starts()[-1]["tips"] == {_EPIC_BRANCH: pinned.at(_EPIC_REF), "main": pinned.at(_MAIN), "master": None, _LATER: None}
     pinned.git("symbolic-ref", "HEAD", _EPIC_REF)
@@ -698,26 +700,35 @@ def _deleted_after_a_start_of_the_next_run(pinned: _Epics) -> tuple[str, ...]:
     return (_LATER,)
 
 
-def _started_for_the_later_epic(pinned: _Epics, *, story: str = _LATER_FIRST, failing: tuple[str, ...] = ()) -> None:
-    """A start of `story`, which is none of the closed Epic's, in a later second than the close. It gives the commit of the
-    closed Epic's branch all the same, and is RED for nothing beside `failing`."""
+def _started_for_the_later_epic(pinned: _Epics) -> None:
+    """A start of the later Epic's first story, in a later second than the close and not on that Epic's branch: it is RED for
+    the branch alone, and gives no commit of the closed Epic's."""
     _after(pinned.closes()[-1]["written_at"])
-    seen = pinned.story_start(story=story)
-    assert (seen.failing, _checked(seen)["found"]) == ([*failing], []), seen.out["reasons"]
+    seen = pinned.story_start(story=_LATER_FIRST)
+    assert (seen.failing, _checked(seen)["found"]) == (["branch"], []), seen.out["reasons"]
     held = pinned.starts()[-1]
-    assert (held["story"], held["tips"][_EPIC_BRANCH]) == (story, pinned.at(_EPIC_REF))
-    assert held["tips"][_THERE_EPIC] == pinned.at(_THERE_EPIC) is not None
+    assert held["story"] == _LATER_FIRST and not {_EPIC_BRANCH, _THERE_EPIC} & held["tips"].keys()
+
+
+def _started_for_no_epic(pinned: _Epics, branch: str = _EPIC_BRANCH) -> None:
+    """A start of a story whose key names no Epic, in a later second than the close, on the closed Epic's `branch`. It gives
+    the commit of that branch, and is RED for nothing."""
+    _after(pinned.closes()[-1]["written_at"])
+    seen = pinned.story_start(story=_NO_EPICS)
+    assert (seen.failing, _checked(seen)["found"]) == ([], []), seen.out["reasons"]
+    held, there = pinned.starts()[-1]["tips"], f"refs/remotes/origin/{branch}"
+    assert (held[branch], held[there]) == (pinned.at(f"refs/heads/{branch}"), pinned.at(there))
 
 
 def _deleted_after_a_start_on_a_protected_branch(pinned: _Epics) -> tuple[str, ...]:
     pinned.git("checkout", "-q", "main")
-    _started_for_the_later_epic(pinned, failing=("branch",))
+    _started_for_the_later_epic(pinned)
     return _deleted(pinned)
 
 
 def _deleted_after_a_start_on_no_branch(pinned: _Epics) -> tuple[str, ...]:
     pinned.git("checkout", "-q", "--detach")
-    _started_for_the_later_epic(pinned, failing=("branch",))
+    _started_for_the_later_epic(pinned)
     return _deleted(pinned)
 
 
@@ -731,14 +742,14 @@ def _deleted_after_a_start_on_a_new_commit(pinned: _Epics) -> tuple[str, ...]:
     """The branch goes forward after the close, so that start gives a commit no entry before the close gave."""
     old = pinned.at(_EPIC_REF)
     assert pinned.commit("Sample work after the close") != old
-    _started_for_the_later_epic(pinned)
+    _started_for_no_epic(pinned)
     return _deleted(pinned)
 
 
 def _deleted_there_too_after_a_start_on_a_new_commit(pinned: _Epics) -> tuple[str, ...]:
     pinned.commit("Sample work after the close")
     pinned.git("push", "-q", "origin", _EPIC_BRANCH)
-    _started_for_the_later_epic(pinned)
+    _started_for_no_epic(pinned)
     return _deleted_there_too(pinned)
 
 
@@ -752,8 +763,8 @@ _AFTER_THE_CLOSE = {
     "deleted-after-a-start-on-a-protected-branch": _deleted_after_a_start_on_a_protected_branch,
     "deleted-after-a-start-on-no-branch": _deleted_after_a_start_on_no_branch,
     "deleted-after-another-epics-start-made-on-it": _deleted_after_a_start_made_on_it,
-    "deleted-after-another-epics-start-on-a-new-commit": _deleted_after_a_start_on_a_new_commit,
-    "deleted-with-the-remotes-copy-after-another-epics-start": _deleted_there_too_after_a_start_on_a_new_commit,
+    "deleted-after-a-start-of-no-epic-on-a-new-commit": _deleted_after_a_start_on_a_new_commit,
+    "deleted-with-the-remotes-copy-after-a-start-of-no-epic": _deleted_there_too_after_a_start_on_a_new_commit,
 }
 
 
@@ -792,63 +803,64 @@ def _ruled_after_the_close(pinned: _Epics, *, between: bool = False) -> tuple[li
     return incidents, (_LATER,)
 
 
-def _closed_after_another_epics_start_alone(pinned: _Epics) -> tuple[list[dict], tuple[str, ...]]:
-    """The one entry that gives a commit of the branch is a start of another Epic's story, and the close comes after it."""
+def _closed_after_a_start_of_no_epic_alone(pinned: _Epics) -> tuple[list[dict], tuple[str, ...]]:
+    """The one entry that gives a commit of the branch is a start of a story whose key names no Epic, and the close comes
+    after it."""
     pinned.git("checkout", "-q", "-b", _EPIC_BRANCH)
     assert pinned.launch()["created"] is False
-    _quiet(pinned.story_start(story=_LATER_FIRST), pinned)
+    _quiet(pinned.story_start(story=_NO_EPICS), pinned)
     pinned.closed()
     return [], _deleted(pinned)
 
 
-def _closed_with_no_start_of_its_own(pinned: _Epics, *, story: str = _LATER_FIRST, named: bool = True) -> tuple[list[dict], tuple[str, ...]]:
+def _closed_with_no_start_of_its_own(pinned: _Epics, started=_started_for_the_later_epic, *, named: bool = True) -> tuple[list[dict], tuple[str, ...]]:
     """The creation entry alone gives a commit of the branch before the close, as where the Epic's stories were started in an
-    earlier segment. After it comes a start of `story`, whose entry a hand takes the story out of where it is not `named`."""
+    earlier segment. After it comes the start `started`, whose entry a hand takes the story out of where it is not `named`."""
     pinned.launch()
     pinned.commit()
     pinned.git("push", "-q", "origin", _EPIC_BRANCH)
     pinned.closed()
-    _started_for_the_later_epic(pinned, story=story)
+    started(pinned)
     if not named:
         pinned.edit(lambda entry: entry.pop("story"), at=-1)
     return [], _deleted(pinned)
 
 
 def _closed_before_the_first_entry(pinned: _Epics) -> tuple[list[dict], tuple[str, ...]]:
-    """A start of another Epic's story is the first entry to give a commit of the branch, after the close of its own Epic."""
+    """A start of a story whose key names no Epic is the first entry to give a commit of the branch, after the close of its
+    Epic."""
     pinned.git("checkout", "-q", "-b", _EPIC_BRANCH)
     _quiet(pinned.story_start(), pinned)
     _on_the_later_branch(pinned)
     assert pinned.launch(_LATER_EPIC, session=_LATER_RUN)["created"] is False
     close = pinned.closed(_LATER_RUN)
     assert close["epic"] == _LATER_EPIC
-    _after(close["written_at"])
-    _quiet(pinned.story_start(), pinned, _LATER)
+    _started_for_no_epic(pinned, _LATER)
     pinned.git("checkout", "-q", _EPIC_BRANCH)
     pinned.git("branch", "-D", _LATER)
     return [], (_LATER,)
 
 
 def _first_pushed_after_the_last_start(pinned: _Epics) -> tuple[list[dict], tuple[str, ...]]:
-    """No start of the run saw the remote's copy: the branch is pushed once the last one is made, and the next Epic's start,
-    after the close, is the first entry to give a commit of that copy."""
+    """No start of the run saw the remote's copy: the branch is pushed once the last one is made, and a start of no Epic's
+    story, after the close, is the first entry to give a commit of that copy."""
     pinned.launch()
     pinned.commit()
     _quiet(pinned.story_start(), pinned)
     pinned.git("push", "-q", "origin", _EPIC_BRANCH)
     pinned.closed()
     assert all(entry.get("tips", {}).get(_THERE_EPIC) is None for entry in pinned.entries())
-    _started_for_the_later_epic(pinned)
+    _started_for_no_epic(pinned)
     return [], _deleted_there_too(pinned)
 
 
 def _closed_in_the_segment_before(pinned: _Epics) -> tuple[list[dict], tuple[str, ...]]:
-    """The next segment is launched for the next Epic, whose first story is started with the closed one's branch still
+    """The next segment is launched for the next Epic, and a start of no Epic's story made with the closed one's branch still
     checked out."""
     _run_to_its_close(pinned)
     _a_new_segment(pinned, _LATER_EPIC)
     assert _EPIC_BRANCH not in json.dumps(pinned.entries())
-    _started_for_the_later_epic(pinned)
+    _started_for_no_epic(pinned)
     return [], _deleted_there_too(pinned)
 
 
@@ -858,10 +870,10 @@ _OTHER_CLOSES = {
     "deleted-in-the-segment-after-the-close": _closed_in_the_segment_before,
     "deleted-after-a-ruling-given-after-the-close": _ruled_after_the_close,
     "deleted-after-a-ruling-given-after-a-start-of-the-next-run": lambda pinned: _ruled_after_the_close(pinned, between=True),
-    "deleted-where-another-epics-start-alone-gave-the-commit": _closed_after_another_epics_start_alone,
+    "deleted-where-a-start-of-no-epic-alone-gave-the-commit": _closed_after_a_start_of_no_epic_alone,
     "deleted-after-another-epics-start-and-none-of-its-own": _closed_with_no_start_of_its_own,
-    "deleted-after-a-start-of-a-story-that-names-no-epic": lambda pinned: _closed_with_no_start_of_its_own(pinned, story="sample-story"),
-    "deleted-after-a-start-whose-entry-holds-no-story": lambda pinned: _closed_with_no_start_of_its_own(pinned, named=False),
+    "deleted-after-a-start-of-a-story-that-names-no-epic": lambda pinned: _closed_with_no_start_of_its_own(pinned, _started_for_no_epic),
+    "deleted-after-a-start-whose-entry-holds-no-story": lambda pinned: _closed_with_no_start_of_its_own(pinned, _started_for_no_epic, named=False),
 }
 
 
@@ -873,8 +885,8 @@ def test_delete_after_epic_close_passes(case, launch_repository, tmp_path):
         incidents, more = [], _AFTER_THE_CLOSE[case](pinned)
     else:
         incidents, more = _OTHER_CLOSES[case](pinned)
-    for story in (_THIRD, _SECOND):
-        _quiet(pinned.story_start(story=story), pinned, *more)
+    for number in (3, 2):
+        _quiet(pinned.story_start(story=pinned.story_here(number)), pinned, *more)
     assert _incidents_of(pinned) == incidents
 
 
@@ -899,6 +911,30 @@ def test_the_remotes_copy_of_an_epic_taken_up_again(launch_repository, tmp_path)
     incident = _incident(_THERE_EPIC, pinned.at(_THERE_EPIC), None, pinned.sha256(), _EPIC_GONE)
     pinned.git("push", "-q", "origin", f":{_EPIC_REF}")
     _is_red(pinned.story_start(story=_THIRD, session_id=_NEXT_RUN), pinned, incident)
+    assert _incidents_of(pinned) == [incident]
+
+
+@pytest.mark.parametrize("judges", [True, False], ids=["by-a-start-that-judges", "by-one-that-cannot"])
+def test_a_closed_epic_taken_up_again(judges, launch_repository, tmp_path):
+    """A start of a story of the closed Epic ends what the close explains, whether or not it could judge: a deletion after it
+    is a RED."""
+    pinned = _Epics(launch_repository, tmp_path, branch=False)
+    pinned.launch()
+    pinned.commit()
+    _quiet(pinned.story_start(), pinned)
+    given, old = pinned.sha256(), pinned.at(_EPIC_REF)
+    _after(pinned.closed()["written_at"])
+    assert pinned.launch(session=_NEXT_RUN)["created"] is False
+    if judges:
+        _quiet(pinned.story_start(story=_THIRD, session_id=_NEXT_RUN), pinned)
+        given = pinned.sha256()
+    else:
+        further = pinned.commit()
+        assert _checked(_uncompared_start(pinned, "rev-list", 128))["unread"] == [_cannot_compare(_EPIC_REF, old, further)]
+    _on_the_later_branch(pinned)
+    pinned.git("branch", "-D", _EPIC_BRANCH)
+    incident = _incident(_EPIC_REF, old, None, given, _EPIC_GONE)
+    _is_red(pinned.story_start(), pinned, incident, more=(_LATER,), moved=(_EPIC_REF,))
     assert _incidents_of(pinned) == [incident]
 
 
@@ -1410,7 +1446,15 @@ def test_epic_remote_tracking_rewrite_red(case, launch_repository, tmp_path):
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("case", ["one-start-between", "three-starts-between", "a-second-rewrite-between", "an-amend-before-the-first-runs-start"])
+# Where the second run's checkout is at the start it makes between a commit of the first run and its amend.
+_ELSEWHERE = {
+    "an-amend-before-the-first-runs-start": None,
+    "an-amend-after-a-start-on-a-protected-branch": ("main",),
+    "an-amend-after-a-start-on-no-branch": ("--detach",),
+}
+
+
+@pytest.mark.parametrize("case", ["one-start-between", "three-starts-between", "a-second-rewrite-between", *_ELSEWHERE])
 @pytest.mark.parametrize("first", [_EPIC, _LATER_EPIC], ids=["the-segments-epic-first", "a-later-epic-first"])
 def test_two_epic_branches_interleaved(first, case, launch_repository, tmp_path):
     segments = _Epics(launch_repository, tmp_path)
@@ -1423,10 +1467,18 @@ def test_two_epic_branches_interleaved(first, case, launch_repository, tmp_path)
     _quiet(two.story_start(story=other), two, *((_LATER,) if second == _LATER_EPIC else ()))
     _quiet(one.story_start(story=story), one, _LATER)
     given, old = one.sha256(), one.at(ref)
-    if case == "an-amend-before-the-first-runs-start":
+    if case in _ELSEWHERE:
         # What a story commits after its start and amends before the next one was never where the run said it stood.
         one.commit("Sample story")
-        _quiet(two.story_start(story=other), two, _LATER)
+        if _ELSEWHERE[case] is None:
+            _quiet(two.story_start(story=other), two, _LATER)
+        else:
+            two.git("checkout", "-q", *_ELSEWHERE[case])
+            seen = two.story_start(story=other)
+            assert (seen.failing, _checked(seen)["found"]) == (["branch"], []), seen.out["reasons"]
+            own = f"ultracode/epic-{second}"
+            assert two.starts()[-1]["tips"] == {own: two.at(f"refs/heads/{own}"), "main": two.at(_MAIN), "master": None}
+            two.git("checkout", "-q", own)
         one.amended()
         _quiet(two.story_start(story=other), two, _LATER)
         _quiet(one.story_start(story=story), one, _LATER)
@@ -1769,12 +1821,19 @@ def test_the_tips_an_entry_holds(launch_repository, tmp_path):
     pinned.commit()
     pinned.git("push", "-q", "origin", _EPIC_BRANCH)
     assert _checked(pinned.story_start())["tips"] == pinned.starts()[-1]["tips"] == {**protected, **held(_EPIC_BRANCH)}
-    given = pinned.sha256()
     _on_the_later_branch(pinned)
     pinned.commit()
     pinned.git("push", "-q", "origin", _LATER)
     assert _checked(pinned.story_start())["tips"] == {**protected, **held(_EPIC_BRANCH), **held(_LATER)}
     assert pinned.starts()[-1]["tips"] == {**protected, **held(_LATER)}
+    # From a protected branch, and from no branch, the run's own is the one of its story's Epic all the same.
+    for where in ("main", "--detach"):
+        pinned.git("checkout", "-q", where)
+        for story, own in ((_FIRST, _EPIC_BRANCH), (_LATER_FIRST, _LATER)):
+            assert pinned.story_start(story=story).failing == ["branch"]
+            assert pinned.starts()[-1]["tips"] == {**protected, **held(own)}
+    given = pinned.sha256(-2)
+    pinned.git("checkout", "-q", _LATER)
     # The remote's copy of the first one moves alone.
     old, other = pinned.at(_THERE_EPIC), pinned.commit_on("main", words="Sample work of another history")
     pinned.git("push", "-q", "--force", "origin", f"{other}:{_EPIC_REF}")
@@ -1783,10 +1842,6 @@ def test_the_tips_an_entry_holds(launch_repository, tmp_path):
         seen = pinned.story_start()
         assert (_checked(seen)["found"], pinned.starts()[-1]["tips"]) == ([incident], tips)
         assert _checked(seen)["tips"] == {**protected, **held(_EPIC_BRANCH), **held(_LATER)}
-    # From a protected branch, the run's own is the one the segment's launch named, and no other Epic's is held.
-    pinned.git("checkout", "-q", "main")
-    assert pinned.story_start().failing == ["branch", _CHECK]
-    assert pinned.starts()[-1]["tips"] == {**protected, **held(_EPIC_BRANCH)}
 
 
 def test_a_start_on_a_protected_branch_gives_the_commit_it_found(launch_repository, tmp_path):

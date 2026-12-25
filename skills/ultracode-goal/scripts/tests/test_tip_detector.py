@@ -68,6 +68,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import shutil
 import stat
 import subprocess
@@ -230,13 +231,21 @@ class _Moved(_Pinned):
 
     # The starts, and what they leave.
 
-    def words_of(self, *more: str, story: str | None = _FIRST) -> list[str]:
+    def story_here(self, number: int = 1) -> str:
+        """The story `number` of the Epic whose branch is checked out, by the number the branch's name ends in, and of the
+        Epic of _FIRST where it ends in none."""
+        epic = re.search(r"\d+$", self.git("branch", "--show-current")) or re.match(r"\d+", _FIRST)
+        return f"{epic[0]}-{number}-sample-story"
+
+    def words_of(self, *more: str, story: str | None = "") -> list[str]:
+        """The words of a story start of `story`, of story_here where it is empty, and of none for None."""
+        story = self.story_here() if story == "" else story
         named = ["--project-root", str(self.repo), "--impl-artifacts", "{project-root}/_bmad-output/implementation-artifacts"]
         asked = ["--assert-armed", *(() if story is None else ("--story", story)), *more]
         return [str(self.script.with_name("preflight_check.py")), *named, *asked]
 
-    def story_start(self, *more: str, story: str | None = _FIRST, **changed) -> _Seen:
-        """A start of `story` in a session of its own, with the options `more`; the same call with no story for None."""
+    def story_start(self, *more: str, story: str | None = "", **changed) -> _Seen:
+        """A start of `story`, as words_of takes it, in a session of its own, with the options `more`."""
         done = self.session(self.call(self.words_of(*more, story=story), **changed)).done
         assert "Traceback" not in done.stderr, done.stderr
         return _Seen(done.returncode, json.loads(done.stdout) if done.stdout else None, done.stderr)
@@ -410,12 +419,11 @@ def _tips_now(pinned: _Moved, *more: str) -> dict[str, str | None]:
 
 
 def _tips_kept(pinned: _Moved, tips: dict, moved: tuple[str, ...] = (), prefix: str = "ultracode/epic-") -> dict[str, str | None]:
-    """The part of `tips`, the tips a start read, that its entry holds: those of the two branches protected by default, of
-    the branch checked out and of the start's own Epic branch, which is that one where its name starts with `prefix`, else
-    the one the launch named; and of another Epic's, each ref in `moved`, by its full name, whose move this start is the
-    first to tell of."""
-    on, _commit = pinned.on()
-    names = {"main", "master", on, on if on.startswith(prefix) else _EPIC_BRANCH}
+    """The part of `tips`, the tips the latest start read, that its entry holds: those of the two branches protected by
+    default and of the branch of its story's own Epic, under `prefix`, and of the one checked out where its story names no
+    Epic; and of another Epic's, each ref in `moved`, by its full name, whose move this start is the first to tell of."""
+    number = re.match(r"\d+", pinned.starts()[-1]["story"])
+    names = {"main", "master", pinned.on()[0] if number is None else f"{prefix}{number[0]}"}
     kept = {*names, *(f"refs/remotes/{pinned.remote}/{name}" for name in names), *(ref.removeprefix("refs/heads/") for ref in moved)}
     return {key: tip for key, tip in tips.items() if key in kept}
 
@@ -670,6 +678,7 @@ def _pushed_to_the_remote(pinned: _Moved) -> None:
 # Each fast-forward of the Epic branch, made between two starts.
 _FORWARDS = {"one-commit": _one_commit, "several-commits": _several_commits, "pushed-to-the-remote": _pushed_to_the_remote}
 _FIRST_SEEN = "an-epic-branch-first-seen-at-the-third-start"
+_OF_ANOTHER_EPIC = "ultracode/epic-62"
 # Each kernel on which a case of the test fails: the lines it is changed in, and the case.
 _FIRST_SIGHT_IS_A_MOVE = ("if not ref.protected and not held.given:", "if False:")
 _BROKEN = {
@@ -1478,53 +1487,85 @@ def test_the_checkout_on_no_epic_branch(how, launch_repository, tmp_path):
 
 @pytest.mark.parametrize("case", ["another-branch-checked-out", "an-epic-branch-under-another-prefix", "no-branch-checked-out"])
 def test_a_branch_that_is_not_judged(case, launch_repository, tmp_path):
-    """The branch checked out counts as an Epic branch where the check of the branch passes. Any other is recorded, and what
-    a start recorded without judging it is no commit a later one judges from. An Epic branch a start gave a commit for is
-    judged all the same."""
+    """A branch checked out that is not the one of the story's own Epic is neither read nor recorded. One an entry gave a
+    commit for is judged all the same."""
     pinned = _Moved(launch_repository, tmp_path)
-    branch = "ultracode/epic-62" if case == "an-epic-branch-under-another-prefix" else "sample-side"
+    branch = _OF_ANOTHER_EPIC if case == "an-epic-branch-under-another-prefix" else "sample-side"
     pinned.git("checkout", "-q", "-b", branch)
     old = pinned.commit()
-    more = (branch,)
     if branch == "sample-side":
-        assert pinned.story_start().failing == ["branch"] and pinned.starts()[-1]["tips"][branch] == old
+        more = ()
+        assert pinned.story_start().failing == ["branch"]
     else:
+        more = (branch,)
         _quiet(pinned.story_start(), pinned, branch)
     given = pinned.sha256()
     pinned.git("commit", "-q", "--amend", "--allow-empty", "-m", "Sample work, written again")
     new = pinned.at("HEAD")
     if case == "no-branch-checked-out":
         pinned.git("checkout", "-q", "--detach")
-        more = ()
-    other = ("--epic-branch-prefix", "sample-other/") if branch != "sample-side" else ()
-    seen = pinned.story_start(*other)
-    moved = [] if branch == "sample-side" else [_incident(f"refs/heads/{branch}", old, new, given, _REWRITTEN)]
+    prefix = "sample-other/" if more else "ultracode/epic-"
+    seen = pinned.story_start("--epic-branch-prefix", prefix)
+    moved = [_incident(f"refs/heads/{branch}", old, new, given, _REWRITTEN)] if more else []
     failing = ["branch", *(_CHECK for _incident_told in moved)]
-    assert (seen.failing, _checked(seen)) == (failing, _check(_tips_now(pinned, *more), *moved))
+    tips = _tips_now(pinned, *more, *(f"{prefix}62" for _branch in more))
+    assert (seen.failing, _checked(seen)) == (failing, _check(tips, *moved))
     assert [red["check"] for red in pinned.starts()[-1]["reds"]] == failing
-    assert pinned.starts()[-1]["tips"] == _tips_now(pinned, *more)
-    if branch == "sample-side":
+    assert pinned.starts()[-1]["tips"] == _tips_kept(pinned, tips, tuple(incident["ref"] for incident in moved), prefix=prefix)
+    if more:
+        _is_red(pinned.story_start(), pinned, *moved, more=(branch, f"{prefix}62"))
+
+
+# The branch check, and what a twin has in its place, which asks for the prefix alone.
+_ANY_EPIC_BRANCH = (" and own in (None, branch)", "")
+
+
+@pytest.mark.parametrize("kernel", ["as-it-is", "seeded-with-the-prefix-alone"])
+def test_a_story_on_the_branch_of_another_epic(kernel, launch_repository, tmp_path):
+    """The checkout is on an Epic branch, and not the one of the story: the check of the branch fails, and names both."""
+    pinned = _Moved(launch_repository, tmp_path, _SCRIPTS if kernel == "as-it-is" else _kernel(tmp_path, _ANY_EPIC_BRANCH))
+    pinned.git("checkout", "-q", "-b", _OF_ANOTHER_EPIC)
+    seen = pinned.story_start(story=_FIRST)
+    if kernel != "as-it-is":
+        _quiet(seen, pinned)
         return
-    _is_red(pinned.story_start(), pinned, *moved, more=(branch,))
+    check = {
+        "current": _OF_ANOTHER_EPIC,
+        "expected_prefix": "ultracode/epic-",
+        "expected": _EPIC_BRANCH,
+        "protected": ["main", "master"],
+        "ok": False,
+    }
+    assert (seen.code, seen.failing, seen.out["checks"]["branch"]) == (1, ["branch"], check)
+    assert seen.out["reasons"] == [f"branch '{_OF_ANOTHER_EPIC}' is not the branch of the Epic of the story {_FIRST}, which is '{_EPIC_BRANCH}'"]
+    assert pinned.starts()[-1]["reds"] == [{"check": "branch", "inputs": check}]
+    # The start of a story of that Epic, and one of a story whose key names no Epic, for which any Epic branch passes.
+    for story in ("62-1-sample-story", "sample-story"):
+        _quiet(pinned.story_start(story=story), pinned, _OF_ANOTHER_EPIC)
+    # A branch whose name goes on after the Epic's number is none of any Epic.
+    pinned.git("checkout", "-q", "-b", f"{_EPIC_BRANCH}-sample")
+    assert pinned.story_start(story=_FIRST).failing == ["branch"]
 
 
 def test_a_branch_that_ends_in_the_name_of_a_protected_one(launch_repository, tmp_path):
-    """Its remote-tracking ref is its own, and none of `main`: a start that did not judge it gives nothing to judge from."""
+    """Its remote-tracking ref is its own, and none of `main`."""
     pinned = _Moved(launch_repository, tmp_path, remote="origin")
     branch = "sample-side/main"
     pinned.git("checkout", "-q", "-b", branch)
-    for words in ("Sample work", "Sample work, written again"):
-        pinned.git("reset", "-q", "--soft", "main")
-        pinned.commit(words)
-        pinned.git("push", "-q", "--force", "origin", branch)
-        if words == "Sample work":
-            assert pinned.story_start().failing == ["branch"]
-            assert pinned.starts()[-1]["tips"][f"refs/remotes/origin/{branch}"] == pinned.at("HEAD")
-    assert pinned.starts()[-1]["tips"][branch] != pinned.at("HEAD")
-    _quiet(pinned.story_start("--epic-branch-prefix", "sample-side/"), pinned, branch, prefix="sample-side/")
+    pinned.commit()
+    pinned.git("push", "-q", "origin", branch)
+    more = ("--epic-branch-prefix", "sample-side/")
+    held = {branch: pinned.at("HEAD"), f"refs/remotes/origin/{branch}": pinned.at("HEAD")}
+    # The story's key names no Epic, so it is started on whichever Epic branch is checked out.
+    _quiet(pinned.story_start(*more, story="sample-story"), pinned, branch, prefix="sample-side/")
+    assert held.items() <= pinned.starts()[-1]["tips"].items()
+    # Another start reads both, and holds neither.
+    pinned.git("checkout", "-q", _EPIC_BRANCH)
+    _quiet(pinned.story_start(), pinned, branch)
+    assert not held.keys() & pinned.starts()[-1]["tips"].keys()
 
 
-def test_the_remote_tracking_ref_of_the_branch_checked_out(launch_repository, tmp_path):
+def test_the_remote_tracking_ref_of_another_epics_branch(launch_repository, tmp_path):
     """The branch of another Epic than the segment's first one is judged on the remote too."""
     pinned = _Moved(launch_repository, tmp_path, remote="origin")
     branch = "ultracode/epic-62"
@@ -1621,7 +1662,7 @@ def test_the_git_configuration_cannot_be_read(beside, launch_repository, tmp_pat
     moved = _incident(_MAIN, *pinned.rewrite(), given, _REWRITTEN)
     sound = config.read_bytes()
     config.write_bytes(sound + b"[sample\n")
-    seen = pinned.story_start()
+    seen = pinned.story_start(story=_FIRST)
     config.write_bytes(sound)
     [line] = _checked(seen)["unread"]
     assert (seen.code, seen.failing, _told(seen)) == (1, ["branch"], []), seen.out["reasons"]
