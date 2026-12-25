@@ -161,6 +161,7 @@ _KNOWN = {
     ("rearm.py", "_names_ucg_hooks"): _REARM,
     ("rearm.py", "_no_witness"): _REARM,
     ("rearm.py", "_rearm_left_behind"): _REARM,
+    ("rearm.py", "_runs_ucg_hooks"): _REARM,
     ("rearm.py", "_shown"): _REARM,
     ("rearm.py", "rearm"): _REARM,
     ("run_launch.py", "_hooks_not_armed"): _NAMED,
