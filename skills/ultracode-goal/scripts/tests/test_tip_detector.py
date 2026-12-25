@@ -1707,13 +1707,116 @@ def test_two_commits_git_cannot_compare(case, launch_repository, tmp_path):
     _is_red(pinned.story_start(), pinned, gone, _incident(_EPIC_REF, old, merge, given, _MERGED.format(merge)))
 
 
-def test_a_question_git_answers_with_an_error_is_a_no(launch_repository, tmp_path):
-    pinned = _Moved(launch_repository, tmp_path)
+# What tells a commit that is not here from a git that fails, and what the twin holds in its place: every error was a no.
+_ASKS_FOR_THE_COMMITS = ('if code not in (0, 1) and all(_git(["cat-file", "-e", one]', 'if code == 127 and all(_git(["cat-file", "-e", one]')
+
+
+@pytest.mark.parametrize("kernel", ["as-it-is", "seeded-with-every-error-a-no"])
+@pytest.mark.parametrize("code", [128, 129, 143])
+def test_a_question_git_answers_with_an_error_is_no_answer(code, kernel, launch_repository, tmp_path):
+    """A plain commit of a story is no incident where git fails on it, whatever it ends in."""
+    pinned = _Moved(launch_repository, tmp_path, _SCRIPTS if kernel == "as-it-is" else _kernel(tmp_path, _ASKS_FOR_THE_COMMITS))
     _quiet(pinned.story_start(), pinned)
     given, old = pinned.sha256(), pinned.at(_EPIC_REF)
     new = pinned.commit()
-    _failing_git(pinned, "merge-base", 128)
-    _is_red(pinned.story_start(), pinned, _incident(_EPIC_REF, old, new, given, _REWRITTEN))
+    _failing_git(pinned, "merge-base", code)
+    seen = pinned.story_start()
+    if kernel != "as-it-is":
+        _is_red(seen, pinned, _incident(_EPIC_REF, old, new, given, _REWRITTEN))
+        return
+    line = _cannot_compare(_EPIC_REF, old, new)
+    assert (seen.code, seen.failing, seen.out["reasons"]) == (1, [_CHECK], [_reason_untold(line)])
+    assert _checked(seen) == _check(_tips_now(pinned), unread=(line,))
+    _git_again(pinned)
+    _quiet(pinned.story_start(), pinned)
+
+
+@pytest.mark.parametrize("gone", ["the-commit-it-stood-at", "the-commit-it-is-at"])
+def test_a_commit_that_is_not_here_any_more(gone, launch_repository, tmp_path):
+    """git ends in an error on it too, and the move is a rewrite all the same: a branch cannot hold what is not here."""
+    pinned = _Moved(launch_repository, tmp_path)
+    pinned.commit()
+    _quiet(pinned.story_start(), pinned)
+    given, old = pinned.sha256(), pinned.at(_EPIC_REF)
+    if gone == "the-commit-it-stood-at":
+        pinned.git("commit", "-q", "--amend", "--allow-empty", "-m", "Sample work amended")
+        new = pinned.at(_EPIC_REF)
+    else:
+        new = pinned.commit()
+        pinned.git("checkout", "-q", "--detach", old)
+    lost = old if gone == "the-commit-it-stood-at" else new
+    (pinned.repo / ".git" / "objects" / lost[:2] / lost[2:]).unlink()
+    seen = pinned.story_start(story=_FIRST)
+    incident = _incident(_EPIC_REF, old, new, given, _REWRITTEN)
+    assert (_CHECK in seen.failing, _checked(seen)["found"], _checked(seen)["unread"]) == (True, [incident], []), seen.out["reasons"]
+
+
+# The words of a line on two commits in a shallow repository, after the names of the two.
+_IS_SHALLOW = (
+    "(this repository is shallow, so the history between the two can be missing here): bring the whole history by `git fetch "
+    "--unshallow`, from a remote that has it"
+)
+_SHALLOW_ASKED = ('    if shallow == "true":\n        raise _Shallow\n', "")
+
+
+@pytest.mark.parametrize("kernel", ["as-it-is", "seeded-with-no-such-question"])
+@pytest.mark.parametrize("case", ["a-plain-forward-move", "a-rewrite", "the-commit-of-the-code-host"])
+def test_a_shallow_repository(case, kernel, launch_repository, tmp_path):
+    """A fetch with a depth left out the history between two commits, so git says of a plain forward move that the new commit
+    does not hold the old one. The start says that this cannot be told, and the next one with the whole history judges it."""
+    pinned = _Moved(launch_repository, tmp_path, _SCRIPTS if kernel == "as-it-is" else _kernel(tmp_path, _SHALLOW_ASKED), remote="origin", ahead=case == "a-rewrite")
+    _quiet(pinned.story_start(), pinned)
+    given, incidents = pinned.sha256(), []
+    if case == "the-commit-of-the-code-host":
+        ref, (old, new) = _MAIN, pinned.forward()
+        pinned.git("push", "-q", str(pinned.hub), "main")
+        _git_helper().git(pinned.elsewhere_clone, "fetch", "-q", "origin")
+        _git_helper().git(pinned.elsewhere_clone, "reset", "-q", "--hard", "origin/main")
+    else:
+        ref, old = _THERE_MAIN, pinned.at(_THERE_MAIN)
+        pinned.pushed_by_another("Sample work of another clone", rewrite=case == "a-rewrite")
+    there = pinned.pushed_by_another("Sample work of another clone, one further")
+    if case == "the-commit-of-the-code-host":
+        pinned.git("fetch", "-q", "--depth=1", str(pinned.hub), "main")
+        line = f"git cannot tell whether the commit {there}, at which the code host has the branch main, holds {new}, at which the branch main, {_MAIN}, stands now {_IS_SHALLOW}"
+        told_as = _host_lacks(there)
+    else:
+        pinned.fetch("--depth=1")
+        new, told_as = pinned.at(_THERE_MAIN), _REWRITTEN
+        line = f"git cannot compare the commit {old}, at which the branch main of the remote origin, {ref}, stood, with {new}, at which it stands now {_IS_SHALLOW}"
+    assert pinned.git("rev-parse", "--is-shallow-repository") == "true"
+    if kernel != "as-it-is":
+        _is_red(pinned.story_start(), pinned, _incident(ref, old, new, given, told_as))
+        return
+    seen = pinned.story_start()
+    assert (seen.code, seen.failing, seen.out["reasons"]) == (1, [_CHECK], [_reason_untold(line)])
+    assert _checked(seen) == _check(_tips_now(pinned), unread=(line,)) and pinned.starts()[-1]["tips"] == _tips_now(pinned)
+    pinned.fetch("--unshallow")
+    if case == "a-rewrite":
+        incidents = [_incident(ref, old, new, given, _REWRITTEN)]
+    if case == "the-commit-of-the-code-host":
+        # That fetch moved the remote's copy as well, which the code host explains.
+        assert pinned.at(_THERE_MAIN) == there
+    _is_red(pinned.story_start(), pinned, *incidents) if incidents else _quiet(pinned.story_start(), pinned)
+
+
+@pytest.mark.parametrize("damage", ["words-that-are-no-commit", "a-file-this-account-cannot-read"])
+@pytest.mark.parametrize("ref", [_MAIN, _EPIC_REF], ids=["a-protected-branch", "the-epic-branch"])
+def test_a_branch_file_git_cannot_read(ref, damage, launch_repository, tmp_path):
+    """git lists the other branches and ends well, with a warning, so the branch looks gone: the reason hands the warning on."""
+    pinned = _Moved(launch_repository, tmp_path)
+    _quiet(pinned.story_start(), pinned)
+    given, old, file = pinned.sha256(), pinned.at(ref), pinned.repo / ".git" / ref
+    if ref == _EPIC_REF:
+        pinned.git("checkout", "-q", "--detach")
+    if damage == "words-that-are-no-commit":
+        file.write_text("sample\n", encoding="utf-8")
+    else:
+        file.chmod(0)
+    seen = pinned.story_start(story=_FIRST)
+    why = f"{_GONE if ref == _MAIN else _EPIC_GONE}. Or it is there still, and git cannot read it: `warning: ignoring broken ref {ref}`"
+    incident = _incident(ref, old, None, given, why)
+    assert (_checked(seen)["found"], _told(seen)) == ([incident], [_reason(incident)]), seen.out["reasons"]
 
 
 def _a_pipe(path: Path) -> None:

@@ -510,7 +510,8 @@ which starts with the RED kind `unexplained-tip-move`, names the branch, the ref
 both commits and that way out, and stands right after those of the session's mods and
 of the tip record.
 `unread` holds one line for each other thing that could not be told: refs git cannot
-list, two commits it cannot compare, the host's among them, an Epic-close log that
+list, two commits it cannot compare, the host's among them (where it fails, and in a
+shallow repository where it says that one does not hold the other), an Epic-close log that
 does not read where a move depends on it, while the record holds an incident, a
 log of the rulings or a step log that does not read, which leaves every incident
 open, and a step log that does not read where a tip ruling wrote the record anew,
@@ -3333,7 +3334,23 @@ class _Remote(NamedTuple):
 
 
 class _NotCompared(Exception):
-    """git did not run to its end on a question about two commits, so whether one follows from the other cannot be told."""
+    """git does not say how two commits lie, so whether one follows from the other cannot be told: it did not run to its end,
+    or the repository is a shallow one (_Shallow)."""
+
+
+class _Shallow(_NotCompared):
+    """git says that one commit does not hold another, in a repository whose history is cut off somewhere (`git clone
+    --depth`, `git fetch --depth`): what lies between the two can be what is missing, so that is no answer."""
+
+
+def _why_not_compared(error: _NotCompared, asked: str) -> str:
+    """Why git, `asked` by the commands named so, did not say how two commits lie, with the way out."""
+    if isinstance(error, _Shallow):
+        return (
+            "(this repository is shallow, so the history between the two can be missing here): bring the whole history by `git fetch "
+            "--unshallow`, from a remote that has it"
+        )
+    return f"({asked} fails, or does not end in time): make git run to its end on this repository again"
 
 
 def _is_commit(held) -> bool:
@@ -3590,26 +3607,46 @@ def _tip_refs(epic: str | None, protected, remote: str | None, others=()) -> dic
     return {ref.key: ref for ref in refs}
 
 
-def _read_tips(project_root: Path, refs: dict[str, _TipRef]) -> dict[str, str | None] | None:
-    """The commit each of `refs` points at, by its key, None for one that is not there, all from one listing. None where
-    git fails or does not end in time, which a ref that is gone never looks like."""
+def _list_tips(project_root: Path, refs: dict[str, _TipRef]) -> tuple[dict[str, str | None] | None, dict[str, str]]:
+    """The commit each of `refs` points at, by its key, None for one that is not there, all from one listing; and by the same
+    key what git says of one it could not read: it leaves out a ref whose file is damaged, with a warning, and ends well, so
+    the listing alone is that of a ref that is gone. No listing at all where git fails or does not end in time, which a ref
+    that is gone never looks like."""
+    words = ["git", "for-each-ref", "--format=%(refname) %(objectname)", *(ref.ref for ref in refs.values())]
     try:
-        code, listed = _git(["for-each-ref", "--format=%(refname) %(objectname)", *(ref.ref for ref in refs.values())], project_root)
-    except ValueError:  # a name no command line can hold, or a listing that is no UTF-8
-        return None
-    if code != 0:
-        return None
+        done = git_call(words, cwd=str(project_root), write=False, text=True, timeout=_GIT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired, ValueError):  # a name no command line can hold, or a listing that is no UTF-8
+        return None, {}
+    if done.returncode != 0:
+        return None, {}
     # git lists the refs below a name it is given too, so each is looked up by the whole of its name.
-    held = dict(line.rsplit(" ", 1) for line in listed.split("\n") if line)
-    return {key: held.get(ref.ref) for key, ref in refs.items()}
+    held = dict(line.rsplit(" ", 1) for line in done.stdout.strip().split("\n") if line)
+    said = {word.strip("'\"`,;:."): line.strip() for line in done.stderr.splitlines() for word in line.split()}
+    return {key: held.get(ref.ref) for key, ref in refs.items()}, {key: said[ref.ref] for key, ref in refs.items() if ref.ref in said}
+
+
+def _read_tips(project_root: Path, refs: dict[str, _TipRef]) -> dict[str, str | None] | None:
+    """The listing of _list_tips alone."""
+    return _list_tips(project_root, refs)[0]
 
 
 def _holds(project_root: Path, commit: str, earlier: str) -> bool:
-    """Whether `commit` holds the commit `earlier`. Raises _NotCompared where git does not run to its end."""
+    """Whether `commit` holds the commit `earlier`, which it does not where either is not here any more. Raises _NotCompared
+    where git does not run to its end on two commits that are."""
     code, _said = _git(["merge-base", "--is-ancestor", earlier, commit], project_root)
-    if code == 127:
+    # A question about a commit that is not here ends in an error too, which `cat-file -e` tells from a git that fails.
+    if code not in (0, 1) and all(_git(["cat-file", "-e", one], project_root)[0] != 1 for one in (earlier, commit)):
         raise _NotCompared
     return code == 0
+
+
+def _whole_history(project_root: Path) -> None:
+    """Raises _Shallow where the repository is a shallow one, and _NotCompared where git does not say."""
+    code, shallow = _git(["rev-parse", "--is-shallow-repository"], project_root)
+    if code != 0:
+        raise _NotCompared
+    if shallow == "true":
+        raise _Shallow
 
 
 def _merge_between(project_root: Path, base: str, to: str) -> str:
@@ -3638,7 +3675,7 @@ def _why_unexplained(project_root: Path, ref: _TipRef, step: _Step, remote: _Rem
     segment's record names. An Epic branch moves by plain commits on top of the one it stood at, and across each of `made`,
     the remediation commits the step can hold, which can be merge commits. A protected branch may go forward to what the
     code host has, and nothing else explains a move of one. Raises _NotCompared where git does not say how the two commits
-    lie."""
+    lie, as where it says in a shallow repository that one does not hold the other."""
     base, now = step.base, step.to
     if step.recreated:
         return _CREATED_AGAIN
@@ -3649,6 +3686,7 @@ def _why_unexplained(project_root: Path, ref: _TipRef, step: _Step, remote: _Rem
     if base is None:
         return "it is there now, where the last commit on record is none"
     if not _holds(project_root, now, base):
+        _whole_history(project_root)
         return "the commit it is at now does not hold the one it stood at, as after a rewrite or a reset"
     if not ref.protected:
         merge = _merge_beside(project_root, base, now, made)
@@ -3710,10 +3748,12 @@ def _host_tips(project_root: Path, name: str) -> dict[str, str] | None:
 
 def _host_holds(project_root: Path, there: str, now: str) -> bool | None:
     """Whether the commit `there`, at which the code host has a branch, is `now` or holds it; None where this repository does
-    not hold `there`. Raises _NotCompared where git fails, which is neither."""
+    not hold `there`. Raises _NotCompared where git fails, or says no in a shallow repository, which is neither."""
     if there == now:
         return True
     code, _said = _git(["merge-base", "--is-ancestor", now, there], project_root)
+    if code == 1:
+        _whole_history(project_root)
     if code in (0, 1):
         return code == 0
     # A question about a commit that is not here ends in an error too, which `cat-file -e` tells from a git that fails.
@@ -3791,11 +3831,10 @@ def _host_says(project_root: Path, remote: _Remote, forward: dict[_TipRef, _Step
         for ref, step in steps.items():
             try:
                 held = _host_holds(project_root, there, step.to)
-            except _NotCompared:
+            except _NotCompared as error:
                 uncompared.append(
                     f"git cannot tell whether the commit {there}, at which the code host has the branch {branch}, holds {step.to}, at which "
-                    f"{_tip_named(branch, ref.ref)}, {ref.ref}, stands now (`git merge-base` or `git cat-file` fails, or does not end in "
-                    "time): make git run to its end on this repository again"
+                    f"{_tip_named(branch, ref.ref)}, {ref.ref}, stands now {_why_not_compared(error, '`git merge-base` or `git cat-file`')}"
                 )
                 continue
             if held is None:
@@ -3826,6 +3865,7 @@ def _new_moves(
     known: list[dict],
     remote: _Remote | None,
     made: dict,
+    damaged: dict[str, str],
 ) -> tuple[list[dict], list[str], list[str]]:
     """The incident of each step of `refs` that nothing explains, those of a ref in their order: the steps its stand among
     `stands` holds that no start has judged, then the one from where it stood to where `tips` has it. Then one line for each
@@ -3833,7 +3873,8 @@ def _new_moves(
     not be judged has no incident here, so that the next start judges each of them. A ref no entry tells of, and an Epic
     branch none gave a commit for, is seen for the first time: that is no move. `made` holds the remediation commits of each
     branch (_remediation_steps): a step of a remote's copy can hold some, where a push moved it across them, and one of the
-    branch itself holds none UCG made, since each entry ends one there.
+    branch itself holds none UCG made, since each entry ends one there. `damaged` holds what git says of a ref it could not
+    read (_list_tips), which the incident hands on: such a ref looks like one that is gone.
 
     A step of an Epic branch, or of a remote's copy of one, that nothing else explains is explained by a close of its Epic
     since (_closed_since). The log of the closes is read where there is such a step, and only there.
@@ -3853,14 +3894,15 @@ def _new_moves(
                 continue
             try:
                 why = _why_unexplained(project_root, ref, step, remote, across)
-            except _NotCompared:
+            except _NotCompared as error:
                 there = "at which it stands now" if step.to == now else "through which it came to where it stands now"
                 untold.append(
                     f"git cannot compare the commit {step.base}, at which {_tip_named(ref.branch, ref.ref)}, {ref.ref}, stood, with "
-                    f"{step.to}, {there} (`git merge-base` or `git rev-list` fails, or does not end in time): make git run to its end "
-                    "on this repository again"
+                    f"{step.to}, {there} {_why_not_compared(error, '`git merge-base` or `git rev-list`')}"
                 )
                 break
+            if why is not None and step.to is None and key in damaged:
+                why = f"{why}. Or it is there still, and git cannot read it: `{damaged[key]}`"
             if why is not None:
                 found.append((ref, step, why))
         else:
@@ -3979,7 +4021,7 @@ def _assert_branch_tips(project_root: Path, place: _Place, branch: dict, read: _
     # The rulings name no branch the entries do not.
     others = [name for name in (*_branches_on_record(_tip_stands(entries, [])[0]), _own_branch(entries, branch)) if name is not None]
     refs = _tip_refs(epic, protected, None if remote is None else remote.name, others)
-    tips, unread = _read_tips(project_root, refs), []
+    (tips, damaged), unread = _list_tips(project_root, refs), []
     open_there: list[str] = []
     if tips is None and not branch["ok"]:
         return {**check, _UNREAD: [_NOT_LISTED_BESIDE]}
@@ -3997,7 +4039,7 @@ def _assert_branch_tips(project_root: Path, place: _Place, branch: dict, read: _
             unread.append(_unusable(error, project_root) if isinstance(error, OSError) else str(error))
     if stands is not None and tips is not None:
         made = _remediation_steps(entries, protected)
-        moves, open_there, untold = _new_moves(project_root, common_dir, segment, refs, tips, stands, found, remote, made)
+        moves, open_there, untold = _new_moves(project_root, common_dir, segment, refs, tips, stands, found, remote, made, damaged)
         held = set(map(_identity, found))
         # A deletion an earlier start told of is found again while the branch is gone, and is told once.
         found += [move for move in moves if _identity(move) not in held]
