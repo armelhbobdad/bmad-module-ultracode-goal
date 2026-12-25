@@ -45,6 +45,8 @@ test keeps the two equal.
   can give a commit other parents than its own. A ``diff``, ``log`` or ``show`` gets
   ``--no-ext-diff --no-textconv``, and a ``log`` or ``show``
   ``--no-show-signature``, so no external diff, textconv or gpg program runs.
+  In the body of ``with no_lazy_fetch():`` it fetches nothing a partial clone
+  lacks either (git 2.45 or later).
 - A write (``write`` true) keeps the repository's hooks and settings.
 
 Returns the ``subprocess.CompletedProcess``, output captured; ``input``,
@@ -56,6 +58,7 @@ Stdlib only; POSIX only.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 
@@ -146,6 +149,19 @@ def git_call(
         **feed,
     )
 # --- git_call copy end ---
+
+
+@contextlib.contextmanager
+def no_lazy_fetch():
+    """Have the reads of the body of a `with` ask of what the repository holds and of nothing else. In a partial clone git
+    fetches a commit or a file that is missing the moment a command asks for it, by the program the repository's own
+    `remote.<name>.uploadpack` names; with GIT_NO_LAZY_FETCH=1 it reports it as missing. git reads that variable from 2.45
+    on: an older one fetches all the same."""
+    _GIT_CALL_READ_VARIABLES["GIT_NO_LAZY_FETCH"] = "1"
+    try:
+        yield
+    finally:
+        del _GIT_CALL_READ_VARIABLES["GIT_NO_LAZY_FETCH"]
 
 
 # The fenced PATH resolution, which `git_path` below falls back on.

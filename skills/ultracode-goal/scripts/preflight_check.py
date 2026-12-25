@@ -486,7 +486,10 @@ address on record, each without its userinfo part, does
 `git ls-remote --upload-pack=git-upload-pack <name>` read the
 host, by the name, since the record holds no user to log in as. The program that answers
 there is git's own, whatever `remote.<name>.uploadpack` names. Both are reads of
-`lib/git_call.py`, with no `GIT_*` variable of the environment, and no `gh` is started.
+`lib/git_call.py`, with no `GIT_*` variable of the environment, and UCG starts no `gh`.
+Whether a commit is here is asked with no fetch of it: in a partial clone the host's
+commit counts as one this repository does not hold (from git 2.45 on; an older git
+fetches it).
 The host's branch at a commit that does not hold the one the ref went to is an
 incident. What the host does not settle is none: `code_host` then holds one line on it,
 which fails the check and gives a reason of its own after those of the incidents, with
@@ -703,7 +706,7 @@ from typing import NamedTuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from lib.git_call import git_call, read_the_old_root  # noqa: E402  (the scripts folder, set above)
+from lib.git_call import git_call, no_lazy_fetch, read_the_old_root  # noqa: E402  (the scripts folder, set above)
 from lib import boundary, ids, launch_steps, metrics_sources, pin_common, record_io, segment_summary, settings_layers, ucg_records  # noqa: E402  (the scripts folder, set above)
 from lib.branch_tips import (  # noqa: E402, F401  (the scripts folder, set above)
     ANY_EPIC as _ANY_EPIC,
@@ -3261,7 +3264,9 @@ _CODE_HOST = "code_host"
 # `remote.<name>.uploadpack` names, which would let the repository's own configuration say what the host has. Of the other
 # keys whose value is a program, `core.sshCommand`, `credential.helper` and `core.askPass` stay in force: an option of git
 # could replace them, and with them the login the operator set up for the host. Each story start lists the keys of that
-# kind it finds in the repository's own configuration (_program_valued_git_keys).
+# kind it finds in the repository's own configuration (_program_valued_git_keys). git itself prompts for nothing here, but
+# a program `core.askPass` names, or an ssh that reaches a terminal, still can: the start then waits as long as a call of
+# git may take and gives the RED that is no incident.
 _HOST_READ = ("ls-remote", "--upload-pack=git-upload-pack")
 # What _why_unexplained says of a move only the code host can explain, which is asked last (_host_says).
 _ASK_THE_HOST = "it went forward, and only the code host can explain that"
@@ -3326,10 +3331,11 @@ def tips_left_open(common_dir: Path, segment: str, entries: list[dict]) -> tuple
 def _holds(project_root: Path, commit: str, earlier: str) -> bool:
     """Whether `commit` holds the commit `earlier`, which it does not where either is not here any more. Raises _NotCompared
     where git does not run to its end on two commits that are."""
-    code, _said = _git(["merge-base", "--is-ancestor", earlier, commit], project_root)
-    # A question about a commit that is not here ends in an error too, which `cat-file -e` tells from a git that fails.
-    if code not in (0, 1) and all(_git(["cat-file", "-e", one], project_root)[0] != 1 for one in (earlier, commit)):
-        raise _NotCompared
+    with no_lazy_fetch():
+        code, _said = _git(["merge-base", "--is-ancestor", earlier, commit], project_root)
+        # A question about a commit that is not here ends in an error too, which `cat-file -e` tells from a git that fails.
+        if code not in (0, 1) and all(_git(["cat-file", "-e", one], project_root)[0] != 1 for one in (earlier, commit)):
+            raise _NotCompared
     return code == 0
 
 
@@ -3445,14 +3451,16 @@ def _host_holds(project_root: Path, there: str, now: str) -> bool | None:
     not hold `there`. Raises _NotCompared where git fails, or says no in a shallow repository, which is neither."""
     if there == now:
         return True
-    code, _said = _git(["merge-base", "--is-ancestor", now, there], project_root)
-    if code == 1:
-        _whole_history(project_root)
-    if code in (0, 1):
-        return code == 0
-    # A question about a commit that is not here ends in an error too, which `cat-file -e` tells from a git that fails.
-    if _git(["cat-file", "-e", there], project_root)[0] != 1:
-        raise _NotCompared
+    # A partial clone would fetch that commit here, by the program its own configuration names for the remote.
+    with no_lazy_fetch():
+        code, _said = _git(["merge-base", "--is-ancestor", now, there], project_root)
+        if code == 1:
+            _whole_history(project_root)
+        if code in (0, 1):
+            return code == 0
+        # A question about a commit that is not here ends in an error too, which `cat-file -e` tells from a git that fails.
+        if _git(["cat-file", "-e", there], project_root)[0] != 1:
+            raise _NotCompared
     return None
 
 

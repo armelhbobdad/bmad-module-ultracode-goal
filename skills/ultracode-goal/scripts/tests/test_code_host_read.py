@@ -24,13 +24,14 @@ it is asked, and what a start says where it cannot be asked or does not settle t
 - `test_a_declaration_drops_no_move_left_open`: the end of the segment, which the step refuses until a start has judged
   the move.
 - `test_the_program_a_remote_names_answers_no_read`: and a kernel whose read lets it answer.
+- `test_a_partial_clone_fetches_no_commit_of_the_host`: and a kernel whose git fetches it.
 - `test_read_starts_no_gh`: and a kernel that starts it.
 - Which line says what: `test_what_one_line_names`, `test_beside_an_incident`, `test_a_ruling_beside_a_host_that_cannot_be_read`,
   `test_an_open_incident_is_not_asked_again` and `test_a_ruling_on_a_commit_the_host_lacks`.
 - The branch the host lists, and its commit: `test_the_whole_name_of_the_hosts_branch` and `test_a_commit_git_cannot_compare`.
 - The remote on record: `test_a_record_that_holds_no_address`, `test_an_address_that_does_not_read`,
-  `test_a_remote_renamed_and_pinned_again`, `test_a_name_git_reads_as_an_option` and
-  `test_a_name_a_shell_reads_as_more_than_one`.
+  `test_a_remote_renamed_and_pinned_again`, `test_a_pin_break_that_finds_no_remote`, `test_a_name_git_reads_as_an_option`
+  and `test_a_name_a_shell_reads_as_more_than_one`.
 - `test_no_login_is_shown`: neither what git prints on its stderr, nor a user or a token of an address.
 
 Each story start is a call of a stand-in session through the guard the launch armed, and each move is made with git, by
@@ -929,6 +930,47 @@ def test_the_program_a_remote_names_answers_no_read(kernel, launch_repository, t
     else:
         _quiet(seen, pinned)
         assert log.read_text(encoding="utf-8").splitlines() == [str(pinned.hub)]
+
+
+# A program that answers as git's own does, and says that it ran.
+_ANSWERS_AND_SAYS_SO = "#!/bin/sh\necho ran >> '{log}'\nexec git-upload-pack \"$@\"\n"
+# What keeps git from fetching a commit a partial clone lacks, and what a twin does in its place.
+_FETCHES_IT = ('    _GIT_CALL_READ_VARIABLES["GIT_NO_LAZY_FETCH"] = "1"\n', '    _GIT_CALL_READ_VARIABLES["GIT_NO_LAZY_FETCH"] = "0"\n')
+
+
+@pytest.mark.parametrize("kernel", ["as-it-is", "seeded-with-a-fetch"])
+def test_a_partial_clone_fetches_no_commit_of_the_host(kernel, launch_repository, tmp_path):
+    """git would fetch the commit it is asked of, by the program the repository's own configuration names. The start takes it
+    for one that is not here, and the fetch it names brings it."""
+    version = re.search(r"(\d+)\.(\d+)", _git_helper().git(tmp_path, "--version"))
+    if (int(version[1]), int(version[2])) < (2, 45):
+        pytest.skip("this git fetches it all the same")
+    scripts = _SCRIPTS if kernel == "as-it-is" else _kernel(tmp_path, _FETCHES_IT, script="lib/git_call.py")
+    pinned = _Moved(launch_repository, tmp_path, scripts, remote="origin")
+    _sound(pinned.story_start())
+    moves, log, program = _went(pinned, _MAIN), tmp_path / "sample-answers", tmp_path / "sample-program"
+    there = pinned.pushed_by_another("Sample later work of another clone")
+    program.write_text(_ANSWERS_AND_SAYS_SO.replace("{log}", str(log)), encoding="utf-8")
+    program.chmod(0o755)
+    for key, value in (
+        ("core.repositoryformatversion", "1"),
+        ("extensions.partialClone", "origin"),
+        ("remote.origin.promisor", "true"),
+        ("remote.origin.partialclonefilter", "blob:none"),
+        ("remote.origin.uploadpack", str(program)),
+    ):
+        pinned.git("config", key, value)
+    seen = pinned.story_start(story=_SECOND)
+    if kernel != "as-it-is":
+        _quiet(seen, pinned)
+        assert log.exists()
+        return
+    line = _not_here(moves, there)
+    _untold(seen, pinned, line)
+    assert not log.exists()
+    _fetched_as_printed(pinned, moves, line)
+    _quiet(pinned.story_start(story=_THIRD), pinned)
+    assert _incidents_of(pinned) == []
 
 
 _LOGGED = "#!/bin/sh\necho \"$*\" >> '{log}'\n"
