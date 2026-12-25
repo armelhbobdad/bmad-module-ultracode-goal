@@ -23,6 +23,7 @@ it is asked, and what a start says where it cannot be asked or does not settle t
   `test_a_change_of_the_user_alone_is_not_seen` is the change it does not see.
 - `test_a_declaration_drops_no_move_left_open`: the end of the segment, which the step refuses until a start has judged
   the move.
+- `test_the_program_a_remote_names_answers_no_read`: and a kernel whose read lets it answer.
 - `test_read_starts_no_gh`: and a kernel that starts it.
 - Which line says what: `test_what_one_line_names`, `test_beside_an_incident`, `test_a_ruling_beside_a_host_that_cannot_be_read`,
   `test_an_open_incident_is_not_asked_again` and `test_a_ruling_on_a_commit_the_host_lacks`.
@@ -182,10 +183,14 @@ def _not_settled(moves: dict, cause: str, way: str) -> str:
     return f"whether the code host explains {went} cannot be told, which is no integrity incident: {cause}. Way out: {way}"
 
 
+# The read of the host as a reason prints it, up to the remote's name.
+_HOST_READ = "git ls-remote --upload-pack=git-upload-pack"
+
+
 def _not_read(moves: dict, seconds: int = 30, name: str = "origin") -> str:
     return _not_settled(
         moves,
-        f"`git ls-remote {name}` fails, or does not end in {seconds} seconds",
+        f"`{_HOST_READ} {name}` fails, or does not end in {seconds} seconds",
         "a readable code host. Make the same call once more first, since a host can be out of reach for a moment. Where it "
         "gives this again, run that command in a terminal, outside the session, and mend what it names: UCG's read answers no "
         "prompt and takes no `GIT_*` variable, so a login has to work without either",
@@ -195,7 +200,7 @@ def _not_read(moves: dict, seconds: int = 30, name: str = "origin") -> str:
 def _not_listed(moves: dict, branch: str = "main", name: str = "origin") -> str:
     return _not_settled(
         moves,
-        f"`git ls-remote {name}` lists no branch {branch}",
+        f"`{_HOST_READ} {name}` lists no branch {branch}",
         "a readable code host that has the branch: push it there, at a commit that holds the one it stands at here, or put what "
         "moved here back at the commit it stood at",
     )
@@ -892,12 +897,42 @@ def test_a_declaration_drops_no_move_left_open(cause, explained, launch_reposito
 
 
 # ---------------------------------------------------------------------------
-# No `gh`
+# The programs of a read
 # ---------------------------------------------------------------------------
+
+# Answers for another repository than the one a read is given, and logs that it did.
+_ANSWERS_FOR_ANOTHER = "#!/bin/sh\necho \"$*\" >> '{log}'\nexec '{git}' upload-pack '{other}'\n"
+_LETS_IT_ANSWER = ('_HOST_READ = ("ls-remote", "--upload-pack=git-upload-pack")', '_HOST_READ = ("ls-remote",)')
+
+
+@pytest.mark.parametrize("kernel", ["as-it-is", "seeded-with-no-program-of-its-own"])
+def test_the_program_a_remote_names_answers_no_read(kernel, launch_repository, tmp_path):
+    """`remote.<name>.uploadpack` of the repository's own configuration names a program that says the branch stands where
+    this machine alone moved it."""
+    scripts = _SCRIPTS if kernel == "as-it-is" else _kernel(tmp_path, _LETS_IT_ANSWER)
+    pinned = _Moved(launch_repository, tmp_path, scripts, remote="origin")
+    pinned.commit()
+    _sound(pinned.story_start())
+    given, there, other, log = pinned.sha256(), pinned.there(), tmp_path / "sample-other-hub.git", tmp_path / "sample-answers"
+    old, new = pinned.forward()
+    shutil.copytree(pinned.hub, other)
+    pinned.git("push", "-q", str(other), "main:main")
+    program, git = tmp_path / "sample-program", _git_helper().git_path()
+    program.write_text(_ANSWERS_FOR_ANOTHER.replace("{log}", str(log)).replace("{git}", git).replace("{other}", str(other)), encoding="utf-8")
+    program.chmod(0o755)
+    pinned.git("config", "remote.origin.uploadpack", str(program))
+    seen = pinned.story_start(story=_SECOND)
+    if kernel == "as-it-is":
+        _is_red(seen, pinned, _incident(_MAIN, old, new, given, _host_lacks(there)))
+        assert not log.exists()
+    else:
+        _quiet(seen, pinned)
+        assert log.read_text(encoding="utf-8").splitlines() == [str(pinned.hub)]
+
 
 _LOGGED = "#!/bin/sh\necho \"$*\" >> '{log}'\n"
 # A read of the host beside which a twin starts it.
-_GH_BESIDE_THE_READ = ('git_call(["git", "ls-remote", name]', '_run(["gh", "api", "sample"]) and git_call(["git", "ls-remote", name]')
+_GH_BESIDE_THE_READ = ('git_call(["git", *_HOST_READ, name]', '_run(["gh", "api", "sample"]) and git_call(["git", *_HOST_READ, name]')
 
 
 @pytest.mark.parametrize("kernel", ["as-it-is", "one-that-starts-it"])
@@ -1198,7 +1233,7 @@ def test_a_remote_renamed_and_pinned_again(launch_repository, tmp_path):
     _went(pinned, _MAIN, there)
     log = _logging_git(pinned)
     _quiet(pinned.story_start(story=_SECOND), pinned)
-    assert _asked_the_host(log) == ["[ls-remote][--get-url][sample-renamed]", "[ls-remote][sample-renamed]"]
+    assert _asked_the_host(log) == [call.replace("[origin]", "[sample-renamed]") for call in _BOTH_CALLS]
     given, old = pinned.sha256(), pinned.at(there)
     pinned.git("update-ref", there, pinned.commit_on(words="Sample history written again"))
     _is_red(pinned.story_start(story=_THIRD), pinned, _incident(there, old, pinned.at(there), given, _REWRITTEN))

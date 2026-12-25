@@ -478,8 +478,10 @@ it where a protected ref went forward, unless that move is an open incident alre
 and once for all of them; it asks nothing for an Epic branch, for a move that is no
 fast-forward, or with no remote on record, where a protected branch that went forward
 is an incident. `git ls-remote --get-url <name>` comes first: only where it gives the
-address on record, each without its userinfo part, does `git ls-remote <name>` read the
-host, by the name, since the record holds no user to log in as. Both are reads of
+address on record, each without its userinfo part, does
+`git ls-remote --upload-pack=git-upload-pack <name>` read the
+host, by the name, since the record holds no user to log in as. The program that answers
+there is git's own, whatever `remote.<name>.uploadpack` names. Both are reads of
 `lib/git_call.py`, with no `GIT_*` variable of the environment, and no `gh` is started.
 The host's branch at a commit that does not hold the one the ref went to is an
 incident. What the host does not settle is none: `code_host` then holds one line on it,
@@ -3257,6 +3259,12 @@ _NOT_LISTED = (
 _NOT_LISTED_BESIDE = "git cannot list the branches, so none was judged: the reason on the branch says what fails"
 # Under which the check holds what the code host was asked and did not settle.
 _CODE_HOST = "code_host"
+# The read of the code host, up to the remote's name. The option has git's own program answer there, whatever the key
+# `remote.<name>.uploadpack` names, which would let the repository's own configuration say what the host has. Of the other
+# keys whose value is a program, `core.sshCommand`, `credential.helper` and `core.askPass` stay in force: an option of git
+# could replace them, and with them the login the operator set up for the host. Each story start lists the keys of that
+# kind it finds in the repository's own configuration (_program_valued_git_keys).
+_HOST_READ = ("ls-remote", "--upload-pack=git-upload-pack")
 # What _why_unexplained says of a move only the code host can explain, which is asked last (_host_says).
 _ASK_THE_HOST = "it went forward, and only the code host can explain that"
 
@@ -3693,7 +3701,7 @@ def _host_tips(project_root: Path, name: str) -> dict[str, str] | None:
     git finds the address itself, with the login in it that the record leaves out. None where git fails or does not end in
     time. What git prints on its stderr is passed on nowhere, since it can hold a login."""
     try:
-        done = git_call(["git", "ls-remote", name], cwd=str(project_root), write=False, timeout=_GIT_SECONDS)
+        done = git_call(["git", *_HOST_READ, name], cwd=str(project_root), write=False, timeout=_GIT_SECONDS)
     except (OSError, subprocess.TimeoutExpired):
         return None
     if done.returncode != 0:
@@ -3750,6 +3758,7 @@ def _host_says(project_root: Path, remote: _Remote, forward: dict[_TipRef, _Step
     git is asked first which address it gives for the remote's name, as the record was made (_get_url), and the host is
     read once, by that name, only where the two are one."""
     name = shlex.quote(remote.name)
+    read = f"`git {' '.join(_HOST_READ)} {name}`"
 
     def not_settled(steps: dict[_TipRef, _Step], cause: str, way: str) -> str:
         went = (f"that {_tip_named(ref.branch, ref.ref)}, {ref.ref}, went forward from {step.base} to {step.to}" for ref, step in steps.items())
@@ -3764,7 +3773,7 @@ def _host_says(project_root: Path, remote: _Remote, forward: dict[_TipRef, _Step
         return {}, [not_settled(forward, *_address_differs(remote, name, now))], []
     tips = _host_tips(project_root, remote.name)
     if tips is None:
-        cause = f"`git ls-remote {name}` fails, or does not end in {_GIT_SECONDS} seconds"
+        cause = f"{read} fails, or does not end in {_GIT_SECONDS} seconds"
         way = (
             "a readable code host. Make the same call once more first, since a host can be out of reach for a moment. Where it "
             "gives this again, run that command in a terminal, outside the session, and mend what it names: UCG's read answers no "
@@ -3780,7 +3789,7 @@ def _host_says(project_root: Path, remote: _Remote, forward: dict[_TipRef, _Step
                 "a readable code host that has the branch: push it there, at a commit that holds the one it stands at here, or put "
                 "what moved here back at the commit it stood at"
             )
-            open_there.append(not_settled(steps, f"`git ls-remote {name}` lists no branch {branch}", way))
+            open_there.append(not_settled(steps, f"{read} lists no branch {branch}", way))
             continue
         for ref, step in steps.items():
             try:

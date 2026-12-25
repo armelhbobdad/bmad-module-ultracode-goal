@@ -341,7 +341,7 @@ def _asked_the_host(log: Path) -> list[str]:
 
 
 # The two calls a start makes of the host of the remote `origin`, in their order.
-_BOTH_CALLS = ["[ls-remote][--get-url][origin]", "[ls-remote][origin]"]
+_BOTH_CALLS = ["[ls-remote][--get-url][origin]", "[ls-remote][--upload-pack=git-upload-pack][origin]"]
 
 
 # ---------------------------------------------------------------------------
