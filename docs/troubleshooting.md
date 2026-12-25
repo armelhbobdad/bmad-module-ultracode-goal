@@ -136,6 +136,41 @@ If you need the session working before you can fix the cause, remove the guard's
 
 `rearm.py`, typed in the worktree, never edits the worktree's own file in that state: it re-arms the main checkout's hooks where they need it, and names the same way out. In every other state it re-arms the files that hold UCG's hooks there: the main checkout's alone, the worktree's own alone, or both where both hold the same commands. Where one of the two files is there and does not read, because it holds no JSON, say, a story start in the worktree fails and names it, and so do a launch and `rearm.py`, which then write nothing: mend that file, or move it aside.
 
+## A second Epic beside a live run
+
+**Symptom.** You start an Epic in a folder where another Claude Code session is running another one, and it does not launch. Preflight's first blocker is `live_run`, or `run_launch.py` exits 1, and the message says that the first Epic is being run in this checkout, by which process and as which run.
+
+**What happened.** The launch of a run switches the checkout to its Epic's branch. Beside a live run it would take along what that run has written and nobody committed, and the first Epic would go on, on the second one's branch. So UCG refuses the second Epic there before it writes or moves anything: "No branch, file or commit was changed" is meant as it stands. A run is live while the `claude` process it was last launched or started a story in still runs. One whose process is gone stops nothing, and nor does another run of the same Epic.
+
+**What you do.** Take one of the two ways on that the message names:
+
+- **Give the second Epic a folder of its own.** Run the `git worktree add --detach` command the message holds, in a terminal, inside the first checkout, copy in what the project keeps out of git (below), then start Claude Code in that folder and start the Epic there. Where the command holds `<branch the Epic starts from>`, put that branch in its place, and name it as the base when you start the Epic. Where the message names a folder in place of a command, that folder is a checkout of this repository already: use it as it is. Where it names a separate clone, that part comes below.
+- **Use this folder later.** Wait until the first run has ended, or until you have closed its session. Then first commit or stash, in a terminal, whatever `git status` still shows there: the next launch would take it along to its own branch.
+
+**What to copy into the new folder.** Git checks out only what it tracks. Copy in what this project keeps out of git: BMAD's and UCG's folders (`_bmad/`, `.claude/skills/`), the planning files (the Epics, the story files, `sprint-status.yaml`) and a local environment file, say, each where git ignores it. Then install the project's dependencies there, as in a fresh clone. Leave `.claude/settings.local.json` out: in a linked worktree Claude Code runs the main checkout's hooks as well, and a copy that differs from that file later on makes two guards (the section above).
+
+**Before you remove that folder.** The Epic's branch and its commits stay in the repository, and the rest goes with the folder: `git worktree remove <folder>` deletes every file git ignores without a word. So copy the artifacts git ignores back into the first checkout before it (the run reports and the gate's evidence, where the project ignores `_bmad-output/`).
+
+**When it takes a separate clone.** In three cases a linked worktree is no way on, and the message names a separate clone: the project lies below the top of its checkout; the repository's git folder is not the `.git` of its main checkout (a submodule's, say); or the first run is in a linked worktree whose own settings file alone holds UCG's hooks. Make the clone in a terminal, `<this folder>` being the checkout the message names:
+
+```bash
+git clone -b <protected branch> <this folder> <clone>
+git -C <this folder> remote get-url origin
+git -C <clone> remote set-url origin <address>
+```
+
+`<address>` is what the second command prints. A clone's `origin` is the folder it was cloned from, so without the third command a push from the clone would end in that folder. An Epic that starts from another branch than the protected one needs that branch in the clone too: `git -C <clone> branch <branch> origin/<branch>`.
+
+Then copy in what the project keeps out of git and install the dependencies, as above. Never copy `.claude/settings.local.json` into the clone: its hook entries name the first repository's guard, and preflight writes the clone its own. Start Claude Code in the clone and start the Epic there.
+
+**What the refusal does not cover.**
+
+- **A resumed session reads as gone until it starts a story.** UCG learns of the new process of a session you resume when that session starts a story, or launches its run again as the resume of a run does. Until then a launch of another Epic is not refused beside it, and closes its run as ended. So let the resumed run start its next story before you start another Epic in this repository.
+- **The refusal comes after the second Epic's first stage.** That stage replaces the recall latch of the live run, and the second run takes its own away when it stops. The first run goes on without one: its report holds `NOTE recall-latch-missing`, and it writes no record for later runs to recall. To have that record, stop the first run and resume it before it ends: a resume writes the latch again.
+- **A session in the new folder is held to the first run's latch until its own launch.** Until then UCG's guard reads the first checkout's latch there, so it refuses the session's claude-mem calls and names that latch. Leave the latch where it is and go on to the launch: from then on the session goes by its own.
+- **`drive_epic.py` has no live process between two stories.** Each story runs in a session of its own, so another Epic can take the folder in that gap, and the driver's next session is then refused. Start no other Epic in a folder a driver works in. Where it happened, end the other run, commit or stash what it left, and start the driver again.
+- **An artifacts folder outside the checkout is shared by every run.** Where `implementation_artifacts` names a folder that is not below `{project-root}`, two runs write the same latch, the same current story and the same sprint status there, whichever folder each one works in. Name a folder below `{project-root}`, or run the two Epics one after the other.
+
 ## Budget exhausted mid-story
 
 **Symptom.** A story stops before its next fix round and the run asks you (an escalation of kind `failed-round-limit`). Or the Stop hook's message says that a story's turns have reached `max_turns_per_story`, or a `budget-overrun` escalation of an earlier release is still open.

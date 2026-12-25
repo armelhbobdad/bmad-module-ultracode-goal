@@ -1054,13 +1054,15 @@ def test_no_read_of_a_run_waits_on_a_pipe(at, launch_repository, tmp_path, monke
 # Every start
 # ---------------------------------------------------------------------------
 
-# What a story-start entry holds, as it did before the two checks.
+# What a story-start entry holds, which the two checks added nothing to.
 _ENTRY_KEYS = {
     "schema",
     "entry",
     "segment",
     "run_id",
     "story",
+    "pid",
+    "start_time",
     "written_at",
     "pin_digest",
     "tips",

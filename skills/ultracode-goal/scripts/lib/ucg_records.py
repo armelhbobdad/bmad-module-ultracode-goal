@@ -180,10 +180,11 @@ or the words for what else is wrong.
 
 A segment's tip record, ``tip/<segment id>.jsonl``, holds one story-start entry
 for each story start ``preflight_check.py --assert-armed`` made. Such an entry
-names the run, the story and, where no closing entry of the run carries it, the
-outcome of the story before it; a closing entry, which the end of a run leaves,
-names the run and the outcome of its last story. One a boundary declaration
-leaves (``lib/boundary.py``) names neither, so it ends no run and gates no story.
+names the run, the story, the ``claude`` process that made the call and, where no
+closing entry of the run carries it, the outcome of the story before it; a closing
+entry, which the end of a run leaves, names the run and the outcome of its last
+story. One a boundary declaration leaves (``lib/boundary.py``) names neither, so it
+ends no run and gates no story.
 The functions below read both kinds, and never ``.current-story``, a file the
 session writes. A record of theirs that cannot be read raises, naming the file
 and the way out:
@@ -221,6 +222,18 @@ and the way out:
   ``NO_GATE_CYCLE_STOP`` and ``SHRUNK_STOP`` the reasons a stop holds
   (``preflight_check.py`` says when each stops a start).
 
+Whether another session's run of another Epic is live in a checkout is asked in one
+place too, and no hook holds a copy of it. ``latest_process`` is the process a run is
+judged by: the one its latest story start records, since a session resumed in a new
+process goes on there, else the one of its launch. ``find_live_run`` finds the live
+run by the run-history chain, the Epic-close log and one reading of the process table
+for each run it comes to, and gives a line for each run that reading does not decide,
+which stops nothing. ``live_run_words`` says why no launch is made beside it, and the
+two ways on, for ``run_launch.py``, which refuses that launch, and for
+``preflight_check.py``, whose blocker holds the same words: a folder of its own for the
+second Epic, or this one once the first run has ended. Where a linked worktree is no
+way on, ``separate_clone`` is the first of them. The words name no address of a remote.
+
 ``read_regular`` reads the bytes of a record for these and the other readers of the
 library: of a regular file alone, looked at once it is open, so a pipe put in the
 place of a record holds no script and no hook.
@@ -229,9 +242,12 @@ Stdlib only, and, inside the functions that need them, ``lib/vocab.py`` for that
 bound and the step-log kinds that restart a story's count of failed rounds,
 ``lib/record_io.py`` for the writing of a run record and the one rule a log is
 read by, ``lib/ids.py`` and ``lib/launch_steps.py`` for a segment id's form and the
-reading of a tip record, the gate-start record and the step log, and
+reading of a tip record, the gate-start record and the step log,
 ``lib/pin_common.py`` for the segments in their order, a segment's record and the
-sha256 of an entry's line; POSIX only (``pwd``).
+sha256 of an entry's line, and, for the words of a live run alone,
+``lib/launch_steps.py`` and ``lib/settings_layers.py`` for where the project and
+UCG's hooks are, ``lib/git_call.py`` for the worktrees and the branches git lists and
+``lib/start_check.py`` for the quoting of a path; POSIX only (``pwd``).
 """
 
 from __future__ import annotations
@@ -1787,3 +1803,206 @@ def failed_rounds(
         grants=tuple(_granted(common_dir, segments, story, entry) for entry in new_steps if entry.get("entry") == kinds[0]),
         shrank=shrank,
     )
+
+
+# ---------------------------------------------------------------------------
+# A live run of another Epic in a checkout
+# ---------------------------------------------------------------------------
+
+# The section of `docs/troubleshooting.md` on it, by its title and by its address on the documentation site.
+SECOND_EPIC_SECTION = "A second Epic beside a live run"
+SECOND_EPIC_ADDRESS = "https://armelhbobdad.github.io/bmad-module-ultracode-goal/troubleshooting/#a-second-epic-beside-a-live-run"
+# What stands for the base in a command where nothing tells it.
+_NO_BASE = "<branch the Epic starts from>"
+
+
+class LiveRun(NamedTuple):
+    """A live run of another Epic: its launch entry, and the pid of the process it was judged by (latest_process)."""
+
+    launch: dict
+    pid: object
+
+
+class _Worktree(NamedTuple):
+    """What git lists of a checkout of the repository: its path, the full name of the branch checked out there, None for
+    none, and whether it is locked."""
+
+    path: str
+    branch: str | None
+    locked: bool
+
+
+def latest_process(common_dir: str | os.PathLike, launch: dict) -> tuple[object, object]:
+    """The pid and the start time, as they were recorded, of the latest `claude` process the run of the launch entry `launch`
+    is known to have: those of its latest story-start entry that names a process, since a session resumed in a new one
+    starts its stories there, else those of the launch entry. Those are the ones too where a tip record of the run does not
+    read, whatever keeps it from being read. An entry with no `pid`, as an earlier build wrote it, or null there names none."""
+    try:
+        for entry in reversed(_starts(run_entries(common_dir, launch))):
+            if entry.get("pid") is not None:
+                return entry["pid"], entry.get("start_time")
+    except Exception:  # noqa: BLE001  (a run whose tip records do not read is judged by its launch)
+        pass
+    return launch.get("pid"), launch.get("start_time")
+
+
+def find_live_run(
+    common_dir: str | os.PathLike, chain: list[dict], epic: str, top: str | os.PathLike, claude: Process | None
+) -> tuple[LiveRun | None, list[str]]:
+    """The live run of another Epic than `epic` in the checkout whose top has the real path `top`, the latest launched of
+    several, None where there is none; and a line for each run that could be one and that the reading does not decide.
+    `chain` is the run-history chain, and `claude` the process that launches or asks, None where it is not known.
+
+    A run with a run-end entry in the chain is none, nor is one that one of these settles, asked in this order: its Epic is
+    `epic`; its checkout is known, and is another one; its latest process (latest_process) is `claude`; a later launch entry
+    of the chain holds that process, which so went on to that run; an Epic-close record of its Epic was written after its
+    launch, where the time of that launch reads; its process is gone. What is left is live, or not decided: one reading of the
+    process table does not tell whether the process runs, or the launch entry names no Epic or no checkout. The run record is
+    not read, so one that is lost or was changed hides no run."""
+    ended = {entry.get("run_id") for entry in chain if entry.get("entry") == RUN_END_ENTRY}
+    launches = _launches(chain)
+    live, undecided = None, []
+    for index, launch in enumerate(launches):
+        if launch.get("run_id") in ended:
+            continue
+        named, checkout = launch.get("epic"), _real_path(launch.get("checkout"))
+        if named == epic:
+            continue
+        if checkout is not None and checkout != Path(top):
+            continue
+        process = latest_process(common_dir, launch)
+        if claude is not None and process == (claude.pid, claude.start_time):
+            continue
+        later = [(one.get("pid"), one.get("start_time")) for one in launches[index + 1 :]]
+        if process[0] is not None and process in later:
+            continue
+        known = isinstance(named, str) and bool(named)
+        if known and _written_at(launch) is not None and _epic_closed(common_dir, launch):
+            continue
+        running = process_liveness(*process)
+        if running is False:
+            continue
+        told = {"whether its process still runs": running is not None, "its Epic": known, "its checkout": checkout is not None}
+        untold = [words for words, is_told in told.items() if not is_told]
+        if untold:
+            undecided.append(
+                f"UltraCode-Goal: the run {launch.get('run_id')} is open, and UCG cannot tell {' or '.join(untold)}, so it stops "
+                "nothing. If a session is still running it in this checkout, run no other Epic here beside it."
+            )
+        else:
+            live = LiveRun(launch, process[0])
+    return live, undecided
+
+
+def live_run_words(common_dir: str | os.PathLike, live: LiveRun, epic: str, base: str | None) -> str:
+    """Why no launch of the Epic `epic` is made in the checkout where the run `live` goes on, and the two ways on; `base` is
+    what `--base` names, None where it is not given. The launch's refusal and preflight's blocker hold these words."""
+    from lib import launch_steps, pin_common  # noqa: PLC0415
+    from lib.start_check import quoted  # noqa: PLC0415
+
+    top, segment = os.path.realpath(live.launch["checkout"]), pin_common.current_segment(common_dir)
+    values = launch_steps.recorded_workflow_values(common_dir, segment)
+    branch = launch_steps.epic_branch(values, epic)
+    why = _why_no_worktree(common_dir, segment, top)
+    if why is None:
+        apart = _folder_of_its_own(top, epic, branch, base, pin_common.recorded_protected_branches(values))
+    else:
+        apart = separate_clone(why, base)
+    return (
+        f"Epic {live.launch['epic']} is being run in this checkout, {quoted(top)}, by another Claude Code session that is still "
+        f"open (process {live.pid}, run {live.launch.get('run_id')}). Starting Epic {epic} here would switch the checkout to "
+        f"{branch} and take that run's uncommitted work along. No branch, file or commit was changed. There are two ways on. "
+        f"Run Epic {epic} {apart} Or use this folder once that run has ended or its session is closed: first commit or stash, in "
+        "a terminal, whatever `git status` still shows here."
+    )
+
+
+def separate_clone(why: str, base: str | None) -> str:
+    """The way on by a clone, as the words after `Run Epic <id>`: `why` it takes one, a clause of its own, and the section of
+    the documentation that says how. They hold no command and no address of a remote."""
+    return (
+        f'in a separate clone: {why}. The section "{SECOND_EPIC_SECTION}" of UCG\'s documentation, <{SECOND_EPIC_ADDRESS}>, says '
+        f"how to make it and what to copy into it. Then start Claude Code in that clone and start the Epic there{_with_base(base)}."
+    )
+
+
+def _with_base(base: str | None) -> str:
+    return "" if base is None else f" with {base} as its base"
+
+
+def _why_no_worktree(common_dir: str | os.PathLike, segment: str | None, top: str) -> str | None:
+    """Why no linked worktree is a way on from the checkout `top`, `segment` being the current segment of its repository; None
+    where one is."""
+    from lib import launch_steps, settings_layers  # noqa: PLC0415
+
+    if launch_steps.project_root_of(common_dir, str(segment), top) != Path(top):
+        return "this project lies below the top of its checkout, so a linked worktree is no way on here"
+    if settings_layers._in_main_checkout(top) is None and os.path.realpath(common_dir) != os.path.join(top, ".git"):
+        return "this repository's git folder is not the `.git` of its main checkout, so a linked worktree would run no hook of UCG's"
+    files = settings_layers.local_files(top)
+    if len(files.files) > 1 and files.state == settings_layers.OWN_ALONE:
+        return "only this linked worktree holds UCG's hooks, so another one would run none"
+    return None
+
+
+def _folder_of_its_own(top: str, epic: str, branch: str, base: str | None, protected: list[str]) -> str:
+    """The way on by a linked worktree beside the checkout `top` for the Epic `epic`, whose branch is `branch`, as the words
+    after `Run Epic <id>`. A checkout that is there comes first: the one the branch is checked out in, since git checks no
+    branch out twice, then the one at the place the command would make. Else it is the command, on the next free name where
+    something else stands at that place, after the commands that take from git's list each worktree in its way whose folder
+    is gone."""
+    from lib.start_check import quoted  # noqa: PLC0415
+
+    def stands(path: str) -> bool:
+        return os.path.lexists(os.path.join(path, ".git"))
+
+    listed = {os.path.realpath(one.path): one for one in _worktrees(top)}
+    listed.pop(top, None)
+    holders = [one for one in listed.values() if one.branch == f"refs/heads/{branch}"]
+    folder = f"{top}-{epic}"
+    there = [one.path for one in holders if stands(one.path)] or [folder] * (os.path.realpath(folder) in listed and stands(folder))
+    then = f"then start Claude Code in that folder and start the Epic there{_with_base(base)}."
+    if there:
+        return (
+            f"in a folder of its own: {quoted(there[0])} is a checkout of this repository. Copy in what this project keeps out of "
+            f"git and that folder does not hold yet, {then}"
+        )
+    place, count = folder, 2
+    while os.path.lexists(place) or (place != folder and os.path.realpath(place) in listed):
+        place, count = f"{folder}-{count}", count + 1
+    gone = [one for path, one in listed.items() if one in holders or path == os.path.realpath(place)]
+    clearing = [*(f"`git worktree unlock {quoted(one.path)}`" for one in gone if one.locked), "`git worktree prune`"]
+    first = f"{', then '.join(clearing)}, since git still lists a worktree whose folder is gone, then " if gone else ""
+    return (
+        f"in a folder of its own: in a terminal, {first}`git worktree add --detach {quoted(place)} {_base_word(top, base, protected)}`, "
+        f"copy in what this project keeps out of git, {then}"
+    )
+
+
+def _base_word(top: str, base: str | None, protected: list[str]) -> str:
+    """The base as the command names it: `base`, else the one of the branches `protected` the repository of the checkout `top`
+    has, else what stands for it."""
+    from lib.start_check import quoted  # noqa: PLC0415
+
+    if base is None:
+        found = [name for name in dict.fromkeys(protected) if _git_reads(top, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}^{{commit}}")]
+        base = found[0] if len(found) == 1 else None
+    return _NO_BASE if base is None else quoted(base)
+
+
+def _worktrees(top: str) -> list[_Worktree]:
+    """Each checkout git lists of the repository of the checkout `top`, the main one among them; none where git cannot list
+    them."""
+    entries = [dict(line.partition(" ")[::2] for line in entry.split("\n")) for entry in _git_reads(top, "worktree", "list", "--porcelain").split("\n\n")]
+    return [_Worktree(held["worktree"], held.get("branch"), "locked" in held) for held in entries if "worktree" in held]
+
+
+def _git_reads(top: str, *words: str) -> str:
+    """What the git read `words` prints in the checkout `top`; empty where it fails or git cannot be started."""
+    from lib.git_call import git_call  # noqa: PLC0415
+
+    try:
+        done = git_call(["git", *words], cwd=top, write=False, encoding="utf-8", errors="surrogateescape")
+    except OSError:
+        return ""
+    return done.stdout if done.returncode == 0 else ""

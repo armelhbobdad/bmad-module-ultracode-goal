@@ -419,6 +419,8 @@ def test_stop_hook_copy_parity(case, tmp_path):
 
 # What a run record and a launch entry say whose run it is by.
 _WHOSE = {"session_id", "pid", "start_time"}
+# What gives the pid and the start time of a run's latest process, from its story starts or its launch entry.
+_LATEST = "latest_process"
 # The rule, and what gives the runs it names: each use of one is told by its name.
 _RULE = {"_names_session", "_runs_of", "run_of", "session_run"}
 _LIB, _GUARD_FILE, _STOP_FILE = "lib/ucg_records.py", "hooks/guard_pretooluse.py", "hooks/budget_stop.py"
@@ -437,6 +439,7 @@ _COMPARED = {
     (_GUARD_FILE, "_open_run"): _GOES_ON,
     (_LIB, "_differences"): _THE_ENTRYS,
     ("run_launch.py", "_gone_runs"): _LAUNCHING,
+    (_LIB, "find_live_run"): _LAUNCHING,
 }
 # Each place that uses the rule, and what it uses.
 _USED = {
@@ -463,10 +466,14 @@ _USED = {
 
 
 def _takes_out(sources: source_names.Sources, node: ast.AST, place: source_names.Place) -> bool:
-    """Whether `node` takes what a run says whose it is out of it: a subscript, or a call given one of the three keys."""
+    """Whether `node` takes what a run says whose it is out of it: a subscript, a call given one of the three keys, or the
+    call that gives the run's latest process."""
     if isinstance(node, ast.Subscript):
         return bool(sources.texts(node.slice, place) & _WHOSE)
-    return isinstance(node, ast.Call) and any(sources.texts(argument, place) & _WHOSE for argument in node.args)
+    if not isinstance(node, ast.Call):
+        return False
+    called = getattr(node.func, "attr", getattr(node.func, "id", None))
+    return called == _LATEST or any(sources.texts(argument, place) & _WHOSE for argument in node.args)
 
 
 def _of_a_run(sources: source_names.Sources, side: ast.AST, place: source_names.Place) -> bool:
@@ -506,6 +513,11 @@ _SEEDED_SITES = {
     "the-pid-and-the-start-time-alone": (
         "remediation_commit.py",
         _PLAIN_FUNCTION.format('(run["pid"], run["start_time"]) == (claude.pid, claude.start_time)'),
+        "compares by itself",
+    ),
+    "the-latest-process-of-a-run": (
+        "status_render.py",
+        _PLAIN_FUNCTION.format("ucg_records.latest_process(session_id, run) == (claude.pid, claude.start_time)"),
         "compares by itself",
     ),
     "keys-that-come-from-variables": (

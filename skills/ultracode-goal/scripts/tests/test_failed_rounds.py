@@ -138,6 +138,8 @@ _ENTRY_KEYS = {
     "segment",
     "run_id",
     "story",
+    "pid",
+    "start_time",
     "written_at",
     "pin_digest",
     "tips",
@@ -703,7 +705,8 @@ def _no_segment_action(p: _Pinned) -> list[dict]:
     p.made(p.start(_STORY, "--fix-round", "review"))
     assert after_plain == before and p.held() == after_plain
     plain, fixing = p.starts()
-    aside = ("written_at", "failed_rounds", "failed_rounds_carried")
+    # Each start is made by a `claude` process of its own.
+    aside = ("written_at", "pid", "start_time", "failed_rounds", "failed_rounds_carried")
     assert {key: value for key, value in plain.items() if key not in aside} == {key: value for key, value in fixing.items() if key not in aside}
     # What the round carries on is what it found itself, since it counted.
     assert (plain["failed_rounds_carried"], fixing["failed_rounds_carried"]) == (_carried(), _carried(0, p.tip()))

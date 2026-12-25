@@ -256,6 +256,7 @@ _REVIEWED = {
         "when that fails too, stop all the same",
         "this is not step 4's stop",
         "the run has stopped here (interactive)",
+        "Step 4 stops the run, and its `detail` names the ways on.",
     ),
     "the limit on failed rounds, a stop of the story and not of the run": (
         "At the limit the story stops before its next fix round is planned, and asks",
@@ -273,7 +274,7 @@ _REVIEWED = {
         "the stage's own calls would stop for approval",
     ),
     "the end of a run whose call Finalize has made": ("**Attended, it presents every finding and halts**",),
-    "no other run stops this one": ("No other open run stops it.",),
+    "which open run stops the launch": ("A live run of another Epic in this checkout stops it, and no other open run does.",),
     "the emit of step 4's exit, which its run-end rule comes before": (
         "instead emit the blocked JSON in the canonical five-key shape",
         "--blockers <a JSON file of the ordered blocker list> --impl-artifacts {workflow.implementation_artifacts}`",

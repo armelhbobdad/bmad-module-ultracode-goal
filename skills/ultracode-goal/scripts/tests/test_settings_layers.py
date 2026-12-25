@@ -107,6 +107,7 @@ _GIT_KEY = "a key of the git configuration, listed or switched off, whose folder
 _OWN_HOOK = "the folder UCG's own hook scripts lie in"
 _OWN_VERSION = "the marketplace file UCG's own release is read from, for its version"
 _SKILL_THERE = "whether a skill is installed, by its file, whose text is not looked at"
+_WAY_ON = "whether another linked worktree is a way on beside a live run, by which of a checkout's files holds UCG's hooks"
 # Each place of the shipped sources that names one of them, with what it is there for.
 _KNOWN = {
     ("health_check_fp.py", "_marketplace_version"): _OWN_VERSION,
@@ -130,6 +131,7 @@ _KNOWN = {
     ("lib/pin_common.py", "_project_inputs"): _HASH,
     ("lib/pin_common.py", "input_path"): _HASH,
     ("lib/segment_summary.py", "_approval_lines"): _APPROVALS,
+    ("lib/ucg_records.py", "_why_no_worktree"): _WAY_ON,
     ("lib/vocab.py", "GIT_PROGRAM_KEYS"): _GIT_KEY,
     ("preflight_check.py", "_ARMING_CHECKS"): _ITS_CHECK,
     ("preflight_check.py", "_assert_hook_env"): _CHECKS,
@@ -194,7 +196,7 @@ def _below_a_folder(scripts: Path) -> set[tuple[str, str]]:
 
 
 # The reasons by which a place names a file and opens none, and the calls that would read one.
-_OPENS_NONE = {_ITS_CHECK, _APPROVALS, _NAMED, _OWN_HOOK, _SKILL_THERE}
+_OPENS_NONE = {_ITS_CHECK, _APPROVALS, _NAMED, _OWN_HOOK, _SKILL_THERE, _WAY_ON}
 _READING_CALLS = {"open", "read", "read_text", "read_bytes", "file_bytes", "load", "loads", "read_settings", "_rewritable", "_local_settings"}
 
 

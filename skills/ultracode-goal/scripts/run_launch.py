@@ -18,7 +18,8 @@ environment variable. With no slot the launch exits 1 with nothing on stdout
 and nothing written. Where UCG's hooks are not armed in this checkout in the
 kernel start form, as ``--assert-armed`` of ``preflight_check.py`` reads them, the
 refusal says so first, with the command that arms them again, or with the
-checkout a launch armed where none armed this one; and where the two local
+checkout a launch armed where none armed this one, but none that has a live run of
+another Epic: where no other is left, it names a separate clone. Where the two local
 settings files of a linked worktree hold different commands of UCG's, it says so
 first, with the way out of that. Then it gives the ways out,
 and, in a line made to be reported in public, what the launch saw: the platform,
@@ -27,7 +28,14 @@ the Claude Code version, the pid and the name of each process it walked (what
 itself), and the keys of the fresh slots. It prints no command line.
 
 With its slot, and holding the launch lock, so that two launches on one
-repository run one after the other, it writes, in this order:
+repository run one after the other, it refuses first where another session's run
+of another Epic is live in this checkout (``find_live_run`` in
+``lib/ucg_records.py`` says which run is): it would switch that run's checkout to
+its own branch and take the work nobody committed along. It exits 1 with nothing
+written, and names that run and the two ways on: a folder of its own for this Epic,
+or this one once that run has ended (``live_run_words`` there). A run it cannot tell
+to be such a one refuses nothing: a launch that goes on names it in a line on stderr.
+Then the launch writes, in this order:
 
 1. The Epic branch, whose name is the prefix the current segment's record holds
    (the default one where it holds none) and the Epic's id. Where the branch is
@@ -64,19 +72,23 @@ repository run one after the other, it writes, in this order:
    gone. The run-end entry goes into the run-history chain, ``<git common
    dir>/ucg/run-history.jsonl``. A run is open while the chain holds its launch
    entry and no run-end entry. Its process is gone when no live process has the
-   pid and the start time its launch entry holds; a reading that decides
+   pid and the start time of the latest one the run is known to have, which its
+   latest story start records, since a session resumed in a new process goes on
+   there, and else its launch entry (``latest_process`` in
+   ``lib/ucg_records.py``); a reading that decides
    nothing leaves the run open. The reason is ``session-gone``, or
    ``record-lost`` where the run's record is missing, cannot be read, is
    malformed or differs from its launch entry. An open run whose record is lost
-   and whose process is the one that launches now is closed too: a launch cut
-   off before its record left it. The closing entry is the one
+   and whose latest process is the one that launches now is closed too: a launch
+   cut off before its record left it, or its record was lost since. The closing
+   entry is the one
    ``--end`` writes (below), with the reason of the end beside the outcome: the
    run's session, resumed in another process, may still be going on, and its
    next story start and its own ``--end`` then take the closing entry as none.
    Its outcome is read before step 1, which can move
-   the checkout off the branch that holds the story's gate files. No open run
-   refuses a launch: where the run's entries cannot be read, the launch says so
-   on stderr, writes the run-end entry alone and goes on.
+   the checkout off the branch that holds the story's gate files. No run whose
+   process is gone refuses a launch: where its entries cannot be read, the launch
+   says so on stderr, writes the run-end entry alone and goes on.
 3. This run's launch entry in the chain, which repeats the fields of the run
    record that say whose run it is and those its stories' outcomes are read by,
    its Epic, its checkout and its gate profile (LAUNCH_FIELDS in
@@ -102,7 +114,7 @@ reason of each run it closed; and ``epic_branch``, the Epic branch's ``name``
 and ``tip`` and whether this launch ``created`` it. Exit 0 then, 1 on a
 refusal, 2 on arguments it does not take.
 
-An open run whose process a reading does not decide stays open here. The segment
+An open run whose latest process a reading does not decide stays open here. The segment
 launch that consumes a boundary declaration ends it (``preflight_check.py``),
 through ``undecidable_runs`` and ``end_undecidable_runs`` below, where a launch
 completed before it: the same two entries, with the same reasons.
@@ -265,12 +277,27 @@ def _claude_code_version() -> str | None:
     return found.group() if found else None
 
 
-def _hooks_not_armed(common_dir: Path) -> str:
-    """The line the refusal of a launch with no slot starts with where UCG's hooks are not armed in this checkout as a
-    launch arms them, in the kernel start form, so that no guard wrote a slot: read as `--assert-armed` reads them, in the
-    local settings files Claude Code reads here, each of them named, with the way out; and where the two files of a linked
-    worktree hold different hook commands, that and its way out (settings_layers.two_guards). Empty where they are armed and
-    there is one guard, and on a repository no launch pinned."""
+def _is_taken(common_dir: Path, top: str | os.PathLike, epic: str, claude: ucg_records.Process | None) -> bool:
+    """Whether the checkout whose top is `top` has a live run of another Epic than `epic` (ucg_records.find_live_run); not
+    where the run-history chain does not read."""
+    try:
+        chain = launch_steps.read_log(ucg_records.record_path("run-history", common_dir), _CHAIN_SCHEMA)
+    except (record_io.RecordError, OSError):  # the launch itself refuses such a chain
+        return False
+    return ucg_records.find_live_run(common_dir, chain, epic, os.path.realpath(top), claude)[0] is not None
+
+
+def _hooks_not_armed(common_dir: Path, epic: str, base: str | None, claude: ucg_records.Process | None) -> str:
+    """The line the refusal of a launch of the Epic `epic` with no slot starts with where UCG's hooks are not armed in this
+    checkout as a launch arms them, in the kernel start form, so that no guard wrote a slot: read as `--assert-armed` reads
+    them, in the local settings files Claude Code reads here, each of them named, with the way out; and where the two files
+    of a linked worktree hold different hook commands, that and its way out (settings_layers.two_guards). Empty where they
+    are armed and there is one guard, and on a repository no launch pinned.
+
+    The line on hooks that are not armed names no checkout that has a live run of another Epic, neither as the way out nor by
+    a settings file there; `claude` is the process that launches, None where it is not known. Where this checkout has one, it
+    names the armed checkouts that have none, and where none of those is left, a separate clone, `base` being what `--base`
+    names."""
     import preflight_check  # noqa: PLC0415  (sibling script, path set above)
 
     if not pin_common.has_pin(common_dir):
@@ -281,28 +308,40 @@ def _hooks_not_armed(common_dir: Path) -> str:
     guards = settings_layers.two_guards(files)
     if hooks["kernel_form"] and hooks["commands_start_scripts"]:
         return f"UltraCode-Goal: {guards}\n" if guards else ""
+
+    def taken(folder: str | os.PathLike) -> bool:
+        return _is_taken(common_dir, ucg_records.checkout_top(str(folder), None), epic, claude)
+
     here = os.path.realpath(root)
     named = {os.path.realpath(armed) for armed in launch_steps._recorded(common_dir, launch_steps.ARMED_CHECKOUT_KEY)}
     armed = sorted(folder for folder in named if os.path.isdir(folder))
-    looked_in = " or in ".join(os.path.realpath(path) for path in files.files)
+    looked_in = [path for path in files.files if not taken(path.parents[len(Path(pin_common.LOCAL_SETTINGS).parts) - 1])]
+    if len(looked_in) < len(files.files):
+        guards = ""  # it names both files; the refusal after a re-arm says it again
     said = (
-        f"UltraCode-Goal: {guards}{' ' if guards else ''}UCG's hooks are not armed in {looked_in} in the form a segment "
-        "launch arms them in, so no guard wrote a handoff slot for this launch. The way out: "
+        f"UltraCode-Goal: {guards}{' ' if guards else ''}UCG's hooks are not armed in "
+        f"{' or in '.join(map(os.path.realpath, looked_in)) or 'this checkout'} in the form a segment launch arms them in, so no "
+        "guard wrote a handoff slot for this launch. The way out: "
     )
-    if armed and not {here, os.path.realpath(files.root)} & set(armed):
-        return f"{said}start Claude Code and the run in {', or in '.join(armed)}, the checkout a segment launch armed.\n"
+    if taken(root) or (armed and not {here, os.path.realpath(files.root)} & set(armed)):
+        if left := [folder for folder in armed if not taken(folder)]:
+            return f"{said}start Claude Code and the run in {', or in '.join(left)}, the checkout a segment launch armed.\n"
+        why = "each checkout a segment launch armed has a live run of another Epic"
+        return f"{said}run Epic {epic} {ucg_records.separate_clone(why, base)}\n"
     rearm = f"uv run --no-config {start_check.quoted(launch_steps.SKILL_ROOT)}/scripts/{start_check.REARM}"
     checkout_named = "that checkout" if len(files.files) == 1 else here
     return f"{said}rearm.py, typed in {checkout_named} in a terminal outside the session, `{rearm}`, which arms them again.\n"
 
 
-def _refusal(missing: ucg_records.HandoffMissing, common_dir: Path, walk: ucg_records.ProcessWalk) -> str:
-    """The refusal of a launch with no handoff slot: the hooks first where they are not armed here, its ways out, then
-    what it saw, in a line that holds ids and names alone and can go into a public report. That line alone names the
-    processes walked."""
+def _refusal(
+    missing: ucg_records.HandoffMissing, common_dir: Path, walk: ucg_records.ProcessWalk, epic: str, base: str | None
+) -> str:
+    """The refusal of a launch of the Epic `epic`, on the base `--base` names, with no handoff slot: the hooks first where
+    they are not armed here, its ways out, then what it saw, in a line that holds ids and names alone and can go into a
+    public report. That line alone names the processes walked."""
     fresh = ", ".join(ucg_records.fresh_handoff_keys(common_dir)) or "none"
     return (
-        f"{_hooks_not_armed(common_dir)}UltraCode-Goal: {str(missing).replace(missing.walked, '')}\n"
+        f"{_hooks_not_armed(common_dir, epic, base, walk.ancestor)}UltraCode-Goal: {str(missing).replace(missing.walked, '')}\n"
         f"Where neither helps, report it at {native_windows.ISSUE_TRACKER} with the line below, once you have read it, and "
         f"to go on meanwhile, {_WAY_BACK}.\n"
         f"What the launch saw: platform {sys.platform}, Claude Code {_claude_code_version() or '(version unreadable)'}, "
@@ -574,11 +613,13 @@ def _ending(common_dir: Path, launch: dict, record: dict | None) -> tuple[dict, 
 
 def _gone_runs(common_dir: Path, chain: list[dict], claude: ucg_records.Process) -> list[tuple[dict, _Closing | None, str | None]]:
     """The ending (_ending) of each open run of `chain` whose process is gone, and of each whose record is lost and whose
-    process is `claude`, the one that launches now."""
+    process is `claude`, the one that launches now. A run's process is the latest it is known to have
+    (ucg_records.latest_process)."""
     gone = []
     for launch in _open_runs(chain):
-        own = (launch.get("pid"), launch.get("start_time")) == (claude.pid, claude.start_time)
-        if not own and ucg_records.process_is_live(launch.get("pid"), launch.get("start_time")):
+        process = ucg_records.latest_process(common_dir, launch)
+        own = process == (claude.pid, claude.start_time)
+        if not own and ucg_records.process_is_live(*process):
             continue
         record = ucg_records.launched_record(common_dir, launch)
         if own and record is not None:
@@ -588,15 +629,16 @@ def _gone_runs(common_dir: Path, chain: list[dict], claude: ucg_records.Process)
 
 
 def undecidable_runs(common_dir: Path) -> list[tuple[dict, _Closing | None, str | None]]:
-    """The ending (_ending) of each open run whose process a reading does not decide (ucg_records.process_liveness), for a
-    segment launch that consumes a boundary declaration: it reads them before its first write and has them written by
-    end_undecidable_runs. A run whose process is live, or gone, is none of them. Raises where the run-history chain
-    cannot be read; a run record that cannot be read, or is no regular file, is lost."""
+    """The ending (_ending) of each open run whose process, the latest it is known to have (ucg_records.latest_process), a
+    reading does not decide (ucg_records.process_liveness), for a segment launch that consumes a boundary declaration: it
+    reads them before its first write and has them written by end_undecidable_runs. A run whose process is live, or gone, is
+    none of them. Raises where the run-history chain cannot be read; a run record that cannot be read, or is no regular
+    file, is lost."""
     chain_file = ucg_records.record_path("run-history", common_dir)
     launch_steps.refuse_special_file(chain_file)
     found = []
     for launch in _open_runs(launch_steps.read_log(chain_file, _CHAIN_SCHEMA)):
-        if ucg_records.process_liveness(launch.get("pid"), launch.get("start_time")) is not None:
+        if ucg_records.process_liveness(*ucg_records.latest_process(common_dir, launch)) is not None:
             continue
         try:
             launch_steps.refuse_special_file(ucg_records.record_path("run-record", common_dir, run_id=launch.get("run_id")))
@@ -658,8 +700,10 @@ def _closed_unrecorded(common_dir: Path, chain_file: Path, run_id: str, error: E
 
 
 def _launch(args: argparse.Namespace, common_dir: Path, session_id: str, claude: ucg_records.Process) -> dict:
-    """Put the checkout on the Epic branch, close the gone runs, whose last stories were read before the checkout moved,
-    then write this run's launch entry and its record, under the launch lock; what the launch prints."""
+    """Refuse a launch beside another Epic's live run in this checkout, then put the checkout on the Epic branch, close the
+    gone runs, whose last stories were read before the checkout moved, and write this run's launch entry and its record,
+    under the launch lock; what the launch prints. A launch that goes on names each run on stderr that could be such a live
+    one and that nothing decides."""
     version = _claude_code_version()
     chain_file = ucg_records.record_path("run-history", common_dir)
     with launch_steps.launch_lock(common_dir):
@@ -670,6 +714,9 @@ def _launch(args: argparse.Namespace, common_dir: Path, session_id: str, claude:
                 "writes both"
             )
         chain = launch_steps.read_log(chain_file, _CHAIN_SCHEMA)
+        live, undecided = ucg_records.find_live_run(common_dir, chain, args.epic, launch_steps.top_level(os.getcwd()), claude)
+        if live is not None:
+            raise LaunchRefused(ucg_records.live_run_words(common_dir, live, args.epic, args.base))
         gone = _gone_runs(common_dir, chain, claude)
         epic_branch = _on_epic_branch(common_dir, segment, args.epic, args.base)
         for end, closing, problem in gone:
@@ -703,6 +750,8 @@ def _launch(args: argparse.Namespace, common_dir: Path, session_id: str, claude:
             ucg_records.write_run_record(common_dir, record)
         except (record_io.RecordError, OSError) as error:
             raise LaunchRefused(_closed_unrecorded(common_dir, chain_file, record["run_id"], error)) from None
+    for line in undecided:
+        print(line, file=sys.stderr)
     return {"run": record, "closed": [end for end, *_ in gone], "epic_branch": epic_branch}
 
 
@@ -942,7 +991,9 @@ def _run_end(epic_close: bool) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Launch a UCG run: put the checkout on the Epic branch, record the run's session and its claude process "
-        "from the handoff slot of this call, and close each open run whose process is gone. A launch needs --epic, --profile "
+        "from the handoff slot of this call, and close each open run whose process is gone. A launch is refused, with nothing "
+        "written, while another session's run of another Epic is live in this checkout: the refusal names the two ways on, a "
+        "folder of its own for this Epic or this one once that run has ended. A launch needs --epic, --profile "
         "and --mode. With --end, end the run of this session instead, and with --epic-close close its Epic."
     )
     parser.add_argument("--epic", type=_epic_id, help="The id of the Epic the run works on.")
@@ -988,7 +1039,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             handoff = ucg_records.take_handoff(common_dir, walk)
         except ucg_records.HandoffMissing as missing:
-            print(_refusal(missing, common_dir, walk), file=sys.stderr)
+            print(_refusal(missing, common_dir, walk, args.epic, args.base), file=sys.stderr)
             return 1
         launched = _launch(args, common_dir, handoff.session_id, walk.ancestor)
     except (

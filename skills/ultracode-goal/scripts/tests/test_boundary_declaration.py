@@ -126,6 +126,17 @@ def _tip_log(pinned: _Pinned, segment: str | None = None) -> Path:
     return pinned.state_root / "tip" / f"{segment or pinned.segment}.jsonl"
 
 
+def _changed(pinned: _Closable, **fields) -> None:
+    """Set `fields` in every launch entry and run record, as `_Closable.change` does, and those that tell the run's process
+    in every story-start entry of the segment too, since a run is judged by the latest process it recorded."""
+    pinned.change(**fields)
+    process = {name: fields[name] for name in ("pid", "start_time") if name in fields}
+    held = _entries(_tip_log(pinned))
+    entries = [{**entry, **process} if entry["entry"] == "story-start" else entry for entry in held]
+    if entries != held:
+        _tip_log(pinned).write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+
+
 def _as_it_stands(path: Path) -> tuple[bytes, int, int]:
     """What the file at `path` holds, which file it is, and when it was last written: one that is written anew differs in
     one of the last two, also where it holds the same bytes."""
@@ -567,7 +578,7 @@ def test_undecidable_run_ended_at_next_launch(case, how, launch_repository, tmp_
     pinned = _Closable(launch_repository, tmp_path)
     pinned.launched(pinned.call(), *([pinned.start_of(_SECOND)] if started else []))
     [run] = pinned.records().values()
-    pinned.change(**changed)
+    _changed(pinned, **changed)
     second = None
     if how == "declared-a-segment-later":
         # The launch that consumes a ruling leaves the run open, so the one after it ends a run of an earlier segment.
@@ -813,8 +824,8 @@ def _another_in_mid_story(pinned: _Closable):
     """A run of another session, its process live, whose story has no outcome on record. Its session is closed then."""
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
     [run] = pinned.records().values()
-    pinned.change(**_live_process())
-    return lambda _pinned: pinned.change(pid=run["pid"], start_time=run["start_time"])
+    _changed(pinned, **_live_process())
+    return lambda _pinned: _changed(pinned, pid=run["pid"], start_time=run["start_time"])
 
 
 # Each state the step refuses a declaration in: what brings it about, which returns the act that leads out of it, and what
@@ -947,7 +958,7 @@ def test_a_declaration_goes_through_beside_a_run(case, launch_repository, tmp_pa
     pinned.launched(pinned.call(), *([pinned.start_of(_SECOND)] if started else []))
     [run] = pinned.records().values()
     if changed is not None:
-        pinned.change(**{**_live_process(), **changed})
+        _changed(pinned, **{**_live_process(), **changed})
     if case == "a-live-run-whose-story-has-its-outcome":
         _append(_tip_log(pinned), {"entry": "closing", "run_id": run["run_id"], "story_outcome": {"story": _SECOND, "outcome": "advance"}})
     chain = pinned.chain()
@@ -1168,7 +1179,7 @@ def test_the_last_story_of_an_open_run_counts(case, launch_repository, tmp_path)
     pinned.launched(pinned.call(), *starts, pinned.start_of(_SECOND))
     [run] = pinned.records().values()
     if changed:
-        pinned.change(**changed)
+        _changed(pinned, **changed)
     if change is not None:
         change(pinned, run)
     held, chain = pinned.closings(), pinned.chain()
@@ -1182,7 +1193,7 @@ def test_a_last_story_that_cannot_be_read(launch_repository, tmp_path):
     pinned = _Closable(launch_repository, tmp_path)
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
     [run] = pinned.records().values()
-    pinned.change(pid=0)
+    _changed(pinned, pid=0)
     entries = _entries(_tip_log(pinned))
     assert [entry.pop("segment") for entry in entries if entry["entry"] == "story-start"] == [pinned.segment]
     _tip_log(pinned).write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
@@ -1369,7 +1380,7 @@ def test_a_launch_whose_arming_fails_ends_nothing(launch_repository, tmp_path):
     pinned = _Closable(launch_repository, tmp_path)
     pinned.launched(pinned.call())
     [run] = pinned.records().values()
-    pinned.change(pid=0)
+    _changed(pinned, pid=0)
     _ended_by_hand(pinned)
     chain, settings = pinned.chain(), pinned.repo / ".claude"
     settings.chmod(0o500)
@@ -1492,7 +1503,7 @@ def _left_open_problems(pinned: _Closable, case: str) -> list[str]:
     """What the launch of `case` shows wrong of the run that was open before it."""
     changed, waits = _LEFT_OPEN[case]
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
-    pinned.change(**changed())
+    _changed(pinned, **changed())
     waits(pinned)
     chain, held = pinned.chain(), pinned.closings()
     _launches(pinned)
@@ -1545,7 +1556,7 @@ def test_a_launch_cut_off_ends_a_run_once(stop, closings, launch_repository, tmp
     pinned = _Closable(launch_repository, tmp_path, _with_stops(tmp_path))
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
     [run] = pinned.records().values()
-    pinned.change(pid=0)
+    _changed(pinned, pid=0)
     _declared(pinned, **_ELSE)
     held = len(pinned.closings())
     assert _preflight(pinned, SAMPLE_STOP=stop).returncode == 9
@@ -1561,7 +1572,7 @@ def test_the_session_of_a_run_a_launch_ended_can_still_end_it(launch_repository,
     pinned = _Closable(launch_repository, tmp_path)
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
     [run] = pinned.records().values()
-    pinned.change(pid=0)
+    _changed(pinned, pid=0)
     _declared(pinned, **_ELSE)
     assert _preflight(pinned).returncode == 0
     records = _records()
@@ -1590,7 +1601,7 @@ def test_a_launch_that_ends_a_run_waits_on_no_pipe(which, launch_repository, tmp
     pinned = _Closable(launch_repository, tmp_path)
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
     [run] = pinned.records().values()
-    pinned.change(pid=0)
+    _changed(pinned, pid=0)
     _ended_by_hand(pinned)
     record = pinned.runs / f"{run['run_id']}.json"
     path = {"the-run-history-chain": pinned.chain_file, "the-run-record": record, "the-tip-record": _tip_log(pinned)}[which]
@@ -1616,7 +1627,7 @@ def test_a_run_ended_where_the_recorded_start_path_is_gone(launch_repository, tm
     pinned = _Closable(launch_repository, tmp_path)
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
     [run] = pinned.records().values()
-    pinned.change(pid=0)
+    _changed(pinned, pid=0)
     _ended_by_hand(pinned)
     env, found = _with_found(pinned.fixture, tmp_path, pinned.fixture.env)
     os.unlink(pinned.start)

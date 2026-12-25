@@ -14,6 +14,16 @@ posture is the LLM's to run; this script only tells it what is
 mechanically true right now.
 
 What counts as a mechanical blocker (each adds 1 to `budget`):
+  - another Claude Code session that is still open runs another Epic in this
+    checkout (`live_run`): the run's launch would refuse beside it, and the
+    detail holds the words of that refusal, the ways on among them. It stands
+    first, and the two blockers of the tree and the branch below are left out
+    while it stands, though `checks` still holds what git said of both: they
+    are that run's, and not this one's to clear. It is asked only where this
+    call took its handoff slot and knows its `claude` process; elsewhere
+    nothing is said of it, and the launch decides. One line on stderr names
+    each open run no reading decides, and one says so where the run-history
+    chain does not read; neither adds a blocker,
   - the Claude Code primitives needed for an unattended run are below the
     minimum versions the run depends on (`/goal`, dynamic workflows, auto memory,
     and the hook setting `"onFailure": "block"` that makes a guard which cannot
@@ -54,7 +64,8 @@ Severity is advisory metadata for the LLM, not a gate. `remediable` flags
 blockers the remediation pass can plausibly auto-clear (e.g. scaffold the
 framework, branch off, commit/stash) vs. ones that need a human (the Claude
 Code version, a broken git repo, an unborn HEAD, a missing UCG story skill,
-a missing TEA skill; true-RED items never reach this script).
+a missing TEA skill, a live run of another Epic; true-RED items never reach
+this script).
 
 Version gates (from the grounded constraints in .decision-log.md):
   /goal >= 2.1.139, dynamic workflows >= 2.1.154, auto memory >= 2.1.59,
@@ -545,6 +556,10 @@ of that check, on the route the story's artifacts give, and appends nothing anyw
 it begins no record afresh, and counts no failed round. The entry holds:
   - the id of the run the session belongs to (lib/ucg_records.py, run_of), null
     where it belongs to none, and the story;
+  - the pid and the start time of the `claude` process that made the call, as a
+    launch entry holds them, both null where it cannot be told: a session resumed
+    in a new process goes on there, so its run is judged by the latest of them
+    (lib/ucg_records.py, latest_process);
   - the pin digest, null where the pin cannot be read;
   - under `tips`, a part of what the check of the branch tips read, and no second
     reading: the commit each protected branch, the branch checked out and the
@@ -1368,7 +1383,10 @@ def build_report(
     impl_artifacts: Path,
     protected_branches: tuple[str, ...],
     profile: str = "production",
+    live_run: str | None = None,
 ) -> dict:
+    """The report of the default mode, but for what its launch step adds. `live_run` is what the launch would say of a live
+    run of another Epic in this checkout (_live_run_words), None for none."""
     cc_raw, cc_ver = _cc_version()
     goal_ok = _meets(cc_ver, MIN_GOAL)
     workflows_ok = _meets(cc_ver, MIN_WORKFLOWS)
@@ -1417,6 +1435,20 @@ def build_report(
     blockers: list[dict] = []
 
     # --- Mechanical blockers (each counts toward the budget) ---
+
+    # It heads the list: nothing below is this run's to clear in a tree another run works in.
+    if live_run is not None:
+        blockers.append(
+            {
+                "id": "live_run",
+                "kind": "git",
+                "severity": "high",
+                "detail": live_run,
+                # The other session ends its run, or this Epic goes to a folder
+                # of its own: both are the operator's.
+                "remediable": False,
+            }
+        )
 
     # Primitive versions: any one being below minimum blocks the unattended run.
     if not (goal_ok and workflows_ok and automemory_ok and hook_onfailure_ok):
@@ -1510,7 +1542,7 @@ def build_report(
             }
         )
 
-    if git_clean is False:
+    if git_clean is False and live_run is None:
         blockers.append(
             {
                 "id": "git_clean",
@@ -1531,7 +1563,7 @@ def build_report(
             }
         )
 
-    if git_branch is not None and git_branch in protected_branches:
+    if git_branch is not None and git_branch in protected_branches and live_run is None:
         blockers.append(
             {
                 "id": "git_branch",
@@ -2392,6 +2424,32 @@ def _this_call(project_root: Path) -> _Call | None:
         return None
     walk = ucg_records.walk_to_claude()
     return _Call(common_dir, ucg_records.take_handoff(common_dir, walk, old=True), walk.ancestor)
+
+
+def _live_run_words(call: _Call | None, project_root: Path, epic: str) -> str | None:
+    """What the launch of `epic` would say of a live run of another Epic in the checkout of `project_root`
+    (ucg_records.find_live_run), None where there is none, and where this call has no handoff slot or no `claude` process to
+    tell its own run from another: the launch asks again, and decides. Where there is none, one line on stderr names each
+    open run the reading does not decide; where the run-history chain does not read, one says so."""
+    if call is None or call.claude is None:
+        return None
+    chain_file = ucg_records.record_path("run-history", call.common_dir)
+    try:
+        chain = launch_steps.read_log(chain_file, ucg_records._RUN_SCHEMA)
+    except (OSError, ValueError) as error:  # a RecordError is a ValueError
+        said = _unusable(error, project_root) if isinstance(error, OSError) else error
+        print(
+            f"UltraCode-Goal: preflight cannot tell whether another Epic is being run in this checkout: {said}. It adds no "
+            "blocker for that, and the launch decides.",
+            file=sys.stderr,
+        )
+        return None
+    live, undecided = ucg_records.find_live_run(call.common_dir, chain, epic, launch_steps.top_level(project_root), call.claude)
+    if live is not None:
+        return ucg_records.live_run_words(call.common_dir, live, epic, None)
+    for line in undecided:
+        print(line, file=sys.stderr)
+    return None
 
 
 def _kernel_command_problem(command: str, script: str, start: str | None, common_dir: Path) -> str | None:
@@ -4902,6 +4960,8 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
         "segment": segment,
         "run_id": None if run is None else run["run_id"],
         "story": story,
+        "pid": None if call.claude is None else call.claude.pid,
+        "start_time": None if call.claude is None else call.claude.start_time,
         "written_at": record_io.utc_time(),
         pin_common.PIN_DIGEST_KEY: None if pin is None else pin.get(pin_common.PIN_DIGEST_KEY),
         "tips": tips,
@@ -5811,6 +5871,7 @@ def main(argv: list[str] | None = None) -> int:
         impl_artifacts=impl_artifacts,
         protected_branches=protected,
         profile=args.profile,
+        live_run=_live_run_words(call, project_root, args.epic),
     )
     options = _launch_options(args.epic, impl_artifacts, args.epic_branch_prefix, args.workflow_values)
     try:

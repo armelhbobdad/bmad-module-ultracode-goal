@@ -26,6 +26,10 @@
   entries are not in the kernel start form, the refusal says so first, with the
   command that arms them again, or with the checkout a launch armed where none
   armed this one.
+- `test_hooks_not_armed_names_no_checkout_of_a_live_run`: that refusal names no
+  checkout where a live session runs another Epic, but another one a launch
+  armed, or a separate clone where none is left. Beside any other run it names
+  the armed checkout as before.
 
 Each call is made as `launched_run.py` says. Every name, key and value is
 invented.
@@ -42,6 +46,7 @@ import shlex
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 from launched_run import (
@@ -50,11 +55,26 @@ from launched_run import (
     _SCRIPT,
     _SCRIPTS,
     _UTC,
+    _append,
     _copy_of_scripts,
     _git_helper,
     _records,
     _stand_in,
 )
+from test_launch_beside_live_run import (
+    _GOES_THROUGH,
+    _LIBRARY,
+    _LOCAL_SETTINGS,
+    _OTHER,
+    _SECTION,
+    _SECTION_ADDRESS,
+    _World,
+    _declaration,
+    _open,
+    _project_below_the_top,
+    _state,
+)
+from test_run_beside_run import _kernel
 
 # The consumer's test for a call with no slot to take, and the twin's, which finds one always.
 _NO_SLOT_TEST = "    if not session_id:\n"
@@ -256,6 +276,133 @@ def test_refusal_names_hooks_that_are_not_armed_here(case, launch_repository, tm
         assert command not in done.stderr and first.endswith(f"in {os.path.realpath(pinned.repo)}, the checkout a segment launch armed.")
     else:
         assert f"`{command}`" in first
+
+
+def _unguarded(world: _World, here: Path, *more: str, epic: str = _OTHER) -> str:
+    """The launch of the Epic `epic` in the checkout `here`, which no guard saw."""
+    return f"(cd {shlex.quote(str(here))} && {world.command(world.of_epic(epic, *more))})"
+
+
+def _said_first(done: subprocess.CompletedProcess) -> str:
+    """The line on the hooks of the refusal of the finished launch `done`; the shared message stands right below it."""
+    assert (done.returncode, done.stdout) == (1, ""), (done.stdout, done.stderr)
+    first, second, *_ = done.stderr.splitlines()
+    assert "not armed" in first and "found no fresh handoff slot" in second, done.stderr
+    return first
+
+
+def _names_a_clone(line: str, world: _World, *checkouts: Path) -> None:
+    """The check that `line` names a separate clone and the documentation's section as the way out, no command, no remote's
+    address and none of `checkouts`."""
+    assert "a separate clone" in line and f'"{_SECTION}"' in line and _SECTION_ADDRESS in line, line
+    for word in ("rearm.py", "git clone", "git worktree", world.remote, "\u2014"):
+        assert word not in line, (word, line)
+    # The path of a worktree beside a checkout begins with the checkout's own.
+    named = [str(checkout) for checkout in checkouts if re.search(rf"{re.escape(os.path.realpath(checkout))}(?![-\w])", line)]
+    assert named == [], line
+
+
+_ARMED_ELSEWHERE = ("a-live-run-in-the-armed-checkout", "with-a-base", "launched-from-a-folder-below", "no-claude-process-of-its-own")
+_CLONE_NAMED = (*_ARMED_ELSEWHERE, "an-armed-project-below-the-top", "in-that-very-checkout")
+_UNREAD = "    except (record_io.RecordError, OSError):  # the launch itself refuses such a chain\n        return False\n"
+# Each state in which the launch names the armed checkout as before, in place of a clone, and the change of the kernel
+# without which it names the clone. (In a linked worktree the live run is in the armed checkout, which is the first case.)
+_AS_BEFORE = {name: (_LIBRARY, *state[1:]) for name, state in _GOES_THROUGH.items() if name != "in-a-linked-worktree"}
+_AS_BEFORE["beside-a-run-that-cannot-be-judged"] = (_LIBRARY, "        if untold:\n", "        if False:\n")
+_AS_BEFORE["beside-a-history-that-does-not-read"] = (_SCRIPT, _UNREAD, _UNREAD.replace("return False", "return True"))
+# The checkouts the records name as armed, and a launch that finds none there.
+_ARMED_ONES = "    named = {os.path.realpath(armed) for armed in launch_steps._recorded(common_dir, launch_steps.ARMED_CHECKOUT_KEY)}\n"
+_SEEN_AS = [f"{kernel}{case}" for kernel in ("", "seeded-", "uncompared-") for case in _AS_BEFORE]
+
+
+@pytest.mark.parametrize("case", [*_CLONE_NAMED, "one-of-two-armed-checkouts-free", "hooks-of-another-form", "hooks-of-two-guards", *_SEEN_AS])
+def test_hooks_not_armed_names_no_checkout_of_a_live_run(case, launch_repository, tmp_path, monkeypatch, capsys):
+    kind, make = case.removeprefix("seeded-").removeprefix("uncompared-"), None
+    if kind in _AS_BEFORE:
+        changes = {"seeded": (_SCRIPT, _ARMED_ONES, "    named = set()\n"), "uncompared": _AS_BEFORE[kind]}
+        script, *change = changes.get(case.partition("-")[0], (_SCRIPT,))
+        if kind in _GOES_THROUGH:
+            world, make = _state(kind, launch_repository, tmp_path, *change, script=script)
+        else:
+            world = _World(launch_repository, tmp_path, _kernel(tmp_path, change, script=script) if change else _SCRIPTS)
+    elif case == "an-armed-project-below-the-top":
+        world, _ = _project_below_the_top(launch_repository, tmp_path, monkeypatch)
+    else:
+        world = _World(launch_repository, tmp_path)
+    armed = world.repo / _LOCAL_SETTINGS
+    with _open(world) as first, _open(world) as second:
+        epic, by = _OTHER, second
+        if make is None:
+            first.made(world.call())
+        else:
+            beside = make(world, first)
+            epic, by = beside.epic, first if beside.by_first else second
+        if kind == "beside-a-run-that-cannot-be-judged":
+            world.change(pid=0)
+        elif kind == "beside-a-history-that-does-not-read":
+            world.chain_file.write_text("sample\n" + world.chain_file.read_text(encoding="utf-8"), encoding="utf-8")
+        here = world.repo if case == "in-that-very-checkout" else world.worktree("sample-place-of-the-launch")
+        if case in ("hooks-of-another-form", "hooks-of-two-guards"):
+            armed_as_launched = armed.read_text(encoding="utf-8")
+            held = json.loads(armed_as_launched)
+            for event, hook in (("PreToolUse", "guard_pretooluse.py"), ("Stop", "budget_stop.py")):
+                held["hooks"][event][0]["hooks"][0]["command"] = f"uv run '{_SCRIPTS}/hooks/{hook}'"
+            armed.write_text(json.dumps(held), encoding="utf-8")
+            if case == "hooks-of-two-guards":
+                (here / _LOCAL_SETTINGS).parent.mkdir(exist_ok=True)
+                (here / _LOCAL_SETTINGS).write_text(armed_as_launched, encoding="utf-8")
+            line = _said_first(by.does(_unguarded(world, here)))
+            # The live run's checkout is named nowhere, and the way out is the one that arms the hooks this checkout runs.
+            command = f"uv run --no-config {_SCRIPTS.parent}/scripts/rearm.py"
+            assert f"`{command}`" in line and f"typed in {here} in a terminal" in line
+            assert not re.search(rf"{re.escape(world.top)}(?![-\w])", line), line
+            # With the run there ended, its settings file is named, as before.
+            first.made(world.end())
+            line = _said_first(by.does(_unguarded(world, here)))
+            assert str(armed) in line and ("Two guards refuse" in line) == (case == "hooks-of-two-guards"), line
+            return
+        armed.unlink()
+        if case == "an-armed-project-below-the-top":
+            (world.repo / "sample-project" / _LOCAL_SETTINGS).unlink()
+        elif case == "one-of-two-armed-checkouts-free":
+            free = world.worktree("sample-free-checkout")
+            _append(world.state_root / "resolve" / "step-log.jsonl", _declaration(world.segment))
+            done = world.fixture.run(project_root=free)
+            assert done.returncode == 0 and (free / _LOCAL_SETTINGS).is_file(), done.stderr
+            line = _said_first(by.does(_unguarded(world, here)))
+            assert line.endswith(f"start Claude Code and the run in {free}, the checkout a segment launch armed.")
+            assert not re.search(rf"{re.escape(world.top)}(?![-\w])", line), line
+            # So it is in that very checkout, where no arming would make the launch go through.
+            line = _said_first(by.does(_unguarded(world, world.repo)))
+            assert line.endswith(f"start Claude Code and the run in {free}, the checkout a segment launch armed.")
+            # With the run there ended, both are named, as before.
+            first.made(world.end())
+            line = _said_first(by.does(_unguarded(world, here)))
+            assert line.endswith(f"start Claude Code and the run in {', or in '.join(sorted([world.top, str(free)]))}, the checkout a segment launch armed.")
+            return
+        if case == "no-claude-process-of-its-own":
+            library = _records()
+            import preflight_check  # noqa: F401  (loaded here: started this way on a pinned repository, it refuses)
+            import run_launch
+
+            monkeypatch.setattr(os, "environ", world.env)
+            monkeypatch.chdir(here)
+            monkeypatch.setattr(library, "walk_to_claude", lambda: library.ProcessWalk((), None))
+            assert run_launch.main(world.of_epic(_OTHER)[1:]) == 1
+            line = capsys.readouterr().err.splitlines()[0]
+            assert "not armed" in line
+        else:
+            below = here / "sample-folder"
+            below.mkdir()
+            options = ("--base", "main") if case == "with-a-base" else ()
+            where = below if case == "launched-from-a-folder-below" else here
+            line = _said_first(by.does(_unguarded(world, where, *options, epic=epic)))
+        if case in _CLONE_NAMED or case.startswith("uncompared-"):
+            _names_a_clone(line, world, world.repo, *([world.repo / "sample-project"] if case == "an-armed-project-below-the-top" else []))
+            assert f"start the Epic there{' with main as its base' if case == 'with-a-base' else ''}." in line
+            return
+        as_before = line.endswith(f"start Claude Code and the run in {world.top}, the checkout a segment launch armed.")
+        assert as_before is not case.startswith("seeded-"), line
 
 
 @pytest.mark.parametrize("case", ["a-version-and-fresh-slots", "a-version-command-that-fails", "a-version-command-that-hangs", "no-version-command"])

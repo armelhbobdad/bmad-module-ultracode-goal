@@ -16,7 +16,8 @@ on, the stories a segment gated, and the entry of each start of a run.
   story before, and nothing turns RED; with another run, session and story named
   in the call's options, the environment and `.current-story`, none of which is
   read; and on a checkout that is not armed, each check that can turn RED, with
-  what it read. The manifest it prints gains no key.
+  what it read. It holds the `claude` process that made the call. The manifest it
+  prints gains no key.
 - `test_tips_of_each_branch`: each protected branch and the branch checked out,
   the Epic branch the launch named where the start is on no other, a branch that
   does not exist with no tip and a tag of a branch's name not read; a detached
@@ -58,6 +59,11 @@ on, the stories a segment gated, and the entry of each start of a run.
   start stops instead, its line in the manifest too, and nothing is appended.
 - `test_a_damaged_record_the_run_has_no_part_in`: an older segment's record,
   and a file that is no segment's, stop no start.
+- `test_each_reader_takes_an_entry_with_and_without_a_process`: each reader of the
+  tip record makes the same of an entry that names its process, of one that holds
+  null there, and of one an earlier build wrote with neither key; and the next
+  start and the end of the run go through beside each.
+- `test_a_start_that_cannot_tell_its_process_names_none`: null under both keys.
 - `test_a_start_beside_a_lost_tip_record`: a start makes the record again.
 - `test_gate_prose_names_assessment_paths`: `gate.md` says beside each of its
   production calls of the evaluator where the story's two assessments are kept.
@@ -72,6 +78,8 @@ Stdlib + pytest only.
 
 from __future__ import annotations
 
+import functools
+import importlib.util
 import json
 import os
 import platform
@@ -79,6 +87,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import types
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -182,8 +191,9 @@ class _Pinned:
         return ("--run-id", run["run_id"])
 
     def session(self, *texts: str):
-        """One session that makes the calls `texts` one after the other, while each succeeds, and ends."""
-        return _helper("stand_in_claude").session(self.tmp_path, self.repo, self.env, " && ".join(texts))
+        """One session that makes the calls `texts` one after the other, while each succeeds, and ends; kept as `seen`."""
+        self.seen = _helper("stand_in_claude").session(self.tmp_path, self.repo, self.env, " && ".join(texts))
+        return self.seen
 
     def made(self, *texts: str) -> list[dict]:
         """What each call of `session` printed, every one of which must succeed."""
@@ -372,6 +382,8 @@ def test_entry_fields(case, launch_repository, tmp_path):
         "segment": pinned.segment,
         "run_id": run_id,
         "story": _FIRST,
+        "pid": pinned.seen.pid,
+        "start_time": pinned.seen.start_time,
         "written_at": entry["written_at"],
         "pin_digest": pinned.pin["pin_digest"],
         "tips": {_EPIC_BRANCH: commit, "main": commit, "master": None},
@@ -1147,6 +1159,109 @@ def test_a_damaged_record_the_run_has_no_part_in(launch_repository, tmp_path):
         pinned.damage(name)
     pinned.made(pinned.launch(), pinned.start(_FIRST), pinned.start(_SECOND))
     assert _told(pinned.starts()[-1]["story_outcome"]) == _AFTER_FIRST
+
+
+def _guard():
+    """The guard hook's module, loaded inside a test's body."""
+    spec = importlib.util.spec_from_file_location("sample_guard", _SCRIPTS / "hooks" / "guard_pretooluse.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _plain(held):
+    """`held` with no process of an entry in it."""
+    if isinstance(held, dict):
+        return {name: _plain(value) for name, value in held.items() if name not in ("pid", "start_time")}
+    return [_plain(value) for value in held] if isinstance(held, (list, tuple)) else held
+
+
+def _readings(pinned: _Pinned, run: dict, guard) -> dict:
+    """What each reader of the tip record makes of it, the process of each entry aside."""
+    records = _records()
+    import preflight_check
+    import remediation_commit
+    import resolve_write
+    import run_launch
+    from lib import boundary, launch_steps, segment_summary
+
+    common, segment = Path(os.path.realpath(pinned.common_dir)), pinned.segment
+    entries, whole = records.run_entries(common, run), launch_steps.tip_record(common, segment)
+    stands, open_incidents = preflight_check._tip_stands(whole.entries, [])
+    [launch] = [json.loads(line) for line in (common / "ucg" / "run-history.jsonl").read_text(encoding="utf-8").splitlines()]
+    seen = {
+        "tip-entries": records.tip_entries(common, segment),
+        "run-entries": entries,
+        "current-story": records.current_story(common, {"session_id": "sample-session"}, None),
+        "stories-started": records.stories_started(entries),
+        "previous-story": [records.previous_story(entries, story) for story in (_FIRST, _SECOND, _THIRD)],
+        "gated-stories": records.gated_stories(common, segment),
+        "starts-with-entries": list(records.starts_with_entries(common, run, [_FIRST, _SECOND, _THIRD])),
+        "failed-rounds": [
+            list(records.failed_rounds(common, segment, story, fix_round="review", route="IMPLEMENT", epic_tip=None)[:3]) for story in (_FIRST, _SECOND)
+        ],
+        "the-guards-open-story": guard._unclosed_story(guard._run_entries(str(common), run)),
+        "tip-record": [whole.entries, whole.lost, whole.untold],
+        "tip-incidents": [preflight_check.tip_incidents(whole.entries), open_incidents],
+        "tip-stands": {ref: [stand.base, stand.seen, stand.there] for ref, stand in stands.items()},
+        "judged-tips": [preflight_check._judged_tips(entry, ["main"]) for entry in whole.entries],
+        "starts-of-the-listing": [[start.segment, start.entry, start.rounds] for start in resolve_write._starts_in(common, segment)],
+        "closing-of-the-run": run_launch._closing(common, launch, run),
+        "starts-of-the-epic": [run_launch._starts_a_story_of("61", entry) for entry in whole.entries],
+        "remediation": run_launch._remediation(common, segment, "61"),
+        "breaks-and-rearms": run_launch._breaks_and_rearms(common, segment, "61"),
+        "a-start-of-the-session": remediation_commit._story_started(common, segment, "sample-session", records.Process(1, 1, "claude", 1)),
+        "open-story-of-the-declaration": boundary._open_story(common, launch),
+        "count-of-the-declaration": boundary._counted(common, segment),
+        "keys-found": segment_summary._keys_found(segment_summary._told_by(common, segment)[0]),
+    }
+    return {name: _plain(value) for name, value in seen.items()}
+
+
+@pytest.mark.parametrize("case", ["null", "neither-key"])
+def test_each_reader_takes_an_entry_with_and_without_a_process(case, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    pinned.gate(_FIRST)
+    pinned.swept(_FIRST)
+    printed = pinned.made(pinned.launch(), pinned.start(_FIRST), pinned.start(_SECOND), pinned.start(_SECOND, "--fix-round", "review"))
+    run, process = printed[0]["run"], {"pid": pinned.seen.pid, "start_time": pinned.seen.start_time}
+    assert [{name: entry.get(name) for name in process} for entry in pinned.starts()] == [process] * 3
+    guard = _guard()
+    told = _readings(pinned, run, guard)
+    # No reader passed them over.
+    assert told["current-story"] == told["the-guards-open-story"] == told["open-story-of-the-declaration"] == _SECOND
+    assert told["gated-stories"] == {_FIRST: "advance"} and len(told["keys-found"]) == len(told["starts-of-the-listing"]) == 3
+    # The same record with entries that name no process, as an earlier build wrote them or a start that cannot tell it does.
+    entries = [{**entry, "pid": None, "start_time": None} if entry["entry"] == "story-start" else entry for entry in pinned.entries()]
+    if case == "neither-key":
+        entries = [_plain(entry) for entry in entries]
+    pinned.tip_file().write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+    assert _readings(pinned, run, guard) == told
+    assert _records().latest_process(pinned.common_dir, run) == (run["pid"], run["start_time"])
+    # And the calls that read the record go through beside them.
+    pinned.made(pinned.start(_THIRD), pinned.call("run_launch.py", "--end"))
+    last, closing = [entry for entry in pinned.entries() if entry["entry"] in ("story-start", "closing")][-2:]
+    assert (last["story"], last["pid"], closing["entry"], closing["run_id"]) == (_THIRD, pinned.seen.pid, "closing", run["run_id"])
+
+
+# A call whose slot is there and whose `claude` process is not known.
+_TELLS = "    return _Call(common_dir, ucg_records.take_handoff(common_dir, walk, old=True), walk.ancestor)\n"
+_TELLS_NONE = "    return _Call(common_dir, ucg_records.take_handoff(common_dir, walk, old=True), None)\n"
+
+
+def test_a_start_that_cannot_tell_its_process_names_none(launch_repository, tmp_path, monkeypatch):
+    scripts = tmp_path / "sample-kernel" / "scripts"
+    shutil.copytree(_SCRIPTS, scripts, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    source = (scripts / "preflight_check.py").read_text(encoding="utf-8")
+    assert source.count(_TELLS) == 1
+    (scripts / "preflight_check.py").write_text(source.replace(_TELLS, _TELLS_NONE), encoding="utf-8")
+    monkeypatch.setitem(globals(), "_SCRIPTS", scripts)
+    launch = functools.partial(launch_repository.run, script=scripts / "preflight_check.py")
+    pinned = _Pinned(types.SimpleNamespace(**{**vars(launch_repository), "run": launch}), tmp_path)
+    pinned.launched()
+    done = pinned.session(pinned.start(_FIRST)).done
+    entry = pinned.starts()[-1]
+    assert (entry["story"], entry["pid"], entry["start_time"]) == (_FIRST, None, None), done.stderr
 
 
 def test_a_start_beside_a_lost_tip_record(launch_repository, tmp_path):
