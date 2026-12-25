@@ -196,9 +196,11 @@ boundary (the guard refuses the call in mid-story), and for two classes only:
 - `integrity-defect`: a defect that lets an unchecked tree reach the Epic branch, lets a
   judge input be forged or skipped, moves the Epic branch or a protected branch outside a
   guarded commit or a landing, or lets a P0 criterion defer.
-- `stops-every-story`: a defect that stops every story of the segment. A changed address of the
-  remote the launch recorded is of this class: every story start after a protected branch went
-  forward stops on it until a re-pin records the new address.
+- `stops-every-story`: a defect that stops every story of the segment.
+
+A changed address of the remote the launch recorded is of the class `stops-every-story`: every
+story start after a protected branch went forward stops on it until a re-pin records the new
+address.
 
 Ask the operator for three things, and choose or word none of them yourself: the class, the
 story boundary (the key of the story the break stands after, or their own words where no
