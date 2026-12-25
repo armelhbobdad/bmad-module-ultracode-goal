@@ -2896,7 +2896,9 @@ def _found_as(difference: dict, current: dict) -> str:
     """What the input of `difference` is in the manifest `current` (_FOUND)."""
     if difference["current"] is None:
         return _UNLISTED
-    kinds = [kind for relative, kind, _value in current["inputs"][difference["input"]]["entries"] if relative == "."]
+    # An input only the pin holds that has a hash now is one a folder of this checkout's own stands for (pin_common.differences).
+    listed = current["inputs"].get(difference["input"]) or current["inputs"][difference["input"].partition("/")[2]]
+    kinds = [kind for relative, kind, _value in listed["entries"] if relative == "."]
     return _FOLDER if "dir" in kinds else _GONE if "absent" in kinds else _FILE
 
 
@@ -5245,7 +5247,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     that ruling's step-log entry; its `pin-write` entry holds the same hashes and the ruling's hash, which a launch of
     the same ruling that stopped after it reads back (_old_history_hashes)."""
     settings = launch_steps.read_settings(project_root)
-    pin_common.read_inputs(project_root)
+    pin_common.read_inputs(project_root, launch_steps.SKILL_ROOT)
     previous = pin_common.current_segment(common_dir)
     source = "the --workflow-values object of this segment launch"
     if options.workflow_values is None:
@@ -5380,7 +5382,7 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
     there: its option's where that holds the key, else the recorded ones, so that no record names commands whose rules were
     not written. Where they give none it prints the line that says why (_allowlist_shown)."""
     settings = launch_steps.read_settings(project_root)
-    pin_common.read_inputs(project_root, segment)
+    pin_common.read_inputs(project_root, launch_steps.SKILL_ROOT, segment)
     given, key = options.workflow_values, launch_steps.ALLOWLIST_KEY
     values = {**launch_steps.recorded_workflow_values(common_dir, segment), **(given or {})}
     option, record = "the --workflow-values object of this pin break", f"the record of {segment}"
