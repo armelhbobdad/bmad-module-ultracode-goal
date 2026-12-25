@@ -26,7 +26,8 @@ every case that says which of them was read.
 - `test_two_guards_way_out`: that RED's way out, followed, ends it; and the guard's
   deny of a kernel call that names another skill copy says it too, and its deny of
   another wrong form does not. `test_the_way_out_is_one_text`: the guard's copy of
-  the words is the kernel's.
+  the words is the kernel's. Where the two name one skill copy, the second guard's
+  deny of the call the first let through says it, and tells of no wait.
 - `test_every_reader_takes_the_same_files`: each reader of a local settings file,
   in a state where the two files give it different answers, and a scan of the
   sources for a place that puts the file's name below a folder for itself.
@@ -41,6 +42,9 @@ every case that says which of them was read.
 - `test_calls_name_the_guards_own_copy`: in a worktree with a skill copy of its own,
   a kernel call read as `SKILL.md` says passes the guard, and one that names the
   worktree's copy does not.
+- `test_no_arming_of_the_main_checkouts_file_from_a_worktrees_copy`: a launch or a
+  pin break that would write the scripts of the worktree's copy into the main
+  checkout's file refuses, and names the main checkout's copy as the way on.
 - `test_an_arming_stopped_between_its_two_writes`: a RED until the arming is made
   again, and `test_every_file_is_read_before_one_is_written`: none is written
   where one cannot be.
@@ -59,6 +63,8 @@ every case that says which of them was read.
   `test_no_witness_names_the_files_of_a_worktree`, `test_an_item_no_arming_reads`
   and `test_rearm_in_a_worktree_of_a_folder_that_moved`: where `rearm.py` works
   there, and what it shows, refuses and names.
+  `test_an_approval_saved_while_rearm_waits`: a file changed before the word stays
+  as it is, and is named.
 - `test_where_the_guard_names_the_two`: which denies of a kernel call say the way
   out of two guards, and which do not.
 
@@ -90,7 +96,20 @@ from test_assert_armed_kernel_form import _HOOK_ENV
 from test_budget_stop import _AT, _RUN_SESSION, _STORY, _booked, launched, processes  # noqa: F401  (two of them are fixtures)
 from test_budget_stop_runs import _armed
 from test_pin_check import _ESCALATE_FIRST, _passes, _Seen
-from test_rearm import _TYPED, _eight_x_command, _kernel_form, _read, _rearm, _rule, _ucg_commands, _with_found, _without_run_values, _words, _write
+from test_rearm import (
+    _TYPED,
+    _eight_x_command,
+    _kernel_form,
+    _read,
+    _rearm,
+    _rule,
+    _ucg_commands,
+    _waiting_for_the_word,
+    _with_found,
+    _without_run_values,
+    _words,
+    _write,
+)
 from test_run_beside_run import _Beside, _Side, _kernel
 from test_settings_layers import _below_a_folder
 from test_silencers import _kernel as _kernel_with_its_own_managed_folder
@@ -271,6 +290,8 @@ def _two_guards(seen: _Seen, world: _Linked) -> list[str]:
     told = [reason for reason in seen.out["reasons"] if _WAY_OUT in reason]
     if len(told) != 1 or not _names(told[0], world.own) or not _names(told[0], world.mains) or not told[0].endswith(_ESCALATE_FIRST):
         problems.append("no reason names the two files and the way out")
+    elif f"the worktree's own, {world.own}, holds" not in told[0] or f"The way out, for {world.own}: {_WAY_OUT}." not in told[0]:
+        problems.append("the way out is not for the worktree's own file")
     return problems
 
 
@@ -347,6 +368,10 @@ def _quoted_whole(command: str) -> str:
     return " ".join(words)
 
 
+# Those of them whose two guards are of one skill copy, so that the second refuses the call the first wrote the slot of.
+_ON_ANOTHER = [name for name, (_, rule) in _DIFFERENT.items() if rule == "G-kernel-form-04"]
+
+
 # Each own file that holds nothing the main checkout's lacks.
 _ALIKE = {
     "quoted-another-way": lambda w: _with_ucg(_ITS_OWN, _quoted_whole(w.guard_command), _quoted_whole(w.stop_command)),
@@ -404,14 +429,19 @@ def _unpinned(fixture, tmp_path: Path, mains: dict, own: dict | None):
     assert not (worktree / _SETTINGS).exists()
     if own is not None:
         _write(worktree / _SETTINGS, own)
+    return worktree, _started_unpinned(fixture, worktree)
+
+
+def _started_unpinned(fixture, worktree: Path) -> _Seen:
+    """What a story start in the linked worktree `worktree` of a repository no launch pinned prints."""
     done = fixture.run(env=_without_run_values(fixture.env), project_root=worktree, args=("--assert-armed", "--story", "62-1-sample-story"))
     assert "Traceback" not in done.stderr, done.stderr
-    return worktree, _Seen(done.returncode, json.loads(done.stdout), done.stderr)
+    return _Seen(done.returncode, json.loads(done.stdout), done.stderr)
 
 
-def _of_8x(folder: str) -> tuple[str, str]:
-    """UCG's two commands as an 8.x release armed them, from the skill copy under `folder`, with the run's values."""
-    values = " ".join(f"{name}='sample'" for name in _HOOK_ENV)
+def _of_8x(folder: str, names=_HOOK_ENV) -> tuple[str, str]:
+    """UCG's two commands as an 8.x release armed them, from the skill copy under `folder`, with the run's values `names`."""
+    values = " ".join(f"{name}='sample'" for name in names)
     return tuple(f"{values} uv run '{folder}/scripts/hooks/{hook}'" for _, hook in _HOOKS)
 
 
@@ -499,7 +529,7 @@ def _denied(seen: _Seen) -> str:
     return " ".join(seen.out["hookSpecificOutput"]["permissionDecisionReason"].split())
 
 
-@pytest.mark.parametrize("case", ["the-edit-the-red-names", "the-guards-deny-of-another-skill-copy"])
+@pytest.mark.parametrize("case", ["the-edit-the-red-names", "the-guards-deny-of-another-skill-copy", *(f"the-guards-deny-of-{name}" for name in _ON_ANOTHER)])
 def test_two_guards_way_out(case, linked):
     world = linked
     if case == "the-edit-the-red-names":
@@ -510,6 +540,14 @@ def test_two_guards_way_out(case, linked):
         _write(world.own, _without_ucg(settings))
         assert _commands(world.own) == [] and _read(world.own) == {**settings, "hooks": _ITS_OWN["hooks"]}
         _passes(world.started())
+        return
+    if (name := case.removeprefix("the-guards-deny-of-")) in _ON_ANOTHER:
+        _write(world.own, _DIFFERENT[name][0](world))
+        said = _denied(world.started())
+        assert "G-kernel-form-04" in said and "let this very call" in said and f"The way out is the operator's: {_WAY_OUT}" in said, said
+        # Nothing is waited for, and the script that names both files is typed in the worktree.
+        assert "run it again" not in said and f"`uv run --no-config {world.scripts}/rearm.py`" in said, said
+        assert "Two guards in a linked worktree" in said and "troubleshooting" in said, said
         return
     _write(world.own, _with_ucg(_ITS_OWN, *_another_copy(world)))
     first, second = world.guards(world.worktree)
@@ -568,6 +606,12 @@ def _the_message_of_a_launch(world: _Linked) -> None:
     # Armed by the main checkout's file, a launch no guard saw is refused with no word on the hooks.
     said = _words(world.called(shlex.split(world.command(world.of_epic("62"))), guards=[]).err)
     assert "handoff slot" in said and "hooks are not armed" not in said, said
+    # And so armed by the worktree's own file alone.
+    held = world.held()
+    world.put("the-worktrees-own-alone")
+    said = _words(world.called(shlex.split(world.command(world.of_epic("62"))), guards=[]).err)
+    assert "handoff slot" in said and "hooks are not armed" not in said, said
+    world.mains.write_bytes(held[0])
     world.put("neither")
     said = _words(world.called(shlex.split(world.command(world.of_epic("62"))), guards=[]).err)
     assert f"UCG's hooks are not armed in {world.mains} or in {world.own} in the form" in said, said
@@ -679,6 +723,18 @@ def test_every_reader_takes_the_same_files(reader, launch_repository, tmp_path):
         # The values stand in the commands of the main checkout's file, and in no other place.
         worktree, seen = _unpinned(launch_repository, tmp_path, _with_ucg(_KEPT, *_of_8x("/sample/skill")), _ITS_OWN)
         assert seen.out["checks"]["hook_env"] == {"asked": True, "sources": dict.fromkeys(_HOOK_ENV, "settings"), "missing": [], "ok": True}
+        # Then in those of the worktree's own alone.
+        mains, own = launch_repository.repo / _SETTINGS, worktree / _SETTINGS
+        _write(mains, _KEPT)
+        _write(own, _with_ucg(_ITS_OWN, *_of_8x("/sample/skill")))
+        assert _started_unpinned(launch_repository, worktree).out["checks"]["hook_env"]["missing"] == []
+        # Where both hold commands, those of the main checkout's file count: neither the worktree's own nor both together.
+        *first, last = _HOOK_ENV
+        _write(mains, _with_ucg(_KEPT, *_of_8x("/sample/skill", first)))
+        _write(own, _with_ucg(_ITS_OWN, *_of_8x("/sample/skill", [last])))
+        seen = _started_unpinned(launch_repository, worktree)
+        sources = {**dict.fromkeys(first, "settings"), last: "absent"}
+        assert seen.out["checks"]["hook_env"] == {"asked": True, "sources": sources, "missing": [last], "ok": False}
         return
     scripts = _SCRIPTS
     if reader == "the-silencer-layers":
@@ -874,6 +930,73 @@ def test_calls_name_the_guards_own_copy(held, launch_repository, tmp_path):
     said, taken = _as_the_skill_says(world.worktree.checkout, world.mains)
     assert (said, taken) == (start, scripts)
     _passes(world.called([said, *_KERNEL_FLAGS, str(taken / "preflight_check.py"), *world.start_words()[5:]]))
+
+
+# ---------------------------------------------------------------------------
+# From which copy a launch arms the main checkout's file
+# ---------------------------------------------------------------------------
+
+_ENTRIES = {"segment-launch": "boundary-declaration", "pin-break": "pin-break-ruling"}
+_FROM_ITS_OWN_COPY = {
+    # The state of the two files, and whether the arming is refused.
+    "segment-launch": ("the-main-checkouts-alone", True),
+    "pin-break": ("the-main-checkouts-alone", True),
+    "segment-launch-in-both-files": ("both-alike", True),
+    "segment-launch-from-a-copy-linked-into-the-worktree": ("the-main-checkouts-alone", True),
+    "segment-launch-beside-a-main-checkout-with-no-copy": ("the-main-checkouts-alone", True),
+    "segment-launch-in-its-own-file-alone": ("the-worktrees-own-alone", False),
+    "first-launch": ("the-main-checkouts-alone", True),
+}
+
+
+@pytest.mark.parametrize("case", list(_FROM_ITS_OWN_COPY))
+def test_no_arming_of_the_main_checkouts_file_from_a_worktrees_copy(case, launch_repository, tmp_path):
+    """Once the worktree is removed, a guard whose script lay there cannot start, and refuses every call of the main checkout."""
+    state, refused = _FROM_ITS_OWN_COPY[case]
+    installed = Path(".claude") / "skills" / "ultracode-goal"
+    scripts = _copy_of_scripts(launch_repository.repo / installed)
+    shutil.rmtree(scripts / ".ruff_cache", ignore_errors=True)
+    _git_helper().commit(launch_repository.repo, "Sample install of the skill")
+    if case == "first-launch":
+        worktree, _seen = _unpinned(launch_repository, tmp_path, _with_ucg(_KEPT, *_of_8x(str(scripts.parent))), None)
+        paths, records = (launch_repository.repo / _SETTINGS, worktree / _SETTINGS), launch_repository.state_base
+    else:
+        world = _Linked(launch_repository, tmp_path, scripts)
+        world.put(state)
+        worktree, paths, records = world.worktree.checkout, (world.mains, world.own), world.state_root / "segments"
+        [entry] = [entry for name, entry in _ENTRIES.items() if case.startswith(name)]
+        _append(world.state_root / "resolve" / "step-log.jsonl", {"entry": entry, "written_at": _DECLARED, "segment": world.record().parent.name})
+    own_copy = worktree / installed
+    if "linked-into" in case:
+        shutil.move(own_copy, tmp_path / "sample-linked-copy")
+        own_copy.symlink_to(tmp_path / "sample-linked-copy")
+    if "with-no-copy" in case:
+        shutil.move(scripts.parent, tmp_path / "sample-taken-away")
+
+    def held() -> list:
+        return [path.read_bytes() if path.exists() else None for path in [*paths, *sorted(records.rglob("*.jsonl"))]]
+
+    def launched_from(copy: Path) -> subprocess.CompletedProcess:
+        done = launch_repository.run(script=copy / "scripts" / "preflight_check.py", project_root=worktree)
+        assert "Traceback" not in done.stderr, done.stderr
+        return done
+
+    before, done = held(), launched_from(own_copy)
+    if not refused:
+        assert done.returncode == 0 and str(own_copy) in _commands(paths[1])[0] and paths[0].read_bytes() == before[0], done.stderr
+        return
+    said = _words(done.stderr)
+    assert done.returncode == 1 and held() == before, done.stderr
+    assert f"made in the linked worktree {worktree}, this launch would arm {paths[0]}" in said and f"of {own_copy}, a skill copy inside" in said, said
+    main = launch_repository.repo / installed
+    if "with-no-copy" in case:
+        assert f"The way on: the main checkout, {os.path.realpath(launch_repository.repo)}, holds no copy of the skill" in said, said
+        return
+    assert f"The way on: make the same call from the main checkout's copy, with {os.path.realpath(main)} in the place of {own_copy}." in said, said
+    # The way on, taken.
+    again = launched_from(Path(os.path.realpath(main)))
+    assert again.returncode == 0 and json.loads(again.stdout)["launch"]["segment"], again.stderr
+    assert all(str(worktree) not in command for command in _commands(paths[0])) and _commands(paths[0]) != []
 
 
 # ---------------------------------------------------------------------------
@@ -1156,6 +1279,8 @@ _LAUNCHED_IN = (
     "both-different",
     "both-different-and-the-main-checkouts-in-no-form",
     "the-main-checkouts-alone-in-no-form",
+    "the-worktrees-own-alone",
+    "the-worktrees-own-alone-in-no-form",
     "a-worktree-the-record-names-in-no-form",
 )
 
@@ -1163,15 +1288,16 @@ _LAUNCHED_IN = (
 @pytest.mark.parametrize("case", _LAUNCHED_IN)
 def test_the_launchs_message(case, linked):
     here = os.path.realpath(linked.worktree.root)
-    if case.startswith("both-different"):
-        linked.put("both-different")
+    if case.startswith(("both-different", "the-worktrees-own-alone")):
+        linked.put(case.removesuffix("-in-no-form").removesuffix("-and-the-main-checkouts"))
     if case == "a-worktree-the-record-names-in-no-form":
         # The one launch on record is the worktree's: the main checkout's file is armed, and no entry names that checkout.
         first = linked.record().parent
         linked.launched_again("boundary-declaration")
         shutil.rmtree(first)
     if case.endswith("in-no-form"):
-        _write(linked.mains, _with_ucg(_read(linked.mains), *(_eight_x_command(hook) for _, hook in _HOOKS)))
+        armed = linked.own if case.startswith("the-worktrees-own-alone") else linked.mains
+        _write(armed, _with_ucg(_read(armed), *(_eight_x_command(hook) for _, hook in _HOOKS)))
     err = linked.called(shlex.split(linked.command(linked.of_epic("62"))), guards=[]).err
     first = _words(err).split(" UltraCode-Goal: ")[0]
     # The two guards are told where there are two, with the way out, and first.
@@ -1182,6 +1308,10 @@ def test_the_launchs_message(case, linked):
         assert "not armed" not in err and "rearm.py" not in err
         return
     assert f"UCG's hooks are not armed in {linked.mains} or in {linked.own} {_NOT_IN_THE_FORM}" in first, err
+    if case.startswith("the-worktrees-own-alone"):
+        # The record names the main checkout alone as armed.
+        assert f"start Claude Code and the run in {linked.main.checkout}, the checkout a segment launch armed" in first, err
+        return
     assert f"rearm.py, typed in {here} in a terminal outside the session" in first and "start Claude Code" not in first, err
 
 
@@ -1464,6 +1594,54 @@ def test_rearm_in_a_worktree_of_a_folder_that_moved(case, launch_repository, tmp
     assert _commands(world.mains) == [armed] and (_commands(world.own) == [armed]) is (state == "both-alike")
     assert (world.own.read_bytes() if world.own.exists() else None) == before or state == "both-alike"
     assert _words(done.stderr).count(_WAY_OUT) == (2 if state == "both-different" else 0), done.stderr
+
+
+# Each file that takes an approval while `rearm.py` waits for the word: the state of the two, and whether it writes that file.
+_WHILE_IT_WAITS = {
+    "the-main-checkouts": ("the-main-checkouts-alone", True),
+    "its-own-file": ("both-alike", True),
+    "its-own-file-that-it-leaves-as-it-is": ("the-main-checkouts-alone", False),
+    "the-main-checkouts-in-a-folder-that-moved": ("the-main-checkouts-alone", True),
+}
+
+
+@pytest.mark.parametrize("case", list(_WHILE_IT_WAITS))
+def test_an_approval_saved_while_rearm_waits(case, launch_repository, tmp_path):
+    """A session of the main checkout, or of the worktree, saves an approval between what `rearm.py` shows and the word: it
+    writes no file from what it read before, so the approval stays."""
+    state, written = _WHILE_IT_WAITS[case]
+    world = _Linked(launch_repository, tmp_path, _copy_of_scripts(launch_repository.repo / ".claude" / "skills" / "ultracode-goal"))
+    world.put(state)
+    scripts, env = world.scripts, _without_run_values(world.fixture.env)
+    if case.endswith("that-moved"):
+        moved = Path(os.path.realpath(tmp_path)) / "sample-elsewhere" / "repository"
+        moved.parent.mkdir()
+        world.main.checkout.rename(moved)
+        world.git(moved, "worktree", "repair")
+        world.mains, scripts = moved / _SETTINGS, moved / ".claude" / "skills" / "ultracode-goal" / "scripts"
+    else:
+        world.broken()
+    changed = world.own if case.startswith("its-own") else world.mains
+    process, master = _waiting_for_the_word(world.fixture, env, script=scripts / "rearm.py", cwd=world.worktree.root)
+    try:
+        _allowing(changed, *_read(changed).get("permissions", {}).get("allow", []) if changed.exists() else (), _FIRST_SAVED)
+        before, record = world.held(), world.record().read_bytes()
+        os.write(master, _TYPED.encode())
+        _out, err = process.communicate(timeout=60)
+    finally:
+        os.close(master)
+    said = _words(err.decode(errors="replace"))
+    assert "Traceback" not in said, said
+    assert _FIRST_SAVED in _read(changed)["permissions"]["allow"]
+    if not written:
+        assert process.returncode == 0 and changed.read_bytes() == before[1], said
+        return
+    assert process.returncode == 1 and (world.held(), world.record().read_bytes()) == (before, record), said
+    assert f"the local settings file {changed} changed while it waited for the word rearm" in said, said
+    assert "/scripts/rearm.py" in said.rpartition("The next step:")[2], said
+    # The next step, taken.
+    again = _rearm(world.fixture, script=scripts / "rearm.py", cwd=world.worktree.root, answer=_TYPED, env=env)
+    assert again.returncode == 0 and _FIRST_SAVED in _read(changed)["permissions"]["allow"], again.stderr
 
 
 # ---------------------------------------------------------------------------

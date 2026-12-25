@@ -2480,12 +2480,13 @@ def test_an_unreadable_segments_folder_refuses_in_one_line(typed_in, launch_repo
     assert str(segments) in lines[0], lines[0]
 
 
-def _waiting_for_the_word(fixture, env: dict) -> tuple[subprocess.Popen, int]:
-    """`rearm.py` started from the top of the checkout with a pseudo-terminal as its stdin, once it has shown what it
-    will write and waits for the word; the process and the terminal's other end."""
+def _waiting_for_the_word(fixture, env: dict, script: Path = _REARM, cwd: Path | None = None) -> tuple[subprocess.Popen, int]:
+    """`rearm.py`, or the copy of it at `script`, started from the top of the checkout, or from `cwd`, with a pseudo-terminal
+    as its stdin, once it has shown what it will write and waits for the word; the process and the terminal's other end."""
     master, slave = os.openpty()
+    argv, where = [sys.executable, str(script)], fixture.repo if cwd is None else cwd
     try:
-        process = subprocess.Popen([sys.executable, str(_REARM)], cwd=fixture.repo, env=env, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        process = subprocess.Popen(argv, cwd=where, env=env, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     finally:
         os.close(slave)
     shown = b""

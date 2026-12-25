@@ -5235,6 +5235,39 @@ def _end_segment(common_dir: Path, ended: str | None, undecidable: list) -> list
     return segment_summary.break_and_rearm_listing(common_dir, [ended])
 
 
+def _refuse_a_worktrees_copy(project_root: Path, settings: launch_steps.ArmedFrom, skill_root: str) -> None:
+    """Before a launch or a pin break made in a linked worktree writes anything: raise LaunchRefused where it would arm the
+    main checkout's local settings file with the hook scripts of `skill_root`, a skill copy inside that worktree. Claude Code
+    refuses each call whose guard cannot start, so such a file would stop every call of the main checkout once the worktree is
+    removed. The way on is a copy of the main checkout: the one its hook commands name, else the one at the same place there,
+    where it holds both hook scripts and this one; the refusal says so where there is none."""
+    mains, top = settings.files.files[0], Path(launch_steps.top_level(project_root))
+    if len(settings.files.files) == 1 or mains not in settings.held:
+        return
+    within = [ucg_records._parts_below(path, top) for path in (skill_root, os.path.realpath(skill_root))]
+    place = next((parts for parts in within if parts is not None), None)
+    if place is None:
+        return
+    main = Path(launch_steps.top_level(settings.files.root))
+    scripts = [f"hooks/{launch_steps.GUARD_HOOK}", f"hooks/{launch_steps.STOP_HOOK}", os.path.basename(__file__)]
+    copies = [
+        root
+        for root in [*launch_steps.hook_roots(settings.held[mains]), os.path.join(main, *place)]
+        if ucg_records._parts_below(os.path.realpath(root), top) is None
+        and all(launch_steps._readable_file(os.path.join(root, "scripts", script)) for script in scripts)
+    ]
+    if copies:
+        way = f"make the same call from the main checkout's copy, with {start_check.quoted(copies[0])} in the place of {start_check.quoted(launch_steps.SKILL_ROOT)}"
+    else:
+        way = f"the main checkout, {main}, holds no copy of the skill to launch from: install UCG there, then make the same call from that copy"
+    raise LaunchRefused(
+        f"UCG could not launch the segment: made in the linked worktree {top}, this launch would arm {mains}, the main checkout's "
+        f"local settings file, with the hook scripts of {skill_root}, a skill copy inside that worktree. Once the worktree is "
+        "removed, that guard could not start, and Claude Code would refuse every call of the main checkout. It wrote nothing. "
+        f"The way on: {way}."
+    )
+
+
 def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: list, options: argparse.Namespace) -> dict:
     """A launch that opens a new segment: steps 2 to 10, the local settings files read for step 4 before step 2, and
     the segment record's entries of step 3's result written before anything else lands in the new segment's folder:
@@ -5252,7 +5285,8 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     launch (pin_common.last_launch_segment), never against a segment a cut or refused launch left half-made, and a
     first launch tells no change. Every manifest input it does not write itself is read before it writes anything, so
     one it cannot read refuses it with nothing written, and so does a run-history chain that does not read where it
-    consumes a boundary declaration after a completed launch; a pin-history pair an earlier append left one line apart is
+    consumes a boundary declaration after a completed launch, or one that would arm the main checkout's file from a skill
+    copy of a linked worktree (_refuse_a_worktrees_copy); a pin-history pair an earlier append left one line apart is
     brought level before the new segment's record, while the segment whose record carries that line is current.
 
     What it writes of earlier segments comes before the new segment's record. The end plan-row record is the current
@@ -5293,6 +5327,8 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     rulings = [(entry, digest) for entry, digest in pending if entry["entry"] == launch_steps.BROKEN_STATE_RULING]
     if rulings:
         _refuse_what_cannot_be_kept(common_dir)
+    skill_root = launch_steps.own_skill_root(project_root, common_dir) if rulings else launch_steps.SKILL_ROOT
+    _refuse_a_worktrees_copy(project_root, settings, skill_root)
     # What the last completed launch recorded, a null included: the changes are told against it, and the step-log
     # entries since its listing are the ones since the last pin. None at a first launch, even one a refused first
     # launch left a record before.
@@ -5304,7 +5340,6 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     recorded = launch_steps.kept_fields(common_dir, previous)
     last = {} if launched is None else launch_steps.recorded_fields(common_dir, launched, nulls=True)
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
-    skill_root = launch_steps.own_skill_root(project_root, common_dir) if rulings else launch_steps.SKILL_ROOT
     entries = launch_steps.allowlist_entries(options.workflow_values)
     launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings, skill_root, entries=entries)
     pin_common.level_histories(common_dir)
@@ -5400,7 +5435,8 @@ def _written_ruling(pending: list) -> dict:
 def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list, options: argparse.Namespace) -> dict:
     """A launch that consumes a pin-break ruling: steps 3, 4, 6, 9 and 10 under the current segment, its entries
     appended to its record in the place of step 7. Every manifest input, the launch plan-row record this segment's
-    launch wrote included, is read before it writes anything, so one it cannot read refuses it with nothing written.
+    launch wrote included, is read before it writes anything, so one it cannot read refuses it with nothing written, and so
+    does a skill copy of a linked worktree it would arm the main checkout's file from (_refuse_a_worktrees_copy).
     Its writes, in order: the `pin-break` entry (what it armed, the remote as git gives it by then, its listing's digest
     and the pin's), the `pin-write` entry, pin copy 1, pin copy 2, the pin-history entry, which holds what the operator's
     ruling says (_written_ruling), and last the `pin-break-consumed` entry, which carries the hashes of the step-log
@@ -5411,6 +5447,7 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
     there: its option's where that holds the key, else the recorded ones, so that no record names commands whose rules were
     not written. Where they give none it prints the line that says why (_allowlist_shown)."""
     settings = launch_steps.read_settings(project_root)
+    _refuse_a_worktrees_copy(project_root, settings, launch_steps.SKILL_ROOT)
     pin_common.read_inputs(project_root, segment)
     given, key = options.workflow_values, launch_steps.ALLOWLIST_KEY
     values = {**launch_steps.recorded_workflow_values(common_dir, segment), **(given or {})}

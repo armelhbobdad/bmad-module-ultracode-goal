@@ -128,7 +128,7 @@ If you need the session working before you can fix the cause, remove the guard's
 
 ## Two guards in a linked worktree
 
-**Symptom.** In a linked worktree (one `git worktree add` made), a story start fails with a reason that says two guards refuse each other's kernel calls. Or a guard refuses the calls of UCG's own scripts there, as naming a script of another skill copy (rule `G-kernel-form-02`), or as the same call it let through a moment before (rule `G-kernel-form-04`).
+**Symptom.** In a linked worktree (one `git worktree add` made), a story start fails with a reason that says two guards refuse each other's kernel calls. Or a guard refuses the calls of UCG's own scripts there, as naming a script of another skill copy (rule `G-kernel-form-02`), or because another guard let that very call through a moment before (rule `G-kernel-form-04`).
 
 **What happened.** In a linked worktree Claude Code runs the hooks of two files, the main checkout's `.claude/settings.local.json` and the worktree's own, an identical command once. Here the worktree's own file holds UCG hook commands other than the main checkout's, so two guards can judge each call, and two Stop hooks can count each turn. A copy of the file made before the main checkout's hooks were armed again is one way to get there: a launch or a re-arm made in the main checkout writes the main checkout's file alone.
 

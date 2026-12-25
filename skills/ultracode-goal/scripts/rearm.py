@@ -1006,13 +1006,30 @@ def _not_given(seen: dict) -> str | None:
     )
 
 
-def _changed_meanwhile() -> str:
-    """The refusal where the records are not the ones it showed, read again under the launch lock."""
+def _changed_files(held: launch_steps.ArmedFrom, folder: str) -> list[str]:
+    """The local settings files of the checkout at `folder`, read again under the launch lock, that do not hold what `held`
+    read there before it waited for the word; every one of them where they come to another state together."""
+    now = launch_steps.read_settings(folder)
+    if now == held:
+        return []
+    changed = [path for path in held.files.files if now.held.get(path) != held.held.get(path)]
+    return [str(path) for path in changed or held.files.files]
+
+
+def _changed_meanwhile(files: list[str] | None = None) -> str:
+    """The refusal where the records, or the local settings files `files`, are not the ones it showed, read again under the
+    launch lock."""
+    if files:
+        what = f"the local settings file {' and '.join(files)} changed"
+        why = ", as when a session saves an approval there,"
+        read = "file as it is"
+    else:
+        what, why, read = "a segment launch changed this repository's segment or pin pair", "", "records as they are"
     return (
-        f"a segment launch changed this repository's segment or pin pair while it waited for the word {WORD}, "
+        f"{what} while it waited for the word {WORD}{why or ','} "
         "so the differences it showed no longer hold, and it wrote nothing. The next step: type "
         f"`{_rearm_command(launch_steps.SKILL_ROOT)}` again in a terminal outside the session, which reads the "
-        "records as they are now"
+        f"{read} now"
     )
 
 
@@ -1144,6 +1161,8 @@ def _rearm_left_behind(here: str, top: str, common_dir, place: ucg_records.OldPl
         launch_steps.refuse_unreadable_logs(old, segment)
         if (_records_now(common_dir), _records_now(old)) != before:
             return _refuse(_changed_meanwhile())
+        if changed := _changed_files(held, folder):
+            return _refuse(_changed_meanwhile(changed))
         written = launch_steps.arm(folder, common_dir, start, held, root, old, entries=commands)
         entry = None
         if changes:
@@ -1336,6 +1355,9 @@ def rearm(here: str) -> int:
         launch_steps.refuse_unreadable_logs(common_dir, segment)
         if _records_now(common_dir) != before:
             return _refuse(_changed_meanwhile())
+        # The files it writes whole, from what it read of them before the word.
+        if changed := _changed_files(held, folder):
+            return _refuse(_changed_meanwhile(changed))
         passed = started is not None and started.returncode == 0
         found = launch_steps.interpreter_and_tool_paths(folder, common_dir, {"start_path": probed} if passed else None)
         written = launch_steps.arm(folder, common_dir, found["interpreter"]["start_path"], held, chosen, entries=commands)

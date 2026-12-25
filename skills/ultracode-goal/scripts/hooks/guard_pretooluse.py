@@ -8571,6 +8571,9 @@ def _accepted_command(start: str, name: str) -> str:
 # How the operator ends the state of two guards, "that file" being a linked worktree's own local settings file: the words of
 # the RED a story start gives there (TWO_GUARDS_WAY_OUT, lib/settings_layers.py).
 TWO_GUARDS_WAY_OUT = "take UCG's hook entries out of that file by hand, in a terminal, and start a new session there"
+# The section of docs/troubleshooting.md on it, by its title and by its address on the documentation site.
+_TWO_GUARDS_SECTION = "Two guards in a linked worktree"
+_TWO_GUARDS_ADDRESS = "https://armelhbobdad.github.io/bmad-module-ultracode-goal/troubleshooting/#two-guards-in-a-linked-worktree"
 
 
 def _two_guards_text(command: str) -> str:
@@ -8780,7 +8783,7 @@ def _hand_off(event: dict, words: list[str]) -> None:
         with _handoff_lock(slot.parent):
             held = fresh_handoff(slot, HANDOFF_FRESH_SECONDS)
             if held is not None:
-                _deny_unconsumed(os.path.basename(words[0]), held)
+                _deny_unconsumed(os.path.basename(words[0]), held, event.get("tool_use_id"))
             names = {name: event.get(name) for name in ("session_id", "tool_use_id", "agent_id")}
             written_at = datetime.now(timezone.utc).strftime(_UTC_FORMAT)
             _write_slot(slot, {"schema": 1, **names, **identity, "written_at": written_at})
@@ -8809,8 +8812,20 @@ def _write_slot(slot: Path, record: dict) -> None:
         out.write(json.dumps(record) + "\n")
 
 
-def _deny_unconsumed(script: str, held: dict) -> NoReturn:
-    """Refuse the call of `script` whose key the fresh slot `held` has."""
+def _deny_unconsumed(script: str, held: dict, tool_use_id: object) -> NoReturn:
+    """Refuse the call of `script`, whose tool call id is `tool_use_id` and whose key the fresh slot `held` has. A slot that
+    holds that very id is the one another guard wrote as it let this call through, a moment before: two guards judge each
+    call then, so no wait ends it, and the deny names the way out the RED of a story start gives there."""
+    if isinstance(tool_use_id, str) and tool_use_id and held.get("tool_use_id") == tool_use_id:
+        _deny(
+            f"UltraCode-Goal guard, rule {_HANDOFF_RULE}: refusing this Bash command, because another UCG guard let this very call "
+            f"of the kernel script {script} through a moment before and wrote its handoff slot. Two guards judge each call here, "
+            "and each refuses what the other let through, as in a linked worktree whose own .claude/settings.local.json holds UCG "
+            "hook commands other than those of the main checkout's file, since Claude Code runs the hooks of both. Made again, "
+            f"the call meets the same. The way out is the operator's: {TWO_GUARDS_WAY_OUT}. `{_rearm_command()}`, typed in that "
+            f"worktree in a terminal outside the session, names the two files. The section \"{_TWO_GUARDS_SECTION}\" of UCG's "
+            f"documentation, <{_TWO_GUARDS_ADDRESS}>, says which entries to take out."
+        )
     age = datetime.now(timezone.utc) - datetime.fromisoformat(held["written_at"])
     left = int(HANDOFF_FRESH_SECONDS - age.total_seconds()) + 1
     _deny(
