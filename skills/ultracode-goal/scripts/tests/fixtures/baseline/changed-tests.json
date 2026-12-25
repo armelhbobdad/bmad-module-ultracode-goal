@@ -2139,6 +2139,14 @@
       ],
       "sha256": "1f8a4a9e54ab578fc562ea41155ce6fad423e4b7cdf1dd3e82845ffccb1ea90d",
       "words": "the shipped renderer plus its one added write, made again after the renderer's texts on the boundary summary changed: they name the local settings files the approvals saved since the launch are told against"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_hook_onfailure_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "01091c8dddb8932cba63f57fc795117dda45866013fd0dd6d659a3589749b94e",
+      "words": "the sentence of preflight.md's Hooks bullet on a guard item without the key points to the one list of the reasons that are the operator's to fix, where it named two of them, so the first sentence of the table that test_a_resume_re_arms_only_once_no_operators_reason_stands_beside_it reads follows"
     }
   ]
 }

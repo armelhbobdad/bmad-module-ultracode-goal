@@ -484,10 +484,9 @@ def test_the_preflight_bullet_hands_a_resume_to_that_route():
 # reads it alone would otherwise make the write.
 _OPERATORS_REASON_FIRST = {
     "preflight.md Hooks bullet": (
-        "the re-assertion sweep), unless a reason that is the operator's to fix stands beside it (a skills failure, "
-        "or a Claude Code below the minimum): that resume escalates the story it was about to drive first, and the "
-        "resume after the operator's fix re-arms the guard through the launch it owes, where step 1's check lets that "
-        "launch run."
+        "the re-assertion sweep), unless a reason that is the operator's to fix (that sweep lists them) stands "
+        "beside it: that resume escalates the story it was about to drive first, and the resume after the operator's fix "
+        "re-arms the guard through the launch it owes, where step 1's check lets that launch run."
     ),
     "execute.md resume route": (
         "re-arms through the launch it owes, which the resume rule makes before the sweep above where the check lets it "

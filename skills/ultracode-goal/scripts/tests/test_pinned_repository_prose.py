@@ -179,6 +179,11 @@ _BESIDE = {
         "**A story at the limit on failed rounds stops.**",
         "a reason that is the operator's to fix (the sweep paragraph above lists them) stands beside it",
     ),
+    "preflight.md-hooks-bullet": (
+        "preflight.md",
+        "With the key, Claude Code refuses the tool call when the guard cannot start",
+        "a reason that is the operator's to fix (that sweep lists them) stands beside it",
+    ),
     "preflight_check.py-re-merge": (
         "preflight_check.py",
         "_RE_MERGE_WAITS = (",
