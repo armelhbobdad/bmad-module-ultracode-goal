@@ -371,14 +371,22 @@ def _incident(ref: str, old: str | None, new: str | None, sha256: str | None, wh
     return {"kind": _KIND, "branch": _branch_of(ref)[0], "ref": ref, "from": old, "to": new, "from_sha256": sha256, "why": why}
 
 
+# What the reason says beside the ruling of a remote's copy that is gone.
+_WITH_ITS_REMOTE = (
+    "Where the remote was renamed or removed, each of its copies is an incident of its own, and beside that ruling re-pin at a "
+    "story boundary, through the pin break in `/ucg-resolve` (a segment takes one pin break), which records the remote there is now. "
+)
+
+
 def _reason(incident: dict) -> str:
     branch, remote = _branch_of(incident["ref"])
     named = f"the branch {branch}" + ("" if remote is None else f" of the remote {remote}")
     old, new = (incident[key] or "none" for key in ("from", "to"))
+    copies = "" if remote is None or incident["to"] is not None else _WITH_ITS_REMOTE
     return (
         f"{_KIND}: {named}, {incident['ref']}, moved from {old} to {new}: {incident['why']}. It counts as one integrity incident "
         "of the segment, and stays counted. Way out: a tip ruling in `/ucg-resolve`, by which the operator accepts the commit "
-        f"the latest story start found there, and no later move, then make the same call again. {_ESCALATE_FIRST}"
+        f"the latest story start found there, and no later move, then make the same call again. {copies}{_ESCALATE_FIRST}"
     )
 
 
@@ -1249,6 +1257,13 @@ def _one_of_two_there(pinned: _Moved) -> dict[str, str]:
     return {_MAIN: _host_lacks(there)}
 
 
+def _the_copy_moved_here_alone(pinned: _Moved) -> dict[str, str]:
+    """The remote's copy at a commit on top of the host's, which no fetch puts there."""
+    there = pinned.there()
+    pinned.git("update-ref", _THERE_MAIN, pinned.commit_on(there))
+    return {_THERE_MAIN: _host_lacks(there)}
+
+
 def _one_branch_of_two(pinned: _Moved) -> dict[str, str]:
     """The same of two protected branches."""
     pinned.pushed_by_another("Sample work of another clone")
@@ -1264,14 +1279,15 @@ _NOT_EXPLAINED = {
     "the-epic-branch-pushed-onto-it": _epic_branch_pushed_onto_it,
     "a-merge-commit-the-host-lacks": _merged_here_alone,
     "the-local-branch-where-the-host-explains-the-copy": _one_of_two_there,
+    "the-remotes-copy-at-a-commit-the-host-lacks": _the_copy_moved_here_alone,
     "one-branch-where-the-host-explains-another": _one_branch_of_two,
 }
 _NO_FAST_FORWARD = {"the-local-branch-rewritten": _rewritten_here, "the-remote-tracking-ref-rewritten": _rewritten_there}
 _NOT_READABLE = "-with-a-host-that-cannot-be-read"
 # A line a kernel holds whether it can read the host or not, and what a twin that asks the host at each start holds there.
 _ASKS_AT_EACH_START = (
-    "tips, unread = _read_tips(project_root, refs), []",
-    'tips, unread = _read_tips(project_root, refs), []\n    _git(["ls-remote", "origin"], project_root)',
+    "(tips, damaged), unread = _list_tips(project_root, refs), []",
+    '(tips, damaged), unread = _list_tips(project_root, refs), []\n    _git(["ls-remote", "origin"], project_root)',
 )
 # Each kernel on which the check of a rewritten branch has to fail, and what that check then finds.
 _BROKEN_FOR_A_REWRITE = {
@@ -1321,7 +1337,7 @@ def test_protected_non_ff_red(case, launch_repository, tmp_path):
         move = _NO_FAST_FORWARD.get(case.removesuffix(_NOT_READABLE), _rewritten_there)
         assert _wrong_of_a_rewrite(pinned, move, readable=not case.endswith(_NOT_READABLE)) == wrong
         return
-    given, before = pinned.sha256(), {ref: pinned.at(ref) for ref in (_MAIN, "refs/heads/master")}
+    given, before = pinned.sha256(), {ref: pinned.at(ref) for ref in (_MAIN, _THERE_MAIN, "refs/heads/master")}
     [(ref, why)] = _NOT_EXPLAINED[case](pinned).items()
     # A fast-forward, as git itself tells one, and to a commit the host does not hold.
     assert pinned.git("merge-base", before[ref], pinned.at(ref)) == before[ref] != pinned.at(ref)

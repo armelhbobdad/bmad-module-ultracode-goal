@@ -3273,6 +3273,8 @@ _CODE_HOST = "code_host"
 _HOST_READ = ("ls-remote", "--upload-pack=git-upload-pack")
 # What _why_unexplained says of a move only the code host can explain, which is asked last (_host_says).
 _ASK_THE_HOST = "it went forward, and only the code host can explain that"
+# And of one where the segment's record names no remote; what recorded none stands in its place in the incident.
+_NO_HOST = "it went forward, and no remote is on record whose code host could explain that"
 
 
 class _TipRef(NamedTuple):
@@ -3534,9 +3536,11 @@ def _tip_stands(entries: list[dict], rulings: list[dict]) -> tuple[dict[str, _St
         if held.later is None:
             stands[ref] = held._replace(base=tip, source=ruling)
             return
-        # The first step since then begins at the commit the ruling accepts.
-        first = [step if step.base == tip else step._replace(base=tip, source=ruling) for step in held.later[:1]]
-        stands[ref] = held._replace(later=(*first, *held.later[1:]))
+        # The first step since then begins at the commit the ruling accepts, but for one that begins at a creation: that entry
+        # says where the branch then stood, whatever was accepted of the one before it.
+        first = held.later[0] if held.later else None
+        if first is not None and first.base != tip and (first.source or {}).get("entry") != ucg_records.BRANCH_CREATION_ENTRY:
+            stands[ref] = held._replace(later=(first._replace(base=tip, source=ruling), *held.later[1:]))
 
     for entry in entries:
         if entry is opened:
@@ -3583,14 +3587,21 @@ def tips_left_open(common_dir: Path, segment: str, entries: list[dict]) -> tuple
     return incidents, str(starts[-1].get("story")), [line for check in checks for line in _not_told(check)]
 
 
+def _names_the_remote(common_dir: Path, segment: str) -> dict:
+    """The latest entry of the record of `segment` that names a remote or says that there was none, the launch's or a pin
+    break's; an empty one where none does."""
+    entries = pin_common.segment_entries(common_dir, segment) or ()
+    return next((entry for entry in reversed(entries) if isinstance(entry.get("remote_name", 0), (str, type(None)))), {})
+
+
 def _remote_in_use(common_dir: Path, segment: str) -> _Remote | None:
-    """The remote that the latest entry of the record of `segment` that names one holds, the launch's or a pin break's, its
-    name and its address both from that entry; None where that one found none, or where no entry names one. An address that
-    is the name itself is none: git gives the name back for a remote that has no address."""
-    named = [entry for entry in pin_common.segment_entries(common_dir, segment) or () if isinstance(entry.get("remote_name", 0), (str, type(None)))]
-    if not named or named[-1]["remote_name"] is None:
+    """The remote the record of `segment` names last (_names_the_remote), its name and its address both from that entry; None
+    where that one found none, or where no entry names one. An address that is the name itself is none: git gives the name
+    back for a remote that has no address."""
+    named = _names_the_remote(common_dir, segment)
+    if named.get("remote_name") is None:
         return None
-    name, address = named[-1]["remote_name"], named[-1].get("remote_get_url")
+    name, address = named["remote_name"], named.get("remote_get_url")
     return _Remote(name, address if isinstance(address, str) and address != name else None)
 
 
@@ -3671,7 +3682,8 @@ def _merge_beside(project_root: Path, base: str, to: str, made: list[tuple[str, 
 
 def _why_unexplained(project_root: Path, ref: _TipRef, step: _Step, remote: _Remote | None, made: list[tuple[str, str]]) -> str | None:
     """Why the move `step` of `ref` is not explained, None where it is; whether a close of its Epic explains it is asked
-    elsewhere (_new_moves), and so is the code host, of a move this gives _ASK_THE_HOST for. `remote` is the remote the
+    elsewhere (_new_moves), and so is the code host, of a move this gives _ASK_THE_HOST for, and what recorded no remote, of
+    one it gives _NO_HOST for. `remote` is the remote the
     segment's record names. An Epic branch moves by plain commits on top of the one it stood at, and across each of `made`,
     the remediation commits the step can hold, which can be merge commits. A protected branch may go forward to what the
     code host has, and nothing else explains a move of one. Raises _NotCompared where git does not say how the two commits
@@ -3692,7 +3704,7 @@ def _why_unexplained(project_root: Path, ref: _TipRef, step: _Step, remote: _Rem
         merge = _merge_beside(project_root, base, now, made)
         return f"it gained the merge commit {merge}, and an Epic branch moves by plain commits alone" if merge else None
     if remote is None:
-        return "it went forward, and the launch of the segment recorded no remote whose code host could explain that"
+        return _NO_HOST
     return _ASK_THE_HOST
 
 
@@ -3777,7 +3789,9 @@ def _address_differs(remote: _Remote, name: str, now: str | None) -> tuple[str, 
             f"{asked} no address, and the segment's record holds {remote.address}, so the host was not asked: the remote has "
             "another name now, is gone or lost its address, or git does not read it",
             f"restore the remote and its address as they were, or, where it has another name now, {pin_common.PIN_BREAK_RE_PIN}, "
-            "which records the remote the launch then finds: `origin`, else the first `git remote` lists",
+            "which records the remote the launch then finds: `origin`, else the first `git remote` lists. A remote that is renamed or "
+            "removed takes its copies of the branches along, and each counts one incident, told beside this, which needs a tip ruling "
+            "as well",
         )
     return (
         f"{asked} {now}, and the segment's record holds {remote.address}, so the host was not asked: a "
@@ -3793,7 +3807,8 @@ def _host_says(project_root: Path, remote: _Remote, forward: dict[_TipRef, _Step
     its branch at, or to one that commit holds, which explains it.
 
     git is asked first which address it gives for the remote's name, as the record was made (_get_url), and the host is
-    read once, by that name, only where the two are one."""
+    read once, by that name, only where the two are one. Those are two calls of git: an address changed between them is
+    followed, since the read looks it up again."""
     name = shlex.quote(remote.name)
     read = f"`git {' '.join(_HOST_READ)} {name}`"
 
@@ -3921,7 +3936,12 @@ def _new_moves(
     told = set(map(_identity, known))
     forward = {ref: step for ref, step, why in moves if why == _ASK_THE_HOST and _identity(_moved(ref, step, why)) not in told}
     whys, open_there, uncompared = _host_says(project_root, remote, forward) if forward else ({}, [], [])
-    moves = [(ref, step, whys.get(ref) if why == _ASK_THE_HOST else why) for ref, step, why in moves]
+    if any(why == _NO_HOST for _ref, _step, why in moves):
+        broken = _names_the_remote(common_dir, segment).get("entry") == pin_common.PIN_BREAK_ENTRY
+        found_none = "the latest pin break" if broken else "the launch"
+        said = f"it went forward, and {found_none} of the segment recorded no remote whose code host could explain that"
+        whys.update(dict.fromkeys(refs.values(), said))
+    moves = [(ref, step, whys.get(ref) if why in (_ASK_THE_HOST, _NO_HOST) else why) for ref, step, why in moves]
     return [_moved(ref, step, why) for ref, step, why in moves if why is not None], open_there, [*untold, *uncompared]
 
 
@@ -4086,6 +4106,16 @@ def _not_told(check: dict) -> list[str]:
     return [*(check.get(_CODE_HOST) or []), *([f"whether a branch moved with nothing to explain it cannot be told: {unread}"] if unread else [])]
 
 
+def _copies_gone(incident: dict) -> str:
+    """What the reason of `incident` adds where a remote's copy is gone: a remote renamed or removed takes every copy along."""
+    if incident["to"] is not None or not incident["ref"].startswith(_REMOTE_TRACKING):
+        return ""
+    return (
+        "Where the remote was renamed or removed, each of its copies is an incident of its own, and beside that ruling "
+        f"{pin_common.PIN_BREAK_RE_PIN}, which records the remote there is now. "
+    )
+
+
 def _tips_reasons(place: _Place, check: dict) -> list[str]:
     """The named reasons of the check of the branch tips `check` (_assert_branch_tips), the operator's to fix: one for each
     open incident, with its way out, then one for each thing the code host did not settle, and one for what else could not
@@ -4097,7 +4127,7 @@ def _tips_reasons(place: _Place, check: dict) -> list[str]:
         f"{check['kind']}: {_tip_named(incident['branch'], incident['ref'])}, {incident['ref']}, moved from {incident['from'] or 'none'} "
         f"to {incident['to'] or 'none'}: {incident['why']}. It counts as one integrity incident of the segment, and stays "
         "counted. Way out: a tip ruling in `/ucg-resolve`, by which the operator accepts the commit the latest story start "
-        f"found there, and no later move, then make the same call again. {_ESCALATE_FIRST}"
+        f"found there, and no later move, then make the same call again. {_copies_gone(incident)}{_ESCALATE_FIRST}"
         for incident in check["found"]
     ]
     return reasons + [f"{check['kind']}: {line}. Then make the same call again. {_ESCALATE_FIRST}" for line in _not_told(check)]

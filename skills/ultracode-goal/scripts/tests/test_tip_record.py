@@ -1613,6 +1613,23 @@ def test_a_deleted_branch_put_back_is_accepted_where_it_stands(how, launch_repos
     assert _incidents_of(pinned) == [gone]
 
 
+def test_a_ruling_on_the_deletion_after_a_remediation_commit(launch_repository, tmp_path):
+    """One deletion is one incident here too: the step the remediation commit leaves begins at the creation, which the ruling
+    on the branch before it says nothing of."""
+    pinned = _Epics(launch_repository, tmp_path)
+    pinned.commit()
+    _quiet(pinned.story_start(), pinned)
+    pinned.git("checkout", "-q", "main")
+    gone = pinned.delete(_EPIC_REF)
+    assert _checked(pinned.story_start())["found"] == [gone]
+    pinned.launch(session=_NEXT_RUN)
+    pinned.remediated()
+    _accepted(pinned, (_EPIC_REF, None))
+    for story in (_SECOND, _THIRD):
+        _quiet(pinned.story_start(story=story), pinned)
+    assert _incidents_of(pinned) == [gone]
+
+
 def test_a_ruling_on_the_deletion_after_the_creation(launch_repository, tmp_path):
     """The ruling accepts that the branch is gone, as the start found it, and does not move it back there."""
     pinned = _Epics(launch_repository, tmp_path)

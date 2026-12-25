@@ -144,7 +144,7 @@ def test_no_remote_any_move_red(case, launch_repository, tmp_path):
 
 
 # The reason of the one case that has no remote to ask, and what a twin returns there: that the move is explained.
-_NO_REMOTE_EXPLAINS = ('return "it went forward, and the launch of', 'return None and "it went forward, and the launch of')
+_NO_REMOTE_EXPLAINS = ("return _NO_HOST", "return None")
 
 
 @pytest.mark.parametrize("remote", [None, "origin"], ids=["no-remote", "a-remote-recorded"])
@@ -229,7 +229,8 @@ def _no_address_now(moves: dict, recorded: str) -> str:
         f"`git ls-remote --get-url origin` gives no address, and the segment's record holds {recorded}, so the host was not "
         "asked: the remote has another name now, is gone or lost its address, or git does not read it",
         f"restore the remote and its address as they were, or, where it has another name now, {_RE_PIN}, which records the "
-        "remote the launch then finds: `origin`, else the first `git remote` lists",
+        "remote the launch then finds: `origin`, else the first `git remote` lists. A remote that is renamed or removed takes its "
+        "copies of the branches along, and each counts one incident, told beside this, which needs a tip ruling as well",
     )
 
 
@@ -355,9 +356,9 @@ def _login_mended(pinned: _Moved, _moves: dict, _said: str) -> None:
 
 
 def _no_answer(pinned: _Moved, moves: dict) -> str:
-    # Ten times the limit: a read that keeps to another one gets its answer, which explains the move.
+    # Twice the limit: a read that keeps to a longer one gets its answer, which explains the move.
     text = _WAITS.replace("{log}", str(pinned.hub.parent / "sample-waiting")).replace("{python}", sys.executable)
-    _git_in_place(pinned, text.replace("{late}", str(10 * _SECONDS)))
+    _git_in_place(pinned, text.replace("{late}", str(2 * _SECONDS)))
     return _not_read(moves, seconds=_SECONDS)
 
 
@@ -1237,6 +1238,19 @@ def test_a_remote_renamed_and_pinned_again(launch_repository, tmp_path):
     given, old = pinned.sha256(), pinned.at(there)
     pinned.git("update-ref", there, pinned.commit_on(words="Sample history written again"))
     _is_red(pinned.story_start(story=_THIRD), pinned, _incident(there, old, pinned.at(there), given, _REWRITTEN))
+
+
+def test_a_pin_break_that_finds_no_remote(launch_repository, tmp_path):
+    """The reason of a move that no host can explain then names the pin break, and not the launch, which found one."""
+    pinned = _Moved(launch_repository, tmp_path, remote="origin")
+    _sound(pinned.story_start())
+    pinned.git("remote", "remove", "origin")
+    assert _pinned_again(pinned)["remote_name"] is None
+    pinned.remote = None
+    given = pinned.sha256()
+    why = "it went forward, and the latest pin break of the segment recorded no remote whose code host could explain that"
+    incident = _incident(_MAIN, *pinned.forward(), given, why)
+    _is_red(pinned.story_start(story=_SECOND), pinned, incident)
 
 
 def test_a_name_git_reads_as_an_option(launch_repository, tmp_path):
