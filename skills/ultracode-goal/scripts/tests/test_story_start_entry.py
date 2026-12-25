@@ -34,9 +34,9 @@ on, the stories a segment gated, and the entry of each start of a run.
   segment's record holds, whatever the default folders, an older segment's, the
   call's own option or another run's record names; and what cannot be
   recomputed, unreadable with its reason.
-- `test_a_start_whose_run_record_is_lost_records_no_outcome`: with the run's
-  record changed in its gate profile or its checkout, which its launch entry
-  holds too, the start is in no run, names no outcome and is RED for the record.
+- `test_a_start_whose_run_record_was_changed`: with the run's record changed in
+  its gate profile or its checkout, which its launch entry holds too, the start is
+  RED for the record, and it names the run and the story before by that entry.
 - `test_current_story_from_entry`: the latest start of the session's run,
   whatever `.current-story` says, and whatever another run, a session in no run
   or an older segment recorded.
@@ -382,6 +382,7 @@ def test_entry_fields(case, launch_repository, tmp_path):
         "segment": pinned.segment,
         "run_id": run_id,
         "story": _FIRST,
+        "session_id": "sample-session",
         "pid": pinned.seen.pid,
         "start_time": pinned.seen.start_time,
         "written_at": entry["written_at"],
@@ -824,7 +825,7 @@ _LOST_RECORDS = {
 
 
 @pytest.mark.parametrize("case", list(_LOST_RECORDS))
-def test_a_start_whose_run_record_is_lost_records_no_outcome(case, launch_repository, tmp_path):
+def test_a_start_whose_run_record_was_changed(case, launch_repository, tmp_path):
     output = launch_repository.repo / "_bmad-output"
     artifacts = output / "test-artifacts"
     values = {"trace_output_dir": str(artifacts / "traceability"), "test_artifacts": str(artifacts), _IMPL: str(output / "implementation-artifacts")}
@@ -839,8 +840,9 @@ def test_a_start_whose_run_record_is_lost_records_no_outcome(case, launch_reposi
     _rewritten(pinned, run, *left_out, alike=False, **fields)
     pinned.session(pinned.start(_SECOND))
     second = pinned.starts()[-1]
-    # The start is recorded in no run, so it names no story before it, and what it is RED for is the record.
-    assert (second["story"], second["run_id"], second["story_outcome"]) == (_SECOND, None, None)
+    # The launch entry says whose run it is and how its stories are judged, and what the start is RED for is the record.
+    assert (second["story"], second["run_id"]) == (_SECOND, run["run_id"])
+    assert (second["story_outcome"]["story"], second["story_outcome"]["outcome"]) == (_FIRST, "advance"), second["story_outcome"]
     [red] = second["reds"]
     [field] = [*left_out, *fields]
     assert red["check"] == "run_record" and [told["field"] for told in red["inputs"]["differences"]] == [field]

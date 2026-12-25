@@ -790,7 +790,9 @@ def test_a_launch_entry_of_the_older_shape(reader, launch_repository, tmp_path):
     if reader == "a-story-start":
         world.launched(_start(world, side, side.stories[1]))
         entry = _starts(world)[-1]
-        assert (entry["run_id"], entry["story_outcome"]) == (None, None)
+        # It names the run by that entry, which holds no gate profile to judge the story before by.
+        assert (entry["run_id"], entry["story_outcome"]["outcome"]) == (older[0]["run_id"], "unreadable"), entry
+        assert "gate profile" in " ".join(entry["story_outcome"]["reasons"]), entry["story_outcome"]
         assert any("run" in red["check"] for red in entry["reds"]), entry["reds"]
     elif reader == "the-runs-end":
         [told] = world.made(world.end(side.checkout, session_id=side.session))

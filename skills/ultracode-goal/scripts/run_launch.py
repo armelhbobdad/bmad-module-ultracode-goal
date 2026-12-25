@@ -77,8 +77,9 @@ Then the launch writes, in this order:
    there, and else its launch entry (``latest_process`` in
    ``lib/ucg_records.py``); a reading that decides
    nothing leaves the run open. The reason is ``session-gone``, or
-   ``record-lost`` where the run's record is missing, cannot be read, is
-   malformed or differs from its launch entry. An open run whose record is lost
+   ``record-lost`` where the run's record is missing, cannot be read or is
+   malformed, or ``record-changed`` where it reads and differs from its launch
+   entry. An open run whose record is lost or changed
    and whose latest process is the one that launches now is closed too: a launch
    cut off before its record left it, or its record was lost since. The closing
    entry is the one
@@ -229,7 +230,7 @@ PROFILES = ("production", "light")
 _ROLLUP_PASSES = ("advance", "defer")
 _ROLLUP_TIMEOUT = 300  # seconds
 ATTENDED, HEADLESS = "attended", "headless"
-_, RECORD_LOST = RUN_END_REASONS
+_, RECORD_LOST, RECORD_CHANGED = RUN_END_REASONS
 
 _CHAIN_SCHEMA = 1
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
@@ -544,8 +545,20 @@ def _on_epic_branch(common_dir: Path, segment: str, epic: str, named_base: str |
 
 def _open_runs(chain: list[dict]) -> list[dict]:
     """The launch entry of each run `chain` holds no run-end entry of, in order."""
-    ended = {entry.get("run_id") for entry in chain if entry.get("entry") == ucg_records.RUN_END_ENTRY}
+    # A list: an id UCG wrote is a text, and one it did not write may be a value no set takes.
+    ended = [entry.get("run_id") for entry in chain if entry.get("entry") == ucg_records.RUN_END_ENTRY]
     return [entry for entry in chain if entry.get("entry") == ucg_records.RUN_LAUNCH_ENTRY and entry.get("run_id") not in ended]
+
+
+def _why_ended(common_dir: Path, launch: dict, record: dict | None) -> str:
+    """The reason of the end of the run the launch entry `launch` opened, whose record is `record` (None where it is lost):
+    a lost record that reads, and differs from that entry in a field the entry repeats, is a changed one. An entry an
+    earlier build wrote can lack such a field, and nothing says then what the launch wrote there."""
+    if record is not None:
+        return ucg_records.SESSION_GONE
+    fault = ucg_records.record_fault(common_dir, launch)
+    changed = fault is not None and fault.unread is None and any(each["launched"] is not None for each in fault.differences)
+    return RECORD_CHANGED if changed else RECORD_LOST
 
 
 def _recomputed(common_dir: Path, segment: str, record: dict | None, story: str) -> dict:
@@ -608,7 +621,7 @@ def _ending(common_dir: Path, launch: dict, record: dict | None) -> tuple[dict, 
         closing = _closing(common_dir, launch, record)
     except Exception as error:  # noqa: BLE001  (whatever an earlier run left, the launch goes on)
         problem = str(error)
-    return {"run_id": launch.get("run_id"), "reason": RECORD_LOST if record is None else ucg_records.SESSION_GONE}, closing, problem
+    return {"run_id": launch.get("run_id"), "reason": _why_ended(common_dir, launch, record)}, closing, problem
 
 
 def _gone_runs(common_dir: Path, chain: list[dict], claude: ucg_records.Process) -> list[tuple[dict, _Closing | None, str | None]]:

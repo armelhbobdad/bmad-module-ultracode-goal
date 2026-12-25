@@ -109,7 +109,7 @@ def _runs(tmp_path: Path, monkeypatch):
 
 
 @pytest.mark.parametrize("named", ["by-its-id", "by-its-process"])
-@pytest.mark.parametrize("reason", ["session-gone", "record-lost", "no-run-end"])
+@pytest.mark.parametrize("reason", ["session-gone", "record-lost", "record-changed", "no-run-end"])
 def test_run_end_does_not_lift(reason, named, tmp_path, monkeypatch):
     runs = _runs(tmp_path, monkeypatch)
     session = _RESUMED if named == "by-its-id" else _CLEARED
@@ -516,7 +516,7 @@ def test_on_what_a_launch_writes(launch_repository, tmp_path):
     (pinned.runs / f"{run['run_id']}.json").write_text(json.dumps({**run, "epic": None}), encoding="utf-8")
     assert [rules(run["session_id"], _OTHER[1]), rules(*_OTHER)] == [True, True]
     later = json.loads(pinned.launched(pinned.call(session_id=_THIRD[0])).done.stdout)
-    assert later["closed"] == [{"run_id": run["run_id"], "reason": "record-lost"}]
+    assert later["closed"] == [{"run_id": run["run_id"], "reason": "record-changed"}]
     assert [rules(run["session_id"], _RUN[1]), rules(*_OTHER), rules(*_THIRD)] == [False, False, True]
     assert run_of(*_THIRD) == later["run"]
 

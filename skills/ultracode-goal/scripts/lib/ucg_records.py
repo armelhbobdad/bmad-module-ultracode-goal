@@ -1498,6 +1498,34 @@ def _starts(entries: list[dict]) -> list[dict]:
     return [entry for entry in entries if entry.get("entry") == STORY_START_ENTRY]
 
 
+def started_run(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> tuple[str | None, list[str]]:
+    """What the story-start entries of the tip records say of the run of the session of `hook_input`, `hook_input` and
+    `process` given as run_of takes them: the id of the run that the latest entry of the session (_names_session) that names
+    one names, None where none does; and every session id a story of that run was started under, in order, since a session
+    that was cleared goes on under another id. They tell of a run whose record and launch entry are both gone. An entry an
+    earlier build wrote holds no session id. A tip record that does not read tells nothing here, nor does a folder of them
+    that cannot be listed: a story start asks the current segment's record for itself."""
+    from lib.ids import SEGMENT_ID  # noqa: PLC0415
+    from lib.record_io import RecordError  # noqa: PLC0415
+
+    try:
+        names = os.listdir(record_path("tip-record", common_dir, segment_id="any").parent)
+    except OSError:
+        return None, []
+    starts = []
+    for segment in sorted(name.removesuffix(".jsonl") for name in names if name.endswith(".jsonl")):
+        if SEGMENT_ID.fullmatch(segment):
+            try:
+                starts += _starts(tip_entries(common_dir, segment))
+            except (RecordError, OSError):
+                continue
+    named = [entry["run_id"] for entry in starts if isinstance(entry.get("run_id"), str) and _names_session(entry, hook_input, process)]
+    if not named:
+        return None, []
+    ids = [entry.get("session_id") for entry in starts if entry.get("run_id") == named[-1]]
+    return named[-1], list(dict.fromkeys(session_id for session_id in ids if isinstance(session_id, str)))
+
+
 def current_story(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> str | None:
     """The story the session of `hook_input` is on, `hook_input` and `process` given as run_of takes them: the one the
     latest story-start entry of its run names. None where the session is in no run, or its run started no story."""

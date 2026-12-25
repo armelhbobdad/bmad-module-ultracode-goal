@@ -368,17 +368,29 @@ left in the run-history chain: the fields the launch entry repeats
 (LAUNCH_FIELDS). It fails where one differs, and where the record is gone or does
 not read: every reader of a run takes such a record as a lost one, so the session
 would go on in an older run of its own, or in none. It fails too where the chain
-holds no launch entry of that run, since nothing says then what its launch wrote.
+holds no launch entry of that run, since nothing says then what its launch wrote,
+and where the record and that entry are both gone while a story-start entry of this
+session, one that holds its session id or its `claude` process, names the run
+(started_run); an entry a build before this one wrote holds no session id.
 `differences` holds each field with the value the launch wrote and the one the
 record holds, and `unread` what else is wrong. Its reason starts with the RED
 kind `changed-run-record`, stands right after that of a damaged pin, and gives
 the way out of a lost record: the Claude Code session closed, and a run launched
-from a new one. No close clears it. A run of another session whose record was
+from a new one. A new launch from the same session ends the changed run too, which
+the chain then holds as `record-changed`, or as `record-lost` where the record did
+not read: the launch writes its own record from what it is given, so it is refused
+nothing. A run launch that was cut off after its launch entry and before its record
+leaves the session the same RED, its record gone, with the same way out. No close
+clears it. A run of another session whose record was
 changed fails nothing here: `others` holds one line for each such open run, and
 its own next story start fails. Where the chain does not read, whether the record
 changed cannot be told, and the check fails with the way out of the chain. It
-sees no change of a field the launch entry does not repeat, and none made alike
-in the record and in the chain.
+sees no change of a field the launch entry does not repeat, none made alike
+in the record and in the chain, and none of the `session_id` of the launch entry
+alone in a session that goes on in another process than the one that entry holds: no hash links the
+entries of the chain, so what stands against such an edit is that the guard denies
+every write to UCG's records. In a moved or a copied folder it is not asked: the run
+records lie where the folder was, which the checks of the pin say.
 The check of the hook silencers looks for what can keep UCG's hooks from running
 (lib/settings_layers.py, silencers): `disableAllHooks` or `allowManagedHooksOnly`
 as JSON true in the managed, the user, the project or the local settings, or in
@@ -554,8 +566,9 @@ story-start entry to the current segment's tip record, `tip/<segment id>.jsonl` 
 the state root. Where that record is lost, the start prints the manifest with the RED
 of that check, on the route the story's artifacts give, and appends nothing anywhere:
 it begins no record afresh, and counts no failed round. The entry holds:
-  - the id of the run the session belongs to (lib/ucg_records.py, run_of), null
-    where it belongs to none, and the story;
+  - the id of the run the session belongs to (lib/ucg_records.py, session_run), a
+    run whose record was changed or is gone too, null where it belongs to none,
+    the story, and the session id of the call;
   - the pid and the start time of the `claude` process that made the call, as a
     launch entry holds them, both null where it cannot be told: a session resumed
     in a new process goes on there, so its run is judged by the latest of them
@@ -3036,8 +3049,9 @@ def _assert_run_record(project_root: Path, call: _Call | None) -> dict:
     (ucg_records.record_fault).
 
     It holds the `kind` of its RED; whether it was `asked`, false where `call` is None, on a repository with no pin witness
-    and for a call with no handoff slot, whose session is not known; the `run_id` and the `path` of the record of that run,
-    null for a session that belongs to none, where it is ok; the `differences`, each `field` the launch entry repeats that
+    for a call with no handoff slot, whose session is not known, and in a moved or a copied folder, whose run records lie
+    where it was, as the checks of the pin say; the `run_id` and the `path` of the record of that run, null for a session
+    that belongs to none, where it is ok; the `differences`, each `field` the launch entry repeats that
     differs, with the value `launched` and the one `recorded` as JSON text; under `unread` the words of what else is wrong
     with the record, a record that is gone among them, or, with no `run_id`, of a chain nothing could be compared with; and
     under `others` one line for each other open run whose record is not the one its launch wrote, which fails nothing here.
@@ -3052,8 +3066,8 @@ def _assert_run_record(project_root: Path, call: _Call | None) -> dict:
         "others": [],
         "ok": True,
     }
-    if call is None:
-        return check
+    if call is None or ucg_records.old_place(call.common_dir) is not None:
+        return {**check, "asked": False}
     with _loading_scripts():
         import run_launch  # noqa: PLC0415  (sibling script, path set above; run_launch.py loads this one too)
 
@@ -3068,7 +3082,7 @@ def _assert_run_record(project_root: Path, call: _Call | None) -> dict:
         return {**check, _UNREAD: _unusable(error, project_root) if isinstance(error, OSError) else str(error), "ok": False}
     check["others"] = _other_runs(call.common_dir, [launch for launch in run_launch._open_runs(chain) if launch is not launched])
     if run_id is None and launched is None:
-        return check
+        return {**check, **_run_with_no_record(call, chain, session)}
     if launched is None:
         path = ucg_records.record_path("run-record", call.common_dir, run_id=run_id)
         fault = ucg_records.RecordFault(path, [], "the chain holds no launch entry of that run")
@@ -3079,6 +3093,21 @@ def _assert_run_record(project_root: Path, call: _Call | None) -> dict:
     if fault.path is None:
         return {**check, _UNREAD: f"{chain_file}: {fault.unread}; {launch_steps.LOG_WAY_OUT}", "ok": False}
     return {**check, "run_id": run_id, "path": str(fault.path), "differences": fault.differences, _UNREAD: fault.unread, "ok": False}
+
+
+def _run_with_no_record(call: _Call, chain: list[dict], session: dict) -> dict:
+    """What the run-record check holds for a session no record and no launch entry of the run-history chain `chain` names: a
+    run that a story start of the session names (ucg_records.started_run) and both of which are gone; nothing where there is
+    none, or where one of the two is there, so that it names another session."""
+    run_id, _sessions = ucg_records.started_run(call.common_dir, session, call.claude)
+    try:
+        path = None if run_id is None else ucg_records.record_path("run-record", call.common_dir, run_id=run_id)
+    except ValueError:  # no id a record is kept under
+        path = None
+    if path is None or os.path.lexists(path) or any(entry.get("run_id") == run_id for entry in chain):
+        return {}
+    gone = "it is gone, and so is its launch entry in the chain, though a story start of this session names that run"
+    return {"run_id": run_id, "path": str(path), _UNREAD: gone, "ok": False}
 
 
 def _run_record_reasons(call: _Call | None, record: dict) -> list[str]:
@@ -4916,6 +4945,22 @@ def _anew_line(segment: str, opened: dict) -> str:
     )
 
 
+def _run_to_record(call: _Call) -> dict | None:
+    """The run a story start of `call` belongs to, as its entry names it: the launch entry of the one the run-record check
+    judges (ucg_records.session_run), which holds what the launch wrote where the record was changed or is gone; the record
+    where the chain holds no entry of that run, and where the chain does not read; None where the session is in none."""
+    with _loading_scripts():
+        import run_launch  # noqa: PLC0415  (sibling script, path set above; run_launch.py loads this one too)
+
+    session = {"session_id": call.handoff.session_id}
+    try:
+        chain = launch_steps.read_log(ucg_records.record_path("run-history", call.common_dir), run_launch._CHAIN_SCHEMA)
+        _run_id, launched = ucg_records.session_run(call.common_dir, chain, session, call.claude)
+    except (OSError, ValueError):  # a RecordError is a ValueError
+        launched = None
+    return ucg_records.run_of(call.common_dir, session, call.claude) if launched is None else launched
+
+
 def _record_story_start(project_root: Path, call: _Call, story: str, checks: dict, fix_round: str | None) -> _Started:
     """Append the story-start entry of `story` to the current segment's tip record, from this call, the manifest's
     `checks` and `fix_round`, the loop --fix-round names (the module docstring says what it holds and when the start
@@ -4945,7 +4990,7 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
         path, held, opened, *_told = _tip_record_here(common_dir, segment)
     except ucg_records.UnreadRecord as unread:
         return _Started(None, True, _stop_line(story, unread_stop(unread), None, None, unread))
-    run = ucg_records.run_of(common_dir, {"session_id": call.handoff.session_id}, call.claude)
+    run = _run_to_record(call)
     # The tips the check judged, and no second reading: a move between the two would be recorded as one that was judged.
     epic_branch, tips = _own_tips(held, checks["branch"], checks[_TIPS_CHECK])
     try:
@@ -4971,6 +5016,7 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
         "segment": segment,
         "run_id": None if run is None else run["run_id"],
         "story": story,
+        "session_id": call.handoff.session_id,
         "pid": None if call.claude is None else call.claude.pid,
         "start_time": None if call.claude is None else call.claude.start_time,
         "written_at": record_io.utc_time(),

@@ -695,7 +695,7 @@ PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
     "ruling": ("pin-break", "interpreter-gone", "hooks-rearmed"),
 }
 
-RUN_END_REASONS = ("session-gone", "record-lost")
+RUN_END_REASONS = ("session-gone", "record-lost", "record-changed")
 
 # How long a handoff slot counts after the guard wrote it, in seconds.
 HANDOFF_FRESH_SECONDS = 120

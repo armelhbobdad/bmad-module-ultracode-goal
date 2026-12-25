@@ -52,6 +52,8 @@ import importlib.util
 import io
 import json
 import os
+import shlex
+import sys
 from pathlib import Path
 
 import pytest
@@ -59,7 +61,7 @@ import pytest
 import run_history
 import summary_records
 from launched_run import _FIRST, _SCRIPTS, _SECOND, _git_helper, _Pinned, _printed, _records, _run_ends
-from test_broken_state import _common, _is_a_pipe
+from test_broken_state import _common, _elsewhere, _is_a_pipe
 from test_pin_break import _histories
 from test_pin_check import _ESCALATE_FIRST, _NESTED, _SETTINGS, _change, _passes, _Seen, _start, _twin
 from test_rearm import _eight_x_command
@@ -77,8 +79,8 @@ _WAY_OUT = (
 )
 _NOTHING_HERE = "It turns nothing RED here, since any story start of that run itself raises it"
 _PUT_BACK = "put its lines back as UCG wrote them, outside the session"
-# The fields a launch entry repeats, from the table the check itself reads.
-_FIELDS = _records().LAUNCH_FIELDS
+# The fields a launch entry repeats, named here and not taken from the table the check reads, in the order it tells them.
+_FIELDS = ("run_id", "segment", "epic", "session_id", "pid", "start_time", "checkout", "mode", "gate_profile", "written_at")
 # The line of preflight_check.py that compares, and what a twin holds in its place.
 _THE_COMPARISON = ("fault = ucg_records.record_fault(call.common_dir, launched)", "fault = None")
 
@@ -135,12 +137,14 @@ def _check_of(pinned: _Pinned, run: dict | None, **changed) -> dict:
     return {**held, **changed}
 
 
-def _is_red(seen: _Seen, pinned: _Pinned, run: dict, **changed) -> str:
-    """The check that the start `seen` is RED for the record of `run` alone, read as `changed` says; its reason."""
+def _is_red(seen: _Seen, pinned: _Pinned, run: dict, named: bool = True, **changed) -> str:
+    """The check that the start `seen` is RED for the record of `run` alone, read as `changed` says, and that its entry names
+    that run, or none where `named` is false; its reason."""
     assert _checked(seen) == _check_of(pinned, run, ok=False, **changed)
     assert (seen.code, seen.out["armed"], seen.failing) == (1, False, [_CHECK]), seen.out["reasons"]
     assert seen.out["reasons"] == _told(seen) and len(_told(seen)) == 1, seen.out["reasons"]
     assert _start_entry(pinned)["reds"] == [{"check": _CHECK, "inputs": _checked(seen)}]
+    assert _start_entry(pinned)["run_id"] == (run["run_id"] if named else None)
     # The manifest holds it all: stderr is for a start that is stopped or cannot be recorded.
     assert seen.err == "", seen.err
     return _told(seen)[0]
@@ -275,13 +279,137 @@ def test_changed_record_names_difference(pinned):
     )
     # The next start of the same session is RED for it too.
     assert _is_red(_story_start(pinned), pinned, run, differences=differences) == said
-    # That session ended, and a new one launches: the launch closes the changed run as a lost one.
+    # That session ended, and a new one launches: the launch closes the changed run as a changed one.
     after = _run(pinned, session_id=_NEW)
-    assert _run_ends(pinned.chain()) == [(run["run_id"], "record-lost")]
+    assert _run_ends(pinned.chain()) == [(run["run_id"], "record-changed")]
     seen = _story_start(pinned, session_id=_NEW)
     _passes(seen)
     assert _checked(seen) == _check_of(pinned, after)
     assert (_start_entry(pinned)["run_id"], _start_entry(pinned)["reds"]) == (after["run_id"], [])
+
+
+def test_the_fields_the_check_compares():
+    assert _records().LAUNCH_FIELDS == _FIELDS
+
+
+# What becomes of a record, and the reason the chain gives for the end of its run.
+_ENDS = {
+    "a-field-that-differs": (lambda run: json.dumps({**run, "mode": "headless"}), "record-changed"),
+    "a-field-taken-away": (lambda run: _without(run, "epic"), "record-changed"),
+    "gone": (lambda run: None, "record-lost"),
+    "no-json": (lambda run: "{", "record-lost"),
+    "a-field-that-differs-and-a-schema-that-does-not-read": (lambda run: json.dumps({**run, "mode": "headless", "schema": 2}), "record-lost"),
+}
+
+
+@pytest.mark.parametrize("where", ["in-the-same-process", "in-another-process"])
+@pytest.mark.parametrize("case", list(_ENDS))
+def test_a_new_launch_of_the_same_session_ends_the_run(case, where, pinned, tmp_path):
+    """The launch is refused nothing: it writes a record of its own, and the chain says what became of the one before."""
+    become, reason = _ENDS[case]
+    if where == "in-another-process":
+        run = _run(pinned)
+        _put(_record(pinned, run), become(run))
+        launched = _printed(pinned.launched(pinned.call()).done.stdout)
+    else:
+        # The text the record becomes is written by a script of the test's, in the middle of the one session.
+        change = tmp_path / "sample_change.py"
+        change.write_text(
+            "import json, pathlib, sys\n[path] = pathlib.Path(sys.argv[1]).glob('*.json')\nrun = json.loads(path.read_text())\n"
+            f"case = {case!r}\npath.unlink()\n"
+            "held = {**run, 'mode': 'headless', 'schema': 2} if case.endswith('does-not-read') else {**run, 'mode': 'headless'}\n"
+            "text = {'gone': None, 'no-json': '{', 'a-field-taken-away': json.dumps({k: v for k, v in run.items() if k != 'epic'})}\n"
+            "text = text.get(case, json.dumps(held))\nif text is not None:\n    path.write_text(text)\n",
+            encoding="utf-8",
+        )
+        changed = shlex.join([sys.executable, str(change), str(pinned.runs)])
+        first, *launched = _printed(pinned.launched(pinned.call(), changed, pinned.call()).done.stdout)
+        run = first["run"]
+    [printed] = launched
+    assert printed["closed"] == [{"run_id": run["run_id"], "reason": reason}]
+    assert _run_ends(pinned.chain()) == [(run["run_id"], reason)]
+    seen = _story_start(pinned)
+    _passes(seen)
+    assert _checked(seen) == _check_of(pinned, printed["run"]) and _start_entry(pinned)["run_id"] == printed["run"]["run_id"]
+
+
+def test_the_entry_names_the_changed_run_and_no_older_one(pinned):
+    """The story the changed run started before is told of too, by what its launch entry holds."""
+    _run(pinned)
+    latest = _run(pinned)
+    _passes(_story_start(pinned))
+    _rewrite(pinned, latest, mode="headless")
+    _is_red(_story_start(pinned, story=_SECOND), pinned, latest, differences=[_difference("mode", "attended", "headless")])
+    assert _start_entry(pinned)["story_outcome"]["story"] == _FIRST
+
+
+def _with_neither(pinned: _Pinned, run: dict) -> None:
+    """The record of `run` gone, and its launch entry taken out of the chain."""
+    _record(pinned, run).unlink()
+    left = [entry for entry in pinned.chain() if entry["run_id"] != run["run_id"]]
+    pinned.chain_file.write_text("".join(json.dumps(entry) + "\n" for entry in left), encoding="utf-8")
+
+
+_BOTH_GONE = "it is gone, and so is its launch entry in the chain, though a story start of this session names that run"
+
+
+@pytest.mark.parametrize("beside", ["alone", "beside-a-run-of-another-session"])
+def test_a_run_whose_record_and_launch_entry_are_gone(beside, pinned):
+    """The story starts of the session name the run still."""
+    run = _run(pinned)
+    _passes(_story_start(pinned))
+    if beside != "alone":
+        _run(pinned, session_id=_ANOTHER)
+    _with_neither(pinned, run)
+    said = _is_red(_story_start(pinned, story=_SECOND), pinned, run, named=False, unread=_BOTH_GONE)
+    assert f"{_BOTH_GONE}. {_WAY_OUT}. " in said, said
+    # The entry of that start names no run, and the start after it is RED for the same one.
+    assert _is_red(_story_start(pinned, story=_SECOND), pinned, run, named=False, unread=_BOTH_GONE) == said
+    after = _run(pinned, session_id=_NEW)
+    seen = _story_start(pinned, session_id=_NEW)
+    _passes(seen)
+    assert _checked(seen) == _check_of(pinned, after)
+
+
+def test_a_run_whose_records_are_gone_told_by_its_process(pinned, tmp_path):
+    """After `/clear` the call has another id, and the start before it names the process of both."""
+    gone = tmp_path / "sample_gone.py"
+    gone.write_text("import pathlib, sys\nfor path in pathlib.Path(sys.argv[1]).glob('*.json'):\n    path.unlink()\npathlib.Path(sys.argv[2]).unlink()\n", encoding="utf-8")
+    named = ["--project-root", str(pinned.repo), "--impl-artifacts", "{project-root}/_bmad-output/implementation-artifacts"]
+    words = [str(pinned.script.with_name("preflight_check.py")), *named, "--assert-armed", "--story"]
+    remove = shlex.join([sys.executable, str(gone), str(pinned.runs), str(pinned.chain_file)])
+    done = pinned.session(pinned.call(), pinned.call([*words, _FIRST]), remove, pinned.call([*words, _SECOND], session_id=_NEW)).done
+    launched, first, manifest = _printed(done.stdout)
+    assert first["armed"] is True, first["reasons"]
+    _is_red(_Seen(done.returncode, manifest, ""), pinned, launched["run"], named=False, unread=_BOTH_GONE)
+
+
+@pytest.mark.parametrize("left", ["the-record", "the-launch-entry"])
+def test_a_story_start_that_names_a_run_of_another_session(left, pinned):
+    """A run one of the two still tells of is no lost one: the entry stands for what that one says."""
+    run = _run(pinned)
+    _passes(_story_start(pinned))
+    if left == "the-record":
+        # A session that belongs to none, since the entry names another session and another process.
+        [entry] = pinned.chain()
+        pinned.chain_file.write_text(json.dumps({**entry, "session_id": _ANOTHER, "pid": 4243, "start_time": 7002}) + "\n", encoding="utf-8")
+        seen = _story_start(pinned)
+        assert _checked(seen)["ok"] is True and _checked(seen)["run_id"] is None, _checked(seen)
+        return
+    _record(pinned, run).unlink()
+    _is_red(_story_start(pinned), pinned, run, unread="it is gone")
+
+
+@pytest.mark.parametrize("how", ["moved", "copied"])
+def test_a_folder_in_another_place_is_told_by_the_pin_alone(how, pinned):
+    _run(pinned)
+    there = _elsewhere(pinned, how)
+    seen = _start(there, "--no-start")
+    assert _checked(seen) == _check_of(there, None, asked=False), _checked(seen)
+    assert "damaged_pin" in seen.failing and _CHECK not in seen.failing, seen.failing
+    # A start there cannot be recorded, and the reasons it prints say nothing of a run either.
+    said = _start(there).err
+    assert "damaged-pin" in said and _KIND not in said, said
 
 
 # ---------------------------------------------------------------------------
@@ -446,7 +574,11 @@ def test_an_older_open_run_of_the_session_has_a_line(pinned):
 
 
 @pytest.mark.parametrize("whose", ["of-this-session", "of-another-session"])
-@pytest.mark.parametrize("run_id", ["../sample", "sample\nrun", 7, None], ids=["a-path", "a-line-break", "a-number", "none"])
+@pytest.mark.parametrize(
+    "run_id",
+    ["../sample", "sample\nrun", 7, None, ["sample"], {"sample": 1}],
+    ids=["a-path", "a-line-break", "a-number", "none", "a-list", "an-object"],
+)
 def test_a_launch_entry_with_an_id_no_record_is_kept_under(run_id, whose, pinned):
     """No launch writes one. The start is answered whatever stands there, and told on one line."""
     run, words = _run(pinned), "its launch entry names no run a record is kept for"
@@ -466,6 +598,15 @@ def test_a_launch_entry_with_an_id_no_record_is_kept_under(run_id, whose, pinned
     _passes(seen)
     line = f"the record of the run {json.dumps(run_id)}, another open run, does not match what its launch left in the run-history chain: {words}. {_NOTHING_HERE}"
     assert _checked(seen) == _check_of(pinned, run, others=[line])
+
+
+@pytest.mark.parametrize("odd", [["sample"], {"sample": 1}], ids=["a-list", "an-object"])
+def test_the_end_of_a_run_with_an_odd_id_ends_no_other(odd, pinned):
+    _records()
+    import run_launch
+
+    launch, other = {"entry": "run-launch", "run_id": "epic-61-20260101T000000Z"}, {"entry": "run-launch", "run_id": odd}
+    assert run_launch._open_runs([launch, other, {"entry": "run-end", "run_id": odd}]) == [launch]
 
 
 # ---------------------------------------------------------------------------
