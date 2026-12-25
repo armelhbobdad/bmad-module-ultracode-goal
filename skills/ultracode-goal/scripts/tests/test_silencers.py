@@ -41,7 +41,9 @@ Each launch and story start is a call of a stand-in session through the guard
 the launch armed, by the helpers of `launched_run.py`; the stand-in takes the
 options a row names and passes them on to nothing, so the guard runs beside each
 of them. The kernel is a copy whose folder of managed settings lies under the
-test's own, so no test reads or writes the machine's. What the two checks add to
+test's own, so no test of this file reads or writes the machine's; `launched_run.py`
+gives each copy it makes one too. A story start another file makes on the shipped
+scripts reads the machine's folder. What the two checks add to
 the kernel is read inside the tests alone. Every name, key and value is invented,
 but those Claude Code gives its own files, settings, options and variables.
 
@@ -53,6 +55,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -90,10 +93,10 @@ _PROJECT, _LOCAL = ".claude/settings.json", ".claude/settings.local.json"
 _CONFIG_DIR = "CLAUDE_CONFIG_DIR"
 _ON_LINUX = pytest.mark.skipif(sys.platform != "linux", reason="ps prints a command line with no mark between its words")
 
-# The module that reads the settings, and the folder of the managed ones as it stands there, which a copy of the kernel
+# The module that reads the settings, and its line that names the folder of the managed ones, which a copy of the kernel
 # has under the test's own.
 _LAYERS_FILE = "lib/settings_layers.py"
-_MANAGED = 'Path("/Library/Application Support/ClaudeCode" if sys.platform == "darwin" else "/etc/claude-code")'
+_MANAGED = re.compile(r"(?m)^_MANAGED = .*$")
 
 
 def _rows() -> dict[str, dict]:
@@ -138,10 +141,15 @@ def _kernel(tmp_path: Path, *changes: tuple[str, str, str]) -> Path:
     """The scripts folder of a copy of the kernel whose managed settings lie under `tmp_path`, with each of `changes`, a
     file, a text of it and what stands in its place, made too."""
     scripts = _copy_of_scripts(tmp_path / f"sample-kernel-{len(list(tmp_path.glob('sample-kernel-*')))}")
-    for file, old, new in ((_LAYERS_FILE, _MANAGED, f"Path({str(_managed(tmp_path))!r})"), *changes):
+    layers = scripts / _LAYERS_FILE
+    if layers.is_file():  # a kernel that looks for no silencer has none of it to change
+        text, named = _MANAGED.subn(lambda _line: f"_MANAGED = Path({str(_managed(tmp_path))!r})", layers.read_text(encoding="utf-8"))
+        assert named == 1, f"{_LAYERS_FILE} names the folder of the managed settings {named} times, not once"
+        layers.write_text(text, encoding="utf-8")
+    for file, old, new in changes:
         source = scripts / file
         if not source.is_file():
-            continue  # a kernel that looks for no silencer has none of it to change
+            continue
         text = source.read_text(encoding="utf-8")
         assert text.count(old) == 1, f"{file} holds {old!r} {text.count(old)} times, not once"
         source.write_text(text.replace(old, new), encoding="utf-8")
@@ -228,9 +236,11 @@ def _start(
     pinned: _Pinned, options: tuple = (), variables: dict | None = None, start: Path | None = None, story: str = _FIRST, **changed
 ) -> _Seen:
     """A start of `story` in a session started with `options`, in the folder `start` and with `variables` set."""
+    # Each is handed on where a case gives it alone: a helper that takes neither then starts every other case too.
+    given = {name: value for name, value in (("options", options), ("start", start)) if value}
     held, pinned.env = pinned.env, {**pinned.env, **(variables or {})}
     try:
-        return _seen(pinned.session(_start_call(pinned, story, **changed), options=options, start=start).done)
+        return _seen(pinned.session(_start_call(pinned, story, **changed), **given).done)
     finally:
         pinned.env = held
 
@@ -1251,13 +1261,7 @@ def _start_problems(seen: _Seen) -> list[str]:
 @pytest.mark.parametrize("case", [*_BYPASSES, *(f"seeded-{name}-called-a-red" for name in _BYPASSES)])
 def test_bypass_hooks_not_red(case, launch_repository, tmp_path):
     name = case.removeprefix("seeded-").removesuffix("-called-a-red")
-    scripts = _SCRIPTS
-    if case != name:
-        scripts = _copy_of_scripts(tmp_path / "sample-kernel")
-        source = scripts / "preflight_check.py"
-        text = source.read_text(encoding="utf-8")
-        assert text.count(_AFTER_IT) == 1
-        source.write_text(text.replace(_AFTER_IT, _AFTER_IT + _SAMPLE_RED), encoding="utf-8")
+    scripts = _kernel(tmp_path, *([("preflight_check.py", _AFTER_IT, _AFTER_IT + _SAMPLE_RED)] if case != name else []))
     config = tmp_path / "sample-claude-config"
     config.mkdir()
     launch_repository.env[_CONFIG_DIR] = str(config)

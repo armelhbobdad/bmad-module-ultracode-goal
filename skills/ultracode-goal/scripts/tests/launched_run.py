@@ -24,6 +24,7 @@ Stdlib only.
 from __future__ import annotations
 
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -58,9 +59,20 @@ def _git_helper():
     return ucg_git
 
 
+def _with_managed_settings(scripts: Path, folder: Path) -> None:
+    """Has the kernel copy `scripts` look for the managed settings in `folder`, not in this machine's own folder of them."""
+    source = scripts / "lib" / "settings_layers.py"
+    if source.is_file():
+        text, changed = re.subn(r"(?m)^_MANAGED = .*$", lambda _line: f"_MANAGED = Path({str(folder)!r})", source.read_text(encoding="utf-8"))
+        assert changed == 1, f"{source} names the folder of managed settings {changed} times, not once"
+        source.write_text(text, encoding="utf-8")
+
+
 def _copy_of_scripts(root: Path) -> Path:
+    """The scripts folder of a copy of the kernel below `root`, whose managed settings would lie there too."""
     copy = root / "scripts"
     shutil.copytree(_SCRIPTS, copy, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    _with_managed_settings(copy, root / "sample-managed")
     return copy
 
 

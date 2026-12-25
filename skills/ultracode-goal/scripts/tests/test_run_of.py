@@ -65,7 +65,6 @@ from pathlib import Path
 
 import pytest
 
-import source_names
 from launched_run import _copy_of_scripts, _Pinned, _printed
 
 _TESTS = Path(__file__).resolve().parent
@@ -465,7 +464,7 @@ _USED = {
 }
 
 
-def _takes_out(sources: source_names.Sources, node: ast.AST, place: source_names.Place) -> bool:
+def _takes_out(sources, node: ast.AST, place) -> bool:
     """Whether `node` takes what a run says whose it is out of it: a subscript, a call given one of the three keys, or the
     call that gives the run's latest process."""
     if isinstance(node, ast.Subscript):
@@ -476,7 +475,7 @@ def _takes_out(sources: source_names.Sources, node: ast.AST, place: source_names
     return called == _LATEST or any(sources.texts(argument, place) & _WHOSE for argument in node.args)
 
 
-def _of_a_run(sources: source_names.Sources, side: ast.AST, place: source_names.Place) -> bool:
+def _of_a_run(sources, side: ast.AST, place) -> bool:
     """Whether a side of a comparison holds such a value, or a name bound to one."""
     for part in ast.walk(side):
         if _takes_out(sources, part, place):
@@ -492,6 +491,8 @@ def _of_a_run(sources: source_names.Sources, side: ast.AST, place: source_names.
 def _membership_problems(scripts: Path) -> list[str]:
     """Each place of the sources under `scripts` that compares a run's session or process, or uses the rule, and is on
     neither list, and each one on a list that does so no more."""
+    import source_names
+
     sources, compared, used = source_names.Sources(scripts), set(), set()
     for node, place in sources.expressions():
         name = getattr(node, "attr", getattr(node, "id", None))
