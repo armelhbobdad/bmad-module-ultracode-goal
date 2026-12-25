@@ -279,8 +279,9 @@ def test_epic_close_takes_the_roll_ups_own_answer(case, launch_repository, tmp_p
 
 @pytest.mark.parametrize("case", ["a-linked-worktree", "a-project-below-the-top-of-its-checkout"])
 def test_epic_close_reads_the_folders_of_the_runs_checkout(case, launch_repository, tmp_path):
-    # On a segment whose record names its folders from the project root.
-    folders = {"trace_output_dir": "{project-root}/sample-kept", "implementation_artifacts": "{project-root}/sample-impl"}
+    # On a segment launched with its folders named from the root of the project.
+    root = "{project-root}" if case == "a-linked-worktree" else "{project-root}/sample-project"
+    folders = {"trace_output_dir": f"{root}/sample-kept", "implementation_artifacts": f"{root}/sample-impl"}
     pinned = _Closable(launch_repository, tmp_path, **folders)
     if case == "a-linked-worktree":
         _git_helper().git(pinned.repo, "switch", "-q", "main")

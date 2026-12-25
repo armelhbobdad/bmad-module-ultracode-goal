@@ -8,8 +8,8 @@ entry, in the same write as UCG's hooks, at a segment launch, at a pin break and
 
 - `test_launch_writes_a_rule_for_each_entry`: the whole settings file after a first
   launch, for entries of every kind of character, and the one write it is made in; the
-  segment record, which holds the entries as they were given; and the next story start,
-  which finds nothing wrong. Its two seeded cases are launches of a kernel that writes a
+  segment record, which holds the entries as they were given; the rules the report lists;
+  and the next story start, which finds nothing wrong. Its two seeded cases are launches of a kernel that writes a
   rule no entry names, and of one that arms the hooks in a write of their own first.
 - `test_each_arming_writes_the_recorded_entries`: a rule taken out by hand stands again
   after the next segment launch, pin break and re-arm, in a moved folder and in each file
@@ -18,6 +18,11 @@ entry, in the same write as UCG's hooks, at a segment launch, at a pin break and
   list of texts under it, writes the kernel rule alone and says so in one line.
 - `test_a_pin_break_and_a_re_arm_with_no_entries`: the same of the two other armings, with
   each source their entries come from.
+- `test_run_values_no_launch_takes`: an entry that is empty or blank or holds a `*`, and a
+  run value of any name with a lone surrogate, refused in one line that names it, with
+  nothing written, whether the option holds it or the record;
+  `test_an_allow_list_no_launch_takes`: the same of a settings file whose allow list holds
+  one, in a line that names the file.
 - `test_a_re_arm_shows_each_rule_before_the_word`: `rearm.py` lists the rules it will write,
   each on a line of its own, and writes none of them on another word.
 - `test_an_arming_made_again_leaves_the_file_as_it_was`: byte for byte, also where an entry
@@ -261,10 +266,10 @@ _ENTRIES = {
     "a-double-quote": (['sample "two words"'], ['Bash(sample "two words":*)']),
     "parentheses": (["sample (one) two)"], ["Bash(sample (one) two):*)"]),
     "characters-past-ascii": (["sample-\u00e9\u9879 1"], ["Bash(sample-\u00e9\u9879 1:*)"]),
-    "characters-a-shell-reads": (["sample $HOME \\ `x` && * ; > | #"], ["Bash(sample $HOME \\ `x` && * ; > | #:*)"]),
-    "an-entry-that-ends-as-a-rule-does": (["sample-tool:*"], ["Bash(sample-tool:*:*)"]),
+    "characters-a-shell-reads": (["sample $HOME \\ `x` && ? ; > | #"], ["Bash(sample $HOME \\ `x` && ? ; > | #:*)"]),
+    "an-entry-that-ends-in-a-colon": (["sample-tool:"], ["Bash(sample-tool::*)"]),
     "entries-that-differ-in-a-blank": (["sample-tool", "sample-tool ", " sample-tool"], ["Bash(sample-tool:*)", "Bash(sample-tool :*)", "Bash( sample-tool:*)"]),
-    "blank-entries": ([" ", ""], ["Bash( :*)", "Bash(:*)"]),
+
     "the-same-entry-twice": (["sample-two", "sample-one", "sample-two"], ["Bash(sample-two:*)", "Bash(sample-one:*)"]),
     "an-entry-whose-rule-the-file-holds": (["sample-new", "sample-runs", "sample-last"], ["Bash(sample-new:*)", "Bash(sample-last:*)"]),
     **{f"{kind}-at-the-start": ([f"{text}sample-tool"], [f"Bash({text}sample-tool:*)"]) for kind, text in _TAKEN.items()},
@@ -314,6 +319,8 @@ def test_launch_writes_a_rule_for_each_entry(case, launch_repository, tmp_path):
         launch = json.loads(watched.done[-1].stdout)["launch"]
     _once(watched, _armed_there(pinned, rules))
     assert _LINE not in launch and watched.done[-1].stderr == ""
+    # Each entry's own, one the file held before too.
+    assert launch["entry_rules"] == list(dict.fromkeys(f"Bash({entry}:*)" for entry in entries))
     assert _held(_segment_file(pinned)) == [entries]
     _passes(_story_start(pinned))
 
@@ -463,10 +470,10 @@ _WITH_NO_ENTRIES = {
 }
 
 
-def _said_once(launch: dict, printed: str, line: str | None) -> None:
+def _said_once(launch: dict, printed: str, line: str | None, rules: list[str]) -> None:
     """The check that the report `printed` of the launch `launch` holds `line`, one line, once and nowhere else, or that it
-    says nothing of the entries where that is None."""
-    assert launch.get(_LINE) == line
+    says nothing of the entries where that is None; and that it lists `rules` as those of the entries."""
+    assert launch.get(_LINE) == line and launch["entry_rules"] == rules
     assert printed.count(_KEY) == (0 if line is None else 2) and printed.count("the arming writes only") == (0 if line is None else 1), printed
     assert line is None or "\n" not in line
 
@@ -483,8 +490,9 @@ def test_launch_with_no_entries(case, launch_repository, tmp_path):
             earlier = [each for each in earlier if each != {_KEY: _GIVEN}]
         watched.changes()
         before, launch = pinned.segment, _launch(pinned, values)
-    _once(watched, _armed_there(pinned, _RULES if case == "no-option-over-a-record-that-holds-the-key" else []))
-    _said_once(launch, watched.done[-1].stdout, None if line is None else line.replace("{}", str(before)))
+    rules = _RULES if case == "no-option-over-a-record-that-holds-the-key" else []
+    _once(watched, _armed_there(pinned, rules))
+    _said_once(launch, watched.done[-1].stdout, None if line is None else line.replace("{}", str(before)), rules)
     assert watched.done[-1].stderr == ""
     _passes(_story_start(pinned))
 
@@ -503,6 +511,7 @@ _BREAKS = {
     "an-option-that-holds-nothing-over-a-list": ({_KEY: _GIVEN}, {}, _RULES, None),
     "a-list-given-over-a-text": ({_KEY: "sample-tool"}, {_KEY: _GIVEN}, _RULES, None),
     "an-empty-list-given-over-a-list": ({_KEY: _GIVEN}, {_KEY: []}, [], None),
+    "no-option-over-an-empty-list": ({_KEY: []}, None, [], None),
     **{f"{kind}-given-over-a-list": ({_KEY: _GIVEN}, {_KEY: value}, [], _NO_LIST.format(_AT_THE_BREAK, called)) for kind, (value, called) in _VALUES.items()},
     **{f"{kind}-on-record": ({_KEY: value}, None, [], _NO_LIST.format(_ON_RECORD, called)) for kind, (value, called) in _VALUES.items()},
 }
@@ -552,7 +561,7 @@ def test_a_pin_break_and_a_re_arm_with_no_entries(case, values, launch_repositor
         watched.changes()
         launch = _launch(pinned, given, ruling=True)
         _once(watched, _armed_there(pinned, rules))
-        _said_once(launch, watched.done[-1].stdout, None if line is None else line.replace("{}", pinned.segment))
+        _said_once(launch, watched.done[-1].stdout, None if line is None else line.replace("{}", pinned.segment), rules)
         _passes(_story_start(pinned))
         return
     elsewhere = "in-a-moved-folder" in case
@@ -574,6 +583,98 @@ def test_a_pin_break_and_a_re_arm_with_no_entries(case, values, launch_repositor
     _once(watched, (path, _armed(_BEFORE, pinned.start, pinned.old_common if elsewhere else _common(pinned), pinned.script.parent, [])))
     record = str(segments) if values is None else f"{pinned.segment} under {pinned.old_root}" if elsewhere else pinned.segment
     _said_by_the_re_arm(done, None if line is None else line.replace("{}", record))
+
+
+# ---------------------------------------------------------------------------
+# Run values that are refused before anything is written
+# ---------------------------------------------------------------------------
+
+_IN_OPTION = "the --workflow-values object"
+_A_SURROGATE = "holds a lone surrogate (an escape such as \\ud800 with no pair), which no record can hold. The way on: give it without one"
+_WIDE = "could allow far more than one command. The way on: give each command as its own words, with no `*`, since its rule allows whatever follows them"
+# Each refused object of run values, and what the line says of it, `{}` being where the values are read from.
+_REFUSED = {
+    "an-empty-entry": ({_KEY: ["sample-one", ""]}, f'entry 2 of {_KEY} in {{}}, "", is empty, so its allow rule, "Bash(:*)", {_WIDE}'),
+    "a-blank-entry": ({_KEY: [" \t"]}, f'entry 1 of {_KEY} in {{}}, " \\t", is blank, so its allow rule, "Bash( \\t:*)", {_WIDE}'),
+    "a-star-alone": ({_KEY: ["*"]}, f'entry 1 of {_KEY} in {{}}, "*", holds a `*`, so its allow rule, "Bash(*:*)", {_WIDE}'),
+    "a-star-in-an-entry": ({_KEY: ["sample-one", "sample * --all"]}, f'entry 2 of {_KEY} in {{}}, "sample * --all", holds a `*`, so its allow rule, "Bash(sample * --all:*)", {_WIDE}'),
+    "an-entry-that-ends-as-a-rule-does": ({_KEY: ["sample-tool:*"]}, f'entry 1 of {_KEY} in {{}}, "sample-tool:*", holds a `*`, so its allow rule, "Bash(sample-tool:*:*)", {_WIDE}'),
+    "a-surrogate-in-an-entry": ({_KEY: ["sample \ud800"]}, f'the run value "{_KEY}" in {{}} {_A_SURROGATE}'),
+    "a-surrogate-in-a-text": ({"sample_value": "sample \udfff"}, f'the run value "sample_value" in {{}} {_A_SURROGATE}'),
+    "a-surrogate-further-in": ({"sample_value": [{"sample": ["\ud800"]}]}, f'the run value "sample_value" in {{}} {_A_SURROGATE}'),
+    "a-surrogate-in-a-key-further-in": ({"sample_value": {"\ud800": 61}}, f'the run value "sample_value" in {{}} {_A_SURROGATE}'),
+    "a-surrogate-in-a-key": ({"sample \ud800": 61}, f'the run value "sample \\ud800" in {{}} {_A_SURROGATE}'),
+}
+_WIDE_ENTRIES = [case for case in _REFUSED if "surrogate" not in case]
+# Where the values come from: the option, at each kind of launch and where none is due, and the record, which no launch
+# leaves such a value on; a value of either is taken by none.
+_FROM_THE_OPTION = ("a-first-launch", "a-segment-launch", "a-pin-break", "no-launch-due")
+_FROM_THE_RECORD = ("carried-forward", "on-record-at-a-pin-break")
+
+
+def _files_under(*folders: Path) -> dict[str, bytes]:
+    """Every file under `folders` but the lock files, which hold nothing, with what it holds."""
+    return {str(path): path.read_bytes() for folder in folders for path in folder.rglob("*") if path.is_file() and path.suffix != ".lock"}
+
+
+@pytest.mark.parametrize(
+    ("where", "case"), [*((where, case) for where in _FROM_THE_OPTION for case in _REFUSED), *((where, case) for where in _FROM_THE_RECORD for case in _WIDE_ENTRIES)]
+)
+def test_run_values_no_launch_takes(where, case, launch_repository, tmp_path):
+    values, words = _REFUSED[case]
+    fixture, option = launch_repository, ("--workflow-values", json.dumps(values))
+    if where == "a-first-launch":
+        _write(fixture.repo / _SETTINGS, _BEFORE)
+        script, source = _SCRIPTS / "preflight_check.py", _IN_OPTION
+    else:
+        pinned, _watched = _pinned(fixture, tmp_path, values={_KEY: _GIVEN})
+        script, source = pinned.script.with_name("preflight_check.py"), _IN_OPTION
+        if where in _FROM_THE_RECORD:
+            _append(_segment_file(pinned), {"entry": "workflow-values", "workflow_values": values})
+            option, source = (), f"the record of {pinned.segment}"
+            if where == "carried-forward":
+                source = f"the run values this segment launch carries forward from {source}"
+        if "pin-break" in where:
+            _change_a_pinned_input(pinned, 62)
+            _recorded(pinned)
+        elif where != "no-launch-due":
+            _by_hand(pinned, json.dumps(_declaration(len(_entries(_log(pinned))) + 5)) + "\n")
+    folders = (fixture.repo, fixture.state_base)
+    before = _files_under(*folders)
+    done = fixture.run(script=script, args=option, stdin=subprocess.DEVNULL, **({} if where == "a-first-launch" else {"kernel_form": True}))
+    line = f"UCG refuses the run values and wrote nothing: {words.replace('{}', source)}, then run preflight again.\n"
+    assert (done.returncode, done.stdout, done.stderr) == (1, "", line)
+    assert _files_under(*folders) == before
+
+
+# The files a launch's record repeats the allow list of: the one of a checkout, and the two of a linked worktree.
+_LISTS = ("the-one-file", "the-main-checkouts-file", "the-worktrees-own-file")
+
+
+@pytest.mark.parametrize("held_in", _LISTS)
+def test_an_allow_list_no_launch_takes(held_in, launch_repository, tmp_path):
+    """A rule with a lone surrogate in the file, which the arming itself could give back as it stood."""
+    fixture = launch_repository
+    pinned = _Pinned(fixture, tmp_path) if held_in == "the-one-file" else _Linked(fixture, tmp_path)
+    if held_in == "the-one-file":
+        path, root = pinned.repo / _SETTINGS, pinned.repo
+    else:
+        pinned.put("both-alike")
+        path, root = (pinned.mains if held_in == "the-main-checkouts-file" else pinned.own), pinned.worktree.root
+    settings = _read(path)
+    settings["permissions"].setdefault("allow", []).insert(0, "Bash(sample \ud800:*)")
+    _write(path, settings)
+    declared = {"entry": "boundary-declaration", "written_at": "2026-01-02T00:00:00Z", "segment": pinned.record().parent.name if root != fixture.repo else pinned.segment}
+    _append(pinned.state_root / "resolve" / "step-log.jsonl", declared)
+    before = _files_under(fixture.repo, fixture.state_base)
+    done = fixture.run(script=_SCRIPTS / "preflight_check.py", project_root=root, stdin=subprocess.DEVNULL)
+    assert (done.returncode, done.stdout) == (1, "") and "Traceback" not in done.stderr, done.stderr
+    assert done.stderr == (
+        f'UCG could not launch the segment and wrote nothing: the permissions.allow list of {path} holds the rule "Bash(sample \\ud800:*)", '
+        "with a lone surrogate (an escape such as \\ud800 with no pair), and the launch's record, which repeats that list, can hold none. "
+        "The way on: take that rule out of the file by hand, outside the session, then run preflight again.\n"
+    )
+    assert _files_under(fixture.repo, fixture.state_base) == before
 
 
 # ---------------------------------------------------------------------------
@@ -619,7 +720,7 @@ def test_an_arming_made_again_leaves_the_file_as_it_was(case, launch_repository,
     pinned, watched = _pinned(launch_repository, tmp_path, values={_KEY: []})
     kernels, held, options = f"{_rule(pinned.start)[len('Bash(') : -len(':*)')]}", _BEFORE, {}
     if case == "entries-of-every-kind":
-        entries, rules = ["sample-one", " ", "sample-runs", "sample-one", "sample 'two'"], ["Bash(sample-one:*)", "Bash( :*)", "Bash(sample 'two':*)"]
+        entries, rules = ["sample-one", " sample", "sample-runs", "sample-one", "sample 'two'"], ["Bash(sample-one:*)", "Bash( sample:*)", "Bash(sample 'two':*)"]
     else:
         entries, rules = [kernels, "sample-one"], ["Bash(sample-one:*)"]
     if case == "an-entry-with-the-rule-of-an-earlier-start-path":

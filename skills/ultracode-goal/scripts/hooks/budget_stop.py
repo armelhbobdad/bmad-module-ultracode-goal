@@ -47,8 +47,9 @@ launched in. The segment record holds the folder of one checkout, the one that
 was armed when it was recorded, and a run of another, as one in a linked
 worktree beside it, has it at the same place in its own (workflow_values, by
 which the guard reads the run's folders too); a folder outside every checkout
-is each run's as recorded. Where the run's checkout is gone, the turn is not
-counted, and stderr says so: no folder of a checkout is made again.
+is each run's as recorded. Where the run's checkout is gone, stderr says so. A
+folder that lay in it is not made again, and the turn is not counted; one
+outside it is read as recorded, and the turn is counted there.
 
 A Stop with no current story at all (no ULTRACODE_STORY_ID and no
 .current-story marker, as before a project's first story's step 0 once the
@@ -691,6 +692,10 @@ def workflow_values(entries: list[dict], checkout: object) -> dict:
     is written, and a folder given through a link that leads to the checkout lies in it too. The folders are told by their
     paths alone, there or not.
 
+    Two limits follow from that. A folder recorded in a third checkout that lies inside the armed one is moved by its
+    path, as any other folder there. And a folder given through a link that lies outside the armed checkout and leads to a
+    folder below its top stays as recorded, since no folder its path goes through is that top.
+
     A folder stays as recorded where `checkout` is no absolute path, as where a session belongs to no run; where no entry
     armed a checkout yet, or armed `checkout` itself; where it lies outside the armed checkout; where it is no absolute
     path or names `{project-root}`, which its reader resolves against the run's own project root; and where it lies in
@@ -767,16 +772,22 @@ def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | N
 
     A session belongs to a run when its session id is the one the run's record holds, or its process is the one the
     record holds. Of several such runs it is the latest launched, among those that hold its session id where one does.
-    A lost record (launched_record) names no session, and where the records cannot be listed each of them counts as
-    lost. Whether the run ended or its Epic was closed is not asked here.
+    Where the record of that one is lost (launched_record) it is None, never an older run of the session, and where the
+    records cannot be listed each of them counts as lost. Whether the run ended or its Epic was closed is not asked here.
     """
-    chain = _run_log("run-history", common_dir) or []
+    launches = _launches(_run_log("run-history", common_dir) or [])
     try:
-        runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+        runs = _runs_of(common_dir, launches, hook_input, process)
     except OSError:
         return None
-    by_id = [run for run in runs if run["session_id"] == hook_input.get("session_id")]
-    return (by_id or runs or [None])[-1]
+    for told in (None, process):
+        launched = [entry for entry in launches if _names_session(entry, hook_input, told)]
+        if launched:
+            return launched_record(common_dir, launched[-1])
+        unlisted = [run for run in runs if _names_session(run, hook_input, told)]
+        if unlisted:
+            return unlisted[-1]
+    return None
 
 
 def run_ended(chain: list[dict], run: dict, hook_input: dict) -> bool:
@@ -1072,16 +1083,19 @@ def _in_open_run(common_dir: str, event: dict) -> dict | None:
     return None
 
 
-def _checkout_is_there(run: dict) -> bool:
-    """Whether the checkout the record of the run `run` names is still a folder; True where it names none a folder can have,
-    whose values are read as recorded. Where it is gone, stderr says so."""
+def _folder_is_there(run: dict, impl: Path | None) -> bool:
+    """Whether the artifacts folder `impl`, the one the record of the run `run` leads to, may be counted in: not one that lies
+    in the run's checkout once that is gone. True where the record names no checkout a folder can have, whose values are
+    read as recorded, and where there is no folder. Where the checkout is gone, stderr says so, and says what becomes of
+    the folder."""
     checkout = run.get("checkout")
-    if _real_path(checkout) is None or os.path.isdir(checkout):
+    if impl is None or _real_path(checkout) is None or os.path.isdir(checkout):
         return True
-    _warn(
-        f"the checkout this session's run {run['run_id']} was launched in, {checkout}, is gone, and the count is kept in its "
-        "artifacts folder, which is not made again; this turn is not counted"
-    )
+    gone = f"the checkout this session's run {run['run_id']} was launched in, {checkout}, is gone"
+    if _parts_below(str(impl), _real_path(checkout)) is None:
+        _warn(f"{gone}; the folder the count is kept in, {impl}, lies outside it and is read as recorded")
+        return True
+    _warn(f"{gone}, and the count is kept in its artifacts folder, which is not made again; this turn is not counted")
     return False
 
 
@@ -1328,10 +1342,12 @@ def main() -> None:
         if entries is None:
             _emit(None)  # nothing to count by; 8.0.0's values are never read in its place
         run = _in_open_run(sys.argv[1], event)
-        if run is None or not _checkout_is_there(run):
-            _emit(None)  # no turn of a run, or no folder to count it in
+        if run is None:
+            _emit(None)  # no turn of a run
         values = workflow_values(entries, run.get("checkout"))
         impl = _recorded_folder(values)
+        if not _folder_is_there(run, impl):
+            _emit(None)  # no folder to count it in
         max_turns = _ceiling(values.get(_CEILING_KEY))
     if impl is None:
         _emit(None)  # nowhere to keep state; proceed

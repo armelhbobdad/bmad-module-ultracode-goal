@@ -14,6 +14,8 @@ of one.
 - `test_lists_leftover_rules`: each of the four commands in each spelling of a
   rule that lets it run, in the report the script prints before a segment
   launch; the rules that let something else run, beside one of the four.
+- `test_leaves_out_the_rules_of_the_allowlist`: a rule UCG's arming wrote for an
+  entry of `allowlist_commands` is no leftover.
 - `test_leftover_rules_block_nothing`: the report is the same with them, but for
   the list.
 - `test_only_the_allow_list_is_read`: a rule under another key is none of them.
@@ -114,6 +116,29 @@ def _of_its_one_file(report: dict) -> dict:
 
 def _allow(*rules: object) -> dict:
     return {"permissions": {"allow": list(rules)}}
+
+
+# What the report lists of the four rules the file held before each launch and one a person saved, by what the allowlist of
+# the run values names: the launch's arming writes, and the next one would write again, each rule of an entry.
+_LISTED_BESIDE = {
+    "no-entry": ([], [f"Bash({command}:*)" for command in _COMMANDS]),
+    "one-entry": (["gh issue list"], [f"Bash({command}:*)" for command in _COMMANDS if command != "gh issue list"]),
+    "each-command": (list(_COMMANDS), []),
+    "an-entry-with-more-words": (["gh issue list --repo OWNER/REPO"], [f"Bash({command}:*)" for command in _COMMANDS]),
+}
+
+
+@pytest.mark.parametrize("case", list(_LISTED_BESIDE))
+def test_leaves_out_the_rules_of_the_allowlist(case, launch_repository):
+    """At the launch that is given the entries, and at the preflights after it, which read them on record."""
+    fixture = launch_repository
+    entries, listed = _LISTED_BESIDE[case]
+    persons = "Bash(gh issue create --title sample:*)"
+    path = _holds(fixture.repo, _allow(*(f"Bash({command}:*)" for command in _COMMANDS), persons))
+    for args in (("--workflow-values", json.dumps({"allowlist_commands": entries})), ()):
+        done = fixture.run(args=args)
+        assert (done.returncode, done.stderr) == (0, "")
+        assert _of_its_one_file(json.loads(done.stdout)) == {"path": str(path), "rules": [*listed, persons], "unread": None}
 
 
 @pytest.mark.parametrize("command", _COMMANDS, ids=[command.replace(" ", "-") for command in _COMMANDS])

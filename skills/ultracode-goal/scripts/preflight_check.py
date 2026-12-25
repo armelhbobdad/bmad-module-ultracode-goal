@@ -22,8 +22,11 @@ What counts as a mechanical blocker (each adds 1 to `budget`):
     are that run's, and not this one's to clear. It is asked only where this
     call took its handoff slot and knows its `claude` process; elsewhere
     nothing is said of it, and the launch decides. One line on stderr names
-    each open run no reading decides, and one says so where the run-history
-    chain does not read; neither adds a blocker,
+    each open run no reading decides, which adds no blocker,
+  - the run-history chain does not read (`run_history`), so whether such a
+    session is there is not known: the detail names the chain and the way
+    out, and the two blockers of the tree and the branch are left out as
+    above. A chain that is absent or empty reads as one that names no run,
   - the Claude Code primitives needed for an unattended run are below the
     minimum versions the run depends on (`/goal`, dynamic workflows, auto memory,
     and the hook setting `"onFailure": "block"` that makes a guard which cannot
@@ -139,7 +142,7 @@ neither does `--rollup` or `--assert-armed`.
     segment's launch plan-row record, the story rows of `--epic` in `sprint-status.yaml`
     (step 5); hashes the manifest (step 6); writes the segment record (step
     7): the interpreter, the `git` and `gh` paths and the `--workflow-values`
-    object when given, else the run values the current segment's record holds
+    object when given, its folders resolved against the project root, else the run values the current segment's record holds
     (each key from the latest entry that holds it, as the guard reads them, a
     folder of the project at its place in the checkout this launch is made in),
     carried forward where it holds any, written first of all the new segment's folder holds
@@ -211,6 +214,15 @@ neither does `--rollup` or `--assert-armed`.
     segment prints the same keys at the top of its report, from the current
     segment's record, where the repository has one. A new value takes effect
     at the next segment launch.
+  - A run value that holds a lone surrogate, and an entry of
+    `allowlist_commands` that is empty or blank or holds a `*`, is refused in
+    one line with exit 1 before anything is written, launch due or not
+    (launch_steps.refused_value); so is a segment launch over a local
+    settings file whose `permissions.allow` list, which its record repeats,
+    holds a lone surrogate, in a line that names the file.
+  - Each launch prints under `entry_rules` the allow rule of each entry of
+    `allowlist_commands`, which its arming wrote into each file that did not
+    hold it.
   - Each launch whose run values give no commands to write an allow rule for
     (no `allowlist_commands`, or one that is no list of texts) writes the
     kernel's own allow rule alone, and prints one line under
@@ -280,7 +292,7 @@ both hooks with the all-tools PreToolUse matcher, `"onFailure":
 "block"` on every guard item (an arming made by UCG 3.x or earlier has none,
 and its resume re-arms the hooks through the launch it owes, before this call,
 unless a reason that is the operator's to fix holds that launch and stands
-beside that one here (the story skills, or the Claude Code version):
+beside that one here (references/execute.md, the re-assertion sweep, lists them):
 the resume escalates it first, and those reasons come first in `reasons`;
 references/execute.md), each UCG hook command splitting, the way the shell
 splits it, into `<env> uv run <script>` (an unquoted path with a space, or an
@@ -663,7 +675,11 @@ last of the `reasons`, names the story, what stopped it, the sha256 of the
 story-start entry it appended and its ways out. Where the record that does not
 read is the current segment's tip record itself, which then holds an entry a newer
 release wrote, or one of the story's starts whose count this release does not read,
-that line says no entry is recorded, and none is. An open escalation sidecar outranks every stop: that
+that line says no entry is recorded, and none is. Where another session's launch
+closed the run of this one as gone (`session-gone`), the start stops before any of
+these and records nothing: it opens no run again, and exits 1 with `armed` false and
+one line, on stderr and in `reasons`, that names the run and the launch to make again
+in this session. An open escalation sidecar outranks every other stop: that
 start records none, and where its count stands at the limit or above it, it
 exits 1 with `armed` false and one line, on stderr and in `reasons`, naming the
 count, the limit and that open escalation as the decision to make; a record the
@@ -1399,17 +1415,27 @@ def _tea_skills_detail(
 _LEFTOVER_GH_RULE = re.compile(r"Bash\((?:gh auth status|gh issue list|gh label create|gh issue create)(?:[\s:*].*)?\)", re.DOTALL)
 
 
+def _arming_rules_here(project_root: Path) -> frozenset[str]:
+    """The allow rules UCG's arming wrote for the repository of `project_root` (launch_steps.arming_rules); none where no
+    repository or no state root is found, whose records nothing tells then."""
+    try:
+        return launch_steps.arming_rules(ucg_records.find_common_dir(project_root))
+    except (ucg_records.GitLayoutError, ucg_records.StateRootError, OSError):
+        return frozenset()
+
+
 def _leftover_gh_rules(project_root: Path) -> list[dict]:
     """The gh allow rules of release 8.0.0 the local settings files of `project_root` still hold, one member for each file
     Claude Code reads there (settings_layers.local_files), since each rule is taken out of its own by hand: the `path` of
     the file; under `rules` each entry of its `permissions.allow` that lets one of the four commands run, as it stands and
-    in its order, none where the file is absent; and, under `unread`, the path and why that list does not read, `rules`
+    in its order, but for those UCG's own arming wrote for the allowlist (launch_steps.arming_rules), which the next one
+    would write again, none where the file is absent; and, under `unread`, the path and why that list does not read, `rules`
     null then."""
-    listed = []
+    listed, own = [], _arming_rules_here(project_root)
     for path in settings_layers.local_files(project_root).files:
         found: dict = {"path": str(path), "rules": [], "unread": None}
         try:
-            found["rules"] = [rule for rule in settings_layers.allow_list(path) if _LEFTOVER_GH_RULE.fullmatch(rule)]
+            found["rules"] = [rule for rule in settings_layers.allow_list(path) if _LEFTOVER_GH_RULE.fullmatch(rule) and rule not in own]
         except FileNotFoundError:
             pass
         except (OSError, record_io.RecordError) as error:
@@ -1426,9 +1452,11 @@ def build_report(
     protected_branches: tuple[str, ...],
     profile: str = "production",
     live_run: str | None = None,
+    unread_history: str | None = None,
 ) -> dict:
     """The report of the default mode, but for what its launch step adds. `live_run` is what the launch would say of a live
-    run of another Epic in this checkout (_live_run_words), None for none."""
+    run of another Epic in this checkout, and `unread_history` why that cannot be told (_live_run_words), each None for
+    none."""
     cc_raw, cc_ver = _cc_version()
     goal_ok = _meets(cc_ver, MIN_GOAL)
     workflows_ok = _meets(cc_ver, MIN_WORKFLOWS)
@@ -1478,19 +1506,13 @@ def build_report(
 
     # --- Mechanical blockers (each counts toward the budget) ---
 
-    # It heads the list: nothing below is this run's to clear in a tree another run works in.
-    if live_run is not None:
-        blockers.append(
-            {
-                "id": "live_run",
-                "kind": "git",
-                "severity": "high",
-                "detail": live_run,
-                # The other session ends its run, or this Epic goes to a folder
-                # of its own: both are the operator's.
-                "remediable": False,
-            }
-        )
+    # They head the list: nothing below is this run's to clear in a tree another run works in, or may.
+    anothers = live_run is not None or unread_history is not None
+    for found, detail in (("live_run", live_run), ("run_history", unread_history)):
+        if detail is not None:
+            # The other session ends its run, or this Epic goes to a folder of its own, or the chain is mended: each is the
+            # operator's.
+            blockers.append({"id": found, "kind": "git", "severity": "high", "detail": detail, "remediable": False})
 
     # Primitive versions: any one being below minimum blocks the unattended run.
     if not (goal_ok and workflows_ok and automemory_ok and hook_onfailure_ok):
@@ -1584,7 +1606,7 @@ def build_report(
             }
         )
 
-    if git_clean is False and live_run is None:
+    if git_clean is False and not anothers:
         blockers.append(
             {
                 "id": "git_clean",
@@ -1605,7 +1627,7 @@ def build_report(
             }
         )
 
-    if git_branch is not None and git_branch in protected_branches and live_run is None:
+    if git_branch is not None and git_branch in protected_branches and not anothers:
         blockers.append(
             {
                 "id": "git_branch",
@@ -2468,30 +2490,32 @@ def _this_call(project_root: Path) -> _Call | None:
     return _Call(common_dir, ucg_records.take_handoff(common_dir, walk, old=True), walk.ancestor)
 
 
-def _live_run_words(call: _Call | None, project_root: Path, epic: str) -> str | None:
+def _live_run_words(call: _Call | None, project_root: Path, epic: str) -> tuple[str | None, str | None]:
     """What the launch of `epic` would say of a live run of another Epic in the checkout of `project_root`
     (ucg_records.find_live_run), None where there is none, and where this call has no handoff slot or no `claude` process to
-    tell its own run from another: the launch asks again, and decides. Where there is none, one line on stderr names each
-    open run the reading does not decide; where the run-history chain does not read, one says so."""
-    if call is None or call.claude is None:
-        return None
+    tell its own run from another: the launch asks again, and decides. And why that is not known where the run-history chain
+    does not read, else None. Where the chain reads and no such run is live, one line on stderr names each open run the
+    reading does not decide."""
+    if call is None:
+        return None, None
     chain_file = ucg_records.record_path("run-history", call.common_dir)
     try:
         chain = launch_steps.read_log(chain_file, ucg_records._RUN_SCHEMA)
     except (OSError, ValueError) as error:  # a RecordError is a ValueError
         said = _unusable(error, project_root) if isinstance(error, OSError) else error
-        print(
-            f"UltraCode-Goal: preflight cannot tell whether another Epic is being run in this checkout: {said}. It adds no "
-            "blocker for that, and the launch decides.",
-            file=sys.stderr,
+        return None, (
+            f"Preflight cannot tell whether another Epic is being run in this checkout, since the run-history chain does not "
+            f"read: {said}. What the working tree holds may be that run's work, so nothing in it is this pass's to commit or "
+            "to move to another branch, and the launch of a run refuses until the chain reads again."
         )
-        return None
+    if call.claude is None:
+        return None, None
     live, undecided = ucg_records.find_live_run(call.common_dir, chain, epic, launch_steps.top_level(project_root), call.claude)
     if live is not None:
-        return ucg_records.live_run_words(call.common_dir, live, epic, None)
+        return ucg_records.live_run_words(call.common_dir, live, epic, None), None
     for line in undecided:
         print(line, file=sys.stderr)
-    return None
+    return None, None
 
 
 def _kernel_command_problem(command: str, script: str, start: str | None, common_dir: Path) -> str | None:
@@ -2639,8 +2663,8 @@ _ESCALATE_FIRST = (
     "waits for the resume after the operator's fix"
 )
 _RE_MERGE_WAITS = (
-    "unless a reason that is the operator's to fix (story skills not installed, "
-    "or a Claude Code below the minimum) stands beside this one: that one is "
+    "unless a reason that is the operator's to fix (execute.md's re-assertion "
+    "sweep lists them) stands beside this one: that one is "
     "escalated first, and the resume after the operator's fix re-arms the hooks "
     "through the launch it owes"
 )
@@ -4430,6 +4454,19 @@ def _permissions_allow(project_root: Path) -> list[str]:
     return list(dict.fromkeys(entries))
 
 
+def _refuse_a_rule_no_record_can_hold(project_root: Path) -> None:
+    """Refuse a segment launch where a rule of the lists _permissions_allow gives holds a lone surrogate, before anything is
+    written: its launch entry repeats them."""
+    for path in settings_layers.local_files(project_root).files:
+        with contextlib.suppress(OSError, record_io.RecordError):
+            for rule in filter(launch_steps.lone_surrogate_in, settings_layers.allow_list(path)):
+                raise LaunchRefused(
+                    f"UCG could not launch the segment and wrote nothing: the permissions.allow list of {path} holds the rule "
+                    f"{json.dumps(rule)}, with {launch_steps.LONE_SURROGATE}, and the launch's record, which repeats that list, "
+                    "can hold none. The way on: take that rule out of the file by hand, outside the session, then run preflight again."
+                )
+
+
 def without_userinfo(address: str) -> str:
     """`address` without its userinfo part, the user name, password or token before the host, in the URL form and in
     the scp-like form `[user@]host:path`; a local path, which holds a slash before any colon, as it is."""
@@ -4495,16 +4532,24 @@ def _write_plan_rows(common_dir: Path, segment: str, name: str, point: str, epic
 
 def end_plan_rows(common_dir: Path, segment: str, epic: str, project_root: Path, impl_artifacts: Path | None = None) -> dict:
     """The end plan-row record of `segment` but for its time, which launch step 2 and a boundary declaration
-    (lib/boundary.py) both write: the rows of the Epic `epic` in the sprint status of the checkout the segment's hooks were
-    last armed in, looked for first under the `implementation_artifacts` folder its record holds (_locate_sprint_status).
-    Where that checkout is not recorded, or is no folder any more, the sprint status is the one of `project_root`; where no
-    folder is recorded, the one in `impl_artifacts`, or in the shipped default folder where that is None. Where it is
-    absent, cannot be read or holds no row of any kind, `sprint_status_unread` names its path and says which, so that `rows`
-    left empty never reads as an Epic with no stories."""
-    armed = [entry.get(launch_steps.ARMED_CHECKOUT_KEY) for entry in pin_common.segment_entries(common_dir, segment) or ()]
-    checkout = [folder for folder in armed if isinstance(folder, str)][-1:]
-    root = Path(checkout[0]) if checkout and os.path.isdir(checkout[0]) else project_root
-    folder = launch_steps.recorded_workflow_values(common_dir, segment).get("implementation_artifacts")
+    (lib/boundary.py) both write: the rows of the Epic `epic` in the sprint status of the checkout that Epic's latest run was
+    launched in, as its run record names it (ucg_records.epic_checkout), looked for first under the
+    `implementation_artifacts` folder the segment's record holds, at its place there (_locate_sprint_status). It is read
+    there alone: another checkout may hold other rows for the same Epic, so none is asked where that one is gone.
+
+    Where no run of the Epic is on record, it is the sprint status of the checkout the segment's hooks were last armed in,
+    and where that one is not recorded, or is no folder any more, the one of `project_root`. Where no folder is recorded, it
+    is the one in `impl_artifacts`, or in the shipped default folder where that is None. Where it is absent, cannot be read
+    or holds no row of any kind, `sprint_status_unread` names its path and says which, so that `rows` left empty never reads
+    as an Epic with no stories."""
+    launched_in = ucg_records.epic_checkout(common_dir, epic)
+    if launched_in is not None:
+        root = launch_steps.project_root_of(common_dir, segment, launched_in)
+    else:
+        armed = [entry.get(launch_steps.ARMED_CHECKOUT_KEY) for entry in pin_common.segment_entries(common_dir, segment) or ()]
+        checkout = [folder for folder in armed if isinstance(folder, str)][-1:]
+        root = Path(checkout[0]) if checkout and os.path.isdir(checkout[0]) else project_root
+    folder = launch_steps.recorded_workflow_values(common_dir, segment, launched_in).get("implementation_artifacts")
     if isinstance(folder, str) and folder.strip():
         impl_artifacts = _resolve(folder, root)
     elif impl_artifacts is None:
@@ -4714,6 +4759,10 @@ def _stop_line(
     return f"{head}: {said}; {recorded}. {ways}."
 
 
+# The options of the launch that opens a run in place of a closed one, each with the field of the run record it repeats.
+_LAUNCH_OPTIONS = (("--epic", "epic"), ("--profile", "gate_profile"), ("--mode", "mode"))
+
+
 def _tip_record_here(common_dir: Path, segment: str) -> launch_steps.TipRecord:
     """The tip record of `segment` a story start reads and writes to, past a check that found it there. Raises where it is
     lost by now, so that no start begins one afresh."""
@@ -4748,10 +4797,30 @@ def _run_to_record(call: _Call) -> dict | None:
     return ucg_records.run_of(call.common_dir, session, call.claude) if launched is None else launched
 
 
+def _closed_run_line(call: _Call, story: str) -> str | None:
+    """The line a start of `story` prints where another session's launch closed the run of this session as one whose process
+    was gone or could not be told (ucg_records.SESSION_GONE); None where none did, and where the run-history chain does not
+    read, which the check of the run record tells. A start opens no run again: the run stays ended in the chain, and beside
+    a run read as ended a launch of another Epic goes through."""
+    run = ucg_records.run_of(call.common_dir, {"session_id": call.handoff.session_id}, call.claude)
+    chain = ucg_records._run_log("run-history", call.common_dir) or []
+    ends = [entry for entry in chain if entry.get("entry") == ucg_records.RUN_END_ENTRY and entry.get("reason") == ucg_records.SESSION_GONE]
+    if run is None or run["run_id"] not in [entry.get("run_id") for entry in ends]:
+        return None
+    launch = start_check.printed_command(str(Path(__file__).with_name("run_launch.py")), "run_launch.py")
+    options = " ".join(f"{option} {start_check.quoted(str(run.get(name)))}" for option, name in _LAUNCH_OPTIONS)
+    return (
+        f"UltraCode-Goal: the run {run['run_id']} of this session was closed by a later launch, which found its process gone or "
+        f"could not tell whether it runs, so the story {story} is not started in it, and no start is recorded. The way out: launch "
+        f"the run again in this session, `{launch} {options}`, then make the same call again: its stories go on in the new run."
+    )
+
+
 def _record_story_start(project_root: Path, call: _Call, story: str, checks: dict, fix_round: str | None) -> _Started:
     """Append the story-start entry of `story` to the current segment's tip record, from this call, the manifest's
     `checks` and `fix_round`, the loop --fix-round names (the module docstring says what it holds and when the start
-    stops), and return what the start found and prints. Where the check of the tip record found it lost, that RED is all
+    stops), and return what the start found and prints. Where another session's launch closed the run of this session, the
+    start stops and nothing is appended (_closed_run_line). Where the check of the tip record found it lost, that RED is all
     there is to say, and nothing is appended. That record is read first, once for all the start takes from it: where a
     newer UCG release wrote an entry of it, or a story-start entry of the story there holds a count this release does not
     read, the start stops and nothing is appended. Raises, with nothing appended, where the record is lost since the check
@@ -4764,6 +4833,9 @@ def _record_story_start(project_root: Path, call: _Call, story: str, checks: dic
             f"no segment record under {ucg_records.state_root(common_dir)} can be read: run preflight_check.py with the "
             "run's own options, whose segment launch writes one"
         )
+    run_closed = _closed_run_line(call, story)
+    if run_closed is not None:
+        return _Started(None, False, run_closed)
     if not checks[_TIP_RECORD_CHECK]["ok"]:
         return _Started(None, False, None)
     route, limit = checks["story"]["route"], ucg_records.recorded_limit(common_dir, segment).value
@@ -4875,12 +4947,31 @@ def _segment_record(common_dir: Path, segment: str) -> list[dict]:
     return launch_steps.read_log(path, pin_common.SEGMENT_SCHEMA)
 
 
-def _launch_options(epic: str, impl_artifacts: Path, prefix: str, workflow_values: dict | None) -> argparse.Namespace:
-    """The options of a segment launch for the Epic `epic`, the run values `workflow_values` (None for none). The Epic
-    branch's prefix: the one the workflow values carry, else `prefix` (--epic-branch-prefix). The protected branches the
-    launch records the tips of: the ones the guard protects, which it reads from the new segment's record, where these
-    workflow values are the only ones; --protected-branch, which only the report's check reads, never."""
+def _refuse_a_value(values: dict | None, source: str) -> None:
+    """Refuse the run values `values` (None for none), read from `source`, where one of them may not be recorded or armed
+    with (launch_steps.refused_value), before anything is written and whether or not a launch is due."""
+    found = launch_steps.refused_value(values or {}, source)
+    if found is not None:
+        raise LaunchRefused(f"UCG refuses the run values and wrote nothing: {found}, then run preflight again.")
+
+
+def _launch_options(
+    epic: str, impl_artifacts: Path, prefix: str, workflow_values: dict | None, project_root: Path, source: str
+) -> argparse.Namespace:
+    """The options of a segment launch for the Epic `epic`, the run values `workflow_values` (None for none), read from
+    `source`, each folder of them (ucg_records.FOLDER_VALUES) resolved against `project_root` as a run's end reads it
+    (launch_steps.resolved_path): the guard and the Stop hook take a folder from the segment record as an absolute path
+    alone. A folder left empty, and a value of another kind, stays as it is. Raises LaunchRefused for a value that may not
+    be recorded (_refuse_a_value). The Epic branch's prefix: the one the workflow values carry, else `prefix`
+    (--epic-branch-prefix). The protected branches the launch records the tips of: the ones the guard protects, which it
+    reads from the new segment's record, where these workflow values are the only ones; --protected-branch, which only the
+    report's check reads, never."""
+    _refuse_a_value(workflow_values, source)
     values = workflow_values or {}
+    folders = {name: values.get(name) for name in ucg_records.FOLDER_VALUES}
+    given = {name: folder for name, folder in folders.items() if isinstance(folder, str) and folder.strip()}
+    if given:
+        workflow_values = {**values, **{name: str(launch_steps.resolved_path(folder, project_root)) for name, folder in given.items()}}
     return argparse.Namespace(
         epic=epic,
         impl_artifacts=impl_artifacts,
@@ -4922,12 +5013,13 @@ def _recorded_limit_shown(project_root: Path) -> dict:
     return _limit_shown(ucg_records.recorded_limit(common_dir, segment), f"the record of {segment}")
 
 
-def _allowlist_shown(values: dict | None, source: str) -> dict:
-    """What a launch or a pin break prints of the commands its arming wrote an allow rule for, where the run values
-    `values` (None for none), read from `source`, give none: the line that says why, under launch_steps.ALLOWLIST_FALLBACK,
-    in the report's JSON and never on stderr; nothing where they give a list of texts."""
+def _allowlist_shown(values: dict | None, source: str, armed: dict) -> dict:
+    """What a launch or a pin break prints of the commands its arming, which gave `armed` (launch_steps.arm), wrote an allow
+    rule for: each rule under `entry_rules`, as `rearm.py` prints them; and, where the run values `values` (None for none),
+    read from `source`, give no list of texts, the line that says why there are none, under launch_steps.ALLOWLIST_FALLBACK.
+    Both stand in the report's JSON and never on stderr."""
     line = launch_steps.no_allowlist(values or {}, source)
-    return {} if line is None else {launch_steps.ALLOWLIST_FALLBACK: line}
+    return {"entry_rules": armed["entry_rules"], **({} if line is None else {launch_steps.ALLOWLIST_FALLBACK: line})}
 
 
 def _segment_fields(project_root: Path, found: dict, workflow_values: dict | None, skill_root: str) -> list[dict]:
@@ -5046,6 +5138,39 @@ def _end_segment(common_dir: Path, ended: str | None, undecidable: list) -> list
     return segment_summary.break_and_rearm_listing(common_dir, [ended])
 
 
+def _refuse_a_worktrees_copy(project_root: Path, settings: launch_steps.ArmedFrom, skill_root: str) -> None:
+    """Before a launch or a pin break made in a linked worktree writes anything: raise LaunchRefused where it would arm the
+    main checkout's local settings file with the hook scripts of `skill_root`, a skill copy inside that worktree. Claude Code
+    refuses each call whose guard cannot start, so such a file would stop every call of the main checkout once the worktree is
+    removed. The way on is a copy of the main checkout: the one its hook commands name, else the one at the same place there,
+    where it holds both hook scripts and this one; the refusal says so where there is none."""
+    mains, top = settings.files.files[0], Path(launch_steps.top_level(project_root))
+    if len(settings.files.files) == 1 or mains not in settings.held:
+        return
+    within = [ucg_records._parts_below(path, top) for path in (skill_root, os.path.realpath(skill_root))]
+    place = next((parts for parts in within if parts is not None), None)
+    if place is None:
+        return
+    main = Path(launch_steps.top_level(settings.files.root))
+    scripts = [f"hooks/{launch_steps.GUARD_HOOK}", f"hooks/{launch_steps.STOP_HOOK}", os.path.basename(__file__)]
+    copies = [
+        root
+        for root in [*launch_steps.hook_roots(settings.held[mains]), os.path.join(main, *place)]
+        if ucg_records._parts_below(os.path.realpath(root), top) is None
+        and all(launch_steps._readable_file(os.path.join(root, "scripts", script)) for script in scripts)
+    ]
+    if copies:
+        way = f"make the same call from the main checkout's copy, with {start_check.quoted(copies[0])} in the place of {start_check.quoted(launch_steps.SKILL_ROOT)}"
+    else:
+        way = f"the main checkout, {main}, holds no copy of the skill to launch from: install UCG there, then make the same call from that copy"
+    raise LaunchRefused(
+        f"UCG could not launch the segment: made in the linked worktree {top}, this launch would arm {mains}, the main checkout's "
+        f"local settings file, with the hook scripts of {skill_root}, a skill copy inside that worktree. Once the worktree is "
+        "removed, that guard could not start, and Claude Code would refuse every call of the main checkout. It wrote nothing. "
+        f"The way on: {way}."
+    )
+
+
 def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: list, options: argparse.Namespace) -> dict:
     """A launch that opens a new segment: steps 2 to 10, the local settings files read for step 4 before step 2, and
     the segment record's entries of step 3's result written before anything else lands in the new segment's folder:
@@ -5063,7 +5188,8 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     launch (pin_common.last_launch_segment), never against a segment a cut or refused launch left half-made, and a
     first launch tells no change. Every manifest input it does not write itself is read before it writes anything, so
     one it cannot read refuses it with nothing written, and so does a run-history chain that does not read where it
-    consumes a boundary declaration after a completed launch; a pin-history pair an earlier append left one line apart is
+    consumes a boundary declaration after a completed launch, or one that would arm the main checkout's file from a skill
+    copy of a linked worktree (_refuse_a_worktrees_copy); a pin-history pair an earlier append left one line apart is
     brought level before the new segment's record, while the segment whose record carries that line is current.
 
     What it writes of earlier segments comes before the new segment's record. The end plan-row record is the current
@@ -5087,6 +5213,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     that ruling's step-log entry; its `pin-write` entry holds the same hashes and the ruling's hash, which a launch of
     the same ruling that stopped after it reads back (_old_history_hashes)."""
     settings = launch_steps.read_settings(project_root)
+    _refuse_a_rule_no_record_can_hold(project_root)
     pin_common.read_inputs(project_root, launch_steps.SKILL_ROOT)
     previous = pin_common.current_segment(common_dir)
     source = "the --workflow-values object of this segment launch"
@@ -5097,13 +5224,15 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         carried = launch_steps.recorded_workflow_values(common_dir, previous, launch_steps.top_level(project_root))
         source = "the run values of this segment launch, which was given no --workflow-values and found none to carry forward"
         if carried:
-            options = _launch_options(options.epic, options.impl_artifacts, options.epic_branch_prefix, carried)
             source = f"the run values this segment launch carries forward from the record of {previous}"
+            options = _launch_options(options.epic, options.impl_artifacts, options.epic_branch_prefix, carried, project_root, source)
     # The limit on failed rounds, read from the run values the launch records, carried ones included.
     limit = ucg_records.read_limit(options.workflow_values)
     rulings = [(entry, digest) for entry, digest in pending if entry["entry"] == launch_steps.BROKEN_STATE_RULING]
     if rulings:
         _refuse_what_cannot_be_kept(common_dir)
+    skill_root = launch_steps.own_skill_root(project_root, common_dir) if rulings else launch_steps.SKILL_ROOT
+    _refuse_a_worktrees_copy(project_root, settings, skill_root)
     # What the last completed launch recorded, a null included: the changes are told against it, and the step-log
     # entries since its listing are the ones since the last pin. None at a first launch, even one a refused first
     # launch left a record before.
@@ -5115,9 +5244,8 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
     recorded = launch_steps.kept_fields(common_dir, previous)
     last = {} if launched is None else launch_steps.recorded_fields(common_dir, launched, nulls=True)
     found = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded)
-    skill_root = launch_steps.own_skill_root(project_root, common_dir) if rulings else launch_steps.SKILL_ROOT
     entries = launch_steps.allowlist_entries(options.workflow_values)
-    launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings, skill_root, entries=entries)
+    armed = launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings, skill_root, entries=entries)
     pin_common.level_histories(common_dir)
     breaks_and_rearms = _end_segment(common_dir, launched, undecidable)
     # Past every segment folder, not only the current segment: a folder a stopped launch left, whose record does not
@@ -5193,7 +5321,7 @@ def _launch_segment(project_root: Path, common_dir: Path, reason: str, pending: 
         "step_log_listing": listing,
         "breaks_and_rearms": breaks_and_rearms,
         **_limit_shown(limit, source),
-        **_allowlist_shown(options.workflow_values, source),
+        **_allowlist_shown(options.workflow_values, source, armed),
     }
 
 
@@ -5211,7 +5339,8 @@ def _written_ruling(pending: list) -> dict:
 def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list, options: argparse.Namespace) -> dict:
     """A launch that consumes a pin-break ruling: steps 3, 4, 6, 9 and 10 under the current segment, its entries
     appended to its record in the place of step 7. Every manifest input, the launch plan-row record this segment's
-    launch wrote included, is read before it writes anything, so one it cannot read refuses it with nothing written.
+    launch wrote included, is read before it writes anything, so one it cannot read refuses it with nothing written, and so
+    does a skill copy of a linked worktree it would arm the main checkout's file from (_refuse_a_worktrees_copy).
     Its writes, in order: the `pin-break` entry (what it armed, the remote as git gives it by then, its listing's digest
     and the pin's), the `pin-write` entry, pin copy 1, pin copy 2, the pin-history entry, which holds what the operator's
     ruling says (_written_ruling), and last the `pin-break-consumed` entry, which carries the hashes of the step-log
@@ -5222,17 +5351,19 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
     there: its option's where that holds the key, else the recorded ones, so that no record names commands whose rules were
     not written. Where they give none it prints the line that says why (_allowlist_shown)."""
     settings = launch_steps.read_settings(project_root)
+    _refuse_a_worktrees_copy(project_root, settings, launch_steps.SKILL_ROOT)
     pin_common.read_inputs(project_root, launch_steps.SKILL_ROOT, segment)
     given, key = options.workflow_values, launch_steps.ALLOWLIST_KEY
     values = {**launch_steps.recorded_workflow_values(common_dir, segment), **(given or {})}
     option, record = "the --workflow-values object of this pin break", f"the record of {segment}"
     source = option if key in (given or {}) else record if given is None or key in values else f"{option} or in {record}"
+    _refuse_a_value(values, source)
     recorded = launch_steps.recorded_fields(common_dir, segment)
     # What the last launch recorded, a null included, read before this one's entry: the changes are told against it.
     last = launch_steps.recorded_fields(common_dir, segment, nulls=True)
     found, remote = launch_steps.interpreter_and_tool_paths(project_root, common_dir, recorded), _remote(project_root)
     entries = launch_steps.allowlist_entries(values)
-    launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings, entries=entries)
+    armed = launch_steps.arm(project_root, common_dir, found["interpreter"]["start_path"], settings, entries=entries)
     manifest = pin_common.manifest(project_root, segment)
     listing, listing_digest = launch_steps.list_step_log(common_dir, segment, since=segment)
     pinned = _completed_pins(_segment_record(common_dir, segment))
@@ -5278,7 +5409,7 @@ def _pin_break(project_root: Path, common_dir: Path, segment: str, pending: list
         "step_log_listing": listing,
         # The limit the segment's launch recorded, which a pin break keeps: it reads none from its option.
         **_limit_shown(ucg_records.recorded_limit(common_dir, segment), record),
-        **_allowlist_shown(values, source),
+        **_allowlist_shown(values, source, armed),
     }
 
 
@@ -5710,6 +5841,7 @@ def main(argv: list[str] | None = None) -> int:
     tea_config = _resolve(args.tea_config, project_root)
     protected = tuple(args.protected_branch) if args.protected_branch else DEFAULT_PROTECTED
 
+    live_run, unread_history = _live_run_words(call, project_root, args.epic)
     report = build_report(
         project_root=project_root,
         epic=args.epic,
@@ -5717,10 +5849,12 @@ def main(argv: list[str] | None = None) -> int:
         impl_artifacts=impl_artifacts,
         protected_branches=protected,
         profile=args.profile,
-        live_run=_live_run_words(call, project_root, args.epic),
+        live_run=live_run,
+        unread_history=unread_history,
     )
-    options = _launch_options(args.epic, impl_artifacts, args.epic_branch_prefix, args.workflow_values)
     try:
+        given = "the --workflow-values object"
+        options = _launch_options(args.epic, impl_artifacts, args.epic_branch_prefix, args.workflow_values, project_root, given)
         launch = _segment_launch(project_root, report, options)
     except (launch_steps.NoInterpreter, launch_steps.ArmingError, launch_steps.StateRootUnmade, LaunchRefused) as refusal:
         print(refusal, file=sys.stderr)
@@ -5734,6 +5868,8 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if launch is not None:
         report["launch"] = launch
+        # The rules the arming wrote are UCG's own from here on.
+        report["checks"]["leftover_gh_rules"] = _leftover_gh_rules(project_root)
     if launch is None or "segment" not in launch:
         report.update(_recorded_limit_shown(project_root))
     start = start_check.pinned_start_path(project_root, old=True)

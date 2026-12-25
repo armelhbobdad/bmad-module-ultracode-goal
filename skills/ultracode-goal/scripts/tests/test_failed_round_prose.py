@@ -505,8 +505,8 @@ def _stops_at_the_limit(stop: str) -> None:
         "first of the story's own routes": lambda s: "take this route first of the story's own routes." in s,
         "after a reason that is the operator's to fix": lambda s: _in_order(
             s,
-            "Where a reason that is the operator's to fix (a skills failure, or a Claude Code below the minimum) stands "
-            "beside it, that one goes first, by the sweep paragraph above:",
+            "Where a reason that is the operator's to fix (the sweep paragraph above lists them) stands beside it, that one "
+            "goes first, by that paragraph:",
             "nothing runs until it is fixed",
             "the stop's entry stays on record for the story's next start",
         ),

@@ -484,17 +484,16 @@ def test_the_preflight_bullet_hands_a_resume_to_that_route():
 # reads it alone would otherwise make the write.
 _OPERATORS_REASON_FIRST = {
     "preflight.md Hooks bullet": (
-        "the re-assertion sweep), unless a reason that is the operator's to fix stands beside it (a skills failure, "
-        "or a Claude Code below the minimum): that resume escalates the story it was about to drive first, and the "
-        "resume after the operator's fix re-arms the guard through the launch it owes, where step 1's check lets that "
-        "launch run."
+        "the re-assertion sweep), unless a reason that is the operator's to fix (that sweep lists them) stands "
+        "beside it: that resume escalates the story it was about to drive first, and the resume after the operator's fix "
+        "re-arms the guard through the launch it owes, where step 1's check lets that launch run."
     ),
     "execute.md resume route": (
         "re-arms through the launch it owes, which the resume rule makes before the sweep above where the check lets it "
         "(where the check holds that launch, the resume rule stops the run and this paragraph re-merges nothing), and the "
-        "sweep then does not meet this reason, unless a reason that is the operator's to fix (a skills failure, or a "
-        "Claude Code below the minimum) stands beside it: the paragraph above takes the escalation route first, and "
-        "the resume after the operator's fix re-arms through the launch it owes, where the check lets it."
+        "sweep then does not meet this reason, unless a reason that is the operator's to fix (the paragraph above lists "
+        "them) stands beside it: that paragraph takes the escalation route first, and the resume after the operator's "
+        "fix re-arms through the launch it owes, where the check lets it."
     ),
     # The route's own lead, which orders the re-merge for every hooks reason.
     "execute.md resume route lead": (
@@ -503,7 +502,9 @@ _OPERATORS_REASON_FIRST = {
     ),
     "troubleshooting.md": (
         "The resume re-checks the hooks and re-arms them if they need it, unless it also finds a reason that is "
-        "yours to fix, a missing story skill or a Claude Code older than 2.1.295: it then escalates the story it "
+        "yours to fix: a missing story skill, a Claude Code older than 2.1.295, or, on a repository a 9.0.0 launch "
+        "pinned, one about the pin, a setting or a mod that can silence the hooks, a branch that moved with nothing "
+        "to explain it, the record of those moves, the run's record, or the code host. It then escalates the story it "
         "was about to drive first, and re-arms the hooks on the resume after you fix that."
     ),
     # The refused settings write, which names the first resume after an update.

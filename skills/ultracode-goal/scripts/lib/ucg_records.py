@@ -225,11 +225,13 @@ and the way out:
 Whether another session's run of another Epic is live in a checkout is asked in one
 place too, and no hook holds a copy of it. ``latest_process`` is the process a run is
 judged by: the one its latest story start records, since a session resumed in a new
-process goes on there, else the one of its launch. ``find_live_run`` finds the live
-run by the run-history chain, the Epic-close log and one reading of the process table
-for each run it comes to, and gives a line for each run that reading does not decide,
-which stops nothing. ``live_run_words`` says why no launch is made beside it, and the
-two ways on, for ``run_launch.py``, which refuses that launch, and for
+process goes on there, else the one of its launch. ``process_of_another`` is that
+process where the run goes on in it beside the one that asks: the launch and the
+boundary declaration (``lib/boundary.py``) both go by it. ``find_live_run`` finds the
+live run by the run-history chain, the Epic-close log and one reading of the process
+table for each run it comes to, and gives a line for each run that reading does not
+decide, which stops nothing. ``live_run_words`` says why no launch is made beside it,
+and the two ways on, for ``run_launch.py``, which refuses that launch, and for
 ``preflight_check.py``, whose blocker holds the same words: a folder of its own for the
 second Epic, or this one once the first run has ended. Where a linked worktree is no
 way on, ``separate_clone`` is the first of them. The words name no address of a remote.
@@ -1053,6 +1055,10 @@ def workflow_values(entries: list[dict], checkout: object) -> dict:
     is written, and a folder given through a link that leads to the checkout lies in it too. The folders are told by their
     paths alone, there or not.
 
+    Two limits follow from that. A folder recorded in a third checkout that lies inside the armed one is moved by its
+    path, as any other folder there. And a folder given through a link that lies outside the armed checkout and leads to a
+    folder below its top stays as recorded, since no folder its path goes through is that top.
+
     A folder stays as recorded where `checkout` is no absolute path, as where a session belongs to no run; where no entry
     armed a checkout yet, or armed `checkout` itself; where it lies outside the armed checkout; where it is no absolute
     path or names `{project-root}`, which its reader resolves against the run's own project root; and where it lies in
@@ -1137,16 +1143,32 @@ def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | N
 
     A session belongs to a run when its session id is the one the run's record holds, or its process is the one the
     record holds. Of several such runs it is the latest launched, among those that hold its session id where one does.
-    A lost record (launched_record) names no session, and where the records cannot be listed each of them counts as
-    lost. Whether the run ended or its Epic was closed is not asked here.
+    Where the record of that one is lost (launched_record) it is None, never an older run of the session, and where the
+    records cannot be listed each of them counts as lost. Whether the run ended or its Epic was closed is not asked here.
     """
-    chain = _run_log("run-history", common_dir) or []
+    launches = _launches(_run_log("run-history", common_dir) or [])
     try:
-        runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+        runs = _runs_of(common_dir, launches, hook_input, process)
     except OSError:
         return None
-    by_id = [run for run in runs if run["session_id"] == hook_input.get("session_id")]
-    return (by_id or runs or [None])[-1]
+    for told in (None, process):
+        launched = [entry for entry in launches if _names_session(entry, hook_input, told)]
+        if launched:
+            return launched_record(common_dir, launched[-1])
+        unlisted = [run for run in runs if _names_session(run, hook_input, told)]
+        if unlisted:
+            return unlisted[-1]
+    return None
+
+
+def epic_checkout(common_dir: str | os.PathLike, epic: str) -> str | None:
+    """The checkout the latest run of the Epic `epic` was launched in, as its run record names it, there or not. None where
+    no run of that Epic is on record: the run-history chain does not read or holds no launch of it, or the record of the
+    latest is lost (launched_record) or names no checkout."""
+    launches = [entry for entry in _launches(_run_log("run-history", common_dir) or []) if entry.get("epic") == epic]
+    run = launched_record(common_dir, launches[-1]) if launches else None
+    checkout = None if run is None else run.get("checkout")
+    return checkout if _real_path(checkout) is not None else None
 
 
 def run_ended(chain: list[dict], run: dict, hook_input: dict) -> bool:
@@ -1211,9 +1233,9 @@ def session_run(common_dir: str | os.PathLike, chain: list[dict], hook_input: di
     `chain`; None for both where it belongs to none, and None for the entry of a run the chain does not hold. The hook
     input and the process are given as run_of takes them.
 
-    It is the run run_of gives where every record is the one its launch wrote. run_of passes over a lost record, and then
-    gives an older run of the session, or none: here the launch entries say whose run it is, which hold the session id and
-    the process too, and a record is read only where none of them names the session. The latest entry that holds the
+    It is the run run_of gives where every record is the one its launch wrote. run_of gives none where the record of the
+    session's latest run is lost: here the launch entries say whose run it is, which hold the session id and the process
+    too, and a record is read only where none of them names the session. The latest entry that holds the
     session id is asked for first, then the latest that holds the process, the order run_of has. Raises OSError where the
     records then have to be listed and cannot be (_run_ids)."""
     for told in (None, process):
@@ -1870,18 +1892,48 @@ class _Worktree(NamedTuple):
     locked: bool
 
 
+def _run_starts(common_dir: str | os.PathLike, launch: dict) -> list[dict]:
+    """The story-start entries of the run of the launch entry `launch`, the latest last; none where a tip record of the run
+    does not read, whatever keeps it from being read: such a run is judged by its launch."""
+    try:
+        return _starts(run_entries(common_dir, launch))
+    except Exception:  # noqa: BLE001
+        return []
+
+
 def latest_process(common_dir: str | os.PathLike, launch: dict) -> tuple[object, object]:
     """The pid and the start time, as they were recorded, of the latest `claude` process the run of the launch entry `launch`
     is known to have: those of its latest story-start entry that names a process, since a session resumed in a new one
     starts its stories there, else those of the launch entry. Those are the ones too where a tip record of the run does not
-    read, whatever keeps it from being read. An entry with no `pid`, as an earlier build wrote it, or null there names none."""
-    try:
-        for entry in reversed(_starts(run_entries(common_dir, launch))):
-            if entry.get("pid") is not None:
-                return entry["pid"], entry.get("start_time")
-    except Exception:  # noqa: BLE001  (a run whose tip records do not read is judged by its launch)
-        pass
+    read (_run_starts). An entry with no `pid`, as an earlier build wrote it, or null there names none."""
+    for entry in reversed(_run_starts(common_dir, launch)):
+        if entry.get("pid") is not None:
+            return entry["pid"], entry.get("start_time")
     return launch.get("pid"), launch.get("start_time")
+
+
+def process_of_another(
+    common_dir: str | os.PathLike, launch: dict, later: list[dict], claude: Process | None
+) -> tuple[object, object] | None:
+    """The latest process (latest_process) of the run of the launch entry `launch`, where the run is another one than those of
+    the process `claude` (None where that is not known) and goes on in it as far as the records tell; None where that process
+    is `claude`, and where it went on to a run of its own: one of the launch entries `later`, those after `launch` in the
+    chain, holds it and came after the latest story start of the run. A run that started no story recorded nothing after its
+    launch, so each of them came after it. A launch of the same second as that story start, or one of the two whose time does
+    not read, is not known to come after it: the session of the run can have been resumed in a process that had launched
+    another run before."""
+    process = latest_process(common_dir, launch)
+    if claude is not None and process == (claude.pid, claude.start_time):
+        return None
+    again = [one for one in later if process[0] is not None and (one.get("pid"), one.get("start_time")) == process]
+    if not again:
+        return process
+    starts = _run_starts(common_dir, launch)
+    if not starts:
+        return None
+    since = _written_at(starts[-1])
+    after = since is not None and any(time is not None and time > since for time in map(_written_at, again))
+    return None if after else process
 
 
 def find_live_run(
@@ -1892,11 +1944,11 @@ def find_live_run(
     `chain` is the run-history chain, and `claude` the process that launches or asks, None where it is not known.
 
     A run with a run-end entry in the chain is none, nor is one that one of these settles, asked in this order: its Epic is
-    `epic`; its checkout is known, and is another one; its latest process (latest_process) is `claude`; a later launch entry
-    of the chain holds that process, which so went on to that run; an Epic-close record of its Epic was written after its
-    launch, where the time of that launch reads; its process is gone. What is left is live, or not decided: one reading of the
-    process table does not tell whether the process runs, or the launch entry names no Epic or no checkout. The run record is
-    not read, so one that is lost or was changed hides no run."""
+    `epic`; its checkout is known, and is another one; its latest process is `claude`, or launched another run after the
+    latest story start of this one (process_of_another); an Epic-close record of its Epic was written after its launch, where
+    the time of that launch reads; its process is gone. What is left is live, or not decided: one reading of the process table
+    does not tell whether the process runs, or the launch entry names no Epic or no checkout. The run record is not read, so
+    one that is lost or was changed hides no run."""
     ended = {entry.get("run_id") for entry in chain if entry.get("entry") == RUN_END_ENTRY}
     launches = _launches(chain)
     live, undecided = None, []
@@ -1908,11 +1960,8 @@ def find_live_run(
             continue
         if checkout is not None and checkout != Path(top):
             continue
-        process = latest_process(common_dir, launch)
-        if claude is not None and process == (claude.pid, claude.start_time):
-            continue
-        later = [(one.get("pid"), one.get("start_time")) for one in launches[index + 1 :]]
-        if process[0] is not None and process in later:
+        process = process_of_another(common_dir, launch, launches[index + 1 :], claude)
+        if process is None:
             continue
         known = isinstance(named, str) and bool(named)
         if known and _written_at(launch) is not None and _epic_closed(common_dir, launch):
@@ -1964,8 +2013,14 @@ def separate_clone(why: str, base: str | None) -> str:
     )
 
 
-def _with_base(base: str | None) -> str:
-    return "" if base is None else f" with {base} as its base"
+def _with_base(base: str | None, *, to_fill: bool = False) -> str:
+    """What the start of the Epic in its own folder is given: the base `base` this launch was given, since that folder's own
+    knows nothing of it, or with `to_fill` the branch the operator put in the command."""
+    from lib.start_check import quoted  # noqa: PLC0415
+
+    if base is None:
+        return " with that branch as its `--base`" if to_fill else ""
+    return f" with `--base {quoted(base)}` again"
 
 
 def _why_no_worktree(common_dir: str | os.PathLike, segment: str | None, top: str) -> str | None:
@@ -1987,8 +2042,8 @@ def _folder_of_its_own(top: str, epic: str, branch: str, base: str | None, prote
     """The way on by a linked worktree beside the checkout `top` for the Epic `epic`, whose branch is `branch`, as the words
     after `Run Epic <id>`. A checkout that is there comes first: the one the branch is checked out in, since git checks no
     branch out twice, then the one at the place the command would make. Else it is the command, on the next free name where
-    something else stands at that place, after the commands that take from git's list each worktree in its way whose folder
-    is gone."""
+    something else stands at that place. Before either stand the commands that take from git's list each worktree in its way
+    whose folder is gone, one the branch is still checked out in for git among them. Each is typed in the checkout `top`."""
     from lib.start_check import quoted  # noqa: PLC0415
 
     def stands(path: str) -> bool:
@@ -1998,23 +2053,33 @@ def _folder_of_its_own(top: str, epic: str, branch: str, base: str | None, prote
     listed.pop(top, None)
     holders = [one for one in listed.values() if one.branch == f"refs/heads/{branch}"]
     folder = f"{top}-{epic}"
-    there = [one.path for one in holders if stands(one.path)] or [folder] * (os.path.realpath(folder) in listed and stands(folder))
-    then = f"then start Claude Code in that folder and start the Epic there{_with_base(base)}."
+    held = [one.path for one in holders if stands(one.path)]
+    there = held or [folder] * (os.path.realpath(folder) in listed and stands(folder))
     if there:
+        # No holder stands where `held` is empty, and git counts the branch as checked out in each all the same.
+        first = f"In a terminal, inside this checkout, run {_clearing(holders)}. " if holders and not held else ""
         return (
-            f"in a folder of its own: {quoted(there[0])} is a checkout of this repository. Copy in what this project keeps out of "
-            f"git and that folder does not hold yet, {then}"
+            f"in a folder of its own: {quoted(there[0])} is a checkout of this repository. {first}Copy in what this project keeps "
+            f"out of git and that folder does not hold yet, then start Claude Code in that folder and start the Epic there{_with_base(base)}."
         )
     place, count = folder, 2
     while os.path.lexists(place) or (place != folder and os.path.realpath(place) in listed):
         place, count = f"{folder}-{count}", count + 1
     gone = [one for path, one in listed.items() if one in holders or path == os.path.realpath(place)]
-    clearing = [*(f"`git worktree unlock {quoted(one.path)}`" for one in gone if one.locked), "`git worktree prune`"]
-    first = f"{', then '.join(clearing)}, since git still lists a worktree whose folder is gone, then " if gone else ""
+    first, named = f"{_clearing(gone)}, then " if gone else "", _base_word(top, base, protected)
     return (
-        f"in a folder of its own: in a terminal, {first}`git worktree add --detach {quoted(place)} {_base_word(top, base, protected)}`, "
-        f"copy in what this project keeps out of git, {then}"
+        f"in a folder of its own: in a terminal, inside this checkout, {first}`git worktree add --detach {quoted(place)} {named}`, copy "
+        "in what this project keeps out of git, then start Claude Code in that folder and start the Epic "
+        f"there{_with_base(base, to_fill=named == _NO_BASE)}."
     )
+
+
+def _clearing(gone: list[_Worktree]) -> str:
+    """The commands that take from git's list the worktrees `gone`, whose folders are gone, and why."""
+    from lib.start_check import quoted  # noqa: PLC0415
+
+    commands = [*(f"`git worktree unlock {quoted(one.path)}`" for one in gone if one.locked), "`git worktree prune`"]
+    return f"{', then '.join(commands)}, since git still lists a worktree whose folder is gone"
 
 
 def _base_word(top: str, base: str | None, protected: list[str]) -> str:

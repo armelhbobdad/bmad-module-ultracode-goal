@@ -24,8 +24,10 @@ id is the one recorded, or its process is.
   Epic change nothing of that, by the id and by the process alike.
 - `test_one_of_several_runs`: of several runs that name one session, the latest
   launched counts, one that holds its id before one that holds its process.
-- `test_a_lost_record_names_no_session`: a record that is missing or differs
-  from its launch entry names nobody, and an earlier run of the session counts.
+- `test_a_lost_record_leaves_the_session_with_no_run`: where the record of the
+  session's latest run is missing or differs from its launch entry, the session
+  has no run, and an earlier one whose record reads is not taken in its place;
+  the lost record of an earlier run changes nothing.
 - `test_run_of_where_the_chain_is_lost`: with the run-history chain gone,
   unreadable or begun again by a later launch the run records still name their
   sessions, the latest launch by their times, and a record kept under another
@@ -203,17 +205,29 @@ def test_one_of_several_runs(case, tmp_path, monkeypatch):
     assert runs.run_of(*_FIRST) == latest["run_id"]
 
 
+# How the session that asks is known to its two runs: the id each was launched under, in one process, and the id it asks by.
+_KNOWN_BY = {
+    "by-its-id": (_FIRST[0], _FIRST[0], _FIRST[0]),
+    "by-its-process": (_FIRST[0], _FIRST[0], "cleared-sample-session"),
+    "by-an-id-the-later-run-alone-holds": (_FIRST[0], _SECOND[0], _SECOND[0]),
+}
+
+
+@pytest.mark.parametrize("known", list(_KNOWN_BY))
 @pytest.mark.parametrize("lost", ["missing", "naming-another-segment"])
-def test_a_lost_record_names_no_session(lost, tmp_path, monkeypatch):
-    runs = _runs(tmp_path, monkeypatch)
-    earlier = runs.launch("2026-01-02T00:00:00Z", epic="71")
-    latest = runs.launch("2026-01-03T00:00:00Z")
-    assert runs.run_of(*_FIRST) == latest["run_id"]
-    changed = None if lost == "missing" else dict(latest, segment="seg-20260202T000000Z")
-    runs.rewrite(latest, changed)
-    assert runs.run_of(*_FIRST) == earlier["run_id"]
-    runs.rewrite(earlier, changed and dict(earlier, segment="seg-20260202T000000Z"))
-    assert runs.run_of(*_FIRST) is None
+def test_a_lost_record_leaves_the_session_with_no_run(lost, known, tmp_path, monkeypatch):
+    runs, (first, second, asking) = _runs(tmp_path, monkeypatch), _KNOWN_BY[known]
+    earlier = runs.launch("2026-01-02T00:00:00Z", session=first, epic="71")
+    latest = runs.launch("2026-01-03T00:00:00Z", session=second, epic="61")
+
+    def lose(run: dict) -> None:
+        runs.rewrite(run, None if lost == "missing" else dict(run, segment="seg-20260202T000000Z"))
+
+    lose(earlier)
+    assert runs.run_of(asking, _FIRST[1]) == latest["run_id"]
+    runs.record_file(earlier).write_text(json.dumps(earlier), encoding="utf-8")
+    lose(latest)
+    assert runs.run_of(asking, _FIRST[1]) is None
 
 
 @pytest.mark.parametrize("chain", ["missing", "unreadable", "begun-again-by-a-later-launch"])
@@ -320,8 +334,8 @@ def _seeded_problems(hook: str, file: Path, change: tuple[str, str], library: st
 # Each change to the guard: a text of it, what it becomes, and what the check says.
 _SEEDED_COPIES = {
     "seeded-a-changed-membership-rule": (
-        "    return (by_id or runs or [None])[-1]\n",
-        "    return (runs or [None])[-1]\n",
+        "    for told in (None, process):\n        launched = ",
+        "    for told in (process,):\n        launched = ",
         ["the guard writes run_of otherwise than the library"],
     ),
     "seeded-a-changed-window": (
@@ -373,8 +387,8 @@ def test_guard_copy_parity(case, tmp_path):
 # The same of the Stop hook.
 _SEEDED_STOP_HOOKS = {
     "seeded-a-changed-membership-rule": (
-        "    return (by_id or runs or [None])[-1]\n",
-        "    return (runs or [None])[-1]\n",
+        "    for told in (None, process):\n        launched = ",
+        "    for told in (process,):\n        launched = ",
         ["the Stop hook writes run_of otherwise than the library"],
     ),
     "seeded-a-changed-reading-of-the-chain": (
@@ -419,30 +433,28 @@ def test_stop_hook_copy_parity(case, tmp_path):
 # What a run record and a launch entry say whose run it is by.
 _WHOSE = {"session_id", "pid", "start_time"}
 # What gives the pid and the start time of a run's latest process, from its story starts or its launch entry.
-_LATEST = "latest_process"
+_LATEST = {"latest_process", "process_of_another"}
 # The rule, and what gives the runs it names: each use of one is told by its name.
 _RULE = {"_names_session", "_runs_of", "run_of", "session_run"}
 _LIB, _GUARD_FILE, _STOP_FILE = "lib/ucg_records.py", "hooks/guard_pretooluse.py", "hooks/budget_stop.py"
 
 _ITSELF = "the rule itself"
-_BY_ID = "which of the runs the rule names holds the session's id"
 _GOES_ON = "whether a run the rule named goes on for a session that resumed it"
 _THE_ENTRYS = "whether a record is the one its launch entry says, which asks nothing of a caller"
-_LAUNCHING = "whether an open run's process is the one that launches now, which asks for no session's run"
+_LAUNCHING = "whether an open run's process is the one that launches or declares now, which asks for no session's run"
 # Each place that compares what a run says whose it is, with what it does there.
 _COMPARED = {
     **{(file, "_names_session"): _ITSELF for file in (_LIB, _GUARD_FILE, _STOP_FILE)},
-    **{(file, "run_of"): _BY_ID for file in (_LIB, _GUARD_FILE, _STOP_FILE)},
     **{(file, "launched_record"): _THE_ENTRYS for file in (_LIB, _GUARD_FILE, _STOP_FILE)},
     **{(file, "run_ended"): _GOES_ON for file in (_LIB, _STOP_FILE)},
     (_GUARD_FILE, "_open_run"): _GOES_ON,
     (_LIB, "_differences"): _THE_ENTRYS,
     ("run_launch.py", "_gone_runs"): _LAUNCHING,
-    (_LIB, "find_live_run"): _LAUNCHING,
+    (_LIB, "process_of_another"): _LAUNCHING,
 }
 # Each place that uses the rule, and what it uses.
 _USED = {
-    *((file, "run_of", "_runs_of") for file in (_LIB, _GUARD_FILE, _STOP_FILE)),
+    *((file, "run_of", name) for file in (_LIB, _GUARD_FILE, _STOP_FILE) for name in ("_names_session", "_runs_of")),
     *((file, "_runs_of", "_names_session") for file in (_LIB, _GUARD_FILE, _STOP_FILE)),
     (_LIB, "run_rules_apply", "_runs_of"),
     (_LIB, "current_story", "run_of"),
@@ -452,11 +464,12 @@ _USED = {
     (_GUARD_FILE, "run_rules_apply", "_runs_of"),
     (_GUARD_FILE, "_headless_run", "_names_session"),
     (_GUARD_FILE, "_open_run", "run_of"),
-    (_GUARD_FILE, "_run_checkout", "run_of"),
+    (_GUARD_FILE, "_calling_run", "run_of"),
     (_STOP_FILE, "_in_open_run", "_names_session"),
     (_STOP_FILE, "_in_open_run", "run_of"),
     ("lib/boundary.py", "_refuse_another_run_in_mid_story", "_names_session"),
     ("preflight_check.py", "_assert_run_record", "session_run"),
+    ("preflight_check.py", "_closed_run_line", "run_of"),
     ("preflight_check.py", "_open_run_of", "run_of"),
     ("preflight_check.py", "_run_to_record", "run_of"),
     ("preflight_check.py", "_run_to_record", "session_run"),
@@ -475,7 +488,7 @@ def _takes_out(sources, node: ast.AST, place) -> bool:
     if not isinstance(node, ast.Call):
         return False
     called = getattr(node.func, "attr", getattr(node.func, "id", None))
-    return called == _LATEST or any(sources.texts(argument, place) & _WHOSE for argument in node.args)
+    return called in _LATEST or any(sources.texts(argument, place) & _WHOSE for argument in node.args)
 
 
 def _of_a_run(sources, side: ast.AST, place) -> bool:

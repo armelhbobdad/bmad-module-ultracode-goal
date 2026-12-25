@@ -4,7 +4,8 @@
 # dependencies = []
 # ///
 """Render what a run is doing, out of the files that run already produced, and
-the boundary summary of its repository, out of the records UCG's scripts wrote.
+the boundary summary of its repository, out of the records UCG's scripts wrote and,
+for the approvals saved since the launch, the local settings files Claude Code writes.
 
 This is the READ side over the spine's own artifacts. It answers "what is this
 run doing right now" from nine sources and nothing else:
@@ -17,7 +18,8 @@ run doing right now" from nine sources and nothing else:
     | advanced stories  | <impl-artifacts>/sprint-status.yaml `done` rows   |
     | evidence owed     | <impl-artifacts>/.evidence-owed-<story>           |
     | re-gate owed      | <impl-artifacts>/.regate-<story>                  |
-    | boundary summary  | the records of the repository's current segment   |
+    | boundary summary  | the records of the repository's current segment,  |
+    |                   | and its local settings files                      |
     | runs index        | the runs root's per-run folders                   |
 
 The boundary summary is the one part that describes the repository of --repo and
@@ -451,7 +453,8 @@ def viewer_available() -> bool:
 
 
 def render_boundary_summary(repo: Path | None) -> list[str]:
-    """What UCG's records hold of the current segment of the repository `repo` lies in, or the working folder's."""
+    """What UCG's records hold of the current segment of the repository `repo` lies in, or the working folder's, and the
+    approvals saved since its launch, told against the local settings files."""
     return segment_summary.rendered(segment_summary.of_folder(repo))
 
 

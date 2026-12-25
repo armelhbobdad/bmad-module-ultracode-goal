@@ -1988,7 +1988,7 @@ def test_checkout_the_records_name(case, launch_repository, tmp_path):
     assert _snapshot(fixture) == before and (worktree_settings.read_bytes() if worktree_settings.exists() else None) == worktree_before
     assert typed_in == worktree or not (typed_in / _SETTINGS).exists()
     assert f"it was typed in {os.path.realpath(typed_in)}, and no folder from there up to the top of its checkout" in said, said
-    assert f"UCG's hooks run from the local settings file of {os.path.realpath(armed)}, the checkout a segment launch armed" in said, said
+    assert f"UCG's hooks run in {os.path.realpath(armed)}, the checkout a segment launch armed" in said, said
 
 
 # A step-log entry a refusal names as its way out: the line, and the step log it goes to, as the operator reads them.
@@ -2076,7 +2076,7 @@ def test_main_checkout_after_a_later_launch_in_a_worktree(case, launch_repositor
     refused = _rearm(fixture, env=env, cwd=other, answer=_TYPED)
     said = _words(refused.stderr)
     assert refused.returncode == 1 and "Traceback" not in refused.stderr, refused.stderr
-    assert f"UCG's hooks run from the local settings file of {os.path.realpath(fixture.repo)}, the checkout" in said, said
+    assert f"A segment launch armed UCG's hooks in {os.path.realpath(fixture.repo)}, as the segment records name it" in said, said
     assert str(worktree) not in said and os.path.realpath(worktree) not in said, said
     assert not (other / _SETTINGS).exists()
 
@@ -2167,7 +2167,7 @@ def test_project_root_below_the_checkout_top(typed_in, launch_repository, tmp_pa
         return
     said = _words(done.stderr)
     assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stderr)
-    assert f"UCG's hooks run from the local settings file of {os.path.realpath(project)}, the checkout" in said, said
+    assert f"UCG's hooks run in {os.path.realpath(project)}, the checkout" in said, said
     assert _snapshot(fixture) == before
 
 
@@ -2488,12 +2488,13 @@ def test_an_unreadable_segments_folder_refuses_in_one_line(typed_in, launch_repo
     assert str(segments) in lines[0], lines[0]
 
 
-def _waiting_for_the_word(fixture, env: dict) -> tuple[subprocess.Popen, int]:
-    """`rearm.py` started from the top of the checkout with a pseudo-terminal as its stdin, once it has shown what it
-    will write and waits for the word; the process and the terminal's other end."""
+def _waiting_for_the_word(fixture, env: dict, script: Path = _REARM, cwd: Path | None = None) -> tuple[subprocess.Popen, int]:
+    """`rearm.py`, or the copy of it at `script`, started from the top of the checkout, or from `cwd`, with a pseudo-terminal
+    as its stdin, once it has shown what it will write and waits for the word; the process and the terminal's other end."""
     master, slave = os.openpty()
+    argv, where = [sys.executable, str(script)], fixture.repo if cwd is None else cwd
     try:
-        process = subprocess.Popen([sys.executable, str(_REARM)], cwd=fixture.repo, env=env, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        process = subprocess.Popen(argv, cwd=where, env=env, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     finally:
         os.close(slave)
     shown = b""

@@ -75,7 +75,9 @@ next step there, as below.
 Each entry of a segment record that arms the hooks (a launch's first entry,
 a pin break's, a re-arm's) records the real path of a checkout
 (``armed_checkout``), the one a launch or a pin break was made in, and the one whose
-local settings file a re-arm wrote, the main one where it wrote both; and the skill root its hook
+local settings file a re-arm wrote, the main one where it wrote both; the place of the
+project below the top of that checkout (``armed_place``), ``.`` at the top, by which the
+folders the record holds are found in another checkout; and the skill root its hook
 commands name (``skill_root``). An install holds two copies of the skill,
 under `.claude/skills/` and under `_bmad/ucg/`. The skill root a re-arm
 names is, in this order: the first copy UCG's armed hook commands name by an
@@ -384,6 +386,12 @@ def _armed_checkouts(common_dir, root: Path | None = None) -> list[str]:
     return named
 
 
+def _runs_ucg_hooks(checkout: str) -> bool:
+    """Whether Claude Code runs a hook command of UCG's in `checkout`, in any form: whether the local settings files it reads
+    there, the main checkout's in a linked worktree among them, read and hold one."""
+    return settings_layers.local_files(checkout).state not in (settings_layers.NEITHER, settings_layers.UNTOLD)
+
+
 def _holds_ucg_hooks(settings_file: Path, common_dir) -> bool:
     """Whether the local settings file at `settings_file` holds a hook command of UCG's that names this repository's git
     common dir as one of its words, as each command an arming writes does."""
@@ -455,8 +463,9 @@ def _entry_then_launch(common_dir, folders, kind: str, named: str) -> str:
 
 
 def _no_armed_folder(here: str, top: str, armed: list[str], common_dir) -> str:
-    """The refusal where no folder from `here` up to its checkout's top is one a re-arm works on, naming each checkout
-    the segment records name as armed that still exists, never one that is gone. Where none still exists, the way out
+    """The refusal where no folder from `here` up to its checkout's top is one a re-arm works on. Of the checkouts the
+    segment records name as armed that still exist, it names those UCG's hooks still run in, and all of them, as records
+    alone, where they run in none; never one that is gone. Where none still exists, the way out
     is preflight's segment launch from the project root, which arms UCG's hooks there: with the way out for a broken
     pin before it where the pin library reads the pin pair as broken and no stopped launch or pin break left it
     half-written (_needs_ruling), and, where no launch is due
@@ -469,10 +478,16 @@ def _no_armed_folder(here: str, top: str, armed: list[str], common_dir) -> str:
     )
     existing = [checkout for checkout in armed if os.path.isdir(checkout)]
     if existing:
+        again = "The way out: type rearm.py again from that folder, or from a folder below it that lies in no other checkout."
+        holding = [checkout for checkout in existing if _runs_ucg_hooks(checkout)]
+        if holding:
+            return (
+                f"{said} UCG's hooks run in {', or in '.join(holding)}, the checkout a segment launch armed, as the segment "
+                f"records name it. {again}"
+            )
         return (
-            f"{said} UCG's hooks run from the local settings file of {', or of '.join(existing)}, the checkout a "
-            "segment launch armed, as the segment records name it. The way out: type rearm.py again from that folder, "
-            "or from a folder below it that lies in no other checkout."
+            f"{said} A segment launch armed UCG's hooks in {', or in '.join(existing)}, as the segment records name it, and "
+            f"no local settings file Claude Code reads there holds them now, or one does not read. {again}"
         )
     gone = said + _none_left(common_dir)
     if _needs_ruling(common_dir):
@@ -1028,13 +1043,30 @@ def _not_given(seen: dict) -> str | None:
     )
 
 
-def _changed_meanwhile() -> str:
-    """The refusal where the records are not the ones it showed, read again under the launch lock."""
+def _changed_files(held: launch_steps.ArmedFrom, folder: str) -> list[str]:
+    """The local settings files of the checkout at `folder`, read again under the launch lock, that do not hold what `held`
+    read there before it waited for the word; every one of them where they come to another state together."""
+    now = launch_steps.read_settings(folder)
+    if now == held:
+        return []
+    changed = [path for path in held.files.files if now.held.get(path) != held.held.get(path)]
+    return [str(path) for path in changed or held.files.files]
+
+
+def _changed_meanwhile(files: list[str] | None = None) -> str:
+    """The refusal where the records, or the local settings files `files`, are not the ones it showed, read again under the
+    launch lock."""
+    if files:
+        what = f"the local settings file {' and '.join(files)} changed"
+        why = ", as when a session saves an approval there,"
+        read = "file as it is"
+    else:
+        what, why, read = "a segment launch changed this repository's segment or pin pair", "", "records as they are"
     return (
-        f"a segment launch changed this repository's segment or pin pair while it waited for the word {WORD}, "
+        f"{what} while it waited for the word {WORD}{why or ','} "
         "so the differences it showed no longer hold, and it wrote nothing. The next step: type "
         f"`{_rearm_command(launch_steps.SKILL_ROOT)}` again in a terminal outside the session, which reads the "
-        "records as they are now"
+        f"{read} now"
     )
 
 
@@ -1166,6 +1198,8 @@ def _rearm_left_behind(here: str, top: str, common_dir, place: ucg_records.OldPl
         launch_steps.refuse_unreadable_logs(old, segment)
         if (_records_now(common_dir), _records_now(old)) != before:
             return _refuse(_changed_meanwhile())
+        if changed := _changed_files(held, folder):
+            return _refuse(_changed_meanwhile(changed))
         written = launch_steps.arm(folder, common_dir, start, held, root, old, entries=commands)
         entry = None
         if changes:
@@ -1372,6 +1406,9 @@ def rearm(here: str) -> int:
         launch_steps.refuse_unreadable_logs(common_dir, segment)
         if _records_now(common_dir) != before:
             return _refuse(_changed_meanwhile())
+        # The files it writes whole, from what it read of them before the word.
+        if changed := _changed_files(held, folder):
+            return _refuse(_changed_meanwhile(changed))
         passed = started is not None and started.returncode == 0
         found = launch_steps.interpreter_and_tool_paths(folder, common_dir, {"start_path": probed} if passed else None)
         written = launch_steps.arm(folder, common_dir, found["interpreter"]["start_path"], held, chosen, entries=commands)

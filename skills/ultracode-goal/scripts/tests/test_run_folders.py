@@ -7,11 +7,22 @@
 checkout, and which as the record holds them.
 
 - `test_read_as_recorded`: a commit of each of those is judged by the folder on
-  record: a session of no run, one whose run record is lost, a run in the main
-  checkout, whose folders the record holds, and both runs where the folder lies
-  outside the checkout, given as it is or through a link. Each case is asked
-  both ways: the story ready there alone, then ready everywhere but there. Its
-  seeded case is a guard that moves every folder it reads.
+  record: a session of no run, one whose run record is lost, one whose latest
+  run's record is lost and an earlier one's is not, a run in the main checkout,
+  whose folders the record holds, and both runs where the folder lies outside
+  the checkout, given as it is or through a link. Each case is asked both ways:
+  the story ready there alone, then ready everywhere but there. The
+  implementation-artifacts folder is asked by the story's marker and TEA's
+  test-artifacts folder by its checklist. Its seeded cases are a guard that
+  moves every folder it reads.
+- `test_the_trace_folder_as_recorded`: the same of the trace output folder,
+  which no commit is judged by: the outcome of a story, as the run's next story
+  start and its end record it, in the cases of a run whose record reads.
+- `test_a_launch_records_each_folder_as_an_absolute_path`: a folder given from
+  the project root's token, or relative, is resolved before a segment launch or
+  a pin break records it, and when a launch carries it forward; any other value
+  is recorded as given. `test_a_folder_given_from_the_project_root`: both runs
+  are then judged by it, each at its place in its own checkout.
 - `test_the_values_of_a_run`: what the one function gives for the entries of a
   segment record and a checkout, the library and both hooks alike: each folder
   told from the checkout armed when it was recorded, links, checkouts inside one
@@ -44,59 +55,76 @@ from pathlib import Path
 from typing import NamedTuple
 
 import pytest
-from launched_run import _append
-from test_run_beside_run import _STORY, _Beside, _files_of, _kernel
+from launched_run import _append, _Driven
+from test_run_beside_run import _MOVED, _STORY, _TAKEN, _Beside, _files_of, _kernel, _refused_for, _start, _starts
 
 _NO_RUN = "sample-session-of-no-run"
+_IMPL, _TEST, _TRACE = "implementation_artifacts", "test_artifacts", "trace_output_dir"
+# Each folder a commit is judged by: the name the checkouts of `_Beside` hold it under, and the file in it that decides.
+_JUDGES = {_IMPL: ("impl", "marker"), _TEST: ("assessments", "checklist")}
 
 
 class _Asked(NamedTuple):
-    """Whose commit is judged, the checkout it is made in, and the implementation-artifacts folder that must judge it."""
+    """Whose commit is judged, the checkout it is made in, and the folder that must judge it."""
 
     session: str
     checkout: Path
     folder: Path
 
 
-def _put(world: _Beside, folder: Path, not_ready: str | None) -> None:
-    """The files that judge a commit in the implementation-artifacts folder `folder`."""
+def _put(world: _Beside, folder: Path, not_ready: str | None, place: str = "impl") -> None:
+    """The files that judge a commit in `folder`, a folder of the kind `place`."""
     folder.mkdir(parents=True, exist_ok=True)
-    for (place, name), text in _files_of(world, not_ready).items():
-        if place == "impl":
+    for (kind, name), text in _files_of(world, not_ready).items():
+        if kind == place:
             (folder / name).write_text(text, encoding="utf-8") if text is not None else (folder / name).unlink(missing_ok=True)
 
 
-def _no_run(world: _Beside) -> list[_Asked]:
-    return [_Asked(_NO_RUN, side.checkout, world.main.impl) for side in (world.worktree, world.main)]
+def _on_record(world: _Beside, key: str) -> Path:
+    """The folder the segment record holds under `key`, the main checkout's."""
+    return Path(world.main.folders[key])
+
+
+def _no_run(world: _Beside, key: str) -> list[_Asked]:
+    return [_Asked(_NO_RUN, side.checkout, _on_record(world, key)) for side in (world.worktree, world.main)]
 
 
 def _lost(change):
     """The worktree's run with the record `change` leaves of it, which reads as lost; judged by the recorded folder."""
 
-    def ask(world: _Beside) -> list[_Asked]:
-        [(name, record)] = [(name, record) for name, record in world.records().items() if record["session_id"] == world.worktree.session]
+    def ask(world: _Beside, key: str) -> list[_Asked]:
+        [*_older, (name, record)] = [(name, record) for name, record in world.records().items() if record["session_id"] == world.worktree.session]
         held = change(dict(record))
         (world.runs / name).write_text(held if isinstance(held, str) else json.dumps(held), encoding="utf-8")
-        return [_Asked(world.worktree.session, world.worktree.checkout, world.main.impl)]
+        return [_Asked(world.worktree.session, world.worktree.checkout, _on_record(world, key))]
 
     return ask
 
 
-def _recorded_checkout(world: _Beside) -> list[_Asked]:
-    return [_Asked(world.main.session, world.main.checkout, world.main.impl)]
+def _lost_beside_an_earlier_one(world: _Beside, key: str) -> list[_Asked]:
+    """A second run of the worktree's session there, its record lost and the first one's not."""
+    world.launched(world.launch_of(world.worktree))
+    held = [name for name, record in world.records().items() if record["session_id"] == world.worktree.session]
+    asked = _lost(lambda record: "sample")(world, key)
+    assert len(held) == 2 and json.loads((world.runs / held[0]).read_text(encoding="utf-8"))["checkout"] == str(world.worktree.checkout)
+    return asked
+
+
+def _recorded_checkout(world: _Beside, key: str) -> list[_Asked]:
+    return [_Asked(world.main.session, world.main.checkout, _on_record(world, key))]
 
 
 def _outside(name: str, link: str | None = None):
     """A folder on record that lies outside the checkout, `name` beside it; given through the link `link` where that names
     one. Both runs read it."""
 
-    def ask(world: _Beside) -> list[_Asked]:
+    def ask(world: _Beside, key: str) -> list[_Asked]:
         folder = given = world.main.checkout.with_name(name) / "sample-artifacts"
         folder.mkdir(parents=True)
         if link is not None:
             given = folder.parent.with_name(link) / folder.name
             given.parent.symlink_to(folder.parent, target_is_directory=True)
-        _append(world.record(), {"entry": "workflow-values", "workflow_values": {"implementation_artifacts": str(given)}})
+        _append(world.record(), {"entry": "workflow-values", "workflow_values": {key: str(given)}})
         return [_Asked(side.session, side.checkout, given) for side in (world.main, world.worktree)]
 
     return ask
@@ -111,6 +139,7 @@ _AS_RECORDED = {
     "a-run-record-that-names-another-epic": _lost(lambda record: {**record, "epic": "60"}),
     "a-run-record-that-names-another-checkout": _lost(lambda record: {**record, "checkout": "/sample/checkout"}),
     "a-run-record-that-names-another-gate-profile": _lost(lambda record: {**record, "gate_profile": "production"}),
+    "a-later-run-record-that-does-not-read": _lost_beside_an_earlier_one,
     "a-folder-outside-that-checkout": _outside("repository-and-more"),
     "a-folder-outside-that-checkout-through-a-link": _outside("sample-outside", "sample-link"),
 }
@@ -121,40 +150,149 @@ _IN_TURN = (
     "a-run-record-that-does-not-read",
     "a-folder-outside-that-checkout",
 )
-# The guard's own line that takes a folder from the values, and one that moves each folder it takes.
-_TAKEN = "    return Path(folder) if isinstance(folder, str) and os.path.isabs(folder) else None\n"
-_MOVED = '    return Path(folder, "sample-moved") if isinstance(folder, str) and os.path.isabs(folder) else None\n'
 
 
-def _problems(world: _Beside, asked: _Asked) -> list[str]:
-    """What the guard does on a commit otherwise than the folder that must judge it says: with the story ready there and in
-    no other folder, then ready in every other folder and not there."""
-    problems, others = [], {world.main.impl, world.worktree.impl} - {asked.folder}
-    for there, elsewhere, outcome in ((None, "marker", "committed"), ("marker", None, "refused")):
+def _problems(world: _Beside, asked: _Asked, key: str) -> list[str]:
+    """What the guard does on a commit otherwise than the folder that must judge it, the one under `key`, says: with the
+    story ready there and in no other folder, then ready in every other folder and not there."""
+    place, thing = _JUDGES[key]
+    problems, others = [], {getattr(side, place) for side in (world.main, world.worktree)} - {asked.folder}
+    if place != "impl":
+        for side in (world.main, world.worktree):
+            _put(world, side.impl, None)
+    for there, elsewhere, outcome in ((None, thing, "committed"), (thing, None, "refused")):
         for folder in others:
-            _put(world, folder, elsewhere)
-        _put(world, asked.folder, there)
+            _put(world, folder, elsewhere, place)
+        _put(world, asked.folder, there, place)
         seen = world.commit(asked.session, asked.checkout)
         if seen.outcome != outcome:
             problems.append(f"with the story {'ready' if there is None else 'not ready'} in {asked.folder}, a commit in {asked.checkout} is {seen.outcome}")
+        elif outcome == "refused" and thing != "marker":
+            _refused_for(seen, thing, world.main)
         elif outcome == "refused" and str(asked.folder / f".tests-ran-{_STORY}") not in seen.reason:
             problems.append(f"the refusal names no marker in {asked.folder}: {seen.reason}")
     return problems
 
 
+@pytest.mark.parametrize("key", list(_JUDGES))
 @pytest.mark.parametrize("case", [*_AS_RECORDED, "seeded-every-folder-moved"])
-def test_read_as_recorded(case, launch_repository, tmp_path):
+def test_read_as_recorded(case, key, launch_repository, tmp_path):
     if case.startswith("seeded"):
         world = _Beside(launch_repository, tmp_path, _kernel(tmp_path, (_TAKEN, _MOVED)))
         world.both_launched()
+        for side in (world.main, world.worktree):
+            _put(world, side.impl / "sample-moved", None)
         for state in _IN_TURN:
-            for asked in _AS_RECORDED[state](world):
-                assert len(_problems(world, asked)) == 2, (state, asked)
+            for asked in _AS_RECORDED[state](world, key):
+                assert _problems(world, asked, key) != [], (state, asked)
         return
     world = _Beside(launch_repository, tmp_path)
     world.both_launched()
-    for asked in _AS_RECORDED[case](world):
-        assert _problems(world, asked) == []
+    for asked in _AS_RECORDED[case](world, key):
+        assert _problems(world, asked, key) == []
+
+
+# The cases of a run whose record reads, whose stories' outcomes are read from the trace output folder.
+_OF_A_RUN = ("a-run-in-the-checkout-the-folders-were-recorded-for", "a-folder-outside-that-checkout", "a-folder-outside-that-checkout-through-a-link")
+# The line of the outcome of a story that takes the trace output folder, and one that moves it.
+_TRACE_TAKEN = '    trace = _resolve(values["trace_output_dir"], project_root)\n'
+_TRACE_MOVED = '    trace = _resolve(values["trace_output_dir"], project_root) / "sample-moved"\n'
+
+
+@pytest.mark.parametrize("case", [*_OF_A_RUN, "seeded-the-folder-moved"])
+def test_the_trace_folder_as_recorded(case, launch_repository, tmp_path):
+    seeded = case.startswith("seeded")
+    scripts = [_kernel(tmp_path, (_TRACE_TAKEN, _TRACE_MOVED), script="preflight_check.py")] if seeded else []
+    world = _Beside(launch_repository, tmp_path, *scripts)
+    world.both_launched()
+    for asked in _AS_RECORDED[_OF_A_RUN[0] if seeded else case](world, _TRACE):
+        side = world.main if asked.session == world.main.session else world.worktree
+        first, second, _third = side.stories
+        for story, there, elsewhere in ((first, "PASS", "FAIL"), (second, "FAIL", "PASS")):
+            side.swept(story)
+            for folder in {world.main.trace, world.worktree.trace} - {asked.folder}:
+                _Driven.gate(side, story, elsewhere, folder)
+            _Driven.gate(side, story, there, asked.folder)
+        world.launched(_start(world, side, first), _start(world, side, second))
+        told = [_starts(world)[-1]["story_outcome"], world.made(world.end(side.checkout, session_id=side.session))[0]["story_outcome"]]
+        assert [held["story"] for held in told] == [first, second]
+        assert [held["outcome"] for held in told] == (["unreadable"] * 2 if seeded else ["advance", "reloop"])
+
+
+# ---------------------------------------------------------------------------
+# What a launch records of a folder
+# ---------------------------------------------------------------------------
+
+# Each shape a folder may be given in, by its place below the project root.
+_SHAPES = {"from-the-project-roots-token": "{{project-root}}/{}".format, "relative": "{}".format, "absolute": None}
+
+
+def _given(world: _Beside, shape: str) -> dict:
+    """The folders of the main checkout, each given in the shape `shape`."""
+    write = _SHAPES[shape]
+    return {key: folder if write is None else write(Path(folder).relative_to(world.main.checkout)) for key, folder in world.main.folders.items()}
+
+
+def _held_values(world: _Beside) -> list[dict]:
+    entries = [json.loads(line) for line in world.record().read_text(encoding="utf-8").splitlines()]
+    return [entry["workflow_values"] for entry in entries if "workflow_values" in entry]
+
+
+def _by_a_segment_launch(world: _Beside, values: dict) -> None:
+    world.segment_launch(world.main, "--workflow-values", json.dumps(values))
+
+
+def _by_a_launch_that_carries_them(world: _Beside, values: dict) -> None:
+    """From a record whose values an earlier launch wrote as it was given them."""
+    _append(world.record(), {"entry": "workflow-values", "workflow_values": values})
+    world.segment_launch(world.main)
+
+
+def _by_a_pin_break(world: _Beside, values: dict) -> None:
+    ruling = {"entry": "pin-break-ruling", "written_at": "2026-01-01T00:00:01Z", "segment": world.segment, "ruling": "Sample ruling."}
+    _append(world.state_root / "resolve" / "step-log.jsonl", ruling)
+    args = ("--workflow-values", json.dumps(values))
+    done = world.fixture.run(script=world.script.with_name("preflight_check.py"), project_root=world.main.root, args=args)
+    assert done.returncode == 0 and json.loads(done.stdout)["launch"]["reason"] == "pin-break", (done.stdout, done.stderr)
+
+
+_RECORDED_BY = {
+    "a-segment-launch": _by_a_segment_launch,
+    "a-launch-that-carries-them-forward": _by_a_launch_that_carries_them,
+    "a-pin-break": _by_a_pin_break,
+}
+
+
+# The end of what makes the values a launch records, and one that leaves them all out.
+_VALUES_KEPT, _VALUES_LEFT_OUT = "        workflow_values=workflow_values,\n    )\n", "        workflow_values=workflow_values and {},\n    )\n"
+
+
+@pytest.mark.parametrize("how", list(_RECORDED_BY))
+@pytest.mark.parametrize("shape", [*_SHAPES, "of-no-folder", "seeded-no-value-recorded"])
+def test_a_launch_records_each_folder_as_an_absolute_path(shape, how, launch_repository, tmp_path):
+    others = {"max_turns_per_story": 7, "epic_branch_prefix": "ultracode/epic-", "sample_value": "{project-root}/sample"}
+    if shape.startswith("seeded"):
+        world = _Beside(launch_repository, tmp_path, _kernel(tmp_path, (_VALUES_KEPT, _VALUES_LEFT_OUT), script="preflight_check.py"))
+        _RECORDED_BY[how](world, {**world.main.folders, **others})
+        assert _held_values(world)[-1] == {}
+        return
+    world = _Beside(launch_repository, tmp_path)
+    if shape == "of-no-folder":
+        values = {_IMPL: "", _TEST: 61, _TRACE: None, **others}
+        _RECORDED_BY[how](world, values)
+        assert _held_values(world)[-1] == values
+        return
+    _RECORDED_BY[how](world, {**_given(world, shape), **others})
+    assert _held_values(world)[-1] == {**world.main.folders, **others}
+
+
+@pytest.mark.parametrize("shape", [shape for shape in _SHAPES if shape != "absolute"])
+def test_a_folder_given_from_the_project_root(shape, launch_repository, tmp_path):
+    world = _Beside(launch_repository, tmp_path)
+    _by_a_segment_launch(world, _given(world, shape))
+    world.both_launched()
+    for side in (world.main, world.worktree):
+        assert _problems(world, _Asked(side.session, side.checkout, side.impl), _IMPL) == []
 
 
 # ---------------------------------------------------------------------------
@@ -162,7 +300,6 @@ def test_read_as_recorded(case, launch_repository, tmp_path):
 # ---------------------------------------------------------------------------
 
 _HOOK = Path(__file__).resolve().parents[1] / "hooks" / "budget_stop.py"
-_IMPL, _TEST, _TRACE = "implementation_artifacts", "test_artifacts", "trace_output_dir"
 
 
 def _values(entries: list[dict], checkout: object) -> dict[str, dict]:

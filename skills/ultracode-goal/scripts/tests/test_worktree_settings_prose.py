@@ -9,7 +9,10 @@
   companion skills, the paragraph on the start path says that a linked worktree
   whose own file holds no guard command reads it from the main checkout's, and
   that the skill copy of every kernel call is the one whose scripts that command
-  names, before it says what an absent command means. `references/preflight.md`
+  names, before it says what an absent command means. The convention of each
+  companion skill that says what `{ucg-root}` is reads the main checkout's command
+  there too, before it names the copy of a project with no such command.
+  `references/preflight.md`
   says in its step on the hooks, and `references/execute.md` in its
   preconditions and in its rule on a resume, which files hold a run's hooks.
   Each seeded case is the same text with that sentence taken out, or changed so
@@ -42,6 +45,14 @@ def _on_the_copy(root: str) -> tuple:
     return (*_START_PATH, said, said.replace("the folder whose scripts that command names", "the folder this skill was loaded from"))
 
 
+# The convention that says which folder `{ucg-root}` is.
+_ON_THE_ROOT = (
+    "`{ucg-root}` names that module directory.",
+    "and an installed project holds two.",
+    "`{project-root}/_bmad/ucg/ultracode-goal` in an installed project",
+    "In a linked worktree whose own file holds no such command, that is the command in the main checkout's file.",
+    "In a linked worktree whose own file holds no such command, there is none.",
+)
 _IN_PREFLIGHT = (
     "In a linked worktree Claude Code runs the hooks of both files of that name, the main checkout's and the worktree's own, "
     "and the assertion reads both."
@@ -84,9 +95,9 @@ _TEXTS = {
             ),
         ],
     ),
-    "the-resolve-skill": ("ucg-resolve/SKILL.md", [_on_the_copy("ucg-root")]),
-    "the-status-skill": ("ucg-status/SKILL.md", [_on_the_copy("ucg-root")]),
-    "the-formalize-skill": ("ucg-formalize/SKILL.md", [_on_the_copy("ucg-root")]),
+    "the-resolve-skill": ("ucg-resolve/SKILL.md", [_ON_THE_ROOT, _on_the_copy("ucg-root")]),
+    "the-status-skill": ("ucg-status/SKILL.md", [_ON_THE_ROOT, _on_the_copy("ucg-root")]),
+    "the-formalize-skill": ("ucg-formalize/SKILL.md", [_ON_THE_ROOT, _on_the_copy("ucg-root")]),
 }
 
 

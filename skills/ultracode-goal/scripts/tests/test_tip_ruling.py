@@ -1148,7 +1148,8 @@ def test_the_branches_a_ruling_takes_are_named_on_record(launch_repository, tmp_
     opened = json.loads(done.stdout)["segment-open"]
     assert opened["epic_branch"]["name"] == names[0] and list(opened["protected_branches"]) == names[1:3]
     assert list(opened["further_epic_branches"]) == names[3:]
-    assert _first_start(pinned, opened, "--epic-branch-prefix", "sample-epics/").code == 0
+    # The later launch closed the run of the first session, whose process was gone.
+    assert _first_start(pinned, opened, "--epic-branch-prefix", "sample-epics/", session_id="sample-later-run").code == 0
 
 
 # Whether the story has an entry in an earlier segment, and whether a grant was given in the time that was lost.

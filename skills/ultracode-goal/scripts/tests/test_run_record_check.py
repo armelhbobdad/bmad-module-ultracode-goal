@@ -87,8 +87,13 @@ _THE_COMPARISON = ("fault = ucg_records.record_fault(call.common_dir, launched)"
 
 def _run(pinned: _Pinned, **changed) -> dict:
     """The run record a launch in a session of its own printed."""
-    [printed] = _printed(pinned.launched(pinned.call(**changed)).done.stdout)
-    return printed["run"]
+    [run] = _runs(pinned, changed)
+    return run
+
+
+def _runs(pinned: _Pinned, *launches: dict) -> list[dict]:
+    """The run record each of `launches` printed, made one after the other in one process, so that none closed another's."""
+    return [printed["run"] for printed in _printed(pinned.launched(*(pinned.call(**changed) for changed in launches)).done.stdout)]
 
 
 def _record(pinned: _Pinned, run: dict) -> Path:
@@ -205,10 +210,10 @@ def _put(path: Path, content: object) -> None:
 
 @pytest.mark.parametrize("case", [*(f"another-{field}" for field in _FIELDS), "several-fields-at-once", *_STATES, _CLOSED, _OTHER_RUN])
 def test_changed_record_red(case, pinned, monkeypatch):
-    run = _run(pinned)
+    run, *others = _runs(pinned, {}, *([{"session_id": _ANOTHER}] if case == _OTHER_RUN else []))
     if case == _OTHER_RUN:
         # Another session launched after this one: its run is open, and this session's own record is as it was.
-        other = _run(pinned, session_id=_ANOTHER)
+        [other] = others
         _rewrite(pinned, other, mode="headless")
         seen = _story_start(pinned)
         _passes(seen)
@@ -1056,11 +1061,11 @@ def test_the_session_and_its_run(case, runs):
 
 
 def test_a_session_whose_only_record_is_lost(runs):
-    """The launch entries say whose run it is, where run_of passes over the lost record."""
+    """The launch entries say whose run it is, where run_of gives none for the lost record of the latest one."""
     made = _several_runs(runs)
     runs.rewrite(made["third"], dict(made["third"], mode="headless"))
     for session, process in ((_ANOTHER, None), ("a-sample-session-after-clear", (4243, 7002))):
-        assert runs.run_of(session, process) == made["second"]["run_id"]
+        assert runs.run_of(session, process) is None
         assert _asked(runs, session, process)[0] == made["third"]["run_id"]
     runs.rewrite(made["second"], None)
     assert runs.run_of(_ANOTHER, None) is None and _asked(runs, _ANOTHER, None)[0] == made["third"]["run_id"]

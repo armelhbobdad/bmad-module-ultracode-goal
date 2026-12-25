@@ -4,7 +4,8 @@
 # dependencies = ["pytest"]
 # ///
 """What the docs pages, the stage files and the scripts' own texts say of the limit on failed rounds, of the turns, which
-bound no story, of the runs a launch ends, of the guard's rules, of a boundary and of its summary, held against the code.
+bound no story, of the runs a launch ends, of the guard's rules, of a boundary and of its summary, of who writes the allow
+rules, of the login a story start uses and of a second Epic beside a live run, held against the code.
 
 - The list of escalation kinds in references/execute.md names each kind of lib/vocab.py that a story stops with, but for
   the two hand-offs the same file sets out elsewhere.
@@ -204,12 +205,14 @@ _SAID = {
     ),
     "the-summary-in-the-comparison": (
         "docs/comparison.md",
-        "to assemble all of it on demand, beside a summary of what UCG's own records hold of the current segment |",
+        "to assemble all of it on demand, beside a summary of what UCG's own records hold of the current segment and, from the local "
+        "settings file, of the approvals saved since its launch |",
         "to assemble all of it on demand |",
     ),
     "the-summary-among-the-files-of-the-view": (
         "docs/comparison.md",
-        "assembled from those same files and, for the boundary summary, from UCG's own records:",
+        "assembled from those same files and, for the boundary summary, from UCG's own records and, for the approvals saved since the "
+        "segment's launch, from the local settings file:",
         "assembled from those same files:",
     ),
     "the-summary-in-the-file-layout": (
@@ -219,12 +222,14 @@ _SAID = {
     ),
     "the-summary-in-the-help-catalog": (
         _SKILL + "assets/module-help.csv",
-        "an index of known run folders, and the boundary summary of what UCG's own records hold of the current segment.",
+        "an index of known run folders, and the boundary summary of what UCG's own records hold of the current segment and, from the local "
+        "settings file, of the approvals saved since its launch.",
         "and an index of known run folders.",
     ),
     "the-summary-in-the-briefing": (
         _SKILL + "references/preflight.md",
-        "beside the boundary summary of what UCG's own records hold of the current segment, and shows the run without touching it.",
+        "beside the boundary summary of what UCG's own records hold of the current segment and, from the local settings file, of the "
+        "approvals saved since its launch, and shows the run without touching it.",
         "and shows the run without touching it.",
     ),
     "what-the-summary-shows-last": (
@@ -330,6 +335,150 @@ _SAID = {
         _SKILL + "references/execute.md",
         "so Stage 2 of the next run reports it uncovered (a resume that goes straight to Execute does not run that check).",
         "so preflight's next check, a resume's included, reports it uncovered.",
+    ),
+    # Who writes the allow rules on a repository a launch has pinned, and when a new entry takes effect.
+    "who-writes-the-rules-in-security": (
+        "SECURITY.md",
+        "UCG's own scripts make that write and no session does: a segment launch, a pin break and `rearm.py` write the hooks and the "
+        "rules together, so an entry you add to `allowlist_commands` gets its rule at the next segment launch or pin break, and a rule "
+        "you take out by hand is back after the next of the three.",
+        "",
+    ),
+    "which-approvals-no-start-lists-in-security": (
+        "SECURITY.md",
+        "a rule you approved yourself is not listed where its text equals that of an entry of `allowlist_commands` any segment on record "
+        "held, one you have dropped since included.",
+        "",
+    ),
+    "which-files-to-take-the-hooks-out-of": (
+        "SECURITY.md",
+        "the `permissions.allow` entries UCG added, from `.claude/settings.local.json`. In a linked worktree Claude Code reads two files of "
+        "that name, the main checkout's and the worktree's own: delete them from each one that holds them.",
+        "the `permissions.allow` entries preflight added, from `.claude/settings.local.json`.",
+    ),
+    "how-to-be-rid-of-a-rule-for-good": (
+        "SECURITY.md",
+        "To be rid of one for good, take its entry out of `allowlist_commands` as well",
+        "",
+    ),
+    "whose-login-a-story-start-uses": (
+        "SECURITY.md",
+        "may reach your code host, once, with `git ls-remote <remote>`. Git logs in there with your own ssh keys and credential helpers",
+        "",
+    ),
+    "the-programs-git-starts-for-that-read": (
+        "SECURITY.md",
+        "(`core.sshCommand`, `credential.helper`, `core.askPass`), and UCG overrides none of the three",
+        "",
+    ),
+    "the-one-override-of-that-read": (
+        "SECURITY.md",
+        "The read's one override of its own is `--upload-pack=git-upload-pack`: git's own program answers at the host's end, whatever "
+        "`remote.<name>.uploadpack` names",
+        "",
+    ),
+    "the-list-of-program-valued-keys": (
+        "SECURITY.md",
+        "each story start records which keys of the repository's own configuration name a program, and `/ucg-status` shows each key that is "
+        "new since the start before, by its name.",
+        "",
+    ),
+    "a-new-entry-in-getting-started": (
+        "docs/getting-started.md",
+        "a segment launch, a pin break and `rearm.py` write those rules, and no session does: an entry you add gets its rule at the next "
+        "segment launch or pin break.",
+        "",
+    ),
+    "a-new-entry-at-the-launch": (
+        "docs/how-it-works.md",
+        "the segment launch has written the hooks and the allow rules by then, and the skill checks them; an entry added to "
+        "`allowlist_commands` gets its rule at the next segment launch or pin break.",
+        "",
+    ),
+    "a-new-entry-at-a-resume": (
+        "docs/how-it-works.md",
+        "that writes no allow rule: a segment launch, a pin break and `rearm.py` write them, so a new entry of `allowlist_commands` takes "
+        "effect at the next segment launch or pin break.",
+        "",
+    ),
+    "a-new-entry-beside-a-refused-write": (
+        "docs/troubleshooting.md",
+        "UCG's own scripts write them there: the segment launch, a pin break and `rearm.py`, so a new entry of `allowlist_commands` gets its "
+        "rule at the next segment launch or pin break.",
+        "",
+    ),
+    "a-new-entry-after-an-interruption": (
+        "docs/troubleshooting.md",
+        "that writes no allow rule: a segment launch, a pin break and `rearm.py` do, so a new entry of `allowlist_commands` takes effect at "
+        "the next segment launch or pin break.",
+        "",
+    ),
+    "the-gh-rules-on-a-pinned-repository": (
+        "docs/health-check.md",
+        "UCG's own script writes it there, at the next segment launch or pin break.",
+        "",
+    ),
+    "the-graph-rule-on-a-pinned-repository": (
+        "docs/knowledge-graph-refresh.md",
+        "UCG's own script writes it there, at the next segment launch or pin break.",
+        "",
+    ),
+    "a-new-entry-on-the-architecture-page": (
+        "docs/architecture.md",
+        "on a pinned repository a segment launch, a pin break and `rearm.py` write them, so a new entry takes effect at the next segment "
+        "launch or pin break.",
+        "",
+    ),
+    # What a story start in the main checkout does not read.
+    "the-approvals-of-a-worktrees-own-file": (
+        "docs/architecture.md",
+        "an approval saved in a worktree's own file is not listed there, and where a launch made in the worktree took the list to compare "
+        "with, a rule of the worktree's own file reads there as removed.",
+        "",
+    ),
+    # A second Epic beside a live run.
+    "what-stays-red-beside-a-live-run": (
+        "docs/troubleshooting.md",
+        "The `live_run` blocker is non-remediable: a launch would take along what that run has written and nobody committed. So is "
+        "`run_history`, which stands where the run history is there and does not read",
+        "",
+    ),
+    "the-hooks-message-names-a-clone-too": (
+        "docs/troubleshooting.md",
+        "The message that UCG's hooks are not armed names a clone too, where each checkout a segment launch armed has a live run of another "
+        "Epic; it names no checkout",
+        "",
+    ),
+    "a-clone-of-a-repository-with-no-origin": (
+        "docs/troubleshooting.md",
+        "once it has the branches you need, run `git -C <clone> remote remove origin` in place of the third command.",
+        "",
+    ),
+    "the-folders-two-runs-share": (
+        "docs/troubleshooting.md",
+        "Three keys name such a folder: `implementation_artifacts`, TEA's `test_artifacts` and `trace_output_dir`.",
+        "",
+    ),
+    # Where the lines of the boundary summary come from.
+    "the-approval-lines-of-the-status-skill": (
+        "skills/ucg-status/SKILL.md",
+        "Those on the approvals saved since the launch name the local settings file beside it, which Claude Code writes.",
+        "",
+    ),
+    "the-approval-lines-of-the-summary-script": (
+        _SKILL + "scripts/boundary_summary.py",
+        "the approvals saved since the launch are told against the local settings files, which Claude Code writes.",
+        "",
+    ),
+    "the-approval-lines-of-the-renderer": (
+        _SKILL + "scripts/status_render.py",
+        "for the approvals saved since the launch, the local settings files Claude Code writes.",
+        "",
+    ),
+    "the-approval-lines-on-the-architecture-page": (
+        "docs/architecture.md",
+        "computes the boundary summary from UCG's records and, for the approvals saved since the launch, the local settings files, read-only",
+        "computes the boundary summary from UCG's records, read-only",
     ),
 }
 

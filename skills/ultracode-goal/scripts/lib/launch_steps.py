@@ -689,6 +689,39 @@ def allowlist_entries(values) -> tuple[str, ...]:
     return tuple(held) if _texts(held) else ()
 
 
+def lone_surrogate_in(value) -> bool:
+    """Whether a text anywhere in the JSON value `value`, a key of an object among them, holds a lone surrogate, which no
+    record can hold: UTF-8 encodes none."""
+    try:
+        json.dumps(value, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
+LONE_SURROGATE = "a lone surrogate (an escape such as \\ud800 with no pair)"
+
+
+def refused_value(values: dict, source: str) -> str | None:
+    """What is wrong with the run values `values`, read from `source`, in one line with the way on, where one of them may not
+    be recorded or armed with; None where each may. A value that holds a lone surrogate may not, since no record can hold
+    it; and neither may an entry of ALLOWLIST_KEY, where that is a list of texts, that is empty or blank or holds a `*`: its
+    rule (entry_rule) could allow far more than the one command a slip in the configuration meant. What is named of a value
+    is written as JSON, so that no character of it breaks the line."""
+    for key, value in values.items():
+        if lone_surrogate_in([key, value]):
+            return f"the run value {json.dumps(key)} in {source} holds {LONE_SURROGATE}, which no record can hold. The way on: give it without one"
+    for number, entry in enumerate(allowlist_entries(values), 1):
+        found = "is empty" if entry == "" else "is blank" if not entry.strip() else "holds a `*`" if "*" in entry else None
+        if found is not None:
+            return (
+                f"entry {number} of {ALLOWLIST_KEY} in {source}, {json.dumps(entry)}, {found}, so its allow rule, "
+                f"{json.dumps(entry_rule(entry))}, could allow far more than one command. The way on: give each command as "
+                "its own words, with no `*`, since its rule allows whatever follows them"
+            )
+    return None
+
+
 def no_allowlist(values: dict, source: str) -> str | None:
     """The one line that says why the arming writes no rule for the project's own commands, where the run values `values`,
     read from `source`, hold no ALLOWLIST_KEY, or no list of texts under it, and what follows; None where they hold one, an

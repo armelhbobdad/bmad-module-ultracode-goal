@@ -400,7 +400,7 @@ def test_fresh_slot_says_run_again(armed, process):
     pid = process().pid
     command = armed.command(armed.words())
     assert _not_allowed("the first call", armed.guard(command, pid)) == []
-    denied = armed.guard(command, pid)
+    denied = armed.guard(command, pid, tool_use_id="another-tool-use")
     assert _not_denied("the second call", denied) == []
     _, reason = _decision(denied)
     assert "run it again" in reason

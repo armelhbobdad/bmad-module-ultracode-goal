@@ -23,9 +23,13 @@ the first run has ended.
   the first checkout stays as it is; and this folder takes the launch once the
   first run has ended, and once its process is gone.
   `test_names_the_folder_that_is_there`: the folder in place of a command, where
-  it is a checkout of this repository already.
+  it is a checkout of this repository already, with the commands that clear a
+  gone worktree git still counts the Epic's branch as checked out in.
+  `test_a_base_that_names_no_commit_is_refused_first`: no words hold such a base.
   `test_names_a_clone_where_a_worktree_is_no_way_out`: a separate clone, made
-  with the commands of the documentation's own section.
+  with the commands of the documentation's own section;
+  `test_a_clone_takes_the_commits_of_an_epic_already_begun`: with the section's
+  command for that Epic's branch, and without it a branch with none of them.
 - `test_not_refused`: each launch that goes through beside another run, and, for
   each, a kernel without that comparison, which refuses it.
   `test_a_run_passed_over_hides_no_other`: such a run hides no live one, launched
@@ -35,9 +39,14 @@ the first run has ended.
 - `test_lost_record_still_refuses`: no lost, changed or unreadable record opens a
   way past the refusal.
 - `test_resumed_run_is_live`: a run resumed in another process is judged by that
-  process from its next story start on, and no launch closes it as gone.
-  `test_which_process_judges_a_run` and `test_which_process_ends_a_run`: which of
-  the recorded processes that is, and what each launch that ends runs does by it.
+  process from its next story start on, also one that had launched another run
+  before, and no launch closes it as gone.
+  `test_a_launch_takes_a_process_on_once_it_comes_after_the_story_start`: when a
+  process went on to another run. `test_which_process_judges_a_run` and
+  `test_which_process_ends_a_run`: which of the recorded processes that is, and
+  what each launch that ends runs does by it.
+- `test_a_closed_run_starts_no_story`: a run a launch closed as gone starts none in
+  its resumed session until that session launches again.
 
 The sessions are stand-in `claude` processes (`stand_in_claude.py`), the first one
 alive while the second makes its calls (`_Open`); each call goes through the guard
@@ -100,11 +109,14 @@ _WORDS = (
     "session is closed: first commit or stash, in a terminal, whatever `git status` still shows here."
 )
 _COMMAND_WAY = (
-    "Run Epic 62 in a folder of its own: in a terminal, `git worktree add --detach {folder} {base}`, copy in what this project "
-    "keeps out of git, then start Claude Code in that folder and start the Epic there{with_base}."
+    "Run Epic 62 in a folder of its own: in a terminal, inside this checkout, `git worktree add --detach {folder} {base}`, copy in "
+    "what this project keeps out of git, then start Claude Code in that folder and start the Epic there{with_base}."
 )
 _REFUSED = "UltraCode-Goal: run_launch.py could not launch the run: {words}. Then run the launch again."
 _NO_BASE_KNOWN = "<branch the Epic starts from>"
+# What the start in the new folder is given: the branch that took the place of those words, and the base of this launch.
+_THAT_BRANCH, _THE_BASE = " with that branch as its `--base`", " with `--base {}` again"
+_LISTED = "since git still lists a worktree whose folder is gone"
 
 
 # ---------------------------------------------------------------------------
@@ -515,16 +527,16 @@ def test_each_way_on_holds(case, launch_repository, tmp_path):
         _set_up(case, world)
         words = _refused(second.does(world.launch(*way.options)))
         folder = f"{world.top}-{_OTHER}{way.after}"
-        shown, said = way.base if way.base == _NO_BASE_KNOWN else shlex.quote(way.base), way.options[1] if way.options else ""
+        shown = way.base if way.base == _NO_BASE_KNOWN else shlex.quote(way.base)
+        with_base = _THE_BASE.format(shown) if way.options else _THAT_BRANCH if way.base == _NO_BASE_KNOWN else ""
         given = {"folder": shlex.quote(f"{world.top}-{_OTHER}"), "beside": Path(world.top).parent}
         before = [command.format(**given) for command in way.before]
         commands = [*before, f"git worktree add --detach {shlex.quote(folder)} {shown}"]
         assert _commands(words) == commands and world.remote not in words
-        ending = f"start the Epic there{f' with {said} as its base' if said else ''}. Or use this folder"
-        assert ending in words
+        assert f"start the Epic there{with_base}. Or use this folder" in words and (_LISTED in words) == bool(before)
         if not before:
             branch = f"{way.values.get('epic_branch_prefix', 'ultracode/epic-')}{_OTHER}"
-            assert words == _words(world, run, _command_way(folder, shown, f" with {said} as its base" if said else ""), branch=branch)
+            assert words == _words(world, run, _command_way(folder, shown, with_base), branch=branch)
         if case == "a-prefix-of-the-projects-own":
             return
         # Run as printed; the operator puts the branch in the place of the words that stand for it.
@@ -568,8 +580,34 @@ def _the_folder_a_link_to_a_worktree(world: _World) -> Path:
     return folder
 
 
+def _the_folder_and_the_branch_in_a_gone_worktree(world: _World) -> Path:
+    shutil.rmtree(_the_branch_in_a_worktree(world))
+    return _the_folder_a_worktree(world)
+
+
+def _the_folder_and_the_branch_in_a_gone_locked_worktree(world: _World) -> Path:
+    gone = _the_branch_in_a_worktree(world)
+    world.git(world.repo, "worktree", "lock", str(gone))
+    shutil.rmtree(gone)
+    return _the_folder_a_worktree(world)
+
+
+def _the_folder_and_another_gone_worktree(world: _World) -> Path:
+    shutil.rmtree(world.worktree(_AWAY, "-b", "sample-branch"))
+    return _the_folder_a_worktree(world)
+
+
+# The commands the refusal gives beside the folder it names, where git lists the Epic's branch in a worktree that is gone: git
+# would let no other checkout switch to it. One of another branch is in nobody's way.
+_CLEARED = {
+    "the-folder-is-a-worktree-and-the-branch-in-a-gone-one": ("git worktree prune",),
+    "the-folder-is-a-worktree-and-the-branch-in-a-gone-locked-one": (f"git worktree unlock {{beside}}/{_AWAY}", "git worktree prune"),
+}
 # What is there for the second Epic, and the folder the refusal names.
 _THERE = {
+    "the-folder-is-a-worktree-and-the-branch-in-a-gone-one": _the_folder_and_the_branch_in_a_gone_worktree,
+    "the-folder-is-a-worktree-and-the-branch-in-a-gone-locked-one": _the_folder_and_the_branch_in_a_gone_locked_worktree,
+    "the-folder-is-a-worktree-beside-a-gone-one-on-another-branch": _the_folder_and_another_gone_worktree,
     "the-folder-is-a-worktree": _the_folder_a_worktree,
     "the-epics-branch-is-in-a-worktree": _the_branch_in_a_worktree,
     "the-folder-is-a-worktree-and-the-branch-in-another": _both,
@@ -589,11 +627,14 @@ def test_names_the_folder_that_is_there(case, base, launch_repository, tmp_path)
         first.made(world.call())
         folder = _THERE[case](world)
         words = _refused(second.does(world.launch(*options)))
-        assert _commands(words) == [] and "git clone" not in words and world.remote not in words
-        assert f"{shlex.quote(str(folder))} is a checkout of this repository" in words
+        commands = [command.format(beside=Path(world.top).parent) for command in _CLEARED.get(case, ())]
+        assert _commands(words) == commands and "git clone" not in words and world.remote not in words
+        assert f"{shlex.quote(str(folder))} is a checkout of this repository" in words and (_LISTED in words) == bool(commands)
+        assert ("In a terminal, inside this checkout, run `git worktree" in words) == bool(commands)
         named = Path(f"{world.top}-{_OTHER}")
         assert (shlex.quote(str(named)) in words) == (folder == named), "the refusal names another folder too"
-        assert f"start the Epic there{' with main as its base' if options else ''}. Or use this folder once" in words
+        assert f"start the Epic there{_THE_BASE.format('main') if options else ''}. Or use this folder once" in words
+        _typed(world, commands)
         _launches_in(world, folder, *options)
 
 
@@ -638,8 +679,25 @@ def test_goes_by_this_checkout_alone_where_git_lists_none(case, launch_repositor
         first.made(world.call())
         _the_branch_in_a_worktree(world)
         words = _refused(second.does(world.launch()))
-        base = "main" if case == "a-list-git-does-not-give" else _NO_BASE_KNOWN
-        assert words == _words(world, world.chain()[0], _command_way(f"{world.top}-{_OTHER}", base))
+        base, with_base = ("main", "") if case == "a-list-git-does-not-give" else (_NO_BASE_KNOWN, _THAT_BRANCH)
+        assert words == _words(world, world.chain()[0], _command_way(f"{world.top}-{_OTHER}", base, with_base))
+
+
+@pytest.mark.parametrize("case", ["beside-the-live-run", "with-the-epics-branch-there-already", "in-a-separate-clone"])
+def test_a_base_that_names_no_commit_is_refused_first(case, launch_repository, tmp_path, monkeypatch):
+    """The words would hold it in a command git refuses."""
+    if case == "in-a-separate-clone":
+        world, checkout = _hooks_in_the_worktree_alone(launch_repository, tmp_path, monkeypatch)
+    else:
+        world, checkout = _World(launch_repository, tmp_path), None
+    if case == "with-the-epics-branch-there-already":
+        world.git(world.repo, "branch", f"ultracode/epic-{_OTHER}")
+    with _open(world, checkout) as first, _open(world, checkout) as second:
+        first.made(world.call(cwd=checkout))
+        before = world.files()
+        words = _refused(second.does(world.launch("--base", "sample-nowhere", cwd=checkout)))
+        assert words == f"--base sample-nowhere names no commit of this repository, so the Epic branch ultracode/epic-{_OTHER} cannot start there."
+        assert _changed_files(before, world.files(), world) == []
 
 
 # ---------------------------------------------------------------------------
@@ -718,6 +776,46 @@ def _clone_commands(**given: str) -> list[str]:
     return lines
 
 
+def _launched_in_a_clone(world: _World, checkout: Path, tmp_path: Path, *more: str) -> tuple[Path, dict]:
+    """The clone made as the section says, on the machine's own git, with the commands `more` of the section typed after, each
+    of the placeholders in them replaced; and what the launch of the second Epic prints there."""
+    clone, remote = tmp_path / "sample-clone", str(tmp_path / world.remote)
+    commands, printed = _clone_commands(**{"protected branch": "main", "this folder": str(checkout), "clone": str(clone), "address": remote}), []
+    named = {"<clone>": shlex.quote(str(clone)), "<Epic branch>": f"ultracode/epic-{_OTHER}"}
+    commands += [functools.reduce(lambda command, name: command.replace(name, named[name]), named, command) for command in more]
+    for command in commands:
+        done = subprocess.run(command, shell=True, cwd=tmp_path, env=world.env, capture_output=True, text=True, timeout=120)
+        assert done.returncode == 0, (command, done.stderr)
+        printed.append(done.stdout.strip())
+    # The section has the operator read the address there, and point the clone at it.
+    assert remote in printed and world.git(clone, "remote", "get-url", "origin").strip() == remote
+    assert not (clone / _LOCAL_SETTINGS).exists() and world.git(clone, "symbolic-ref", "--short", "HEAD").strip() == "main"
+    _git_helper().set_author(clone)
+    calls = tmp_path / "sample-calls-of-the-clone"
+    calls.mkdir()
+    # Preflight launches a segment there and arms the clone's own hooks; the Epic launches through them.
+    there = _Pinned(_on(world.fixture, clone), calls, branch=False)
+    assert there.state_root != world.state_root and str(clone) in there.hook and world.top not in there.hook.replace(str(clone), "")
+    with _open(there) as third:
+        [printed] = third.made(there.call([_OTHER if word == _EPIC else word for word in there.words()]))
+    assert printed["run"]["checkout"] == os.path.realpath(clone) and printed["epic_branch"]["name"] == f"ultracode/epic-{_OTHER}"
+    return clone, printed
+
+
+@pytest.mark.parametrize("case", ["with-its-branch-as-the-section-says", "seeded-with-no-branch-of-its-own"])
+def test_a_clone_takes_the_commits_of_an_epic_already_begun(case, launch_repository, tmp_path, monkeypatch):
+    world, checkout = _hooks_in_the_worktree_alone(launch_repository, tmp_path, monkeypatch)
+    branch = f"ultracode/epic-{_OTHER}"
+    begun = world.worktree(_AWAY, "-b", branch)
+    world.git(begun, "commit", "-q", "--allow-empty", "-m", "Sample work of the second Epic")
+    world.git(world.repo, "worktree", "remove", "--force", str(begun))
+    [command] = re.findall(r"`(git -C <clone> branch <Epic branch> [^`]*)`", _section())
+    clone, printed = _launched_in_a_clone(world, checkout, tmp_path, *([] if case.startswith("seeded-") else [command]))
+    tips = [world.git(folder, "rev-parse", f"refs/heads/{name}").strip() for folder, name in ((world.repo, branch), (world.repo, "main"), (clone, branch))]
+    assert tips[0] != tips[1] and tips[2] == printed["epic_branch"]["tip"] == tips[1 if case.startswith("seeded-") else 0]
+    assert printed["epic_branch"]["created"] is case.startswith("seeded-")
+
+
 @pytest.mark.parametrize("beside", ["with-nothing-beside-it", "with-the-epics-branch-in-a-worktree"])
 @pytest.mark.parametrize("case", list(_NO_WORKTREE))
 def test_names_a_clone_where_a_worktree_is_no_way_out(case, beside, launch_repository, tmp_path, monkeypatch):
@@ -732,31 +830,11 @@ def test_names_a_clone_where_a_worktree_is_no_way_out(case, beside, launch_repos
         assert why in words and "a separate clone" in words and f'"{_SECTION}"' in words and _SECTION_ADDRESS in words
         # No command and no remote's address.
         assert _commands(words) == [] and "git clone" not in words and "git remote" not in words and world.remote not in words
-        assert f"start the Epic there{' with main as its base' if options else ''}. Or use this folder once" in words
+        assert f"start the Epic there{_THE_BASE.format('main') if options else ''}. Or use this folder once" in words
         assert _refused(second.does(world.launch(*options, cwd=checkout))) == words
         if options:
             return
-
-        # The clone, made as the section says, on the machine's own git.
-        clone, remote = tmp_path / "sample-clone", str(tmp_path / world.remote)
-        commands = _clone_commands(**{"protected branch": "main", "this folder": str(checkout), "clone": str(clone), "address": remote})
-        printed = []
-        for command in commands:
-            done = subprocess.run(command, shell=True, cwd=tmp_path, env=world.env, capture_output=True, text=True, timeout=120)
-            assert done.returncode == 0, (command, done.stderr)
-            printed.append(done.stdout.strip())
-        # The section has the operator read the address there, and point the clone at it.
-        assert remote in printed and world.git(clone, "remote", "get-url", "origin").strip() == remote
-        assert not (clone / _LOCAL_SETTINGS).exists() and world.git(clone, "symbolic-ref", "--short", "HEAD").strip() == "main"
-        _git_helper().set_author(clone)
-        calls = tmp_path / "sample-calls-of-the-clone"
-        calls.mkdir()
-        # Preflight launches a segment there and arms the clone's own hooks; the Epic launches through them.
-        there = _Pinned(_on(world.fixture, clone), calls, branch=False)
-        assert there.state_root != world.state_root and str(clone) in there.hook and world.top not in there.hook.replace(str(clone), "")
-        with _open(there) as third:
-            [printed] = third.made(there.call([_OTHER if word == _EPIC else word for word in there.words()]))
-        assert printed["run"]["checkout"] == os.path.realpath(clone) and printed["epic_branch"]["name"] == f"ultracode/epic-{_OTHER}"
+        _launched_in_a_clone(world, checkout, tmp_path)
         assert world.head(checkout) == f"ultracode/epic-{_EPIC}" and len(world.chain()) == 1
 
 
@@ -832,6 +910,15 @@ def _an_earlier_launch_of_a_process(world: _World, first: _Open) -> _Beside:
     return _Beside()
 
 
+def _an_earlier_launch_of_a_process_that_started_a_story(world: _World, first: _Open) -> _Beside:
+    """The same, once the first run started a story there: the second launch came after that start."""
+    first.made(world.call(), world.start_of(_FIRST))
+    world.starts_retold(written_at="2026-01-01T00:00:00Z")
+    first.made(world.launch(epic=_THIRD_EPIC, session_id="sample-session"), world.end())
+    assert [entry["pid"] for entry in world.chain() if entry["entry"] == "run-launch"] == [first.pid] * 2
+    return _Beside()
+
+
 def _ended(world: _World) -> list[str]:
     return [entry["run_id"] for entry in world.chain() if entry["entry"] == "run-end"]
 
@@ -846,7 +933,11 @@ _GOES_THROUGH = {
         "        if checkout is not None and checkout != Path(top):\n",
         _NEVER,
     ),
-    "by-the-same-process": (_the_same_process, "        if claude is not None and process == (claude.pid, claude.start_time):\n", _NEVER),
+    "by-the-same-process": (
+        _the_same_process,
+        "    if claude is not None and process == (claude.pid, claude.start_time):\n",
+        "    if False:\n",
+    ),
     "beside-a-run-that-has-ended": (_an_ended_run, '        if launch.get("run_id") in ended:\n', _NEVER),
     "beside-a-run-whose-process-is-gone": (_a_gone_run, "        if running is False:\n", _NEVER),
     "beside-a-process-id-used-again": (
@@ -859,7 +950,12 @@ _GOES_THROUGH = {
         "        if known and _written_at(launch) is not None and _epic_closed(common_dir, launch):\n",
         _NEVER,
     ),
-    "beside-an-earlier-launch-of-a-process": (_an_earlier_launch_of_a_process, "        if process[0] is not None and process in later:\n", _NEVER),
+    "beside-an-earlier-launch-of-a-process": (_an_earlier_launch_of_a_process, "    if not starts:\n        return None\n", "    if not starts:\n        return process\n"),
+    "beside-an-earlier-launch-of-a-process-that-started-a-story": (
+        _an_earlier_launch_of_a_process_that_started_a_story,
+        "    return None if after else process\n",
+        "    return process\n",
+    ),
 }
 
 
@@ -1122,8 +1218,33 @@ _TELLS_OF_NONE_GONE = """\
 """
 
 
+def _launches_and_ends_one_of_the_same_epic(world: _World, resumed: _Open) -> None:
+    own = {"session_id": "second-sample-session"}
+    resumed.made(world.call(**own), world.end(**own))
+
+
+def _launches_and_ends_one_elsewhere(world: _World, resumed: _Open) -> None:
+    where, own = _launches_one_elsewhere(world, resumed), {"session_id": "second-sample-session"}
+    resumed.made(world.end(cwd=where, **own))
+
+
+def _launches_one_elsewhere(world: _World, resumed: _Open) -> Path:
+    where = world.worktree("sample-worktree")
+    resumed.made(world.launch(epic=_THIRD_EPIC, cwd=where, session_id="second-sample-session"))
+    return where
+
+
+# What the process the session is resumed in did before: it launched another run, by another session, after the first one.
+_LAUNCHED_BEFORE = {
+    "in-a-process-that-launched-the-same-epic-and-ended-it": _launches_and_ends_one_of_the_same_epic,
+    "in-a-process-that-launched-one-elsewhere-and-ended-it": _launches_and_ends_one_elsewhere,
+    "in-a-process-that-launched-one-elsewhere": _launches_one_elsewhere,
+}
+
+
 @pytest.mark.parametrize(
-    "case", ["another-epic", "the-same-epic", "after-a-declared-segment-launch", "before-its-story-start", "seeded-before-its-story-start"]
+    "case",
+    ["another-epic", "the-same-epic", "after-a-declared-segment-launch", *_LAUNCHED_BEFORE, "before-its-story-start", "seeded-before-its-story-start"],
 )
 def test_resumed_run_is_live(case, launch_repository, tmp_path):
     scripts = _kernel(tmp_path, (_READS_ALL, _TELLS_OF_NONE_GONE), script=_LIBRARY) if case.startswith("seeded-") else _SCRIPTS
@@ -1131,6 +1252,9 @@ def test_resumed_run_is_live(case, launch_repository, tmp_path):
     with _open(world) as first, _open(world) as resumed, _open(world) as third:
         first.made(world.call())
         [run] = world.chain()
+        if case in _LAUNCHED_BEFORE:
+            _LAUNCHED_BEFORE[case](world, resumed)
+        ended = _ended(world)
         if not case.endswith("before-its-story-start"):
             # The session keeps its id: `claude --resume` in a new process.
             resumed.made(world.start_of(_FIRST))
@@ -1152,12 +1276,75 @@ def test_resumed_run_is_live(case, launch_repository, tmp_path):
         assert _refused(done) == _words(world, run, _command_way(f"{world.top}-{_OTHER}"), pid=resumed.pid)
         # A launch for the same Epic goes through beside it, and closes nothing.
         [printed] = third.made(world.launch(epic=_EPIC))
-        assert printed["closed"] == [] and _ended(world) == []
+        assert printed["closed"] == [] and _ended(world) == ended
         if case == "another-epic":
             # The process the session was resumed in is the run's own: its launch of the next Epic is refused by no run of its own.
             third.made(world.end(session_id=_OTHER_SESSION))
             [printed] = resumed.made(world.launch(epic=_OTHER, session_id="sample-session"))
             assert printed["closed"] == [] and printed["epic_branch"]["name"] == f"ultracode/epic-{_OTHER}"
+
+
+# The time of the run's story start and that of a later launch of the same process, and whether that process went on to
+# the launched run.
+_STARTED = "2026-01-01T00:00:01Z"
+_LAUNCHED_AT = {
+    "a-launch-after-it": (_STARTED, "2026-01-01T00:00:02Z", True),
+    "a-launch-in-its-second": (_STARTED, _STARTED, False),
+    "a-launch-before-it": (_STARTED, "2026-01-01T00:00:00Z", False),
+    "a-launch-of-no-time": (_STARTED, None, False),
+    "a-start-of-no-time": (None, "2026-01-01T00:00:02Z", False),
+    "a-run-that-started-no-story": (..., "2026-01-01T00:00:00Z", True),
+}
+
+
+@pytest.mark.parametrize("case", list(_LAUNCHED_AT))
+def test_a_launch_takes_a_process_on_once_it_comes_after_the_story_start(case, launch_repository, tmp_path):
+    started, launched, went_on = _LAUNCHED_AT[case]
+    world = _World(launch_repository, tmp_path)
+    run = {"run_id": f"epic-{_EPIC}-20260101T000000Z", "segment": world.segment, **_LAUNCH}
+    if started is not ...:
+        _tip_of(world, [{**_START, "written_at": started}], run["run_id"])
+    judged = _LAUNCH if started is ... else _START
+    other = {"run_id": f"epic-{_THIRD_EPIC}-20260101T000000Z", "written_at": launched}
+    asks = functools.partial(_records().process_of_another, world.common, run)
+    process = (judged["pid"], judged["start_time"])
+    assert asks([{**other, **judged}], None) == (None if went_on else process)
+    # A launch of another process takes nothing on, and the process that asks is no other one.
+    assert asks([{**other, **_LATER_START}], None) == process
+    assert asks([], types.SimpleNamespace(**judged)) is None
+
+
+@pytest.mark.parametrize("case", ["closed-by-a-launch", "seeded-closed-by-a-launch"])
+def test_a_closed_run_starts_no_story(case, launch_repository, tmp_path):
+    """Its session goes on in another process after a launch closed the run as gone: the start says so and records nothing,
+    and once that session launched again its stories go on in the new run."""
+    scripts = _kernel(tmp_path, ("    if run_closed is not None:\n", "    if False:\n"), script="preflight_check.py") if case.startswith("seeded-") else _SCRIPTS
+    world = _World(launch_repository, tmp_path, scripts)
+    with _open(world) as first, _open(world) as resumed, _open(world) as third:
+        first.made(world.call())
+        [run] = world.chain()
+        first.leave()
+        [printed] = third.made(world.launch())
+        assert printed["closed"] == [{"run_id": run["run_id"], "reason": "session-gone"}]
+        third.made(world.end(session_id=_OTHER_SESSION))
+        world.git(world.repo, "switch", "-q", f"ultracode/epic-{_EPIC}")
+        tip, chain = world.tip_file().read_bytes(), world.chain()
+        done = resumed.does(world.start_of(_FIRST))
+        [manifest] = _printed(done.stdout)
+        if case.startswith("seeded-"):
+            assert manifest["armed"] and world.tip_file().read_bytes() != tip
+            return
+        [line] = done.stderr.splitlines()
+        assert manifest["armed"] is False and manifest["reasons"] == [line]
+        assert f"the run {run['run_id']} of this session was closed by a later launch" in line and f"the story {_FIRST} is not started" in line
+        again = shlex.join([world.start, *_KERNEL_FLAGS, str(world.script), "--epic", _EPIC, "--profile", "light", "--mode", "attended"])
+        assert f"`{again}`" in line and "\u2014" not in line
+        assert (world.tip_file().read_bytes(), world.chain()) == (tip, chain)
+        # The way out: the session launches again, and starts the story in the run that opens.
+        [opened, started] = resumed.made(world.call(), world.start_of(_FIRST))
+        assert started["armed"] and started["reasons"] == []
+        entry = json.loads(world.tip_file().read_text(encoding="utf-8").splitlines()[-1])
+        assert (entry["entry"], entry["run_id"], entry["pid"]) == ("story-start", opened["run"]["run_id"], resumed.pid) and entry["run_id"] != run["run_id"]
 
 
 _LAUNCH, _START, _LATER_START = {"pid": 11, "start_time": 12}, {"pid": 21, "start_time": 22}, {"pid": 31, "start_time": 32}

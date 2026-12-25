@@ -1715,7 +1715,10 @@ def test_a_record_with_no_folder_books_nothing_and_says_so(case, launched, proce
     in its place, and stderr names the record."""
     injected = _state_folder(tmp_path / "injected")
     value = _NO_FOLDER[case]
-    repository = launched({"max_turns_per_story": 2, **({} if value is None else {"implementation_artifacts": value})})
+    repository = launched({"max_turns_per_story": 2})
+    if value is not None:
+        # On the record as no launch leaves a relative one, which it resolves against the project root.
+        repository.record_values({"implementation_artifacts": value})
     under_cwd = _state_folder(repository.repo / "_bmad-output" / "implementation-artifacts")
     relative = _state_folder(repository.repo / "sample" / "impl")
     own, _other = processes
