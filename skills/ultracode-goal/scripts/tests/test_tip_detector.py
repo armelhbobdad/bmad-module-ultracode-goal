@@ -229,8 +229,9 @@ class _Moved(_Pinned):
         self.git("fetch", "-q", *options, self.remote)
 
     def put_back_there(self, commit: str, branch: str = "main") -> None:
-        """`branch` of the remote at `commit`, which the last fetch says nothing of."""
-        self.git("push", "-q", "--force", str(self.hub), f"{commit}:refs/heads/{branch}")
+        """`branch` of the remote at `commit`, which it had before and the last fetch says nothing of. It is moved in the
+        remote itself: from git 2.56 on, a push to the path of a configured remote moves the remote-tracking ref too."""
+        _git_helper().git(self.hub, "update-ref", f"refs/heads/{branch}", commit)
         assert self.there(branch) == commit != self.at(f"refs/remotes/{self.remote}/{branch}")
 
     # The starts, and what they leave.
@@ -1815,7 +1816,9 @@ def test_a_shallow_repository(case, kernel, launch_repository, tmp_path):
     given, incidents = pinned.sha256(), []
     if case == "the-commit-of-the-code-host":
         ref, (old, new) = _MAIN, pinned.forward()
-        pinned.git("push", "-q", str(pinned.hub), "main")
+        # The remote takes the commit from here itself, so that the remote-tracking ref stays (see put_back_there).
+        _git_helper().git(pinned.hub, "fetch", "-q", str(pinned.repo), "main:main")
+        assert pinned.there() == new != pinned.at(_THERE_MAIN) == old
         _git_helper().git(pinned.elsewhere_clone, "fetch", "-q", "origin")
         _git_helper().git(pinned.elsewhere_clone, "reset", "-q", "--hard", "origin/main")
     else:
