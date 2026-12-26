@@ -31,7 +31,10 @@ session belongs to, and fails where the record is not the one the launch wrote.
   the run record holds. `test_a_field_one_of_the_two_does_not_hold` and
   `test_a_changed_record_that_does_not_read_either`: the words for both.
 - `test_abort_then_retry_zero_reds`: sessions that each start a story and end with
-  no word, under the driver that spawns another one after each.
+  no word, under the driver that spawns another one after each, where the
+  repository ignores the settings file a launch arms.
+  `test_no_retry_over_a_settings_file_nothing_ignores`: where nothing ignores it,
+  the driver spawns none after the first, and names that file.
 - `test_every_refused_record_is_told`, `test_the_session_and_its_run`,
   `test_a_session_whose_only_record_is_lost` and `test_no_read_waits_on_a_pipe`:
   the two functions of `lib/ucg_records.py` the check is made of, against the
@@ -817,10 +820,25 @@ def test_a_changed_record_that_does_not_read_either(pinned):
 # ---------------------------------------------------------------------------
 
 
-def _driven_over_aborts(pinned: _Pinned, monkeypatch, left=None) -> list[_Seen]:
-    """What each story start printed under `drive_epic.py`, the driver, itself: every session it spawns launches a headless
-    run, starts the story the sprint file has next, and ends with no word. `left` is called on the repository as the first
-    of them ends."""
+# The settings file a launch arms, which a project ignores: it is this machine's own.
+_ARMED = ".claude/settings.local.json"
+
+
+def _driven_over_aborts(pinned: _Pinned, monkeypatch, left=None, *, ignored: bool = True) -> tuple[list[_Seen], list[str]]:
+    """What each story start printed under `drive_epic.py`, the driver, itself, and the lines the driver printed: every
+    session it spawns launches a headless run, starts the story the sprint file has next, and ends with no word. `left` is
+    called on the repository as the first of them ends. The repository ignores the settings file a launch arms, unless
+    `ignored` is false."""
+    # The driver's git runs in this process: it reads the configuration of the sessions' home, which holds none, and not the
+    # account's, whose own ignore file can name the settings file.
+    for name in ("HOME", "XDG_CONFIG_HOME"):
+        monkeypatch.setenv(name, str(pinned.fixture.home))
+    git = _git_helper()
+    if ignored:
+        (pinned.repo / ".gitignore").write_text(f"{_ARMED}\n", encoding="utf-8")
+        git.git(pinned.repo, "add", ".gitignore")
+        git.git(pinned.repo, "commit", "-q", "-m", "Sample ignore file")
+    assert git.run(pinned.repo, "check-ignore", "-q", _ARMED).returncode == (0 if ignored else 1)
     monkeypatch.syspath_prepend(str(_SCRIPTS))
     spec = importlib.util.spec_from_file_location("ucg_driver_over_aborts", _SCRIPTS / "drive_epic.py")
     driver = importlib.util.module_from_spec(spec)
@@ -831,6 +849,7 @@ def _driven_over_aborts(pinned: _Pinned, monkeypatch, left=None) -> list[_Seen]:
     named = ["--project-root", str(pinned.repo), "--impl-artifacts", str(artifacts)]
     start = [str(pinned.script.with_name("preflight_check.py")), *named, "--assert-armed", "--story", _FIRST]
     seen: list[_Seen] = []
+    said = io.StringIO()
 
     def spawn(command, cwd, timeout=None) -> int:
         session = {"session_id": f"sample-spawned-session-{len(seen)}"}
@@ -844,10 +863,11 @@ def _driven_over_aborts(pinned: _Pinned, monkeypatch, left=None) -> list[_Seen]:
         return 1
 
     monkeypatch.setattr(driver, "spawn", spawn)
-    summary = driver.drive(epic="61", project_root=pinned.repo, impl_artifacts=artifacts, out=io.StringIO())
+    summary = driver.drive(epic="61", project_root=pinned.repo, impl_artifacts=artifacts, out=said)
     # Each retry is of the same story, over a tree nothing landed in, until the driver has none left.
-    assert (summary["stopped_because"], summary["driven"], len(seen)) == (driver.STOP_NO_TERMINAL, [_FIRST], 1 + driver.DEFAULT_MAX_ABORT_RETRIES)
-    return seen
+    spawned = 1 + (driver.DEFAULT_MAX_ABORT_RETRIES if ignored else 0)
+    assert (summary["stopped_because"], summary["driven"], len(seen)) == (driver.STOP_NO_TERMINAL, [_FIRST], spawned), said.getvalue()
+    return seen, said.getvalue().splitlines()
 
 
 def _main_moved(pinned: _Pinned) -> None:
@@ -859,7 +879,7 @@ def _main_moved(pinned: _Pinned) -> None:
 
 @pytest.mark.parametrize("case", ["the-session-gone-with-no-word", "seeded-a-protected-branch-moved-as-it-went"])
 def test_abort_then_retry_zero_reds(case, pinned, monkeypatch):
-    seen = _driven_over_aborts(pinned, monkeypatch, _main_moved if case.startswith("seeded") else None)
+    seen, _said = _driven_over_aborts(pinned, monkeypatch, _main_moved if case.startswith("seeded") else None)
     starts = [entry for entry in pinned.created() if entry["entry"] == "story-start"]
     # Each session left its start on record, in a run of its own, which the launch after it found gone.
     runs = [entry["run_id"] for entry in starts]
@@ -878,6 +898,15 @@ def test_abort_then_retry_zero_reds(case, pinned, monkeypatch):
             assert seen[retry].failing == [red["check"] for red in starts[retry]["reds"]] == ["branch_tips"]
         else:
             zero_reds(retry)
+
+
+def test_no_retry_over_a_settings_file_nothing_ignores(pinned, monkeypatch):
+    """The launch of the session itself wrote that file, and the driver takes it for work the session left in the tree."""
+    seen, said = _driven_over_aborts(pinned, monkeypatch, ignored=False)
+    _passes(seen[0])
+    assert [line.partition("dirty: ")[2] for line in said if "dirty: " in line] == [f"?? {_ARMED}"], said
+    [stopped] = [line for line in said if ": stopped: " in line]
+    assert stopped.endswith("(not retried: the tree is not in a safe re-spawn state)"), stopped
 
 
 # ---------------------------------------------------------------------------
