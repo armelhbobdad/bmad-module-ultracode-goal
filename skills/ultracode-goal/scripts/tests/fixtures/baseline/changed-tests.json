@@ -2005,6 +2005,151 @@
       },
       "outside": "fbddb4fac2f5db5c883807311b503b826ab5a08ad6f1348ba2cc672c724e71b5",
       "words": "the reader of a story's sidecar and the two kinds a resume does not stop on moved from preflight_check.py to lib/escalations.py, so the case reads them from that module's table, where it searched the text of preflight_check.py, and checks that preflight_check.py takes the reader from there and names no kind itself; the two kinds, and the third a resume stops on, are as they were"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_eval.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "e550c7e15ff35c8816fe498856216cacfd32450da544f4f394731f2cafedda63",
+      "words": "a per-story call answers NOT_EVALUATED while the pin library reads the pin of its repository as broken: four test functions are added, on that answer, on the call with the state no longer read, on the way out its reason names and on a folder in no repository, with the helpers that pin a throwaway repository and make the call; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_eval_rollup.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "63e3ea931507795d9b7aea4e7612a49795a7e971b16459c0c5ed1a077f27f272",
+      "words": "a roll-up and an epic-level call answer from their gate files whatever the pin reads as: one test function is added that holds both to it, with the calls and the answers it compares, and the file imports pytest for its parameters; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_red_ids.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "885042e9c6736304cfa418e6863816eac2dbbb327c5e77d0625b60a2612c8a66",
+      "words": "the vocabulary gains the integrity RED of a damaged pin, so the pinned list of the kinds no close can drop, which one test function runs over, holds it too"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_red_ids.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "16002e6526385196d06909777ec16945f8e96f806fd5e4953203bf81c474fe00",
+      "words": "the vocabulary gains the integrity RED of a changed run record, so the pinned list of the kinds no close can drop, which one test function runs over, holds it too"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "92c1ac39f84a1550011074a49205c19f581afc680aabe165a302ecbc0a4f7565",
+      "words": "the table the writer check reads holds the skill's new sentence, that eight steps have a kind so far, the tip ruling among them, in the place of the one that said seven have; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_red_ids.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "7420d834699e73b38119a94d9559dd1c01d5c4f3ac9d6f2e48ac0190e751948b",
+      "words": "the vocabulary gains the integrity RED of a lost tip record, so the pinned list of the kinds no close can drop, which one test function runs over, holds it too"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "978047ac5affccab9efac887a0674a1ca7655b8761d4ad8b831cef7d3baac18d",
+      "words": "the table the writer check reads holds the skill's new list of the integrity REDs, a lost tip record among them, in the place of the one that ended with a tip move; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "fd5ced4069cf2675535102647b7dd53c5ffa0357c62643ee34d58a88993093b6",
+      "words": "the preflight sentence on the resolved values gains the commands the launch writes an allow rule for, so its digest in the reviewed list follows; it still names the turn ceiling as a value for the record"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "reviewed list extended"
+      ],
+      "outside": "b9aed98969cb8f49dd01cdbd2cdb364beb44a18fc69c6dc4a0d2934b877b6f36",
+      "words": "two preflight sentences changed, so the reviewed list follows: the one on the resolved values gains the commands the launch writes an allow rule for, and the one on a refused settings write says that step 5 writes the allowlist, as the hooks, only where no launch pinned the repository; neither names the evidence commit or a hook's rejection of a commit"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_eval.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "b1a3e427da69983ee3ed5d1acac579541852cc6da1263825757893c276f71f79",
+      "words": "the per-story call over a broken pin gains two cases, one in a moved folder and one in a copied one, and one test function is added on a sound repository inside a broken one; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_red_ids.py",
+      "done": [
+        "extended",
+        "helpers changed"
+      ],
+      "outside": "cf68529cc1c015ae265e87c8cf2d201b1fa056543db33cf7fb81737236f02048",
+      "words": "the pinned list of the kinds no close can drop is held to what a story start prints: a new helper reads the kinds from the checks of the script, and a test function added beside the list compares the two; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_ucg_resolve_skill.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "a3cec311e6bb568fc9e945d4d5995ac0a6711f7b45eac4e42036c91aa5bf96ef",
+      "words": "the table of the close step's sentences pins the start of the list of the kinds no close can drop, and no longer the list with its four exits: test_integrity_kinds_in_texts.py holds the whole list, each kind with what ends it, against the table in launch_steps.py; no test function changed; the hooks route's sentence beside the resume rule points to the one list of the reasons that are the operator's to fix, where it named two of them, so the pinned sentence follows; no test function the record holds changes"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_gate_worktree_delta_prose.py",
+      "done": [
+        "helpers changed",
+        "reviewed list extended"
+      ],
+      "outside": "a780f7ed68805c98a9b9db99021cc64c37974250746698fbe2e76023bd5c46cf",
+      "words": "the list of reviewed sentences holds the new text of two of them: the preflight one on a launch due on an unfinished segment, which no longer says what a launch may do over a damaged pin, and the troubleshooting one on a setting that keeps the hooks from running, which names more of them; neither speaks of the evidence commit; four reviewed sentences hold their new digests: what exit 0 of the re-assertion sweep asserts names the pin, the run record, what can silence the hooks and the tip record too; a fix that writes the settings file is one of a repository no launch pinned; the hooks route names the file a merge goes to in a linked worktree; and the hooks bullet says what an edit by hand leaves red. None names the evidence commit; the status skill's table of rows now says that the approvals saved since the launch are told against the local settings files, and the reviewed sentence before the table takes the rows in, so its digest follows; it says nothing of a hook's rejection"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_turn_bound_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "301796dff24a10340854322d9482cfd7cf7a18b8f39bb242c9e6dd7748d97967",
+      "words": "execute.md's precondition says where a missing allow rule sends the run, so its digest on the reviewed list follows; what it says of the turns the Stop hook books is as it was"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_hook_onfailure_prose.py",
+      "done": [
+        "helpers changed"
+      ],
+      "outside": "01091c8dddb8932cba63f57fc795117dda45866013fd0dd6d659a3589749b94e",
+      "words": "the hooks route of execute.md points to the one list of the reasons that are the operator's to fix, and the troubleshooting page names each kind, where both named two of them, so two sentences of the table that test_a_resume_re_arms_only_once_no_operators_reason_stands_beside_it reads follow; the sentence of preflight.md's Hooks bullet on a guard item without the key points to the one list of the reasons that are the operator's to fix, where it named two of them, so the first sentence of the table that test_a_resume_re_arms_only_once_no_operators_reason_stands_beside_it reads follows"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/test_preflight_assert_armed.py",
+      "done": [
+        "changed",
+        "helpers changed"
+      ],
+      "test_functions": {
+        "test_the_module_docstring_says_an_operator_s_reason_goes_first": "2993d94a6e8823d62d87adc9622036709e66fd824e41b00f42f7d116ee5fb34c"
+      },
+      "outside": "c28da76278a095c1557d82c9ffb841be76647e67be02eada95ef94ba69cf4fc3",
+      "words": "a hooks reason of the assertion, and the module docstring beside it, point to the one list of the reasons that are the operator's to fix, where each named two of them, so the pinned words follow"
+    },
+    {
+      "file": "skills/ultracode-goal/scripts/tests/fixtures/ucg_status/status_render_writes.py.txt",
+      "done": [
+        "regenerated"
+      ],
+      "sha256": "1f8a4a9e54ab578fc562ea41155ce6fad423e4b7cdf1dd3e82845ffccb1ea90d",
+      "words": "the shipped renderer plus its one added write, made again after the renderer's texts on the boundary summary changed: they name the local settings files the approvals saved since the launch are told against"
     }
   ]
 }

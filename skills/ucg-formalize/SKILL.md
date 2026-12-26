@@ -43,7 +43,8 @@ scripts hold the stop.
   then `-I -S -B`), `{ucg-root}` is the folder whose `scripts/hooks/guard_pretooluse.py`
   that command names, its single quotes removed as a shell splits words: the armed guard
   lets a kernel call run from that copy alone, and an installed project holds two.
-  Elsewhere it is `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
+  In a linked worktree whose own file holds no such command, that is the command in the
+  main checkout's file. Where neither file holds one in that form, it is `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
   `{project-root}/skills/ultracode-goal` in a source checkout of the module itself, the
   first of those two that exists. Resolve it once and qualify every script path with
   it, so `{ucg-root}/scripts/…` and `{ucg-root}/customize.toml` resolve from any cwd.
@@ -92,7 +93,10 @@ scripts hold the stop.
   in every kernel call exactly as preflight prints the quoted form (`start_path_quoted`):
   bare when `shlex.quote` leaves it bare, else in single quotes, with an empty quote pair
   (`''`) between a character past ASCII and an ASCII digit right after it (`第''3`), as
-  UCG's hook commands spell it too. When that command is
+  UCG's hook commands spell it too. In a linked worktree whose own file holds no such
+  command, read it from the main checkout's; and in every checkout the `{ucg-root}` of
+  every kernel call is the folder whose scripts that command names, since the guard lets
+  through only the scripts of its own copy. When that command is
   absent or in 8.0.0's form (`uv run` and the script, after any `KEY='value'` words), use
   the first-launch form, `uv run {ucg-root}/scripts/<name>.py`. Where a script refuses the
   first-launch form because a launch pinned the repository, take the start path from the

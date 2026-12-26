@@ -107,22 +107,26 @@ class Runs:
         checkout: object = None,
         **changed,
     ) -> dict:
-        """What a launch at the time `at` writes, its launch entry and, with `record`, its run record, which alone names
-        `checkout`, `changed` in both alike; the record."""
+        """What a launch at the time `at` writes, its launch entry, which repeats the fields of the record a launch repeats
+        there (the library's LAUNCH_FIELDS), and, with `record`, its run record, `changed` in both alike; the record."""
         stamp = at.replace("-", "").replace(":", "")
-        repeated = {
+        run = {
+            "schema": 1,
             "run_id": f"epic-{epic}-{stamp}",
             "segment": _SEGMENT,
+            "epic": epic,
             "session_id": session,
             "pid": process[0],
             "start_time": process[1],
+            "checkout": str(checkout or self.checkout),
             "mode": "attended",
+            "claude_code_version": "2.1.295",
+            "gate_profile": "light",
             "written_at": at,
             **changed,
         }
+        repeated = {name: run[name] for name in (*library().LAUNCH_FIELDS, *changed)}
         self.add_to_chain({"entry": "run-launch", **repeated, "pin_digest": "0" * 64})
-        others = {"epic": epic, "checkout": str(checkout or self.checkout), "claude_code_version": "2.1.295", "gate_profile": "light"}
-        run = {"schema": 1, **repeated, **others}
         if record:
             library().write_run_record(self.common_dir, run)
         return run

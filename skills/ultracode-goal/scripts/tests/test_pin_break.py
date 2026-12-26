@@ -17,6 +17,8 @@ under the same segment, with one pin-history entry that holds the three.
   `test_carrier_entry_appended`: what the launch that consumes the entry writes;
   `test_break_consumed_once`: that launch holds the entry's sha256, so the next
   preflight launches nothing and leaves the pin as it is.
+- `test_the_remote_a_break_records`: the three fields of the remote its entry
+  holds, as the launch's entry does.
 - `test_tip_and_count_continue`: the tip record and the count of gated stories
   go on across a pin break, shown with a story started after it.
 - `test_class_values` and `test_answer_form`: the two classes the step takes, and
@@ -83,7 +85,20 @@ from pathlib import Path
 import pytest
 
 import summary_records
-from launched_run import _FIRST, _LATER, _Pinned, _SCRIPTS, _SECOND, _THIRD, _changed_files, _copy_of_scripts, _records, _stand_in, _time_in
+from launched_run import (
+    _FIRST,
+    _LATER,
+    _Pinned,
+    _SCRIPTS,
+    _SECOND,
+    _THIRD,
+    _changed_files,
+    _copy_of_scripts,
+    _git_helper,
+    _records,
+    _stand_in,
+    _time_in,
+)
 from test_epic_close import _Closable
 from test_rearm import _TYPED, _break, _rearm, _ucg_commands, _with_found, _without_run_values
 from test_resolve_refusals import _NEW_SESSION, _answer, _refusal_problems
@@ -331,9 +346,44 @@ def test_carrier_entry_appended(launch_repository, tmp_path):
     assert all(entry["segment"] == pinned.segment and entry["pin_history_hashes"] == carried for entry in (opened, written, closed))
     assert opened["pin_digest"] == written["pin_digest"] == _pins(pinned)[0]["pin_digest"]
     assert closed["consumed_step_log_entries"] == [_digest(ruling)]
+    assert (opened["armed_checkout"], opened["armed_place"]) == (os.path.realpath(pinned.repo), ".")
     # The current segment's record carried the hash before either copy held the line.
     appended = [call for call in json.loads(trace.read_text(encoding="utf-8")) if call["path"] in map(str, _histories(pinned))]
     assert len(appended) == 2 and all(carried[0] in call["carried"] for call in appended)
+
+
+_KEPT, _MOVED, _LOGIN = "https://code.invalid/sample.git", "https://other.invalid/sample.git", "sample-user:sample-token@"
+# Each remote a pin break finds: what git is told after the launch, where one stood named `origin` at _KEPT, given with a
+# user and a token; and the name, the address and the `--get-url` value the entry of the break holds.
+_REMOTES = {
+    "as-the-launch-found-it": ([], ("origin", _KEPT, _KEPT)),
+    "at-another-address": ([("remote", "set-url", "origin", f"https://{_LOGIN}other.invalid/sample.git")], ("origin", _MOVED, _MOVED)),
+    "with-a-rewrite-rule": (
+        [("config", f"url.https://{_LOGIN}other.invalid/.insteadOf", f"https://{_LOGIN}code.invalid/")],
+        ("origin", _KEPT, _MOVED),
+    ),
+    "with-another-name": ([("remote", "rename", "origin", "sample-renamed")], ("sample-renamed", _KEPT, _KEPT)),
+    "with-none": ([("remote", "remove", "origin")], (None, None, None)),
+}
+
+
+@pytest.mark.parametrize("case", list(_REMOTES))
+def test_the_remote_a_break_records(case, launch_repository, tmp_path):
+    """Its entry holds the three fields of the remote as the launch's does, as git gives them by then, and with no user and
+    no token; the launch's own stay as they were."""
+    git = _git_helper().git
+    git(launch_repository.repo, "remote", "add", "origin", f"https://{_LOGIN}code.invalid/sample.git")
+    pinned = _Pinned(launch_repository, tmp_path)
+    told, held = _REMOTES[case]
+    for words in told:
+        git(pinned.repo, *words)
+    _broken(pinned)
+    fields = ("remote_name", "remote_address", "remote_get_url")
+    entries = {entry["entry"]: entry for entry in _entries(_segment_file(pinned))}
+    assert set(fields) <= set(entries["pin-break"])
+    assert tuple(entries["pin-break"][field] for field in fields) == held
+    assert tuple(entries["launch"][field] for field in fields) == ("origin", _KEPT, _KEPT)
+    assert not any("sample-user" in text or "sample-token" in text for text in map(json.dumps, entries.values()))
 
 
 # A copy of preflight whose pin break leaves the sha256 of each step-log entry it consumes out of its closing entry.

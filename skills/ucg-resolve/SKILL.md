@@ -47,7 +47,8 @@ scripts hold the stop.
   then `-I -S -B`), `{ucg-root}` is the folder whose `scripts/hooks/guard_pretooluse.py`
   that command names, its single quotes removed as a shell splits words: the armed guard
   lets a kernel call run from that copy alone, and an installed project holds two.
-  Elsewhere it is `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
+  In a linked worktree whose own file holds no such command, that is the command in the
+  main checkout's file. Where neither file holds one in that form, it is `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
   `{project-root}/skills/ultracode-goal` in a source checkout of the module itself, the
   first of those two that exists. Resolve it once and qualify every script path with
   it, so `{ucg-root}/scripts/…` and `{ucg-root}/customize.toml` resolve from any cwd.
@@ -73,7 +74,10 @@ scripts hold the stop.
   in every kernel call exactly as preflight prints the quoted form (`start_path_quoted`):
   bare when `shlex.quote` leaves it bare, else in single quotes, with an empty quote pair
   (`''`) between a character past ASCII and an ASCII digit right after it (`第''3`), as
-  UCG's hook commands spell it too. When that command is
+  UCG's hook commands spell it too. In a linked worktree whose own file holds no such
+  command, read it from the main checkout's; and in every checkout the `{ucg-root}` of
+  every kernel call is the folder whose scripts that command names, since the guard lets
+  through only the scripts of its own copy. When that command is
   absent or in 8.0.0's form (`uv run` and the script, after any `KEY='value'` words), use
   the first-launch form, `uv run {ucg-root}/scripts/<name>.py`. Where a script refuses the
   first-launch form because a launch pinned the repository, take the start path from the
@@ -144,10 +148,10 @@ real answer.
 `{ucg-root}/scripts/resolve_write.py` is the one writer of the step log and of the records
 an attended step writes. It writes a step's records, then the step-log entry that names
 them, and a record no entry names counts for nothing. Each step this script records names
-its kind, and seven have a kind so far, the pin break, the boundary declaration, the
-broken-state ruling, a preflight RED's close, the grant of more rounds, the amendment close
-and the planning-change close below: the answers of the pending decisions go where section 3
-says. For a step that has a kind:
+its kind, and eight have a kind so far, the pin break, the boundary declaration, the
+broken-state ruling, the tip ruling, a preflight RED's close, the grant of more rounds, the
+amendment close and the planning-change close below: the answers of the pending decisions go
+where section 3 says. For a step that has a kind:
 
 1. Write the operator's answer word for word, with the Write tool, to
    `.resolve-answer.txt` in the run's own folder, or in
@@ -194,6 +198,10 @@ boundary (the guard refuses the call in mid-story), and for two classes only:
   guarded commit or a landing, or lets a P0 criterion defer.
 - `stops-every-story`: a defect that stops every story of the segment.
 
+A changed address of the remote the launch recorded is of the class `stops-every-story`: every
+story start after a protected branch went forward stops on it until a re-pin records the new
+address.
+
 Ask the operator for three things, and choose or word none of them yourself: the class, the
 story boundary (the key of the story the break stands after, or their own words where no
 story of the segment has closed), and their ruling, on as many lines as they give it. The
@@ -239,8 +247,11 @@ the operator the two counts it holds, and whether it is marked `short`.
 
 The script refuses the declaration while the run of another open session is in the middle of
 a story, the session you left for a new one included, and its line on stderr names that run.
-Where the line says that a declaration stands already, or that a launch is due, do not make
-the same call again: show the operator that line, which names the way out.
+It refuses too while an integrity incident of a branch is open, which the operator accepts
+through the tip ruling below first, and while the latest story start could not judge a move of
+a branch, or judged no branch at all: its line names the way out, and the run makes that story
+start again before the declaration. Where the line says that a declaration stands already, or that a launch is due,
+do not make the same call again: show the operator that line, which names the way out.
 
 ### A broken pin: `broken-state-ruling`
 
@@ -276,6 +287,82 @@ a new Claude Code session opened there. In a copied folder UCG's hook commands n
 original's skill folder until that launch, which arms the skill copy that lies in the folder,
 where it holds one: `{ucg-root}` is the original's until then, as Conventions says.
 
+### A branch that moved with nothing to explain it: `tip-ruling`
+
+This step is for an operator a story start sent here for it, with a reason that starts with
+`unexplained-tip-move`: an Epic branch the segment's records name, whichever is checked out, a
+protected branch, or the copy the last fetch left of one of them on the remote, moved in a way
+nothing explains. The start recorded that move as one integrity incident of the segment, and
+every later start is RED for it until the operator accepts where the branch stands. First write
+`accept:` alone to the answer file and make the call above with the kind `tip-ruling`. It
+records nothing, exits 2, and prints each open incident (the ref, the commit it moved from and
+the one it moved to, and why nothing explains the move) and the one line the call takes for each
+ref.
+
+A reason with that start which says itself that it is no integrity incident is not for this
+step: it names its own way out (a `git fetch`, a login, an address put back or a re-pin), and no
+ruling clears it. Show the operator that way out, and have the story start made again after it.
+
+Show the operator that text as printed, and tell them what a ruling does and does not do:
+
+- The incident stays counted in the segment's record, whatever they answer.
+- The ruling closes no escalation. Where the stopped story has an escalation sidecar, it stays
+  open after the ruling, and the next resume still stops at `decision-pending`: that sidecar is
+  an item of its own in this pass (section 1), closed as section 3 says.
+- The ruling accepts each ref they name at the commit printed for it, the one the latest story
+  start found there, and accepts no later move: a branch that moves again is a new incident.
+- A ref they do not name keeps its RED.
+- They can put a branch back first, by hand, and then have the story start made again. That way
+  back is a move too, so the start records it, and the ruling then accepts the commit the
+  branch is back at.
+
+Ask which of the refs they accept, and for their own words on it. Choose no ref and no commit
+for them, and word none of their answer. The answer file holds one `accept:` line for each ref
+they accept, as the call printed it, with `none` in the place of the commit for a ref that is
+gone, and their words below:
+
+```
+accept: <ref> <commit>
+<the operator's words>
+```
+
+Then make the call again. Exit 0 prints the ruling's record beside the step-log entry, and the
+next story start is not RED for those refs. Exit 2 prints the same list, and last what the
+answer lacks: ask the operator for that. Where it says that the latest story start found the
+branch at another commit, change no commit to make the answer fit: have the story start made
+again first, which records where the branch stands, and show the operator the new list. Where
+the line on stderr says that the segment holds no open incident, do not make the same call
+again: show the operator that line.
+
+The same step answers a story start whose reason starts with `lost-tip-record`: the segment's
+tip record, which holds where each branch stood and which stories started, is gone, does not
+read, or no longer opens with the entry the segment's launch wrote. Every story start is RED
+for that until a ruling writes the record anew. Make the same first call, with `accept:` alone.
+It records nothing, exits 2, and prints why the record is lost and one line for each ref, with
+the commit it stands at now: the Epic branch the segment was launched for, each protected
+branch, each other Epic branch that is there of a run launched in the segment, the branch
+checked out where it is an Epic branch, and the copy the last fetch left of each. Show the
+operator that text as printed, and tell them what this ruling does and does not do:
+
+- It accepts whatever those branches did while no record could tell. A branch they want put
+  back goes back first, by hand: then make the first call again, for the new list.
+- It takes a line for every ref, as printed. One left out, or a branch that moved since the
+  list was printed, has the answer refused, with the new list.
+- Nothing is taken over from the lost record. Its story starts count nothing, neither for a
+  story's failed rounds nor for the segment's gated stories, and the open incidents and the
+  remediation commits it held are told nowhere any more.
+- What stands in its place is moved aside in the same folder and never deleted: `kept`, in what
+  the call prints, is the name it has then.
+
+Ask them whether they accept the whole list, and for their own words on it. The answer file
+holds every line as printed, and their words below. Exit 0 prints the new record's entry beside
+the step-log entry, and the next story start goes on, with one line that says that the story
+starts of the lost record count nothing. While the record does not read, the guard refuses this
+call from a session whose own run is open, whatever story it is on: answer from a new Claude
+Code session then. Where the line on stderr says that the launch of the segment did not
+complete, do not make the same call again: show the operator that line, which names the launch
+that is due.
+
 ### A preflight RED's close: `red-close`
 
 This step records the `close` of a preflight RED (section 3): preflight drops a RED only
@@ -295,13 +382,18 @@ names the RED under `red_id`, and no other record, and changes no file under
 `red_ids.py --from-sidecar`: it drops the RED from `.preflight-reds.json`, and the next
 preflight's scan does not raise it again.
 
-No close drops an integrity RED, one of the kind `pin-mismatch`, `hook-silencer` or
-`unexplained-tip-move`. The call refuses a close of one, exit 2, and preflight ignores such
-a close all the same. Tell the operator its exits instead: restoring the input, a re-pin, a tip
-ruling or a readable code host. Exit 2 also names the form, where the first line names no
-RED id or no answer follows it: ask the operator for what is missing, write the answer in
-that form and call again. Where the line on stderr says that the step log closes that RED
-already, do not make the same call again: re-apply the override, which drops it.
+No close drops an integrity RED, a finding of a story start of one of these kinds, each with
+what ends it: `pin-mismatch` (the input restored as it was, or a re-pin), `damaged-pin` (the
+pin's files restored as they were, or a broken-state ruling and the launch after it),
+`hook-silencer` (what keeps UCG's hooks from running taken away), `unexplained-tip-move` (a
+tip ruling, or a readable code host), `changed-run-record` (a run launched from a new Claude
+Code session) and `lost-tip-record` (a tip ruling, or the segment launch that is due). The
+call refuses a close of one, exit 2, and names what ends it, which you tell the operator;
+preflight ignores such a close all the same. Exit 2 also names the form, where the first
+line names no RED id or no answer follows it: ask the operator for what is missing, write
+the answer in that form and call again. Where the line on stderr says that the step log
+closes that RED already, do not make the same call again: re-apply the override, which drops
+it.
 
 On a repository no segment launch has pinned, UCG's guard writes no handoff slot for this
 call, so the script refuses it: a RED raised there, by a preflight whose segment launch a
@@ -429,8 +521,16 @@ limit stops are not known: that is never an empty list. On a repository no segme
 pinned, the script refuses this call too, and no stop is pending there, since a story start
 records none before that launch.
 
+**A branch that moved, or a lost tip record, is pending too** where a story start stopped on
+one: the decision log, or the stopped story's sidecar, holds a reason that starts with
+`unexplained-tip-move` or `lost-tip-record`. No artifact of the three above lists the open
+incidents. The first call of the step `tip-ruling` above does, with `accept:` alone in the
+answer file: it records nothing and prints each one, or says that the segment holds none. Make
+it wherever a story start stopped on such a reason, and present what it prints as one item, with
+the ruling as its answer. A sidecar of that story is an item beside it.
+
 **Every pending item is keyed by a stable `id`**, but a limit stop with no sidecar, which its
-`stop_sha256` names.
+`stop_sha256` names, and a branch that moved, which its ref and its two commits name.
 
 **For a preflight RED, read the `id` off the sidecar entry, never re-derive it.** Each
 entry in `.preflight-reds.json` carries its own minted `id`, written there by the preflight

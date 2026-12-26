@@ -37,8 +37,14 @@ the one left is of the same second, since the time in it is the one a boundary
 pass is measured from.
 
 It refuses a segment whose launch did not complete, a second declaration before a
-launch consumed the first, a record it needs that is absent or does not read, and
-a live run of another session in the middle of a story.
+launch consumed the first, a tip record that is lost (``tip_record`` in
+``lib/launch_steps.py``), whose way out is the tip ruling, any other record it
+needs that is absent or does not read, and a live run of another session in the
+middle of a story, told live as a launch tells it: by the latest process the run
+recorded (``ucg_records.process_of_another``). It also refuses while an integrity
+incident of a branch is open, or while the segment's latest story start holds a
+move it could not judge or judged no branch at all: the launch after a declaration
+takes each branch where it stands, so nothing would tell of either any more.
 
 ``mark_short(common_dir, segment)`` is what a launch asks of the segment it ends
 where no declaration counted its stories: one the operator declared by hand, or a
@@ -97,17 +103,21 @@ class Written(NamedTuple):
 
 def declaration(common_dir, session_id: str) -> tuple[str, list[Written]]:
     """The segment a boundary declaration of the session `session_id` ends, and the records it writes, in order. Raises
-    DeclarationRefused, DeclarationSpent, record_io.RecordError or OSError before anything is written."""
+    DeclarationRefused, DeclarationSpent, record_io.RecordError, ucg_records.UnreadRecord or OSError before anything is
+    written."""
     import preflight_check  # noqa: PLC0415  (a script of the folder above, on sys.path)
 
     segment = _current(common_dir)
     _refuse_a_launch_that_is_due(common_dir, segment)
-    tip = record_path("tip-record", common_dir, segment_id=segment)
-    _lines(common_dir, tip, ucg_records.TIP_SCHEMA)
+    found = launch_steps.tip_record(common_dir, segment)
+    if found.lost is not None:
+        raise DeclarationRefused(launch_steps.lost_tip_record(common_dir, segment, found).replace(". Way out: ", ". The way out: ", 1))
+    tip, held = found.path, found.entries
     launched = _lines(common_dir, _segment_log(common_dir, segment, pin_common.LAUNCH_PLAN_ROWS), 1)
     epic = launched[-1].get("epic")
     if not isinstance(epic, str) or not epic:
         raise _lost(common_dir, f"{_segment_log(common_dir, segment, pin_common.LAUNCH_PLAN_ROWS)}: its last entry names no Epic")
+    _refuse_an_open_move(common_dir, segment, held)
     _refuse_another_run_in_mid_story(common_dir, session_id)
     now, shared = record_io.utc_time(), {record_io.SCHEMA_KEY: 1, "segment": segment}
     rows = preflight_check.end_plan_rows(common_dir, segment, epic, Path(launch_steps.top_level(os.getcwd())))
@@ -205,6 +215,30 @@ def _refuse_a_launch_that_is_due(common_dir, segment: str | None) -> None:
         )
 
 
+def _refuse_an_open_move(common_dir, segment: str, entries: list[dict]) -> None:
+    """Raise DeclarationRefused where the end of `segment`, whose tip record holds `entries`, would drop a move of a branch:
+    an open incident, or a move its latest story start could not judge, as one that judged no branch could not."""
+    import preflight_check  # noqa: PLC0415  (a script of the folder above, on sys.path)
+
+    incidents, story, lines = preflight_check.tips_left_open(common_dir, segment, entries)
+    said = []
+    if incidents:
+        moves = (f"{held['ref']} moved from {held['from'] or 'none'} to {held['to'] or 'none'}: {held['why']}" for held in incidents)
+        said.append(
+            f"a declaration drops no integrity incident of a branch, and the segment {segment} holds {len(incidents)} open: "
+            f"{'; '.join(moves)}. The way out: a tip ruling in `/ucg-resolve`, by which the operator accepts the commit the latest "
+            "story start found there"
+        )
+    if lines:
+        said.append(
+            f"the latest story start of the segment {segment}, of the story {story}, could not tell whether a move of a branch is an "
+            "integrity incident, and the launch after a declaration takes each branch where it stands, so nothing would tell of that "
+            f"move any more: {'; '.join(lines)}. Then have that story start made again, which judges the move"
+        )
+    if said:
+        raise DeclarationRefused("; ".join(said))
+
+
 def _open_launches(common_dir) -> list[dict]:
     """The launch entry of each open run, each naming its run and its segment, once every file a reader of theirs opens was
     looked at: the run-history chain, each tip record, and the record of each of those runs."""
@@ -232,20 +266,24 @@ def _open_story(common_dir, launch: dict) -> str | None:
 
 
 def _refuse_another_run_in_mid_story(common_dir, session_id: str) -> None:
-    """Raise DeclarationRefused where a run whose process is live, and is not the caller's own, is in the middle of a
-    story. The guard refuses the caller of its own run there, before this script starts."""
+    """Raise DeclarationRefused where a run that is not the caller's own goes on in a live process, the one a launch judges
+    it by (ucg_records.process_of_another), and is in the middle of a story. The guard refuses the caller of its own run
+    there, before this script starts."""
+    import run_launch  # noqa: PLC0415  (a script of the folder above, on sys.path)
+
     caller = ucg_records.walk_to_claude().ancestor
-    busy = []
-    for launch in _open_launches(common_dir):
-        if ucg_records._names_session(launch, {"session_id": session_id}, caller):
+    busy, still_open = [], _open_launches(common_dir)
+    launches = ucg_records._launches(launch_steps.read_log(record_path("run-history", common_dir), run_launch._CHAIN_SCHEMA))
+    for launch in still_open:
+        # The session alone tells the caller's own run here: which process a run goes on in is asked next.
+        if ucg_records._names_session(launch, {"session_id": session_id}, None):
             continue
+        process = ucg_records.process_of_another(common_dir, launch, launches[launches.index(launch) + 1 :], caller)
         # A process that is gone, or that cannot be told, holds nothing open.
-        story = _open_story(common_dir, launch) if ucg_records.process_liveness(launch.get("pid"), launch.get("start_time")) else None
+        story = _open_story(common_dir, launch) if process is not None and ucg_records.process_liveness(*process) else None
         if story is not None:
             busy.append(f"the run {launch['run_id']} of the session {launch.get('session_id')} is in the middle of the story {story}")
     if busy:
-        import run_launch  # noqa: PLC0415  (a script of the folder above, on sys.path)
-
         ends = start_check.printed_command(run_launch.__file__, "run_launch.py")
         raise DeclarationRefused(
             f"{'; '.join(busy)}, and the declaration would end the segment under it. The way out: let that session finish the "

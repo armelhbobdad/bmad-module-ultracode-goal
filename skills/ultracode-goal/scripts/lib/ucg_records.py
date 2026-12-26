@@ -143,7 +143,15 @@ one that record lies in. ``read_run_record`` reads one run's, None where it is
 missing, cannot be read or is malformed, and ``run_records`` every one that
 reads. ``launched_record`` reads the one a launch entry of the run-history chain
 stands for, and a record that differs from its entry is lost, as a missing one
-is.
+is: the entry repeats the fields that say whose run it is, its Epic, its checkout
+and its gate profile (``LAUNCH_FIELDS``).
+
+A segment's record holds the folders of one checkout, the one its hooks were armed
+in when they were recorded. ``workflow_values(entries, checkout)`` gives the run
+values of such a record as a run launched in ``checkout`` reads them, each folder
+of the project at its place there: here, in the guard and in the Stop hook, which
+hold it line for line. ``checkout_top`` tells the top of an armed checkout, also of
+one that is gone.
 
 Which session belongs to which run, and whether the run rules apply to a
 session, are two questions with one answer each, here and in the guard, which
@@ -163,12 +171,20 @@ its ``session_id``, and the session's ``claude`` process:
   Epic-close record it reads ``epic``, the Epic id as the run record holds it,
   and ``written_at``.
 
+Two more questions are a story start's alone, and the hooks hold no copy of
+them. ``session_run`` is the run the session belongs to where the record of that
+run is lost, which ``run_of`` passes over: it asks the launch entries first.
+``record_fault`` says why the record a launch entry stands for is not the one
+its launch wrote: what ``launched_record`` refuses, with each field that differs
+or the words for what else is wrong.
+
 A segment's tip record, ``tip/<segment id>.jsonl``, holds one story-start entry
 for each story start ``preflight_check.py --assert-armed`` made. Such an entry
-names the run, the story and, where no closing entry of the run carries it, the
-outcome of the story before it; a closing entry, which the end of a run leaves,
-names the run and the outcome of its last story. One a boundary declaration
-leaves (``lib/boundary.py``) names neither, so it ends no run and gates no story.
+names the run, the story, the ``claude`` process that made the call and, where no
+closing entry of the run carries it, the outcome of the story before it; a closing
+entry, which the end of a run leaves, names the run and the outcome of its last
+story. One a boundary declaration leaves (``lib/boundary.py``) names neither, so it
+ends no run and gates no story.
 The functions below read both kinds, and never ``.current-story``, a file the
 session writes. A record of theirs that cannot be read raises, naming the file
 and the way out:
@@ -206,17 +222,36 @@ and the way out:
   ``NO_GATE_CYCLE_STOP`` and ``SHRUNK_STOP`` the reasons a stop holds
   (``preflight_check.py`` says when each stops a start).
 
+Whether another session's run of another Epic is live in a checkout is asked in one
+place too, and no hook holds a copy of it. ``latest_process`` is the process a run is
+judged by: the one its latest story start records, since a session resumed in a new
+process goes on there, else the one of its launch. ``process_of_another`` is that
+process where the run goes on in it beside the one that asks: the launch and the
+boundary declaration (``lib/boundary.py``) both go by it. ``find_live_run`` finds the
+live run by the run-history chain, the Epic-close log and one reading of the process
+table for each run it comes to, and gives a line for each run that reading does not
+decide, which stops nothing. ``live_run_words`` says why no launch is made beside it,
+and the two ways on, for ``run_launch.py``, which refuses that launch, and for
+``preflight_check.py``, whose blocker holds the same words: a folder of its own for the
+second Epic, or this one once the first run has ended. Where a linked worktree is no
+way on, ``separate_clone`` is the first of them. The words name no address of a remote.
+
 ``read_regular`` reads the bytes of a record for these and the other readers of the
 library: of a regular file alone, looked at once it is open, so a pipe put in the
-place of a record holds no script and no hook.
+place of a record holds no script and no hook. ``text_nested_too_deep`` is the bound
+past which a reader that says why it reads no JSON text calls it nested too deep, the
+same on each Python and on every stack.
 
 Stdlib only, and, inside the functions that need them, ``lib/vocab.py`` for that
 bound and the step-log kinds that restart a story's count of failed rounds,
 ``lib/record_io.py`` for the writing of a run record and the one rule a log is
 read by, ``lib/ids.py`` and ``lib/launch_steps.py`` for a segment id's form and the
-reading of a tip record, the gate-start record and the step log, and
+reading of a tip record, the gate-start record and the step log,
 ``lib/pin_common.py`` for the segments in their order, a segment's record and the
-sha256 of an entry's line; POSIX only (``pwd``).
+sha256 of an entry's line, and, for the words of a live run alone,
+``lib/launch_steps.py`` and ``lib/settings_layers.py`` for where the project and
+UCG's hooks are, ``lib/git_call.py`` for the worktrees and the branches git lists and
+``lib/start_check.py`` for the quoting of a path; POSIX only (``pwd``).
 """
 
 from __future__ import annotations
@@ -429,8 +464,15 @@ def same_common_dir(first: str | os.PathLike, second: str | os.PathLike) -> bool
     return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
 
 
+def can_be_a_path(name: str) -> bool:
+    """Whether `name` can be the path of a file: it holds no NUL, and no character UTF-8 cannot write (a lone surrogate),
+    which no record UCG writes holds."""
+    return "\0" not in name and not any("\ud800" <= letter <= "\udfff" for letter in name)
+
+
 def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
-    """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read."""
+    """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read, or where
+    either can be no path."""
     path = common_dir_home(common_dir) / RECORD_KINDS["pin-copy-1"][1]
     try:
         record = json.loads(read_regular(path))
@@ -441,7 +483,7 @@ def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
     root, served = record.get("state_root"), record.get("common_dir")
     if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
         return None
-    return Path(root), served
+    return (Path(root), served) if can_be_a_path(root) and can_be_a_path(served) else None
 
 
 def state_root(common_dir: str | os.PathLike) -> Path:
@@ -885,8 +927,9 @@ RUN_END_ENTRY = "run-end"
 # The reason of the run-end entry a launch writes of a run whose process is gone, or cannot be told live from gone, as
 # lib/vocab.py names it; the end a run writes itself has none.
 SESSION_GONE = "session-gone"
-# The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost.
-LAUNCH_FIELDS = ("run_id", "segment", "session_id", "pid", "start_time", "mode", "written_at")
+# The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost. Whose
+# run it is, and what its stories' outcomes are read by: its Epic, its checkout and its gate profile.
+LAUNCH_FIELDS = ("run_id", "segment", "epic", "session_id", "pid", "start_time", "checkout", "mode", "gate_profile", "written_at")
 # The kind of each value the rules below read of a run record, its run id and its time apart.
 _RUN_RECORD_KINDS = {"schema": int, "epic": str, "session_id": str, "pid": int, "start_time": int}
 
@@ -940,11 +983,96 @@ def run_records(common_dir: str | os.PathLike) -> list[dict]:
 
 def launched_record(common_dir: str | os.PathLike, entry: dict) -> dict | None:
     """The record of the run the launch entry `entry` opened; None where it is lost: it does not read
-    (read_run_record), or it differs from the entry in a field the entry repeats."""
+    (read_run_record), or it differs from the entry in a field the entry repeats, its Epic, its checkout and its gate
+    profile among them. One that both hold alike, or both lack, does not differ."""
     record = read_run_record(common_dir, entry.get("run_id"))
     if record is None or any(record.get(name) != entry.get(name) for name in LAUNCH_FIELDS):
         return None
     return record
+
+
+# ---------------------------------------------------------------------------
+# The folders of a run
+# ---------------------------------------------------------------------------
+
+# The key an entry of a segment record holds run values under, and those of them that name a folder of the project.
+WORKFLOW_VALUES = "workflow_values"
+FOLDER_VALUES = ("implementation_artifacts", "test_artifacts", "trace_output_dir")
+# The keys an entry that arms UCG's hooks names the project root it armed them in under, by its real path, and the place
+# of that project below the top of its checkout, `.` at the top.
+ARMED_CHECKOUT_KEY = "armed_checkout"
+ARMED_PLACE_KEY = "armed_place"
+# What a run value names the project root of the run by.
+_PROJECT_ROOT_TOKEN = "{project-root}"
+
+
+def _real_path(path: object) -> Path | None:
+    """The real path of `path`, there or not; None where it is no absolute path as text, or one no path can hold."""
+    try:
+        return Path(os.path.realpath(path)) if isinstance(path, str) and os.path.isabs(path) else None
+    except ValueError:
+        return None
+
+
+def checkout_top(armed: str, place: object) -> Path:
+    """The top of the checkout that holds the project root `armed`, one an entry of a segment record armed, whose `place`
+    below that top the entry holds: `armed` without it, which is told of a checkout that is gone too. A place counts where
+    it is a relative path with no `..` whose parts are the last ones of `armed`. Without one, the top is the first folder at
+    or above `armed` that holds a `.git`, while `armed` is a folder; else `armed` itself."""
+    folder = Path(armed)
+    below = Path(place).parts if isinstance(place, str) and place and not os.path.isabs(place) else None
+    if below is not None and ".." not in below and folder.parts[len(folder.parts) - len(below) :] == below:
+        return Path(*folder.parts[: len(folder.parts) - len(below)])
+    above = (folder, *folder.parents) if os.path.isdir(folder) else ()
+    return next((candidate for candidate in above if os.path.lexists(candidate / ".git")), folder)
+
+
+def _parts_below(folder: str, top: Path | None) -> tuple[str, ...] | None:
+    """The parts of the absolute path `folder` below the folder whose real path is `top`, as they are written, a link among
+    them included; None where none of the folders the path goes through is that one, or `top` is None."""
+    parts = Path(folder).parts
+    # What stands before a `..` is no folder above the one the path names.
+    first = max((index for index, part in enumerate(parts) if part == ".."), default=0) + 1
+    return next((parts[end:] for end in range(first, len(parts) + 1) if _real_path(str(Path(*parts[:end]))) == top), None)
+
+
+def _in_checkout(folder: object, top: Path | None, checkout: Path | None) -> object:
+    """The recorded folder `folder` of a project whose checkout has its top at `top`, None for no checkout, at its place in the
+    checkout `checkout`, or as it is where workflow_values says that it stays."""
+    if checkout is None or top == checkout or _real_path(folder) is None or _PROJECT_ROOT_TOKEN in folder:
+        return folder
+    below = _parts_below(folder, top)
+    if below is None or (top in checkout.parents and _parts_below(folder, checkout) is not None):
+        return folder
+    return str(checkout.joinpath(*below))
+
+
+def workflow_values(entries: list[dict], checkout: object) -> dict:
+    """The run values the entries `entries` of a segment record hold, as a run launched in `checkout` reads them: for each
+    key of a `workflow_values` object, the value the latest entry whose object holds it gives, each folder of FOLDER_VALUES
+    at its place in `checkout`.
+
+    Each of those is told on its own, from the checkout that was armed when it was recorded: the one the latest entry at or
+    before the value's own arms, that entry included. Its path below the top of that checkout (checkout_top) is kept as it
+    is written, and a folder given through a link that leads to the checkout lies in it too. The folders are told by their
+    paths alone, there or not.
+
+    Two limits follow from that. A folder recorded in a third checkout that lies inside the armed one is moved by its
+    path, as any other folder there. And a folder given through a link that lies outside the armed checkout and leads to a
+    folder below its top stays as recorded, since no folder its path goes through is that top.
+
+    A folder stays as recorded where `checkout` is no absolute path, as where a session belongs to no run; where no entry
+    armed a checkout yet, or armed `checkout` itself; where it lies outside the armed checkout; where it is no absolute
+    path or names `{project-root}`, which its reader resolves against the run's own project root; and where it lies in
+    `checkout` already, a checkout inside the armed one."""
+    here, top, values = _real_path(checkout), None, {}
+    for entry in entries:
+        if isinstance(entry.get(ARMED_CHECKOUT_KEY), str):
+            top = _real_path(str(checkout_top(entry[ARMED_CHECKOUT_KEY], entry.get(ARMED_PLACE_KEY))))
+        held = entry.get(WORKFLOW_VALUES)
+        if isinstance(held, dict):
+            values.update({key: _in_checkout(value, top, here) if key in FOLDER_VALUES else value for key, value in held.items()})
+    return values
 
 
 # ---------------------------------------------------------------------------
@@ -1017,16 +1145,32 @@ def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | N
 
     A session belongs to a run when its session id is the one the run's record holds, or its process is the one the
     record holds. Of several such runs it is the latest launched, among those that hold its session id where one does.
-    A lost record (launched_record) names no session, and where the records cannot be listed each of them counts as
-    lost. Whether the run ended or its Epic was closed is not asked here.
+    Where the record of that one is lost (launched_record) it is None, never an older run of the session, and where the
+    records cannot be listed each of them counts as lost. Whether the run ended or its Epic was closed is not asked here.
     """
-    chain = _run_log("run-history", common_dir) or []
+    launches = _launches(_run_log("run-history", common_dir) or [])
     try:
-        runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+        runs = _runs_of(common_dir, launches, hook_input, process)
     except OSError:
         return None
-    by_id = [run for run in runs if run["session_id"] == hook_input.get("session_id")]
-    return (by_id or runs or [None])[-1]
+    for told in (None, process):
+        launched = [entry for entry in launches if _names_session(entry, hook_input, told)]
+        if launched:
+            return launched_record(common_dir, launched[-1])
+        unlisted = [run for run in runs if _names_session(run, hook_input, told)]
+        if unlisted:
+            return unlisted[-1]
+    return None
+
+
+def epic_checkout(common_dir: str | os.PathLike, epic: str) -> str | None:
+    """The checkout the latest run of the Epic `epic` was launched in, as its run record names it, there or not. None where
+    no run of that Epic is on record: the run-history chain does not read or holds no launch of it, or the record of the
+    latest is lost (launched_record) or names no checkout."""
+    launches = [entry for entry in _launches(_run_log("run-history", common_dir) or []) if entry.get("epic") == epic]
+    run = launched_record(common_dir, launches[-1]) if launches else None
+    checkout = None if run is None else run.get("checkout")
+    return checkout if _real_path(checkout) is not None else None
 
 
 def run_ended(chain: list[dict], run: dict, hook_input: dict) -> bool:
@@ -1068,6 +1212,143 @@ def run_rules_apply(common_dir: str | os.PathLike, hook_input: dict, process: Pr
 
 
 # ---------------------------------------------------------------------------
+# Whether the record of a session's run is the one its launch wrote
+# ---------------------------------------------------------------------------
+
+# What a value read_run_record takes under each key is called, by its kind.
+_KIND_WORDS = MappingProxyType({int: "whole number", str: "text"})
+
+
+class RecordFault(NamedTuple):
+    """Why the record of a run is not the one its launch wrote. `path` is where it is kept, None where the launch entry
+    names no run a record is kept for. `differences` holds each `field` of LAUNCH_FIELDS the two differ in, with the value
+    `launched` and the value `recorded`, each as JSON text in ASCII, None where the one or the other holds no such field.
+    `unread` is the words for what keeps the record from being read whatever those fields hold, None where nothing does."""
+
+    path: Path | None
+    differences: list[dict]
+    unread: str | None
+
+
+def session_run(common_dir: str | os.PathLike, chain: list[dict], hook_input: dict, process: Process | None) -> tuple[str | None, dict | None]:
+    """The id of the run the session of `hook_input` belongs to, and the launch entry of that run in the run-history chain
+    `chain`; None for both where it belongs to none, and None for the entry of a run the chain does not hold. The hook
+    input and the process are given as run_of takes them.
+
+    It is the run run_of gives where every record is the one its launch wrote. run_of gives none where the record of the
+    session's latest run is lost: here the launch entries say whose run it is, which hold the session id and the process
+    too, and a record is read only where none of them names the session. The latest entry that holds the
+    session id is asked for first, then the latest that holds the process, the order run_of has. Raises OSError where the
+    records then have to be listed and cannot be (_run_ids)."""
+    for told in (None, process):
+        named = [entry for entry in _launches(chain) if _names_session(entry, hook_input, told)]
+        if named:
+            return named[-1].get("run_id"), named[-1]
+        _run_ids(common_dir)  # run_of takes records that cannot be listed as lost ones
+        run = run_of(common_dir, hook_input, told)
+        if run is not None:
+            return run["run_id"], None
+    return None, None
+
+
+def record_fault(common_dir: str | os.PathLike, entry: dict) -> RecordFault | None:
+    """Why the record of the run the launch entry `entry` opened is not the one its launch wrote; None where it is.
+
+    launched_record alone says whether it is. What stands at the record's path is looked at before anything is opened: a
+    pipe there would hold the reader for ever."""
+    run_id = entry.get("run_id")
+    try:
+        path = record_path("run-record", common_dir, run_id=run_id) if isinstance(run_id, str) else None
+    except ValueError:
+        path = None
+    if path is None:
+        return RecordFault(None, [], "its launch entry names no run a record is kept for")
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            return RecordFault(path, [], "it is no regular file")
+        if launched_record(common_dir, entry) is not None:
+            return None
+        differences, unread = _differences(path.read_bytes(), entry)
+    except FileNotFoundError:
+        return RecordFault(path, [], "it is gone")
+    except OSError as error:
+        return RecordFault(path, [], f"it cannot be read ({error.strerror or type(error).__name__})")
+    if not differences and unread is None:
+        unread = "it is none UCG takes for the record of that run"
+    return RecordFault(path, differences, unread)
+
+
+# The deepest a JSON text nests its lists and objects where a reader says why it does not read one: a text past it is
+# NESTED_TOO_DEEP. A bound of UCG's own, since the depth at which json.loads raises RecursionError is the interpreter's, and
+# from Python 3.14 on the stack's too: some 990 levels on 3.11, 10,000 on 3.12 and 3.13, and on 3.14 and 3.15 65,000 on a
+# stack of 8 MiB, and more on a larger one.
+_JSON_LEVELS = 500
+NESTED_TOO_DEEP = "its JSON is nested too deep to read"
+# What tells the depth of a JSON text: a bracket, and a string, one that is cut short too, whose brackets are none.
+_STRING_OR_BRACKET = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"?|[][{}]', re.DOTALL)
+
+
+def text_nested_too_deep(text: str) -> bool:
+    """Whether the JSON text `text` opens lists and objects more than _JSON_LEVELS deep. Told by its brackets before any
+    reader parses it, so the answer is the same on each Python and on every stack."""
+    if text.count("[") + text.count("{") <= _JSON_LEVELS:
+        return False
+    depth = 0
+    for found in _STRING_OR_BRACKET.finditer(text):
+        if found[0] in ("[", "{"):
+            depth += 1
+            if depth > _JSON_LEVELS:
+                return True
+        elif found[0] in ("]", "}"):
+            depth -= 1
+    return False
+
+
+def _differences(data: bytes, entry: dict) -> tuple[list[dict], str | None]:
+    """What a run record holding `data` differs from the launch entry `entry` in, and the words for what else keeps it from
+    being read, as a RecordFault holds the two."""
+    try:
+        text = data.decode("utf-8")
+        if text_nested_too_deep(text):
+            return [], NESTED_TOO_DEEP
+        record = json.loads(text)
+        if not isinstance(record, dict):
+            return [], "it holds no JSON object"
+        differences = [
+            {"field": name, "launched": _json_text(entry, name), "recorded": _json_text(record, name)}
+            for name in LAUNCH_FIELDS
+            if record.get(name) != entry.get(name)
+        ]
+        return differences, _malformed(record, [difference["field"] for difference in differences])
+    except UnicodeDecodeError:
+        return [], "it is no UTF-8 text"
+    except ValueError:
+        return [], "it holds no JSON UCG reads"
+
+
+def _json_text(held: dict, name: str) -> str | None:
+    return json.dumps(held[name]) if name in held else None
+
+
+def _malformed(record: dict, differ: list[str]) -> str | None:
+    """The words for the first thing read_run_record refuses the run record `record` for, its fields `differ`, which are
+    told already, left out; None where there is none."""
+    schema = record.get("schema")
+    if type(schema) is int and not 1 <= schema <= _RUN_SCHEMA:
+        return f"its schema, {json.dumps(schema)}, is none this release reads"
+    for name, kind in _RUN_RECORD_KINDS.items():
+        if name not in record and name not in differ:
+            return f"it is malformed: it holds no {name}"
+        if name not in differ and type(record[name]) is not kind:
+            return f"it is malformed: its {name}, {json.dumps(record[name])}, is no {_KIND_WORDS[kind]}"
+    if "session_id" not in differ and not record["session_id"]:
+        return "it is malformed: its session_id is empty"
+    if "written_at" not in differ and _written_at(record) is None:
+        return f"it is malformed: its written_at, {json.dumps(record.get('written_at'))}, is no time with a zone"
+    return None
+
+
+# ---------------------------------------------------------------------------
 # The story starts
 # ---------------------------------------------------------------------------
 
@@ -1082,6 +1363,9 @@ STORY_START_ENTRY = "story-start"
 CLOSING_ENTRY = "closing"
 # The key under which a story-start or a closing entry holds a story's outcome: its `story` and its `outcome`.
 STORY_OUTCOME = "story_outcome"
+# The key under which a story-start entry holds the program-valued git configuration keys the start found, by name and null
+# where it could not read them.
+PROGRAM_KEYS = "program_valued_git_keys"
 # The outcomes a gate's verdict gives a story, and the one of a story whose outcome cannot be recomputed.
 GATED_OUTCOMES = ("advance", "defer", "reloop")
 UNREADABLE = "unreadable"
@@ -1190,20 +1474,22 @@ class Limit(NamedTuple):
 
 # The way out of a record the system refuses to read to the account that runs UCG.
 READABLE_WAY_OUT = "make the file readable by this account"
+# And of one that the caller writes too.
+WRITABLE_WAY_OUT = "make it readable and writable for this account again"
 
 
 class UnreadRecord(ValueError):
     """A record a story start reads that does not read (failed_rounds, tip_entries with `checked`): `path`, the record;
     its words, those of `refusal`, what refused it, which name the file, the fault and a way out; and those words apart:
     `fault`, and `way_out`, the way out of a fault in one line of the record, which is that line put right, or of a read
-    the system refused (READABLE_WAY_OUT). `way_out` is None, and `fault` holds every word, where neither is at fault."""
+    the system refused (READABLE_WAY_OUT, WRITABLE_WAY_OUT). `way_out` is None, and `fault` holds every word, where neither is at fault."""
 
     def __init__(self, path: Path, refusal: Exception | str):
         from lib import launch_steps  # noqa: PLC0415
 
         super().__init__(str(refusal))
         self.path, self.fault, self.way_out = path, str(refusal), None
-        ways_out = (launch_steps.LOG_WAY_OUT, launch_steps.PIECE_WAY_OUT, launch_steps.STEP_LOG_WAY_OUT, READABLE_WAY_OUT)
+        ways_out = (launch_steps.LOG_WAY_OUT, launch_steps.PIECE_WAY_OUT, launch_steps.STEP_LOG_WAY_OUT, READABLE_WAY_OUT, WRITABLE_WAY_OUT)
         for way_out in ways_out:
             if self.fault.endswith(f"; {way_out}"):
                 self.fault, self.way_out = self.fault.removesuffix(f"; {way_out}"), way_out
@@ -1263,6 +1549,34 @@ def run_entries(common_dir: str | os.PathLike, run: dict) -> list[dict]:
 
 def _starts(entries: list[dict]) -> list[dict]:
     return [entry for entry in entries if entry.get("entry") == STORY_START_ENTRY]
+
+
+def started_run(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> tuple[str | None, list[str]]:
+    """What the story-start entries of the tip records say of the run of the session of `hook_input`, `hook_input` and
+    `process` given as run_of takes them: the id of the run that the latest entry of the session (_names_session) that names
+    one names, None where none does; and every session id a story of that run was started under, in order, since a session
+    that was cleared goes on under another id. They tell of a run whose record and launch entry are both gone. An entry an
+    earlier build wrote holds no session id. A tip record that does not read tells nothing here, nor does a folder of them
+    that cannot be listed: a story start asks the current segment's record for itself."""
+    from lib.ids import SEGMENT_ID  # noqa: PLC0415
+    from lib.record_io import RecordError  # noqa: PLC0415
+
+    try:
+        names = os.listdir(record_path("tip-record", common_dir, segment_id="any").parent)
+    except OSError:
+        return None, []
+    starts = []
+    for segment in sorted(name.removesuffix(".jsonl") for name in names if name.endswith(".jsonl")):
+        if SEGMENT_ID.fullmatch(segment):
+            try:
+                starts += _starts(tip_entries(common_dir, segment))
+            except (RecordError, OSError):
+                continue
+    named = [entry["run_id"] for entry in starts if isinstance(entry.get("run_id"), str) and _names_session(entry, hook_input, process)]
+    if not named:
+        return None, []
+    ids = [entry.get("session_id") for entry in starts if entry.get("run_id") == named[-1]]
+    return named[-1], list(dict.fromkeys(session_id for session_id in ids if isinstance(session_id, str)))
 
 
 def current_story(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> str | None:
@@ -1344,9 +1658,10 @@ def _whole_log(path: Path, schema: int, *, operator: bool = False) -> list[dict]
     return launch_steps.read_log(path, schema, operator=operator)
 
 
-def _counted_log(path: Path, schema: int, *, operator: bool = False) -> list[dict]:
+def _counted_log(path: Path, schema: int, *, operator: bool = False, way_out: str = READABLE_WAY_OUT) -> list[dict]:
     """Every entry of the log at `path`, read as _whole_log reads it; where _whole_log refuses it, or the system refuses
-    the read, UnreadRecord is raised, naming `path`, and the log never reads as holding no entry."""
+    the read, UnreadRecord is raised, naming `path`, and the log never reads as holding no entry. A caller that goes on to
+    write to the log gives WRITABLE_WAY_OUT as the `way_out` of a read the system refuses."""
     from lib import record_io  # noqa: PLC0415
 
     try:
@@ -1354,7 +1669,7 @@ def _counted_log(path: Path, schema: int, *, operator: bool = False) -> list[dic
     except record_io.RecordError as refusal:
         raise UnreadRecord(path, refusal) from None
     except OSError as error:
-        raise UnreadRecord(path, f"{path}: it cannot be read ({error.strerror or error}); {READABLE_WAY_OUT}") from None
+        raise UnreadRecord(path, f"{path}: it cannot be read ({error.strerror or error}); {way_out}") from None
 
 
 def _rounds_of(path: Path, entry: dict, story: str) -> dict:
@@ -1412,18 +1727,21 @@ def passed_outcome(common_dir: str | os.PathLike, story: str, outcome: dict) -> 
         return outcome
 
 
-def _latest_start(common_dir: str | os.PathLike, segments: list[str], story: str) -> tuple[dict, list[dict]]:
+def _latest_start(
+    common_dir: str | os.PathLike, segments: list[str], story: str, known: dict[str, list[dict]]
+) -> tuple[dict, list[dict]]:
     """What the latest story-start entry of `story` holds of the count (_rounds_of), and every entry of the tip records of
     the segments `segments`, the latest first, that comes after it, in order. The records are read back to the one that
     holds that entry, no further: a record of an earlier segment refuses nothing. Two entries are passed over, as if their
     starts had not been made: that of a start a record that did not read stopped (_stopped_unread), and that of one that
     found fewer gate-start entries of the story than an earlier start had, on a gate-start record that lost some. What a
-    start that counted nothing and found nothing holds, and every entry, where the story has no other. Raises as
-    _counted_log and _rounds_of do."""
+    start that counted nothing and found nothing holds, and every entry, where the story has no other. `known` holds the
+    entries of each segment whose record the caller has read, which is not read again. Raises as _counted_log and _rounds_of
+    do."""
     after: list[dict] = []
     for name in segments:
         path = record_path("tip-record", common_dir, segment_id=name)
-        entries = _counted_log(path, TIP_SCHEMA)
+        entries = known[name] if name in known else _counted_log(path, TIP_SCHEMA)
         for index in range(len(entries) - 1, -1, -1):
             entry = entries[index]
             if entry.get("entry") != STORY_START_ENTRY or entry.get("story") != story or _stopped_unread(entry):
@@ -1482,13 +1800,15 @@ def failed_rounds(
     fix_round: str | None,
     route: str,
     epic_tip: str | None,
+    tip_record: list[dict] | None = None,
     step_entries: list[dict] | None = None,
 ) -> FailedRounds:
     """What a start of `story` in the segment `segment` finds of the story's count of failed rounds, the checks in a row
     that sent it back for a fix round. `fix_round` is the loop the start names (FIX_ROUND_LOOPS), None for a plain
     start; `route` the route preflight_check.py gives the start; `epic_tip` the commit the Epic branch points at, None
-    where there is none; `step_entries` the entries of the step log where the caller has read them, as the listing of the
-    pending stops has past a piece cut off at its end, None, a start's, where they are read here.
+    where there is none; `tip_record` the entries of the tip record of `segment` where the caller has read them, as a start
+    has, None where they are read here; `step_entries` the entries of the step log where the caller has read them, as the
+    listing of the pending stops has past a piece cut off at its end, None, a start's, where they are read here.
 
     It reads three kinds of record and no other file, and compares no clock, the `written_at` of an entry among them: the
     tip records, from the one of `segment` back to the one of the latest segment that holds a story-start entry of the
@@ -1540,7 +1860,7 @@ def failed_rounds(
     from lib import launch_steps, pin_common, vocab  # noqa: PLC0415
 
     segments = [name for name in pin_common.segments_latest_first(common_dir) if name <= segment]
-    before, after = _latest_start(common_dir, segments, story)
+    before, after = _latest_start(common_dir, segments, story, {} if tip_record is None else {segment: tip_record})
     gate_starts = _gate_start_count(common_dir, story)
     if step_entries is None:
         step_entries = _counted_log(record_path("step-log", common_dir), launch_steps.STEP_LOG_SCHEMA, operator=True)
@@ -1572,3 +1892,249 @@ def failed_rounds(
         grants=tuple(_granted(common_dir, segments, story, entry) for entry in new_steps if entry.get("entry") == kinds[0]),
         shrank=shrank,
     )
+
+
+# ---------------------------------------------------------------------------
+# A live run of another Epic in a checkout
+# ---------------------------------------------------------------------------
+
+# The section of `docs/troubleshooting.md` on it, by its title and by its address on the documentation site.
+SECOND_EPIC_SECTION = "A second Epic beside a live run"
+SECOND_EPIC_ADDRESS = "https://armelhbobdad.github.io/bmad-module-ultracode-goal/troubleshooting/#a-second-epic-beside-a-live-run"
+# What stands for the base in a command where nothing tells it.
+_NO_BASE = "<branch the Epic starts from>"
+
+
+class LiveRun(NamedTuple):
+    """A live run of another Epic: its launch entry, and the pid of the process it was judged by (latest_process)."""
+
+    launch: dict
+    pid: object
+
+
+class _Worktree(NamedTuple):
+    """What git lists of a checkout of the repository: its path, the full name of the branch checked out there, None for
+    none, and whether it is locked."""
+
+    path: str
+    branch: str | None
+    locked: bool
+
+
+def _run_starts(common_dir: str | os.PathLike, launch: dict) -> list[dict]:
+    """The story-start entries of the run of the launch entry `launch`, the latest last; none where a tip record of the run
+    does not read, whatever keeps it from being read: such a run is judged by its launch."""
+    try:
+        return _starts(run_entries(common_dir, launch))
+    except Exception:  # noqa: BLE001
+        return []
+
+
+def latest_process(common_dir: str | os.PathLike, launch: dict) -> tuple[object, object]:
+    """The pid and the start time, as they were recorded, of the latest `claude` process the run of the launch entry `launch`
+    is known to have: those of its latest story-start entry that names a process, since a session resumed in a new one
+    starts its stories there, else those of the launch entry. Those are the ones too where a tip record of the run does not
+    read (_run_starts). An entry with no `pid`, as an earlier build wrote it, or null there names none."""
+    for entry in reversed(_run_starts(common_dir, launch)):
+        if entry.get("pid") is not None:
+            return entry["pid"], entry.get("start_time")
+    return launch.get("pid"), launch.get("start_time")
+
+
+def process_of_another(
+    common_dir: str | os.PathLike, launch: dict, later: list[dict], claude: Process | None
+) -> tuple[object, object] | None:
+    """The latest process (latest_process) of the run of the launch entry `launch`, where the run is another one than those of
+    the process `claude` (None where that is not known) and goes on in it as far as the records tell; None where that process
+    is `claude`, and where it went on to a run of its own: one of the launch entries `later`, those after `launch` in the
+    chain, holds it and came after the latest story start of the run. A run that started no story recorded nothing after its
+    launch, so each of them came after it. A launch of the same second as that story start, or one of the two whose time does
+    not read, is not known to come after it: the session of the run can have been resumed in a process that had launched
+    another run before."""
+    process = latest_process(common_dir, launch)
+    if claude is not None and process == (claude.pid, claude.start_time):
+        return None
+    again = [one for one in later if process[0] is not None and (one.get("pid"), one.get("start_time")) == process]
+    if not again:
+        return process
+    starts = _run_starts(common_dir, launch)
+    if not starts:
+        return None
+    since = _written_at(starts[-1])
+    after = since is not None and any(time is not None and time > since for time in map(_written_at, again))
+    return None if after else process
+
+
+def find_live_run(
+    common_dir: str | os.PathLike, chain: list[dict], epic: str, top: str | os.PathLike, claude: Process | None
+) -> tuple[LiveRun | None, list[str]]:
+    """The live run of another Epic than `epic` in the checkout whose top has the real path `top`, the latest launched of
+    several, None where there is none; and a line for each run that could be one and that the reading does not decide.
+    `chain` is the run-history chain, and `claude` the process that launches or asks, None where it is not known.
+
+    A run with a run-end entry in the chain is none, nor is one that one of these settles, asked in this order: its Epic is
+    `epic`; its checkout is known, and is another one; its latest process is `claude`, or launched another run after the
+    latest story start of this one (process_of_another); an Epic-close record of its Epic was written after its launch, where
+    the time of that launch reads; its process is gone. What is left is live, or not decided: one reading of the process table
+    does not tell whether the process runs, or the launch entry names no Epic or no checkout. The run record is not read, so
+    one that is lost or was changed hides no run."""
+    ended = {entry.get("run_id") for entry in chain if entry.get("entry") == RUN_END_ENTRY}
+    launches = _launches(chain)
+    live, undecided = None, []
+    for index, launch in enumerate(launches):
+        if launch.get("run_id") in ended:
+            continue
+        named, checkout = launch.get("epic"), _real_path(launch.get("checkout"))
+        if named == epic:
+            continue
+        if checkout is not None and checkout != Path(top):
+            continue
+        process = process_of_another(common_dir, launch, launches[index + 1 :], claude)
+        if process is None:
+            continue
+        known = isinstance(named, str) and bool(named)
+        if known and _written_at(launch) is not None and _epic_closed(common_dir, launch):
+            continue
+        running = process_liveness(*process)
+        if running is False:
+            continue
+        told = {"whether its process still runs": running is not None, "its Epic": known, "its checkout": checkout is not None}
+        untold = [words for words, is_told in told.items() if not is_told]
+        if untold:
+            undecided.append(
+                f"UltraCode-Goal: the run {launch.get('run_id')} is open, and UCG cannot tell {' or '.join(untold)}, so it stops "
+                "nothing. If a session is still running it in this checkout, run no other Epic here beside it."
+            )
+        else:
+            live = LiveRun(launch, process[0])
+    return live, undecided
+
+
+def live_run_words(common_dir: str | os.PathLike, live: LiveRun, epic: str, base: str | None) -> str:
+    """Why no launch of the Epic `epic` is made in the checkout where the run `live` goes on, and the two ways on; `base` is
+    what `--base` names, None where it is not given. The launch's refusal and preflight's blocker hold these words."""
+    from lib import launch_steps, pin_common  # noqa: PLC0415
+    from lib.start_check import quoted  # noqa: PLC0415
+
+    top, segment = os.path.realpath(live.launch["checkout"]), pin_common.current_segment(common_dir)
+    values = launch_steps.recorded_workflow_values(common_dir, segment)
+    branch = launch_steps.epic_branch(values, epic)
+    why = _why_no_worktree(common_dir, segment, top)
+    if why is None:
+        apart = _folder_of_its_own(top, epic, branch, base, pin_common.recorded_protected_branches(values))
+    else:
+        apart = separate_clone(why, base)
+    return (
+        f"Epic {live.launch['epic']} is being run in this checkout, {quoted(top)}, by another Claude Code session that is still "
+        f"open (process {live.pid}, run {live.launch.get('run_id')}). Starting Epic {epic} here would switch the checkout to "
+        f"{branch} and take that run's uncommitted work along. No branch, file or commit was changed. There are two ways on. "
+        f"Run Epic {epic} {apart} Or use this folder once that run has ended or its session is closed: first commit or stash, in "
+        "a terminal, whatever `git status` still shows here."
+    )
+
+
+def separate_clone(why: str, base: str | None) -> str:
+    """The way on by a clone, as the words after `Run Epic <id>`: `why` it takes one, a clause of its own, and the section of
+    the documentation that says how. They hold no command and no address of a remote."""
+    return (
+        f'in a separate clone: {why}. The section "{SECOND_EPIC_SECTION}" of UCG\'s documentation, <{SECOND_EPIC_ADDRESS}>, says '
+        f"how to make it and what to copy into it. Then start Claude Code in that clone and start the Epic there{_with_base(base)}."
+    )
+
+
+def _with_base(base: str | None, *, to_fill: bool = False) -> str:
+    """What the start of the Epic in its own folder is given: the base `base` this launch was given, since that folder's own
+    knows nothing of it, or with `to_fill` the branch the operator put in the command."""
+    from lib.start_check import quoted  # noqa: PLC0415
+
+    if base is None:
+        return " with that branch as its `--base`" if to_fill else ""
+    return f" with `--base {quoted(base)}` again"
+
+
+def _why_no_worktree(common_dir: str | os.PathLike, segment: str | None, top: str) -> str | None:
+    """Why no linked worktree is a way on from the checkout `top`, `segment` being the current segment of its repository; None
+    where one is."""
+    from lib import launch_steps, settings_layers  # noqa: PLC0415
+
+    if launch_steps.project_root_of(common_dir, str(segment), top) != Path(top):
+        return "this project lies below the top of its checkout, so a linked worktree is no way on here"
+    if settings_layers._in_main_checkout(top) is None and os.path.realpath(common_dir) != os.path.join(top, ".git"):
+        return "this repository's git folder is not the `.git` of its main checkout, so a linked worktree would run no hook of UCG's"
+    files = settings_layers.local_files(top)
+    if len(files.files) > 1 and files.state == settings_layers.OWN_ALONE:
+        return "only this linked worktree holds UCG's hooks, so another one would run none"
+    return None
+
+
+def _folder_of_its_own(top: str, epic: str, branch: str, base: str | None, protected: list[str]) -> str:
+    """The way on by a linked worktree beside the checkout `top` for the Epic `epic`, whose branch is `branch`, as the words
+    after `Run Epic <id>`. A checkout that is there comes first: the one the branch is checked out in, since git checks no
+    branch out twice, then the one at the place the command would make. Else it is the command, on the next free name where
+    something else stands at that place. Before either stand the commands that take from git's list each worktree in its way
+    whose folder is gone, one the branch is still checked out in for git among them. Each is typed in the checkout `top`."""
+    from lib.start_check import quoted  # noqa: PLC0415
+
+    def stands(path: str) -> bool:
+        return os.path.lexists(os.path.join(path, ".git"))
+
+    listed = {os.path.realpath(one.path): one for one in _worktrees(top)}
+    listed.pop(top, None)
+    holders = [one for one in listed.values() if one.branch == f"refs/heads/{branch}"]
+    folder = f"{top}-{epic}"
+    held = [one.path for one in holders if stands(one.path)]
+    there = held or [folder] * (os.path.realpath(folder) in listed and stands(folder))
+    if there:
+        # No holder stands where `held` is empty, and git counts the branch as checked out in each all the same.
+        first = f"In a terminal, inside this checkout, run {_clearing(holders)}. " if holders and not held else ""
+        return (
+            f"in a folder of its own: {quoted(there[0])} is a checkout of this repository. {first}Copy in what this project keeps "
+            f"out of git and that folder does not hold yet, then start Claude Code in that folder and start the Epic there{_with_base(base)}."
+        )
+    place, count = folder, 2
+    while os.path.lexists(place) or (place != folder and os.path.realpath(place) in listed):
+        place, count = f"{folder}-{count}", count + 1
+    gone = [one for path, one in listed.items() if one in holders or path == os.path.realpath(place)]
+    first, named = f"{_clearing(gone)}, then " if gone else "", _base_word(top, base, protected)
+    return (
+        f"in a folder of its own: in a terminal, inside this checkout, {first}`git worktree add --detach {quoted(place)} {named}`, copy "
+        "in what this project keeps out of git, then start Claude Code in that folder and start the Epic "
+        f"there{_with_base(base, to_fill=named == _NO_BASE)}."
+    )
+
+
+def _clearing(gone: list[_Worktree]) -> str:
+    """The commands that take from git's list the worktrees `gone`, whose folders are gone, and why."""
+    from lib.start_check import quoted  # noqa: PLC0415
+
+    commands = [*(f"`git worktree unlock {quoted(one.path)}`" for one in gone if one.locked), "`git worktree prune`"]
+    return f"{', then '.join(commands)}, since git still lists a worktree whose folder is gone"
+
+
+def _base_word(top: str, base: str | None, protected: list[str]) -> str:
+    """The base as the command names it: `base`, else the one of the branches `protected` the repository of the checkout `top`
+    has, else what stands for it."""
+    from lib.start_check import quoted  # noqa: PLC0415
+
+    if base is None:
+        found = [name for name in dict.fromkeys(protected) if _git_reads(top, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}^{{commit}}")]
+        base = found[0] if len(found) == 1 else None
+    return _NO_BASE if base is None else quoted(base)
+
+
+def _worktrees(top: str) -> list[_Worktree]:
+    """Each checkout git lists of the repository of the checkout `top`, the main one among them; none where git cannot list
+    them."""
+    entries = [dict(line.partition(" ")[::2] for line in entry.split("\n")) for entry in _git_reads(top, "worktree", "list", "--porcelain").split("\n\n")]
+    return [_Worktree(held["worktree"], held.get("branch"), "locked" in held) for held in entries if "worktree" in held]
+
+
+def _git_reads(top: str, *words: str) -> str:
+    """What the git read `words` prints in the checkout `top`; empty where it fails or git cannot be started."""
+    from lib.git_call import git_call  # noqa: PLC0415
+
+    try:
+        done = git_call(["git", *words], cwd=top, write=False, encoding="utf-8", errors="surrogateescape")
+    except OSError:
+        return ""
+    return done.stdout if done.returncode == 0 else ""

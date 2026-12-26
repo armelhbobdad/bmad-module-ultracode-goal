@@ -308,7 +308,7 @@ def _turn_sentences(text: str) -> set[tuple[str, str]]:
 _RECORD_ONLY = {
     "execute.md": {
         # Who is armed, which story a stop is booked to, and what a resume keeps.
-        ("Preconditions (asserted, not assumed): you are on the Epic branch (`{wor", "79d5bcc7fc01"),
+        ("Preconditions (asserted, not assumed): you are on the Epic branch (`{wor", "b9133f64edda"),
         ("The run is the child's own work: it comes after the child's step 0 (stor", "239f94227f44"),
         ("A resume never reuses an id an earlier invocation logged: the run's reco", "d02f657737f4"),
         ("Purge nothing: step 5's marker purge and its `.current-story` delete bel", "042a3e6056f6"),
@@ -381,7 +381,7 @@ _RECORD_ONLY = {
     },
     "preflight.md": {
         # The resolved values a hook reads, and preflight's own counts.
-        ("Pass `--workflow-values` on this call and on every re-run of it in step ", "3726d80f74b7"),
+        ("Pass `--workflow-values` on this call and on every re-run of it in step ", "846968fb6e05"),
         ("`budget` is the count of mechanical blockers.", "e7aa64e5f9da"),
         ("The check that launches a held segment, before the branch step, is a run", "f50a7ad0d7eb"),
         # What a purge clears and a resume keeps, and where a stop is booked.

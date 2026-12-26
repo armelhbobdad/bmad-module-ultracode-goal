@@ -1132,10 +1132,10 @@ _WRITES_THROUGH = {
         "Where the line says the entry was written, the entry stands in the step log: never make that call again, which would "
         "record the decision twice."
     ),
-    "the-seven-steps-that-have-a-kind": (
-        "Each step this script records names its kind, and seven have a kind so far, the pin break, the boundary declaration, "
-        "the broken-state ruling, a preflight RED's close, the grant of more rounds, the amendment close and the "
-        "planning-change close below: the answers of the pending decisions go where section 3 says."
+    "the-eight-steps-that-have-a-kind": (
+        "Each step this script records names its kind, and eight have a kind so far, the pin break, the boundary declaration, "
+        "the broken-state ruling, the tip ruling, a preflight RED's close, the grant of more rounds, the amendment close and "
+        "the planning-change close below: the answers of the pending decisions go where section 3 says."
     ),
     "from-inside-the-checkout": "Make it from inside the project's checkout.",
     "what-the-guard-refuses": (
@@ -1376,9 +1376,9 @@ _BESIDE_THE_RULE = (
     "A guard item without `\"onFailure\": \"block\"` is the one every run armed by UCG 3.x or earlier carries, so the first resume "
     "after an update re-arms through the launch it owes, which the resume rule makes before the sweep above where the check lets "
     "it (where the check holds that launch, the resume rule stops the run and this paragraph re-merges nothing), and the sweep "
-    "then does not meet this reason, unless a reason that is the operator's to fix (a skills failure, or a Claude Code below the "
-    "minimum) stands beside it: the paragraph above takes the escalation route first, and the resume after the operator's fix "
-    "re-arms through the launch it owes, where the check lets it.",
+    "then does not meet this reason, unless a reason that is the operator's to fix (the paragraph above lists them) stands beside "
+    "it: that paragraph takes the escalation route first, and the resume after the operator's fix re-arms through the launch it "
+    "owes, where the check lets it.",
     "Run none of preflight's checks, remediation or launch gate beyond the check the resume rule runs first, and rebuild "
     "nothing else:",
 )
@@ -1440,8 +1440,8 @@ _RED_CLOSE_FORM = "```\nred: <the RED's id>\n<the operator's answer>\n```"
 _RED_CLOSE_STEP = (
     "make the call above with the kind `red-close`",
     "`red_ids.py --from-sidecar`",
-    "`pin-mismatch`, `hook-silencer` or `unexplained-tip-move`",
-    "restoring the input, a re-pin, a tip ruling or a readable code host",
+    "No close drops an integrity RED",
+    "and names what ends it, which you tell the operator",
     "On a repository no segment launch has pinned, UCG's guard writes no handoff slot for this call",
 )
 _ASKED_AGAIN = (

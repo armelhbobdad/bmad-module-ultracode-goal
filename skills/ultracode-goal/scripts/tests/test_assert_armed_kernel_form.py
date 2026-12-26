@@ -9,17 +9,17 @@ On a pinned repository whose hooks the launch armed in the kernel start form,
 naming the recorded start path, the assertion reads the guard and the Stop hook
 as armed, each command read as the shell splits it, and asks no hook
 environment of them: the hooks read their values from the segment record. On
-a repository with no pin witness, or whose hooks still carry 8.0.0's command
-form (`<env> uv run <script>`), it reads them as it always has, the hook
-environment asked of the process.
+a repository with no pin witness it reads 8.0.0's command form
+(`<env> uv run <script>`) as it always has, the hook environment asked of the
+process; on a pinned one, hooks in that form are not armed.
 
 - `test_kernel_form_reads_armed`: plain paths, a start path and a skill root
   that hold a space, and ones that hold a single quote, each launched and
   asserted with no hook environment, read as armed, so a story start there
   passes its hook checks. The controls, 8.0.0's command form (the 8.x install
-  fixture's) fully armed on a repository with no pin witness and on a pinned
-  one, with the hook environment in the process and without it, read as they
-  always have. Its seeded case, a copy of `preflight_check.py` whose
+  fixture's) fully armed on a repository with no pin witness, with the hook
+  environment in the process and without it, read as they always have. Its
+  seeded case, a copy of `preflight_check.py` whose
   assertion reads 8.0.0's command form as not armed, a change made where the
   code stood before the kernel form, is reported by the controls' check.
 - `test_misarmed_kernel_form_reads_not_armed`: on a pinned repository, a guard
@@ -28,9 +28,10 @@ environment asked of the process.
   quoting that does not parse, and hooks on a repository whose segment holds
   no record, each read as not armed with the reason named, every command read
   in the kernel start form, so no hook environment is asked.
-- `test_eight_x_form_with_its_assignments_reads_as_the_baseline_does`: 8.0.0's
-  command form with the run's values assigned before `uv run`, on a pinned
-  repository, reads as armed, the values found in the settings.
+- `test_eight_x_form_reads_not_armed_on_a_pinned_repository`: 8.0.0's command
+  form on a pinned repository, with the hook environment in the process,
+  without it, and with the run's values assigned before `uv run`, reads as not
+  armed for its form, and no hook environment is asked.
 - `test_assertion_on_a_project_root_in_no_repository`: the hooks of a project
   root in no repository read as the baseline reads them.
 
@@ -77,12 +78,10 @@ _KERNEL_CASES = {
     "start-path-and-skill-root-with-a-space": ("sample python folder", "sample skill root"),
     "start-path-and-skill-root-with-a-single-quote": ("sample-python's-folder", "sample-skill's-root"),
 }
-# Each control: whether a launch pinned the repository first, and whether the process carries the hook environment.
+# Each control: whether the process carries the hook environment.
 _CONTROLS = {
-    "eight-x-form-on-a-repository-with-no-pin-witness": (False, True),
-    "eight-x-form-with-no-hook-environment-on-a-repository-with-no-pin-witness": (False, False),
-    "eight-x-form-on-a-pinned-repository": (True, True),
-    "eight-x-form-with-no-hook-environment-on-a-pinned-repository": (True, False),
+    "eight-x-form-on-a-repository-with-no-pin-witness": True,
+    "eight-x-form-with-no-hook-environment-on-a-repository-with-no-pin-witness": False,
 }
 _SEEDED = "seeded-eight-x-form-read-as-not-armed-on-a-repository-with-no-pin-witness"
 
@@ -190,9 +189,7 @@ def test_kernel_form_reads_armed(case, launch_repository, tmp_path):
         # No hook environment in the process: the kernel form asks none.
         assert _reading_problems(_asserted(fixture, env, script), "not-asked") == []
         return
-    pinned, with_env = _CONTROLS.get(case, (False, True))
-    if pinned:
-        _launch(fixture, env)
+    with_env = _CONTROLS.get(case, True)
     settings_file.write_text(json.dumps(_eight_x_settings(), indent=2), encoding="utf-8")
     if with_env:
         env = _with_hook_env(env, tmp_path)
@@ -266,19 +263,31 @@ def _assigned_settings(tmp_path: Path) -> dict:
     return settings
 
 
-def test_eight_x_form_with_its_assignments_reads_as_the_baseline_does(launch_repository, tmp_path):
+# Hooks in 8.0.0's command form on a pinned repository: the settings, and whether the process carries the hook environment.
+_PINNED_EIGHT_X = {
+    "eight-x-form-on-a-pinned-repository": (lambda tmp_path: _eight_x_settings(), True),
+    "eight-x-form-with-no-hook-environment-on-a-pinned-repository": (lambda tmp_path: _eight_x_settings(), False),
+    "eight-x-form-with-its-assignments-on-a-pinned-repository": (_assigned_settings, False),
+}
+
+
+@pytest.mark.parametrize("case", list(_PINNED_EIGHT_X))
+def test_eight_x_form_reads_not_armed_on_a_pinned_repository(case, launch_repository, tmp_path):
     fixture = launch_repository
     env = _without_run_values(fixture.env)
     _launch(fixture, env)
+    settings, with_env = _PINNED_EIGHT_X[case]
     settings_file = fixture.repo / ".claude" / "settings.local.json"
-    settings_file.write_text(json.dumps(_assigned_settings(tmp_path), indent=2), encoding="utf-8")
+    settings_file.write_text(json.dumps(settings(tmp_path), indent=2), encoding="utf-8")
 
-    manifest = _asserted(fixture, env)
+    manifest = _asserted(fixture, _with_hook_env(env, tmp_path) if with_env else env)
 
     hooks, hook_env = manifest["checks"]["hooks"], manifest["checks"]["hook_env"]
-    assert hooks["ok"] and hooks["command_problems"] == [] and hooks["kernel_form"] is False, hooks
-    assert hook_env["asked"] is True and hook_env["sources"] == {name: "settings" for name in _HOOK_ENV}, hook_env
-    assert manifest["armed"] and not manifest["reasons"], manifest["reasons"]
+    # Both hooks are there, on the all-tools matcher and with "onFailure": "block": each fails for its form alone.
+    assert (hooks["guard_present"], hooks["budget_present"], hooks["matcher_all_tools"], hooks["guard_on_failure_block"]) == (True,) * 4, hooks
+    assert not hooks["ok"] and len(hooks["command_problems"]) == 2 and hooks["commands_start_scripts"] is False, hooks
+    assert (hook_env["asked"], hook_env["ok"], hook_env["missing"]) == (False, True, []), hook_env
+    assert not manifest["armed"] and any("kernel start form" in reason for reason in manifest["reasons"]), manifest["reasons"]
 
 
 def test_assertion_on_a_project_root_in_no_repository(launch_repository, tmp_path):

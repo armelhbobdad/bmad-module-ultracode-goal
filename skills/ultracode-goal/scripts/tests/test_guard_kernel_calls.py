@@ -208,7 +208,9 @@ def test_refusal_names_the_seconds_left(armed):
     assert armed.guard(command) == (0, "")
     [(name, slot)] = armed.slots().items()
     written = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(seconds=50)
-    (armed.folder / name).write_text(json.dumps(dict(slot, written_at=written.strftime(_UTC))), encoding="utf-8")
+    # The slot is an earlier call's, which has a tool call id of its own.
+    earlier = dict(slot, written_at=written.strftime(_UTC), tool_use_id="earlier-tool-use")
+    (armed.folder / name).write_text(json.dumps(earlier), encoding="utf-8")
     before = datetime.now(timezone.utc)
     code, reason = armed.guard(command)
     after = datetime.now(timezone.utc)

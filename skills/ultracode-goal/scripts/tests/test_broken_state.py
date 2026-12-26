@@ -1087,10 +1087,11 @@ def _no_launch_due(pinned: _Pinned, armed: bool, tmp_path: Path) -> None:
     worktree = tmp_path / "sample-linked-worktree"
     git(pinned.repo, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
     _by_hand(pinned, json.dumps({"schema": 1, "entry": "boundary-declaration", "written_at": "2026-01-02T03:04:05Z"}) + "\n")
+    # With the main checkout's hooks gone, that launch arms the worktree's own file.
+    settings.unlink()
     there = copy.copy(pinned)
     there.repo = worktree
     _launched_by_hand(there)
-    settings.unlink()
     # The main checkout's own arming is of an earlier segment, and its record names it: take that segment away.
     shutil.rmtree(pinned.state_root / "segments" / pinned.segment)
     if armed:
@@ -1380,10 +1381,10 @@ def write_pin(common_dir, manifest, **named):
 
 
 @pytest.mark.parametrize("damage", ["histories-that-differ", "pin-copies-that-differ", "seeded-pin-copies-that-differ"])
-def test_a_waiting_pin_break_clears_only_a_pair_whose_histories_agree(damage, pin, tmp_path):
-    """A launch that consumes a pin-break ruling alone writes both pin copies and appends to the histories as they stand:
-    a pair whose copies differ is sound after it, one whose histories differ is not, and a broken-state ruling then
-    clears it."""
+def test_a_waiting_pin_break_clears_no_broken_pair(damage, pin, tmp_path):
+    """A launch is refused over a broken pair a pin-break ruling alone waits beside, whether or not the histories agree,
+    and writes nothing; the launch a broken-state ruling lets through consumes both and clears it, where it writes both
+    pin copies."""
     if damage.startswith("seeded-"):
         scripts = _copy_of_scripts(tmp_path / "sample-seeded")
         with open(scripts / "lib" / "pin_common.py", "a", encoding="utf-8") as module:
@@ -1391,20 +1392,19 @@ def test_a_waiting_pin_break_clears_only_a_pair_whose_histories_agree(damage, pi
         pinned = pin(scripts)
         _damaged(pinned, damage.removeprefix("seeded-"))
         _by_hand(pinned, json.dumps({"schema": 1, "entry": "pin-break-ruling", "written_at": "2026-01-02T03:04:05Z"}) + "\n")
+        _ruled(pinned, _HISTORY)
         _launched(pinned)
         assert _state(pinned) == ("broken", [])
         return
     pinned = pin()
     _damaged(pinned, damage)
     _by_hand(pinned, json.dumps({"schema": 1, "entry": "pin-break-ruling", "written_at": "2026-01-02T03:04:05Z"}) + "\n")
-    _launched(pinned)
-    if damage == "pin-copies-that-differ":
-        assert _state(pinned) == ("entries", [_SHARED])
-        return
-    assert _state(pinned) == ("broken", [])
+    files = pinned.files()
+    _names_the_step(_preflight_refuses(pinned), _KIND, True)
+    assert pinned.files() == files and _state(pinned) == ("broken", [])
     _ruled(pinned, _HISTORY)
     _launched(pinned)
-    assert _state(pinned) == ("entries", _SETS[_HISTORY])
+    assert _state(pinned) == ("entries", _SETS[_HISTORY] if damage == "histories-that-differ" else [_SHARED])
 
 
 # ---------------------------------------------------------------------------
@@ -1413,7 +1413,7 @@ def test_a_waiting_pin_break_clears_only_a_pair_whose_histories_agree(damage, pi
 
 _WAITS = {
     "a-broken-state-ruling": (_HAND, "histories-that-differ", True),
-    "a-pin-break-ruling-over-pin-copies-that-differ": ({**_HAND, "entry": "pin-break-ruling"}, "pin-copies-that-differ", True),
+    "a-pin-break-ruling-over-pin-copies-that-differ": ({**_HAND, "entry": "pin-break-ruling"}, "pin-copies-that-differ", False),
     "a-pin-break-ruling-over-histories-that-differ": ({**_HAND, "entry": "pin-break-ruling"}, "histories-that-differ", False),
     "a-declaration-over-histories-that-differ": ({**_HAND, "entry": "boundary-declaration"}, "histories-that-differ", False),
 }

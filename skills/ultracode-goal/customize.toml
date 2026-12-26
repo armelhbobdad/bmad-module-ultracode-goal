@@ -44,7 +44,9 @@ parallel_max_concurrency = 8
 # permission prompt exactly where walk-away autonomy is claimed.
 # `git check-ignore` tells preflight and Execute which run outputs git ignores. Each entry becomes
 # a `Bash(<entry>:*)` allow rule, which matches only a command that starts with the entry, so
-# the stage references call their scripts with `uv run`, never `python3`. A test keeps every
+# the stage references call their scripts with `uv run`, never `python3`. On a repository a 9.0.0
+# launch has pinned, a segment launch, a pin break and `rearm.py` write these rules, and no session
+# does: an entry you add takes effect at the next segment launch or pin break. A test keeps every
 # git and `uv run` command the references prescribe covered by this list.
 allowlist_commands = ["git status", "git add", "git commit", "git rev-parse", "git diff", "git check-ignore", "npm test", "npm run lint", "npm run build", "pytest", "uv run", "date"]
 
@@ -128,7 +130,9 @@ health_check_queue_path = "{project-root}/_bmad-output/ultracode-goal/improvemen
 #        Preflight writes each entry as an allow rule in
 #        .claude/settings.local.json, where it stays for every later session
 #        in the project: any agent there can then create issues and labels on
-#        any repository without asking. To keep them to the health-check
+#        any repository without asking. On a repository a 9.0.0 launch has
+#        pinned, UCG's own script writes the rules, at the next segment
+#        launch or pin break. To keep them to the health-check
 #        repository, write "gh issue list --repo <repo>",
 #        "gh label create --repo <repo>" and "gh issue create --repo <repo>",
 #        <repo> being health_check_repo. When you turn autosubmit off, drop the

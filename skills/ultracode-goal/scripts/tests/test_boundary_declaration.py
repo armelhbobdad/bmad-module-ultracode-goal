@@ -126,6 +126,19 @@ def _tip_log(pinned: _Pinned, segment: str | None = None) -> Path:
     return pinned.state_root / "tip" / f"{segment or pinned.segment}.jsonl"
 
 
+def _changed(pinned: _Closable, **fields) -> None:
+    """Set `fields` in every launch entry and run record, as `_Closable.change` does, and those that tell the run's process
+    in every story-start entry of each segment too, since a run is judged by the latest process it recorded, in whichever
+    segment."""
+    pinned.change(**fields)
+    process = {name: fields[name] for name in ("pid", "start_time") if name in fields}
+    for log in sorted(_tip_log(pinned).parent.glob("*.jsonl")):
+        held = _entries(log)
+        entries = [{**entry, **process} if entry["entry"] == "story-start" else entry for entry in held]
+        if entries != held:
+            log.write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+
+
 def _as_it_stands(path: Path) -> tuple[bytes, int, int]:
     """What the file at `path` holds, which file it is, and when it was last written: one that is written anew differs in
     one of the last two, also where it holds the same bytes."""
@@ -381,7 +394,8 @@ def test_writes_summary_closing_and_end_record(launch_repository, tmp_path):
     stored, rows, closing, boundary = (_entries(log)[-1] for log in logs)
     common = {"schema": 1, "segment": pinned.segment}
     assert stored == {**common, "entry": "boundary-summary", "written_at": _time_in(stored, before), "summary": summary}
-    assert [line["state"] for line in summary["lines"] if line["line"] == "segment"] == ["read"]
+    # The launch, that no approval was saved since, and that no program-valued git key is new at the story start.
+    assert [line["state"] for line in summary["lines"] if line["line"] == "segment"] == ["read", "none", "none"]
     written = {"entry": "plan-rows", "point": "end", "epic": "61", "rows": _rows(pinned), "written_by": _KIND}
     assert rows == {**common, **written, "written_at": _time_in(rows, before)}
     assert closing == {**common, "entry": "closing", "written_by": _KIND, "written_at": _time_in(closing, before)}
@@ -555,7 +569,7 @@ def test_short_mark(case, launch_repository, tmp_path):
 _UNDECIDABLE = {
     "a-run-in-a-story": (True, {"pid": 0}, "session-gone"),
     "a-run-with-no-story": (False, {"pid": 0}, "session-gone"),
-    "a-run-whose-record-is-lost": (True, {"pid": None, "record": False}, "record-lost"),
+    "a-run-whose-record-differs": (True, {"pid": None, "record": False}, "record-changed"),
 }
 
 
@@ -566,7 +580,7 @@ def test_undecidable_run_ended_at_next_launch(case, how, launch_repository, tmp_
     pinned = _Closable(launch_repository, tmp_path)
     pinned.launched(pinned.call(), *([pinned.start_of(_SECOND)] if started else []))
     [run] = pinned.records().values()
-    pinned.change(**changed)
+    _changed(pinned, **changed)
     second = None
     if how == "declared-a-segment-later":
         # The launch that consumes a ruling leaves the run open, so the one after it ends a run of an earlier segment.
@@ -719,7 +733,7 @@ def test_a_declaration_cut_off_is_completed_by_a_repeat(cut, launch_repository, 
     names = [_named(pinned, log, record) for log, record in zip(logs, (stored, rows, closing))]
     assert printed["entry"]["records"] == [*names, _named(pinned, _segment_file(pinned), printed["boundary"])]
     assert (stored["entry"], rows["entry"], closing["entry"]) == ("boundary-summary", "plan-rows", "closing")
-    assert [line["state"] for line in stored["summary"]["lines"] if line["line"] == "segment"] == ["read"]
+    assert [line["state"] for line in stored["summary"]["lines"] if line["line"] == "segment"] == ["read", "none", "none"]
     assert _boundaries(pinned) == [printed["boundary"]]
     # The next launch consumes that one decision.
     launched = pinned.fixture.run(script=pinned.script.with_name("preflight_check.py"), kernel_form=True)
@@ -764,6 +778,10 @@ def _put_back(path: Path, change) -> object:
 def _spoilt(path: Path) -> None:
     """A line no reader takes, before the last whole one."""
     path.write_text("sample\n" + path.read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def _with_no_opening(path: Path) -> None:
+    path.write_text('{"schema": 1, "entry": "sample-entry"}\n' + path.read_text(encoding="utf-8"), encoding="utf-8")
 
 
 def _with_no_epic(path: Path) -> None:
@@ -812,8 +830,15 @@ def _another_in_mid_story(pinned: _Closable):
     """A run of another session, its process live, whose story has no outcome on record. Its session is closed then."""
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
     [run] = pinned.records().values()
-    pinned.change(**_live_process())
-    return lambda _pinned: pinned.change(pid=run["pid"], start_time=run["start_time"])
+    _changed(pinned, **_live_process())
+    return lambda _pinned: _changed(pinned, pid=run["pid"], start_time=run["start_time"])
+
+
+def _another_resumed_in_mid_story(pinned: _Closable):
+    """The same, the session having started the story in a new process once the one that launched the run was gone."""
+    leads_out = _another_in_mid_story(pinned)
+    pinned.change(pid=2**31 - 1, start_time=1)
+    return leads_out
 
 
 # Each state the step refuses a declaration in: what brings it about, which returns the act that leads out of it, and what
@@ -823,14 +848,19 @@ _STATES = {
     "a-declaration-added-by-hand": (_declared_by_hand, "a boundary declaration made at 2026-01-02T03:04:05Z stands in the step log"),
     "a-launch-that-did-not-complete": (_half_made, f"the launch of the segment {_LATER} did not complete, so there is none to end"),
     "another-run-in-a-story": (_another_in_mid_story, f"is in the middle of the story {_SECOND}, and the declaration would end the segment under it"),
-    "no-tip-record": (lambda p: _put_back(_tip_log(p), Path.unlink), "{tip}: it is absent"),
-    "an-empty-tip-record": (lambda p: _put_back(_tip_log(p), lambda path: path.write_bytes(b"")), "{tip}: it holds no entry"),
-    "a-tip-record-that-does-not-read": (lambda p: _put_back(_tip_log(p), _spoilt), "{tip}: line 1"),
+    "a-resumed-run-in-a-story": (_another_resumed_in_mid_story, f"is in the middle of the story {_SECOND}, and the declaration would end the segment under it"),
+    "no-tip-record": (lambda p: _put_back(_tip_log(p), Path.unlink), "{tip}, is lost: it is gone"),
+    "an-empty-tip-record": (lambda p: _put_back(_tip_log(p), lambda path: path.write_bytes(b"")), "{tip}, is lost: it holds no entry"),
+    "a-tip-record-that-does-not-read": (lambda p: _put_back(_tip_log(p), _spoilt), "{tip}, is lost: line 1"),
+    "a-tip-record-with-no-opening-entry": (lambda p: _put_back(_tip_log(p), _with_no_opening), "{tip}, is lost: it does not open with"),
     "no-launch-plan-rows": (lambda p: _put_back(_segment_log(p, "plan-rows-launch"), Path.unlink), "{rows}: it is absent"),
     "launch-plan-rows-that-do-not-read": (lambda p: _put_back(_segment_log(p, "plan-rows-launch"), _spoilt), "{rows}: line 1"),
     "launch-plan-rows-of-no-epic": (lambda p: _put_back(_segment_log(p, "plan-rows-launch"), _with_no_epic), "{rows}: its last entry names no Epic"),
 }
 _WAITS = ("a-declaration-that-waits", "a-declaration-added-by-hand", "a-launch-that-did-not-complete")
+_ROWS = [state for state, (_brings, said) in _STATES.items() if said.startswith("{rows}")]
+_TIPS = [state for state, (_brings, said) in _STATES.items() if said.startswith("{tip}")]
+_BUSY = ("another-run-in-a-story", "a-resumed-run-in-a-story")
 
 
 @pytest.mark.parametrize("state", list(_STATES))
@@ -841,12 +871,15 @@ def test_a_declaration_refused_and_its_way_out(state, launch_repository, tmp_pat
     line = _refused(pinned)
     assert said.format(tip=_tip_log(pinned), rows=_segment_log(pinned, "plan-rows-launch")) in line
     assert (_SPENT in line) is ("The way out: run the segment launch, preflight_check.py" in line) is (state in _WAITS)
-    if state not in (*_WAITS, "another-run-in-a-story"):
+    if state in _TIPS:
+        # The step of the tip ruling writes that record anew, so nothing is added by hand.
+        assert ". The way out: a tip ruling in `/ucg-resolve`, by which" in line and "the operator appends" not in line
+    if state in _ROWS:
         # Where the lines are lost, the line the operator adds ends the segment in place of the call.
         assert "put its lines back as UCG wrote them, outside the session, or, where they are lost, this step cannot write the entry" in line
         assert "so in place of this call the operator appends" in line
         assert '"entry": "boundary-declaration"' in line and str(_log(pinned)) in line
-    if state == "another-run-in-a-story":
+    if state in _BUSY:
         [run] = pinned.records().values()
         assert f"the run {run['run_id']} of the session {run['session_id']} " in line
         ends = shlex.join([pinned.start, "-I", "-S", "-B", str(pinned.script.with_name("run_launch.py")), "--end"])
@@ -878,7 +911,7 @@ def test_a_refused_declaration_names_the_piece_the_step_log_ended_in(launch_repo
     mend = _put_back(_tip_log(pinned), Path.unlink)
     _by_hand(pinned, '{"schema": 1, "entry": "pin-br')
     done = pinned.session(_write(pinned, _ANSWER, kind=_KIND, **_ELSE)).done
-    assert (done.returncode, done.stdout) == (1, "") and f"{_tip_log(pinned)}: it is absent" in done.stderr
+    assert (done.returncode, done.stdout) == (1, "") and f"{_tip_log(pinned)}, is lost: it is gone" in done.stderr
     held = _log(pinned).read_bytes()
     assert set(json.loads(held.splitlines()[-1])) == {"schema", "cut_line"} and _written_boundaries(pinned) == []
     mend(pinned)
@@ -892,7 +925,7 @@ def _of_two_files(first: str, second: str) -> bool:
 
 
 # Each two of those states that can hold at once, the declaration of each kind taken once.
-_PAIRS = [pair for pair in itertools.combinations(list(_STATES)[1:], 2) if _of_two_files(*pair)]
+_PAIRS = [pair for pair in itertools.combinations([state for state in list(_STATES)[1:] if state != _BUSY[1]], 2) if _of_two_files(*pair)]
 
 
 @pytest.mark.parametrize("first, second", _PAIRS)
@@ -936,6 +969,8 @@ _BESIDE_A_RUN = {
     "a-run-in-a-story-whose-process-cannot-be-told": (True, {"pid": 0}),
     "a-live-run-the-caller-is-the-session-of": (True, {"session_id": _OTHER_SESSION}),
     "a-live-run-whose-story-has-its-outcome": (True, {}),
+    "a-run-in-a-story-whose-latest-process-is-gone": (True, {}),
+    "a-run-in-a-story-whose-process-launched-another-since": (True, {}),
 }
 
 
@@ -946,7 +981,15 @@ def test_a_declaration_goes_through_beside_a_run(case, launch_repository, tmp_pa
     pinned.launched(pinned.call(), *([pinned.start_of(_SECOND)] if started else []))
     [run] = pinned.records().values()
     if changed is not None:
-        pinned.change(**{**_live_process(), **changed})
+        _changed(pinned, **{**_live_process(), **changed})
+    if case == "a-run-in-a-story-whose-latest-process-is-gone":
+        # The process that launched the run lives on; the one its session was resumed in, and started the story in, does not.
+        _changed(pinned, pid=2**31 - 1, start_time=1)
+        pinned.change(**_live_process())
+    if case == "a-run-in-a-story-whose-process-launched-another-since":
+        later = {"run_id": "epic-61-29990101T000000Z", "written_at": "2999-01-01T00:00:00Z"}
+        (pinned.runs / f"{later['run_id']}.json").write_text(json.dumps({**next(iter(pinned.records().values())), **later}), encoding="utf-8")
+        _append(pinned.chain_file, {**pinned.chain()[0], **later})
     if case == "a-live-run-whose-story-has-its-outcome":
         _append(_tip_log(pinned), {"entry": "closing", "run_id": run["run_id"], "story_outcome": {"story": _SECOND, "outcome": "advance"}})
     chain = pinned.chain()
@@ -972,7 +1015,7 @@ def _more_runs(pinned: _Closable, stories: dict[str, str | None]) -> list[str]:
         (pinned.runs / f"{runs[-1]}.json").write_text(json.dumps({**ended, **own}), encoding="utf-8")
         _append(pinned.chain_file, {**opened, **own})
         if story is not None:
-            _append(_tip_log(pinned), {**started, "run_id": runs[-1], "story": story})
+            _append(_tip_log(pinned), {**started, "run_id": runs[-1], "story": story, **_live_process()})
     return runs
 
 
@@ -1044,7 +1087,9 @@ def test_a_declaration_waits_on_no_pipe(which, launch_repository, tmp_path, monk
     if held is not None:
         path.unlink()
     os.mkfifo(path)
-    with pytest.raises(ValueError, match="it is no regular file; move it aside") as refused:
+    # A pipe in the place of the tip record is a record that is lost, whose way out is the tip ruling.
+    said = "is lost: it is no regular file. The way out: a tip ruling" if which == "the-tip-record" else "it is no regular file; move it aside"
+    with pytest.raises(Exception, match=said) as refused:
         _asked_directly(pinned, monkeypatch, by_the_step=True)
     assert str(path) in str(refused.value)
     # The twin: a file in the place of the pipe, and the same call gives the records.
@@ -1167,7 +1212,7 @@ def test_the_last_story_of_an_open_run_counts(case, launch_repository, tmp_path)
     pinned.launched(pinned.call(), *starts, pinned.start_of(_SECOND))
     [run] = pinned.records().values()
     if changed:
-        pinned.change(**changed)
+        _changed(pinned, **changed)
     if change is not None:
         change(pinned, run)
     held, chain = pinned.closings(), pinned.chain()
@@ -1181,7 +1226,7 @@ def test_a_last_story_that_cannot_be_read(launch_repository, tmp_path):
     pinned = _Closable(launch_repository, tmp_path)
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
     [run] = pinned.records().values()
-    pinned.change(pid=0)
+    _changed(pinned, pid=0)
     entries = _entries(_tip_log(pinned))
     assert [entry.pop("segment") for entry in entries if entry["entry"] == "story-start"] == [pinned.segment]
     _tip_log(pinned).write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
@@ -1368,7 +1413,7 @@ def test_a_launch_whose_arming_fails_ends_nothing(launch_repository, tmp_path):
     pinned = _Closable(launch_repository, tmp_path)
     pinned.launched(pinned.call())
     [run] = pinned.records().values()
-    pinned.change(pid=0)
+    _changed(pinned, pid=0)
     _ended_by_hand(pinned)
     chain, settings = pinned.chain(), pinned.repo / ".claude"
     settings.chmod(0o500)
@@ -1491,7 +1536,7 @@ def _left_open_problems(pinned: _Closable, case: str) -> list[str]:
     """What the launch of `case` shows wrong of the run that was open before it."""
     changed, waits = _LEFT_OPEN[case]
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
-    pinned.change(**changed())
+    _changed(pinned, **changed())
     waits(pinned)
     chain, held = pinned.chain(), pinned.closings()
     _launches(pinned)
@@ -1544,7 +1589,7 @@ def test_a_launch_cut_off_ends_a_run_once(stop, closings, launch_repository, tmp
     pinned = _Closable(launch_repository, tmp_path, _with_stops(tmp_path))
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
     [run] = pinned.records().values()
-    pinned.change(pid=0)
+    _changed(pinned, pid=0)
     _declared(pinned, **_ELSE)
     held = len(pinned.closings())
     assert _preflight(pinned, SAMPLE_STOP=stop).returncode == 9
@@ -1560,7 +1605,7 @@ def test_the_session_of_a_run_a_launch_ended_can_still_end_it(launch_repository,
     pinned = _Closable(launch_repository, tmp_path)
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
     [run] = pinned.records().values()
-    pinned.change(pid=0)
+    _changed(pinned, pid=0)
     _declared(pinned, **_ELSE)
     assert _preflight(pinned).returncode == 0
     records = _records()
@@ -1589,7 +1634,7 @@ def test_a_launch_that_ends_a_run_waits_on_no_pipe(which, launch_repository, tmp
     pinned = _Closable(launch_repository, tmp_path)
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
     [run] = pinned.records().values()
-    pinned.change(pid=0)
+    _changed(pinned, pid=0)
     _ended_by_hand(pinned)
     record = pinned.runs / f"{run['run_id']}.json"
     path = {"the-run-history-chain": pinned.chain_file, "the-run-record": record, "the-tip-record": _tip_log(pinned)}[which]
@@ -1615,7 +1660,7 @@ def test_a_run_ended_where_the_recorded_start_path_is_gone(launch_repository, tm
     pinned = _Closable(launch_repository, tmp_path)
     pinned.launched(pinned.call(), pinned.start_of(_SECOND))
     [run] = pinned.records().values()
-    pinned.change(pid=0)
+    _changed(pinned, pid=0)
     _ended_by_hand(pinned)
     env, found = _with_found(pinned.fixture, tmp_path, pinned.fixture.env)
     os.unlink(pinned.start)
@@ -1806,7 +1851,8 @@ def test_a_launch_after_one_that_stopped_lists_the_segment_that_ended(launch_rep
 def test_a_close_lists_every_segment_of_its_epic(case, launch_repository, tmp_path):
     """The first segment had a run of the Epic and a pin break, the second a run of another Epic and a pin break, and the
     third, the current one, a re-arm. Each is listed with the time, the pin digests and the interpreter paths known of it
-    while its segment was the current one. A record of a segment that does not read is an item, and refuses nothing."""
+    while its segment was the current one. A record of a segment that does not read is an item, and refuses nothing. A
+    pin-history copy that does not read is one too, and the listing stands beside the refusal of a damaged pin."""
     pinned = _Closable(launch_repository, tmp_path)
     segments, known = [], {}
 
@@ -1837,7 +1883,8 @@ def test_a_close_lists_every_segment_of_its_epic(case, launch_repository, tmp_pa
         _spoilt(_histories(pinned)[1])
     printed, done = pinned.tried(pinned.call(), pinned.close())
     close = printed[-1]["epic_close"]
-    assert close["closed"] is True, done.stderr
+    damaged = case == "a-pin-history-copy-that-does-not-read"
+    assert close["closed"] is not damaged and ("- damaged-pin: " in done.stderr) is damaged, done.stderr
     expected = [(segments[0], "pin-break"), *([(segments[1], "pin-break")] if case == "a-story-started-in-the-second" else []), (pinned.segment, "interpreter-gone")]
     listed = [item for item in close["breaks_and_rearms"] if "reason" in item]
     assert [(item["segment"], item["reason"]) for item in listed] == expected

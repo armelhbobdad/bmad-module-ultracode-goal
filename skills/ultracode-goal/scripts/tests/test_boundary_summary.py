@@ -18,6 +18,15 @@ sets every value, or by the kernel's own scripts. The expected lines are written
   the file and the reason, and the sections that do not read it stay as they were.
 - `test_lists_pin_history`, `test_lists_step_log`, `test_lists_break_and_rearm`, `test_lists_remediation_commits`: each
   entry, in order, with each value it holds.
+- `test_lists_saved_approvals`: each entry added to and removed from `permissions.allow` of the local settings file since
+  the segment's launch; `test_saved_approvals_of_the_checkout_armed_last` and
+  `test_saved_approvals_that_cannot_be_told`: which file that is, and each state in which it is not known.
+- `test_ucgs_own_rules_left_out`: no line for an allow rule UCG's own arming wrote, whichever file of a checkout holds it
+  and whatever changed it, and one for each rule a person approved or took out beside it.
+- `test_lists_new_program_keys`: each git key whose value is a program that is new at a story start of the segment, told
+  against the start before it, over the segments and past a record that does not read;
+  `test_the_keys_of_a_later_segment_are_told_of_no_start`; `test_lists_the_keys_of_real_story_starts`:
+  the same of starts a session made.
 - `test_tool_path_changes_shown`, `test_interpreter_version_change_shown`: old and new of each recorded field that
   differs from what the last completed launch before the segment's recorded.
 
@@ -161,9 +170,9 @@ def test_no_figure_from_prose(read, everything, tmp_path):
     shown = [name for name, (_path, figure) in planted.items() if figure in done.stdout]
     assert (opened, shown) == (([], []) if read is None else ([read], [read]))
     if read is None:
-        # Nothing of the work tree is opened but what lies in its `.git`.
+        # Nothing of the work tree is opened but what lies in its `.git`, and its local settings file.
         inside = {path for path in touched if path.startswith(os.path.realpath(everything.repo) + os.sep)}
-        assert inside and all(path.startswith(everything.common + os.sep) for path in inside)
+        assert {path for path in inside if not path.startswith(everything.common + os.sep)} == {str(everything.settings())} != inside
         told = [line for line in done.stdout.splitlines() if line.startswith("- ")]
         assert len(told) == len(_summary(everything)["lines"]) >= len(_lib("metrics_sources").FIRST_SHIPPED)
         for line in told:
@@ -199,9 +208,8 @@ def test_unshipped_reads_na(version, ships, records):
     assert tuple(told) == _LINES
     if ships:
         assert not [line for lines in told.values() for line in lines if "n/a" in line]
-        assert told["segment"] == [
-            _line(f"segment: {FIRST}; reason: first-launch; launched_at: {at(1)}", records.record())
-        ]
+        launched = _line(f"segment: {FIRST}; reason: first-launch; launched_at: {at(1)}", records.record())
+        assert told["segment"] == [launched, *_saved_after(records, FIRST, _NO_CHANGE.format(FIRST))[1:]]
     else:
         unshipped = _line(f"n/a: its source first ships in UCG 9.0.0, and the pin names UCG {version}", records.pins[0])
         assert told == {name: [unshipped] for name in _LINES}
@@ -231,7 +239,7 @@ _READ_IN = {
     "pin-history-copy": ("pin-history", {"pin-history", "breaks-and-re-arms"}),
     "pin-history": ("pin-history", {"pin-history", "breaks-and-re-arms"}),
     "segment-record": ("segment", set(_LINES)),
-    "tip-record": ("remediation-commits", {"remediation-commits"}),
+    "tip-record": ("remediation-commits", {"remediation-commits", "segment"}),
     "step-log": ("step-log", {"step-log"}),
     "step-log-listing": ("step-log", {"step-log"}),
 }
@@ -321,6 +329,11 @@ def test_missing_reads_unreadable(kind, how, everything):
         )
         assert len(told["step-log"]) == 4
     assert _line(f"unreadable: {reason}", *sources) in told[section]
+    if kind == "tip-record":
+        # The section of the segment reads it for one line of its own, by the words a story start uses of it.
+        why = "it is gone" if how == "absent" else reason.removesuffix(_AS_WRITTEN)
+        assert before["segment"][-1].startswith("- program-valued git key new at the story start of ")
+        assert told["segment"] == [*before["segment"][:-1], _line(f"unreadable: {why}, {_KEYS_NOT_KNOWN.format(SECOND)}", path)]
     if section in ("pin", "pin-history"):
         # The other copy reads, so what it holds is listed, from it alone.
         [other] = [copy for copy in (everything.pins if section == "pin" else everything.histories) if copy != path]
@@ -416,7 +429,11 @@ def test_a_launch_entry_that_holds_nothing_is_shown_as_it_stands(records):
     *earlier, _launch = records.record().read_bytes().splitlines(keepends=True)
     records.record().write_bytes(b"".join(earlier))
     records.append(records.record(), {"entry": "launch"})
-    assert _section(records, "segment") == [_line(f"segment: {FIRST}; reason: none recorded; launched_at: none recorded", records.record())]
+    assert _section(records, "segment") == [
+        _line(f"segment: {FIRST}; reason: none recorded; launched_at: none recorded", records.record()),
+        _line(f"unreadable: {_NO_LIST}, {_NOT_KNOWN.format(FIRST)}", records.record()),
+        _line(_NO_NEW_KEY.format(FIRST), records.tip()),
+    ]
 
 
 @pytest.mark.parametrize("stops", ["pin", "launch"])
@@ -437,6 +454,7 @@ def test_a_later_segment_whose_record_does_not_read_is_named(everything):
         _line("unreadable: it is absent", everything.record(THIRD)),
         _line("unreadable: it is absent", everything.record(SECOND)),
         _line(f"segment: {FIRST}; reason: first-launch; launched_at: {at(2)}", everything.record(FIRST)),
+        *_saved_after(everything, FIRST, _NO_CHANGE.format(FIRST))[1:],
     ]
 
 
@@ -475,6 +493,683 @@ def test_no_segment_record_that_reads(everything):
         "Before the second launch.",
         "After the re-arm.",
     ]
+
+
+# ---------------------------------------------------------------------------
+# The approvals saved since the segment's launch
+# ---------------------------------------------------------------------------
+
+_NO_CHANGE = "none: no entry was added to or removed from permissions.allow since the launch of {}, UCG's own allow rules aside"
+_NOT_KNOWN = "so what was added to or removed from permissions.allow since the launch of {} is not known"
+# The line of the program-valued git keys where none is new.
+_NO_NEW_KEY = "none: no program-valued git key is new at a story start the tip record of {} holds"
+
+
+def _saved_after(records, segment: str, *lines: str, settings: Path | None = None, keys: tuple = (_NO_NEW_KEY,)) -> list[str]:
+    """The whole section `segment` where the current one is `segment`: its launch, then a line for each of `lines`, read
+    from its record and the local settings file `settings`, the repository's own when None, then one for each of `keys`,
+    which name it, read from its tip record."""
+    entries = [json.loads(line) for line in records.record(segment).read_text(encoding="utf-8").splitlines()]
+    [launch] = [entry for entry in entries if entry["entry"] == "launch"]
+    launched = f"segment: {segment}; reason: {launch['reason']}; launched_at: {launch['launched_at']}"
+    sources = (records.record(segment), settings or records.settings())
+    return [_line(launched, records.record(segment)), *(_line(line, *sources) for line in lines), *(_line(line.format(segment), records.tip(segment)) for line in keys)]
+
+
+def _added(rule: str) -> str:
+    return f"added to permissions.allow since the launch: {json.dumps(rule, ensure_ascii=False)}"
+
+
+def _removed(rule: str) -> str:
+    return f"removed from permissions.allow since the launch: {json.dumps(rule, ensure_ascii=False)}"
+
+
+_OLD, _KEPT, _NEW, _NEWER_STILL = "Bash(sample-old:*)", "Bash(sample-kept:*)", summary_records.SAVED, "Bash(sample-a-newer:*)"
+# Each case: the list at the segment's launch, the list now, and the lines.
+_APPROVALS = {
+    "one-added": ([_KEPT], [_KEPT, _NEW], [_added(_NEW)]),
+    "one-removed": ([_OLD, _KEPT], [_KEPT], [_removed(_OLD)]),
+    "one-added-and-one-removed": ([_OLD, _KEPT], [_KEPT, _NEW], [_added(_NEW), _removed(_OLD)]),
+    "several-of-each-in-the-order-of-their-own-list": (
+        [_OLD, _KEPT],
+        [_NEW, _NEWER_STILL],
+        [_added(_NEW), _added(_NEWER_STILL), _removed(_OLD), _removed(_KEPT)],
+    ),
+    "every-one-removed": ([_OLD, _KEPT], [], [_removed(_OLD), _removed(_KEPT)]),
+    "nothing-changed": ([_OLD, _KEPT], [_OLD, _KEPT], [_NO_CHANGE.format(SECOND)]),
+    "the-same-entries-in-another-order-and-number": ([_OLD, _KEPT], [_KEPT, _OLD, _KEPT], [_NO_CHANGE.format(SECOND)]),
+}
+
+
+@pytest.mark.parametrize("case", list(_APPROVALS))
+def test_lists_saved_approvals(case, records):
+    launched, now, lines = _APPROVALS[case]
+    # The segment before held another list, which the current one is not told against.
+    records.approve("Bash(sample-earlier:*)")
+    records.launch(FIRST, 1, reason="first-launch")
+    records.approve(*launched)
+    records.launch(SECOND, 2)
+    records.pin_break(3)
+    records.rearm(4)
+    before = _sections(records)
+    records.approve(*now)
+    told = _sections(records)
+    assert told["segment"] == _saved_after(records, SECOND, *lines)
+    states = [line["state"] for line in _summary(records)["lines"] if line["line"] == "segment"]
+    assert states == ["read", *(["none"] if lines[0].startswith("none") else ["read"] * len(lines)), "none"]
+    # No other section reads the settings file, and none is added for it.
+    assert {**told, "segment": []} == {**before, "segment": []} and tuple(told) == _LINES
+
+
+# The start path a launch here records, the one a re-arm does, and the allow rule UCG's arming writes for each.
+_START, _LATER_START = "/opt/sample-tools/bin/python3.11", "/opt/sample later/python3.12"
+_KERNEL_RULE, _LATER_KERNEL_RULE = "Bash(/opt/sample-tools/bin/python3.11 -I -S -B:*)", "Bash('/opt/sample later/python3.12' -I -S -B:*)"
+_TWO, _ONE, _THREE = "Bash(sample-two --all:*)", "Bash(sample-one:*)", "Bash(sample-three:*)"
+# What a person approves beside them: a command of their own; a rule in the form of UCG's for an entry no record holds, and
+# for one a record holds in a value that is no list of texts; one that differs from a rule of UCG's by a blank, and one by
+# letter case; and one of the kernel start form for an interpreter no launch recorded.
+_PERSONS = [
+    summary_records.SAVED,
+    "Bash(sample-of-no-entry:*)",
+    "Bash(sample-listed:*)",
+    "Bash(sample-one :*)",
+    "Bash(Sample-One:*)",
+    "Bash('/sample/operator python/python3' -I -S -B:*)",
+]
+
+
+def _given(records, segment: str, entries: object) -> None:
+    """The run values the record of `segment` holds from here on."""
+    records.append(records.record(segment), {"entry": "workflow-values", "workflow_values": {"allowlist_commands": entries}})
+
+
+def _a_later_start_path(records) -> list[str]:
+    records.rearm(3, start_path=_LATER_START, real_path=_LATER_START)
+    return [_TWO, _ONE, _LATER_KERNEL_RULE]
+
+
+def _a_new_entry_at_a_pin_break(records) -> list[str]:
+    records.pin_break(3)
+    _given(records, SECOND, ["sample-three", "sample-one"])
+    return [_TWO, _ONE, _THREE, _KERNEL_RULE]
+
+
+def _back_after_a_pin_break(records) -> list[str]:
+    records.pin_break(3)
+    return [_KERNEL_RULE, _TWO, _ONE]
+
+
+# Each change of UCG's own rules since the launch of the current segment, whose files held _TWO, _ONE and _KERNEL_RULE: what
+# the records hold of it, and the rules of UCG's that are in the files after it.
+_OWN_RULES = {
+    "a-new-start-path-after-a-re-arm": _a_later_start_path,
+    "the-kernel-rule-taken-out": lambda _records: [_TWO, _ONE],
+    "an-entrys-rule-taken-out": lambda _records: [_TWO, _KERNEL_RULE],
+    "every-entrys-rule-taken-out-and-back-after-a-pin-break": _back_after_a_pin_break,
+    "a-new-entry-at-a-pin-break": _a_new_entry_at_a_pin_break,
+    "the-rule-of-an-entry-an-earlier-segment-alone-holds-taken-out": lambda _records: [_ONE, _KERNEL_RULE],
+}
+
+
+def _a_linked_worktree(records) -> Path:
+    """A linked worktree of the repository, as git leaves one."""
+    worktree, gitdir = records.repo.parent / "sample-worktree", records.repo / ".git" / "worktrees" / "sample-worktree"
+    worktree.mkdir()
+    gitdir.mkdir(parents=True)
+    (gitdir / "HEAD").write_text("ref: refs/heads/sample\n", encoding="utf-8")
+    (gitdir / "commondir").write_text("../..\n", encoding="utf-8")
+    (worktree / ".git").write_text(f"gitdir: {gitdir}\n", encoding="utf-8")
+    return worktree
+
+
+@pytest.mark.parametrize("place", ["the-main-checkouts-file", "the-worktrees-own-file", "both-files"])
+@pytest.mark.parametrize("change", list(_OWN_RULES))
+def test_ucgs_own_rules_left_out(change, place, records):
+    """A line for each rule a person approved or took out, and none for a rule UCG's arming wrote."""
+    records.launch(FIRST, 1, reason="first-launch", start_path=_START, real_path=_START)
+    # What this launch was given is no list of texts, so UCG wrote no rule for the text it holds.
+    _given(records, FIRST, ["sample-listed", 61])
+    earlier = change == "the-rule-of-an-entry-an-earlier-segment-alone-holds-taken-out"
+    if earlier:
+        _given(records, FIRST, ["sample-two --all", "sample-one"])
+    records.launch(SECOND, 2)
+    _given(records, SECOND, ["sample-one"] if earlier else ["sample-two --all", "sample-one"])
+    checkouts = {None: _KEPT} if place == "the-main-checkouts-file" else {None: _KEPT, _a_linked_worktree(records): _OLD}
+    # The files that hold UCG's rules, by the checkout they lie in, and what the launch found in every file, the main
+    # checkout's first.
+    armed = list(checkouts)[1:] if place == "the-worktrees-own-file" else list(checkouts)
+    launched = [_KEPT, *([_TWO, _ONE, _KERNEL_RULE] if None in armed else []), *([_OLD] if len(checkouts) > 1 else []), _TWO, _ONE, _KERNEL_RULE]
+    _the_launch_entry_holds(list(dict.fromkeys(launched)))(records)
+    own = _OWN_RULES[change](records)
+    # The checkout the record names last as the one UCG's hooks were armed in.
+    records.append(records.record(), {"entry": "sample-arming", "armed_checkout": os.path.realpath(list(checkouts)[-1] or records.repo)})
+
+    def held(persons: dict) -> list[Path]:
+        """Each file with the rules UCG has there now between a person's own rule, where it still stands, and `persons`."""
+        kept = {checkout: [] if checkout in armed and persons else [rule] for checkout, rule in checkouts.items()}
+        rules = {checkout: [*kept[checkout], *(own if checkout in armed else []), *persons.get(checkout, [])] for checkout in checkouts}
+        return [records.approve(*rules[checkout], checkout=checkout) for checkout in checkouts]
+
+    launch, no_key = _saved_after(records, SECOND)
+    files = held({})
+    # Where nothing but UCG's own rules changed, no entry is listed, and the line says that they are left out.
+    assert _section(records, "segment") == [launch, _line(_NO_CHANGE.format(SECOND), records.record(), *files), no_key]
+    persons = {checkout: _PERSONS[number :: len(armed)] for number, checkout in enumerate(armed)}
+    held(persons)
+    lines = [_added(rule) for rules in persons.values() for rule in rules] + [_removed(rule) for checkout, rule in checkouts.items() if checkout in armed]
+    assert len(lines) == len(_PERSONS) + len(armed)
+    assert _section(records, "segment") == [launch, *(_line(line, records.record(), *files) for line in lines), no_key]
+
+
+@pytest.mark.parametrize("arming", ["rearm", "pin-break"])
+def test_saved_approvals_of_the_checkout_armed_last(arming, records, tmp_path, monkeypatch):
+    """The list is the one of the checkout the segment's record names last: not of the one it was launched in, nor of the
+    working folder."""
+    records.launch(FIRST, 1, reason="first-launch")
+    last, here = tmp_path / "sample-last-checkout", tmp_path / "sample-working-folder"
+    records.approve(_OLD)
+    settings = records.approve(summary_records.APPROVED, _NEW, checkout=last)
+    records.approve(_NEWER_STILL, checkout=here)
+    monkeypatch.chdir(here)
+    records.append(records.record(), {"entry": arming, "armed_checkout": os.path.realpath(last)})
+    # An entry that names no checkout, or no text for one, is none the hooks were armed in.
+    records.append(records.record(), {"entry": "sample-entry"}, {"entry": "sample-entry", "armed_checkout": 61})
+    assert _section(records, "segment") == _saved_after(records, FIRST, _added(_NEW), settings=settings)
+
+
+def _no_checkout(records) -> Path:
+    entries = [json.loads(line) for line in records.record().read_text(encoding="utf-8").splitlines()]
+    kept = [{key: value for key, value in entry.items() if key != "armed_checkout"} for entry in entries]
+    records.record().write_text("".join(json.dumps(entry) + "\n" for entry in kept), encoding="utf-8")
+    return records.record()
+
+
+def _a_checkout_that_is_gone(records) -> Path:
+    gone = records.repo.parent / "sample-gone"
+    records.append(records.record(), {"entry": "sample-arming", "armed_checkout": str(gone)})
+    return gone
+
+
+def _a_file_where_the_checkout_was(records) -> Path:
+    path = _a_checkout_that_is_gone(records)
+    path.write_text("sample\n", encoding="utf-8")
+    return path
+
+
+def _the_launch_entry_holds(value: object):
+    def changed(records) -> Path:
+        entries = [json.loads(line) for line in records.record().read_text(encoding="utf-8").splitlines()]
+        [launch] = [entry for entry in entries if entry["entry"] == "launch"]
+        launch.update(permissions_allow=value)
+        records.record().write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+        return records.record()
+
+    return changed
+
+
+def _the_file_is(how: str):
+    def changed(records) -> Path:
+        _damage(records.settings(), how)
+        return records.settings()
+
+    return changed
+
+
+def _the_file_holds(content: object):
+    def changed(records) -> Path:
+        data = content if isinstance(content, bytes) else json.dumps(content).encode("utf-8")
+        records.settings().write_bytes(data)
+        return records.settings()
+
+    return changed
+
+
+_NO_LIST = "its launch entry holds no list of texts under permissions_allow"
+# Each state in which what changed cannot be told: the change, which returns the file or the folder at fault, and the
+# words for it.
+_NO_TELLING = {
+    "a-record-that-names-no-checkout": (_no_checkout, "it names no checkout the hooks were armed in"),
+    "a-checkout-that-is-gone": (_a_checkout_that_is_gone, "the checkout the hooks were armed in last is no folder any more"),
+    "a-file-where-the-checkout-was": (_a_file_where_the_checkout_was, "the checkout the hooks were armed in last is no folder any more"),
+    "no-settings-file": (_the_file_is("absent"), "it is absent"),
+    "a-pipe-in-its-place": (_the_file_is("pipe"), "it is no regular file"),
+    "a-folder-in-its-place": (_the_file_is("folder"), "it is no regular file"),
+    "a-device-in-its-place": (_the_file_is("device"), "it is no regular file"),
+    "a-settings-file-of-no-json": (_the_file_is("damaged"), "it holds no JSON UCG reads"),
+    "a-settings-file-of-no-text": (_the_file_holds(b"\xff"), "it is no UTF-8 text"),
+    "a-settings-file-nested-too-deep": (_the_file_holds(b"[" * 200_000 + b"]" * 200_000), "its JSON is nested too deep to read"),
+    "a-settings-file-of-no-object": (_the_file_holds([]), "it holds no JSON object"),
+    "permissions-that-is-no-object": (_the_file_holds({"permissions": []}), "its permissions is no JSON object"),
+    "an-allow-that-is-no-list": (_the_file_holds({"permissions": {"allow": {}}}), "its permissions.allow is no list"),
+    "an-entry-that-is-no-text": (_the_file_holds({"permissions": {"allow": [_OLD, None]}}), "its permissions.allow holds an entry that is no text"),
+    "a-launch-entry-whose-list-is-no-list": (_the_launch_entry_holds("sample"), _NO_LIST),
+    "a-launch-entry-that-holds-no-text": (_the_launch_entry_holds([_OLD, 61]), _NO_LIST),
+}
+
+
+@pytest.mark.parametrize("case", list(_NO_TELLING))
+def test_saved_approvals_that_cannot_be_told(case, records):
+    """One line that says why, never one that says nothing changed or that lists every entry as removed."""
+    records.launch(FIRST, 1, reason="first-launch")
+    records.approve(_NEW)
+    change, words = _NO_TELLING[case]
+    fault = change(records)
+    launched, no_key = _saved_after(records, FIRST)
+    with summary_records.within(30):
+        told, states = _section(records, "segment"), [line["state"] for line in _summary(records)["lines"] if line["line"] == "segment"]
+    assert told == [launched, _line(f"unreadable: {words}, {_NOT_KNOWN.format(FIRST)}", fault), no_key]
+    assert states == ["read", "unreadable", "none"]
+
+
+# ---------------------------------------------------------------------------
+# The program-valued git keys new at a story start
+# ---------------------------------------------------------------------------
+
+_KEYS_NOT_KNOWN = "so which program-valued git keys are new at a story start of {} is not known"
+_BEFORE_NOT_KNOWN = "so whether a story start of it comes before the first one of {}, and with which program-valued git keys, is not known"
+_STORY, _LATER_STORY = "61-1-sample-story", "61-2-sample-later"
+_PAGER, _DRIVER, _ALIAS = "core.pager", "diff.Sample Driver.textconv", "alias.sample"
+_A_LINK = "it links to nothing"
+
+
+def _new_key(key: str, second: int, story: str = _STORY) -> str:
+    return f"program-valued git key new at the story start of {story} at {at(second)}: {json.dumps(key, ensure_ascii=False)}"
+
+
+def _found_first(keys: list[str], second: int, story: str = _STORY) -> str:
+    held = json.dumps(keys, ensure_ascii=False)
+    return f"program-valued git keys at the story start of {story} at {at(second)}, with none before it on record to tell which are new: {held}"
+
+
+def _wrote_anew(segment: str, second: int) -> str:
+    return f"a tip ruling wrote the tip record of {segment} anew at {at(second)}: which program-valued git keys the story starts before it found is not known"
+
+
+def _starts(records, *found, second: int = 10, story: str = _STORY) -> None:
+    """A story start for each of `found`, the keys it records, in order, a second apart."""
+    for later, keys in enumerate(found):
+        records.story_start(second + later, keys, story=story)
+
+
+def _new_at_the_second_start(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [], [_PAGER])
+    return [(_new_key(_PAGER, 11), records.tip())]
+
+
+def _several_over_several_starts(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [], [_ALIAS, _DRIVER])
+    _starts(records, [_ALIAS, _PAGER, _DRIVER], second=20, story=_LATER_STORY)
+    held = [(_ALIAS, 11, _STORY), (_DRIVER, 11, _STORY), (_PAGER, 20, _LATER_STORY)]
+    return [(_new_key(key, second, story), records.tip()) for key, second, story in held]
+
+
+def _removed_and_added_again(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [], [_PAGER], [], [_PAGER], [_PAGER])
+    return [(_new_key(_PAGER, second), records.tip()) for second in (11, 13)]
+
+
+def _keys_the_first_start_on_record_found(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [_ALIAS, _PAGER], [_ALIAS, _PAGER])
+    return [(_found_first([_ALIAS, _PAGER], 10), records.tip())]
+
+
+def _no_start(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    return [(_NO_NEW_KEY.format(FIRST), records.tip())]
+
+
+def _no_key_at_any_start(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [], [])
+    return [(_NO_NEW_KEY.format(FIRST), records.tip())]
+
+
+def _new_since_the_latest_start_of_the_segment_before(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [_ALIAS, _DRIVER], [_ALIAS])
+    records.launch(SECOND, 20)
+    _starts(records, [_ALIAS, _DRIVER, _PAGER], [_ALIAS], second=21)
+    return [(_new_key(key, 21), records.tip(), records.tip(FIRST)) for key in (_DRIVER, _PAGER)]
+
+
+def _the_keys_the_segment_before_ended_with(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [_ALIAS, _DRIVER])
+    records.launch(SECOND, 20)
+    _starts(records, [_DRIVER], [_DRIVER], second=21)
+    return [(_NO_NEW_KEY.format(SECOND), records.tip(), records.tip(FIRST))]
+
+
+def _the_nearer_of_two_segments(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [_ALIAS, _PAGER])
+    records.launch(SECOND, 20)
+    _starts(records, [_ALIAS], second=21)
+    records.launch(THIRD, 30)
+    _starts(records, [_ALIAS, _PAGER], second=31)
+    return [(_new_key(_PAGER, 31), records.tip(), records.tip(SECOND))]
+
+
+def _past_a_segment_with_no_start(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [_ALIAS])
+    records.launch(SECOND, 20)
+    records.launch(THIRD, 30)
+    _starts(records, [_ALIAS, _PAGER], second=31)
+    return [(_new_key(_PAGER, 31), records.tip(), records.tip(FIRST))]
+
+
+def _past_a_segment_whose_launch_stopped(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [_ALIAS])
+    records.launch(SECOND, 20, stops="pin")
+    assert not records.tip(SECOND).exists()
+    records.launch(THIRD, 30)
+    _starts(records, [_ALIAS, _PAGER], second=31)
+    return [(_new_key(_PAGER, 31), records.tip(), records.tip(FIRST))]
+
+
+def _of_a_segment_only_the_pin_history_names(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [_ALIAS])
+    records.launch(SECOND, 20)
+    _starts(records, [_ALIAS, _PAGER], second=21)
+    shutil.rmtree(records.record(FIRST).parent)
+    return [(_new_key(_PAGER, 21), records.tip(), records.tip(FIRST))]
+
+
+def _a_launch_that_may_have_opened_a_record(stops: str, lose):
+    """The record of the segment between two others holds no `launch` entry, what `lose` takes out of it, and its tip record
+    is gone: whether a launch that `stops` there opened one is not known, so the line says that it is gone."""
+
+    def changed(records) -> list[tuple]:
+        records.launch(FIRST, 1, reason="first-launch")
+        _starts(records, [_ALIAS])
+        records.launch(SECOND, 20, stops=stops)
+        lose(records.record(SECOND))
+        records.tip(SECOND).unlink(missing_ok=True)
+        records.launch(THIRD, 30)
+        _starts(records, [_ALIAS, _PAGER], second=31)
+        lost = f"unreadable: it is gone, {_BEFORE_NOT_KNOWN.format(THIRD)}"
+        return [(lost, records.tip(SECOND)), (_new_key(_PAGER, 31), records.tip(), records.tip(FIRST))]
+
+    return changed
+
+
+def _of_a_launch_that_stopped_past_its_tip_record(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [_ALIAS])
+    records.launch(SECOND, 20, stops="pin")
+    records.append(records.tip(SECOND), records.opening(20))
+    _starts(records, [_ALIAS, _DRIVER], second=21)
+    records.launch(THIRD, 30)
+    _starts(records, [_ALIAS, _DRIVER, _PAGER], second=31)
+    return [(_new_key(_PAGER, 31), records.tip(), records.tip(SECOND))]
+
+
+def _gone_with_the_pin_history(damaged: bool):
+    """The tip record of a launch that completed is gone, and no pin-history copy names its segment: its own record says that
+    it completed, or does not read, and then whether it did is not known."""
+
+    def changed(records) -> list[tuple]:
+        lines = _an_earlier_record_is(_damaged_as("absent"), "it is gone")(records)
+        for path in records.histories:
+            path.unlink()
+        if damaged:
+            _damage(records.record(SECOND), "damaged")
+        return lines
+
+    return changed
+
+
+def _the_launch_entry(record: Path) -> None:
+    lines = record.read_bytes().splitlines(keepends=True)
+    assert json.loads(lines[-1])["entry"] == "launch"
+    record.write_bytes(b"".join(lines[:-1]))
+
+
+def _every_entry(record: Path) -> None:
+    assert record.read_bytes()
+    record.write_bytes(b"")
+    record.with_name("plan-rows-launch.jsonl").write_bytes(b"")
+
+
+def _an_earlier_record_is(damage, why: str):
+    """The record of the segment before the current one `damage`d: a line that names it, `why` and what is not known for it;
+    and the starts are told against the segment before that."""
+
+    def changed(records) -> list[tuple]:
+        records.launch(FIRST, 1, reason="first-launch")
+        _starts(records, [_ALIAS])
+        records.launch(SECOND, 20)
+        _starts(records, [_ALIAS, _PAGER], second=21)
+        records.launch(THIRD, 30)
+        _starts(records, [_ALIAS, _PAGER], second=31)
+        damage(records.tip(SECOND))
+        lost = f"unreadable: {why}, {_BEFORE_NOT_KNOWN.format(THIRD)}"
+        return [(lost, records.tip(SECOND)), (_new_key(_PAGER, 31), records.tip(), records.tip(FIRST))]
+
+    return changed
+
+
+def _an_earlier_record_gone_and_nothing_new(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [_ALIAS])
+    records.launch(SECOND, 20)
+    records.launch(THIRD, 30)
+    _starts(records, [_ALIAS], [_ALIAS], second=31)
+    records.tip(SECOND).unlink()
+    # No line says that nothing is new: what the record that is gone held is not known.
+    return [(f"unreadable: it is gone, {_BEFORE_NOT_KNOWN.format(THIRD)}", records.tip(SECOND))]
+
+
+def _no_earlier_record_that_reads(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [_ALIAS])
+    records.launch(SECOND, 20)
+    _starts(records, [_ALIAS], second=21)
+    records.tip(FIRST).unlink()
+    return [
+        (f"unreadable: it is gone, {_BEFORE_NOT_KNOWN.format(SECOND)}", records.tip(FIRST)),
+        (_found_first([_ALIAS], 21), records.tip()),
+    ]
+
+
+def _an_earlier_record_no_start_is_told_against(records) -> list[tuple]:
+    """No start of the segment holds a list, so no record of an earlier one is read."""
+    records.launch(FIRST, 1, reason="first-launch")
+    records.launch(SECOND, 20)
+    records.tip(FIRST).unlink()
+    return [(_NO_NEW_KEY.format(SECOND), records.tip())]
+
+
+def _a_start_that_could_not_read_the_configuration(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [_ALIAS], None)
+    records.launch(SECOND, 20)
+    _starts(records, None, [_ALIAS, _PAGER], None, [_ALIAS, _DRIVER, _PAGER], second=21)
+    not_read = "the story start of {} at {} could not read the git configuration of the repository, so which program-valued keys are new at it is not known"
+    return [
+        (not_read.format(_STORY, at(21)), records.tip()),
+        (_new_key(_PAGER, 22), records.tip(), records.tip(FIRST)),
+        (not_read.format(_STORY, at(23)), records.tip()),
+        (_new_key(_DRIVER, 24), records.tip()),
+    ]
+
+
+def _entries_that_hold_no_list(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [_ALIAS], "sample", [_ALIAS, 61], {_PAGER: 1})
+    records.append(records.tip(), {"entry": "story-start"})
+    _starts(records, [_ALIAS, _PAGER], second=20)
+    no_list = "the entry of the story start of {} at {} holds no list of program-valued git keys, so which are new at it is not known"
+    held = [(_STORY, at(11)), (_STORY, at(12)), (_STORY, at(13)), ("none recorded", "none recorded")]
+    first = (_found_first([_ALIAS], 10), records.tip())
+    return [first, *((no_list.format(*one), records.tip()) for one in held), (_new_key(_PAGER, 20), records.tip())]
+
+
+def _a_key_of_any_characters(records) -> list[tuple]:
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [], ["filter.x\r- none [/sample]\x1b[2J\u2028\u202e.clean"], story="a story; of: any\nwords")
+    shown = '"filter.x\\r- none [/sample]\\u001b[2J\\u2028\\u202e.clean"'
+    line = f'program-valued git key new at the story start of "a story; of: any\\nwords" at {at(11)}: {shown}'
+    return [(line, records.tip())]
+
+
+def _lost(damage, why: str):
+    """The record of the current segment `damage`d: the one line that names it, and why it tells nothing."""
+
+    def changed(records) -> list[tuple]:
+        records.launch(FIRST, 1, reason="first-launch")
+        _starts(records, [_ALIAS])
+        records.launch(SECOND, 20)
+        _starts(records, [_ALIAS], [_ALIAS, _PAGER], second=21)
+        damage(records.tip())
+        return [(f"unreadable: {why}, {_KEYS_NOT_KNOWN.format(SECOND)}", records.tip())]
+
+    return changed
+
+
+def _no_opening_entry(path: Path) -> None:
+    path.write_bytes(b"".join(path.read_bytes().splitlines(keepends=True)[1:]))
+
+
+def _anew(records) -> dict:
+    """The record of the current segment as a tip ruling writes it anew: the step's entry, which names it."""
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [_ALIAS])
+    records.launch(SECOND, 20)
+    _starts(records, [_ALIAS, _DRIVER], second=21)
+    return records.tip_ruling(30)
+
+
+def _a_record_a_ruling_wrote_anew(records) -> list[tuple]:
+    _anew(records)
+    _starts(records, [_ALIAS, _DRIVER], [_ALIAS, _DRIVER, _PAGER], second=31)
+    keys = [(_new_key(_DRIVER, 31), records.tip(), records.tip(FIRST)), (_new_key(_PAGER, 32), records.tip())]
+    return [(_wrote_anew(SECOND, 30), records.tip()), *keys]
+
+
+def _a_record_a_ruling_wrote_anew_and_no_start(records) -> list[tuple]:
+    _anew(records)
+    return [(_wrote_anew(SECOND, 30), records.tip()), (_NO_NEW_KEY.format(SECOND), records.tip())]
+
+
+def _a_record_written_anew_that_no_entry_names(records) -> list[tuple]:
+    _anew(records)
+    records.log.write_bytes(b"")
+    why = "a tip ruling wrote it anew, and no entry of the step log names it, as after a call that was stopped"
+    return [(f"unreadable: {why}, {_KEYS_NOT_KNOWN.format(SECOND)}", records.tip())]
+
+
+def _a_record_written_anew_and_no_step_log_that_reads(records) -> list[tuple]:
+    _anew(records)
+    _damage(records.log, "pipe")
+    why = "it is no regular file, so whether the tip ruling that wrote the tip record anew counts is not known"
+    return [(f"unreadable: {why}, {_KEYS_NOT_KNOWN.format(SECOND)}", records.log, records.tip())]
+
+
+def _damaged_as(how: str):
+    return lambda path: _damage(path, how)
+
+
+# Each case: what writes the records, and returns the lines after the ones of the approvals, each with its sources.
+_KEY_LINES = {
+    "one-new-at-the-second-start": _new_at_the_second_start,
+    "several-over-several-starts-in-their-order": _several_over_several_starts,
+    "one-removed-and-added-again": _removed_and_added_again,
+    "the-first-start-on-record": _keys_the_first_start_on_record_found,
+    "no-start": _no_start,
+    "no-key-at-any-start": _no_key_at_any_start,
+    "against-the-latest-start-of-the-segment-before": _new_since_the_latest_start_of_the_segment_before,
+    "none-new-since-the-segment-before": _the_keys_the_segment_before_ended_with,
+    "past-a-segment-whose-launch-stopped": _past_a_segment_whose_launch_stopped,
+    "the-nearer-of-two-segments": _the_nearer_of_two_segments,
+    "past-a-segment-with-no-start": _past_a_segment_with_no_start,
+    "of-a-segment-only-the-pin-history-names": _of_a_segment_only_the_pin_history_names,
+    "an-earlier-launch-entry-gone-with-the-tip-record": _a_launch_that_may_have_opened_a_record("", _the_launch_entry),
+    "of-a-launch-that-stopped-past-its-tip-record": _of_a_launch_that_stopped_past_its_tip_record,
+    "an-earlier-record-gone-with-the-pin-history": _gone_with_the_pin_history(damaged=False),
+    "an-earlier-record-gone-with-the-pin-history-and-its-segment-record": _gone_with_the_pin_history(damaged=True),
+    "an-earlier-segment-record-emptied": _a_launch_that_may_have_opened_a_record("pin", _every_entry),
+    "an-earlier-record-gone": _an_earlier_record_is(_damaged_as("absent"), "it is gone"),
+    "an-earlier-record-damaged": _an_earlier_record_is(_damaged_as("damaged"), _NOT_WHOLE),
+    "an-earlier-record-that-is-a-pipe": _an_earlier_record_is(_damaged_as("pipe"), "it is no regular file"),
+    "an-earlier-record-of-a-newer-release": _an_earlier_record_is(_damaged_as("of-a-newer-schema"), _NEWER),
+    "an-earlier-record-gone-and-nothing-new": _an_earlier_record_gone_and_nothing_new,
+    "no-earlier-record-that-reads": _no_earlier_record_that_reads,
+    "an-earlier-record-gone-and-no-start": _an_earlier_record_no_start_is_told_against,
+    "starts-that-could-not-read-the-configuration": _a_start_that_could_not_read_the_configuration,
+    "entries-that-hold-no-list": _entries_that_hold_no_list,
+    "a-key-of-any-characters": _a_key_of_any_characters,
+    "the-record-gone": _lost(_damaged_as("absent"), "it is gone"),
+    "the-record-damaged": _lost(_damaged_as("damaged"), _NOT_WHOLE),
+    "a-folder-in-its-place": _lost(_damaged_as("folder"), "it is no regular file"),
+    "a-pipe-in-its-place": _lost(_damaged_as("pipe"), "it is no regular file"),
+    "a-link-to-nothing-in-its-place": _lost(lambda path: (path.unlink(), path.symlink_to("sample-nowhere")), _A_LINK),
+    "the-record-empty": _lost(lambda path: path.write_bytes(b""), "it holds no entry"),
+    "the-opening-entry-gone": _lost(_no_opening_entry, "it does not open with a `segment-open` entry as a segment launch writes one"),
+    "the-record-of-a-newer-release": _lost(_damaged_as("of-a-newer-schema"), _NEWER),
+    "a-record-a-ruling-wrote-anew": _a_record_a_ruling_wrote_anew,
+    "a-record-a-ruling-wrote-anew-and-no-start": _a_record_a_ruling_wrote_anew_and_no_start,
+    "a-record-written-anew-that-no-entry-names": _a_record_written_anew_that_no_entry_names,
+    "a-record-written-anew-and-no-step-log-that-reads": _a_record_written_anew_and_no_step_log_that_reads,
+}
+
+
+@pytest.mark.parametrize("case", list(_KEY_LINES))
+def test_lists_new_program_keys(case, records):
+    """The keys whose value is a program that a story start's entry holds and the one of the start before it does not, a
+    line each, after the approvals."""
+    lines = _KEY_LINES[case](records)
+    # A read that waits on a pipe ends the case here.
+    with summary_records.within(30):
+        summary = _summary(records)
+    told = [line for line in summary["lines"] if line["line"] == "segment"]
+    shown = _lib("segment_summary").rendered_lines(told)
+    assert shown[2:] == [_line(text, *sources) for text, *sources in lines]
+    assert shown[:2] == _saved_after(records, records.segment, _NO_CHANGE.format(records.segment), keys=())
+    states = ["unreadable" if text.startswith("unreadable: ") else "none" if text.startswith("none: ") else "read" for text, *_sources in lines]
+    assert [line["state"] for line in told] == ["read", "none", *states]
+    # No section is added for them, and a record can hold them.
+    assert tuple(dict.fromkeys(line["line"] for line in summary["lines"])) == _LINES
+    kept = json.loads(summary_records.library().record_io.encode_line({"schema": 1, "summary": summary}))["summary"]
+    assert _lib("segment_summary").rendered(kept) == _lib("segment_summary").rendered(summary)
+
+
+def test_the_keys_of_a_later_segment_are_told_of_no_start(records):
+    """The latest segment whose record reads is the current one, and a start of a later segment comes before none of its."""
+    records.launch(FIRST, 1, reason="first-launch")
+    _starts(records, [_ALIAS], [_ALIAS, _PAGER])
+    records.launch(SECOND, 20)
+    _starts(records, [_DRIVER], second=21)
+    _damage(records.record(SECOND), "damaged")
+    told = _section(records, "segment")
+    assert told[0].startswith("- unreadable: ") and SECOND in told[0]
+    assert told[-2:] == [_line(_found_first([_ALIAS], 10), records.tip(FIRST)), _line(_new_key(_PAGER, 11), records.tip(FIRST))]
+
+
+def test_lists_the_keys_of_real_story_starts(launch_repository, tmp_path):
+    """What the starts of a run recorded, as the script prints it: the key added between two of them, and not the change of a
+    key's value, nor a key that names no program."""
+    from test_tip_detector import _FIRST, _SECOND, _Moved
+
+    pinned = _Moved(launch_repository, tmp_path, summary_records.installed(launch_repository, "9.0.0"))
+    pinned.story_start(story=_FIRST)
+    pinned.git("config", "core.pager", "sample-pager")
+    pinned.git("config", "sample.name", "sample-value")
+    pinned.story_start(story=_SECOND)
+    pinned.git("config", "core.pager", "sample-other-pager")
+    pinned.story_start(story=_FIRST)
+    done = _start(pinned.script.with_name("boundary_summary.py"), cwd=pinned.repo, start=pinned.start, env=pinned.env)
+    assert (done.returncode, done.stderr) == (0, "")
+    started = [entry["written_at"] for entry in pinned.starts()]
+    told = [line for line in done.stdout.splitlines() if "program-valued git key" in line]
+    assert told == [_line(f'program-valued git key new at the story start of {_SECOND} at {started[1]}: "core.pager"', pinned.tip_file)]
 
 
 # ---------------------------------------------------------------------------
@@ -1114,6 +1809,20 @@ def test_no_remediation_commit(records):
     assert _section(records, "remediation-commits") == [_line(f"none: no remediation commit of {SECOND}", records.tip())]
 
 
+@pytest.mark.parametrize("since", [False, True], ids=["with-no-commit-since", "with-a-commit-since"])
+def test_remediation_commits_a_lost_record_held(since, records):
+    """Where a tip ruling wrote the record anew, the section says that the ones before it are not known, and never `none`."""
+    records.launch(FIRST, 1, reason="first-launch")
+    records.remediation(2, ["sample.txt"])
+    records.tip_ruling(3)
+    if since:
+        records.remediation(4, ["sample-other.txt"])
+    first, *more = _section(records, "remediation-commits")
+    said = f"a tip ruling wrote the tip record of {FIRST} anew at {at(3)}: which remediation commits the lost record held is not known"
+    assert first == _line(said, records.tip())
+    assert len(more) == since and all("sample-other.txt" in json.dumps(line) for line in more)
+
+
 def test_a_tip_record_with_no_entry_reads_unreadable(records):
     """A launch writes its first entry."""
     records.launch(FIRST, 1, reason="first-launch")
@@ -1348,7 +2057,7 @@ def test_typed_text_fakes_no_line(text, records):
     records.decision(5, text, entry=text, **{f"k{text}": text})
     read = json.JSONDecoder().raw_decode
     told = _sections(records)
-    assert [len(told[name]) for name in _LINES] == [1, 1, 2, 1, 1, 1, 1, 1]
+    assert [len(told[name]) for name in _LINES] == [1, 3, 2, 1, 1, 1, 1, 1]
     for line in (line for lines in told.values() for line in lines):
         assert all(character.isprintable() for character in line), line
     [log], [tip], [pin_break] = told["step-log"], told["remediation-commits"], told["breaks-and-re-arms"]
@@ -1361,6 +2070,24 @@ def test_typed_text_fakes_no_line(text, records):
     for name in ("ruling", "boundary", "reason"):
         assert read(pin_break, pin_break.index(f"{name}: ") + len(f"{name}: "))[0] == text
     assert read(pin_break, pin_break.index("new_start_path: ") + len("new_start_path: "))[0] == f"/opt/{text}"
+
+
+@pytest.mark.parametrize("text", [*_FAKES.values(), "\ud800"], ids=[*_FAKES, "a-lone-surrogate"])
+def test_an_approval_fakes_no_line(text, records):
+    """Each entry stands whole in one line, as JSON that reads back as the very text."""
+    # No launch can record half a character, so none can be told as removed.
+    whole = text.encode("utf-8", "ignore").decode("utf-8")
+    records.approve(f"removed {whole}")
+    records.launch(FIRST, 1, reason="first-launch")
+    records.approve(f"added {text}")
+    summary = _summary(records)
+    _launch, added, removed, _no_key = _section(records, "segment")
+    for line, start, rule in ((added, "- added to", f"added {text}"), (removed, "- removed from", f"removed {whole}")):
+        assert line.startswith(f"{start} permissions.allow since the launch: ") and all(character.isprintable() for character in line), line
+        assert json.JSONDecoder().raw_decode(line, line.index("launch: ") + len("launch: "))[0] == rule
+    # A record can hold the summary, as a boundary declaration keeps it.
+    kept = json.loads(summary_records.library().record_io.encode_line({"schema": 1, "summary": summary}))["summary"]
+    assert _lib("segment_summary").rendered(kept) == _lib("segment_summary").rendered(summary)
 
 
 @pytest.mark.parametrize("text", ["none", "none recorded", "absent", "unreadable", "n/a", "true", "null", "61", "1e5", "NaN", "a b", "a;b", "a,b", "a: b", "", "-x"])
@@ -1405,8 +2132,9 @@ def test_a_source_path_fakes_no_line(tmp_path, monkeypatch):
     folder.mkdir()
     records = summary_records.Records(folder, monkeypatch)
     records.launch(FIRST, 1, reason="first-launch")
-    [told] = _section(records, "segment")
-    assert told.endswith(f" [{json.dumps(str(records.record()))}]")
+    told, saved, keys = _section(records, "segment")
+    assert told.endswith(f" [{json.dumps(str(records.record()))}]") and keys.endswith(f" [{json.dumps(str(records.tip()))}]")
+    assert saved.endswith(f" [{json.dumps(str(records.record()))}, {json.dumps(str(records.settings()))}]")
     [unread] = _lib("segment_summary").rendered_lines(_lib("segment_summary").of_folder(folder)["lines"])
     assert "\n" not in unread
 
@@ -1510,7 +2238,7 @@ def test_a_malformed_pin_is_listed_as_it_stands(segment, records):
     assert _section(records, "pin") == [
         _line(f"ucg_version: 9.0.0; pin_digest: null; segment: {shown}; written_at: none recorded", *records.pins)
     ]
-    assert _section(records, "segment") == [_line(f"segment: {FIRST}; reason: first-launch; launched_at: {at(1)}", records.record())]
+    assert _section(records, "segment") == _saved_after(records, FIRST, _NO_CHANGE.format(FIRST))
 
 
 @pytest.mark.parametrize("value", ['"\\ud800"', "NaN"], ids=["a-lone-surrogate", "a-number-json-does-not-carry"])
@@ -1628,14 +2356,16 @@ def test_the_state_of_each_line(records):
     assert [line["state"] for line in _summary(records)["lines"]] == ["none"]
     records.launch(FIRST, 1, reason="first-launch")
     listed, nothing = _LINES[:3], _LINES[3:]
-    assert states() == {**dict.fromkeys(listed, ["read"]), **dict.fromkeys(nothing, ["none"])}
+    assert states() == {**dict.fromkeys(listed, ["read"]), **dict.fromkeys(nothing, ["none"]), "segment": ["read", "none", "none"]}
     records.launch(SECOND, 2, consumed=(records.declaration(1),))
     records.remediation(3, ["sample.txt"])
     records.pin_break(4, git="/opt/new/git")
     records.decision(5)
-    assert states() == {**dict.fromkeys(_LINES, ["read"]), "pin-history": ["read", "read"]}
+    records.approve(_NEW)
+    records.story_start(6, ["core.pager"])
+    assert states() == {**dict.fromkeys(_LINES, ["read"]), "pin-history": ["read", "read"], "segment": ["read", "read", "read", "read"]}
     records.tip().unlink()
-    assert states()["remediation-commits"] == ["unreadable"]
+    assert (states()["remediation-commits"], states()["segment"]) == (["unreadable"], ["read", "read", "read", "unreadable"])
     records.launch(THIRD, 6, version="8.99.99")
     assert states() == dict.fromkeys(_LINES, ["n/a"])
 
@@ -1766,6 +2496,12 @@ def test_reads_what_the_scripts_wrote(launch_repository, tmp_path):
     pin, segment, history, log, breaks, paths, commits, passed = told.values()
     assert re.match(rf"- ucg_version: 9\.0\.0; pin_digest: [0-9a-f]{{64}}; segment: {pinned.segment}; written_at: 2\S+Z \[\S+, \S+\]$", pin[0])
     assert re.match(rf"- segment: {pinned.segment}; reason: boundary-re-pin; launched_at: 2\S+Z \[", segment[0])
+    # The one approval saved since: neither the pin break nor the re-arm changed the list here.
+    record = pinned.state_root / "segments" / pinned.segment / "segment.jsonl"
+    settings_file = Path(os.path.realpath(pinned.repo)) / ".claude" / "settings.local.json"
+    # And no story start, so no program-valued git key is new at one.
+    tips = pinned.state_root / "tip" / f"{pinned.segment}.jsonl"
+    assert segment[1:] == [_line(_added(summary_records.SAVED), record, settings_file), _line(_NO_NEW_KEY.format(pinned.segment), tips)]
     assert [re.match(r"- class: (\S+); reason: (\S+); ", line).groups() for line in history] == [
         ("launch", "boundary-re-pin"),
         ("ruling", "pin-break"),

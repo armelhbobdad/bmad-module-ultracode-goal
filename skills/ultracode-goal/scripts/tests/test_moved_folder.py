@@ -57,6 +57,7 @@ import pytest
 from launched_run import _KERNEL_FLAGS, _Pinned, _TESTS, _copy_of_scripts, _printed, _records, _stand_in
 from test_broken_state import (
     _COPY,
+    _HAND,
     _HISTORY,
     _KIND,
     _LAUNCHED,
@@ -344,7 +345,7 @@ def test_rearmed_with_current_common_dir(how, pin):  # noqa: F811
     assert [path.name for path in (found.state_root / "segments").iterdir()] == [launch["segment"]]
     record = _entries(found.state_root / "segments" / launch["segment"] / "segment.jsonl")
     assert [entry["entry"] for entry in record] == ["interpreter", "tool-paths", "pin-write", "launch"]
-    assert record[0]["armed_checkout"] == os.path.realpath(found.repo)
+    assert (record[0]["armed_checkout"], record[0]["armed_place"]) == (os.path.realpath(found.repo), ".")
     # Later calls through that guard leave the old state root as it is, the slots too.
     before = _tree(old)
     asked = [str(found.script), "--epic", "61", "--profile", "light", "--mode", "attended"]
@@ -510,6 +511,7 @@ def test_rearm_arms_a_moved_folder(start, pin, tmp_path):  # noqa: F811
         assert changed == [str(_old_record(moved))]
         entry = _entries(_old_record(moved))[-1]
         assert (entry["entry"], entry["start_path"], entry["armed_checkout"]) == ("rearm", armed, os.path.realpath(moved.repo))
+        assert entry["armed_place"] == "."
         assert "pin_history_hashes" not in entry or entry["pin_history_hashes"] == []
     _names_the_step(said, _KIND, True)
     assert f"in a new Claude Code session opened in {os.path.realpath(moved.repo)}" in " ".join(said.split()), said
@@ -738,12 +740,16 @@ def test_a_stopped_launch_runs_again_whole(failing, pin, tmp_path):  # noqa: F81
 @pytest.mark.parametrize("failing", ["segment-record", "pin-copy-1"])
 def test_the_step_answers_after_a_launch_that_stopped(failing, pin, tmp_path):  # noqa: F811
     """A launch that stopped before it wrote pin copy 1 left the hooks armed for the new folder, whose guard writes its
-    slots under the new state root, while pin copy 1 still names the old one: the step finds the slot there."""
+    slots under the new state root, while pin copy 1 still names the old one: the step finds the slot there. The ruling
+    that let that launch through is taken out of the step log again, outside the session, so that the step has one to
+    record."""
     scripts = _copy_of_scripts(tmp_path / "sample-shipped")
     pinned = pin(scripts)
     moved = _elsewhere(pinned, "moved")
     entry = {"schema": 1, "entry": "boundary-declaration", "written_at": "2026-01-02T03:04:05Z"}
     _by_hand_there(moved, entry)
+    declared = _log(moved).read_bytes()
+    _by_hand_there(moved, {**_HAND, "entries": ["sample-taken-back"]})
     script = scripts / _PREFLIGHT
     shipped = script.read_text(encoding="utf-8")
     seeded = "\nimport errno as _errno\n\n\ndef _seeded_failure(path):\n    raise OSError(_errno.EACCES, 'Permission denied (seeded)', str(path))\n"
@@ -753,6 +759,7 @@ def test_the_step_answers_after_a_launch_that_stopped(failing, pin, tmp_path):  
     script.write_text(shipped, encoding="utf-8")
     moved.hook = _hook_of(moved.repo)
     assert json.loads((moved.copies / "pin.json").read_bytes())["common_dir"] == os.path.realpath(pinned.repo / ".git")
+    _log(moved).write_bytes(declared)
     ruling = _ruled(moved, _COPY)
     assert _launched(moved)["consumed"] == [_digest(entry), _digest(ruling)] and _state(moved)[0] == "entries"
 

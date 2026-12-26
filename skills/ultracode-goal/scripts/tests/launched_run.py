@@ -13,6 +13,10 @@ armed. Every launch runs on the shared launch fixture, `launch_repository` in
   there, and the calls that start a story and end a run.
 - `_OUTCOMES` is each outcome a run's last story can have, for the two callers
   that record it: the end of a run and a launch that finds its process gone.
+- `_LOST_RECORDS` is each record of a run that names a checkout or a gate
+  profile its launch entry does not, or none, which reads as a lost one.
+- `_key_dropped` takes a key out of a module's table for the length of a block,
+  and leaves the table in its own order for the tests that come after.
 
 Every name, key and value is invented.
 
@@ -21,7 +25,9 @@ Stdlib only.
 
 from __future__ import annotations
 
+import contextlib
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -56,9 +62,20 @@ def _git_helper():
     return ucg_git
 
 
+def _with_managed_settings(scripts: Path, folder: Path) -> None:
+    """Has the kernel copy `scripts` look for the managed settings in `folder`, not in this machine's own folder of them."""
+    source = scripts / "lib" / "settings_layers.py"
+    if source.is_file():
+        text, changed = re.subn(r"(?m)^_MANAGED = .*$", lambda _line: f"_MANAGED = Path({str(folder)!r})", source.read_text(encoding="utf-8"))
+        assert changed == 1, f"{source} names the folder of managed settings {changed} times, not once"
+        source.write_text(text, encoding="utf-8")
+
+
 def _copy_of_scripts(root: Path) -> Path:
+    """The scripts folder of a copy of the kernel below `root`, whose managed settings would lie there too."""
     copy = root / "scripts"
     shutil.copytree(_SCRIPTS, copy, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    _with_managed_settings(copy, root / "sample-managed")
     return copy
 
 
@@ -128,9 +145,10 @@ class _Pinned:
         """The shell text that runs `text` in another session, while the session this runs in waits for it."""
         return shlex.join([sys.executable, "-c", _ELSEWHERE, str(_TESTS), str(self.tmp_path), str(self.repo), text])
 
-    def session(self, *texts: str, edit: str = ""):
-        """One session that makes the calls `texts` one after the other, and ends."""
-        return _stand_in().session(self.tmp_path, self.repo, self.env, " && ".join(texts), edit=edit)
+    def session(self, *texts: str, **options):
+        """One session that makes the calls `texts` one after the other, and ends; `options` as
+        `stand_in_claude.session` takes them."""
+        return _stand_in().session(self.tmp_path, self.repo, self.env, " && ".join(texts), **options)
 
     def launched(self, *texts: str, **options):
         """`session`, every call of which must succeed."""
@@ -260,6 +278,21 @@ def _records():
     return ucg_records
 
 
+@contextlib.contextmanager
+def _key_dropped(table: dict, key: str):
+    """Inside the block, `table` holds no `key`; after it, all it held before, in the same order.
+
+    The dict itself is changed, since other modules hold it too. The undo of `monkeypatch.delitem` would put the key
+    back as the last one, and every later test of the process would read the table in that order."""
+    held = list(table.items())
+    del table[key]
+    try:
+        yield
+    finally:
+        table.clear()
+        table.update(held)
+
+
 def _append(path: Path, entry: dict) -> None:
     """An entry written as the kernel writes one."""
     _records()
@@ -310,10 +343,15 @@ class _Driven(_Pinned):
         return [entry for entry in map(json.loads, lines) if entry["entry"] == "closing"]
 
     def re_pin(self, segment: str, **values) -> None:
-        """The records of a later segment, with `values` in place of the run values the one launched holds."""
-        segments = self.state_root / "segments"
+        """The records of a later segment, with `values` in place of the run values the one launched holds, and its tip record
+        opened with the commits the branches stand at now, as a launch opens one."""
+        segments, tips = self.state_root / "segments", self.tips()
         shutil.copytree(segments / self.segment, segments / segment)
         _append(segments / segment / "segment.jsonl", {"entry": "workflow-values", "workflow_values": values})
+        opened = json.loads((self.state_root / "tip" / f"{self.segment}.jsonl").read_text(encoding="utf-8").splitlines()[0])
+        name, protected = opened["epic_branch"]["name"], opened["protected_branches"]
+        now = {"epic_branch": {"name": name, "tip": tips.get(name)}, "protected_branches": {branch: tips.get(branch) for branch in protected}}
+        _append(self.state_root / "tip" / f"{segment}.jsonl", {**opened, "segment": segment, **now})
 
     def record_values(self, **values) -> None:
         """`values` in place of the run values the record of the segment launched holds."""
@@ -331,10 +369,12 @@ class _Driven(_Pinned):
         review = "# Review\n\n**Quality Score**: 92/100\n\n**Recommendation**: Approve\n"
         (self.assessments / f"test-review-{story}.md").write_text(review, encoding="utf-8")
 
-    def swept(self, story: str, scope: str = "scope=full") -> None:
-        """The marker the story's sweep leaves, with the line `scope` of what it covered."""
-        self.impl.mkdir(parents=True, exist_ok=True)
-        (self.impl / f".tests-ran-{story}").write_text(f"baseline=sample\n{scope}\n", encoding="utf-8")
+    def swept(self, story: str, scope: str = "scope=full", checkout: Path | None = None) -> None:
+        """The marker the story's sweep leaves, with the line `scope` of what it covered, in the artifacts folder or, given
+        a `checkout`, at that folder's place there."""
+        folder = self.impl if checkout is None else checkout / self.impl.relative_to(self.repo)
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / f".tests-ran-{story}").write_text(f"baseline=sample\n{scope}\n", encoding="utf-8")
 
 
 def _printed(text: str) -> list[dict]:
@@ -358,15 +398,34 @@ def _changed_files(before: dict[str, bytes], after: dict[str, bytes], pinned: _P
     return sorted(changed - {str(pinned.runs), str(pinned.slots), f"{pinned.slots}.lock"})
 
 
-def _bad_profile(pinned: _Driven, run: dict) -> None:
-    (pinned.runs / f"{run['run_id']}.json").write_text(json.dumps(dict(run, gate_profile="sample-profile")), encoding="utf-8")
+def _rewritten(runs: Path, chain_file: Path, run: dict, *left_out: str, alike: bool, **fields) -> None:
+    """Rewrite the record of `run`, kept in `runs`: `fields` in the place of its own, those of `left_out` gone. With
+    `alike` its launch entry in `chain_file` changes the same way, so the two do not differ and the record is not lost."""
+
+    def changed(held: dict) -> dict:
+        return {name: fields.get(name, value) for name, value in held.items() if name not in left_out}
+
+    (runs / f"{run['run_id']}.json").write_text(json.dumps(changed(run)), encoding="utf-8")
+    if alike:
+        entries = [json.loads(line) for line in chain_file.read_text(encoding="utf-8").splitlines()]
+        kept = [changed(entry) if (entry["entry"], entry["run_id"]) == ("run-launch", run["run_id"]) else entry for entry in entries]
+        assert kept != entries, "the launch entry holds none of the fields that change"
+        chain_file.write_text("".join(json.dumps(entry) + "\n" for entry in kept), encoding="utf-8")
 
 
-def _no_checkout(pinned: _Driven, run: dict) -> None:
-    held = {name: value for name, value in run.items() if name != "checkout"}
-    (pinned.runs / f"{run['run_id']}.json").write_text(json.dumps(held), encoding="utf-8")
+def _bad_profile(pinned: _Pinned, run: dict, alike: bool = True) -> None:
+    _rewritten(pinned.runs, pinned.chain_file, run, alike=alike, gate_profile="sample-profile")
 
 
+def _no_checkout(pinned: _Pinned, run: dict, alike: bool = True) -> None:
+    _rewritten(pinned.runs, pinned.chain_file, run, "checkout", alike=alike)
+
+
+# Each change of a run's record alone, whose launch entry holds what the launch wrote: the record reads as lost.
+_LOST_RECORDS = {
+    "a-run-record-of-no-profile-ucg-knows": lambda pinned, run: _bad_profile(pinned, run, alike=False),
+    "a-run-record-that-names-no-checkout": lambda pinned, run: _no_checkout(pinned, run, alike=False),
+}
 # Each case of the outcome a run leaves of its last story, the second one, at its end and where a later launch finds its
 # process gone: the run's profile, what happens after the story's start, the outcome, and what its reasons must name.
 _OUTCOMES = {
@@ -403,8 +462,8 @@ _OUTCOMES = {
         "unreadable",
         "test_artifacts",
     ),
-    "a-run-record-of-no-profile-ucg-knows": ("light", _bad_profile, "unreadable", "'sample-profile'"),
-    "a-run-record-that-names-no-checkout": ("light", _no_checkout, "unreadable", "checkout"),
+    "a-run-of-no-profile-ucg-knows": ("light", _bad_profile, "unreadable", "'sample-profile'"),
+    "a-run-that-names-no-checkout": ("light", _no_checkout, "unreadable", "checkout"),
 }
 
 

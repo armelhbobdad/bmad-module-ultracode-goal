@@ -3,15 +3,17 @@
 # requires-python = ">=3.11,<3.16"
 # dependencies = []
 # ///
-"""The boundary summary: what UCG's records hold of a repository's current segment, computed from those records alone.
+"""The boundary summary: what UCG's records hold of a repository's current segment, computed from those records and,
+for the approvals saved since the segment's launch, from the local settings files.
 
 A shared kernel module, not a command: scripts import it as
 ``from lib import segment_summary``. `boundary_summary.py` prints the summary of
 the working folder's repository, and `status_render.py` the one of the
 repository it is given, with the same lines. It reads and nothing else: it
 writes no file, takes no lock and starts no process. Of the repository it opens
-UCG's records and what `.git` itself points with, so no file a model writes: no
-story file, decision log, run report, ledger or heartbeat.
+UCG's records, what `.git` itself points with and the local settings files Claude
+Code reads for a checkout, whose `permissions.allow` lists alone it shows. So no line
+comes from a story file, a decision log, a run report, a ledger or a heartbeat.
 
 ``of_folder(folder)`` is the summary of the repository that folder lies in, and
 ``of_repository(common_dir)`` the one of the repository whose git common dir is
@@ -21,14 +23,27 @@ the name of its section (``line``), its ``state``, and the files it was read
 from (``sources``, absolute paths). ``rendered(summary)`` is its text.
 ``break_and_rearm_listing(common_dir, segments)`` is the pin breaks and re-arms
 of the segments it is given, for a segment launch and the close of an Epic to
-print.
+print. ``saved_approvals(common_dir, segment, *settings_files)`` is what was added
+to and removed from the `permissions.allow` lists of those settings files, taken
+together, since the launch of a segment, the allow rules UCG's own arming wrote left
+out (``launch_steps.arming_rules``), for the section ``segment`` here and for a
+story start (`preflight_check.py`), so the two lists cannot part. The list as a file
+holds it now is read by ``lib/settings_layers.py`` (``allow_list``).
 
 The sections, in order:
 
 - ``pin``: what the two pin copies hold.
 - ``segment``: the current segment (``pin_common.current_segment``) and its
   launch, after each later segment whose record does not read: one whose folder
-  is there, or that pin copy 1 or a pin-history copy names.
+  is there, or that pin copy 1 or a pin-history copy names. After a launch that
+  completed, each entry added to `permissions.allow` since it and each one
+  removed, UCG's own allow rules left out (``saved_approvals``), in the local
+  settings files Claude Code reads for the checkout the segment's record names
+  last as the one its hooks were armed in:
+  in a linked worktree the main checkout's too
+  (``settings_layers.local_files``). Then each git
+  configuration key that names a program and is new at a story start
+  (``_key_lines``), as the segment's tip record holds what each start found.
 - ``pin-history``: the entries of the segment, in the order the copies hold
   them, each once, with the copies that hold it.
 - ``step-log``: the entries since the last pin, from where
@@ -46,7 +61,8 @@ The sections, in order:
   launch is looked for in each earlier segment whose folder is there or that a
   pin-history copy names, a copy a launch kept under its dated name included.
 - ``remediation-commits``: the commits made before a run's first story, as the
-  segment's tip record holds them.
+  segment's tip record holds them. Where a tip ruling wrote that record anew, the
+  first line says so, and that which ones the lost record held is not known.
 - ``boundary-pass``: how long the pass over the boundary before the segment took:
   from the time of the declaration, in the ``boundary`` entry a step-log entry
   names in the record of the last completed launch's segment before it, to the
@@ -67,7 +83,7 @@ The states of a line:
   pin copy names a pin of that segment it does not hold, or the launch's plan-row
   record stands beside it and it holds nothing: a launch, a pin break and a re-arm
   each write there first.
-- ``none``: there is nothing to list, and each record it names read. A folder it
+- ``none``: there is nothing to list, and each file it names read. A folder it
   names was searched: the segments folder, for a launch; the folder of
   ``of_folder``, for a git repository; and the two folders of the repository
   line, where each path ``pin_common.has_pin`` looks at is absent or holds no
@@ -88,7 +104,7 @@ others stand.
 
 No file is opened before what stands at its path is looked at, the files a
 library function opens for the summary included: a pipe would hold the reader
-for ever. A pipe, a device or a folder where a record a line is read from should
+for ever. A pipe, a device or a folder where a file a line is read from should
 be reads ``unreadable`` (``it is no regular file``), and one where
 ``pin_common.has_pin`` would open the run-history chain or a segment record
 counts as a witness of a pin, as a file it cannot open does. Pin copy 1 names
@@ -119,7 +135,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import NamedTuple
 
-from lib import launch_steps, metrics_sources, pin_common, record_io, ucg_records
+from lib import launch_steps, metrics_sources, pin_common, record_io, settings_layers, ucg_records
 from lib.ids import SEGMENT_ID, SEGMENT_PREFIX
 from lib.ucg_records import record_path
 
@@ -302,7 +318,194 @@ def _segment_lines(common_dir, segment: str | None) -> list[dict]:
         text = f"the launch of {segment} did not complete: its record holds no {pin_common.LAUNCH_ENTRY} entry"
         return [*lines, _line("segment", READ, [path], text=text)]
     told = {"segment": segment, **{key: launches[0][key] for key in ("reason", "launched_at") if key in launches[0]}}
-    return [*lines, _item("segment", told, [path])]
+    return [*lines, _item("segment", told, [path]), *_approval_lines(common_dir, segment), *_key_lines(common_dir, segment)]
+
+
+# ---------------------------------------------------------------------------
+# The approvals saved since the segment's launch
+# ---------------------------------------------------------------------------
+
+# The list Claude Code saves an approval in, and the key of a segment's `launch` entry that holds it as it stood then.
+_ALLOW = settings_layers.ALLOW
+_ALLOW_AT_LAUNCH = "permissions_allow"
+
+
+class SavedApprovals(NamedTuple):
+    """What changed in the `permissions.allow` lists of a checkout's settings files, taken together, since the launch of a
+    segment: the entries added, in the files' order, and the ones removed, in the launch's, each once and as it stands, but
+    for the allow rules UCG's own arming wrote, which no person approved.
+    Where it is not known, None for both, and under `unread` the file or folder that keeps it so and why."""
+
+    added: list[str] | None
+    removed: list[str] | None
+    unread: tuple[Path, str] | None
+
+
+def _texts(value) -> bool:
+    return isinstance(value, list) and all(isinstance(entry, str) for entry in value)
+
+
+def saved_approvals(common_dir, segment: str | None, *settings_files: Path) -> SavedApprovals:
+    """What was added to and removed from the `permissions.allow` lists of `settings_files`, taken together, since the launch
+    of `segment`, told against the list that segment's own `launch` entry holds, which no pin break and no re-arm writes
+    again. An entry counts by its exact text, once: another order and a second copy, in the same file or in another one, are
+    no change. A rule UCG's own arming wrote is neither added nor removed, whoever changed it, and that too is told by its
+    exact text (launch_steps.arming_rules). Where one of the files does not read, what changed is not known."""
+    if segment is None:
+        return SavedApprovals(None, None, (_segments_folder(common_dir), "no segment record under it reads"))
+    path = _segment_record(common_dir, segment)
+    try:
+        entries = _log(path, pin_common.SEGMENT_SCHEMA)
+        launches = [entry for entry in entries if entry.get("entry") == pin_common.LAUNCH_ENTRY]
+        if not launches and _lost_entries(common_dir, segment, entries):
+            raise record_io.RecordError(f"{_LOST}, so whether the launch of {segment} completed is not known")
+        if not launches:
+            raise record_io.RecordError(f"it holds no {pin_common.LAUNCH_ENTRY} entry, so the launch of {segment} did not complete")
+        launched = launches[0].get(_ALLOW_AT_LAUNCH)
+        if not _texts(launched):
+            raise record_io.RecordError(f"its {pin_common.LAUNCH_ENTRY} entry holds no list of texts under {_ALLOW_AT_LAUNCH}")
+        held: list[str] = []
+        for path in map(Path, settings_files):
+            held += settings_layers.allow_list(path)
+    except (OSError, record_io.RecordError) as error:
+        return SavedApprovals(None, None, (path, _why(error, path)))
+    own = launch_steps.arming_rules(common_dir)
+    added = [entry for entry in dict.fromkeys(held) if entry not in launched and entry not in own]
+    return SavedApprovals(added, [entry for entry in dict.fromkeys(launched) if entry not in held and entry not in own], None)
+
+
+def _approval_lines(common_dir, segment: str) -> list[dict]:
+    """The lines of the approvals saved since the launch of `segment`, which completed, in the local settings files Claude
+    Code reads for the checkout its record names last as the one the hooks were armed in, whatever the working folder. Each
+    line names every file that was read."""
+    record, unknown = _segment_record(common_dir, segment), f"so what was added to or removed from {_ALLOW} since the launch of {segment} is not known"
+    armed = [entry.get(launch_steps.ARMED_CHECKOUT_KEY) for entry in _log(record, pin_common.SEGMENT_SCHEMA)]
+    named = [folder for folder in armed if isinstance(folder, str)]
+    if not named:
+        return [_line("segment", UNREADABLE, [record], text=f"it names no checkout the hooks were armed in, {unknown}")]
+    if not os.path.isdir(named[-1]):
+        return [_line("segment", UNREADABLE, [named[-1]], text=f"the checkout the hooks were armed in last is no folder any more, {unknown}")]
+    settings = settings_layers.local_files(named[-1]).there
+    found = saved_approvals(common_dir, segment, *settings)
+    if found.unread is not None:
+        path, why = found.unread
+        return [_line("segment", UNREADABLE, [path], text=f"{why}, {unknown}")]
+    told = [f"added to {_ALLOW} since the launch: {_json(entry)}" for entry in found.added]
+    told += [f"removed from {_ALLOW} since the launch: {_json(entry)}" for entry in found.removed]
+    if not told:
+        text = f"none: no entry was added to or removed from {_ALLOW} since the launch of {segment}, UCG's own allow rules aside"
+        return [_line("segment", NONE, [record, *settings], text=text)]
+    return [_line("segment", READ, [record, *settings], text=text) for text in told]
+
+
+# ---------------------------------------------------------------------------
+# The program-valued git keys new at a story start
+# ---------------------------------------------------------------------------
+
+
+def _told_by(common_dir, segment: str) -> tuple[launch_steps.TipRecord | None, str | None, list[Path]]:
+    """The tip record of `segment`; None and why where it tells nothing of the story starts: it is lost
+    (launch_steps.tip_record), a newer UCG release wrote in it, or the step log does not tell whether the tip ruling that
+    wrote it anew counts. And the files that say so."""
+    path = record_path("tip-record", common_dir, segment_id=segment)
+    try:
+        found = launch_steps.tip_record(common_dir, segment)
+    except ucg_records.UnreadRecord as error:
+        return None, str(error).removeprefix(f"{path}: "), [path]
+    if found.untold is not None:
+        why = f"{found.untold.partition('; ')[0]}, so whether the tip ruling that wrote the tip record anew counts is not known"
+        return None, why, [record_path("step-log", common_dir), path]
+    return (found if found.lost is None else None), found.lost, [path]
+
+
+def _keys_found(record: launch_steps.TipRecord) -> list[tuple[dict, list[str] | None]]:
+    """Each story start of the tip record `record`, in order, with the program-valued git keys it found; None for one whose
+    entry holds no list of them."""
+    starts = [entry for entry in record.entries if entry.get("entry") == ucg_records.STORY_START_ENTRY]
+    return [(entry, entry[ucg_records.PROGRAM_KEYS] if _texts(entry.get(ucg_records.PROGRAM_KEYS)) else None) for entry in starts]
+
+
+def _opened_no_record(common_dir, segment: str) -> bool:
+    """Whether the launch of `segment`, which no pin-history copy names, stopped before it opened a tip record: its record
+    reads, lost no entry and holds no `launch` entry, and nothing stands where its tip record would. A launch opens that
+    record before it writes a pin or its history."""
+    entries = pin_common.segment_entries(common_dir, segment)
+    launched = entries is None or any(entry.get("entry") == pin_common.LAUNCH_ENTRY for entry in entries)
+    if launched or _lost_entries(common_dir, segment, entries):
+        return False
+    return not os.path.lexists(record_path("tip-record", common_dir, segment_id=segment))
+
+
+def _keys_before(common_dir, segment: str) -> tuple[list[str] | None, list[Path], list[dict]]:
+    """The program-valued git keys the latest story start before the first one of `segment` found, that holds a list of
+    them, with the tip record it stands in; None and no record where no earlier one that reads holds such a start. And a line
+    for each tip record nearer than that one that tells nothing: a start in it may be the later one."""
+    unread, named = [], _named_segments(_history_copies(common_dir)[0])
+    for earlier in sorted({*pin_common.segments_latest_first(common_dir), *named}, reverse=True):
+        if earlier >= segment or (earlier not in named and _opened_no_record(common_dir, earlier)):
+            continue
+        record, why, sources = _told_by(common_dir, earlier)
+        if record is None:
+            unknown = f"so whether a story start of it comes before the first one of {segment}, and with which program-valued git keys, is not known"
+            unread.append(_line("segment", UNREADABLE, sources, text=f"{why}, {unknown}"))
+            continue
+        lists = [keys for _start, keys in _keys_found(record) if keys is not None]
+        if lists:
+            return lists[-1], sources, unread
+    return None, [], unread
+
+
+def _recorded_as(key: str, entry: dict) -> str:
+    return _shown(entry[key]) if key in entry else "none recorded"
+
+
+def _key_lines(common_dir, segment: str) -> list[dict]:
+    """The lines of the git configuration keys that name a program and are new at a story start of `segment`, from the list
+    each start's entry in its tip record holds, by name: a line for each key a start's list holds and the list of the start
+    before it does not. The start before the first one is the latest one of an earlier segment on record (_keys_before).
+
+    The lists hold names alone, those of the repository's own configuration. So a key removed and added again is new again,
+    a key whose value changed is listed nowhere, and neither is one of the user's, the system's or a worktree's own
+    configuration, nor one of a file the configuration includes, whose `include.path` is itself a key a list holds.
+
+    With no list on record before it, one line gives what the first start found and says that nothing tells which are new. A
+    start whose entry holds no list has a line that says so, and the next one is told against the last list there is. A tip
+    record that tells nothing (_told_by) is one `unreadable` line, one a tip ruling wrote anew says when it was, and where
+    nothing is new and every record looked in reads, the line is `none`."""
+    record, why, sources = _told_by(common_dir, segment)
+    if record is None:
+        text = f"{why}, so which program-valued git keys are new at a story start of {segment} is not known"
+        return [_line("segment", UNREADABLE, sources, text=text)]
+    anew, told, looked_in = [], [], sources
+    if launch_steps.TIP_RULING_KEY in record.opened:
+        when = _recorded_as("opened_at", record.opened)
+        text = f"a tip ruling wrote the tip record of {segment} anew at {when}: which program-valued git keys the story starts before it found is not known"
+        anew = [_line("segment", READ, sources, text=text)]
+    found = _keys_found(record)
+    before, earlier = None, []
+    if any(keys is not None for _start, keys in found):
+        before, earlier, told = _keys_before(common_dir, segment)
+        looked_in = [*sources, *earlier]
+    for start, keys in found:
+        which = f"the story start of {_recorded_as('story', start)} at {_recorded_as('written_at', start)}"
+        if keys is None and start.get(ucg_records.PROGRAM_KEYS, "") is None:
+            text = f"{which} could not read the git configuration of the repository, so which program-valued keys are new at it is not known"
+            told.append(_line("segment", READ, sources, text=text))
+        elif keys is None:
+            text = f"the entry of {which} holds no list of program-valued git keys, so which are new at it is not known"
+            told.append(_line("segment", READ, sources, text=text))
+        elif before is None:
+            text = f"program-valued git keys at {which}, with none before it on record to tell which are new: {_json(keys)}"
+            told += [_line("segment", READ, sources, text=text)] if keys else []
+        else:
+            new = [key for key in keys if key not in before]
+            told += [_line("segment", READ, [*sources, *earlier], text=f"program-valued git key new at {which}: {_json(key)}") for key in new]
+        if keys is not None:
+            before, earlier = keys, []
+    if not told:
+        text = f"none: no program-valued git key is new at a story start the tip record of {segment} holds"
+        told = [_line("segment", NONE, looked_in, text=text)]
+    return [*anew, *told]
 
 
 # ---------------------------------------------------------------------------
@@ -817,6 +1020,8 @@ def _remediation_lines(common_dir, segment: str | None) -> list[dict]:
     except (OSError, record_io.RecordError) as error:
         return [_unreadable(name, path, error)]
     commits = [_item(name, entry, [path]) for entry in entries if entry.get("entry") == ucg_records.REMEDIATION_ENTRY]
+    if said := launch_steps.written_anew(entries):
+        return [_line(name, READ, [path], text=said), *commits]
     return commits or [_line(name, NONE, [path], text=f"none: no remediation commit of {segment}")]
 
 

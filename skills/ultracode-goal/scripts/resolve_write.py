@@ -97,6 +97,52 @@ launch writes the new pin, keeps the old pin-history copies under dated names
 and starts both afresh from that set (preflight_check.py); it opens a new segment,
 and what the old state root holds stays there, read by nothing that launch writes.
 
+``tip-ruling`` accepts where a branch stands after a move nothing explains, which
+every story start is RED for until then (``preflight_check.py --assert-armed``).
+The answer's first lines are ``accept: <ref> <commit>``, one for each ref the
+operator accepts, the ref by its full name and the commit in full, or ``none`` for
+a ref that is gone, blanks around either no part of it; the lines after them are
+the operator's own words, kept as given, which must not be blank. For a ref the
+step takes one commit alone, the one the latest story start that judged it found
+there, since a commit no start recorded has no incident on record that the ruling
+could accept. The ruling accepts every open incident of a ref it names, and none
+of another. What is open is told from the current segment's tip record as a story
+start tells it (``branch_tips.tips_on_record``). An answer it does not take is
+refused, exit 2, with the open incidents, the line it takes for each ref and what
+the answer lacks; that refusal is also how the operator gets the list. With no
+open incident it refuses, exit 1, whatever the answer says. The step writes one
+record beside its entry, in ``tip/rulings.jsonl``: ``segment``, ``after_sha256``
+(the sha256 of the tip record's last entry, right after which a reader takes the
+ruling to stand), ``incidents``, each in full as the start recorded it, ``tips``,
+each ref with its commit, null for one that is gone, and ``written_at``. The entry
+holds ``segment`` and ``tips``. The incidents stay counted: the tip record is not
+changed, and the ruling accepts no later move.
+
+Where the current segment's tip record is lost, as a story start tells that too
+(``launch_steps.tip_record``), the same step writes that record anew. It takes a line
+for each ref a segment launch records: the segment's Epic branch, each protected
+branch, and the copy of each on the remote on record. It takes one besides for each
+Epic branch that is there now of a run launched in the segment, and for the branch
+checked out where that is an Epic branch, and for the copy of each. The commit is the
+one the ref stands at now, ``none`` for one that is not there. An answer that leaves a
+ref out, or names another commit, as after a move between the list and the answer, is
+refused, exit 2, with why the record is lost, the lines the step takes and what the
+answer lacks. What stands at the record's path is moved aside in its folder and never
+deleted, under the name ``<segment id>.jsonl.lost-<time>``. The new record holds one
+``segment-open`` entry as a launch writes one, with ``further_epic_branches``, the
+commits of those other Epic branches, and ``tip_ruling``, what was lost: ``record``,
+its path, ``why``, ``kept``, the name it is kept under, null where nothing stood
+there, and ``story_starts``, that its story starts count nothing. Nothing is taken over
+from the lost record, and nothing is written in ``tip/rulings.jsonl``. The step-log
+entry holds ``segment``, ``tips``, every one of those refs with its commit, and
+``lost_record``, what the new record holds under ``tip_ruling``. A record that no such
+entry names is lost still: after a call that was stopped, the same call made again names
+it where no branch moved since, and else writes another. A close of an Epic explains a
+later move of its branch only where it comes after the ruling, as after a segment
+launch. The step refuses, exit 1, where the launch of the segment did not complete,
+naming the launch that is due, and where a newer release wrote an entry of the tip
+record, which is not lost, naming that release.
+
 ``red-close`` closes a preflight RED. The answer's first line is
 ``red: <RED id>``, the id of the RED as ``.preflight-reds.json`` holds it,
 white space around it no part of it, and the lines after it are the operator's
@@ -107,7 +153,7 @@ the implementation artifacts, and ``/ucg-resolve`` re-applies the override with
 ``red_ids.py --from-sidecar`` after it. ``red_ids.py`` drops a RED only where
 a close in the step log names it (``launch_steps.red_closes``). The step refuses,
 exit 2, a RED whose kind ``lib/vocab.py`` marks not overridable, an integrity
-RED, naming its exits, whatever the step log holds, and, exit 1, a RED the step
+RED, naming what ends it, whatever the step log holds, and, exit 1, a RED the step
 log closes already, naming the time of that close.
 
 ``failed-round-grant`` grants a story more rounds after a stop at the limit on
@@ -181,8 +227,8 @@ the answer, the script closes the step log's end
 (``record_io.end_operator_log``): a last line the operator added by hand with no
 line feed gets one, a piece an earlier append cut off is named, and a step log
 that does not read is refused before any record is written. It appends each record
-the step writes, and last the step's entry to the step log,
-``resolve/step-log.jsonl`` under the state root:
+the step writes, where a tip record written anew takes the place of the lost one instead,
+and last the step's entry to the step log, ``resolve/step-log.jsonl`` under the state root:
 
 - ``entry``, the kind, ``written_at`` and ``session_id``, the slot's session;
 - ``records``, each record written: its log, from the state root, and the sha256
@@ -200,8 +246,9 @@ the close of the Epic list the entries written since the last pin.
 
 It prints one JSON object: ``entry``, the entry as written, ``step_log``,
 the file it stands in, and each record the step shows the operator, under its own
-kind: the ``boundary`` entry of a declaration. Exit 0 then. Exit 1 on a refusal,
-whose reason is on stderr: no slot, an answer file that is absent, no regular
+kind: the ``boundary`` entry of a declaration, the ``tip-ruling`` record and the
+``segment-open`` entry of a tip record written anew. Exit 0
+then. Exit 1 on a refusal, whose reason is on stderr: no slot, an answer file that is absent, no regular
 file, no UTF-8 text or that holds nothing an operator can see (white space, a byte
 order mark, a zero-width space), a second pin break of a segment, a second close of
 a RED, a pin break asked
@@ -212,9 +259,11 @@ log, or where the step log or a segment record is no regular file, or a segment
 record does not read, one a newer release wrote a line of among them (what waits
 cannot be told then), a
 boundary declaration ``lib/boundary.py`` refuses, a broken-state ruling the
-state refuses, a grant or a close of an escalation the state refuses, a step log
-that does not read, a write that failed. Exit 2 on a kind the table does not hold,
-an answer the step does not take (a RED close of an integrity RED among them) and
+state refuses, a grant or a close of an escalation the state refuses, a tip ruling
+with no open incident to accept, one on a lost tip record whose segment's launch did not
+complete, or one where a newer release wrote an entry of the tip record or the log of the
+rulings does not read, a step log that does not read, a write that failed. Exit 2 on a kind
+the table does not hold, an answer the step does not take (a RED close of an integrity RED among them) and
 arguments it does not take, ``--pending-limit-stops`` beside another option among
 them. None of those records a decision. One
 over a step log that does not read may leave that log's lock file,
@@ -263,7 +312,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import NamedTuple
 
-from lib import boundary, escalations, git_call, ids, launch_steps, pin_common, record_io, ucg_records, vocab
+from lib import boundary, branch_tips, escalations, git_call, ids, launch_steps, pin_common, record_io, ucg_records, vocab
 
 _NOTHING = "resolve_write.py recorded no decision"
 # What the refusal of a call with no handoff slot says where no segment launch has pinned the repository: the launch that
@@ -303,12 +352,16 @@ class Call(NamedTuple):
 
 class Record(NamedTuple):
     """A record a step writes: the log it goes into, a file under the state root, and the whole of its line; whether that
-    line stands there already, so that it is named and not appended; and whether the call prints it."""
+    line stands there already, so that it is named and not appended; whether the call prints it; whether it is written as
+    the one line of a log begun anew (_write_anew); and the path that what stands at the log's own is moved aside to
+    then, None where nothing stands there."""
 
     log: Path
     entry: dict
     stands: bool = False
     shown: bool = False
+    anew: bool = False
+    aside: Path | None = None
 
 
 class Step(NamedTuple):
@@ -326,9 +379,6 @@ PIN_BREAK_CLASSES = {
     ),
     "stops-every-story": "a defect that stops every story of the segment",
 }
-# The reasons of the `ruling` entries a re-arm writes in the pin history (rearm.py). An entry of any other reason, or of
-# none, is a pin break.
-_REARMED = ("interpreter-gone", "hooks-rearmed")
 
 
 def _blank(text: str) -> bool:
@@ -354,24 +404,9 @@ def _pin_break_answer(answer: str) -> tuple[str, str, str]:
 
 
 def _pin_breaks(common_dir: Path, segment: str) -> list[dict]:
-    """The pin breaks the pin history holds of `segment`: its entries of class `ruling`, a re-arm's left out, each taken
-    from either copy, since a launch that stopped between its two appends leaves one copy a line short. Where either copy
-    is absent or does not read, an earlier break may be missing from what is left, and they cannot be counted."""
-    entries, unread = [], []
-    for kind in ("pin-history-copy", "pin-history"):
-        history = ucg_records.record_path(kind, common_dir)
-        try:
-            if not history.is_dir():  # a folder's own read says so; a pipe's may never end
-                launch_steps.refuse_special_file(history)
-            held = record_io.read_lines(history, schema=pin_common.HISTORY_SCHEMA)
-        except record_io.NewerSchemaError:
-            raise
-        except record_io.RecordError as error:
-            unread.append(str(error))
-        except OSError as error:
-            unread.append(f"{history}: {error.strerror}")
-        else:
-            entries += [entry for entry in held if entry not in entries]
+    """The pin breaks the pin history holds of `segment` (launch_steps.pin_breaks); the call refused where a copy of the
+    history is absent or does not read, since they cannot be counted then."""
+    breaks, unread = launch_steps.pin_breaks(common_dir, segment)
     if unread:
         # The guard wrote the slot of this very call, so it can write that step's too.
         way_out = pin_common.resolve_step(launch_steps.BROKEN_STATE_RULING, common_dir, True)
@@ -380,11 +415,7 @@ def _pin_breaks(common_dir: Path, segment: str) -> list[dict]:
             f"{pin_common.BROKEN_PIN_WAY_OUT}: {way_out}. Do not make the same call again: that pin takes the pinned files "
             "as they stand at that launch"
         )
-    return [
-        entry
-        for entry in entries
-        if entry.get("segment") == segment and entry.get("class") == "ruling" and entry.get("reason") not in _REARMED
-    ]
+    return breaks
 
 
 def _refuse_special_logs(common_dir: Path) -> None:
@@ -525,8 +556,8 @@ def _standing(common_dir: Path, answer: str, held: list[dict], root: Path | None
 def _broken_state(call: Call) -> Step:
     """The ruling on a pin the pin library reads as broken: the operator names the pin-history copy whose opt-in set stands,
     and the next launch opens a segment whose pin and whose two history copies start from that set. The state is read
-    before the answer: a record a newer release wrote, a pin that is not broken, one a stopped launch left half-written
-    and a ruling that waits each refuse it, whatever the answer says."""
+    before the answer: a record a newer release wrote, a pin that is not broken, one a stopped launch or a stopped pin
+    break left half-written and a ruling that waits each refuse it, whatever the answer says."""
     common_dir = call.common_dir
     # A file of the four a newer release wrote ends the step here (pin_common.witnesses).
     held = pin_common.witnesses(common_dir)
@@ -534,11 +565,12 @@ def _broken_state(call: Call) -> Step:
     spent = "Do not make the same call again"
     if pin_common.opt_in_state(common_dir).state != pin_common.BROKEN:
         raise CallSpent(f"the pin library reads this repository's pin as sound, so there is nothing to clear. {spent}")
-    stopped = [segment for segment in pin_common.half_made_since_launch(common_dir) if pin_common.half_written_by(common_dir, segment)]
-    if stopped:
+    stopped = launch_steps.half_written(common_dir)
+    if stopped is not None:
+        what, segment = stopped
         raise CallSpent(
-            f"the pin reads as broken, but a segment launch that stopped while it wrote the pin left it so, the one of the "
-            f"segment {stopped[0]}, and the launch that is due completes the pin with no ruling. The way out: run preflight, "
+            f"the pin reads as broken, but a {what} that stopped while it wrote the pin left it so, the one of the "
+            f"segment {segment}, and the launch that is due completes the pin with no ruling. The way out: run preflight, "
             f"whose segment launch is due. {spent}"
         )
     waiting = _unconsumed(common_dir, launch_steps.BROKEN_STATE_RULING)
@@ -559,6 +591,224 @@ def _broken_state(call: Call) -> Step:
         "left_there": left,
     }
     return Step(fields, [])
+
+
+# A line of a tip ruling's answer that accepts a ref, and what a commit is written as where the ref is gone.
+_ACCEPT = "accept:"
+_ACCEPTS = re.compile(rf"{_ACCEPT}[ \t]*([^ \t\r]+)[ \t]+([^ \t\r]+)[ \t\r]*")
+_GONE = "none"
+
+
+def _accepted(answer: str, takes: dict[str, str | None], *, every: bool = False) -> tuple[dict[str, str | None], str | None]:
+    """The refs the first lines of `answer` accept, each at the commit it names, None for `none`, and what keeps the answer
+    from being taken, None where nothing does: its first lines are `accept: <ref> <commit>`, each of a ref of `takes`, once,
+    at the commit held there; and the lines after them, the operator's own words, are not blank. A line of that form after
+    the first of those words is one of them. With `every`, the ruling on a lost tip record, `takes` holds where each ref is
+    now, and the answer needs a line for each."""
+    lines = answer.split("\n")
+    named: dict[str, str | None] = {}
+    for number, line in enumerate(lines, 1):
+        if not line.startswith(_ACCEPT):
+            break
+        parts = _ACCEPTS.fullmatch(line)
+        if parts is None:
+            return named, f"its line {number} is no `accept: <ref> <commit>`"
+        ref, given = parts.groups()
+        if ref not in takes:
+            return named, f"it names {ref}, which {'is none of the refs above' if every else 'has no open incident'}"
+        if ref in named:
+            return named, f"it names {ref} twice"
+        found = takes[ref] or _GONE
+        if given != found and every:
+            return named, f"it accepts {ref} at {given}, and that ref is at {found} now"
+        if given != found:
+            return named, (
+                f"it accepts {ref} at {given}, and the latest story start that judged it found it at {found}: a commit no start "
+                "recorded has no incident on record, so make the story start again first, which records where the branch stands"
+            )
+        named[ref] = takes[ref]
+    if not named:
+        return named, f"no `{_ACCEPT}` line opens it"
+    left_out = [ref for ref in takes if ref not in named]
+    if every and left_out:
+        return named, f"it holds no line for {', '.join(left_out)}"
+    if not "\n".join(lines[len(named) :]).strip():
+        return named, f"it holds no words of the operator after its `{_ACCEPT}` lines"
+    return named, None
+
+
+def _tip_ruling(call: Call) -> Step:
+    """The operator's ruling on branches that moved with nothing to explain it: for each ref the answer names, the commit
+    the latest story start that judged it found there is accepted, with every open incident of that ref; one of a ref it
+    does not name stays open. What stands open is told from the tip record as a story start tells it
+    (branch_tips.tips_on_record), and before the answer is read: with nothing open there is nothing to accept,
+    whatever the answer says. The record names the last entry of the tip record, after which it takes its place. Where the
+    tip record is lost, as a story start tells that too (launch_steps.tip_record), the ruling writes it anew (_write_over)."""
+    common_dir = call.common_dir
+    segment, log = _segment_in_use(common_dir), ucg_records.record_path("step-log", common_dir)
+    launch_steps.refuse_special_file(log)
+    try:
+        launch_steps.step_log_entries(common_dir)
+    except record_io.RecordError:
+        _close_end(log)
+    found = launch_steps.tip_record(common_dir, segment)
+    if found.lost is not None:
+        return _write_over(call, segment, found)
+    entries = found.entries
+    stands, incidents = branch_tips.tips_on_record(common_dir, segment, entries, ucg_records.WRITABLE_WAY_OUT)
+    if not incidents:
+        raise CallSpent(
+            f"the tip record of the segment {segment} holds no open incident, so there is nothing to accept. A branch that "
+            "moved since the latest story start is told by the next one, which records it. Do not make the same call again"
+        )
+    takes = {incident["ref"]: stands[incident["ref"]].seen for incident in incidents}
+    named, lacks = _accepted(call.answer, takes)
+    if lacks is not None:
+        told = [f"- {held['ref']} moved from {held['from'] or _GONE} to {held['to'] or _GONE}: {held['why']}" for held in incidents]
+        lines = [f"{_ACCEPT} {ref} {commit or _GONE}" for ref, commit in takes.items()]
+        form = (
+            f"the tip ruling takes an answer whose first lines are `{_ACCEPT} <ref> <commit>`, one for each ref the operator "
+            f"accepts, the ref by its full name and the commit in full, or `{_GONE}` for a ref that is gone, and whose lines "
+            f"after them are the operator's own words, which are not blank. The open incidents of the segment {segment}:"
+        )
+        raise AnswerRefused("\n".join([form, *told, "The line it takes for each of those refs:", *lines, f"What this answer lacks: {lacks}"]))
+    record = {
+        "schema": ucg_records.TIP_SCHEMA,
+        "entry": launch_steps.TIP_RULING,
+        "segment": segment,
+        "after_sha256": pin_common.entry_hash(entries[-1]),
+        "incidents": [incident for incident in incidents if incident["ref"] in named],
+        "tips": named,
+        "written_at": record_io.utc_time(),
+    }
+    written = boundary._record(ucg_records.record_path("tip-rulings", common_dir), record, shown=True)
+    return Step({"segment": segment, "tips": named}, [Record(*written)])
+
+
+# What the ruling's step-log entry, and the record it writes, say of the story starts a lost tip record held.
+_STARTS_LOST = (
+    "the story starts of the lost record count nothing: the count of failed rounds and the count of gated stories read what the "
+    "records still hold"
+)
+# What the name of a tip record ends in that a ruling moved aside: no reader of the tip records takes a file of that name.
+_MOVED_ASIDE = re.compile(r"\.lost-(\d{8}T\d{6}Z)(?:-(\d+))?", re.ASCII)
+
+
+def _kept_aside(record: Path) -> list[Path]:
+    """What rulings moved aside from the place of the tip record `record`, the latest last."""
+    try:
+        beside = list(record.parent.iterdir())
+    except FileNotFoundError:
+        return []
+    named = [(_MOVED_ASIDE.fullmatch(path.name.removeprefix(record.name)), path) for path in beside if path.name.startswith(record.name)]
+    return [path for _when, path in sorted(((made[1], int(made[2] or 1)), path) for made, path in named if made)]
+
+
+def _path_aside(record: Path) -> Path:
+    """Where the tip record `record` is moved aside to now: a path in its folder that nothing stands at."""
+    first = record.with_name(f"{record.name}.lost-{ids.utc_stamp()}")
+    aside, number = first, 1
+    while os.path.lexists(aside):
+        number += 1
+        aside = first.with_name(f"{first.name}-{number}")
+    return aside
+
+
+def _what_was_lost(common_dir: Path, segment: str, found: launch_steps.TipRecord) -> tuple[dict, Path | None]:
+    """What a ruling says was lost of the tip record `found`: its path, why, the name it is kept under, null where nothing
+    stood there, and that its story starts count nothing; and the path to move it aside to, None where nothing stands
+    there. Where nothing does and the latest record moved aside is one no step-log entry names, a call that was stopped
+    moved it, and it is what was lost."""
+    path, why, aside = found.path, found.lost, _path_aside(found.path) if os.path.lexists(found.path) else None
+    kept = None if aside is None else aside.name
+    if aside is None:
+        lost = [entry.get(launch_steps.LOST_RECORD_KEY) for entry in launch_steps.step_log_entries(common_dir)]
+        named = [held.get("kept") for held in lost if isinstance(held, dict)]
+        for left in [left for left in _kept_aside(path)[-1:] if left.name not in named]:
+            why, kept = launch_steps.tip_record(common_dir, segment, left).lost or why, left.name
+    return {"record": str(path), "why": why, "kept": kept, "story_starts": _STARTS_LOST}, aside
+
+
+def _left_by_a_stopped_call(path: Path) -> dict | None:
+    """The one entry of the tip record at `path` where a tip ruling wrote it and nothing was added since; None for anything
+    else."""
+    try:
+        entries = ucg_records._whole_log(path, ucg_records.TIP_SCHEMA)
+    except (OSError, ValueError):  # a RecordError is a ValueError
+        return None
+    return entries[0] if len(entries) == 1 and isinstance(entries[0].get(launch_steps.TIP_RULING_KEY), dict) else None
+
+
+def _launched_epics(common_dir: Path, segment: str) -> tuple[str, list[str]]:
+    """The Epic the segment `segment` was launched for, as its plan-row record names it, and the Epic of each run launched
+    in that segment, in order, as the run's id names it. Raises, naming the file, where either is not known."""
+    rows = ucg_records.record_path("segment-record", common_dir, segment_id=segment, name=pin_common.LAUNCH_PLAN_ROWS)
+    launched = launch_steps.read_log(rows, 1)
+    epic = launched[-1].get("epic") if launched else None
+    if not isinstance(epic, str) or not epic:
+        raise WriteRefused(f"{rows}: no entry of it names the Epic the segment {segment} was launched for; {launch_steps.LOG_WAY_OUT}")
+    chain = launch_steps.read_log(ucg_records.record_path("run-history", common_dir), ucg_records._RUN_SCHEMA)
+    here = [str(entry.get("run_id")) for entry in ucg_records._launches(chain) if entry.get("segment") == segment]
+    return epic, [run.rpartition("-")[0].removeprefix(ids.RUN_PREFIX) for run in here if ids.RUN_ID.fullmatch(run)]
+
+
+def _write_over(call: Call, segment: str, found: launch_steps.TipRecord) -> Step:
+    """The operator's ruling on the tip record `found` of the segment `segment`, which is lost: the answer names every ref a
+    segment launch records, and besides them each Epic branch that is there now of a run launched in the segment and the
+    branch checked out where it is an Epic branch, with the remote's copy of each, at the commit it stands at now. The step
+    writes the record anew from those: the entry a launch opens it with, which says that a ruling wrote it, and what was lost.
+    One that a stopped call wrote so, of the same commits, is named as it stands. Nothing is taken over from the lost record,
+    which is kept beside the new one. Where the launch of the segment did not complete there is nothing to rule on."""
+    common_dir, path = call.common_dir, found.path
+    lost = f"the tip record of the segment {segment}, {path}, is lost: {found.lost}"
+    if launch_steps.unfinished(common_dir, segment):
+        raise CallSpent(
+            f"{lost}. The launch of that segment did not complete, so there is nothing to rule on. The way out: "
+            f"{launch_steps.DUE_LAUNCH}, and opens a tip record of its own. Do not make the same call again"
+        )
+    values = launch_steps.recorded_workflow_values(common_dir, segment)
+    root = launch_steps.project_root_of(common_dir, segment, launch_steps.top_level(os.getcwd()))
+    launched, of_runs = _launched_epics(common_dir, segment)
+    epic, protected = launch_steps.epic_branch(values, launched), pin_common.recorded_protected_branches(values)
+    out, remote = branch_tips.branch_check(root, launch_steps.epic_branch(values, ""), tuple(protected)), None
+    if in_use := branch_tips.remote_in_use(common_dir, segment):
+        remote = in_use.name
+    others = dict.fromkeys([*(launch_steps.epic_branch(values, one) for one in of_runs), *([out["current"]] if out["ok"] else [])])
+    others = [name for name in others if name != epic]
+    tips = branch_tips.read_tips(root, branch_tips.tip_refs(epic, protected, remote, others))
+    if tips is None:
+        raise WriteRefused(
+            f"{lost}, and git could not list the branches (`git for-each-ref` fails, or does not end in time), so where they "
+            "stand now is not known. The way out: run it in a terminal, outside the session, and mend what it names"
+        )
+    others = [name for name in others if tips[name] is not None]
+    refs = branch_tips.tip_refs(epic, protected, remote, others)
+    takes = {ref.ref: tips[key] for key, ref in refs.items()}
+    named, lacks = _accepted(call.answer, takes, every=True)
+    if lacks is not None:
+        lines = [f"{_ACCEPT} {ref} {commit or _GONE}" for ref, commit in takes.items()]
+        form = (
+            f"{lost}. A tip ruling writes it anew, from the commits the branches stand at now. It takes an answer whose first "
+            f"lines are `{_ACCEPT} <ref> <commit>`, one for each of the refs below and none of them left out, the ref by its full "
+            f"name and the commit in full, or `{_GONE}` for a ref that is not there, and whose lines after them are the operator's "
+            "own words, which are not blank. The lines it takes:"
+        )
+        raise AnswerRefused("\n".join([form, *lines, f"What this answer lacks: {lacks}"]))
+    was, aside = _what_was_lost(common_dir, segment, found)
+    opened = {
+        **branch_tips.segment_open(segment, epic, protected, refs, tips),
+        launch_steps.FURTHER_BRANCHES_KEY: {name: tips[name] for name in others},
+        launch_steps.TIP_RULING_KEY: was,
+    }
+    left = _left_by_a_stopped_call(path)
+    if left is not None:
+        said = left[launch_steps.TIP_RULING_KEY]
+        same = {"opened_at": opened["opened_at"], launch_steps.TIP_RULING_KEY: {**said, "why": was["why"], "kept": was["kept"]}}
+        if {**left, **same} == opened:
+            return Step({"segment": segment, "tips": named, launch_steps.LOST_RECORD_KEY: said}, [Record(path, left, stands=True, shown=True)])
+    return Step(
+        {"segment": segment, "tips": named, launch_steps.LOST_RECORD_KEY: was}, [Record(path, opened, shown=True, anew=True, aside=aside)]
+    )
 
 
 def _red_close_answer(answer: str) -> str:
@@ -592,8 +842,8 @@ def _red_close(call: Call) -> Step:
     red = _red_close_answer(call.answer)
     if not launch_steps.red_overridable(red):
         raise AnswerRefused(
-            f"the RED {red} is an integrity RED, of a kind no close drops: its exits are restoring the input, a re-pin, a "
-            "tip ruling or a readable code host, so record no close for it"
+            f"the RED {red} is an integrity RED, of a kind no close drops: what ends it is "
+            f"{launch_steps.INTEGRITY_EXITS[red.partition(':')[0]]}, so record no close for it"
         )
     launch_steps.refuse_special_file(ucg_records.record_path("step-log", call.common_dir))
     closed = launch_steps.red_closes(call.common_dir).get(red)
@@ -894,17 +1144,19 @@ def _grant(call: Call) -> Step:
 
 
 def _artifacts_folder(common_dir: Path) -> tuple[Path, Path]:
-    """The implementation-artifacts folder the current segment's record holds, its project-root token and a relative path
-    resolved against the project in the checkout the call is made from, and that project's root."""
+    """The implementation-artifacts folder the current segment's record holds, read at its place in the checkout the call is
+    made from (launch_steps.recorded_workflow_values), its project-root token and a relative path resolved against the
+    project there, and that project's root."""
     segment = _segment_in_use(common_dir)
-    folder = launch_steps.recorded_workflow_values(common_dir, segment).get("implementation_artifacts")
+    checkout = launch_steps.top_level(os.getcwd())
+    folder = launch_steps.recorded_workflow_values(common_dir, segment, checkout).get("implementation_artifacts")
     if not isinstance(folder, str) or not folder:
         raise WriteRefused(
             f"the record of the segment {segment} holds no folder under `implementation_artifacts`, so where the story's "
             "escalation sidecar lies is not known. The way out: declare the boundary in `/ucg-resolve`, then run preflight "
             "with that folder in its --workflow-values, whose segment launch records it"
         )
-    root = launch_steps.project_root_of(common_dir, segment, launch_steps.top_level(os.getcwd()))
+    root = launch_steps.project_root_of(common_dir, segment, checkout)
     return launch_steps.resolved_path(folder, root), root
 
 
@@ -946,6 +1198,7 @@ STEPS: dict[str, Callable[[Call], Step]] = {
     launch_steps.BOUNDARY_DECLARATION: _boundary,
     launch_steps.PIN_BREAK_RULING: _pin_break,
     launch_steps.BROKEN_STATE_RULING: _broken_state,
+    launch_steps.TIP_RULING: _tip_ruling,
     launch_steps.RED_CLOSE: _red_close,
     _GRANT: _grant,
     _AMENDMENT_CLOSE: lambda call: _close(call, _AMENDMENT_CLOSE),
@@ -988,6 +1241,27 @@ def _close_end(log: Path) -> None:
         raise
     except record_io.RecordError as error:
         raise WriteRefused(f"{error}; {launch_steps.STEP_LOG_WAY_OUT}") from None
+
+
+def _write_anew(new: Record) -> None:
+    """Write the record `new` as the one line of its log, under the lock an append to that log holds: what stands at the
+    log's path is moved aside first and never deleted, and the line is written whole to a file beside it, which then takes
+    the log's name. So a call stopped part-way leaves the old log, no log, or the new one whole. Raises FileExistsError
+    where something came to stand there since."""
+    log = new.log
+    fresh = log.with_name(f".{log.name}.new")
+    with record_io.held_lock(log.with_name(f"{log.name}.lock")):
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(fresh)
+        with open(os.open(fresh, os.O_WRONLY | os.O_APPEND | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC, 0o600), "ab") as out:
+            out.write(record_io.encode_line(new.entry))
+            out.flush()
+            os.fsync(out.fileno())
+        if new.aside is not None:
+            os.rename(log, new.aside)
+        os.link(fresh, log)
+        os.unlink(fresh)
+        record_io._sync_folder(log.parent)
 
 
 def _append_entry(common_dir: Path, log: Path, entry: dict, written: str) -> None:
@@ -1056,7 +1330,10 @@ def _write(kind: str, call: Call) -> dict:
         for record in records:
             if not record.stands:
                 record.log.parent.mkdir(parents=True, exist_ok=True)
-                record_io.append(record.log, record.entry)
+                if record.anew:
+                    _write_anew(record)
+                else:
+                    record_io.append(record.log, record.entry)
         log.parent.mkdir(parents=True, exist_ok=True)
         written = f"wrote the entry of this decision to the step log {log}"
         if records:

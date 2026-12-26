@@ -55,19 +55,24 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   typed, says what differs and names the broken-state ruling as the way
   out, and writes nothing.
 - `test_checkout_the_records_name`: typed in a linked worktree nested in
-  the checkout a launch armed (the gate's), or in the main checkout where
-  only a launch in a linked worktree armed anything, it refuses, since no
-  folder from there up to its checkout's top is one a segment record names
+  the main checkout a launch armed (the gate's), it re-arms the main
+  checkout's local settings file, whose hooks run there, and writes none in
+  the worktree; typed in the main checkout or in another linked worktree
+  where only a launch in a linked worktree armed anything, it refuses, since
+  no folder from there up to its checkout's top is one a segment record names
   as armed or one whose settings hold UCG's hooks, names the checkout the
   records name as armed, and writes nothing; typed in a linked worktree a
   launch armed itself, it re-arms that worktree's local settings file and
-  writes none in the main checkout.
+  writes none in the main checkout. Its seeded case takes any folder for an
+  armed one, and arms the other worktree.
 - `test_main_checkout_after_a_later_launch_in_a_worktree`: a first launch
-  armed the main checkout and a later one a linked worktree; typed in the
+  armed the main checkout and a later one, made in a linked worktree whose
+  own file held the same hooks, both; typed in the
   main checkout, `rearm.py` re-arms the main checkout's local settings file,
   which an earlier segment's record names as armed, and leaves the
   worktree's as it is, also with the worktree removed; typed then in a
-  linked worktree no launch armed, it refuses, naming the main checkout and
+  linked worktree no launch armed, once the main checkout's file holds no
+  hook of UCG's, it refuses, naming the main checkout and
   never the removed worktree.
 - `test_project_root_below_the_checkout_top`: a launch armed a project root
   below the top of its checkout; typed in that project root or in a folder
@@ -146,7 +151,8 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
   case per kind of input, or the local settings file differing outside UCG's
   hook commands and the allow list, it re-arms the hooks and appends its
   segment-record entry, writes no pin and no pin-history entry, and says so,
-  naming each input that differs.
+  naming each input that differs, that the next story start shows them, and
+  the re-pin that takes them as pinned.
 - `test_readers_take_latest_entry`: after a re-arm on another interpreter, the
   guard's kernel-form rule, the kernel scripts' self-check, `lib/git_call.py`
   and the guard's copy of it each take their value from the re-arm's entry,
@@ -161,7 +167,8 @@ by the operator in a terminal as `uv run --no-config <skill-root>/scripts/rearm.
 - `test_no_pin_where_the_pin_or_segment_cannot_be_read`: with no segment's
   folder left, and with both pin copies holding the same pin record with no
   manifest (a pair the pin library reads as agreeing, whose inputs none can
-  compare), it re-arms and writes no pin, naming why.
+  compare), it re-arms and writes no pin, naming why, and that the next story
+  start shows it where a segment record is there to start one.
 - `test_refusal_where_a_pinned_input_cannot_be_read`: where an input the pin
   hashes cannot be read, it refuses before it shows the word, naming the file.
 - `test_a_gone_start_path_and_a_broken_pin_end_in_a_launch`: the recorded
@@ -918,6 +925,12 @@ _DIFFERENCE = re.compile(r"^  (\S+): pinned (\S+), now (\S+?)(, only in UCG's ho
 _HASH = re.compile(r"[0-9a-f]{64}")
 # The first words of the line rearm.py ends on once it wrote.
 _CLOSING = "UltraCode-Goal: rearm.py re-armed"
+# What that line adds where it wrote no new pin and a story start can come next, and the ways out it ends on. Where another
+# input differs too, the steps that put back what differs come first.
+_SHOWN_NEXT = " The next story start shows this as a failed check, pin-mismatch, until "
+_NEXT_START = _SHOWN_NEXT + "what differs from the pin is put back as it was or you "
+_STEPS_FIRST, _OR_UNTIL = _SHOWN_NEXT + "you take these steps, in this order: ", "; or until you "
+_WAYS_OUT = "re-pin at a story boundary, through the pin break or the boundary declaration in `/ucg-resolve` (a segment takes one pin break)."
 # The kernel script a kernel call in the tests starts, and the rule id of the guard's kernel-form rule.
 _KERNEL_SCRIPT = _SCRIPTS / "gate_eval.py"
 _KERNEL_FORM_RULE = "G-kernel-form-02"
@@ -1160,7 +1173,7 @@ def test_new_pin_same_segment(case, launch_repository, tmp_path):
     assert carrier["segment"] == old_pin["segment"] and carrier["pin_digest"] == new_pin["pin_digest"], carrier
     assert carrier["pin_history_hashes"] == [hashlib.sha256(added[0]).hexdigest()], carrier
     assert carrier["start_path"] == (start if _TRIGGERS[trigger] == "recorded" else str(found)), carrier
-    assert "wrote a new pin" in _closing(done.stderr), done.stderr
+    assert "wrote a new pin" in _closing(done.stderr) and _SHOWN_NEXT.strip() not in _closing(done.stderr), done.stderr
 
 
 # ---------------------------------------------------------------------------
@@ -1267,7 +1280,15 @@ def test_other_difference_no_pin(case, launch_repository, tmp_path):
     # It says it wrote no new pin, naming each input that differs other than in UCG's hook commands.
     closing = _closing(done.stderr)
     assert "wrote no new pin" in closing, closing
-    assert sorted(re.findall(r"`([^`]+)`", closing)) == sorted(inputs), closing
+    # Then that the next story start shows them, with the re-pin that takes them as pinned.
+    before, after = closing.split(_STEPS_FIRST)
+    assert sorted(re.findall(r"`([^`]+)`", before)) == sorted(inputs), closing
+    steps, re_pin = after.split(_OR_UNTIL)
+    # The steps name each of the inputs, the local settings file by its path, since the re-arm wrote it.
+    assert sorted(re.findall(r"`([^`]+)`", steps)) == sorted(set(inputs) - {_LOCAL}), closing
+    assert f"put {_settings_file(fixture)} back as it was before this re-arm" in steps, closing
+    assert ("every other change made in it since the pin undone" in steps) is (_LOCAL in inputs), closing
+    assert re_pin == _WAYS_OUT, closing
 
 
 # ---------------------------------------------------------------------------
@@ -1581,7 +1602,10 @@ def test_no_pin_where_the_pin_or_segment_cannot_be_read(case, launch_repository,
     if case == "both-pin-copies-holding-no-manifest":
         assert "\n  none compared: pin copy 1 cannot be read or holds no manifest\n" in done.stderr, done.stderr
         assert f"pin copy 1, {_pin_file(fixture)}, cannot be read or holds no manifest" in _words(closing), closing
+        assert closing.endswith(_NEXT_START + _WAYS_OUT), closing
         return
+    # No story starts before a launch writes a segment record: the line says nothing of the next one.
+    assert _SHOWN_NEXT.strip() not in closing, closing
     # No segment's folder to append to: none is made, and it says so before and after it writes. The plan-row record the
     # pin hashed went with its segment's folder, so it names the step that works: a pin-break ruling, then preflight's
     # segment launch.
@@ -1894,20 +1918,24 @@ def test_other_skill_copy(case, launch_repository, tmp_path):
     assert _ucg_commands(settings, "Stop", _STOP_HOOK) == [_kernel_form(start, _STOP_HOOK, common, other / "scripts")]
     assert _pins(fixture) == old_pins, "rearm.py wrote a pin or a pin-history entry"
     named = f"the pinned hook commands name the skill copy at {armed_from}, not this one at {other}, and no pin is written over a changed skill copy"
-    assert f"no new pin, since {named}." in said and f"wrote no new pin, since {named}." in said, said
+    assert f"no new pin, since {named}." in said and f"wrote no new pin, since {named}.{_NEXT_START}{_WAYS_OUT}" in said, said
     assert "other than in UCG's hook commands" not in said, said
 
 
 _CHECKOUTS = [
     "a-worktree-nested-in-the-armed-checkout",
     "the-main-checkout-where-a-launch-armed-a-linked-worktree",
+    "another-linked-worktree-where-a-launch-armed-one",
     "a-linked-worktree-a-launch-armed",
+    "seeded-another-linked-worktree-taken-for-the-armed-one",
 ]
+# Whether a folder is one the records name as armed, and a script that takes any for one once there is one.
+_NAMED_AS_ARMED = ("if str(candidate) in armed or ", "if armed or ")
 
 
 @pytest.mark.parametrize("case", _CHECKOUTS)
 def test_checkout_the_records_name(case, launch_repository, tmp_path):
-    fixture = launch_repository
+    fixture, scripts = launch_repository, _SCRIPTS
     env = _without_run_values(fixture.env)
     if case == "a-worktree-nested-in-the-armed-checkout":
         # The gate's worktree, inside the checkout a launch armed.
@@ -1918,10 +1946,18 @@ def test_checkout_the_records_name(case, launch_repository, tmp_path):
     else:
         worktree = tmp_path / "sample-linked-worktree"
         _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
-        done = fixture.run(env=env, project_root=worktree)
+        if case.startswith("seeded"):
+            scripts = _copy_of_scripts(tmp_path / "sample-seeded")
+            source = (scripts / "rearm.py").read_text(encoding="utf-8")
+            assert source.count(_NAMED_AS_ARMED[0]) == 1
+            (scripts / "rearm.py").write_text(source.replace(*_NAMED_AS_ARMED), encoding="utf-8")
+        done = fixture.run(script=scripts / "preflight_check.py", env=env, project_root=worktree)
         assert done.returncode == 0, done.stderr
         start, common = json.loads(done.stdout)["launch"]["interpreter"]["start_path"], os.path.realpath(fixture.repo / ".git")
         typed_in = fixture.repo if case.startswith("the-main-checkout") else worktree
+        if "another-linked-worktree" in case:
+            typed_in = tmp_path / "sample-unarmed-worktree"
+            _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(typed_in), "HEAD")
         armed = worktree
     env, found = _with_found(fixture, tmp_path, env)
     os.unlink(start)
@@ -1929,19 +1965,30 @@ def test_checkout_the_records_name(case, launch_repository, tmp_path):
     worktree_settings = worktree / _SETTINGS
     worktree_before = worktree_settings.read_bytes() if worktree_settings.exists() else None
 
-    done = _rearm(fixture, env=env, cwd=typed_in, answer=_TYPED)
+    done = _rearm(fixture, script=scripts / "rearm.py", env=env, cwd=typed_in, answer=_TYPED)
 
     said = _words(done.stderr)
+    if case.startswith("seeded"):
+        assert _rearmed_problems(done, typed_in / _SETTINGS, str(found), common, scripts) == []
+        return
     if case == "a-linked-worktree-a-launch-armed":
         # It re-arms the worktree's own local settings file, and writes none in the main checkout.
         assert done.returncode == 0 and "Traceback" not in done.stderr, done.stderr
         assert _ucg_commands(_read(worktree_settings), "PreToolUse", _GUARD) == [_kernel_form(str(found), _GUARD, common)]
         assert not (fixture.repo / _SETTINGS).exists(), "rearm.py wrote a local settings file in the main checkout"
         return
+    if case == "a-worktree-nested-in-the-armed-checkout":
+        # Claude Code runs the main checkout's hooks there: that file is re-armed, and the worktree gets none.
+        assert _rearmed_problems(done, _settings_file(fixture), str(found), common) == []
+        assert not worktree_settings.exists(), "rearm.py wrote a local settings file in the worktree"
+        entry = _entries(_current_record(fixture))[-1]
+        assert (entry["entry"], entry["armed_checkout"], entry["armed_place"]) == ("rearm", os.path.realpath(armed), ".")
+        return
     assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stdout, done.stderr)
     assert _snapshot(fixture) == before and (worktree_settings.read_bytes() if worktree_settings.exists() else None) == worktree_before
+    assert typed_in == worktree or not (typed_in / _SETTINGS).exists()
     assert f"it was typed in {os.path.realpath(typed_in)}, and no folder from there up to the top of its checkout" in said, said
-    assert f"UCG's hooks run from the local settings file of {os.path.realpath(armed)}, the checkout a segment launch armed" in said, said
+    assert f"UCG's hooks run in {os.path.realpath(armed)}, the checkout a segment launch armed" in said, said
 
 
 # A step-log entry a refusal names as its way out: the line, and the step log it goes to, as the operator reads them.
@@ -1981,11 +2028,13 @@ def _rearmed_problems(done: subprocess.CompletedProcess, settings_file: Path, st
 
 
 def _later_launch_in_a_worktree(fixture, tmp_path: Path, env: dict) -> tuple[str, str, Path]:
-    """A launch in the main checkout, then a later one, after a boundary declaration, in a linked worktree: the start
-    path, the common dir and the worktree."""
+    """A launch in the main checkout, then a later one, after a boundary declaration, in a linked worktree whose own local
+    settings file is a copy of the main checkout's, so that it arms both: the start path, the common dir and the
+    worktree."""
     start, common = _pin(fixture, env=env)
     worktree = tmp_path / "sample-linked-worktree"
     _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
+    (worktree / _SETTINGS).write_bytes(_settings_file(fixture).read_bytes())
     _boundary(fixture)
     done = fixture.run(env=env, project_root=worktree)
     assert done.returncode == 0, done.stderr
@@ -1996,10 +2045,11 @@ def _later_launch_in_a_worktree(fixture, tmp_path: Path, env: dict) -> tuple[str
 
 @pytest.mark.parametrize("case", ["worktree-kept", "worktree-removed"])
 def test_main_checkout_after_a_later_launch_in_a_worktree(case, launch_repository, tmp_path):
-    """The main checkout a first launch armed, then a later launch armed a linked worktree: typed in the main checkout,
-    it re-arms the main checkout's local settings file, whose path an arming entry of an earlier segment's record
-    names, and leaves the worktree's hooks as they are; the same with the worktree removed. Typed in another linked
-    worktree no launch armed, it refuses, naming the main checkout and never the worktree that is gone."""
+    """The main checkout a first launch armed, then a later launch armed a linked worktree's own file too: typed in the
+    main checkout, it re-arms the main checkout's local settings file, whose path an arming entry of an earlier segment's
+    record names, and leaves the worktree's hooks as they are; the same with the worktree removed. Typed in another linked
+    worktree no launch armed, where no file holds UCG's hooks any more, it refuses, naming the main checkout and never the
+    worktree that is gone."""
     fixture = launch_repository
     env = _without_run_values(fixture.env)
     start, common, worktree = _later_launch_in_a_worktree(fixture, tmp_path, env)
@@ -2014,16 +2064,19 @@ def test_main_checkout_after_a_later_launch_in_a_worktree(case, launch_repositor
     done = _rearm(fixture, env=env, cwd=fixture.repo, answer=_TYPED)
 
     assert _rearmed_problems(done, _settings_file(fixture), str(found), common) == []
+    entry = _entries(_current_record(fixture))[-1]
+    assert (entry["entry"], entry["armed_checkout"], entry["armed_place"]) == ("rearm", os.path.realpath(fixture.repo), ".")
     if case == "worktree-kept":
         assert worktree_settings.read_bytes() == worktree_before, "rearm.py wrote the worktree's local settings file"
         return
     assert not worktree.exists(), "rearm.py made the removed worktree again"
     other = tmp_path / "sample-unarmed-worktree"
     _git_helper().git(fixture.repo, "worktree", "add", "-q", "--detach", str(other), "HEAD")
+    _write(_settings_file(fixture), {key: value for key, value in _read(_settings_file(fixture)).items() if key != "hooks"})
     refused = _rearm(fixture, env=env, cwd=other, answer=_TYPED)
     said = _words(refused.stderr)
     assert refused.returncode == 1 and "Traceback" not in refused.stderr, refused.stderr
-    assert f"UCG's hooks run from the local settings file of {os.path.realpath(fixture.repo)}, the checkout" in said, said
+    assert f"A segment launch armed UCG's hooks in {os.path.realpath(fixture.repo)}, as the segment records name it" in said, said
     assert str(worktree) not in said and os.path.realpath(worktree) not in said, said
     assert not (other / _SETTINGS).exists()
 
@@ -2114,7 +2167,7 @@ def test_project_root_below_the_checkout_top(typed_in, launch_repository, tmp_pa
         return
     said = _words(done.stderr)
     assert done.returncode == 1 and not done.stdout and "Traceback" not in done.stderr, (done.returncode, done.stderr)
-    assert f"UCG's hooks run from the local settings file of {os.path.realpath(project)}, the checkout" in said, said
+    assert f"UCG's hooks run in {os.path.realpath(project)}, the checkout" in said, said
     assert _snapshot(fixture) == before
 
 
@@ -2435,12 +2488,13 @@ def test_an_unreadable_segments_folder_refuses_in_one_line(typed_in, launch_repo
     assert str(segments) in lines[0], lines[0]
 
 
-def _waiting_for_the_word(fixture, env: dict) -> tuple[subprocess.Popen, int]:
-    """`rearm.py` started from the top of the checkout with a pseudo-terminal as its stdin, once it has shown what it
-    will write and waits for the word; the process and the terminal's other end."""
+def _waiting_for_the_word(fixture, env: dict, script: Path = _REARM, cwd: Path | None = None) -> tuple[subprocess.Popen, int]:
+    """`rearm.py`, or the copy of it at `script`, started from the top of the checkout, or from `cwd`, with a pseudo-terminal
+    as its stdin, once it has shown what it will write and waits for the word; the process and the terminal's other end."""
     master, slave = os.openpty()
+    argv, where = [sys.executable, str(script)], fixture.repo if cwd is None else cwd
     try:
-        process = subprocess.Popen([sys.executable, str(_REARM)], cwd=fixture.repo, env=env, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        process = subprocess.Popen(argv, cwd=where, env=env, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     finally:
         os.close(slave)
     shown = b""

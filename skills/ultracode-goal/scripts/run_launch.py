@@ -18,14 +18,24 @@ environment variable. With no slot the launch exits 1 with nothing on stdout
 and nothing written. Where UCG's hooks are not armed in this checkout in the
 kernel start form, as ``--assert-armed`` of ``preflight_check.py`` reads them, the
 refusal says so first, with the command that arms them again, or with the
-checkout a launch armed where none armed this one. Then it gives the ways out,
+checkout a launch armed where none armed this one, but none that has a live run of
+another Epic: where no other is left, it names a separate clone. Where the two local
+settings files of a linked worktree hold different commands of UCG's, it says so
+first, with the way out of that. Then it gives the ways out,
 and, in a line made to be reported in public, what the launch saw: the platform,
 the Claude Code version, the pid and the name of each process it walked (what
 ``shown_processes`` in ``lib/ucg_records.py`` shows of a name a process gave
 itself), and the keys of the fresh slots. It prints no command line.
 
 With its slot, and holding the launch lock, so that two launches on one
-repository run one after the other, it writes, in this order:
+repository run one after the other, it refuses first where another session's run
+of another Epic is live in this checkout (``find_live_run`` in
+``lib/ucg_records.py`` says which run is): it would switch that run's checkout to
+its own branch and take the work nobody committed along. It exits 1 with nothing
+written, and names that run and the two ways on: a folder of its own for this Epic,
+or this one once that run has ended (``live_run_words`` there). A run it cannot tell
+to be such a one refuses nothing: a launch that goes on names it in a line on stderr.
+Then the launch writes, in this order:
 
 1. The Epic branch, whose name is the prefix the current segment's record holds
    (the default one where it holds none) and the Epic's id. Where the branch is
@@ -55,29 +65,38 @@ repository run one after the other, it writes, in this order:
    hooks.
    Where one fails after git made the branch, the branch keeps its entry, and
    the launch refuses with what the hook said: made again, it finds the branch.
-   Where the tip record is gone or closed to writes, the launch refuses before
-   git makes the branch; where the entry then cannot be written all the same,
+   Where the tip record is lost (``tip_record`` in ``lib/launch_steps.py``) or
+   closed to writes, the launch refuses before git makes the branch, and names
+   the tip ruling in ``/ucg-resolve`` or the file's rights; where the entry then cannot be written all the same,
    the branch stands with none, and the refusal names the branch and its tip.
 2. The closing entry and the run-end entry of each open run whose process is
    gone. The run-end entry goes into the run-history chain, ``<git common
    dir>/ucg/run-history.jsonl``. A run is open while the chain holds its launch
    entry and no run-end entry. Its process is gone when no live process has the
-   pid and the start time its launch entry holds; a reading that decides
+   pid and the start time of the latest one the run is known to have, which its
+   latest story start records, since a session resumed in a new process goes on
+   there, and else its launch entry (``latest_process`` in
+   ``lib/ucg_records.py``); a reading that decides
    nothing leaves the run open. The reason is ``session-gone``, or
-   ``record-lost`` where the run's record is missing, cannot be read, is
-   malformed or differs from its launch entry. An open run whose record is lost
-   and whose process is the one that launches now is closed too: a launch cut
-   off before its record left it. The closing entry is the one
+   ``record-lost`` where the run's record is missing, cannot be read or is
+   malformed, or ``record-changed`` where it reads and differs from its launch
+   entry. An open run whose record is lost or changed
+   and whose latest process is the one that launches now is closed too: a launch
+   cut off before its record left it, or its record was lost since. The closing
+   entry is the one
    ``--end`` writes (below), with the reason of the end beside the outcome: the
-   run's session, resumed in another process, may still be going on, and its
-   next story start and its own ``--end`` then take the closing entry as none.
+   run's session, resumed in another process, may still be going on, and its own
+   ``--end`` then takes the closing entry as none. No story start opens such a run
+   again: it stops, and has that session launch again (``preflight_check.py``).
    Its outcome is read before step 1, which can move
-   the checkout off the branch that holds the story's gate files. No open run
-   refuses a launch: where the run's entries cannot be read, the launch says so
-   on stderr, writes the run-end entry alone and goes on.
+   the checkout off the branch that holds the story's gate files. No run whose
+   process is gone refuses a launch: where its entries cannot be read, the launch
+   says so on stderr, writes the run-end entry alone and goes on.
 3. This run's launch entry in the chain, which repeats the fields of the run
-   record that say whose run it is (LAUNCH_FIELDS in ``lib/ucg_records.py``)
-   and holds the pin digest. It comes before the record, so a launch cut off
+   record that say whose run it is and those its stories' outcomes are read by,
+   its Epic, its checkout and its gate profile (LAUNCH_FIELDS in
+   ``lib/ucg_records.py``), and holds the pin digest. It comes before the
+   record, so a launch cut off
    between the two leaves a run whose record is lost, which a later launch
    closes, and never a record the chain does not know. Where the record cannot
    be written, the launch appends the run-end entry of its own run, reason
@@ -98,7 +117,7 @@ reason of each run it closed; and ``epic_branch``, the Epic branch's ``name``
 and ``tip`` and whether this launch ``created`` it. Exit 0 then, 1 on a
 refusal, 2 on arguments it does not take.
 
-An open run whose process a reading does not decide stays open here. The segment
+An open run whose latest process a reading does not decide stays open here. The segment
 launch that consumes a boundary declaration ends it (``preflight_check.py``),
 through ``undecidable_runs`` and ``end_undecidable_runs`` below, where a launch
 completed before it: the same two entries, with the same reasons.
@@ -114,9 +133,10 @@ writes, in this order:
    started in, whose gated stories that story is one of, with the outcome of
    that story: the one a story start would record for it now (``story_outcome`` in
    ``preflight_check.py``), read from the story's gate files under the gate
-   profile the run record holds, in the folders that segment's record holds, and
-   ``unreadable``, with its reasons, where they give none. Folders named from the project root lie in the checkout the run was launched
-   in. A start that a record that did not read stopped is passed over: the story
+   profile the run record holds, in the folders that segment's record holds, at
+   their place in the checkout the run was launched in, and ``unreadable``, with
+   its reasons, where they give none. A start that a record that did not read
+   stopped is passed over: the story
    before it is the run's last. A run that started no story leaves no closing entry.
 2. The run-end entry, with no reason. It comes last, so an end cut off between
    the two leaves the run open, and the same call made again ends it.
@@ -132,13 +152,22 @@ as it does where a record it needs cannot be read, with nothing written.
 
 ``--end --epic-close`` ends the run so, and then closes its Epic: it appends the
 Epic-close record to ``logs/epic-close.jsonl`` under the state root, which lifts
-the run rules from the sessions of the Epic's runs launched before it. No other
+the run rules from the sessions of the Epic's runs launched before it. The record
+also explains, to every later story start, a move of the Epic's branch or that it is
+gone, until the Epic is taken up again (``preflight_check.py``). No other
 code writes that record. The close is refused, the run ended all the same, where
 one of these holds:
 
+- The pin library reads the repository's pin as broken (``opt_in_state`` in
+  ``lib/pin_common.py``). The refusal names the files at fault and the ways out that
+  work as things stand (``damaged_pin`` in ``lib/launch_steps.py``): those files put
+  back as they were, or a broken-state ruling in ``/ucg-resolve`` and the new segment
+  its launch opens, or the launch that is due alone; then the same call is made again,
+  in the same session.
 - The Epic's roll-up does not pass: ``gate_eval.py --rollup``, started as a process
-  of its own on the folders the current segment's record holds, under the run's
-  gate profile, answers neither ``advance`` nor ``defer``, or gives no answer.
+  of its own on the folders the current segment's record holds, at their place in
+  the checkout the run was launched in, under the run's gate profile, answers
+  neither ``advance`` nor ``defer``, or gives no answer.
 - The latest remediation commit of the Epic branch (``remediation_commit.py``) has no
   start of a story of the Epic after it, in its segment or a later one, so no gate
   judged what it changed. The ways out are to run a story on the branch, or to
@@ -151,18 +180,23 @@ one of these holds:
 It prints a fourth key, ``epic_close``: the ``epic``, whether it is ``closed``, each
 reason it is ``refused`` for, the ``rollup`` (its verdict, the gate status it read and
 its reasons), all the ``remediation_commits`` of the Epic branch with their paths,
+under ``remediation_commits_not_known`` one line for each segment of the Epic whose tip
+record a tip ruling wrote anew, since which of them the lost record held is not known,
 the ``step_log_entries`` since the last pin, and the ``breaks_and_rearms``: every pin
 break and re-arm (``break_and_rearm_listing`` in ``lib/segment_summary.py``) of each
 segment a run of the Epic was launched in or a story of the Epic was started in, and
 of the current one, in order. A list that cannot be read is null: ``breaks_and_rearms``
 is where the tip record of any segment does not read, which refuses the close as
 above. A segment record or a pin-history copy that does not read is an item of that
-list that says so, and refuses nothing.
+list that says so, and as one refuses nothing: the pin library reads the pin of such
+a copy as broken, which refuses the close as above.
 ``way_out`` says so where the close lifted the rules from the session. Exit 1 where
 the close is refused, each reason on stderr too. Made again in the same session,
 the call judges an Epic that is not closed yet once more, whether or not its run
 has ended, and writes nothing where the Epic is closed. In a session with no run
-``epic_close`` is null and the exit code 0. Stdlib only.
+``epic_close`` is null and the exit code 0, but where the pin library reads the pin as
+broken, or cannot read it: the close is refused there, its ``epic`` null, no run is
+ended, and the exit code is 1. Stdlib only.
 """
 
 from __future__ import annotations
@@ -195,7 +229,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import NamedTuple
 
-from lib import ids, launch_steps, pin_common, record_io, segment_summary, ucg_records
+from lib import ids, launch_steps, pin_common, record_io, segment_summary, settings_layers, ucg_records
 from lib.git_call import git_call
 from lib.vocab import RUN_END_REASONS
 
@@ -204,9 +238,7 @@ PROFILES = ("production", "light")
 _ROLLUP_PASSES = ("advance", "defer")
 _ROLLUP_TIMEOUT = 300  # seconds
 ATTENDED, HEADLESS = "attended", "headless"
-_, RECORD_LOST = RUN_END_REASONS
-# The prefix of an Epic branch's name where the segment's record holds none.
-DEFAULT_EPIC_BRANCH_PREFIX = "ultracode/epic-"
+_, RECORD_LOST, RECORD_CHANGED = RUN_END_REASONS
 
 _CHAIN_SCHEMA = 1
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
@@ -254,38 +286,71 @@ def _claude_code_version() -> str | None:
     return found.group() if found else None
 
 
-def _hooks_not_armed(common_dir: Path) -> str:
-    """The line the refusal of a launch with no slot starts with where UCG's hooks are not armed in this checkout as a
-    launch arms them, in the kernel start form, so that no guard wrote a slot: read as `--assert-armed` reads them, with
-    the way out; empty where they are, and on a repository no launch pinned."""
+def _is_taken(common_dir: Path, top: str | os.PathLike, epic: str, claude: ucg_records.Process | None) -> bool:
+    """Whether the checkout whose top is `top` has a live run of another Epic than `epic` (ucg_records.find_live_run); not
+    where the run-history chain does not read."""
+    try:
+        chain = launch_steps.read_log(ucg_records.record_path("run-history", common_dir), _CHAIN_SCHEMA)
+    except (record_io.RecordError, OSError):  # the launch itself refuses such a chain
+        return False
+    return ucg_records.find_live_run(common_dir, chain, epic, os.path.realpath(top), claude)[0] is not None
+
+
+def _hooks_not_armed(common_dir: Path, epic: str, base: str | None, claude: ucg_records.Process | None) -> str:
+    """The line the refusal of a launch of the Epic `epic` with no slot starts with where UCG's hooks are not armed in this
+    checkout as a launch arms them, in the kernel start form, so that no guard wrote a slot: read as `--assert-armed` reads
+    them, in the local settings files Claude Code reads here, each of them named, with the way out; and where the two files
+    of a linked worktree hold different hook commands, that and its way out (settings_layers.two_guards). Empty where they
+    are armed and there is one guard, and on a repository no launch pinned.
+
+    The line on hooks that are not armed names no checkout that has a live run of another Epic, neither as the way out nor by
+    a settings file there; `claude` is the process that launches, None where it is not known. Where this checkout has one, it
+    names the armed checkouts that have none, and where none of those is left, a separate clone, `base` being what `--base`
+    names."""
     import preflight_check  # noqa: PLC0415  (sibling script, path set above)
 
     if not pin_common.has_pin(common_dir):
         return ""
     checkout = launch_steps.top_level(os.getcwd())
     root = launch_steps.project_root_of(common_dir, str(pin_common.current_segment(common_dir)), checkout)
-    hooks = preflight_check._assert_hooks(root)
+    hooks, files = preflight_check._assert_hooks(root), settings_layers.local_files(root)
+    guards = settings_layers.two_guards(files)
     if hooks["kernel_form"] and hooks["commands_start_scripts"]:
-        return ""
+        return f"UltraCode-Goal: {guards}\n" if guards else ""
+
+    def taken(folder: str | os.PathLike) -> bool:
+        return _is_taken(common_dir, ucg_records.checkout_top(str(folder), None), epic, claude)
+
+    here = os.path.realpath(root)
     named = {os.path.realpath(armed) for armed in launch_steps._recorded(common_dir, launch_steps.ARMED_CHECKOUT_KEY)}
     armed = sorted(folder for folder in named if os.path.isdir(folder))
+    looked_in = [path for path in files.files if not taken(path.parents[len(Path(pin_common.LOCAL_SETTINGS).parts) - 1])]
+    if len(looked_in) < len(files.files):
+        guards = ""  # it names both files; the refusal after a re-arm says it again
     said = (
-        f"UltraCode-Goal: UCG's hooks are not armed in {os.path.realpath(root / pin_common.LOCAL_SETTINGS)} in the form a "
-        "segment launch arms them in, so no guard wrote a handoff slot for this launch. The way out: "
+        f"UltraCode-Goal: {guards}{' ' if guards else ''}UCG's hooks are not armed in "
+        f"{' or in '.join(map(os.path.realpath, looked_in)) or 'this checkout'} in the form a segment launch arms them in, so no "
+        "guard wrote a handoff slot for this launch. The way out: "
     )
-    if armed and os.path.realpath(root) not in armed:
-        return f"{said}start Claude Code and the run in {', or in '.join(armed)}, the checkout a segment launch armed.\n"
+    if taken(root) or (armed and not {here, os.path.realpath(files.root)} & set(armed)):
+        if left := [folder for folder in armed if not taken(folder)]:
+            return f"{said}start Claude Code and the run in {', or in '.join(left)}, the checkout a segment launch armed.\n"
+        why = "each checkout a segment launch armed has a live run of another Epic"
+        return f"{said}run Epic {epic} {ucg_records.separate_clone(why, base)}\n"
     rearm = f"uv run --no-config {start_check.quoted(launch_steps.SKILL_ROOT)}/scripts/{start_check.REARM}"
-    return f"{said}rearm.py, typed in that checkout in a terminal outside the session, `{rearm}`, which arms them again.\n"
+    checkout_named = "that checkout" if len(files.files) == 1 else here
+    return f"{said}rearm.py, typed in {checkout_named} in a terminal outside the session, `{rearm}`, which arms them again.\n"
 
 
-def _refusal(missing: ucg_records.HandoffMissing, common_dir: Path, walk: ucg_records.ProcessWalk) -> str:
-    """The refusal of a launch with no handoff slot: the hooks first where they are not armed here, its ways out, then
-    what it saw, in a line that holds ids and names alone and can go into a public report. That line alone names the
-    processes walked."""
+def _refusal(
+    missing: ucg_records.HandoffMissing, common_dir: Path, walk: ucg_records.ProcessWalk, epic: str, base: str | None
+) -> str:
+    """The refusal of a launch of the Epic `epic`, on the base `--base` names, with no handoff slot: the hooks first where
+    they are not armed here, its ways out, then what it saw, in a line that holds ids and names alone and can go into a
+    public report. That line alone names the processes walked."""
     fresh = ", ".join(ucg_records.fresh_handoff_keys(common_dir)) or "none"
     return (
-        f"{_hooks_not_armed(common_dir)}UltraCode-Goal: {str(missing).replace(missing.walked, '')}\n"
+        f"{_hooks_not_armed(common_dir, epic, base, walk.ancestor)}UltraCode-Goal: {str(missing).replace(missing.walked, '')}\n"
         f"Where neither helps, report it at {native_windows.ISSUE_TRACKER} with the line below, once you have read it, and "
         f"to go on meanwhile, {_WAY_BACK}.\n"
         f"What the launch saw: platform {sys.platform}, Claude Code {_claude_code_version() or '(version unreadable)'}, "
@@ -309,9 +374,7 @@ def _base(branch: str, current: str, protected: list[str], named: str | None) ->
     none): the one `named` names, else the tip of the protected branch `current`, else of the one branch of `protected`
     the repository holds."""
     if named is not None:
-        if commit := _commit(named):
-            return commit
-        raise LaunchRefused(f"--base {named} names no commit of this repository, so the Epic branch {branch} cannot start there")
+        return _named_base(branch, named)
     tips = {name: tip for name in protected if (tip := _commit(f"refs/heads/{name}"))}
     if current in tips:
         return tips[current]
@@ -323,6 +386,13 @@ def _base(branch: str, current: str, protected: list[str], named: str | None) ->
         f"the Epic branch {branch} does not exist, HEAD is {where}, and this repository holds {found}, so where the branch "
         "starts is not known: add --base with the branch this Epic starts from"
     )
+
+
+def _named_base(branch: str, named: str) -> str:
+    """The commit `named`, what `--base` holds, names for the Epic branch `branch`."""
+    if commit := _commit(named):
+        return commit
+    raise LaunchRefused(f"--base {named} names no commit of this repository, so the Epic branch {branch} cannot start there")
 
 
 def _create(branch: str, base: str) -> subprocess.CompletedProcess:
@@ -443,17 +513,11 @@ def _move_submodules(top: str, branch: str, moving: list[_Submodule]) -> None:
             )
 
 
-def _epic_branch(values: dict, epic: str) -> str:
-    """The name of the branch of the Epic `epic`, under the prefix the run values `values` hold, else the default one."""
-    prefix = values.get("epic_branch_prefix")
-    return (prefix if isinstance(prefix, str) else DEFAULT_EPIC_BRANCH_PREFIX) + epic
-
-
 def _on_epic_branch(common_dir: Path, segment: str, epic: str, named_base: str | None) -> dict:
     """Put the checkout on the Epic branch of `epic`, created at the run's base where it is absent, with its creation
     entry in the tip record of `segment`; its name, its tip and whether this created it."""
     values = launch_steps.recorded_workflow_values(common_dir, segment)
-    branch = _epic_branch(values, epic)
+    branch = launch_steps.epic_branch(values, epic)
     current = _read_git("symbolic-ref", "--quiet", "HEAD").removeprefix("refs/heads/")
     tip = _commit(f"refs/heads/{branch}")
     top, left = launch_steps.top_level(os.getcwd()), _commit("HEAD")
@@ -466,8 +530,8 @@ def _on_epic_branch(common_dir: Path, segment: str, epic: str, named_base: str |
     else:
         base = _base(branch, current, pin_common.recorded_protected_branches(values), named_base)
         record = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
-        if closed := launch_steps.unwritable_tip_record(record, "the Epic branch's"):
-            raise LaunchRefused(f"git was not asked to make the Epic branch {branch}: {closed}. Make it one this account can write")
+        if closed := launch_steps.tip_record_takes_no_entry(common_dir, segment, "the Epic branch's"):
+            raise LaunchRefused(f"git was not asked to make the Epic branch {branch}: {closed}")
         moving = _submodules_to_move(top, branch, left, base)
         created, done = True, _create(branch, base)
         # A hook that fails after git made the branch leaves the branch there.
@@ -494,14 +558,27 @@ def _on_epic_branch(common_dir: Path, segment: str, epic: str, named_base: str |
 
 def _open_runs(chain: list[dict]) -> list[dict]:
     """The launch entry of each run `chain` holds no run-end entry of, in order."""
-    ended = {entry.get("run_id") for entry in chain if entry.get("entry") == ucg_records.RUN_END_ENTRY}
+    # A list: an id UCG wrote is a text, and one it did not write may be a value no set takes.
+    ended = [entry.get("run_id") for entry in chain if entry.get("entry") == ucg_records.RUN_END_ENTRY]
     return [entry for entry in chain if entry.get("entry") == ucg_records.RUN_LAUNCH_ENTRY and entry.get("run_id") not in ended]
+
+
+def _why_ended(common_dir: Path, launch: dict, record: dict | None) -> str:
+    """The reason of the end of the run the launch entry `launch` opened, whose record is `record` (None where it is lost):
+    a lost record that reads, and differs from that entry in a field the entry repeats, is a changed one. An entry an
+    earlier build wrote can lack such a field, and nothing says then what the launch wrote there."""
+    if record is not None:
+        return ucg_records.SESSION_GONE
+    fault = ucg_records.record_fault(common_dir, launch)
+    changed = fault is not None and fault.unread is None and any(each["launched"] is not None for each in fault.differences)
+    return RECORD_CHANGED if changed else RECORD_LOST
 
 
 def _recomputed(common_dir: Path, segment: str, record: dict | None, story: str) -> dict:
     """The outcome of `story`, the last one the run of `record` started (None for a run whose record is lost), as a
-    story start records the one before it: from the folders the record of the segment `segment` holds, under the
-    run's own gate profile. `unreadable`, never a gate's verdict, where it cannot be had."""
+    story start records the one before it: from the folders the record of the segment `segment` holds, at their place
+    in the run's own checkout, under the run's own gate profile. `unreadable`, never a gate's verdict, where it cannot be
+    had, and where the record names no checkout, since nothing says then whose folders they are."""
     if record is None:
         reason = "the run's record is lost, and with it the gate profile and the checkout the run had"
     elif not isinstance(record.get("checkout"), str):
@@ -557,16 +634,18 @@ def _ending(common_dir: Path, launch: dict, record: dict | None) -> tuple[dict, 
         closing = _closing(common_dir, launch, record)
     except Exception as error:  # noqa: BLE001  (whatever an earlier run left, the launch goes on)
         problem = str(error)
-    return {"run_id": launch.get("run_id"), "reason": RECORD_LOST if record is None else ucg_records.SESSION_GONE}, closing, problem
+    return {"run_id": launch.get("run_id"), "reason": _why_ended(common_dir, launch, record)}, closing, problem
 
 
 def _gone_runs(common_dir: Path, chain: list[dict], claude: ucg_records.Process) -> list[tuple[dict, _Closing | None, str | None]]:
     """The ending (_ending) of each open run of `chain` whose process is gone, and of each whose record is lost and whose
-    process is `claude`, the one that launches now."""
+    process is `claude`, the one that launches now. A run's process is the latest it is known to have
+    (ucg_records.latest_process)."""
     gone = []
     for launch in _open_runs(chain):
-        own = (launch.get("pid"), launch.get("start_time")) == (claude.pid, claude.start_time)
-        if not own and ucg_records.process_is_live(launch.get("pid"), launch.get("start_time")):
+        process = ucg_records.latest_process(common_dir, launch)
+        own = process == (claude.pid, claude.start_time)
+        if not own and ucg_records.process_is_live(*process):
             continue
         record = ucg_records.launched_record(common_dir, launch)
         if own and record is not None:
@@ -576,15 +655,16 @@ def _gone_runs(common_dir: Path, chain: list[dict], claude: ucg_records.Process)
 
 
 def undecidable_runs(common_dir: Path) -> list[tuple[dict, _Closing | None, str | None]]:
-    """The ending (_ending) of each open run whose process a reading does not decide (ucg_records.process_liveness), for a
-    segment launch that consumes a boundary declaration: it reads them before its first write and has them written by
-    end_undecidable_runs. A run whose process is live, or gone, is none of them. Raises where the run-history chain
-    cannot be read; a run record that cannot be read, or is no regular file, is lost."""
+    """The ending (_ending) of each open run whose process, the latest it is known to have (ucg_records.latest_process), a
+    reading does not decide (ucg_records.process_liveness), for a segment launch that consumes a boundary declaration: it
+    reads them before its first write and has them written by end_undecidable_runs. A run whose process is live, or gone, is
+    none of them. Raises where the run-history chain cannot be read; a run record that cannot be read, or is no regular
+    file, is lost."""
     chain_file = ucg_records.record_path("run-history", common_dir)
     launch_steps.refuse_special_file(chain_file)
     found = []
     for launch in _open_runs(launch_steps.read_log(chain_file, _CHAIN_SCHEMA)):
-        if ucg_records.process_liveness(launch.get("pid"), launch.get("start_time")) is not None:
+        if ucg_records.process_liveness(*ucg_records.latest_process(common_dir, launch)) is not None:
             continue
         try:
             launch_steps.refuse_special_file(ucg_records.record_path("run-record", common_dir, run_id=launch.get("run_id")))
@@ -615,7 +695,7 @@ def _named_headless(runs: list[dict], segment: str, session_id: str, claude: ucg
     return any(
         run.get("segment") == segment
         and run.get("mode") == HEADLESS
-        and (run.get("session_id") == session_id or (run.get("pid"), run.get("start_time")) == (claude.pid, claude.start_time))
+        and ucg_records._names_session(run, {"session_id": session_id}, claude)
         for run in runs
     )
 
@@ -646,8 +726,10 @@ def _closed_unrecorded(common_dir: Path, chain_file: Path, run_id: str, error: E
 
 
 def _launch(args: argparse.Namespace, common_dir: Path, session_id: str, claude: ucg_records.Process) -> dict:
-    """Put the checkout on the Epic branch, close the gone runs, whose last stories were read before the checkout moved,
-    then write this run's launch entry and its record, under the launch lock; what the launch prints."""
+    """Refuse a launch beside another Epic's live run in this checkout, then put the checkout on the Epic branch, close the
+    gone runs, whose last stories were read before the checkout moved, and write this run's launch entry and its record,
+    under the launch lock; what the launch prints. A launch that goes on names each run on stderr that could be such a live
+    one and that nothing decides."""
     version = _claude_code_version()
     chain_file = ucg_records.record_path("run-history", common_dir)
     with launch_steps.launch_lock(common_dir):
@@ -658,6 +740,11 @@ def _launch(args: argparse.Namespace, common_dir: Path, session_id: str, claude:
                 "writes both"
             )
         chain = launch_steps.read_log(chain_file, _CHAIN_SCHEMA)
+        live, undecided = ucg_records.find_live_run(common_dir, chain, args.epic, launch_steps.top_level(os.getcwd()), claude)
+        if live is not None:
+            if args.base is not None:  # the words repeat it in a command git would refuse
+                _named_base(launch_steps.epic_branch(launch_steps.recorded_workflow_values(common_dir, segment), args.epic), args.base)
+            raise LaunchRefused(ucg_records.live_run_words(common_dir, live, args.epic, args.base))
         gone = _gone_runs(common_dir, chain, claude)
         epic_branch = _on_epic_branch(common_dir, segment, args.epic, args.base)
         for end, closing, problem in gone:
@@ -691,6 +778,8 @@ def _launch(args: argparse.Namespace, common_dir: Path, session_id: str, claude:
             ucg_records.write_run_record(common_dir, record)
         except (record_io.RecordError, OSError) as error:
             raise LaunchRefused(_closed_unrecorded(common_dir, chain_file, record["run_id"], error)) from None
+    for line in undecided:
+        print(line, file=sys.stderr)
     return {"run": record, "closed": [end for end, *_ in gone], "epic_branch": epic_branch}
 
 
@@ -717,10 +806,18 @@ def _starts_a_story_of(epic: str, entry: dict) -> bool:
     return entry.get("entry") == ucg_records.STORY_START_ENTRY and preflight_check._epic_id_of(str(entry.get("story"))) == epic
 
 
+def _remediation_not_known(common_dir: Path, segment: str | None, epic: str) -> list[str]:
+    """One line for each segment of the Epic (_segments_of) whose tip record a tip ruling wrote anew: which remediation
+    commits the lost record held is not known (launch_steps.written_anew)."""
+    named = [(name, ucg_records.tip_entries(common_dir, name)) for name in _segments_of(common_dir, segment, epic)]
+    said = [(name, launch_steps.written_anew(entries)) for name, entries in named]
+    return [f"{ucg_records.record_path('tip-record', common_dir, segment_id=name)}: {line}" for name, line in said if line]
+
+
 def _remediation(common_dir: Path, segment: str | None, epic: str) -> tuple[list[dict], str]:
     """Every remediation commit of the branch of the Epic `epic`, in the order they were made, in any segment; and why
     they refuse the close of the Epic, empty where they do not."""
-    branch = _epic_branch(launch_steps.recorded_workflow_values(common_dir, segment), epic)
+    branch = launch_steps.epic_branch(launch_steps.recorded_workflow_values(common_dir, segment), epic)
     commits, waiting = [], []
     for entry in (entry for name in _tip_segments(common_dir) for entry in ucg_records.tip_entries(common_dir, name)):
         if entry.get("entry") == ucg_records.REMEDIATION_ENTRY and entry.get("branch") == branch:
@@ -750,10 +847,9 @@ def _steps_since_the_pin(common_dir: Path, segment: str | None) -> list[dict]:
     return entries[start:]
 
 
-def _breaks_and_rearms(common_dir: Path, segment: str | None, epic: str) -> list[dict]:
-    """The pin breaks and re-arms (segment_summary.break_and_rearm_listing) of each segment a run of the Epic `epic` was
-    launched in, as its launch entry's run id names the Epic, or a story of it was started in, and of the current one,
-    `segment`: each segment once, in order."""
+def _segments_of(common_dir: Path, segment: str | None, epic: str) -> list[str]:
+    """Each segment a run of the Epic `epic` was launched in, as its launch entry's run id names the Epic, or a story of it
+    was started in, and the current one, `segment`: each once, in order."""
     chain = launch_steps.read_log(ucg_records.record_path("run-history", common_dir), _CHAIN_SCHEMA)
     named = {segment}
     for entry in chain:
@@ -762,14 +858,19 @@ def _breaks_and_rearms(common_dir: Path, segment: str | None, epic: str) -> list
     for name in _tip_segments(common_dir):
         if any(_starts_a_story_of(epic, entry) for entry in ucg_records.tip_entries(common_dir, name)):
             named.add(name)
-    of_the_epic = sorted(name for name in named if isinstance(name, str) and ids.SEGMENT_ID.fullmatch(name))
-    return segment_summary.break_and_rearm_listing(common_dir, of_the_epic)
+    return sorted(name for name in named if isinstance(name, str) and ids.SEGMENT_ID.fullmatch(name))
+
+
+def _breaks_and_rearms(common_dir: Path, segment: str | None, epic: str) -> list[dict]:
+    """The pin breaks and re-arms (segment_summary.break_and_rearm_listing) of each segment of the Epic (_segments_of)."""
+    return segment_summary.break_and_rearm_listing(common_dir, _segments_of(common_dir, segment, epic))
 
 
 def _rollup(common_dir: Path, segment: str | None, run: dict) -> tuple[dict | None, str]:
-    """What gate_eval.py answers of the Epic of `run` from its stories' gate files, None where it gives no answer; and
-    why the roll-up does not pass, empty where it does."""
-    values = launch_steps.recorded_workflow_values(common_dir, segment)
+    """What gate_eval.py answers of the Epic of `run` from its stories' gate files, in the folders the record of the
+    segment `segment` holds at their place in the run's own checkout, None where it gives no answer; and why the roll-up
+    does not pass, empty where it does."""
+    values = launch_steps.recorded_workflow_values(common_dir, segment, run.get("checkout"))
     folders = [values.get(name) for name in ("trace_output_dir", "implementation_artifacts")]
     if not all(isinstance(folder, str) and folder for folder in folders):
         return None, (
@@ -814,6 +915,49 @@ def _append_close(common_dir: Path, run: dict, gate_status: str) -> None:
     record_io.append(log, {"schema": _CHAIN_SCHEMA, "entry": "epic-close", **held, "written_at": record_io.utc_time(moment)})
 
 
+def _damaged_pin(common_dir: Path, then: str = ". Then make this call again, in this session") -> str:
+    """Why a pin the pin library reads as broken refuses the close, with the files at fault and the ways out
+    (launch_steps.damaged_pin), and the words `then` after them; empty where it reads the pin otherwise."""
+    (state, _entries), faults = pin_common.read_state(common_dir)
+    if state != pin_common.BROKEN:
+        return ""
+    here = os.getcwd()
+    said = launch_steps.damaged_pin(common_dir, faults, launch_steps.folders_up(here, launch_steps.top_level(here)))
+    return f"{pin_common.DAMAGED_PIN}: {said}{then}"
+
+
+# What `--end --epic-close` says first of a close it refuses in a session that has no run here.
+_NO_RUN_HERE = "no open run of this folder was found for this session, so no close of an Epic was recorded"
+
+
+def _no_close(common_dir: Path) -> dict | None:
+    """What `--end --epic-close` prints of the close in a session that has no run, over a pin the pin library reads as
+    broken, as in a moved or a copied folder, whose runs lie below the state root the folder left: refused, with the ways
+    out (_damaged_pin). Where the pin cannot be read, refused with why. None over any other pin, and where none is there:
+    the session then has nothing to close."""
+    try:
+        damaged = _damaged_pin(common_dir, ". A run launched here after that closes its Epic at its own end")
+    except (record_io.RecordError, ucg_records.StateRootError, OSError) as error:
+        damaged = f"the state of the pin cannot be read: {error}"
+    if not damaged:
+        return None
+    unread = dict.fromkeys(("rollup", "remediation_commits", "remediation_commits_not_known", "step_log_entries", "breaks_and_rearms"))
+    return {"epic": None, "closed": False, "refused": [_NO_RUN_HERE, damaged], **unread}
+
+
+def _damaged_too(epic_close: bool) -> str:
+    """The lines a call that could not end the run adds with `--epic-close` where the pin reads as broken: the close it did
+    not record, and why the pin would refuse it, since what broke the pin may be what kept the run open. Empty in any other
+    state, one that cannot be told among them, whose error the call has named."""
+    if not epic_close:
+        return ""
+    try:
+        damaged = _damaged_pin(ucg_records.find_common_dir())
+    except (ucg_records.GitLayoutError, ucg_records.StateRootError, record_io.RecordError, OSError):
+        return ""
+    return f"\nNo close of an Epic was recorded:\n- {damaged}" if damaged else ""
+
+
 def _close_epic(common_dir: Path, segment: str | None, run: dict) -> dict:
     """Close the Epic of `run`, unless it was closed since the run's launch or something refuses it; what
     `--end --epic-close` prints of it."""
@@ -823,17 +967,23 @@ def _close_epic(common_dir: Path, segment: str | None, run: dict) -> dict:
         """What `step` gives; None where a record it needs cannot be read or written, which refuses the close."""
         try:
             return step(common_dir, *given)
-        except (record_io.RecordError, OSError) as error:
+        except (record_io.RecordError, ucg_records.StateRootError, OSError) as error:
             refused.append(f"{failed}: {error}")
             return None
 
     closed, rollup = ucg_records._epic_closed(common_dir, run), None
     commits, standing = attempt("the remediation commits of the Epic branch cannot be read", _remediation, segment, run["epic"]) or (None, "")
+    # What keeps that listing from being read has refused the close under one of the two beside it.
+    try:
+        not_known = _remediation_not_known(common_dir, segment, run["epic"])
+    except (record_io.RecordError, OSError):
+        not_known = None
     steps = attempt("the step-log entries since the last pin cannot be read", _steps_since_the_pin, segment)
     breaks = attempt("the pin breaks and re-arms of the Epic's segments cannot be read", _breaks_and_rearms, segment, run["epic"])
     if not closed:
+        damaged = attempt("the state of the pin cannot be read", _damaged_pin)
         rollup, failed = attempt("the Epic's roll-up cannot be read", _rollup, segment, run) or (None, "")
-        refused += [reason for reason in (standing, failed) if reason]
+        refused += [reason for reason in (damaged, standing, failed) if reason]
         if not refused:
             attempt("the Epic-close record cannot be written", _append_close, run, rollup["gate_status"])
             closed = not refused
@@ -843,6 +993,7 @@ def _close_epic(common_dir: Path, segment: str | None, run: dict) -> dict:
         "refused": [] if closed else refused,
         "rollup": rollup,
         "remediation_commits": commits,
+        "remediation_commits_not_known": not_known,
         "step_log_entries": steps,
         "breaks_and_rearms": breaks,
     }
@@ -850,14 +1001,18 @@ def _close_epic(common_dir: Path, segment: str | None, run: dict) -> dict:
 
 def _end(epic_close: bool = False) -> dict:
     """End the open run of the session this call comes from, under the launch lock, and with `epic_close` close the Epic
-    of that session's run, ended before or now; what `--end` prints. Nothing is written where the session has no run.
-    Raises HandoffMissing where the session cannot be told while a run is open, or an Epic is to be closed."""
+    of that session's run, ended before or now; what `--end` prints. Nothing is written where the session has no run, and
+    a close is then refused where the pin is damaged (_no_close); in a moved or a copied folder it is refused before the
+    session is asked for, since the records of its runs and its handoff slots lie where the folder was. Raises
+    HandoffMissing where the session cannot be told while a run is open, or an Epic is to be closed."""
     told = {"ended": None, ucg_records.STORY_OUTCOME: None, "way_out": WAY_OUT, **({"epic_close": None} if epic_close else {})}
     here = Path(os.path.realpath(os.getcwd()))
     if not any(os.path.lexists(folder / ".git") for folder in (here, *here.parents)):
         return told
     common_dir = ucg_records.find_common_dir()
     chain_file = ucg_records.record_path("run-history", common_dir)
+    if epic_close and ucg_records.old_place(common_dir) is not None:
+        return {**told, "epic_close": _no_close(common_dir)}
     walk = ucg_records.walk_to_claude()
     try:
         handoff = ucg_records.take_handoff(common_dir, walk)
@@ -865,13 +1020,13 @@ def _end(epic_close: bool = False) -> dict:
         chain = launch_steps.read_log(chain_file, _CHAIN_SCHEMA)
         if _open_runs(chain) or (epic_close and chain):
             raise
-        return told
+        return {**told, "epic_close": _no_close(common_dir)} if epic_close else told
     session = {"session_id": handoff.session_id}
     with launch_steps.launch_lock(common_dir):
         chain = launch_steps.read_log(chain_file, _CHAIN_SCHEMA)
         run = ucg_records.run_of(common_dir, session, walk.ancestor)
         if run is None:
-            return told
+            return {**told, "epic_close": _no_close(common_dir)} if epic_close else told
         segment = pin_common.current_segment(common_dir)
         if not ucg_records.run_ended(chain, run, session):
             closing = _closing(common_dir, run, run)
@@ -893,7 +1048,7 @@ def _run_end(epic_close: bool) -> int:
     try:
         ended = _end(epic_close)
     except ucg_records.HandoffMissing as missing:
-        print(f"UltraCode-Goal: run_launch.py could not end the run: {missing}\n{left}", file=sys.stderr)
+        print(f"UltraCode-Goal: run_launch.py could not end the run: {missing}\n{left}{_damaged_too(epic_close)}", file=sys.stderr)
         return 1
     except (
         ucg_records.GitLayoutError,
@@ -903,13 +1058,15 @@ def _run_end(epic_close: bool) -> int:
         OSError,
     ) as error:
         said = str(error).rstrip(".")
-        print(f"UltraCode-Goal: run_launch.py could not end the run: {said}. Then make the same call again. {left}", file=sys.stderr)
+        again = f"Then make the same call again. {left}{_damaged_too(epic_close)}"
+        print(f"UltraCode-Goal: run_launch.py could not end the run: {said}. {again}", file=sys.stderr)
         return 1
     print(json.dumps(ended, indent=2))
     close = ended.get("epic_close")
     if close is None or close["closed"]:
         return 0
-    print(f"UltraCode-Goal: the run has ended, and its Epic {close['epic']} is not closed:", file=sys.stderr)
+    ended_too = "no Epic is closed" if close["epic"] is None else f"the run has ended, and its Epic {close['epic']} is not closed"
+    print(f"UltraCode-Goal: {ended_too}:", file=sys.stderr)
     print("\n".join(f"- {reason}" for reason in close["refused"]), file=sys.stderr)
     return 1
 
@@ -917,7 +1074,9 @@ def _run_end(epic_close: bool) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Launch a UCG run: put the checkout on the Epic branch, record the run's session and its claude process "
-        "from the handoff slot of this call, and close each open run whose process is gone. A launch needs --epic, --profile "
+        "from the handoff slot of this call, and close each open run whose process is gone. A launch is refused, with nothing "
+        "written, while another session's run of another Epic is live in this checkout: the refusal names the two ways on, a "
+        "folder of its own for this Epic or this one once that run has ended. A launch needs --epic, --profile "
         "and --mode. With --end, end the run of this session instead, and with --epic-close close its Epic."
     )
     parser.add_argument("--epic", type=_epic_id, help="The id of the Epic the run works on.")
@@ -942,8 +1101,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--epic-close",
         action="store_true",
-        help="With --end, close the Epic of the session's run too, where its roll-up passes and its branch's latest "
-        "remediation commit has a story start after it. A refused close exits 1, the run ended all the same.",
+        help="With --end, close the Epic of the session's run too, where the pin library does not read the "
+        "repository's pin as broken, its roll-up passes and its branch's latest remediation commit has a story start "
+        "after it. A refused close exits 1, the run ended all the same where the session has one.",
     )
     args = parser.parse_args(argv)
     needed = {"--epic": args.epic, "--profile": args.profile, "--mode": args.mode}
@@ -962,7 +1122,7 @@ def main(argv: list[str] | None = None) -> int:
         try:
             handoff = ucg_records.take_handoff(common_dir, walk)
         except ucg_records.HandoffMissing as missing:
-            print(_refusal(missing, common_dir, walk), file=sys.stderr)
+            print(_refusal(missing, common_dir, walk, args.epic, args.base), file=sys.stderr)
             return 1
         launched = _launch(args, common_dir, handoff.session_id, walk.ancestor)
     except (

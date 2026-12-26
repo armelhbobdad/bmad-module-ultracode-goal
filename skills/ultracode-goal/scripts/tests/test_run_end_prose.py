@@ -235,7 +235,7 @@ _REVIEWED = {
         "(surface the line and stop:",
         "it ended in the segment launch's one-line refusal, so show that line and stop.",
     ),
-    "a launch that stopped part-way, not the run": ("as a launch stopped part-way leaves it", "broken by anything but stopped launches"),
+    "a launch that stopped part-way, not the run": ("as a launch stopped part-way leaves it",),
     "a sub-skill that halts, which step 4 turns into a stop": (
         "ATDD in Stage 3 hard-halts without a configured framework",
         "`bmad-testarch-ci` halts if the framework is absent",
@@ -256,6 +256,7 @@ _REVIEWED = {
         "when that fails too, stop all the same",
         "this is not step 4's stop",
         "the run has stopped here (interactive)",
+        "Step 4 stops the run, and its `detail` names the ways on.",
     ),
     "the limit on failed rounds, a stop of the story and not of the run": (
         "At the limit the story stops before its next fix round is planned, and asks",
@@ -273,7 +274,7 @@ _REVIEWED = {
         "the stage's own calls would stop for approval",
     ),
     "the end of a run whose call Finalize has made": ("**Attended, it presents every finding and halts**",),
-    "no other run stops this one": ("No other open run stops it.",),
+    "which open run stops the launch": ("A live run of another Epic in this checkout stops it, and no other open run does.",),
     "the emit of step 4's exit, which its run-end rule comes before": (
         "instead emit the blocked JSON in the canonical five-key shape",
         "--blockers <a JSON file of the ordered blocker list> --impl-artifacts {workflow.implementation_artifacts}`",
@@ -509,6 +510,10 @@ _CLOSE_SITES = {
     "a-refusal-after-which-the-run-has-ended": (
         _refusal_reported("exits 1", "the run has ended all the same, so do not make it again for that"),
         (_FINALIZE, "so do not make it again for that", "so make it again"),
+    ),
+    "a-refusal-that-ended-no-run": (
+        _refusal_reported("Only where the `epic` of `epic_close` is null has the call ended no run", "one it could not find stays open"),
+        (_FINALIZE, "Only where the `epic` of `epic_close` is null has the call ended no run", "The call has then ended the run"),
     ),
     "no-other-stage-closes-the-epic": (_made_nowhere_else, (_PREFLIGHT, "with `--end` as its only argument", "with `--end --epic-close`")),
 }

@@ -15,6 +15,9 @@ refusal with no slot `test_run_launch_refusal.py`'s, and the other runs it finds
 
 - `test_writes_run_record_and_chain`: every field of the record and of the
   launch entry, for each profile and each mode, and the JSON it prints.
+- `test_entry_repeats_epic_checkout_and_profile`: the launch entry repeats the
+  Epic, the checkout and the gate profile of the run record, and a record that
+  differs from it in one of the three, or lacks it, reads as lost.
 - `test_checkout_is_the_top_of_the_one_it_ran_in`: launched from a subfolder of
   a linked worktree, the record names that worktree's top.
 - `test_no_argument_names_a_session`: a launch given a session id exits 2,
@@ -127,6 +130,9 @@ def test_writes_run_record_and_chain(profile, mode, launch_repository, tmp_path)
             "pid": seen.pid,
             "start_time": seen.start_time,
             "mode": mode,
+            "epic": _EPIC,
+            "checkout": os.path.realpath(pinned.repo),
+            "gate_profile": profile,
             "pin_digest": json.loads((pinned.copies / "pin.json").read_text(encoding="utf-8"))["pin_digest"],
             "written_at": written_at,
         }
@@ -135,6 +141,37 @@ def test_writes_run_record_and_chain(profile, mode, launch_repository, tmp_path)
     branch = {"name": name, "tip": tip, "created": False}
     assert json.loads(seen.done.stdout) == {"run": record, "closed": [], "epic_branch": branch}
     assert _stand_in().slots(pinned.slots) == {}
+
+
+# Each field of the run record that says whose folders and whose gate the run has, and another value a record could hold.
+_REPEATED = {"epic": "62", "checkout": "/sample/checkout", "gate_profile": "production"}
+
+
+@pytest.mark.parametrize("case", ["in-the-entry", *(f"{field}-{how}" for field in _REPEATED for how in ("changed", "left-out"))])
+def test_entry_repeats_epic_checkout_and_profile(case, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    records, session = _records(), {"session_id": _stand_in().SESSION_ID}
+    pinned.launched(pinned.call())
+    [(name, record)], [entry] = pinned.records().items(), pinned.chain()
+    assert {field: entry.get(field) for field in _REPEATED} == {"epic": _EPIC, "checkout": os.path.realpath(pinned.repo), "gate_profile": "light"}
+    assert {field: record[field] for field in _REPEATED} == {field: entry[field] for field in _REPEATED}
+    common_dir = pinned.repo / ".git"
+    # The record as the launch wrote it is the run's, by what it holds and by what the run's own end finds.
+    assert records.run_of(common_dir, session, None) == record and records.record_fault(common_dir, entry) is None
+    if case == "in-the-entry":
+        assert _printed(pinned.launched(pinned.call([str(pinned.script), "--end"])).done.stdout)[0]["ended"] == record["run_id"]
+        return
+    field, _dash, how = case.partition("-")
+    changed = {**record, field: _REPEATED[field]}
+    held = changed if how == "changed" else {key: value for key, value in record.items() if key != field}
+    (pinned.runs / name).write_text(json.dumps(held), encoding="utf-8")
+    # The record of no other field differs, so the one that was changed is what makes it lost, and it is the one told.
+    fault = records.record_fault(common_dir, entry)
+    recorded = json.dumps(held[field]) if field in held else None
+    assert fault.differences == [{"field": field, "launched": json.dumps(entry[field]), "recorded": recorded}] and fault.unread is None
+    assert records.launched_record(common_dir, entry) is None and records.run_of(common_dir, session, None) is None
+    [told] = _printed(pinned.launched(pinned.call([str(pinned.script), "--end"])).done.stdout)
+    assert (told["ended"], told["story_outcome"], pinned.chain()) == (None, None, [entry])
 
 
 def test_checkout_is_the_top_of_the_one_it_ran_in(launch_repository, tmp_path):

@@ -36,13 +36,17 @@ test keeps the two equal.
   configuration file or a safe directory supplied through the environment
   reaches no kernel git call. ``HOME`` and ``XDG_CONFIG_HOME`` stay, so git
   reads the operator's configuration files as it finds them; none is copied.
-- A read (``write`` false) also gets ``-c core.hooksPath=<null device>`` and
-  ``-c core.fsmonitor=false`` before its subcommand, so no repository hook and
-  no file-system monitor runs, and ``GIT_OPTIONAL_LOCKS=0`` and
-  ``GIT_NO_REPLACE_OBJECTS=1``, so it writes no index on its own and reads no
-  replace ref. A ``diff``, ``log`` or ``show`` gets ``--no-ext-diff
-  --no-textconv``, and a ``log`` or ``show`` ``--no-show-signature``, so no
-  external diff, textconv or gpg program runs.
+- A read (``write`` false) also gets ``-c core.hooksPath=<null device>``,
+  ``-c core.fsmonitor=false`` and ``-c core.commitGraph=false`` before its
+  subcommand, so no repository hook and no file-system monitor runs, and
+  ``GIT_OPTIONAL_LOCKS=0``, ``GIT_NO_REPLACE_OBJECTS=1`` and a
+  ``GIT_GRAFT_FILE`` that names no file, so it writes no index on its own. It
+  reads no commit-graph file, no replace ref and no grafts file, each of which
+  can give a commit other parents than its own. A ``diff``, ``log`` or ``show`` gets
+  ``--no-ext-diff --no-textconv``, and a ``log`` or ``show``
+  ``--no-show-signature``, so no external diff, textconv or gpg program runs.
+  In the body of ``with no_lazy_fetch():`` it fetches nothing a partial clone
+  lacks either (git 2.45 or later).
 - A write (``write`` true) keeps the repository's hooks and settings.
 
 Returns the ``subprocess.CompletedProcess``, output captured; ``input``,
@@ -54,6 +58,7 @@ Stdlib only; POSIX only.
 
 from __future__ import annotations
 
+import contextlib
 import os
 import subprocess
 
@@ -61,11 +66,16 @@ from lib import pin_common, record_io, ucg_records
 
 # --- git_call copy begin: hooks/guard_pretooluse.py holds this block line for line ---
 # The options a read puts before its subcommand: no repository hook (a hooks
-# folder that holds none) and no file-system monitor.
-_GIT_CALL_READ_OPTIONS = ("-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false")
+# folder that holds none), no file-system monitor and no commit-graph file.
+_GIT_CALL_READ_OPTIONS = ("-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false", "-c", "core.commitGraph=false")
 # The variables a read adds: no optional lock, so no index write of its own,
-# and no replace ref.
-_GIT_CALL_READ_VARIABLES = {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
+# no replace ref and no grafts file, by a path no file can have: for a file
+# that is there, an empty one too, git prints a hint on every call.
+_GIT_CALL_READ_VARIABLES = {
+    "GIT_OPTIONAL_LOCKS": "0",
+    "GIT_NO_REPLACE_OBJECTS": "1",
+    "GIT_GRAFT_FILE": os.devnull + "/none",
+}
 # The subcommands that print a patch, and those that check a signature.
 _GIT_CALL_PATCH_COMMANDS = frozenset({"diff", "log", "show"})
 _GIT_CALL_SIGNATURE_COMMANDS = frozenset({"log", "show"})
@@ -139,6 +149,19 @@ def git_call(
         **feed,
     )
 # --- git_call copy end ---
+
+
+@contextlib.contextmanager
+def no_lazy_fetch():
+    """Have the reads of the body of a `with` ask of what the repository holds and of nothing else. In a partial clone git
+    fetches a commit or a file that is missing the moment a command asks for it, by the program the repository's own
+    `remote.<name>.uploadpack` names; with GIT_NO_LAZY_FETCH=1 it reports it as missing. git reads that variable from 2.45
+    on: an older one fetches all the same."""
+    _GIT_CALL_READ_VARIABLES["GIT_NO_LAZY_FETCH"] = "1"
+    try:
+        yield
+    finally:
+        del _GIT_CALL_READ_VARIABLES["GIT_NO_LAZY_FETCH"]
 
 
 # The fenced PATH resolution, which `git_path` below falls back on.

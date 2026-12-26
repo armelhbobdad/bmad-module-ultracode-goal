@@ -6,13 +6,16 @@
 """Tests for a run whose session was quit and resumed in a new process, beside another session's launch.
 
 That launch finds the process the run record names gone, and closes the run as
-it closes every such run, with the reason `session-gone`. The session goes on
-all the same: it has the id the record holds.
+it closes every such run, with the reason `session-gone`. The session has the id
+the record holds: it can still end that run, and starts its stories once it has
+launched again.
 
-- `test_resumed_run_keeps_its_outcomes`: the run leaves the outcome of every
+- `test_resumed_run_keeps_its_outcomes`: the session leaves the outcome of every
   story, at the next story's start and at `--end`, with the other launch as
-  without it, and `--end` ends it. What the other launch wrote carries its
-  reason.
+  without it. What the other launch wrote carries its reason, and a story start
+  of the run it closed stops and records nothing.
+- `test_a_closed_run_is_ended_by_its_own_session`: `--end` ends the run the other
+  launch closed, with the outcome of its last story.
 - `test_previous_story_after_a_close_by_another_launch`: a closing entry that
   carries a reason says nothing of the outcome the next start has to record.
 - `test_one_name_of_the_reason`: the library's name of the reason is the
@@ -66,22 +69,43 @@ def test_resumed_run_keeps_its_outcomes(case, other, launch_repository, tmp_path
     assert [(entry["reason"], entry["story_outcome"]["story"]) for entry in written] == [("session-gone", story) for story in closed]
 
     # The session resumed: its id, in another process. It starts the stories left and ends its run.
-    *_, told = pinned.made(*map(pinned.start_of, [story for story in (_FIRST, _SECOND) if story not in started]), pinned.end())
+    left, going_on = [story for story in (_FIRST, _SECOND) if story not in started], run["run_id"]
+    if other == "another-launch":
+        entries = pinned.created()
+        stopped = pinned.launched(pinned.start_of(left[0])).done
+        assert f"the run {going_on} of this session was closed by a later launch" in stopped.stderr and pinned.created() == entries
+        [printed] = pinned.made(pinned.call())
+        going_on = printed["run"]["run_id"]
+    *_, told = pinned.made(*map(pinned.start_of, left), pinned.end())
     starts = [entry for entry in pinned.created() if entry["entry"] == "story-start"]
-    assert [(entry["run_id"], entry["story"]) for entry in starts] == [(run["run_id"], _FIRST), (run["run_id"], _SECOND)]
+    runs = [run["run_id"] if story in started else going_on for story in (_FIRST, _SECOND)]
+    assert [(entry["run_id"], entry["story"]) for entry in starts] == list(zip(runs, (_FIRST, _SECOND)))
     assert starts[0]["story_outcome"] is None
-    _is_the_outcome(starts[1]["story_outcome"], _FIRST, "reloop")
-    assert told["ended"] == run["run_id"]
+    # The first story's outcome is the launch's to record where that launch closed its run.
+    _is_the_outcome(written[0]["story_outcome"] if closed else starts[1]["story_outcome"], _FIRST, "reloop")
+    assert (starts[1]["story_outcome"] is None) is bool(closed)
+    assert told["ended"] == going_on
     _is_the_outcome(told["story_outcome"], _SECOND, "advance")
     [closing] = pinned.closings()[len(written) :]
-    assert "reason" not in closing and (closing["run_id"], closing["story_outcome"]) == (run["run_id"], told["story_outcome"])
-    ends = [entry for entry in pinned.chain() if entry["entry"] == "run-end"]
-    assert {entry["run_id"] for entry in ends} == {run["run_id"]}
-    assert [entry.get("reason") for entry in ends] == (["session-gone"] if other == "another-launch" else []) + [None]
+    assert "reason" not in closing and (closing["run_id"], closing["story_outcome"]) == (going_on, told["story_outcome"])
+    ends = [(entry["run_id"], entry.get("reason")) for entry in pinned.chain() if entry["entry"] == "run-end"]
+    assert [end for end in ends if end[0] in (run["run_id"], going_on)] == [(run["run_id"], "session-gone")] * (other == "another-launch") + [(going_on, None)]
     # It is ended now: the same call made again ends nothing.
     before = pinned.chain()
     [again] = pinned.made(pinned.end())
     assert again["ended"] is None and pinned.chain() == before
+
+
+def test_a_closed_run_is_ended_by_its_own_session(launch_repository, tmp_path):
+    pinned = _Driven(launch_repository, tmp_path)
+    run = pinned.made(pinned.call(), pinned.start_of(_SECOND))[0]["run"]
+    [printed] = pinned.made(pinned.call(session_id=_OTHER_SESSION))
+    assert printed["closed"] == [{"run_id": run["run_id"], "reason": "session-gone"}]
+    [told] = pinned.made(pinned.end())
+    assert told["ended"] == run["run_id"]
+    _is_the_outcome(told["story_outcome"], _SECOND, "advance")
+    ends = [(entry["run_id"], entry.get("reason")) for entry in pinned.chain() if entry["entry"] == "run-end"]
+    assert ends == [(run["run_id"], "session-gone"), (run["run_id"], None)]
 
 
 @pytest.mark.parametrize("reason", [None, "session-gone", "record-lost"])

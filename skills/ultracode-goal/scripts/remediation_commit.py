@@ -34,7 +34,9 @@ It exits 1 and commits nothing:
   session id or by its process, in its run record or in its launch entry. A
   start in another session's run, in no run or in another segment is not asked
   about, nor is one in a run whose Epic was closed after the run's launch, since
-  the run rules no longer apply to the session for that run. The ways out are a
+  the run rules no longer apply to the session for that run. Nor is a start that
+  went with a lost tip record: once a tip ruling wrote that record anew, a run
+  that had started a story can make this commit until its next start. The ways out are a
   new Claude Code session in the repository, where the run itself goes on, and
   the commands it prints for a terminal, which save the changes alone: they stage
   the paths by name and commit what this script would have. Where another of
@@ -42,7 +44,8 @@ It exits 1 and commits nothing:
   commands;
 - where a path holds a conflict, where the branch holds no commit yet, where the
   segment, its tip record or the run-history chain does not read, and where the
-  tip record is gone or closed to writes;
+  tip record is lost (``tip_record`` in ``lib/launch_steps.py``) or closed to
+  writes. The way out of a lost one is the tip ruling in ``/ucg-resolve``;
 - where git refuses, a hook of the repository's among the reasons. What was
   staged before stays staged then.
 
@@ -207,11 +210,7 @@ def _story_started(common_dir: Path, segment: str, session_id: str, claude: ucg_
     Epic's run in the same session starts anew."""
     chain = launch_steps.read_log(ucg_records.record_path("run-history", common_dir), _CHAIN_SCHEMA)
     records = ucg_records.run_records(common_dir)
-    own = {
-        run.get("run_id")
-        for run in [*records, *chain]
-        if run.get("session_id") == session_id or (run.get("pid"), run.get("start_time")) == (claude.pid, claude.start_time)
-    }
+    own = {run.get("run_id") for run in [*records, *chain] if ucg_records._names_session(run, {"session_id": session_id}, claude)}
     own -= {run["run_id"] for run in records if run["run_id"] in own and ucg_records._epic_closed(common_dir, run)}
     held = ucg_records.tip_entries(common_dir, segment)
     return any(entry.get("entry") == ucg_records.STORY_START_ENTRY and entry.get("run_id") in own for entry in held)
@@ -268,13 +267,6 @@ def _commit(message: str) -> subprocess.CompletedProcess:
     return git_call(["git", *identity, "commit", "--all", "--file=-"], cwd=None, write=True, input=os.fsencode(message))
 
 
-def _writable(record: Path) -> None:
-    """Refuse, before git makes the commit, where the tip record `record`, which the segment's launch made, is gone or
-    closed to writes."""
-    if closed := launch_steps.unwritable_tip_record(record, "the commit's"):
-        raise RemediationRefused(f"{_NOTHING}: {closed}. Once it can, make the same call again.")
-
-
 def _record(record: Path, branch: str, old: str, new: str) -> list[str]:
     """Append the entry of the move of `branch` from `old` to `new` to the tip record `record`; the paths it names."""
     try:
@@ -305,15 +297,20 @@ def _remediate(message: str, common_dir: Path, session_id: str, claude: ucg_reco
         protected = pin_common.recorded_protected_branches(launch_steps.recorded_workflow_values(common_dir, segment))
         changes, conflicts = _changes()
         in_the_way = _in_the_way(branch, protected, conflicts)
-        # Asked first: its ways out hold whatever else is in the way, and those of the others do not hold after a start.
-        if _story_started(common_dir, segment, session_id, claude):
+        # The story starts are read from the tip record, so one that is lost is told before them.
+        lost = launch_steps.lost_tip_record(common_dir, segment, launch_steps.tip_record(common_dir, segment))
+        if lost and _to_commit(changes):
+            raise RemediationRefused(f"{_NOTHING}: {lost}.")
+        # Asked next: its ways out hold whatever else is in the way, and those of the others do not hold after a start.
+        if not lost and _story_started(common_dir, segment, session_id, claude):
             raise RemediationRefused(_after_a_start(in_the_way, changes, message))
         if in_the_way:
             raise RemediationRefused(f"{_NOTHING}: {in_the_way}")
         if not _to_commit(changes):
             return {"committed": False, "branch": branch, "old_tip": old, "new_tip": old, "paths": []}
         record = ucg_records.record_path("tip-record", common_dir, segment_id=segment)
-        _writable(record)
+        if closed := launch_steps.tip_record_takes_no_entry(common_dir, segment, "the commit's"):
+            raise RemediationRefused(f"{_NOTHING}: {closed}.")
         done = _commit(message)
         new = _head()
         paths = _record(record, branch, old, new) if new != old else []
@@ -350,6 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         ucg_records.StateRootError,
         launch_steps.StateRootUnmade,
         record_io.RecordError,
+        ucg_records.UnreadRecord,
         OSError,
     ) as error:
         said = str(error).rstrip(".")

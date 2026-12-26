@@ -20,7 +20,9 @@ records it writes beside the pin.
   a branch no list protects) or only
   `git_branch` and `git_clean`, and there only when no pin witness exists or
   the step log holds a boundary declaration, a pin-break ruling or a
-  broken-state ruling no launch has consumed. Where none is due, a report
+  broken-state ruling no launch has consumed; over a pin the pin library reads
+  as broken, the last of the three alone, and a refused launch leaves no more
+  than the lock it takes. Where none is due, a report
   holding another blocker gives no `launch` key, and a stray name in the
   segments folder that no segment id takes is read as no segment. On any other report it writes
   nothing, consumes no entry and names the blockers it waits on under its
@@ -81,8 +83,8 @@ records it writes beside the pin.
   log, the step of `/ucg-resolve` that writes it and the file that changed
   where one changed, and with such a ruling pending launches and consumes it.
   Where the pin pair is broken by another cause, the guard's deny and
-  preflight name the broken-pin way out, the guard's saying that a pending
-  pin-break ruling lets the launch run too. Preflight names the step of
+  preflight name the broken-pin way out, with a pin-break ruling pending too:
+  no launch consumes that one over a broken pair. Preflight names the step of
   `/ucg-resolve` that writes the broken-state ruling, and no line to append,
   since the armed guard can write that step's slot; a guard that cannot tell
   its session's process, and so writes no slot, gives the line, which,
@@ -520,12 +522,13 @@ def _arrange(case: str, fixture) -> list[str] | None:
         cut.parent.mkdir(parents=True)
         cut.write_text('{"entry":"plan-rows","epic":"61"', encoding="utf-8")
         return None
-    if case == "unconsumed-pin-break-ruling-on-a-witness-with-no-segment":
-        # A pin copy and no segment: the launch opens one.
+    if case in (_OVER_A_BROKEN_WITNESS, "unconsumed-broken-state-ruling-on-a-witness-with-no-segment"):
+        # A pin copy that holds no pin, and no segment: the launch a broken-state ruling lets through opens one.
         witness = _path(fixture, "pin-copy-1")
         witness.parent.mkdir()
         witness.write_text("{}\n", encoding="utf-8")
-        _declare(fixture, "pin-break-ruling", segment="seg-20260101T000000Z", story=_STORY)
+        kind = "pin-break-ruling" if case == _OVER_A_BROKEN_WITNESS else "broken-state-ruling"
+        _declare(fixture, kind, segment="seg-20260101T000000Z", story=_STORY)
         return None
     first = _launched(fixture)
     if case == "witness-with-nothing-unconsumed":
@@ -564,6 +567,8 @@ def _arrange(case: str, fixture) -> list[str] | None:
     return None
 
 
+# The entry that lets no launch write over a pin the pin library reads as broken.
+_OVER_A_BROKEN_WITNESS = "unconsumed-pin-break-ruling-on-a-witness-with-no-segment"
 # The cases where no launch runs, with nothing to wait on.
 _NO_LAUNCH = (
     "witness-with-nothing-unconsumed",
@@ -586,7 +591,8 @@ _TRIGGER_CASES = [
     "unconsumed-pin-break-ruling",
     "unconsumed-broken-state-ruling",
     "first-preflight-after-a-launch-cut-off-before-its-segment-record",
-    "unconsumed-pin-break-ruling-on-a-witness-with-no-segment",
+    _OVER_A_BROKEN_WITNESS,
+    "unconsumed-broken-state-ruling-on-a-witness-with-no-segment",
     "first-preflight-with-framework-present-and-branch",
     "first-preflight-with-tea-skills-and-branch",
     "unconsumed-boundary-declaration-with-tea-skills-and-branch",
@@ -628,6 +634,12 @@ def test_launch_trigger_rule(case, repository, tmp_path):
             "names it; mend or remove that line, outside the session, then run preflight again."
         ], done.stderr
         assert _changed(before, _tree(*folders)) == [], "a refused launch wrote something"
+        return
+    if case == _OVER_A_BROKEN_WITNESS:
+        assert (done.returncode, done.stdout) == (1, "") and len(done.stderr.splitlines()) == 1, (done.returncode, done.stdout, done.stderr)
+        assert "the pin library reads this repository's pin as broken" in done.stderr and "a new pin would hide that" in done.stderr
+        written = [path for path in _changed(before, _tree(*folders)) if Path(path).name != "launch.lock"]
+        assert written == [], "a refused launch wrote something beside the lock it takes"
         return
     report = _report(done)
 
@@ -1435,7 +1447,7 @@ def _record_or_fail(common_dir, segment_id, entries):
 launch_steps.write_segment_record = _record_or_fail
 """,
     "tip-record": """
-def _write_segment_open(project_root, common_dir, segment, epic_branch, protected):
+def _write_segment_open(project_root, common_dir, segment, epic_branch, protected, remote):
     _seeded_failure(segment)
 """,
     "pin-copy-1": """
@@ -2202,20 +2214,18 @@ def test_relaunch_in_the_same_second(state, repository, tmp_path):
 @pytest.mark.parametrize("pending", ["the-guards-line-appended", "the-step-preflight-names", "a-pin-break-ruling-pending"])
 def test_broken_pin_names_its_way_out(pending, repository):
     """A pin pair broken by a cause no launch leaves, with no segment record that reads: the guard's fail-closed deny
-    names the way out the pin library gives for a broken pin, not a launch, and that a pending pin-break ruling or
-    boundary declaration lets the launch run too; preflight, with nothing to consume, refuses naming it too. Each
+    names the way out the pin library gives for a broken pin, not a launch, and no other entry that would let one run;
+    preflight refuses naming it too, with nothing to consume and with a pin-break ruling pending alike. Each
     names the step of `/ucg-resolve` that writes the broken-state ruling. The guard, run here with no session process it
     can tell and so able to write no slot for that step, gives the line the operator appends outside the session too;
     preflight, on a checkout whose guard can write one, gives none. That line, appended as given, and such an entry each
-    let the next preflight launch. A pending pin-break ruling lets preflight launch at once and consumes it, as a pin
-    break writes its pin whatever the pair reads."""
+    let the next preflight launch, which consumes the pin-break ruling too where one waited."""
     fixture = repository
     lib = _lib()
     first = _launched(fixture)
     _unfinish(fixture, "record-deleted", first["segment"])
     _path(fixture, "pin-copy-2").unlink()
-    if pending == "a-pin-break-ruling-pending":
-        _declare(fixture, "pin-break-ruling", segment=first["segment"], story=_STORY)
+    waiting = [_declare(fixture, "pin-break-ruling", segment=first["segment"], story=_STORY)] if pending == "a-pin-break-ruling-pending" else []
     argv, _command = _preflight_the_guard_allows(fixture)
 
     decision, reason = _guard_decides(fixture, f"{shlex.quote(argv[0])} -I -S -B {shlex.quote(str(_SCRIPTS / 'gate_eval.py'))} --help")
@@ -2223,11 +2233,10 @@ def test_broken_pin_names_its_way_out(pending, repository):
 
     said = " ".join(reason.split())
     assert decision == "deny" and lib.pin_common.BROKEN_PIN_WAY_OUT in said, reason
-    assert "a pin-break ruling or a boundary declaration already there, which lets the launch run too" in said, said
-    if pending == "a-pin-break-ruling-pending":
-        assert done.returncode == 0, done.stderr
-        assert _completed(fixture, json.loads(done.stdout)["launch"]) == []
-        return
+    assert "only where the step log holds a broken-state ruling no launch has consumed" in said, said
+    assert "pin-break ruling" not in said and "boundary declaration" not in said, said
+    waits = "no pin-break ruling and no boundary declaration lets a launch write over a broken pin"
+    assert (waits in done.stderr) is bool(waiting), done.stderr
     assert done.returncode == 1 and lib.pin_common.BROKEN_PIN_WAY_OUT in done.stderr, done.stderr
     # The line the guard names, appended as given, or the entry of the step preflight names, then preflight: a new
     # segment and a sound pin.
@@ -2242,7 +2251,7 @@ def test_broken_pin_names_its_way_out(pending, repository):
     assert done.returncode == 0, done.stderr
     printed = json.loads(done.stdout)["launch"]
     assert _completed(fixture, printed) == []
-    assert printed["consumed"] == [_entry_hash(ruling)], printed["consumed"]
+    assert printed["consumed"] == [_entry_hash(entry) for entry in (*waiting, ruling)], printed["consumed"]
 
 
 # ---------------------------------------------------------------------------
@@ -2696,8 +2705,12 @@ def test_no_command_writes_opt_in(segment, repository, tmp_path):
 
     for story in _STORY_STARTS:
         done = fixture.run(args=("--assert-armed", "--story", story), **run)
-        # On the Epic branch of an armed repository every story start holds.
-        assert (done.returncode, json.loads(done.stdout)["armed"]) == (0, True), (done.stdout, done.stderr)
+        # On the Epic branch of an armed repository every story start holds, but the seeded copy's: no segment record
+        # carries the entry it writes, which fails the pin check alone.
+        started = json.loads(done.stdout)
+        failing = [name for name, check in started["checks"].items() if isinstance(check, dict) and check.get("ok") is False]
+        held = (1, False, ["pin"]) if segment.startswith("seeded") else (0, True, [])
+        assert (done.returncode, started["armed"], failing) == held, (done.stdout, done.stderr)
         written += [f"after the story start of {story}, {entry}" for entry in _opt_in_entries_written(fixture)]
 
     if segment.startswith("seeded"):
@@ -2794,12 +2807,14 @@ def test_no_settings_rewrite_inside_segment(preflight, repository, tmp_path):
         done = fixture.run(args=("--assert-armed", "--story", _STORY))
         manifest = json.loads(done.stdout)
         # On the Epic branch the story start exits 1 for the Stop hook taken out above alone: the hooks check, and the
-        # hook values the kernel form no longer stands in for.
+        # pin check, which hashes the settings file it was taken out of.
         checks = manifest["checks"]
         failing = sorted(name for name, check in checks.items() if isinstance(check, dict) and check.get("ok") is False)
-        assert (done.returncode, manifest["armed"], failing) == (1, False, ["hook_env", "hooks"]), done.stdout
+        assert (done.returncode, manifest["armed"], failing) == (1, False, ["hooks", "pin"]), done.stdout
         assert (checks["hooks"]["guard_present"], checks["hooks"]["budget_present"]) == (True, False), checks["hooks"]
-        assert manifest["reasons"][0] == "Stop budget hook (budget_stop.py) not armed", manifest["reasons"]
+        assert [difference["input"] for difference in checks["pin"]["differences"]] == [".claude/settings.local.json"], checks["pin"]
+        assert len(manifest["reasons"]) == 2 and str(local) in manifest["reasons"][0], manifest["reasons"]
+        assert manifest["reasons"][1] == "Stop budget hook (budget_stop.py) not armed", manifest["reasons"]
         assert "launch" not in manifest
     elif preflight == "later-attended-session-launch":
         assert "launch" not in _report(_attended_run(fixture))

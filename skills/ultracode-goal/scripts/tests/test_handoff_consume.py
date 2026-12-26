@@ -279,10 +279,12 @@ def test_no_slot_manifest(case, launch_repository, tmp_path):
     assert checks["story"]["route"] == "story-boundary"
     assert all(checks[name]["ok"] for name in ("branch", "skills", "cc_version"))
     if case == "sound-hooks":
-        assert checks["hooks"]["ok"] and checks["hook_env"]["ok"] and after == []
+        assert checks["hooks"]["ok"] and checks["hook_env"]["ok"] and checks["pin"]["ok"] and after == []
     else:
-        assert not checks["hook_env"]["ok"]
-        assert any("hook env not fully injected" in reason for reason in after), after
+        # A guard command in that form is not armed on a pinned repository, and the settings file it was written in is
+        # not the pinned one.
+        assert not checks["hooks"]["ok"] and not checks["pin"]["ok"], checks
+        assert len(after) == 2 and str(settings_file) in after[0] and "kernel start form" in after[1], after
 
 
 # What each mode of preflight beside the story start prints, by one key of it.

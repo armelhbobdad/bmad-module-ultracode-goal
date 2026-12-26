@@ -1062,6 +1062,10 @@ def test_summary_view_writes_nothing(view, launch_repository, tmp_path):
     impl = pinned.repo / "_bmad-output" / "implementation-artifacts"
     impl.mkdir(parents=True, exist_ok=True)
     (impl / "run-status.json").write_text('{"epic": "61", "story": "61-1-sample-story"}\n', encoding="utf-8")
+    # A start of a story that finds a git key that names a program, which is what the segment has to show of its starts.
+    subprocess.run(["git", "config", "core.pager", "sample-pager"], cwd=pinned.repo, env=pinned.env, check=True, timeout=120)
+    named = ["--project-root", str(pinned.repo), "--impl-artifacts", str(impl), "--assert-armed", "--story", "61-1-sample-story"]
+    pinned.session(pinned.call([str(pinned.script.with_name("preflight_check.py")), *named]))
 
     def held():
         kept = {}

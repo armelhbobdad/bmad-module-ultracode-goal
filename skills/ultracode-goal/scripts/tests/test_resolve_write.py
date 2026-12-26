@@ -552,10 +552,12 @@ def test_a_decision_that_cannot_be_printed_stands(kind, launch_repository, tmp_p
 # ---------------------------------------------------------------------------
 
 
-def _launches(pinned: _Pinned) -> dict:
-    """What the next segment launch printed, made with nothing on its standard input to answer a question with. It has no
-    word of its own beside that: not on stderr, and no request to confirm an entry in what it printed."""
-    done = pinned.fixture.run(script=pinned.script.with_name("preflight_check.py"), kernel_form=True, stdin=subprocess.DEVNULL)
+def _launches(pinned: _Pinned, *more: str) -> dict:
+    """What the next segment launch, with the options `more`, printed, made with nothing on its standard input to answer a
+    question with. It has no word of its own beside that: not on stderr, and no request to confirm an entry in what it
+    printed."""
+    script = pinned.script.with_name("preflight_check.py")
+    done = pinned.fixture.run(script=script, kernel_form=True, stdin=subprocess.DEVNULL, args=more)
     assert (done.returncode, done.stderr) == (0, "") and _asks_to_confirm(done.stdout) == []
     return json.loads(done.stdout)["launch"]
 
@@ -871,12 +873,25 @@ def _an_escalation_to_close(kind: str):
     return made
 
 
+def _a_move_to_accept(fixture, tmp_path: Path) -> tuple[_Pinned, str]:
+    from test_tip_detector import _MAIN, _Moved, _ruling
+
+    pinned = _Moved(fixture, tmp_path)
+    pinned.commit()
+    pinned.story_start()
+    _, new = pinned.rewrite()
+    # The start after the rewrite records the incident the ruling accepts.
+    pinned.story_start()
+    return pinned, _ruling((_MAIN, new))
+
+
 # Each step the script holds, with the state it takes its answer in.
 _EACH_STEP = {
     **_READS_THE_LOG,
     "boundary-declaration": _another_step("Sample words.\n"),
     "pin-break-ruling": _another_step("class: stops-every-story\nboundary: sample\nSample words.\n"),
     **{kind: _an_escalation_to_close(kind) for kind in ("ac-amendment-close", "planning-change-close")},
+    "tip-ruling": _a_move_to_accept,
 }
 
 
@@ -1095,10 +1110,13 @@ _WRITER_PLACE = (f"ultracode-goal/scripts/{_WRITER}", "_write")
 # Where the shipped code names the step log, the tip rulings or the queue: the record library and its copies in the two
 # hooks, which place the logs; the words of a refusal that names the step log; its reader; the count of a story's failed
 # rounds, which looks at it before it reads it; the boundary summary, whose line of the step log has that name and reads
-# it, and whose line of the boundary pass looks at its file; and the one writer, whose steps of a boundary declaration
+# it, and whose line of the boundary pass looks at its file; the one writer, whose steps of a boundary declaration
 # and of a RED close look at it first, whose steps of a broken-state ruling and of a pin break look at it before they read
-# it for a ruling that waits (_refuse_special_logs) and name it in the refusal of one, and whose step of a grant reads the
-# grants it holds (_step_entries). The health check's parser names a subcommand `queue`, which writes a file of its own.
+# it for a ruling that waits (_refuse_special_logs) and name it in the refusal of one, whose step of a grant reads the
+# grants it holds (_step_entries), and whose step of a tip ruling looks at it, closes its end and places the rulings;
+# the ways out of a damaged pin, which look at it as a launch does before they name one; and the tip rulings a start
+# reads, with the step log that names them (_tip_rulings). The health check's parser names a subcommand `queue`,
+# which writes a file of its own.
 _PLACES = {
     (_RECORDS, "the module"),
     (_RECORDS, "failed_rounds"),
@@ -1107,8 +1125,11 @@ _PLACES = {
     (f"{_HOOKS}/budget_stop.py", "the module"),
     ("ultracode-goal/scripts/lib/pin_common.py", "operator_appends"),
     ("ultracode-goal/scripts/lib/launch_steps.py", "step_log_entries"),
+    ("ultracode-goal/scripts/lib/launch_steps.py", "log_no_launch_reads"),
+    ("ultracode-goal/scripts/lib/launch_steps.py", "tip_record"),
     ("ultracode-goal/scripts/lib/metrics_sources.py", "the module"),
     ("ultracode-goal/scripts/lib/segment_summary.py", "the module"),
+    ("ultracode-goal/scripts/lib/segment_summary.py", "_told_by"),
     ("ultracode-goal/scripts/lib/segment_summary.py", "_empty_step_log"),
     ("ultracode-goal/scripts/lib/segment_summary.py", "_step_log_lines"),
     ("ultracode-goal/scripts/lib/segment_summary.py", "_boundary_pass_lines"),
@@ -1119,6 +1140,9 @@ _PLACES = {
     (f"ultracode-goal/scripts/{_WRITER}", "_red_close"),
     (f"ultracode-goal/scripts/{_WRITER}", "_pin_break"),
     (f"ultracode-goal/scripts/{_WRITER}", "_step_entries"),
+    (f"ultracode-goal/scripts/{_WRITER}", "_tip_ruling"),
+    ("ultracode-goal/scripts/lib/branch_tips.py", "_tip_rulings"),
+    ("ultracode-goal/scripts/preflight_check.py", "_untold_ruling"),
     _WRITER_PLACE,
 }
 # The kind of one of the logs, or its file's name or path, as a whole string: no sentence.
@@ -1215,7 +1239,7 @@ _REDS_FOUND = [
 ]
 _SAMPLE_RULING = "Sample ruling on the invented finding.\n"
 _INTEGRITY_ID = "pin-mismatch:docs/sample-pin.md:0123456789ab"
-_INTEGRITY_EXITS = "restoring the input, a re-pin, a tip ruling or a readable code host"
+_INTEGRITY_EXITS = "what ends it is the input restored as it was, or a re-pin, so record no close for it"
 _CLOSE_FORM = "`red: <RED id>`"
 # Each close refused: the answer ({id} the first RED's id), what the step log holds first, the exit code and what the
 # refusal says. The last ones hold two reasons at once, the one the script meets first told.
@@ -1850,6 +1874,35 @@ def test_a_close_looks_in_the_checkout_of_its_call(case, launch_repository, tmp_
         elsewhere = cwd / "_bmad-output" / "implementation-artifacts" / f"escalation-{_STORY}.json"
         assert done.returncode == 1 and f"there is no escalation sidecar at {elsewhere}" in done.stderr, done.stderr
         return
+    assert done.returncode == 0, done.stderr
+
+
+@pytest.mark.parametrize("made_in", ["the-main-checkout-after-a-launch-in-the-worktree", "the-worktree-beside-the-main-checkouts-folder"])
+def test_a_close_beside_the_recorded_folder_of_another_checkout(made_in, launch_repository, tmp_path):
+    """The segment record names the folder of one checkout by its path, and a call made in the other one looks for the
+    sidecar at that folder's place there."""
+    pinned = _Limited(launch_repository, tmp_path)
+    worktree, place = tmp_path / "sample-checkout", pinned.impl.relative_to(pinned.repo)
+    _git_helper().git(pinned.repo, "worktree", "add", "-q", "--detach", str(worktree))
+    own, other = worktree, pinned.repo
+    if made_in.startswith("the-main-checkout"):
+        own, other = other, own
+        # What a segment launch in the worktree records.
+        _records()
+        from lib import launch_steps
+
+        record = pinned.state_root / "segments" / pinned.segment / "segment.jsonl"
+        _append(record, {"entry": "sample-arming", **launch_steps.armed_fields(worktree), "workflow_values": {"implementation_artifacts": str(worktree / place)}})
+    pinned.impl = other / place
+    pinned.sidecar(_AMENDMENT)
+    words = [str(pinned.script.with_name(_WRITER)), "--kind", _AMENDMENT_CLOSE, "--answer-file", str(_answer_file(pinned, _close_of()))]
+    done = pinned.session(pinned.call(words, own)).done
+    looked = Path(os.path.realpath(own)) / place / f"escalation-{_STORY}.json"
+    assert done.returncode == 1 and f"there is no escalation sidecar at {looked}" in done.stderr, done.stderr
+    pinned.impl.joinpath(looked.name).unlink()
+    pinned.impl = own / place
+    pinned.sidecar(_AMENDMENT)
+    done = pinned.session(pinned.call(words, own)).done
     assert done.returncode == 0, done.stderr
 
 

@@ -17,6 +17,7 @@ downgrade-to-reloop floor).
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -1646,3 +1647,282 @@ def test_explicit_full_cycle_profile_never_resurrects(tmp_path):
         result = run_gate(tmp_path, cycle_profile="full")
         assert result["verdict"] == verdict, gate_status
         assert result["cycle_profile"] == "full"
+
+
+# --- The pin state of the repository the call is made in ---------------------
+
+# Each per-story call on a passing gate or another: the gate status its files hold, the verdict they give, and what is
+# another in the call: its profile, its options, the folder it is started in.
+_BROKEN_PIN_CALLS = {
+    "a-gate-that-passed": ("PASS", "advance", {}),
+    "a-waived-gate": ("WAIVED", "advance", {}),
+    "a-gate-with-concerns": ("CONCERNS", "defer", {}),
+    "a-gate-that-failed": ("FAIL", "reloop", {}),
+    "a-gate-with-no-gate-files": (None, "escalate", {}),
+    "with-no-story-named": ("PASS", "advance", {"story": None}),
+    "under-the-production-profile": ("PASS", "advance", {"profile": "production"}),
+    "with-the-marker-of-its-sweep": ("PASS", "advance", {"options": ("--tests-ran", "{marker}")}),
+    "of-a-full-cycle": ("PASS", "advance", {"options": ("--cycle-profile", "full")}),
+    "of-a-delta-cycle-after-a-full-sweep-under-production": (
+        "PASS",
+        "reloop",
+        {"profile": "production", "options": ("--tests-ran", "{marker}", "--cycle-profile", "delta")},
+    ),
+    "started-in-a-subfolder": ("PASS", "advance", {"where": "a-subfolder"}),
+    "started-in-a-linked-worktree": ("PASS", "advance", {"where": "a-linked-worktree"}),
+    "in-a-moved-folder": ("PASS", "advance", {}),
+    "in-a-copied-folder": ("PASS", "advance", {}),
+}
+_STEP_OF_THE_RULING = "the broken-state ruling in `/ucg-resolve`"
+
+
+def _pinned_repository(fixture, tmp_path):
+    from launched_run import _Pinned
+
+    return _Pinned(fixture, tmp_path)
+
+
+def _history_copy(pinned):
+    """The pin-history copy under the state root, whose loss leaves both pin copies sound and the pin broken."""
+    return pinned.state_root / "pin" / "history.jsonl"
+
+
+def _per_story_call(pinned, status, *, story="61-1-sample-story", profile="light", options=(), where=None, script=SCRIPT):
+    """What a per-story gate prints, started as a kernel call is in the pinned repository `pinned`, or in the folder
+    `where` names, on gate files that hold `status`, and none where that is None."""
+    trace = pinned.tmp_path / "sample-trace"
+    shutil.rmtree(trace, ignore_errors=True)
+    trace.mkdir()
+    if status is not None:
+        write_slim(trace, status)
+    marker = pinned.tmp_path / ".tests-ran-61-1-sample-story"
+    marker.write_text("baseline=sample\nscope=full\n", encoding="utf-8")
+    folder = pinned.repo
+    if where == "a-subfolder":
+        folder = pinned.repo / "sample-folder" / "below"
+        folder.mkdir(parents=True, exist_ok=True)
+    elif where == "a-linked-worktree":
+        folder = pinned.tmp_path / "sample-worktree"
+        if not folder.exists():
+            import ucg_git
+
+            ucg_git.git(pinned.repo, "worktree", "add", "-q", "--detach", str(folder))
+    argv = [pinned.start, "-I", "-S", "-B", str(script), "--trace-output", str(trace), "--profile", profile]
+    argv += [] if story is None else ["--story", story]
+    argv += [word.replace("{marker}", str(marker)) for word in options]
+    if profile == "production":
+        nfr, review = pinned.tmp_path / "nfr-assessment.md", pinned.tmp_path / "test-review.md"
+        write_nfr(nfr, "PASS")
+        write_review(review, 95, "Approve")
+        argv += ["--nfr", str(nfr), "--test-review", str(review)]
+    done = subprocess.run(argv, cwd=folder, env=pinned.fixture.env, capture_output=True, text=True, check=False)
+    assert (done.returncode, done.stderr) == (0, ""), done.stderr
+    return json.loads(done.stdout)
+
+
+def _not_the_default(answer, sound):
+    """How `answer`, a per-story call on a broken pin, differs from what one must give, `sound` being what the same call
+    gave on the sound pin."""
+    problems = []
+    if (answer["gate_status"], answer["verdict"]) != ("NOT_EVALUATED", "escalate"):
+        problems.append(f"it answers {answer['gate_status']}, {answer['verdict']}")
+    if set(answer) != set(sound):
+        problems.append(f"its keys are {sorted(answer)}, not {sorted(sound)}")
+    read = {key: answer.get(key) for key in ("p0_status", "p1_status", "overall_status", "nfr_status", "review_score", "sweep_scope")}
+    problems += [f"{key} is {value!r}" for key, value in read.items() if value is not None]
+    if answer["epic_level"] is not False or answer.get("cycle_profile") != sound.get("cycle_profile"):
+        problems.append("it says of the call what is not so")
+    if len(answer["reasons"]) != 1 or not answer["reasons"][0].startswith("damaged-pin: "):
+        problems.append(f"its reasons are {answer['reasons']}")
+    return problems
+
+
+@pytest.mark.parametrize("case", list(_BROKEN_PIN_CALLS))
+def test_broken_pin_not_evaluated(case, launch_repository, tmp_path):
+    status, verdict, changed = _BROKEN_PIN_CALLS[case]
+    pinned = _pinned_repository(launch_repository, tmp_path)
+    sound = _per_story_call(pinned, status, **changed)
+    assert (sound["gate_status"], sound["verdict"]) == (status or "NOT_EVALUATED", verdict), sound
+    if case.startswith("in-a-"):
+        # The folder in another place, where each file of its pin is as UCG wrote it.
+        from test_broken_state import _elsewhere
+
+        was = pinned.repo / ".git"
+        there = _elsewhere(pinned, "moved" if case == "in-a-moved-folder" else "copied")
+        answer = _per_story_call(there, status, **changed)
+        assert _not_the_default(answer, sound) == [], answer
+        assert str(there.copies / "pin.json") in answer["reasons"][0] and f"it serves the git common dir {was}, not" in answer["reasons"][0], answer
+        if case == "in-a-copied-folder":
+            assert _per_story_call(pinned, status, **changed) == sound
+        return
+    _history_copy(pinned).unlink()
+    answer = _per_story_call(pinned, status, **changed)
+    assert _not_the_default(answer, sound) == [], answer
+    assert str(_history_copy(pinned)) in answer["reasons"][0] and "gate_status" not in answer["reasons"][0], answer
+    # The guard armed at the top of the checkout writes the slot of the ruling's step, and Claude Code runs it in a linked
+    # worktree too, so no other session is named.
+    assert "in a Claude Code session opened in" not in answer["reasons"][0], answer
+    if changed.get("where") == "a-linked-worktree":
+        # With a second guard there, which the worktree's own file holds, the main checkout's session is.
+        settings = pinned.tmp_path / "sample-worktree" / ".claude" / "settings.local.json"
+        settings.parent.mkdir(exist_ok=True)
+        guards = [{"matcher": "*", "hooks": [{"type": "command", "command": "sample-start /sample/hooks/guard_pretooluse.py"}]}]
+        settings.write_text(json.dumps({"hooks": {"PreToolUse": guards}}), encoding="utf-8")
+        answer = _per_story_call(pinned, status, **changed)
+        assert f"in a Claude Code session opened in {os.path.realpath(pinned.repo)}" in answer["reasons"][0], answer
+
+
+# The one row of the keyed defaults, in lib/vocab.py.
+_BROKEN_PIN_ROW = '    "broken-pin": {"state": "broken", "gate_status": "NOT_EVALUATED"},\n'
+
+
+def test_broken_pin_twin(launch_repository, tmp_path):
+    """With the row of the keyed default taken out, the call returns the verdict of its gate files."""
+    from launched_run import _copy_of_scripts
+
+    pinned = _pinned_repository(launch_repository, tmp_path)
+    sound = _per_story_call(pinned, "PASS")
+    _history_copy(pinned).unlink()
+    scripts = _copy_of_scripts(tmp_path / "sample-twin")
+    # The copy answers as the script does until the row is gone.
+    assert _not_the_default(_per_story_call(pinned, "PASS", script=scripts / "gate_eval.py"), sound) == []
+    vocabulary = scripts / "lib" / "vocab.py"
+    text = vocabulary.read_text(encoding="utf-8")
+    assert text.count(_BROKEN_PIN_ROW) == 1
+    vocabulary.write_text(text.replace(_BROKEN_PIN_ROW, ""), encoding="utf-8")
+    answer = _per_story_call(pinned, "PASS", script=scripts / "gate_eval.py")
+    assert answer == sound and answer["verdict"] == "advance"
+    assert _not_the_default(answer, sound) != []
+
+
+# Each state a per-story call cannot answer in, what is done, and words its reason holds: the ruling where the pin reads
+# as broken, and else what does not read.
+_REASONS_OF_THE_DEFAULT = {
+    "a-history-copy-gone": (lambda p: _history_copy(p).unlink(), {}, ["pin-history, ", "it is absent", _STEP_OF_THE_RULING]),
+    "a-pin-copy-another-release-wrote": (
+        lambda p: _history_copy(p).with_name("pin.json").write_text('{"schema": 2}\n', encoding="utf-8"),
+        {},
+        ["it cannot be told whether this repository's pin is damaged", "a newer UCG release wrote"],
+    ),
+    "a-state-root-that-cannot-be-placed": (
+        lambda p: (p.copies / "pin.json").unlink(),
+        {"ULTRACODE_STATE_ROOT": "sample/relative"},
+        ["it cannot be told whether this repository's pin is damaged", "not an absolute path"],
+    ),
+    "a-git-layout-ucg-does-not-know": (
+        lambda p: (p.repo / ".git").rename(p.repo / "sample-kept") and (p.repo / ".git").write_text("sample words\n", encoding="utf-8"),
+        {},
+        ["it cannot be told whether this repository's pin is damaged", "is not a .git layout UCG knows"],
+    ),
+    "a-git-file-this-account-cannot-read": (
+        lambda p: (p.repo / ".git").rename(p.repo / "sample-kept") and ((p.repo / ".git").write_text("gitdir: sample-kept\n", encoding="utf-8"), (p.repo / ".git").chmod(0)),
+        {},
+        ["it cannot be told whether this repository's pin is damaged", "Permission denied"],
+    ),
+}
+
+
+@pytest.mark.parametrize("case", list(_REASONS_OF_THE_DEFAULT))
+def test_broken_pin_reason_names_ruling(case, launch_repository, tmp_path, monkeypatch):
+    damage, variables, words = _REASONS_OF_THE_DEFAULT[case]
+    if case.startswith("a-git-file") and os.geteuid() == 0:
+        pytest.skip("an account that bypasses permissions reads every file")
+    pinned = _pinned_repository(launch_repository, tmp_path)
+    monkeypatch.setenv("ULTRACODE_STATE_ROOT", str(launch_repository.state_base))
+    sound = _per_story_call(pinned, "PASS")
+    damage(pinned)
+    pinned.fixture.env = {**pinned.fixture.env, **variables}
+    answer = _per_story_call(pinned, "PASS")
+    assert _not_the_default(answer, sound) == [], answer
+    [reason] = answer["reasons"]
+    assert [word for word in words if word not in reason] == [] and "no gate file was read, since " in reason, reason
+    assert reason.endswith(".") and not reason.endswith(".."), reason
+    if case != "a-history-copy-gone":
+        assert _STEP_OF_THE_RULING not in reason, reason
+        return
+    # One ruling, the new segment its launch opens, and that a moved or a copied folder reads so too.
+    assert reason.count(_STEP_OF_THE_RULING) == 1 and "opening a new segment" in reason, reason
+    assert "A moved or a copied repository folder reads as a damaged pin" in reason, reason
+    # Taken, it gives the call its verdict back.
+    from test_broken_state import _launched, _ruled
+
+    _ruled(pinned, "pin-history-copy")
+    _launched(pinned)
+    assert _per_story_call(pinned, "PASS") == sound
+
+
+@pytest.mark.parametrize("case", ["the-nearest-repository", "seeded-the-outermost-one"])
+def test_the_nearest_repository_is_read(case, launch_repository, tmp_path):
+    """A call in a repository that lies in the folder of a broken one is on its own pin, of which it holds none here."""
+    import ucg_git
+
+    pinned = _pinned_repository(launch_repository, tmp_path)
+    _history_copy(pinned).unlink()
+    inner = ucg_git.init(pinned.repo / "sample-inner")
+    script = SCRIPT
+    if case.startswith("seeded"):
+        nearest, outermost = "ucg_records.find_common_dir(here)", "ucg_records.find_common_dir([each for each in (here, *here.parents) if (each / '.git').exists()][-1])"
+        script = _write_mutant(tmp_path / "sample-mutant", "reads_the_outermost_repository", (nearest, outermost))
+    trace = tmp_path / "sample-inner-trace"
+    trace.mkdir()
+    write_slim(trace, "PASS")
+    problems = _outside_problems(script, inner, trace, dict(pinned.fixture.env))
+    assert (problems == []) is not case.startswith("seeded"), problems
+    if case.startswith("seeded"):
+        assert any("NOT_EVALUATED" in problem for problem in problems), problems
+
+
+# The test of gate_eval.py that finds no `.git` at the working folder or above it, and one that never does.
+_NO_REPOSITORY = 'if not any(os.path.lexists(folder / ".git") for folder in (here, *here.parents)):'
+# What a passing gate of these files answered before any pin was read, but for its reasons.
+_OUTSIDE_ANSWER = {
+    "verdict": "advance",
+    "gate_status": "PASS",
+    "p0_status": "MET",
+    "p1_status": "MET",
+    "overall_status": "MET",
+    "nfr_status": None,
+    "review_score": None,
+    "epic_level": False,
+}
+
+
+def _outside_problems(script, folder, trace, env):
+    """How a per-story call started in `folder`, which lies in no repository, on the gate files in `trace` differs from
+    the answer those files get where no pin is read."""
+    argv = [sys.executable, str(script), "--trace-output", str(trace), "--profile", "light", "--story", "61-1-sample-story"]
+    done = subprocess.run(argv, cwd=folder, env=env, capture_output=True, text=True, check=False)
+    if (done.returncode, done.stderr) != (0, ""):
+        return [f"it exits {done.returncode} and says {done.stderr!r}"]
+    answer = json.loads(done.stdout)
+    reasons = answer.pop("reasons")
+    problems = [] if answer == _OUTSIDE_ANSWER else [f"it answers {answer}"]
+    return problems + ([] if "gate_status PASS -> advance" in reasons else [f"its reasons are {reasons}"])
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        "gate-files-beside-the-call",
+        "gate-files-in-a-repository-whose-pin-is-broken",
+        "seeded-a-script-that-reads-no-repository-as-a-pin-it-cannot-tell",
+    ],
+)
+def test_outside_repository_reads_never_opted_in(case, launch_repository, tmp_path):
+    folder = tmp_path / "sample-outside"
+    trace, env, script = folder / "trace", dict(launch_repository.env), SCRIPT
+    folder.mkdir()
+    assert not any((above / ".git").exists() for above in (folder, *folder.parents)), "the folder lies in a repository"
+    if case == "gate-files-in-a-repository-whose-pin-is-broken":
+        pinned = _pinned_repository(launch_repository, tmp_path)
+        _history_copy(pinned).unlink()
+        trace = pinned.repo / "sample-trace"
+    elif case.startswith("seeded"):
+        script = _write_mutant(tmp_path / "sample-mutant", "reads_no_repository_as_untold", (_NO_REPOSITORY, "if False:"))
+    trace.mkdir()
+    write_slim(trace, "PASS")
+    problems = _outside_problems(script, folder, trace, env)
+    if case.startswith("seeded"):
+        assert any("NOT_EVALUATED" in problem for problem in problems), problems
+        return
+    assert problems == [], problems

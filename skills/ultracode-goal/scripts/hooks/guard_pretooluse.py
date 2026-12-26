@@ -60,6 +60,11 @@ Enforces invariants that must NOT live in memory (context, not enforcement):
      residual below); against a spelling built to get around them the rules
      are best effort, and a script the session writes and then runs is not
      seen at all: they are no sandbox.
+     The latch is that of the checkout the calling session's run was launched
+     in. The protection of the latch file covers more than that one: the latch
+     of every checkout a run of the current segment was launched in
+     (_latches_beside), whoever calls, so that no session writes or removes the
+     latch of another checkout's run. The store part stays with the own latch.
      - The latch file, whatever the latch holds: a Write, Edit, MultiEdit or
        NotebookEdit call that names the latch path is denied, and so is a Bash
        segment that names it, by path or by its file name on its own
@@ -226,8 +231,9 @@ kernel-form class:
   launch may wait for. It names preflight's call as the way out; where the
   pin library reads the pin pair as broken (the fenced copy of
   pin_pair_sound), it names first the way out the pin library gives for a
-  broken pin (BROKEN_PIN_WAY_OUT), which that launch consumes: the step of
-  `/ucg-resolve` that writes the entry (resolve_step), with the line the
+  broken pin (BROKEN_PIN_WAY_OUT), a broken-state ruling, the one entry that
+  lets a launch write over such a pair: the step of
+  `/ucg-resolve` that writes that ruling (resolve_step), with the line the
   operator appends to the step log in a terminal outside the session only
   where this guard can write no handoff slot for that step. It never falls
   back to 8.0.0's rules on a pinned repository.
@@ -424,7 +430,10 @@ Config resolution, in one of two forms (see _kernel_values):
   branch prefix from the segment record of the repository its common-dir
   argument names, each from the latest entry whose `workflow_values` object
   holds it (the values a segment launch records from preflight's
-  `--workflow-values`). It reads none of them from its environment or from
+  `--workflow-values`). It reads the two folders at their place in the
+  checkout of the run the calling session belongs to, since the record holds
+  those of the one checkout that was armed, and as recorded for a session of
+  no run. It reads none of the four from its environment or from
   the hook input's working folder, so its hook command carries no environment
   assignment. A value the record lacks, or holds in another shape, and every
   value where no segment folder holds a readable record, reads as
@@ -655,8 +664,15 @@ DENY_KINDS: dict[str, str | None] = {
 
 RED_KINDS: dict[str, dict[str, bool]] = {
     "pin-mismatch": {"overridable": False},
+    "damaged-pin": {"overridable": False},
     "hook-silencer": {"overridable": False},
     "unexplained-tip-move": {"overridable": False},
+    "changed-run-record": {"overridable": False},
+    "lost-tip-record": {"overridable": False},
+}
+
+KEYED_DEFAULTS: dict[str, dict[str, str]] = {
+    "broken-pin": {"state": "broken", "gate_status": "NOT_EVALUATED"},
 }
 
 ESCALATION_KINDS = (
@@ -684,7 +700,7 @@ PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
     "ruling": ("pin-break", "interpreter-gone", "hooks-rearmed"),
 }
 
-RUN_END_REASONS = ("session-gone", "record-lost")
+RUN_END_REASONS = ("session-gone", "record-lost", "record-changed")
 
 # How long a handoff slot counts after the guard wrote it, in seconds.
 HANDOFF_FRESH_SECONDS = 120
@@ -800,11 +816,16 @@ KERNEL_SCRIPTS = (
 # record holds, the fenced PATH resolution being its fallback.
 # --- git_call copy begin: lib/git_call.py, line for line --------------------
 # The options a read puts before its subcommand: no repository hook (a hooks
-# folder that holds none) and no file-system monitor.
-_GIT_CALL_READ_OPTIONS = ("-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false")
+# folder that holds none), no file-system monitor and no commit-graph file.
+_GIT_CALL_READ_OPTIONS = ("-c", "core.hooksPath=" + os.devnull, "-c", "core.fsmonitor=false", "-c", "core.commitGraph=false")
 # The variables a read adds: no optional lock, so no index write of its own,
-# and no replace ref.
-_GIT_CALL_READ_VARIABLES = {"GIT_OPTIONAL_LOCKS": "0", "GIT_NO_REPLACE_OBJECTS": "1"}
+# no replace ref and no grafts file, by a path no file can have: for a file
+# that is there, an empty one too, git prints a hint on every call.
+_GIT_CALL_READ_VARIABLES = {
+    "GIT_OPTIONAL_LOCKS": "0",
+    "GIT_NO_REPLACE_OBJECTS": "1",
+    "GIT_GRAFT_FILE": os.devnull + "/none",
+}
 # The subcommands that print a patch, and those that check a signature.
 _GIT_CALL_PATCH_COMMANDS = frozenset({"diff", "log", "show"})
 _GIT_CALL_SIGNATURE_COMMANDS = frozenset({"log", "show"})
@@ -883,7 +904,8 @@ def git_call(
 # This hook imports nothing from lib/ (module docstring), so it keeps its own
 # copy of the record resolver, lib/ucg_records.py, between the two fence
 # lines below: the parts of it the start-time self-check, the handoff slots, the
-# attended steps and the run rules (run_of, run_rules_apply) need, each line the
+# folders of a run (workflow_values), the attended steps and the run rules
+# (run_of, run_rules_apply) need, each line the
 # module's own, in the module's order, its reader of `.git` left out, since the
 # hook is handed its common dir. The log_entries they call is the one fenced
 # further below. What the attended steps read beyond it stands in their section.
@@ -997,8 +1019,15 @@ def same_common_dir(first: str | os.PathLike, second: str | os.PathLike) -> bool
     return os.path.normcase(os.path.realpath(first)) == os.path.normcase(os.path.realpath(second))
 
 
+def can_be_a_path(name: str) -> bool:
+    """Whether `name` can be the path of a file: it holds no NUL, and no character UTF-8 cannot write (a lone surrogate),
+    which no record UCG writes holds."""
+    return "\0" not in name and not any("\ud800" <= letter <= "\udfff" for letter in name)
+
+
 def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
-    """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read."""
+    """The state-root path and the common dir pin copy 1 records; None while it is absent or cannot be read, or where
+    either can be no path."""
     path = common_dir_home(common_dir) / RECORD_KINDS["pin-copy-1"][1]
     try:
         record = json.loads(read_regular(path))
@@ -1009,7 +1038,7 @@ def _pinned_location(common_dir: str | os.PathLike) -> tuple[Path, str] | None:
     root, served = record.get("state_root"), record.get("common_dir")
     if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
         return None
-    return Path(root), served
+    return (Path(root), served) if can_be_a_path(root) and can_be_a_path(served) else None
 
 
 def state_root(common_dir: str | os.PathLike) -> Path:
@@ -1195,8 +1224,9 @@ _RUN_SCHEMA = 1
 # The entries of the run-history chain that open a run and that end it.
 RUN_LAUNCH_ENTRY = "run-launch"
 RUN_END_ENTRY = "run-end"
-# The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost.
-LAUNCH_FIELDS = ("run_id", "segment", "session_id", "pid", "start_time", "mode", "written_at")
+# The fields of a run record its launch entry repeats: a record that differs from its entry in one of them is lost. Whose
+# run it is, and what its stories' outcomes are read by: its Epic, its checkout and its gate profile.
+LAUNCH_FIELDS = ("run_id", "segment", "epic", "session_id", "pid", "start_time", "checkout", "mode", "gate_profile", "written_at")
 # The kind of each value the rules below read of a run record, its run id and its time apart.
 _RUN_RECORD_KINDS = {"schema": int, "epic": str, "session_id": str, "pid": int, "start_time": int}
 
@@ -1226,11 +1256,96 @@ def read_run_record(common_dir: str | os.PathLike, run_id: str) -> dict | None:
 
 def launched_record(common_dir: str | os.PathLike, entry: dict) -> dict | None:
     """The record of the run the launch entry `entry` opened; None where it is lost: it does not read
-    (read_run_record), or it differs from the entry in a field the entry repeats."""
+    (read_run_record), or it differs from the entry in a field the entry repeats, its Epic, its checkout and its gate
+    profile among them. One that both hold alike, or both lack, does not differ."""
     record = read_run_record(common_dir, entry.get("run_id"))
     if record is None or any(record.get(name) != entry.get(name) for name in LAUNCH_FIELDS):
         return None
     return record
+
+
+# ---------------------------------------------------------------------------
+# The folders of a run
+# ---------------------------------------------------------------------------
+
+# The key an entry of a segment record holds run values under, and those of them that name a folder of the project.
+WORKFLOW_VALUES = "workflow_values"
+FOLDER_VALUES = ("implementation_artifacts", "test_artifacts", "trace_output_dir")
+# The keys an entry that arms UCG's hooks names the project root it armed them in under, by its real path, and the place
+# of that project below the top of its checkout, `.` at the top.
+ARMED_CHECKOUT_KEY = "armed_checkout"
+ARMED_PLACE_KEY = "armed_place"
+# What a run value names the project root of the run by.
+_PROJECT_ROOT_TOKEN = "{project-root}"
+
+
+def _real_path(path: object) -> Path | None:
+    """The real path of `path`, there or not; None where it is no absolute path as text, or one no path can hold."""
+    try:
+        return Path(os.path.realpath(path)) if isinstance(path, str) and os.path.isabs(path) else None
+    except ValueError:
+        return None
+
+
+def checkout_top(armed: str, place: object) -> Path:
+    """The top of the checkout that holds the project root `armed`, one an entry of a segment record armed, whose `place`
+    below that top the entry holds: `armed` without it, which is told of a checkout that is gone too. A place counts where
+    it is a relative path with no `..` whose parts are the last ones of `armed`. Without one, the top is the first folder at
+    or above `armed` that holds a `.git`, while `armed` is a folder; else `armed` itself."""
+    folder = Path(armed)
+    below = Path(place).parts if isinstance(place, str) and place and not os.path.isabs(place) else None
+    if below is not None and ".." not in below and folder.parts[len(folder.parts) - len(below) :] == below:
+        return Path(*folder.parts[: len(folder.parts) - len(below)])
+    above = (folder, *folder.parents) if os.path.isdir(folder) else ()
+    return next((candidate for candidate in above if os.path.lexists(candidate / ".git")), folder)
+
+
+def _parts_below(folder: str, top: Path | None) -> tuple[str, ...] | None:
+    """The parts of the absolute path `folder` below the folder whose real path is `top`, as they are written, a link among
+    them included; None where none of the folders the path goes through is that one, or `top` is None."""
+    parts = Path(folder).parts
+    # What stands before a `..` is no folder above the one the path names.
+    first = max((index for index, part in enumerate(parts) if part == ".."), default=0) + 1
+    return next((parts[end:] for end in range(first, len(parts) + 1) if _real_path(str(Path(*parts[:end]))) == top), None)
+
+
+def _in_checkout(folder: object, top: Path | None, checkout: Path | None) -> object:
+    """The recorded folder `folder` of a project whose checkout has its top at `top`, None for no checkout, at its place in the
+    checkout `checkout`, or as it is where workflow_values says that it stays."""
+    if checkout is None or top == checkout or _real_path(folder) is None or _PROJECT_ROOT_TOKEN in folder:
+        return folder
+    below = _parts_below(folder, top)
+    if below is None or (top in checkout.parents and _parts_below(folder, checkout) is not None):
+        return folder
+    return str(checkout.joinpath(*below))
+
+
+def workflow_values(entries: list[dict], checkout: object) -> dict:
+    """The run values the entries `entries` of a segment record hold, as a run launched in `checkout` reads them: for each
+    key of a `workflow_values` object, the value the latest entry whose object holds it gives, each folder of FOLDER_VALUES
+    at its place in `checkout`.
+
+    Each of those is told on its own, from the checkout that was armed when it was recorded: the one the latest entry at or
+    before the value's own arms, that entry included. Its path below the top of that checkout (checkout_top) is kept as it
+    is written, and a folder given through a link that leads to the checkout lies in it too. The folders are told by their
+    paths alone, there or not.
+
+    Two limits follow from that. A folder recorded in a third checkout that lies inside the armed one is moved by its
+    path, as any other folder there. And a folder given through a link that lies outside the armed checkout and leads to a
+    folder below its top stays as recorded, since no folder its path goes through is that top.
+
+    A folder stays as recorded where `checkout` is no absolute path, as where a session belongs to no run; where no entry
+    armed a checkout yet, or armed `checkout` itself; where it lies outside the armed checkout; where it is no absolute
+    path or names `{project-root}`, which its reader resolves against the run's own project root; and where it lies in
+    `checkout` already, a checkout inside the armed one."""
+    here, top, values = _real_path(checkout), None, {}
+    for entry in entries:
+        if isinstance(entry.get(ARMED_CHECKOUT_KEY), str):
+            top = _real_path(str(checkout_top(entry[ARMED_CHECKOUT_KEY], entry.get(ARMED_PLACE_KEY))))
+        held = entry.get(WORKFLOW_VALUES)
+        if isinstance(held, dict):
+            values.update({key: _in_checkout(value, top, here) if key in FOLDER_VALUES else value for key, value in held.items()})
+    return values
 
 
 # ---------------------------------------------------------------------------
@@ -1303,16 +1418,22 @@ def run_of(common_dir: str | os.PathLike, hook_input: dict, process: Process | N
 
     A session belongs to a run when its session id is the one the run's record holds, or its process is the one the
     record holds. Of several such runs it is the latest launched, among those that hold its session id where one does.
-    A lost record (launched_record) names no session, and where the records cannot be listed each of them counts as
-    lost. Whether the run ended or its Epic was closed is not asked here.
+    Where the record of that one is lost (launched_record) it is None, never an older run of the session, and where the
+    records cannot be listed each of them counts as lost. Whether the run ended or its Epic was closed is not asked here.
     """
-    chain = _run_log("run-history", common_dir) or []
+    launches = _launches(_run_log("run-history", common_dir) or [])
     try:
-        runs = _runs_of(common_dir, _launches(chain), hook_input, process)
+        runs = _runs_of(common_dir, launches, hook_input, process)
     except OSError:
         return None
-    by_id = [run for run in runs if run["session_id"] == hook_input.get("session_id")]
-    return (by_id or runs or [None])[-1]
+    for told in (None, process):
+        launched = [entry for entry in launches if _names_session(entry, hook_input, told)]
+        if launched:
+            return launched_record(common_dir, launched[-1])
+        unlisted = [run for run in runs if _names_session(run, hook_input, told)]
+        if unlisted:
+            return unlisted[-1]
+    return None
 
 
 def run_rules_apply(common_dir: str | os.PathLike, hook_input: dict, process: Process | None) -> bool:
@@ -1495,7 +1616,8 @@ def histories_agree(first: bytes, second: bytes, carried) -> bool:
 
 def pin_held(data: bytes, common_dir) -> dict | None:
     """The pin the bytes `data` of a pin copy hold, when a reader takes it: a JSON object of a schema from 1 to
-    PIN_SCHEMA, serving the common dir `common_dir`, with an absolute state root; None otherwise."""
+    PIN_SCHEMA, serving the common dir `common_dir`, with an absolute state root, each a path a file can have; None
+    otherwise."""
     try:
         record = json.loads(data)
     except (ValueError, RecursionError):
@@ -1507,6 +1629,8 @@ def pin_held(data: bytes, common_dir) -> dict | None:
         return None
     root, served = record.get("state_root"), record.get("common_dir")
     if not isinstance(root, str) or not os.path.isabs(root) or not isinstance(served, str):
+        return None
+    if not can_be_a_path(root) or not can_be_a_path(served):
         return None
     return record if same_common_dir(served, common_dir) else None
 
@@ -1803,28 +1927,78 @@ def _own_start() -> str | None:
 # the Epic branch prefix from the segment record of the repository its armed
 # scalar names, read through the fenced resolver copy: each from the latest
 # entry of the current segment's record whose `workflow_values` object holds it,
-# the object a segment launch writes from preflight's `--workflow-values`. There
-# it reads none of them from its environment or from the hook input's working
-# folder, so its hook command carries no environment. Elsewhere (8.0.0's
-# command form, or a repository with no pin witness) each reader below reads
-# 8.0.0's value from its environment, as 8.0.0 does.
-_WORKFLOW_VALUES = "workflow_values"
+# the object a segment launch writes from preflight's `--workflow-values`. The
+# record holds the two folders of one checkout, the one armed when they were
+# recorded, and a run of another, one in a linked worktree say, has its own:
+# they are read at their place in the checkout of the run the calling session
+# belongs to (the fenced workflow_values and run_of), whether that run has
+# ended or not. A session of no run, or of one whose record is lost, has them
+# as recorded. There the guard reads none of the four from its environment or
+# from the hook input's working folder, so its hook command carries no
+# environment. Elsewhere (8.0.0's command form, or a repository with no pin
+# witness) each reader below reads 8.0.0's value from its environment, as 8.0.0
+# does, and no run is looked for.
+
+# The hook input this process decides on, once _decide has read it: whose run's folders the guard reads turns on it.
+_judged_events: list[dict] = []
+# The fenced reading of a log, which `_run_log` below calls once for each log.
+_read_run_log = _run_log
+
+
+@functools.lru_cache(maxsize=None)
+def _run_log_once(kind: str, common_dir: str) -> list[dict] | None:
+    return _read_run_log(kind, common_dir)
+
+
+def _run_log(kind: str, common_dir: str | os.PathLike) -> list[dict] | None:  # noqa: F811  (binds the name the fenced functions call again)
+    """The fenced _run_log, each log read once in a guard call, so that every rule of the call judges the same runs: the
+    chain a launch or an end appends to meanwhile is the next call's. Loaded as a module, where no hook command armed it
+    and one process asks for many repositories in turn, each call reads anew."""
+    return _read_run_log(kind, common_dir) if _armed_scalar() is None else _run_log_once(kind, str(common_dir))
+
+
+@functools.lru_cache(maxsize=1)
+def _calling_run() -> dict | None:
+    """The record of the run the calling session belongs to (the fenced run_of); None where it belongs to none, or to one
+    whose record is lost. Raises where the hook input is not read yet: no value may be read before it is known whose it
+    is, and the call is refused (main)."""
+    if not _judged_events:
+        raise RuntimeError("a value of the segment record was asked for before the hook input was read")
+    return run_of(_pinned_common_dir(), _judged_events[-1], _session_process())
+
+
+def _run_checkout() -> str | None:
+    """The checkout of the calling session's run (_calling_run), as its record names it; None where it has none, or one
+    that names none."""
+    run = _calling_run()
+    return None if run is None else run.get("checkout")
+
+
+def _gone_checkout_note(impl: Path | None) -> str:
+    """What a refusal that finds no current story in the implementation-artifacts folder `impl` says where that folder lies
+    in the checkout of the calling session's run and that checkout is gone; empty anywhere else."""
+    if impl is None or _pinned_common_dir() is None:
+        return ""
+    checkout = _run_checkout()
+    if _real_path(checkout) is None or os.path.isdir(checkout) or _parts_below(str(impl), _real_path(checkout)) is None:
+        return ""
+    return (
+        f" The checkout this session's run {_calling_run()['run_id']} was launched in, {checkout}, is gone, and its stories "
+        "are read from the artifacts folder there: put that checkout back at its place, or launch a run from a checkout "
+        "that is there."
+    )
 
 
 @functools.lru_cache(maxsize=1)
 def _kernel_values() -> dict | None:
     """The values the guard reads while the kernel start form is in force: for each key of a `workflow_values` object
-    in the armed repository's current segment record, the value the latest entry whose object holds it gives; none
-    where no segment folder holds a readable record. None elsewhere, where the guard reads 8.0.0's values from its
-    environment: never on a pinned repository, whatever its segment folders hold."""
+    in the armed repository's current segment record, the value the latest entry whose object holds it gives, its
+    folders at their place in the checkout of the calling session's run; none where no segment folder holds a readable
+    record. None elsewhere, where the guard reads 8.0.0's values from its environment: never on a pinned repository,
+    whatever its segment folders hold."""
     if _pinned_common_dir() is None:
         return None
-    values: dict = {}
-    for entry in _record_entries(_pinned_common_dir()):
-        held = entry.get(_WORKFLOW_VALUES)
-        if isinstance(held, dict):
-            values.update(held)
-    return values
+    return workflow_values(_record_entries(_pinned_common_dir()), _run_checkout())
 
 
 def _recorded_folder(values: dict, key: str) -> Path | None:
@@ -6880,6 +7054,54 @@ _CLAUDE_MEM_REFUSED = (
 )
 
 
+def _latch_path_gate(event: dict, state_path: Path) -> None:
+    """The latch-path rule: the deny of a call that names the latch `state_path`, the own checkout's or another run's
+    (_latches_beside), and may change it; returns when it does not apply."""
+    # Decision 11, whatever the latch holds: a call that names the latch and
+    # may change it. Read, Grep and Glob only read, so they are not looked at;
+    # a Bash segment that names it is refused, a read included, but where no
+    # command bash runs names it, and a heredoc body that is only data to its
+    # command is not read.
+    tool_name, tool_input = event.get("tool_name"), event.get("tool_input")
+    if tool_name in _LATCH_CHANGING_TOOLS and isinstance(tool_input, dict):
+        cwd, homes = _event_cwd(event), _home_dirs()
+        latch_roots = _roots(str(state_path))
+        for key, value in _tool_inputs(tool_name, tool_input):
+            found = _input_names(
+                key,
+                value,
+                tool_input,
+                latch_roots,
+                cwd,
+                homes,
+                exempt=True,
+                unnamed=True,
+                name=state_path.name,
+                data=True,
+            )
+            if found is None:
+                continue
+            if key == "command":
+                if getattr(found, "unread", False):
+                    _latch_deny(
+                        state_path,
+                        f"refusing a Bash command, because {found.why}: whether it changes the run latch cannot be "
+                        f"told. The way out: run the text a shell is to run as a command of its own, with its quotes "
+                        f"closed. {_message_way('the run latch')} {_latch_rule_text()}",
+                    )
+                why = f" It is refused because {found.why}." if isinstance(found, _Segment) and found.why else ""
+                _latch_deny(
+                    state_path,
+                    f"refusing a Bash command whose segment {_shown(found)} names "
+                    f"the run latch and may change it.{why} {_latch_rule_text()} {_message_way('the run latch')}",
+                )
+            _latch_deny(
+                state_path,
+                f"refusing a {tool_name} call whose {key} names the run latch. "
+                f"{_latch_rule_text()}",
+            )
+
+
 def _latch_gate(event: dict, state_path: Path) -> None:
     """The denies a present latch causes; returns when none applies."""
     tool_name = event.get("tool_name")
@@ -6931,47 +7153,8 @@ def _latch_gate(event: dict, state_path: Path) -> None:
                 "writes claude-mem's files." + (f" {_message_way('`.claude-mem`')}" if key == "command" else ""),
             )
 
-    # 3) The latch-path rule (decision 11), whatever the latch holds: a call
-    # that names the latch and may change it. Read, Grep and Glob only read,
-    # so they are not looked at; a Bash segment that names it is refused, a
-    # read included, but where no command bash runs names it, and a heredoc
-    # body that is only data to its command is not read.
-    if tool_name in _LATCH_CHANGING_TOOLS:
-        latch_roots = _roots(str(state_path))
-        for key, value in inputs:
-            found = _input_names(
-                key,
-                value,
-                tool_input,
-                latch_roots,
-                cwd,
-                homes,
-                exempt=True,
-                unnamed=True,
-                name=state_path.name,
-                data=True,
-            )
-            if found is None:
-                continue
-            if key == "command":
-                if getattr(found, "unread", False):
-                    _latch_deny(
-                        state_path,
-                        f"refusing a Bash command, because {found.why}: whether it changes the run latch cannot be "
-                        f"told. The way out: run the text a shell is to run as a command of its own, with its quotes "
-                        f"closed. {_message_way('the run latch')} {_latch_rule_text()}",
-                    )
-                why = f" It is refused because {found.why}." if isinstance(found, _Segment) and found.why else ""
-                _latch_deny(
-                    state_path,
-                    f"refusing a Bash command whose segment {_shown(found)} names "
-                    f"the run latch and may change it.{why} {_latch_rule_text()} {_message_way('the run latch')}",
-                )
-            _latch_deny(
-                state_path,
-                f"refusing a {tool_name} call whose {key} names the run latch. "
-                f"{_latch_rule_text()}",
-            )
+    # 3) The latch-path rule.
+    _latch_path_gate(event, state_path)
 
     # 4) The store-path rule, for a latch that names a usable store. A latch
     # with none (a v1 latch, an unset store, an unreadable latch) has no path
@@ -7005,12 +7188,30 @@ def _latch_gate(event: dict, state_path: Path) -> None:
         )
 
 
+def _latches_beside(state_path: Path) -> list[Path]:
+    """The latch of each checkout a run of the current segment was launched in, as its launch entry in the run-history chain
+    names it, but for `state_path`, the latch the calling session is held to: each in the implementation-artifacts folder
+    the segment record holds, at its place there. None in 8.0.0's command form, on a repository no launch pinned, and
+    where the chain does not read."""
+    common_dir = _pinned_common_dir()
+    record = None if common_dir is None else _current_record(common_dir)
+    if record is None:
+        return []
+    chain = _run_log("run-history", common_dir) or []
+    checkouts = dict.fromkeys(str(entry.get("checkout")) for entry in _launches(chain) if entry.get("segment") == record.parent.name)
+    held = [workflow_values(_record_entries(common_dir), checkout) for checkout in checkouts]
+    latches = [_mem_state_path(_recorded_folder(values, "implementation_artifacts")) for values in held]
+    return [latch for latch in dict.fromkeys(latches) if latch is not None and latch != state_path]
+
+
 def _mem_gate(event: dict, impl: Path | None) -> None:
     """Apply the Cross-Session Recall gate for ALL tool names.
 
     Runs before any Bash-only git logic and re-reads the latch per call. With
     no latch (no active run) it returns: the user's own claude-mem usage
-    outside a run is never touched.
+    outside a run is never touched. The latch of another checkout that a run
+    of the segment was launched in (_latches_beside) is kept from a change
+    alone: it holds no session but its own run's to the rest.
     """
     state_path = _mem_state_path(impl)
     if state_path is None:
@@ -7040,11 +7241,19 @@ def _mem_gate(event: dict, impl: Path | None) -> None:
                 "resolution."
             )
         return
+    _held_to(event, state_path, _latch_gate)
+    if event.get("tool_name") in _LATCH_CHANGING_TOOLS:
+        for latch in _latches_beside(state_path):
+            _held_to(event, latch, _latch_path_gate)
+
+
+def _held_to(event: dict, state_path: Path, gate: Callable[[dict, Path], None]) -> None:
+    """Apply `gate`, the rules of the latch `state_path`, to the call `event`, failing closed."""
     # No latch -> no active UCG run -> nothing to gate.
     if not _latch_present(state_path):
         return
     try:
-        _latch_gate(event, state_path)
+        gate(event, state_path)
     except _TooManyLookups:
         _latch_deny(
             state_path,
@@ -8441,6 +8650,34 @@ def _accepted_command(start: str, name: str) -> str:
     return " ".join([_quoted(start), *_KERNEL_START_FLAGS, _quoted(os.path.join(_scripts_dir(), name))])
 
 
+# How the operator ends the state of two guards, "that file" being a linked worktree's own local settings file: the words of
+# the RED a story start gives there (TWO_GUARDS_WAY_OUT, lib/settings_layers.py).
+TWO_GUARDS_WAY_OUT = "take UCG's hook entries out of that file by hand, in a terminal, and start a new session there"
+# The section of docs/troubleshooting.md on it, by its title and by its address on the documentation site.
+_TWO_GUARDS_SECTION = "Two guards in a linked worktree"
+_TWO_GUARDS_ADDRESS = "https://armelhbobdad.github.io/bmad-module-ultracode-goal/troubleshooting/#two-guards-in-a-linked-worktree"
+
+
+def _two_guards_text(command: str) -> str:
+    """What the deny of `command` says beside its own way out where that command is one simple command that starts a kernel
+    script on the kernel start form's flags from a scripts folder that is not this guard's, as a call does whose words come
+    from another guard's hook command; empty for any other. Claude Code runs the guards of both local settings files of a
+    linked worktree, so where the two name different skill copies each of them refuses the calls the other lets through,
+    the story start that would tell of it among them."""
+    words = _exact_words(command)
+    if words is None or len(words) < 5 or tuple(words[1:4]) != _KERNEL_START_FLAGS:
+        return ""
+    script = os.path.normpath(words[4])
+    folder, name = os.path.split(script)
+    if name not in KERNEL_SCRIPTS or os.path.basename(folder) != "scripts" or script in _kernel_paths():
+        return ""
+    return (
+        "The script it names is one of another skill copy. Where two guards refuse each other's scripts, in a linked worktree "
+        "whose own .claude/settings.local.json holds UCG hook commands other than those of the main checkout's file, the way "
+        f"out is the operator's: {TWO_GUARDS_WAY_OUT}. "
+    )
+
+
 def _hook_script_gate(command: str) -> None:
     """Refuse a Bash command that runs a script under scripts/hooks/, on a repository where the kernel start form
     is in force, whatever its segment folders hold."""
@@ -8462,8 +8699,8 @@ def _hook_script_gate(command: str) -> None:
 # The kernel script that launches a segment, and so writes a segment record.
 _PREFLIGHT = "preflight_check.py"
 # The two kernel scripts the kernel-form rule lets through on a pinned repository where no segment folder holds a readable
-# record with a start path: that one, and the one that records the operator's entry a launch over a broken pin pair, or
-# over a sound one with a pinned file changed, waits for.
+# record with a start path: that one, and the one that records the operator's entry a launch waits for, a broken-state
+# ruling over a broken pin pair, any entry a launch consumes over a sound one with a pinned file changed.
 _NO_START_SCRIPTS = (_PREFLIGHT, "resolve_write.py")
 
 
@@ -8484,7 +8721,7 @@ def _no_start_gate(command: str) -> None:
     _NO_START_SCRIPTS in the kernel start form on the start path the guard's own hook command names. The deny names
     preflight, whose segment launch writes a record, as the way out where the pin library reads the pin pair as sound,
     and the way out it gives for a broken pin first where it does not, since a launch writes a pin over a broken pair
-    only where the step log holds an entry no launch has consumed: the step of `/ucg-resolve` that writes that entry,
+    only where the step log holds a broken-state ruling no launch has consumed: the step of `/ucg-resolve` that writes it,
     and the line the operator appends outside the session only where this guard can write no handoff slot for it (its own
     hook command names no start path, or the session's process cannot be told)."""
     own = _own_start()
@@ -8503,9 +8740,8 @@ def _no_start_gate(command: str) -> None:
         hands_off = own is not None and _session_process() is not None
         way_out = (
             "the pin library reads this repository's pin pair (its two pin copies and their pin histories) as "
-            "broken, so a launch writes a new pin over it only where the step log holds an entry no launch has "
-            "consumed: a broken-state ruling, or a pin-break ruling or a boundary declaration already there, which "
-            f"lets the launch run too. The way out: {BROKEN_PIN_WAY_OUT}: "
+            "broken, so a launch writes a new pin over it only where the step log holds a broken-state ruling no "
+            f"launch has consumed. The way out: {BROKEN_PIN_WAY_OUT}: "
             f"{resolve_step('broken-state-ruling', _pinned_common_dir(), hands_off)}. "
             + (f"{writer}. " if hands_off else "")
             + f"Then run {preflight}."
@@ -8527,6 +8763,7 @@ def _no_start_gate(command: str) -> None:
         + way_out[0].upper()
         + way_out[1:]
         + " "
+        + _two_guards_text(command)
         + _message_way("a kernel script")
     )
 
@@ -8566,6 +8803,7 @@ def _kernel_start_gate(command: str) -> None:
             + _digit_pairs_text(command)
             + _expansion_text(command)
             + f"The way out: {'; and '.join(ways)}. "
+            + _two_guards_text(command)
             + _message_way("a kernel script")
         )
 
@@ -8627,7 +8865,7 @@ def _hand_off(event: dict, words: list[str]) -> None:
         with _handoff_lock(slot.parent):
             held = fresh_handoff(slot, HANDOFF_FRESH_SECONDS)
             if held is not None:
-                _deny_unconsumed(os.path.basename(words[0]), held)
+                _deny_unconsumed(os.path.basename(words[0]), held, event.get("tool_use_id"))
             names = {name: event.get(name) for name in ("session_id", "tool_use_id", "agent_id")}
             written_at = datetime.now(timezone.utc).strftime(_UTC_FORMAT)
             _write_slot(slot, {"schema": 1, **names, **identity, "written_at": written_at})
@@ -8656,8 +8894,20 @@ def _write_slot(slot: Path, record: dict) -> None:
         out.write(json.dumps(record) + "\n")
 
 
-def _deny_unconsumed(script: str, held: dict) -> NoReturn:
-    """Refuse the call of `script` whose key the fresh slot `held` has."""
+def _deny_unconsumed(script: str, held: dict, tool_use_id: object) -> NoReturn:
+    """Refuse the call of `script`, whose tool call id is `tool_use_id` and whose key the fresh slot `held` has. A slot that
+    holds that very id is the one another guard wrote as it let this call through, a moment before: two guards judge each
+    call then, so no wait ends it, and the deny names the way out the RED of a story start gives there."""
+    if isinstance(tool_use_id, str) and tool_use_id and held.get("tool_use_id") == tool_use_id:
+        _deny(
+            f"UltraCode-Goal guard, rule {_HANDOFF_RULE}: refusing this Bash command, because another UCG guard let this very call "
+            f"of the kernel script {script} through a moment before and wrote its handoff slot. Two guards judge each call here, "
+            "and each refuses what the other let through, as in a linked worktree whose own .claude/settings.local.json holds UCG "
+            "hook commands other than those of the main checkout's file, since Claude Code runs the hooks of both. Made again, "
+            f"the call meets the same. The way out is the operator's: {TWO_GUARDS_WAY_OUT}. `{_rearm_command()}`, typed in that "
+            f"worktree in a terminal outside the session, names the two files. The section \"{_TWO_GUARDS_SECTION}\" of UCG's "
+            f"documentation, <{_TWO_GUARDS_ADDRESS}>, says which entries to take out."
+        )
     age = datetime.now(timezone.utc) - datetime.fromisoformat(held["written_at"])
     left = int(HANDOFF_FRESH_SECONDS - age.total_seconds()) + 1
     _deny(
@@ -9764,6 +10014,7 @@ def _decide() -> None:
             "closed) rather than let through unchecked."
         )
     event = _monitor_as_bash(event)
+    _judged_events.append(event)
 
     # UCG's records, on a pinned repository: a file tool's call here, before every other gate; a Bash command below,
     # after the gates on hook scripts and kernel calls, so a deny there names its own rule.
@@ -9872,7 +10123,8 @@ def _git_write_gates(cwd: str | None, verbs: set[str], unknown: list[str]) -> No
                 "Tests-ran guard: refusing `git commit` \u2014 no tests-ran marker "
                 f"for the current story ({story or 'unknown'}). Run the story's "
                 f"test/lint/build to green and write {target} before committing. "
-                "Commit only at a verified-green story boundary.",
+                "Commit only at a verified-green story boundary."
+                + ("" if story else _gone_checkout_note(impl)),
                 hint,
             )
         _marker_freshness_gate(marker, baseline)

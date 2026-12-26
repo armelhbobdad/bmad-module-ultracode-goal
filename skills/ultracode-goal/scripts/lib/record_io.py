@@ -70,7 +70,8 @@ every object carries ``schema``, an integer from 1.
 - ``held_lock(path)`` holds an exclusive ``fcntl.flock`` on the file at
   ``path``, created with mode ``0o600`` where it is absent, for the body of a
   ``with``, which gets the descriptor: a second holder waits until the first
-  one's body ends or its process dies, and the file stays behind.
+  one's body ends or its process dies, and the file stays behind. With
+  ``create`` false it makes no file and raises where none is there.
 
 No folder is created here: a writer's caller makes the record's folder.
 
@@ -374,11 +375,11 @@ def _write_all(handle: int, data: bytes) -> None:
 
 
 @contextlib.contextmanager
-def held_lock(path: str | os.PathLike) -> Iterator[int]:
-    """Hold an exclusive `fcntl.flock` on the file at `path`, created with mode 0o600 where it is absent, for the
-    body of a `with`, which gets the descriptor it locked. Another holder of it waits; the lock goes when the body
-    ends, or with the process that holds it, and the file stays behind."""
-    lock = os.open(path, os.O_RDWR | os.O_CREAT | os.O_CLOEXEC, 0o600)
+def held_lock(path: str | os.PathLike, *, create: bool = True) -> Iterator[int]:
+    """Hold an exclusive `fcntl.flock` on the file at `path`, created with mode 0o600 where it is absent and `create` is
+    true, for the body of a `with`, which gets the descriptor it locked. Another holder of it waits; the lock goes when
+    the body ends, or with the process that holds it, and the file stays behind."""
+    lock = os.open(path, os.O_RDWR | (os.O_CREAT if create else 0) | os.O_CLOEXEC, 0o600)
     try:
         fcntl.flock(lock, fcntl.LOCK_EX)
         yield lock

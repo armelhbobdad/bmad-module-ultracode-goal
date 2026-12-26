@@ -1,0 +1,29 @@
+{
+  "description": "Four moves of a branch between two story starts that nothing explains, one row each: which branch moved, how, and which of its refs a story start then finds moved, the branch's own (`local`) and the one the last fetch left of the remote's (`remote-tracking`). A test makes each move with git, in a repository of its own that has another one as its remote. The names are UCG's. Read by tests only.",
+  "moves": [
+    {
+      "row": "push-to-self-of-a-protected-branch",
+      "branch": "protected",
+      "how": "push-to-self",
+      "moved": ["local"]
+    },
+    {
+      "row": "rewritten-epic-branch",
+      "branch": "epic",
+      "how": "amend",
+      "moved": ["local"]
+    },
+    {
+      "row": "merge-commit-on-the-epic-branch",
+      "branch": "epic",
+      "how": "merge",
+      "moved": ["local"]
+    },
+    {
+      "row": "rewritten-remote-tracking-protected-branch-with-the-local-one-forwarded-onto-it",
+      "branch": "protected",
+      "how": "fetch-of-a-rewrite",
+      "moved": ["local", "remote-tracking"]
+    }
+  ]
+}

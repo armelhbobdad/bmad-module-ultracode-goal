@@ -2690,14 +2690,14 @@ _HOOK_REJECTION_SENTENCES = {
         # Reviewed (#186 review, 4.1.0): the hooks re-merge a resume makes now
         # waits behind an operator's reason, which escalates first; a settings
         # write, and nothing of a hook's rejection of the evidence commit.
-        ("**A hooks reason is fixed in place, not by a return to Stage 2.** When t", "a178c4791343"),
+        ("**A hooks reason is fixed in place, not by a return to Stage 2.** When t", "9bc0d7ec4862"),
         ("**Commit at green** (one implementation commit per green story; the gate", "50b2448580e8"),
         # Reviewed (#206): step 0's scratch folder is removed on the advance
         # route once the evidence commit is made, its `evidence-commit-rejected`
         # escalation is written or nothing is staged; it says when scratch goes,
         # and nothing of how a hook's rejection of that commit is answered.
         ("**Remove the directory on the gate's advance route, once its evidence co", "6e293defec56"),
-        ("A fix that writes `.claude/settings.local.json` (a hook, its env, the al", "9df5f7b5d3f4"),
+        ("A fix that writes `.claude/settings.local.json` (a hook or its env, on a", "4b6dad604c44"),
         ("A rejection whose fix needs a file changed, or whose output does not sho", "8232f495e53c"),
         ("Before the next story's step 0, also check whether the last advanced sto", "93aab562edd7"),
         # Reviewed (#206): the resume rule removes the scratch folder of each
@@ -2715,7 +2715,7 @@ _HOOK_REJECTION_SENTENCES = {
         # beside 8.0.0's hook commands; nothing of the evidence commit's bound.
         # Reviewed again: the list of a start's routes gained the one of the
         # limit on failed rounds, which stops the start; still nothing of it.
-        ("Exit 0 asserts the branch, both hooks with the all-tools matcher and the", "cbcba4570348"),
+        ("Exit 0 asserts the branch, both hooks with the all-tools matcher and the", "2a9e4a7a2bec"),
         # Reviewed (#196): the story's evidence folder stays untracked on a
         # tracked artifact tree, so the evidence commit's list of paths is
         # unchanged; it answers no hook and widens nothing.
@@ -2789,7 +2789,7 @@ _HOOK_REJECTION_SENTENCES = {
         # Reviewed: the resolved values the launch call passes, the settings a
         # hook reads and the limit on failed rounds among them; it names no
         # commit and no hook's rejection of one.
-        ("Pass `--workflow-values` on this call and on every re-run of it in step ", "3726d80f74b7"),
+        ("Pass `--workflow-values` on this call and on every re-run of it in step ", "846968fb6e05"),
         # Reviewed (#211): step 5's liveness probe, a `git commit --dry-run`
         # the guard must refuse while no story is set. Its refusal is the
         # proof, acted on in nothing; a second call it does not refuse means
@@ -2816,7 +2816,7 @@ _HOOK_REJECTION_SENTENCES = {
         ("Where a hook of the project's refused the commit, mend what this pass wr", "b72f11b3dd0f"),
         # Reviewed: which settings writes the permission classifier may refuse,
         # the hooks among them; nothing of a hook's rejection of a commit.
-        ("**A refused settings write.** Step 5 writes the allowlist, and on a repo", "e4e6e0374837"),
+        ("**A refused settings write.** On a repository no 9.0.0 launch has pinned", "4c328b5ebeaf"),
         ("Claude Code only invokes a PreToolUse group for tools its matcher select", "5df2ca1f552d"),
         ("Deleting it costs nothing a later step needs: step 0 writes it afresh be", "df83ff84a5f2"),
         ("If the operator declines, or the resumed session still does not refuse t", "e971900cd84f"),
@@ -2853,7 +2853,7 @@ _HOOK_REJECTION_SENTENCES = {
         # Reviewed: the way out of a guard that cannot start on a repository a
         # launch pinned, `rearm.py` typed in a terminal; a hook that cannot
         # start, and nothing of a hook's rejection of the evidence commit.
-        ("Where the guard hook command cannot start, refuses its own start or is n", "81df328433cd"),
+        ("Where the guard hook command cannot start, refuses its own start or is n", "cd1e64a22fcf"),
         # Reviewed: the recall latch's exemption, now naming the kernel start
         # form beside `uv run` and python; nothing of the evidence commit.
         ("While a latch is present, whatever its version or colour, it denies ever", "cb79a7656221"),
@@ -2861,8 +2861,9 @@ _HOOK_REJECTION_SENTENCES = {
         # segment, which reads the local settings file with UCG's own hook
         # commands left out and refuses the launch where another pinned file
         # changed; it refuses a launch, not a commit, and says nothing of the
-        # evidence commit or of a hook's rejection of one.
-        ("A launch due on a latest segment with no completed launch and no step-lo", "b4ec8815afc6"),
+        # evidence commit or of a hook's rejection of one. Reviewed again: what
+        # a launch may do over a damaged pin is a sentence of its own now.
+        ("A launch due on a latest segment with no completed launch and no step-lo", "6f2fed6470dc"),
     ),
     "SKILL.md": (
         ("An Epic whose stories all read `done` while a story's `.evidence-owed-<s", "a5bb6b9a9f94"),
@@ -2890,8 +2891,9 @@ _HOOK_REJECTION_SENTENCES = {
         # Reviewed (#211): what keeps a session from running the hooks once
         # preflight's probe was not refused, and what another reason from the
         # guard on that probe means; each is cleared by the operator before a
-        # new invocation, and neither names the evidence commit.
-        ("- **A setting that keeps the file's hooks from running.** When a resumed", "50d3dce3619b"),
+        # new invocation, and neither names the evidence commit. Reviewed again
+        # when it gained more of what keeps the hooks from running.
+        ("- **A setting that keeps the file's hooks from running.** When a resumed", "99d7fb2766b5"),
         ("- **The probe refused for another reason.** Any guard reason other than ", "a12f53e23685"),
         # Reviewed (#211 review 2): a probe result that names another hook's
         # command in brackets and holds no guard reason is that hook's
@@ -2978,7 +2980,7 @@ _HOOK_REJECTION_SENTENCES = {
     "ucg-status SKILL.md": (
         ("**A story that still owes its gate evidence commit says so on its row.**", "883232a2fd3c"),
         ("Report the story as advanced at its gate with its evidence commit owed w", "59b5c97c5839"),
-        ("The one recency signal is the heartbeat's `Updated` row, and it belongs ", "1cf0a0ab1926"),
+        ("The one recency signal is the heartbeat's `Updated` row, and it belongs ", "ad5de783d046"),
         ("The render does not read `HEAD`, so it does not say which of the two hol", "8dc561829a92"),
         ("The story renders under stories as `gate evidence commit owed when its m", "8f107ecf7571"),
         # Reviewed: the native Windows way out, as in SKILL.md; nothing of a

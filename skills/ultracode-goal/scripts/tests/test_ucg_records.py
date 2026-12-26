@@ -41,6 +41,9 @@ folder its state-root path lies under; and while it cannot be read, the base a
 repository with no pin copy 1 gets. The refusals of the base name their way
 out, which a copy of the resolver whose message drops it fails to.
 
+One test is of no path: how deep a JSON text nests before a reader calls it
+nested too deep, told by the text alone.
+
 Every repository here is a real one the shared helper `tests/ucg_git.py` makes
 in a temporary folder, with no global or system git configuration; every key,
 story and path is invented.
@@ -1434,3 +1437,31 @@ def test_state_root_refusals_name_the_way_out(case, tmp_path, monkeypatch):
         assert problems, "the check reported nothing on a resolver whose refusal names no way out"
         return
     assert _refusal_problems(_resolver(), case, tmp_path, monkeypatch) == []
+
+
+# ---------------------------------------------------------------------------
+# A JSON text nested too deep
+# ---------------------------------------------------------------------------
+
+# Each text, and whether it nests deeper than the 500 levels a reader takes.
+_NESTED_TEXTS = {
+    "lists-to-the-bound": ("[" * 500 + "]" * 500, False),
+    "lists-one-deeper": ("[" * 501 + "]" * 501, True),
+    "objects-to-the-bound": ('{"a": ' * 500 + "0" + "}" * 500, False),
+    "objects-one-deeper": ('{"a": ' * 501 + "0" + "}" * 501, True),
+    "both-in-turn-one-deeper": ('[{"a": ' * 250 + "[]" + "}]" * 250, True),
+    "one-deeper-and-cut-short": ("[" * 501, True),
+    "many-side-by-side": ("[" + "[], " * 2000 + "[]]", False),
+    "brackets-in-a-string": ('["' + "[{" * 1000 + '"]', False),
+    "brackets-in-a-string-after-a-quotation-mark": ('["\\"' + "[{" * 1000 + '"]', False),
+    "one-deeper-after-a-string-that-ends-in-a-backslash": ('["\\\\", ' + "[" * 500 + "]" * 500 + "]", True),
+}
+
+
+@pytest.mark.parametrize("case", list(_NESTED_TEXTS))
+def test_how_deep_a_text_nests_is_told_by_its_brackets(case):
+    text, too_deep = _NESTED_TEXTS[case]
+    assert _resolver().text_nested_too_deep(text) is too_deep
+    if not too_deep:
+        # Python's own reader takes each such text, on every version and stack.
+        assert isinstance(json.loads(text), (list, dict))

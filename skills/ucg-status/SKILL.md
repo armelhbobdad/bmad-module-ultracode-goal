@@ -1,6 +1,6 @@
 ---
 name: ucg-status
-description: Read-only status view over an ultracode-goal run, rendered from the files that run already wrote - the heartbeat snapshot, the decision-log tail, the deferred-work ledger, the escalation sidecars, and an index of known run folders - and the boundary summary, which lists what UCG's own records hold of the repository's current segment. Launches nothing, attaches to nothing, writes nothing. Use when an operator asks "what is this run doing", wants to check on a long or headless run, asks which runs exist or whether one is still live, or runs `/ucg-status`.
+description: Read-only status view over an ultracode-goal run, rendered from the files that run already wrote - the heartbeat snapshot, the decision-log tail, the deferred-work ledger, the escalation sidecars, and an index of known run folders - and the boundary summary, which lists what UCG's own records hold of the repository's current segment and which allow rules changed in the local settings file since its launch. Launches nothing, attaches to nothing, writes nothing. Use when an operator asks "what is this run doing", wants to check on a long or headless run, asks which runs exist or whether one is still live, or runs `/ucg-status`.
 ---
 
 # UCG Status
@@ -11,7 +11,8 @@ description: Read-only status view over an ultracode-goal run, rendered from the
 side over what the spine already produces: it starts no run, attaches to no session,
 resumes nothing, and writes nothing. Everything it shows was on disk before it ran.
 Beside the run it shows the **boundary summary**: what UCG's own records hold of the
-repository's current segment, whether a run has started or not.
+repository's current segment, and which allow rules changed in the local settings file
+since its launch, whether a run has started or not.
 
 That read-only property is the whole point, not a limitation. A status view is most
 useful against a run that is currently going, and a reader that touched the run's
@@ -47,7 +48,8 @@ scripts hold the stop.
   then `-I -S -B`), `{ucg-root}` is the folder whose `scripts/hooks/guard_pretooluse.py`
   that command names, its single quotes removed as a shell splits words: the armed guard
   lets a kernel call run from that copy alone, and an installed project holds two.
-  Elsewhere it is `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
+  In a linked worktree whose own file holds no such command, that is the command in the
+  main checkout's file. Where neither file holds one in that form, it is `{project-root}/_bmad/ucg/ultracode-goal` in an installed project, or
   `{project-root}/skills/ultracode-goal` in a source checkout of the module itself, the
   first of those two that exists. Resolve it once and qualify every script path with
   it, so `{ucg-root}/scripts/…` and `{ucg-root}/customize.toml` resolve from any cwd.
@@ -73,7 +75,10 @@ scripts hold the stop.
   in every kernel call exactly as preflight prints the quoted form (`start_path_quoted`):
   bare when `shlex.quote` leaves it bare, else in single quotes, with an empty quote pair
   (`''`) between a character past ASCII and an ASCII digit right after it (`第''3`), as
-  UCG's hook commands spell it too. When that command is
+  UCG's hook commands spell it too. In a linked worktree whose own file holds no such
+  command, read it from the main checkout's; and in every checkout the `{ucg-root}` of
+  every kernel call is the folder whose scripts that command names, since the guard lets
+  through only the scripts of its own copy. When that command is
   absent or in 8.0.0's form (`uv run` and the script, after any `KEY='value'` words), use
   the first-launch form, `uv run {ucg-root}/scripts/<name>.py`. Where a script refuses the
   first-launch form because a launch pinned the repository, take the start path from the
@@ -169,6 +174,8 @@ Three things are worth saying out loud alongside it:
   renderer derives from the files on disk, not from anything a model maintained. The lines
   of the boundary summary come from no such artifact: each names, in brackets, the record
   it was read from, which UCG's scripts write, and the operator too where it is the step log.
+  Those on the approvals saved since the launch name the local settings file beside it, which
+  Claude Code writes.
 - **`no run:` means no heartbeat file, not a broken read.** The boundary summary and the
   runs index still render below it, so a reader who is simply pointed at the wrong artifacts
   directory can see which runs do exist.
@@ -194,7 +201,7 @@ Three things are worth saying out loud alongside it:
 | escalations | one block per escalation on disk (see below) |
 | deferred work | every row of the ledger, across every run it has accumulated |
 | decision log tail | the run's own account of itself, last lines - only when `--run-dir` was passed (§1) |
-| boundary summary | what UCG's records hold of the current segment of the repository `--repo` names: the pin, the launch, the pin history, the step log since the last pin, the pin breaks and re-arms, the changed interpreter, `git` and `gh`, the remediation commits, and how long the pass over the boundary before the segment took (see below) |
+| boundary summary | what UCG's records hold of the current segment of the repository `--repo` names: the pin, the launch, the pin history, the step log since the last pin, the pin breaks and re-arms, the changed interpreter, `git` and `gh`, the approvals saved since the launch (told against the local settings files, which Claude Code writes), the remediation commits, and how long the pass over the boundary before the segment took (see below) |
 | runs index | every known run folder, `terminal` once it holds a run report, else `live` |
 
 **The boundary summary describes the repository, not the run.** The view reads it from the
@@ -211,6 +218,11 @@ with nothing to show, and they mean different things:
   the line names read. The step log is absent until the first decision: its line reads
   `none` only where every place a record that would show it held an entry could stand
   reads.
+
+Where the segment's tip record was lost and a tip ruling wrote it anew, a line of the segment
+and one of the remediation commits say so, with the time: which git keys the story starts
+before it found, and which commits the lost record held, is not known, and neither line
+reads `none` for it.
 
 Print a value as it stands: a text an operator typed is shown as JSON, its line ends
 escaped, so it cannot pass for a line of the render. Where no segment launch has pinned the

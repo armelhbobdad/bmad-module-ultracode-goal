@@ -17,9 +17,25 @@ equal to this module, value for value. A change here is made there too.
   refusal a kernel script makes itself (a missing handoff, the start-time
   self-check) is no guard rule, and has no class.
 - ``RED_KINDS``: RED kinds with their overridable flag. The integrity REDs (a
-  pin mismatch, a hook silencer, an unexplained tip move) cannot be overridden:
-  their exits are restoring the input, a re-pin, a tip ruling or a readable code
-  host.
+  pin mismatch, a damaged pin, a hook silencer, an unexplained tip move, a
+  changed run record, a lost tip record) cannot be overridden: their exits are
+  restoring the input, a re-pin, a tip ruling or a readable code host; those of a
+  damaged pin, a pin the pin library reads as broken, are the damaged file put
+  back as it was, or a broken-state ruling and the new segment its launch opens;
+  that of a changed run record, one that is not what its launch wrote, is the
+  Claude Code session closed and a run launched from a new one; that of a lost tip
+  record, one that is gone, does not read or holds no opening entry, is the tip
+  ruling that writes it anew, or, where the launch of its segment did not
+  complete, the segment launch that is due; and those of a hook silencer are the
+  setting removed, the session started again without the option, and, for a mod of
+  the session's own, its mods folder emptied by hand.
+- ``KEYED_DEFAULTS``: what a per-story call of ``gate_eval.py``, one with neither
+  ``--rollup`` nor ``--epic-level``, answers in place of the verdict its gate
+  files give, a row for each state it answers so in. A row is keyed by a name of
+  that state, and holds the opt-in state it applies under (``state``, a state
+  ``lib/pin_common.py`` reads) and the gate status the call gives there
+  (``gate_status``, whose verdict ``gate_eval.py`` maps). With no row, each call
+  gives the verdict its gate files give.
 - ``ESCALATION_KINDS``: the kinds of an escalation or a hand-off the stage text
   has a run write, and ``budget-overrun``, which only a sidecar an 8.x release left
   open still holds.
@@ -32,7 +48,8 @@ equal to this module, value for value. A change here is made there too.
 - ``RUN_END_REASONS``: the reasons of a run-end entry of the run-history chain a
   later launch writes for a run whose ``claude`` process is gone, or, where that
   launch consumes a boundary declaration, cannot be told live from gone: its
-  record stood as it was written, or was missing, unreadable or changed.
+  record stood as it was written, or was missing or unreadable, or reads and
+  holds another value than the launch wrote.
 - ``HANDOFF_FRESH_SECONDS``: how long a handoff slot counts after the guard wrote
   it: past that it stops no call, and no kernel script takes it.
 - ``GIT_PROGRAM_KEYS``: the keys of a git configuration whose value is a program, as
@@ -91,8 +108,15 @@ DENY_KINDS: dict[str, str | None] = {
 
 RED_KINDS: dict[str, dict[str, bool]] = {
     "pin-mismatch": {"overridable": False},
+    "damaged-pin": {"overridable": False},
     "hook-silencer": {"overridable": False},
     "unexplained-tip-move": {"overridable": False},
+    "changed-run-record": {"overridable": False},
+    "lost-tip-record": {"overridable": False},
+}
+
+KEYED_DEFAULTS: dict[str, dict[str, str]] = {
+    "broken-pin": {"state": "broken", "gate_status": "NOT_EVALUATED"},
 }
 
 ESCALATION_KINDS = (
@@ -120,7 +144,7 @@ PIN_HISTORY_CLASSES: dict[str, tuple[str, ...]] = {
     "ruling": ("pin-break", "interpreter-gone", "hooks-rearmed"),
 }
 
-RUN_END_REASONS = ("session-gone", "record-lost")
+RUN_END_REASONS = ("session-gone", "record-lost", "record-changed")
 
 # How long a handoff slot counts after the guard wrote it, in seconds.
 HANDOFF_FRESH_SECONDS = 120

@@ -1,0 +1,6 @@
+type: breaking
+scope: ultracode-goal
+summary: |
+  `preflight_check.py --assert-armed --story <id>` now asks for the branch of the story's own Epic: the prefix of `--epic-branch-prefix` and the number the story's key starts with, such as `ultracode/epic-3` for `3-1-sample-story`. Until now any branch under that prefix passed, so a story started with another Epic's branch checked out was built and committed there. The call now exits 1, with `armed` false and a reason that names the branch checked out, the story and the branch it belongs on. The manifest holds that branch under `checks.branch.expected`, null where the call names no story or one whose key starts with no number; such a call asks for the prefix alone, as before.
+migration: |
+  Start each story with its own Epic's branch checked out, under the name `<prefix><Epic id>` and nothing after it. A run launched for the Epic is on that branch already. Where you made the branch yourself under a longer name, rename it with `git branch -m <prefix><Epic id>` before the next story starts.

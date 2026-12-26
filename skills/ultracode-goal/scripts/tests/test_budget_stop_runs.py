@@ -8,7 +8,7 @@
 `test_budget_stop.py` holds the sessions an open run counts and the ones it
 does not. Here the hook, started by the very command a segment launch armed,
 meets a record that is lost, a run another session's launch closed, and a run
-launched in another checkout than the one whose hooks UCG armed.
+launched in another checkout than the one whose folders the record holds.
 
 - `test_a_lost_run_record_is_said`: an open run of this session whose record is
   damaged, or whose folder cannot be listed, counts no turn and says so on
@@ -16,10 +16,13 @@ launched in another checkout than the one whose hooks UCG armed.
 - `test_no_segment_record_to_read_books_nothing`: where no segment record reads,
   or the state root cannot be placed, it books nothing and says so, and takes no
   folder and no ceiling from its environment or from the event's working folder.
-- `test_a_run_in_another_checkout_books_nothing`: the count is kept in a folder of
-  the checkout UCG armed, so a run of another checkout books nothing there and
-  stderr names both. `_CHECKOUTS` holds the cases: the two are compared as the
-  tops of their checkouts, never by a path that holds the other.
+- `test_a_run_in_another_checkout_books_in_its_own_folder`: a run's turns are
+  booked in the artifacts folder of its own checkout, at the place there of the
+  folder on record, and in no other. `_CHECKOUTS` holds the cases: whichever
+  checkout UCG armed last, a folder outside it, a project below its top, a
+  run's checkout that is not on record or gone, whose folder is never made
+  again, while one outside it is still counted in. Its seeded case is a hook
+  that takes every folder from another place.
 - `test_a_clear_after_a_resume_books_nothing`: the run's session counts after a
   resume, and after a `/clear` in the process that resumed it no longer.
 - `test_a_run_another_launch_closed`: an end whose reason is `session-gone` is
@@ -44,6 +47,7 @@ from test_budget_stop import (
     _OTHER_SESSION,
     _RUN_SESSION,
     _STORY,
+    HOOK,
     _booked,
     _run_records,
     _state_folder,
@@ -129,37 +133,59 @@ def test_no_segment_record_to_read_books_nothing(case, launched, processes, tmp_
     assert repository.stop_of(_RUN_SESSION, own[0]).stderr == b"" and _booked(repository.impl) == _ONE_TURN
 
 
-# Each case: what is armed, the checkout the run was launched in ("main", a linked worktree inside it, or none where the
-# record names none), and whether its turn is booked in the armed checkout's folder.
+# Each case: what is armed; the checkout the run was launched in, a linked worktree inside the main one or the main one
+# itself, where the run's record is left as it was launched, or `none` and `lost-` with a field for one that names no checkout
+# or another value there; the checkout whose folder its turn is booked in, None for no booking; and what stderr says, the run
+# beside it.
 _CHECKOUTS = {
-    "a-run-in-a-worktree-on-the-main-checkouts-segment": ("main", "worktree", False),
-    "the-main-checkouts-run-beside-it": ("main", "main", True),
-    "the-main-checkouts-run-after-a-launch-in-the-worktree": ("a-launch-in-the-worktree", "main", False),
-    "the-worktrees-run-after-that-launch": ("a-launch-in-the-worktree", "worktree", True),
-    "the-main-checkouts-run-after-the-worktree-was-armed-again": ("a-re-arm-in-the-worktree", "main", True),
-    "the-worktrees-run-after-that-re-arm": ("a-re-arm-in-the-worktree", "worktree", False),
-    "the-main-checkouts-run-with-the-armed-worktree-gone": ("a-launch-in-a-worktree-gone-since", "main", False),
-    "a-project-below-the-top-of-its-checkout": ("a-project-below-the-top", "main", True),
-    "a-run-record-that-names-no-checkout": ("main", None, False),
-    "a-segment-record-that-names-no-armed-checkout": ("no-checkout", "worktree", True),
+    "a-run-in-a-worktree-on-the-main-checkouts-segment": ("main", "worktree", "worktree", ()),
+    "the-main-checkouts-run-beside-it": ("main", "main", "main", ()),
+    "the-main-checkouts-run-after-a-launch-in-the-worktree": ("a-launch-in-the-worktree", "main", "main", ()),
+    "the-worktrees-run-after-that-launch": ("a-launch-in-the-worktree", "worktree", "worktree", ()),
+    "the-main-checkouts-run-after-the-worktree-was-armed-again": ("a-re-arm-in-the-worktree", "main", "main", ()),
+    "the-worktrees-run-after-that-re-arm": ("a-re-arm-in-the-worktree", "worktree", "worktree", ()),
+    "the-main-checkouts-run-with-the-armed-worktree-gone": ("a-launch-in-a-worktree-gone-since", "main", "main", ()),
+    "a-project-below-the-top-of-its-checkout": ("a-project-below-the-top", "main", "main", ()),
+    "a-worktrees-run-of-a-project-below-the-top": ("a-project-below-the-top", "worktree", "worktree", ()),
+    "a-folder-outside-that-checkout": ("a-folder-outside", "worktree", "outside", ()),
+    "a-run-record-that-names-no-checkout": ("main", "none", None, ("is lost",)),
+    "a-run-record-that-names-another-checkout": ("main", "lost-checkout", None, ("is lost",)),
+    "a-run-record-that-names-another-epic": ("main", "lost-epic", None, ("is lost",)),
+    "a-run-record-that-names-another-gate-profile": ("main", "lost-gate_profile", None, ("is lost",)),
+    "a-run-record-and-its-launch-entry-that-name-no-checkout": ("main", "none-in-both", "main", ()),
+    "a-segment-record-that-names-no-armed-checkout": ("no-checkout", "worktree", "main", ()),
+    "a-worktree-that-is-gone": ("main", "worktree-gone-since", None, ("sample-worktree", "is gone")),
+    "a-worktree-that-is-gone-and-a-story-the-environment-names": ("main", "worktree-gone-since", None, ("sample-worktree", "is gone")),
+    "a-worktree-that-is-gone-and-a-folder-outside": (
+        "a-folder-outside", "worktree-gone-since", "outside", ("sample-worktree", "is gone", "lies outside it and is read as recorded"),
+    ),
 }
+# The hook's own line that takes the folder from the run values, and one that moves it.
+_TAKEN, _MOVED = "        return Path(folder)\n", '        return Path(folder, "sample-moved")\n'
 
 
-def _arm_as(armed: str, repository, worktree: Path) -> None:
+def _arm_as(armed: str, repository, folders: dict[str, Path], worktree: Path) -> None:
     """Bring the segment records to what `armed` names, through the entries a launch or a re-arm writes."""
-    values = {"entry": "workflow-values", "workflow_values": {"implementation_artifacts": str(repository.impl)}}
+    _run_records().library()  # which puts the scripts' folder on the import path
+    from lib import launch_steps
+
+    def arms(kind: str, project: Path) -> None:
+        repository.record_entry({"entry": kind, **launch_steps.armed_fields(project, "/sample/skill")})
+
+    repository.record_values({"implementation_artifacts": str(folders["main"])})
     if armed.startswith("a-launch"):
         later = repository.segment_record.parents[1] / "seg-29980101T000000Z" / repository.segment_record.name
         later.parent.mkdir()
         repository.segment_record = later
-        repository.record_entry({"entry": "interpreter", "armed_checkout": str(worktree), "skill_root": "/sample/skill"})
-        repository.record_entry(values)
+        arms("interpreter", worktree)
+        repository.record_values({"implementation_artifacts": str(folders["worktree"])})
     elif armed == "a-re-arm-in-the-worktree":
-        repository.record_entry({"entry": "re-arm", "armed_checkout": str(worktree), "skill_root": "/sample/skill"})
+        arms("re-arm", worktree)
     elif armed == "a-project-below-the-top":
-        (repository.repo / "sample-project").mkdir()
-        repository.record_entry({"entry": "interpreter", "armed_checkout": str(repository.repo / "sample-project")})
-        repository.record_entry(values)
+        arms("interpreter", Path(repository.runs.checkout) / "sample-project")
+        repository.record_values({"implementation_artifacts": str(folders["main"])})
+    elif armed == "a-folder-outside":
+        repository.record_values({"implementation_artifacts": str(folders["outside"])})
     elif armed == "no-checkout":
         entries = [json.loads(line) for line in repository.segment_record.read_text(encoding="utf-8").splitlines()]
         assert any("armed_checkout" in entry for entry in entries)
@@ -169,27 +195,55 @@ def _arm_as(armed: str, repository, worktree: Path) -> None:
         shutil.rmtree(worktree)
 
 
-@pytest.mark.parametrize("case", list(_CHECKOUTS))
-def test_a_run_in_another_checkout_books_nothing(case, launched, processes, tmp_path):  # noqa: F811
+def _moving_hook(tmp_path: Path) -> Path:
+    """A copy of the Stop hook that takes the folder of the run values from another place."""
+    text = HOOK.read_text(encoding="utf-8")
+    assert text.count(_TAKEN) == 1
+    copy = tmp_path / "sample-hooks" / HOOK.name
+    shutil.copytree(HOOK.parent, copy.parent)
+    copy.write_text(text.replace(_TAKEN, _MOVED), encoding="utf-8")
+    return copy
+
+
+@pytest.mark.parametrize("case", [*_CHECKOUTS, "seeded-every-folder-moved"])
+def test_a_run_in_another_checkout_books_in_its_own_folder(case, launched, processes, tmp_path):  # noqa: F811
     repository, (own, _other) = _armed(launched, tmp_path), processes
-    armed, launched_in, booked = _CHECKOUTS[case]
-    worktree = Path(os.path.realpath(repository.repo)) / "sample-worktree"
+    seeded = case.startswith("seeded")
+    armed, launched_in, booked_in, words = _CHECKOUTS["the-main-checkouts-run-beside-it" if seeded else case]
+    main = Path(repository.runs.checkout)
+    worktree, project = main / "sample-worktree", "sample-project" if armed == "a-project-below-the-top" else "."
     _git(repository, "worktree", "add", "-q", "--detach", str(worktree), "HEAD")
-    checkout = worktree if launched_in == "worktree" else repository.runs.checkout
-    run = repository.runs.launch(_AT[0], session=_RUN_SESSION, process=own, checkout=checkout)
-    if launched_in is None:
+    # The same story is current in each of the folders, and none of them holds a counter.
+    places = {name: checkout / project / "_bmad-output" / "implementation-artifacts" for name, checkout in (("main", main), ("worktree", worktree))}
+    folders = {name: _state_folder(folder) for name, folder in {**places, "outside": repository.impl}.items()}
+    run = repository.runs.launch(_AT[0], session=_RUN_SESSION, process=own, checkout=worktree if launched_in.startswith("worktree") else main)
+    if launched_in.startswith("none"):
         repository.runs.rewrite(run, {name: value for name, value in run.items() if name != "checkout"})
-    _arm_as(armed, repository, worktree)
-    done = repository.stop_of(_RUN_SESSION, own[0])
+    if launched_in.startswith("lost-"):
+        field, others = launched_in.removeprefix("lost-"), {"checkout": str(worktree), "epic": "62", "gate_profile": "production"}
+        assert run[field] != others[field]
+        repository.runs.rewrite(run, {**run, field: others[field]})
+    if launched_in == "none-in-both":
+        entries = [json.loads(line) for line in repository.runs.chain_file.read_text(encoding="utf-8").splitlines()]
+        kept = [{name: value for name, value in entry.items() if name != "checkout"} for entry in entries]
+        repository.runs.chain_file.write_text("".join(json.dumps(entry) + "\n" for entry in kept), encoding="utf-8")
+    _arm_as(armed, repository, folders, worktree)
+    if launched_in.endswith("gone-since"):
+        shutil.rmtree(worktree)
+    event = {"hook_event_name": "Stop", "session_id": _RUN_SESSION, "cwd": str(repository.repo)}
+    named = {"ULTRACODE_STORY_ID": _STORY} if case.endswith("the-environment-names") else {}
+    done = repository.stop(event, own[0], **named, **({"hook": _moving_hook(tmp_path)} if seeded else {}))
     assert (done.returncode, done.stdout) == (0, b"")
-    assert _booked(repository.impl) == (_ONE_TURN if booked else {})
+    counted = {} if booked_in is None or seeded else {booked_in: _ONE_TURN}
+    assert {name: _booked(folder) for name, folder in folders.items() if _booked(folder)} == counted
     said = done.stderr.decode("utf-8")
-    if booked:
+    if booked_in is not None and not words:
         assert said == ""
-    else:
-        assert run["run_id"] in said and "this turn is not counted" in said and "Traceback" not in said
-        assert (str(worktree) if armed.startswith("a-launch") else repository.runs.checkout) in said
-        assert launched_in is None or str(checkout) in said
+        return
+    assert run["run_id"] in said and ("this turn is not counted" in said) is (booked_in is None) and "Traceback" not in said
+    assert ("not made again" in said) is (booked_in is None and "is gone" in words)
+    assert all(word in said for word in words), said
+    assert worktree.exists() is not launched_in.endswith("gone-since"), "the hook made the folder of a checkout again that is gone"
 
 
 def test_a_clear_after_a_resume_books_nothing(launched, processes, tmp_path):  # noqa: F811

@@ -16,10 +16,12 @@ on, the stories a segment gated, and the entry of each start of a run.
   story before, and nothing turns RED; with another run, session and story named
   in the call's options, the environment and `.current-story`, none of which is
   read; and on a checkout that is not armed, each check that can turn RED, with
-  what it read. The manifest it prints gains no key.
-- `test_tips_of_each_branch`: the segment's Epic branch, each protected branch
-  and the branch checked out, a branch that does not exist with no tip and a tag
-  of a branch's name not read; a detached HEAD names none.
+  what it read. It holds the `claude` process that made the call. The manifest it
+  prints gains no key.
+- `test_tips_of_each_branch`: each protected branch and the branch checked out,
+  the Epic branch the launch named where the start is on no other, a branch that
+  does not exist with no tip and a tag of a branch's name not read; a detached
+  HEAD names none.
 - `test_program_valued_git_keys`, `test_a_git_key_that_holds_a_line_end` and
   `test_git_keys_where_git_does_not_answer`:
   the keys of the repository's own configuration whose value is a program, each
@@ -32,6 +34,9 @@ on, the stories a segment gated, and the entry of each start of a run.
   segment's record holds, whatever the default folders, an older segment's, the
   call's own option or another run's record names; and what cannot be
   recomputed, unreadable with its reason.
+- `test_a_start_whose_run_record_was_changed`: with the run's record changed in
+  its gate profile or its checkout, which its launch entry holds too, the start is
+  RED for the record, and it names the run and the story before by that entry.
 - `test_current_story_from_entry`: the latest start of the session's run,
   whatever `.current-story` says, and whatever another run, a session in no run
   or an older segment recorded.
@@ -54,6 +59,11 @@ on, the stories a segment gated, and the entry of each start of a run.
   start stops instead, its line in the manifest too, and nothing is appended.
 - `test_a_damaged_record_the_run_has_no_part_in`: an older segment's record,
   and a file that is no segment's, stop no start.
+- `test_each_reader_takes_an_entry_with_and_without_a_process`: each reader of the
+  tip record makes the same of an entry that names its process, of one that holds
+  null there, and of one an earlier build wrote with neither key; and the next
+  start and the end of the run go through beside each.
+- `test_a_start_that_cannot_tell_its_process_names_none`: null under both keys.
 - `test_a_start_beside_a_lost_tip_record`: a start makes the record again.
 - `test_gate_prose_names_assessment_paths`: `gate.md` says beside each of its
   production calls of the evaluator where the story's two assessments are kept.
@@ -68,6 +78,8 @@ Stdlib + pytest only.
 
 from __future__ import annotations
 
+import functools
+import importlib.util
 import json
 import os
 import platform
@@ -75,6 +87,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import types
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -178,8 +191,9 @@ class _Pinned:
         return ("--run-id", run["run_id"])
 
     def session(self, *texts: str):
-        """One session that makes the calls `texts` one after the other, while each succeeds, and ends."""
-        return _helper("stand_in_claude").session(self.tmp_path, self.repo, self.env, " && ".join(texts))
+        """One session that makes the calls `texts` one after the other, while each succeeds, and ends; kept as `seen`."""
+        self.seen = _helper("stand_in_claude").session(self.tmp_path, self.repo, self.env, " && ".join(texts))
+        return self.seen
 
     def made(self, *texts: str) -> list[dict]:
         """What each call of `session` printed, every one of which must succeed."""
@@ -279,11 +293,15 @@ def _an_old_claude_code(pinned: _Pinned, tools: Path) -> None:
 
 
 # Each case of a start that is not armed: what is wrong, each check that is RED, in the manifest's order, and for each
-# one thing its check read. Together they turn every check of the arming RED.
+# one thing its check read. Together they turn every check of the arming RED but the hook environment's, which no pinned
+# repository is asked; an edit of the settings file and a skill that is gone change a pinned input too.
 _NOT_ARMED = {
-    "not-armed": (_off_the_epic_branch_with_open_hooks, {"branch": ("current", "main"), "hooks": ("guard_on_failure_block", False)}),
-    "not-armed-by-hooks-of-another-form": (_hooks_of_another_form, {"hook_env": ("asked", True)}),
-    "not-armed-by-a-story-skill-gone": (_a_story_skill_gone, {"skills": ("missing", ["ucg-dev-story"])}),
+    "not-armed": (
+        _off_the_epic_branch_with_open_hooks,
+        {"branch": ("current", "main"), "hooks": ("guard_on_failure_block", False), "pin": ("faults", [])},
+    ),
+    "not-armed-by-hooks-of-another-form": (_hooks_of_another_form, {"hooks": ("commands_start_scripts", False), "pin": ("faults", [])}),
+    "not-armed-by-a-story-skill-gone": (_a_story_skill_gone, {"skills": ("missing", ["ucg-dev-story"]), "pin": ("faults", [])}),
     "not-armed-by-an-old-claude-code": (_an_old_claude_code, {"cc_version": ("version", "2.1.200 (Claude Code)")}),
 }
 # Each case of a start in no run that another start came before, by the session that made that one.
@@ -316,14 +334,16 @@ def test_entry_fields(case, launch_repository, tmp_path):
         run, manifest = pinned.made(pinned.launch(session_id="sample-session-before-clear"), pinned.start(_FIRST))
         run_id = run["run"]["run_id"]
     elif case == "beside-a-later-run":
-        run_id = pinned.launched()["run_id"]
-        assert pinned.launched(session_id=_OTHER_SESSION)["run_id"] != run_id
-        [manifest] = pinned.made(pinned.start(_FIRST))
+        # One process launched the two, so the later launch closed neither: the session id tells whose start this is.
+        run, later, manifest = pinned.made(pinned.launch(), pinned.launch(session_id=_OTHER_SESSION), pinned.start(_FIRST))
+        run_id = run["run"]["run_id"]
+        assert later["run"]["run_id"] != run_id and later["closed"] == []
     elif case.endswith("-named-elsewhere"):
         # The session of the call alone says which run the start is in: its own, or none.
-        if case.startswith("in-a-run"):
-            run_id = pinned.launched()["run_id"]
-        options = pinned.named_elsewhere(pinned.launched(session_id=_OTHER_SESSION), _OTHER_SESSION, _THIRD)
+        own = [pinned.launch()] if case.startswith("in-a-run") else []
+        *mine, other = (printed["run"] for printed in pinned.made(*own, pinned.launch(session_id=_OTHER_SESSION)))
+        run_id = mine[0]["run_id"] if mine else None
+        options = pinned.named_elsewhere(other, _OTHER_SESSION, _THIRD)
         [manifest] = pinned.made(pinned.start(_FIRST, *options))
     elif case == "in-no-run":
         pinned.launched(session_id=_OTHER_SESSION)
@@ -364,6 +384,9 @@ def test_entry_fields(case, launch_repository, tmp_path):
         "segment": pinned.segment,
         "run_id": run_id,
         "story": _FIRST,
+        "session_id": "sample-session",
+        "pid": pinned.seen.pid,
+        "start_time": pinned.seen.start_time,
         "written_at": entry["written_at"],
         "pin_digest": pinned.pin["pin_digest"],
         "tips": {_EPIC_BRANCH: commit, "main": commit, "master": None},
@@ -385,14 +408,18 @@ def test_tips_of_each_branch(launch_repository, tmp_path):
     second = helper.commit(_touched(pinned.repo, "sample-second.txt"), "Sample second")
     # A tag may bear a branch's name: the tip is the branch's.
     pinned.git("tag", "main")
-    pinned.made(pinned.start(_FIRST))
-    held = {_EPIC_BRANCH: first, "main": main, "sample-release": None}
+    pinned.made(pinned.start("62-1-sample-story"))
+    protected = {"main": main, "sample-release": None}
     assert len({main, first, second}) == 3
-    assert pinned.starts()[-1]["tips"] == {**held, "ultracode/epic-62": second}
-    # A detached HEAD is on no branch: its name stands for none.
-    pinned.git("checkout", "-q", "--detach")
-    assert pinned.session(pinned.start(_FIRST)).done.returncode == 1
-    assert pinned.starts()[-1]["tips"] == held
+    # The branch of the other Epic, which the launch named, is another run's: this start holds no tip of it.
+    assert pinned.starts()[-1]["tips"] == {**protected, "ultracode/epic-62": second}
+    # Nor does a start of each Epic hold a tip of the other's from another branch, or from a detached HEAD, whose name
+    # stands for no branch.
+    for where in (("main", "--"), ("--detach", "ultracode/epic-62")):
+        pinned.git("checkout", "-q", *where)
+        for story, own in ((_FIRST, {_EPIC_BRANCH: first}), ("62-1-sample-story", {"ultracode/epic-62": second})):
+            assert pinned.session(pinned.start(story)).done.returncode == 1
+            assert pinned.starts()[-1]["tips"] == {**protected, **own}
 
 
 def _touched(repo: Path, name: str) -> Path:
@@ -597,8 +624,7 @@ _CLOSINGS = {
     ),
     "a-closing-entry-in-a-later-segment": (lambda pinned, run: pinned.close(run, _FIRST, "advance", _LATER), None),
     "another-runs-later-story": (
-        # Its launch finds this run's process gone and leaves a closing entry, which this run, resumed, takes as none.
-        lambda pinned, run: pinned.made(*(call(session_id=_OTHER_SESSION) for call in (pinned.launch, _starting(pinned, _THIRD)))),
+        lambda pinned, run: _append(pinned.tip_file(), {**pinned.starts()[-1], "run_id": "epic-61-29990101T000000Z", "story": _THIRD}),
         _AFTER_FIRST,
     ),
     "a-later-story-started-in-no-run": (
@@ -608,18 +634,23 @@ _CLOSINGS = {
 }
 
 
-def _starting(pinned: _Pinned, story: str):
-    return lambda **changed: pinned.start(story, **changed)
-
-
 def _without(*names: str):
     """The default workflow values without those named."""
     return lambda pinned_values: {name: value for name, value in pinned_values.items() if name not in names}
 
 
+def _rewritten(pinned: _Pinned, run: dict, *left_out: str, alike: bool, **fields) -> None:
+    """Change the record of `run` and, with `alike`, its launch entry too (launched_run.py)."""
+    chain_file = pinned.common_dir / "ucg" / "run-history.jsonl"
+    _helper("launched_run")._rewritten(pinned.state_root / "runs", chain_file, run, *left_out, alike=alike, **fields)
+
+
 def _bad_profile(pinned: _Pinned, run: dict) -> None:
-    path = pinned.state_root / "runs" / f"{run['run_id']}.json"
-    path.write_text(json.dumps(dict(run, gate_profile="sample-profile")), encoding="utf-8")
+    _rewritten(pinned, run, alike=True, gate_profile="sample-profile")
+
+
+def _no_checkout(pinned: _Pinned, run: dict) -> None:
+    _rewritten(pinned, run, "checkout", alike=True)
 
 
 def _not_json(pinned: _Pinned, run: dict) -> None:
@@ -661,7 +692,9 @@ _RECOMPUTED = {
         "unreadable",
         f"test-review-{_FIRST}.md",
     ),
-    "a-run-record-of-no-profile-ucg-knows": ("light", _bad_profile, "unreadable", "'sample-profile'"),
+    "a-run-of-no-profile-ucg-knows": ("light", _bad_profile, "unreadable", "'sample-profile'"),
+    # The start reads its own project's files, and the folders as the segment record holds them.
+    "a-run-that-names-no-checkout": ("light", _no_checkout, "advance", ""),
 }
 # Each case of what the segment record holds: the workflow values the launch recorded, the profile, the outcome and
 # what its reasons must name.
@@ -706,24 +739,24 @@ def _start_beside_other_sources(case: str, pinned: _Pinned) -> dict:
     """The entry of the second story's start in the run of `case`, after the first story's."""
     segment, between = pinned.segment, case == "light-between-two-production-runs"
     pinned.assess(_FIRST, nfr="FAIL")
-    if between:
-        pinned.launched(profile="production", session_id=_OTHER_SESSION)
-    else:
+    if not between:
         away = _away(pinned.repo)
         pinned.gate(_FIRST, "FAIL")
         pinned.swept(_FIRST, "scope=scoped")
         pinned.swept(_FIRST, folder=Path(away[_IMPL]))
         pinned.gate(_FIRST, folder=Path(away["trace_output_dir"]))
         pinned.assess(_FIRST, folder=Path(away["test_artifacts"]))
-    pinned.launched(profile=_OTHER_SOURCES[case])
-    if between:
-        pinned.launched(profile="production", session_id="third-sample-session")
+    own = pinned.launch(profile=_OTHER_SOURCES[case])
+    # One process launches the three, so no launch closes another's run.
+    others = [pinned.launch(profile="production", session_id=session) for session in (_OTHER_SESSION, "third-sample-session")] if between else []
+    pinned.made(*others[:1], own, *others[1:])
     pinned.made(pinned.start(_FIRST))
     if case == "production-after-a-segment-that-recorded-other-folders":
         # A re-pin inside the run opens the next segment, whose record names folders of its own.
         segment, segments = _LATER, pinned.state_root / "segments"
         shutil.copytree(segments / pinned.segment, segments / segment)
         _append(segments / segment / "segment.jsonl", {"entry": "workflow-values", "workflow_values": away})
+        _append(pinned.state_root / "tip" / f"{segment}.jsonl", {**pinned.entries()[0], "segment": segment})
     # The story loop's own call names a trace output folder too, and `.current-story` a story.
     named = pinned.repo / "sample-named-in-the-call"
     pinned.gate(_FIRST, "CONCERNS", folder=named)
@@ -781,6 +814,37 @@ def test_previous_outcome_recorded(case, launch_repository, tmp_path):
         assert named in " ".join(held["reasons"]), held
     # Whatever the outcome reads, the start stands and turns no RED.
     assert entry["reds"] == []
+
+
+# Each change of a run's record that its launch entry does not hold: the fields left out and those that change.
+_LOST_RECORDS = {
+    "a-run-record-of-no-profile-ucg-knows": ((), {"gate_profile": "sample-profile"}),
+    "a-run-record-that-names-no-checkout": (("checkout",), {}),
+}
+
+
+@pytest.mark.parametrize("case", list(_LOST_RECORDS))
+def test_a_start_whose_run_record_was_changed(case, launch_repository, tmp_path):
+    output = launch_repository.repo / "_bmad-output"
+    artifacts = output / "test-artifacts"
+    values = {"trace_output_dir": str(artifacts / "traceability"), "test_artifacts": str(artifacts), _IMPL: str(output / "implementation-artifacts")}
+    pinned = _Pinned(launch_repository, tmp_path, values)
+    pinned.gate(_FIRST)
+    pinned.swept(_FIRST)
+    run = pinned.launched()
+    pinned.made(pinned.start(_FIRST))
+    [first] = pinned.starts()
+    assert (first["run_id"], first["reds"]) == (run["run_id"], [])
+    left_out, fields = _LOST_RECORDS[case]
+    _rewritten(pinned, run, *left_out, alike=False, **fields)
+    pinned.session(pinned.start(_SECOND))
+    second = pinned.starts()[-1]
+    # The launch entry says whose run it is and how its stories are judged, and what the start is RED for is the record.
+    assert (second["story"], second["run_id"]) == (_SECOND, run["run_id"])
+    assert (second["story_outcome"]["story"], second["story_outcome"]["outcome"]) == (_FIRST, "advance"), second["story_outcome"]
+    [red] = second["reds"]
+    [field] = [*left_out, *fields]
+    assert red["check"] == "run_record" and [told["field"] for told in red["inputs"]["differences"]] == [field]
 
 
 # ---------------------------------------------------------------------------
@@ -1032,15 +1096,21 @@ def _newer_pin(pinned: _Pinned) -> Path:
 # Each thing that keeps a start from being recorded, and what the refusal must say beside the file it names.
 _STOPPED = {
     "no-current-segment": (_no_segment_record, "run preflight_check.py"),
-    "a-tip-record-that-is-no-log": (_in_tip_record(b"sample\n"), "put its lines back as UCG wrote them, outside the session"),
+    "a-tip-record-that-is-no-log": (_in_tip_record(b"sample\n"), "is lost: line 1 is not a whole entry"),
     "a-tip-record-of-a-newer-release": (_in_tip_record(b'{"schema":2}\n'), "install that release or a later one"),
-    "a-tip-record-that-is-a-folder": (_folder_in_its_place, "it is no regular file"),
+    "a-tip-record-that-is-a-folder": (_folder_in_its_place, "is lost: it is no regular file"),
     "a-pin-of-a-newer-release": (_newer_pin, "install that release or a later one"),
     "a-story-id-no-record-can-hold": (None, "'utf-8' codec can't encode"),
 }
-# The cases whose cause is the tip record the entry would go to, which does not read: the start stops for it, and its
-# line names the record and its restore.
-_STOPS_THE_START = ("a-tip-record-that-is-no-log", "a-tip-record-of-a-newer-release", "a-tip-record-that-is-a-folder")
+# Those that keep the start from being armed too, and words of each reason it then gives.
+_REASONS_BESIDE = {
+    "no-current-segment": ["pin-mismatch: the pin is not the one UCG's records say was written", "UCG hook command is not in the kernel start form"],
+    "a-pin-of-a-newer-release": ["a newer UCG release wrote this record"],
+}
+# The cases whose cause is the tip record the entry would go to. One a newer release wrote in stops the start for the count of
+# failed rounds, whose line names the record and its restore; the others are lost, which is a RED of its own.
+_STOPS_THE_START = ("a-tip-record-of-a-newer-release",)
+_LOSES_THE_RECORD = ("a-tip-record-that-is-no-log", "a-tip-record-that-is-a-folder")
 
 
 @pytest.mark.parametrize("case", list(_STOPPED))
@@ -1060,8 +1130,19 @@ def test_refused_where_the_start_cannot_be_recorded(case, launch_repository, tmp
         assert says in said[0] and str(path) in said[0], said[0]
         assert (pinned.tip_file().read_bytes() if pinned.tip_file().is_file() else None) == held
         return
+    if case in _LOSES_THE_RECORD:
+        manifest = json.loads(done.stdout)
+        [reason] = manifest["reasons"]
+        assert (done.returncode, manifest["armed"], manifest["checks"]["story"]["route"]) == (1, False, "story-boundary"), done.stderr
+        assert said == [] and reason.startswith(f"lost-tip-record: the tip record of the segment, {path}, {says}"), reason
+        assert "a tip ruling in `/ucg-resolve`" in reason, reason
+        assert (pinned.tip_file().read_bytes() if pinned.tip_file().is_file() else None) == held
+        return
     assert (done.returncode, done.stdout) == (1, ""), done.stderr
-    assert len(said) == 1 and said[0].startswith("UltraCode-Goal: preflight_check.py could not record the story start: "), done.stderr
+    # Beside that line, each reason the start is not armed for, which no manifest on stdout gives.
+    reasons = _REASONS_BESIDE.get(case, [])
+    assert len(said) == 1 + len(reasons) and all(words in line for line, words in zip(said[1:], reasons)), done.stderr
+    assert said[0].startswith("UltraCode-Goal: preflight_check.py could not record the story start: "), done.stderr
     assert says in said[0] and said[0].endswith("Then make the same call again."), said[0]
     if case not in ("no-current-segment", "a-story-id-no-record-can-hold"):
         assert str(path) in said[0], said[0]
@@ -1081,20 +1162,128 @@ def test_a_damaged_record_the_run_has_no_part_in(launch_repository, tmp_path):
     assert _told(pinned.starts()[-1]["story_outcome"]) == _AFTER_FIRST
 
 
+def _guard():
+    """The guard hook's module, loaded inside a test's body."""
+    spec = importlib.util.spec_from_file_location("sample_guard", _SCRIPTS / "hooks" / "guard_pretooluse.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _plain(held):
+    """`held` with no process of an entry in it."""
+    if isinstance(held, dict):
+        return {name: _plain(value) for name, value in held.items() if name not in ("pid", "start_time")}
+    return [_plain(value) for value in held] if isinstance(held, (list, tuple)) else held
+
+
+def _readings(pinned: _Pinned, run: dict, guard) -> dict:
+    """What each reader of the tip record makes of it, the process of each entry aside."""
+    records = _records()
+    import remediation_commit
+    import resolve_write
+    import run_launch
+    from lib import boundary, branch_tips, launch_steps, segment_summary
+
+    common, segment = Path(os.path.realpath(pinned.common_dir)), pinned.segment
+    entries, whole = records.run_entries(common, run), launch_steps.tip_record(common, segment)
+    stands, open_incidents = branch_tips.tip_stands(whole.entries, [])
+    [launch] = [json.loads(line) for line in (common / "ucg" / "run-history.jsonl").read_text(encoding="utf-8").splitlines()]
+    seen = {
+        "tip-entries": records.tip_entries(common, segment),
+        "run-entries": entries,
+        "current-story": records.current_story(common, {"session_id": "sample-session"}, None),
+        "stories-started": records.stories_started(entries),
+        "previous-story": [records.previous_story(entries, story) for story in (_FIRST, _SECOND, _THIRD)],
+        "gated-stories": records.gated_stories(common, segment),
+        "starts-with-entries": list(records.starts_with_entries(common, run, [_FIRST, _SECOND, _THIRD])),
+        "failed-rounds": [
+            list(records.failed_rounds(common, segment, story, fix_round="review", route="IMPLEMENT", epic_tip=None)[:3]) for story in (_FIRST, _SECOND)
+        ],
+        "the-guards-open-story": guard._unclosed_story(guard._run_entries(str(common), run)),
+        "tip-record": [whole.entries, whole.lost, whole.untold],
+        "tip-incidents": [branch_tips.tip_incidents(whole.entries), open_incidents],
+        "tip-stands": {ref: [stand.base, stand.seen, stand.there] for ref, stand in stands.items()},
+        "judged-tips": [branch_tips.judged_tips(entry) for entry in whole.entries],
+        "starts-of-the-listing": [[start.segment, start.entry, start.rounds] for start in resolve_write._starts_in(common, segment)],
+        "closing-of-the-run": run_launch._closing(common, launch, run),
+        "starts-of-the-epic": [run_launch._starts_a_story_of("61", entry) for entry in whole.entries],
+        "remediation": run_launch._remediation(common, segment, "61"),
+        "breaks-and-rearms": run_launch._breaks_and_rearms(common, segment, "61"),
+        "a-start-of-the-session": remediation_commit._story_started(common, segment, "sample-session", records.Process(1, 1, "claude", 1)),
+        "open-story-of-the-declaration": boundary._open_story(common, launch),
+        "count-of-the-declaration": boundary._counted(common, segment),
+        "keys-found": segment_summary._keys_found(segment_summary._told_by(common, segment)[0]),
+    }
+    return {name: _plain(value) for name, value in seen.items()}
+
+
+@pytest.mark.parametrize("case", ["null", "neither-key"])
+def test_each_reader_takes_an_entry_with_and_without_a_process(case, launch_repository, tmp_path):
+    pinned = _Pinned(launch_repository, tmp_path)
+    pinned.gate(_FIRST)
+    pinned.swept(_FIRST)
+    printed = pinned.made(pinned.launch(), pinned.start(_FIRST), pinned.start(_SECOND), pinned.start(_SECOND, "--fix-round", "review"))
+    run, process = printed[0]["run"], {"pid": pinned.seen.pid, "start_time": pinned.seen.start_time}
+    assert [{name: entry.get(name) for name in process} for entry in pinned.starts()] == [process] * 3
+    guard = _guard()
+    told = _readings(pinned, run, guard)
+    # No reader passed them over.
+    assert told["current-story"] == told["the-guards-open-story"] == told["open-story-of-the-declaration"] == _SECOND
+    assert told["gated-stories"] == {_FIRST: "advance"} and len(told["keys-found"]) == len(told["starts-of-the-listing"]) == 3
+    # The same record with entries that name no process, as an earlier build wrote them or a start that cannot tell it does.
+    entries = [{**entry, "pid": None, "start_time": None} if entry["entry"] == "story-start" else entry for entry in pinned.entries()]
+    if case == "neither-key":
+        entries = [_plain(entry) for entry in entries]
+    pinned.tip_file().write_text("".join(json.dumps(entry) + "\n" for entry in entries), encoding="utf-8")
+    assert _readings(pinned, run, guard) == told
+    assert _records().latest_process(pinned.common_dir, run) == (run["pid"], run["start_time"])
+    # And the calls that read the record go through beside them.
+    pinned.made(pinned.start(_THIRD), pinned.call("run_launch.py", "--end"))
+    last, closing = [entry for entry in pinned.entries() if entry["entry"] in ("story-start", "closing")][-2:]
+    assert (last["story"], last["pid"], closing["entry"], closing["run_id"]) == (_THIRD, pinned.seen.pid, "closing", run["run_id"])
+
+
+# A call whose slot is there and whose `claude` process is not known.
+_TELLS = "    return _Call(common_dir, ucg_records.take_handoff(common_dir, walk, old=True), walk.ancestor)\n"
+_TELLS_NONE = "    return _Call(common_dir, ucg_records.take_handoff(common_dir, walk, old=True), None)\n"
+
+
+def test_a_start_that_cannot_tell_its_process_names_none(launch_repository, tmp_path, monkeypatch):
+    scripts = tmp_path / "sample-kernel" / "scripts"
+    shutil.copytree(_SCRIPTS, scripts, ignore=shutil.ignore_patterns("__pycache__", "tests"))
+    source = (scripts / "preflight_check.py").read_text(encoding="utf-8")
+    assert source.count(_TELLS) == 1
+    (scripts / "preflight_check.py").write_text(source.replace(_TELLS, _TELLS_NONE), encoding="utf-8")
+    monkeypatch.setitem(globals(), "_SCRIPTS", scripts)
+    launch = functools.partial(launch_repository.run, script=scripts / "preflight_check.py")
+    pinned = _Pinned(types.SimpleNamespace(**{**vars(launch_repository), "run": launch}), tmp_path)
+    pinned.launched()
+    done = pinned.session(pinned.start(_FIRST)).done
+    entry = pinned.starts()[-1]
+    assert (entry["story"], entry["pid"], entry["start_time"]) == (_FIRST, None, None), done.stderr
+
+
 def test_a_start_beside_a_lost_tip_record(launch_repository, tmp_path):
     pinned = _Pinned(launch_repository, tmp_path)
     shutil.rmtree(pinned.tip_file().parent)
-    pinned.made(pinned.start(_FIRST))
-    # With no segment-open entry to name the branches, the one checked out is the one it tells.
-    [entry] = pinned.entries()
-    assert (entry["story"], entry["tips"]) == (_FIRST, {_EPIC_BRANCH: pinned.tip(_EPIC_BRANCH)})
+    done = pinned.session(pinned.start(_FIRST)).done
+    [manifest] = _printed(done.stdout)
+    [reason] = manifest["reasons"]
+    assert (done.returncode, manifest["armed"]) == (1, False) and reason.startswith("lost-tip-record: "), done.stderr
+    # No record is begun in its place: one that knows nothing of what the branches did would pass at the next start.
+    assert not pinned.tip_file().parent.exists()
 
 
 def test_a_pin_that_cannot_be_read_is_recorded_as_none(launch_repository, tmp_path):
     pinned = _Pinned(launch_repository, tmp_path)
     pinned.pin_file.write_text(json.dumps(dict(pinned.pin, manifest="sample")), encoding="utf-8")
-    pinned.made(pinned.start(_FIRST))
-    assert pinned.starts()[-1]["pin_digest"] is None
+    done = pinned.session(pinned.start(_FIRST)).done
+    # The start is not armed, for the pin alone, whose copy 1 the pin library reads as broken, and still leaves its entry.
+    [manifest] = _printed(done.stdout)
+    assert (done.returncode, manifest["armed"]) == (1, False), done.stderr
+    entry = pinned.starts()[-1]
+    assert entry["pin_digest"] is None and [red["check"] for red in entry["reds"]] == ["pin", "damaged_pin"], entry
 
 
 # ---------------------------------------------------------------------------
