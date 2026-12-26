@@ -11,6 +11,7 @@
 - `told` runs a kernel script below an audit hook and returns what the process did: each file it opened and how, and
   each other event the hook saw.
 - `within` ends a block that still runs after a number of seconds, a read that waits on a pipe in it among them.
+- `on_a_stack_of` makes a call on a stack of a size of its own, for what depends on how deep Python's JSON reader goes.
 
 The kernel's modules are loaded inside the functions, never at file level. Every name, key and value is invented.
 
@@ -19,12 +20,14 @@ Stdlib only.
 
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
 import json
 import os
 import signal
 import subprocess
 import sys
+import threading
 import types
 from pathlib import Path
 
@@ -85,6 +88,18 @@ def within(seconds: float):
     finally:
         signal.setitimer(signal.ITIMER_REAL, 0)
         signal.signal(signal.SIGALRM, held)
+
+
+def on_a_stack_of(mebibytes: int, call):
+    """What `call` gives, or raises, in a thread with a stack of that size. From Python 3.14 on, the JSON reader goes as deep
+    as the stack it runs on lets it before it raises RecursionError, and a process has the stack `ulimit -s` gives it, which
+    is another on another machine."""
+    held = threading.stack_size(mebibytes << 20)
+    try:
+        with concurrent.futures.ThreadPoolExecutor(1) as pool:
+            return pool.submit(call).result()
+    finally:
+        threading.stack_size(held)
 
 
 def at(second: int) -> str:

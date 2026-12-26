@@ -56,8 +56,9 @@ takes for ``true``. The layers, in the order they are told:
 - each file and each JSON text a ``--settings`` option of the process gives.
 
 A file that is absent holds nothing. One that is there and is no regular file,
-cannot be read, is no JSON or holds no object gives a line that names it and says
-why. A file that starts with a byte order mark is read.
+cannot be read, is no JSON, nests it too deep (``ucg_records.text_nested_too_deep``)
+or holds no object gives a line that names it and says why. A file that starts with
+a byte order mark is read.
 
 The options are those of the process alone, not of one above it. ``--settings``
 and ``--setting-sources`` take the word after them, or what follows ``=``;
@@ -150,12 +151,12 @@ TWO_GUARDS_WAY_OUT = "take UCG's hook entries out of that file by hand, in a ter
 
 def _object(text: str) -> dict:
     """The JSON object `text` holds. Raises record_io.RecordError, with no word of `text` or of the JSON reader in it."""
+    if ucg_records.text_nested_too_deep(text):
+        raise record_io.RecordError(ucg_records.NESTED_TOO_DEEP)
     try:
         held = json.loads(text)
     except ValueError:
         raise record_io.RecordError("it holds no JSON UCG reads") from None
-    except RecursionError:
-        raise record_io.RecordError("its JSON is nested too deep to read") from None
     if not isinstance(held, dict):
         raise record_io.RecordError("it holds no JSON object")
     return held
@@ -408,17 +409,20 @@ _TEXT_AHEAD = re.compile(rf"(?:^|(?<=\s)){_SETTINGS_OPTION}[=\s]\s*(?=\{{)")
 def _split(line: str) -> list[str]:
     """The words of `line`, as `ps` printed it: split at white space, and the JSON text a `--settings` gives taken whole.
     Where such a text does not parse, no word after it can be told from its own: that option with a value that does not
-    parse either is the last of the words, and none of the text is among them."""
+    parse either is the last of the words, and none of the text is among them. A text nested too deep is taken for one
+    that does not parse, since it depends on the Python and on the stack whether it does."""
     words: list[str] = []
     at = 0
     while (option := _TEXT_AHEAD.search(line, at)) is not None:
         words += line[at : option.start()].split()
         try:
-            _, end = json.JSONDecoder().raw_decode(line, option.end())
+            _, at = json.JSONDecoder().raw_decode(line, option.end())
         except (ValueError, RecursionError):
             return [*words, _SETTINGS_OPTION, "{"]
-        words += [_SETTINGS_OPTION, line[option.end() : end]]
-        at = end
+        text = line[option.end() : at]
+        if ucg_records.text_nested_too_deep(text):
+            return [*words, _SETTINGS_OPTION, "{"]
+        words += [_SETTINGS_OPTION, text]
     return words + line[at:].split()
 
 

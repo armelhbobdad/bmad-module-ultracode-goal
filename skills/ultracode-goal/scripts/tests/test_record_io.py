@@ -62,6 +62,8 @@ from pathlib import Path
 
 import pytest
 
+import summary_records
+
 _SCRIPTS = Path(__file__).resolve().parents[1]
 _SKILLS = _SCRIPTS.parents[1]
 _HELPER_FILE = _SCRIPTS / "lib" / "record_io.py"
@@ -1262,7 +1264,7 @@ def test_cut_lines_read_and_damage_refused(case, tmp_path, capsys):
 # ---------------------------------------------------------------------------
 
 # Deeper than Python's JSON reader goes on each version the kernel runs on: about 1,000 levels on 3.11, and on 3.14 and
-# 3.15, on the C stack, near 65,000.
+# 3.15, on a C stack of 8 MiB, near 65,000.
 _PAST_THE_READER = 200_000
 _NOTE = b'{"schema": 1, "entry": "sample-note"}\n'
 
@@ -1280,7 +1282,7 @@ def test_a_line_nested_past_what_json_reads_is_one_that_does_not_read(reader, tm
     log = tmp_path / "step-log.jsonl"
     log.write_bytes(_NOTE + b"\n" + _nested(_PAST_THE_READER) + _NOTE)
     with pytest.raises(record_io.RecordError) as raised:
-        record_io.read_lines(log, schema=1, operator=reader == "operator")
+        summary_records.on_a_stack_of(8, lambda: record_io.read_lines(log, schema=1, operator=reader == "operator"))
     assert str(raised.value) == f"{log}: line 3 is not a whole entry, and no cut-line entry right after it names it"
 
 

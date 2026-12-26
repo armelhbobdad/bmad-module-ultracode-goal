@@ -16,6 +16,8 @@ session's `claude` process and its mods folder.
 - `test_a_layer_that_does_not_read`, `test_a_file_that_starts_with_a_byte_order_mark`,
   `test_the_folder_of_managed_drop_ins` and `test_no_home_folder`: what is told
   of a settings file that is there and does not read, and of one that does.
+  `test_a_text_is_read_as_deep_on_every_stack`: how deep a settings text may
+  nest, in a file and in an option, whatever Python's JSON reader could read.
 - `test_the_words_of_a_command_line` and `test_a_command_line_that_does_not_read`:
   the options of a `claude` process, from the entry `/proc` gives of it.
   `test_the_words_ps_prints`, `test_a_ps_that_gives_no_words`,
@@ -439,6 +441,24 @@ def test_nothing_is_there(layers):
     assert layers.asked() == ([], [])
 
 
+def _nested(levels: int) -> str:
+    """A settings text that switches every hook off, nested `levels` deep, the object itself the first."""
+    return '{"disableAllHooks": true, "sample": ' + "[" * (levels - 1) + "]" * (levels - 1) + "}"
+
+
+@pytest.mark.parametrize("mebibytes", [8, 64])
+def test_a_text_is_read_as_deep_on_every_stack(mebibytes, layers):
+    layer, path = layers.files[-1]
+    for text, read in ((_nested(500), True), (_nested(501), False), (_nested(100_000), False), ('{"sample": ' * 100_000, False)):
+        path.write_text(text, encoding="utf-8")
+        layers.started_with("--settings", text)
+        process = layers.records.Process(_PID, 1, "claude", 7001)
+        found, unread = summary_records.on_a_stack_of(mebibytes, lambda: layers.module.silencers(layers.root, process))
+        held, why = {"disableAllHooks": True}, "its JSON is nested too deep to read"
+        assert found == ([*_found(layer, path, held), *_found("--settings text", None, held)] if read else []), len(text)
+        assert unread == ([] if read else [f"the {layer} settings were not read: {path}: {why}", f"{_IN_FULL}{_NO_JSON.partition(':')[0]}: {why}"])
+
+
 def test_a_file_that_starts_with_a_byte_order_mark(layers):
     named = layers.start / "sample.json"
     for _layer, path in [*layers.files, ("", named)]:
@@ -637,6 +657,8 @@ _PS_LINES = {
     "a-prompt-that-holds-one-after-a-lone-double-dash": ("claude -- explain what --bare does", [], []),
     "a-word-that-ends-with-an-option": (f"claude x--settings {_TEXT}", [], []),
     "a-text-nested-too-deep": ("claude --bare --settings " + '{"sample": ' * 100_000 + " --safe-mode", _options("--bare"), [f"{_IN_FULL}{_NO_JSON}"]),
+    "a-whole-text-as-deep-as-is-read": (f"claude --settings {_nested(500)} --safe-mode", [*_IN_TEXT[:1], *_options("--safe-mode")], []),
+    "a-whole-text-one-level-deeper": (f"claude --bare --settings {_nested(501)} --safe-mode", _options("--bare"), [f"{_IN_FULL}{_NO_JSON}"]),
     "a-relative-path": ("claude --settings sample.json", [], [f"{_IN_FULL}the file its `--settings` names, sample.json: the folder the session started in cannot be told"]),
 }
 

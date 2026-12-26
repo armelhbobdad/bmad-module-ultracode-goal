@@ -238,7 +238,9 @@ way on, ``separate_clone`` is the first of them. The words name no address of a 
 
 ``read_regular`` reads the bytes of a record for these and the other readers of the
 library: of a regular file alone, looked at once it is open, so a pipe put in the
-place of a record holds no script and no hook.
+place of a record holds no script and no hook. ``text_nested_too_deep`` is the bound
+past which a reader that says why it reads no JSON text calls it nested too deep, the
+same on each Python and on every stack.
 
 Stdlib only, and, inside the functions that need them, ``lib/vocab.py`` for that
 bound and the step-log kinds that restart a story's count of failed rounds,
@@ -1276,11 +1278,40 @@ def record_fault(common_dir: str | os.PathLike, entry: dict) -> RecordFault | No
     return RecordFault(path, differences, unread)
 
 
+# The deepest a JSON text nests its lists and objects where a reader says why it does not read one: a text past it is
+# NESTED_TOO_DEEP. A bound of UCG's own, since the depth at which json.loads raises RecursionError is the interpreter's, and
+# from Python 3.14 on the stack's too: some 990 levels on 3.11, 10,000 on 3.12 and 3.13, and on 3.14 and 3.15 65,000 on a
+# stack of 8 MiB, and more on a larger one.
+_JSON_LEVELS = 500
+NESTED_TOO_DEEP = "its JSON is nested too deep to read"
+# What tells the depth of a JSON text: a bracket, and a string, one that is cut short too, whose brackets are none.
+_STRING_OR_BRACKET = re.compile(r'"[^"\\]*(?:\\.[^"\\]*)*"?|[][{}]', re.DOTALL)
+
+
+def text_nested_too_deep(text: str) -> bool:
+    """Whether the JSON text `text` opens lists and objects more than _JSON_LEVELS deep. Told by its brackets before any
+    reader parses it, so the answer is the same on each Python and on every stack."""
+    if text.count("[") + text.count("{") <= _JSON_LEVELS:
+        return False
+    depth = 0
+    for found in _STRING_OR_BRACKET.finditer(text):
+        if found[0] in ("[", "{"):
+            depth += 1
+            if depth > _JSON_LEVELS:
+                return True
+        elif found[0] in ("]", "}"):
+            depth -= 1
+    return False
+
+
 def _differences(data: bytes, entry: dict) -> tuple[list[dict], str | None]:
     """What a run record holding `data` differs from the launch entry `entry` in, and the words for what else keeps it from
     being read, as a RecordFault holds the two."""
     try:
-        record = json.loads(data.decode("utf-8"))
+        text = data.decode("utf-8")
+        if text_nested_too_deep(text):
+            return [], NESTED_TOO_DEEP
+        record = json.loads(text)
         if not isinstance(record, dict):
             return [], "it holds no JSON object"
         differences = [
@@ -1293,8 +1324,6 @@ def _differences(data: bytes, entry: dict) -> tuple[list[dict], str | None]:
         return [], "it is no UTF-8 text"
     except ValueError:
         return [], "it holds no JSON UCG reads"
-    except RecursionError:
-        return [], "its JSON is nested too deep to read"
 
 
 def _json_text(held: dict, name: str) -> str | None:

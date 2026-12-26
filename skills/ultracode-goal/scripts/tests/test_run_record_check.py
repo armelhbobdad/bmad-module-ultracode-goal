@@ -35,7 +35,8 @@ session belongs to, and fails where the record is not the one the launch wrote.
   repository ignores the settings file a launch arms.
   `test_no_retry_over_a_settings_file_nothing_ignores`: where nothing ignores it,
   the driver spawns none after the first, and names that file.
-- `test_every_refused_record_is_told`, `test_the_session_and_its_run`,
+- `test_every_refused_record_is_told`, `test_a_record_nested_too_deep_on_every_stack`,
+  `test_the_session_and_its_run`,
   `test_a_session_whose_only_record_is_lost` and `test_no_read_waits_on_a_pipe`:
   the two functions of `lib/ucg_records.py` the check is made of, against the
   ones every other reader of a run record asks.
@@ -972,6 +973,19 @@ def test_every_refused_record_is_told(runs):
     # The sweep met both: a record as written, one changed where the entry repeats nothing, and every other.
     assert "as-written" in taken and "claude_code_version-as-null" in taken and "no-claude_code_version" in taken
     assert len(refused) > 60 and {*(f"no-{field}" for field in records.LAUNCH_FIELDS)} <= set(refused)
+
+
+@pytest.mark.parametrize("mebibytes", [8, 64])
+def test_a_record_nested_too_deep_on_every_stack(mebibytes, runs):
+    """The word for it is the same whether Python's JSON reader could read the record there or not."""
+    run = runs.launch("2026-01-01T00:00:00Z")
+    entry = _entry_of(runs, run)
+    for levels in (501, 100_000):
+        runs.rewrite(run, "[" * levels + "]" * levels)
+        fault = summary_records.on_a_stack_of(mebibytes, lambda: _records().record_fault(runs.common_dir, entry))
+        assert fault == (runs.record_file(run), [], "its JSON is nested too deep to read"), levels
+    runs.rewrite(run, "[" * 500 + "]" * 500)
+    assert _records().record_fault(runs.common_dir, entry) == (runs.record_file(run), [], "it holds no JSON object")
 
 
 @pytest.mark.parametrize(
