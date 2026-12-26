@@ -78,6 +78,7 @@ from launched_run import (
     _THIRD,
     _copy_of_scripts,
     _git_helper,
+    _key_dropped,
     _Pinned,
     _printed,
     _records,
@@ -559,8 +560,7 @@ def _closed_by_hand(pinned: _Pinned, monkeypatch) -> None:
 
     assert vocab.RED_KINDS[_KIND] == {"overridable": False}
     assert launch_steps.red_overridable(_RED_ID) is False and launch_steps.red_closes(_common(pinned)) == {}
-    with monkeypatch.context() as patched:
-        patched.delitem(vocab.RED_KINDS, _KIND)
+    with _key_dropped(vocab.RED_KINDS, _KIND):
         assert list(launch_steps.red_closes(_common(pinned))) == [_RED_ID]
     # From a session of its own, since one whose run started a story records no answer in the middle of it.
     done = pinned.session(_write(pinned, f"red: {_RED_ID}\nSample ruling.\n", kind="red-close", session_id="sample-answering")).done

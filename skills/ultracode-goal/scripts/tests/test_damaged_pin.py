@@ -85,6 +85,7 @@ from launched_run import (
     _copy_of_scripts,
     _entry_of_the_end,
     _git_helper,
+    _key_dropped,
     _records,
 )
 from test_assert_armed_kernel_form import _eight_x_settings, _with_hook_env
@@ -788,7 +789,7 @@ def test_only_ruling_clears(case, damage, pin):  # noqa: F811
     _passes(_start(pinned, story=_SECOND))
 
 
-def test_close_does_not_clear(pin, monkeypatch):  # noqa: F811
+def test_close_does_not_clear(pin):  # noqa: F811
     pinned = pin()
     _DAMAGES["the-state-roots-history-copy-gone"][0](pinned)
     first = _told(_start(pinned))
@@ -803,8 +804,7 @@ def test_close_does_not_clear(pin, monkeypatch):  # noqa: F811
 
     assert vocab.RED_KINDS[_KIND] == {"overridable": False}
     assert launch_steps.red_overridable(_RED_ID) is False and launch_steps.red_closes(_common(pinned)) == {}
-    with monkeypatch.context() as patched:
-        patched.delitem(vocab.RED_KINDS, _KIND)
+    with _key_dropped(vocab.RED_KINDS, _KIND):
         assert list(launch_steps.red_closes(_common(pinned))) == [_RED_ID]
     # The step that writes a close refuses this one.
     done = pinned.session(_write(pinned, f"red: {_RED_ID}\nSample ruling.\n", kind="red-close")).done

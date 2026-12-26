@@ -15,6 +15,8 @@ armed. Every launch runs on the shared launch fixture, `launch_repository` in
   that record it: the end of a run and a launch that finds its process gone.
 - `_LOST_RECORDS` is each record of a run that names a checkout or a gate
   profile its launch entry does not, or none, which reads as a lost one.
+- `_key_dropped` takes a key out of a module's table for the length of a block,
+  and leaves the table in its own order for the tests that come after.
 
 Every name, key and value is invented.
 
@@ -23,6 +25,7 @@ Stdlib only.
 
 from __future__ import annotations
 
+import contextlib
 import json
 import re
 import shlex
@@ -273,6 +276,21 @@ def _records():
     from lib import ucg_records
 
     return ucg_records
+
+
+@contextlib.contextmanager
+def _key_dropped(table: dict, key: str):
+    """Inside the block, `table` holds no `key`; after it, all it held before, in the same order.
+
+    The dict itself is changed, since other modules hold it too. The undo of `monkeypatch.delitem` would put the key
+    back as the last one, and every later test of the process would read the table in that order."""
+    held = list(table.items())
+    del table[key]
+    try:
+        yield
+    finally:
+        table.clear()
+        table.update(held)
 
 
 def _append(path: Path, entry: dict) -> None:

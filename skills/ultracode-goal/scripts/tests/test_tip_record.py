@@ -63,7 +63,7 @@ from pathlib import Path
 
 import pytest
 
-from launched_run import _EPIC, _FIRST, _SCRIPTS, _SECOND, _THIRD, _append, _Driven, _git_helper, _records
+from launched_run import _EPIC, _FIRST, _SCRIPTS, _SECOND, _THIRD, _append, _Driven, _git_helper, _key_dropped, _records
 from test_epic_close import _Closable
 from test_pin_check import _ESCALATE_FIRST, _Seen
 from test_resolve_write import _by_hand, _declaration, _launches, _write
@@ -1944,7 +1944,7 @@ def _open_escalation(pinned: _Epics) -> None:
     (pinned.impl / f"escalation-{_FIRST}.json").write_text(json.dumps(body), encoding="utf-8")
 
 
-def _no_close_takes_it(pinned: _Epics, monkeypatch) -> None:
+def _no_close_takes_it(pinned: _Epics) -> None:
     """A close in the step log that names a RED of the kind, as the step that closes a preflight RED writes one, is one no
     reader takes, for what the table of RED kinds says of the kind; and that step refuses to write it."""
     _records()
@@ -1956,8 +1956,7 @@ def _no_close_takes_it(pinned: _Epics, monkeypatch) -> None:
     _by_hand(pinned, json.dumps({**entry, "answer": f"red: {red}\n{_WORDS}", "records": []}) + "\n")
     assert vocab.RED_KINDS.get(_LOST_KIND) == {"overridable": False}
     assert launch_steps.red_overridable(red) is False and launch_steps.red_closes(common) == {}
-    with monkeypatch.context() as patched:
-        patched.delitem(vocab.RED_KINDS, _LOST_KIND)
+    with _key_dropped(vocab.RED_KINDS, _LOST_KIND):
         assert list(launch_steps.red_closes(common)) == [red]
     done = pinned.session(_write(pinned, f"red: {red}\n{_WORDS}", kind="red-close")).done
     assert done.returncode == 2 and f"the RED {red} is an integrity RED, of a kind no close drops" in done.stderr, done.stderr
@@ -1980,7 +1979,7 @@ _NOT_LOST = ("of-a-newer-release", "a-last-line-cut-off")
 
 
 @pytest.mark.parametrize("case", [*_LOST, *_FAIL_CLOSED, *_NOT_LOST])
-def test_missing_record_red(case, launch_repository, tmp_path, monkeypatch):
+def test_missing_record_red(case, launch_repository, tmp_path):
     limit = {"max_failed_rounds": 2 if case.startswith("past") else 1} if "limit" in case else None
     pinned = _Epics(launch_repository, tmp_path, values=limit)
     if case.startswith("past"):
@@ -2040,7 +2039,7 @@ def test_missing_record_red(case, launch_repository, tmp_path, monkeypatch):
         route = "decision-pending"
     _red_that_changes_nothing(pinned, why, *more, route=route)
     if case == "a-close-in-the-step-log-that-names-it":
-        _no_close_takes_it(pinned, monkeypatch)
+        _no_close_takes_it(pinned)
     if case == "a-call-that-starts-no-story":
         _red_that_changes_nothing(pinned, why, "--no-start")
         _red_that_changes_nothing(pinned, why, story=None, route=None)

@@ -10,6 +10,9 @@
 
 - `test_every_integrity_kind_has_its_exits`: the two tables hold the same kinds,
   in the same order, and the guard's copy of the first one too.
+- `test_a_dropped_kind_leaves_the_order_as_it_was`: a kind that a test takes out
+  of the table for a while comes back in its place, also where an error ends the
+  block; the undo of `monkeypatch.delitem` puts it last.
 - `test_the_texts_hold_the_list`: each text that speaks of an integrity RED holds
   the whole list, each kind with what ends it, and no other text does; a table
   with a kind more, or with other exits for one, is a list no text holds.
@@ -24,13 +27,14 @@ Stdlib + pytest only.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import types
 from pathlib import Path
 
 import pytest
 
-from launched_run import _SCRIPTS, _records
+from launched_run import _SCRIPTS, _key_dropped, _records
 
 _REPO = _SCRIPTS.parents[2]
 _FINALIZE = _REPO / "skills" / "ultracode-goal" / "references" / "finalize.md"
@@ -59,6 +63,27 @@ def test_every_integrity_kind_has_its_exits():
     guard = (_SCRIPTS / "hooks" / "guard_pretooluse.py").read_text(encoding="utf-8")
     table = re.search(r"^RED_KINDS.*?^}", guard, re.MULTILINE | re.DOTALL).group(0)
     assert re.findall(r'"([a-z-]+)": {"overridable": False}', table) == kept
+
+
+@pytest.mark.parametrize("case", ["the-block-ends", "an-error-ends-it", "seeded-the-undo-of-delitem"])
+def test_a_dropped_kind_leaves_the_order_as_it_was(case, monkeypatch):
+    _records()
+    from lib import vocab
+
+    # A copy, so that nothing this test does reaches another.
+    table, before = dict(vocab.RED_KINDS), list(vocab.RED_KINDS.items())
+    kind = _KINDS[0]
+    if case.startswith("seeded"):
+        with monkeypatch.context() as patched:
+            patched.delitem(table, kind)
+        assert table == dict(before) and list(table) == [*(name for name, _row in before if name != kind), kind]
+        return
+    with pytest.raises(RuntimeError) if case == "an-error-ends-it" else contextlib.nullcontext():
+        with _key_dropped(table, kind):
+            assert list(table.items()) == [(name, row) for name, row in before if name != kind]
+            if case == "an-error-ends-it":
+                raise RuntimeError("Sample error.")
+    assert list(table.items()) == before
 
 
 @pytest.mark.parametrize("case", ["the-table", "seeded-a-kind-more", "seeded-other-exits-for-one"])

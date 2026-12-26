@@ -60,7 +60,7 @@ import pytest
 
 import run_history
 import summary_records
-from launched_run import _FIRST, _SCRIPTS, _SECOND, _git_helper, _Pinned, _printed, _records, _run_ends
+from launched_run import _FIRST, _SCRIPTS, _SECOND, _git_helper, _key_dropped, _Pinned, _printed, _records, _run_ends
 from test_broken_state import _common, _elsewhere, _is_a_pipe
 from test_pin_break import _histories
 from test_pin_check import _ESCALATE_FIRST, _NESTED, _SETTINGS, _change, _passes, _Seen, _start, _twin
@@ -209,7 +209,7 @@ def _put(path: Path, content: object) -> None:
 
 
 @pytest.mark.parametrize("case", [*(f"another-{field}" for field in _FIELDS), "several-fields-at-once", *_STATES, _CLOSED, _OTHER_RUN])
-def test_changed_record_red(case, pinned, monkeypatch):
+def test_changed_record_red(case, pinned):
     run, *others = _runs(pinned, {}, *([{"session_id": _ANOTHER}] if case == _OTHER_RUN else []))
     if case == _OTHER_RUN:
         # Another session launched after this one: its run is open, and this session's own record is as it was.
@@ -243,18 +243,18 @@ def test_changed_record_red(case, pinned, monkeypatch):
     # The start after it is RED still, for the same reason.
     assert _is_red(_story_start(pinned, story=_SECOND), pinned, run, **changed) == said
     if case == _CLOSED:
-        _no_close_takes_it(pinned, monkeypatch)
+        _no_close_takes_it(pinned)
 
 
-def _no_close_takes_it(pinned: _Pinned, monkeypatch) -> None:
+def _no_close_takes_it(pinned: _Pinned) -> None:
     """The check that the close the step log holds is one no reader takes, for what the table of RED kinds says of the
     kind, and that the step that writes a close refuses it."""
+    _records()
     from lib import launch_steps, vocab
 
     assert vocab.RED_KINDS[_KIND] == {"overridable": False}
     assert launch_steps.red_overridable(_RED_ID) is False and launch_steps.red_closes(_common(pinned)) == {}
-    with monkeypatch.context() as patched:
-        patched.delitem(vocab.RED_KINDS, _KIND)
+    with _key_dropped(vocab.RED_KINDS, _KIND):
         assert list(launch_steps.red_closes(_common(pinned))) == [_RED_ID]
     done = pinned.session(_write(pinned, f"red: {_RED_ID}\nSample ruling.\n", kind="red-close")).done
     assert done.returncode == 2 and "is an integrity RED, of a kind no close drops" in done.stderr, done.stderr
